@@ -2319,7 +2319,7 @@ void main() {
     if (facing > -0.28 && facing < 0.12) {
       tail = uNight * 0.05 * (facing < 0.0 ? hermite(facing, -0.28, 1.0 / 0.28) : invHermite(facing, 0.12, 1.0 / 0.12));
     }
-    vec3 fill = night > 0.0 ? vec3(0.72, 0.82, 1.0) * uNight * 0.225 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night : vec3(0.0);
+    vec3 fill = night > 0.0 ? vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night : vec3(0.0);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
     float glint = 0.0;
@@ -2332,10 +2332,14 @@ void main() {
     vec3 world = mix(ground, uCloud[found] * (0.04 + 1.0 * day), cloud);
     // The fill lifts dark ground more than bright (luminance toward the square root of the
     // albedo, at most 3x), so Mire's dark olive sea under its murky deck reads like Tropic's
-    // reef. The lift is monotonic, so every brighter detail stays brighter.
+    // reef. The lift is monotonic, so every brighter detail stays brighter. Per unit of
+    // lobby.nightSide the fill is 0.025 + 0.15 x lift: at the default 1.5 that is exactly the
+    // midpoint of the earlier 0.075 (at 1, no lift) and 0.45 x lift (0.225 at 2), the owner's
+    // correction of 17 December 2026 (cameraRest.ts nightSide).
     vec3 nightBase = mix(surface, uCloud[found], cloud);
     float nightLuma = dot(nightBase, vec3(0.2126, 0.7152, 0.0722));
-    world += nightBase * clamp(sqrt(0.35 / max(nightLuma, 0.01)), 1.0, 3.0) * fill + nightBase * tail;
+    float nightLift = clamp(sqrt(0.35 / max(nightLuma, 0.01)), 1.0, 3.0);
+    world += nightBase * (0.025 + 0.15 * nightLift) * fill + nightBase * tail;
     // Night side: lava glows through its crust; a wetland's glowcaps make a faint green shimmer.
     float dark = facing >= 0.25 ? 0.0 : (facing <= -0.05 ? 1.0 : invHermite(facing, 0.25, 1.0 / 0.3));
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);

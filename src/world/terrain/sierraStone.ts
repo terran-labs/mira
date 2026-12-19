@@ -446,9 +446,16 @@ function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine:
         const average = mix(algae, color(0x393b34), 0.45)
         const gaps = mix(algae, algae.mul(0.72), stones.x.min(1).mul(near))
         const bed = mix(mix(gaps, cobble, cover), average, float(1).sub(near))
-        // A step darker and greener with depth; the water's absorption deepens it further.
-        const deep = smoothstep(0.2, 3.0, y.negate())
-        out.assign(mix(out, bed.mul(mix(vec3(1), vec3(0.62, 0.72, 0.68), deep)), submerged))
+        // Soft mottle about 3 m and 0.8 m across: algae films and the light under ripples. It
+        // breaks the 4 m terrain planes that otherwise read through clear water as flat facets
+        // with straight edges, and it crosses cell edges without following them.
+        const mottle = mx_noise_float(vec3(float(p.x).mul(0.33), float(p.z).mul(0.33), float(3.1)))
+          .mul(0.6).add(mx_noise_float(vec3(float(p.x).mul(1.25), float(1.7), float(p.z).mul(1.25))).mul(0.4))
+        const mottled = bed.mul(float(1).add(mottle.mul(mix(float(0.16), float(0.3), smoothstep(0.1, 1.2, y.negate())))))
+        // Darker and greener with depth, sooner than before: shelves 1 m down are already dim,
+        // and the water's absorption deepens it further.
+        const deep = smoothstep(0.08, 1.6, y.negate())
+        out.assign(mix(out, mottled.mul(mix(vec3(1), vec3(0.5, 0.6, 0.57), deep)), submerged))
       })
     })
     return out

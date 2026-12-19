@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, Discard, float, floor, fract, max,
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
   length, log2, varyingProperty, round, positionPrevious,
 } from 'three/tsl'
@@ -66,8 +66,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   frame: number): ImpostorAtlas {
   const t0 = performance.now()
   const n = IMPOSTOR_GRID
-  // Two rows of blocks keep the atlas near 2:1 for the usual seven or eight variants.
-  const cols = Math.ceil(geometries.length / 2)
+  // Two rows of blocks for up to eight variants, three rows beyond, keeping the atlas compact.
+  const cols = Math.ceil(geometries.length / (geometries.length > 8 ? 3 : 2))
   const rows = Math.ceil(geometries.length / cols)
   const width = cols * n * frame, height = rows * n * frame
   const make = (srgb: boolean) => {
@@ -262,10 +262,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const normalTex = texture(atlas.normal, atlasUV)
   material.colorNode = colorTex.rgb.mul(tint)
   // Mips average coverage away; give it back so a far crown stays solid.
-  material.opacityNode = Fn(() => {
-    If(fade.lessThan(ditherThreshold()), () => { Discard() })
-    return colorTex.a.mul(float(1).add(level.mul(0.35)))
-  })()
+  // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
+  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(float(1).add(level.mul(0.15))))
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true
   material.normalNode = Fn(() => {

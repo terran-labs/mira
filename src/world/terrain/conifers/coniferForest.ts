@@ -11,11 +11,12 @@
  * trees are drawn changes, so saved worlds load as before.
  */
 import * as THREE from 'three/webgpu'
-import { Discard, Fn, If, cameraPosition, float, length, positionWorld, texture, uniform, uv } from 'three/tsl'
+import { cameraPosition, float, length, positionWorld, uniform } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { sprayOpacity } from './coniferMaterial'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
+import { alderShrub, alderTree } from './broadleafTree'
 import { bakeImpostors, ditherThreshold, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
@@ -31,12 +32,14 @@ export const coniferMidReach = defineParam({
   default: 140, min: 30, max: 400, step: 5,
 })
 
-export interface ConiferVariantDef { form: ConiferForm; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
+export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub'; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
 
 const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
 const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
 const KRUM_STEM = { height: 2.4, radius: 0.35, tip: 0.2, lean: 0.65 }
 const YOUNG_STEM = { height: 4.2, radius: 0.36, tip: 0.24, lean: 0.05 }
+/** SPECIES.broadleaf's collider stem (sceneryCatalog.ts). */
+const ALDER_STEM = { height: 3.4, radius: 0.45, tip: 0.3, lean: 0 }
 
 /** Grown variants. Fixed seeds: every world shares them, so their impostors bake once a session. */
 export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
@@ -44,20 +47,26 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'fir', seed: 2, stem: FIR_STEM },
   { form: 'old', seed: 3, stem: FIR_STEM },
   { form: 'young', seed: 4, stem: YOUNG_STEM },
-  { form: 'pine', seed: 5, stem: PINE_STEM },
-  { form: 'pine', seed: 6, stem: PINE_STEM },
   { form: 'krum', seed: 7, stem: KRUM_STEM },
   { form: 'hemlock', seed: 8, stem: PINE_STEM },
+  // Bank broadleaves: a single alder, a clump of two or three trunks, and a thicket.
+  { form: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
+  { form: 'alder', stems: 3, seed: 10, stem: ALDER_STEM },
+  { form: 'alderShrub', seed: 11, stem: ALDER_STEM },
 ]
+// The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
+// paddles. Add it back here once they read as pine.
 
-export type ConiferKind = 'fir' | 'pine' | 'krum'
+export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder'
 
 /** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
 export function coniferVariant(kind: ConiferKind, scale: number, hash: number): number {
-  if (kind === 'krum') return 6
+  if (kind === 'krum') return 4
+  // Small bank broadleaves are thickets; the rest single or clumped trunks, half and half.
+  if (kind === 'alder') return scale < 0.5 ? 8 : 6 + ((hash >>> 3) & 1)
   if (scale < 0.5) return 3
-  // The hemlock slot is mountain hemlock, with one pine in eight until the pine reads as one.
-  if (kind === 'pine') return [7, 7, 7, 7, 7, 7, 7, 4 + ((hash >>> 6) & 1)][(hash >>> 3) & 7]
+  // The hemlock slot draws as mountain hemlock (the pine is not grown, see CONIFER_VARIANTS).
+  if (kind === 'pine') return 5
   // Old growth only among the very largest, and not all of them.
   if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
   return (hash >>> 3) & 1
@@ -72,8 +81,18 @@ export function coniferVariants(): Built[] {
   if (built) return built
   const limit = 6 / 1.15
   built = CONIFER_VARIANTS.map(def => {
-    const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
-    const hero = coniferGeometry(skeleton, 'hero'), mid = coniferGeometry(skeleton, 'mid')
+    let hero: THREE.BufferGeometry, mid: THREE.BufferGeometry
+    if (def.form === 'alder') {
+      hero = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
+      mid = alderTree(def.seed, 'mid', def.stem, limit, def.stems)
+    } else if (def.form === 'alderShrub') {
+      // One level: a thicket has few cards, and its impostor takes over beyond.
+      hero = mid = alderShrub(def.seed, 7.4, limit)
+    } else {
+      const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
+      hero = coniferGeometry(skeleton, 'hero')
+      mid = coniferGeometry(skeleton, 'mid')
+    }
     hero.computeBoundingBox()
     const box = hero.boundingBox!
     const centerY = (box.min.y + box.max.y) / 2
@@ -124,6 +143,7 @@ export class ConiferForest {
   private readonly wanted = new Map<THREE.InstancedMesh, number[]>()
   private readonly slots = new Map<THREE.InstancedMesh, { of: Map<number, number>; free: Set<number> }>()
   private readonly keep = new Set<number>()
+  private readonly warm: THREE.InstancedMesh[] = []
   private readonly order: number[] = []
   private readonly dist: Float32Array
   private readonly m = new THREE.Matrix4()
@@ -153,11 +173,9 @@ export class ConiferForest {
     // Mid meshes dissolve out over the band where impostors dissolve in (coniferImpostor.ts).
     const near = this.midNear, band = this.midBand
     const atlas = material.map!
-    if (!midMaterial.userData.coniferFade) midMaterial.userData.coniferFade = Fn(() => {
-      const fade = length(positionWorld.sub(cameraPosition)).sub(near).div(band).clamp()
-      If(fade.greaterThan(ditherThreshold()), () => { Discard() })
-      return sprayOpacity(atlas)
-    })()
+    // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
+    const fade = length(positionWorld.sub(cameraPosition)).sub(near).div(band).clamp()
+    midMaterial.userData.coniferFade ??= fade.greaterThan(ditherThreshold()).select(float(0), sprayOpacity(atlas))
     midMaterial.opacityNode = midMaterial.userData.coniferFade
     midMaterial.alphaTest = CONIFER_ALPHA_CUTOFF
     const counts = new Array(this.variants.length).fill(0)
@@ -223,15 +241,33 @@ export class ConiferForest {
 
   get bakeMs(): number { return impostorCache?.atlas.bakeMs ?? 0 }
 
-  /** One hidden instance of each level for the covered pipeline draw. */
+  /**
+   * One tiny instance of every level, material and shadow state, placed in front of the
+   * camera for the covered pipeline draw. The live level meshes can hold no trees at that
+   * moment, and a pipeline first built when a tree comes into view is a freeze in play.
+   */
   *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
-    for (const list of [this.hero, this.mid, this.midShadow]) {
-      const mesh = list.find(m => m.instanceMatrix.count > 0)
-      if (!mesh) continue
+    if (!this.warm.length) {
+      const v = this.variants[0]
+      for (const [geometry, material, shadow] of [[v.hero, this.material, true], [v.mid, this.midMaterial, false], [v.mid, this.midMaterial, true]] as const) {
+        const mesh = new THREE.InstancedMesh(geometry, material, 1)
+        mesh.name = 'Conifer warm-up'
+        mesh.visible = false
+        mesh.frustumCulled = false
+        mesh.castShadow = shadow
+        mesh.receiveShadow = true
+        mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
+        this.group.add(mesh)
+        this.warm.push(mesh)
+      }
+    }
+    for (const mesh of this.warm) {
+      camera.getWorldDirection(this.p).multiplyScalar(4).add(camera.position)
+      mesh.setMatrixAt(0, this.m.compose(this.p, this.q.identity(), this.s.setScalar(0.001)))
+      mesh.instanceMatrix.needsUpdate = true
       yield mesh
     }
     if (this.impostor) yield this.impostor
-    void camera
   }
 
   /** Choose each tree's level for this camera. */
@@ -345,6 +381,8 @@ export class ConiferForest {
       // Give back trailing empty slots so the draw does not grow without end.
       while (mesh.count > 0 && slots.free.has(mesh.count - 1)) slots.free.delete(--mesh.count)
       stats.triangles += want.length * mesh.geometry.index!.count / 3
+      // An empty level is not drawn at all (no zero-count draw, one draw call fewer).
+      mesh.visible = mesh.count > 0
       if (!dirty || !mesh.count) continue
       mesh.instanceMatrix.clearUpdateRanges()
       mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
@@ -356,7 +394,7 @@ export class ConiferForest {
   }
 
   dispose(): void {
-    for (const list of [this.hero, this.mid, this.midShadow]) for (const mesh of list) mesh.dispose()
+    for (const list of [this.hero, this.mid, this.midShadow, this.warm]) for (const mesh of list) mesh.dispose()
     this.impostor?.geometry.dispose()
     this.group.removeFromParent()
   }
