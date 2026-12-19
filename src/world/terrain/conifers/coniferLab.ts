@@ -49,6 +49,40 @@ async function main() {
   const atlas = coniferAtlas(Number(q.get('res') ?? 1))
   const atlasMs = performance.now() - t0
 
+  // ?pipelines=before|after|phone: what the conifer materials cost to compile. 'before' is the
+  // earlier arrangement (hero and mid on separate materials, bark bump on shrubs too);
+  // 'after' one faded material; 'phone' the same without the bark bump.
+  const mode = q.get('pipelines')
+  if (mode) {
+    const { CONIFER_VARIANTS: defs, coniferVariants } = await import('./coniferForest')
+    const variant = coniferVariants()[0]
+    const willow = willowShrub(1, 1.65, 1.9)
+    const hero = mode === 'before' ? coniferMaterial(atlas, { relief: 4 }) : coniferMaterial(atlas, { relief: mode === 'phone' ? 0 : 4, fade: true })
+    const mid = mode === 'before' ? coniferMaterial(atlas, { relief: 4, fade: true }) : hero
+    const shrub = coniferMaterial(atlas, { relief: mode === 'before' ? 4 : 0 })
+    const meshes = [new THREE.Mesh(variant.hero, hero), new THREE.Mesh(variant.mid, mid), new THREE.Mesh(willow, shrub)]
+    meshes.forEach((m, i) => { m.position.x = i * 12 - 12; m.castShadow = m.receiveShadow = true; scene.add(m) })
+    const sun = new THREE.DirectionalLight(0xffffff, 3)
+    sun.castShadow = true
+    sun.position.set(30, 60, 20)
+    scene.add(sun, new THREE.HemisphereLight(0xbcd6f2, 0x4a4a36, 0.9))
+    const cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 500)
+    cam.position.set(0, 8, 40)
+    cam.lookAt(0, 8, 0)
+    await renderer.renderAsync(scene, cam)
+    const pipelines = (renderer as unknown as { _pipelines: { caches: Map<unknown, unknown>; programs: { vertex: Map<string, unknown>; fragment: Map<string, unknown> } } })._pipelines
+    const wgsl: Record<string, { vertex: number; fragment: number }> = {}
+    for (const [name, m] of [['hero', meshes[0]], ['mid', meshes[1]], ['shrub', meshes[2]]] as const) {
+      const shader = await renderer.debug.getShaderAsync(scene, cam, m)
+      wgsl[name] = { vertex: shader.vertexShader?.length ?? 0, fragment: shader.fragmentShader?.length ?? 0 }
+    }
+    ;(window as unknown as { __conifer: unknown }).__conifer = {
+      mode, variants: defs.length, materials: new Set([hero, mid, shrub]).size, pipelines: pipelines.caches.size,
+      vertexPrograms: pipelines.programs.vertex.size, fragmentPrograms: pipelines.programs.fragment.size, wgsl,
+    }
+    return
+  }
+
   if (atlasView) {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 1), new THREE.MeshBasicNodeMaterial({ map: atlas, transparent: true }))
     scene.background = new THREE.Color(0xd8d8d8)
