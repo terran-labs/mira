@@ -1801,7 +1801,7 @@ class Layer {
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     const dryMargin = this.glacialStone ? SIERRA_SHINGLE_DRY : this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN
     // The lake's banks and headlands carry turf, sedge and rushes on slopes to about 50 degrees (#762).
-    if (y < sea + dryMargin || y > this.maxHeight || UP.y < (this.glacialSlope ? 0.64 : 0.84)) return false
+    if (y < sea + dryMargin || y > this.maxHeight || UP.y < (this.glacialSlope ? 0.6 : 0.84)) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -3105,7 +3105,7 @@ export class GroundCover implements System {
               return 0
             }
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {
-              if (shore.open || shore.gravel > 0.7) return 0
+              if (shore.open || shore.gravel > (spec.forestFloor === 'under' ? 0.88 : 0.7)) return 0
               if (spec.forestFloor === 'litter') {
                 if (shore.gravel > 0.3) return 0
                 // Shed needles, twigs and cones under the crowns, thickest by the trunks.
@@ -3124,11 +3124,13 @@ export class GroundCover implements System {
               const drift = smoothstep(-0.18, 0.12, driftNoise)
               // The heart of a drift is thick; its rim thins plant by plant.
               const heart = 0.55 + 0.45 * smoothstep(0.12, 0.4, driftNoise)
-              const chance = Math.min(0.85, (0.95 * edge + 0.85 * bank) * drift * heart * Math.max(0.35, floor.soil) * underAmount)
+              // The waterline foot of a bank or headland: rushes and sedge even on gravel, where ferns are refused.
+              const foot = shore.bank * (1 - smoothstep(1.0, 2.4, ground.y - sea)) * (1 - smoothstep(0.75, 0.9, shore.gravel))
+              const chance = Math.min(0.85, ((0.95 * edge + 0.85 * bank) * Math.max(0.35, floor.soil) + 0.7 * foot) * drift * heart * underAmount)
               if (unit(hash, 22) >= chance) return 0
               // Rushes nearest the water; shrubs on drier shoulders and a stand's sunny rim; ferns in
               // the damp lee of a stand and on the bank between.
-              const wetEdge = bank * (1 - smoothstep(0.9, 2.6, ground.y - sea))
+              const wetEdge = Math.max(bank * (1 - smoothstep(0.9, 2.6, ground.y - sea)), foot)
               const roll = unit(hash, 6)
               // Dwarf willow on the bank's dry shoulders and the headlands above the rushes.
               const willowBank = bank * smoothstep(0.8, 1.6, ground.y - sea) * (1 - smoothstep(5, 8, ground.y - sea))
@@ -3185,7 +3187,7 @@ export class GroundCover implements System {
             const sward = shore.open ? 0 : meadowGrass * floor.soil * (0.55 + 0.3 * floor.meadow + 0.15 * shore.turf)
               * (1 - 0.75 * shore.gravel) * (1 - 0.55 * smoothstep(0.35, 0.8, floor.shelter))
               // Clumps rise out of the sward's patches, thickest in their hearts.
-              * (0.3 + 0.7 * smoothstep(-0.25, 0.2, swardPatch(x, z)))
+              * (0.45 + 0.55 * smoothstep(-0.3, 0.15, swardPatch(x, z)))
             const grass = Math.max(sierraCover.grass, Math.min(0.92, sward))
             if (pick >= grass) return shade
             const heightRand = unit(hash, 2)

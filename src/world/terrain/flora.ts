@@ -1529,8 +1529,9 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.85,
       grow() {},
     }, {
-      // Short sward under and between the clumps, only near the camera (96 x 0.4 m: about 19 m).
-      n: 96, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      // Short sward under and between the clumps, out through mid range (128 x 0.4 m: about 26 m at
+      // full reach, scaled by the level's cover.reach).
+      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
     }, {
