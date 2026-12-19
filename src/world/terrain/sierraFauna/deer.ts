@@ -1,5 +1,7 @@
-import type * as THREE from 'three/webgpu'
-import type { Coat, Paint, Ground } from './sculpt'
+import * as THREE from 'three/webgpu'
+import type { Coat, Paint } from './sculpt'
+import type { LegSpec } from '../../creatures/plan'
+import type { CreatureRig, LegJoints } from '../../creatures/rig'
 import { Sculpt, joint, sides, color, mix, smooth } from './sculpt'
 
 const cream = color(0xe7d6b8), black = color(0x2e221d), ivory = color(0xf3e5c9)
@@ -80,44 +82,73 @@ function deerHead(ctx: Coat, neck: THREE.Group, coat: THREE.Color, buck: boolean
   return {head,earPivots,eyes}
 }
 
-function leg(body: Sculpt, coat: THREE.Color, front: boolean, s: number, ground: Ground, fawn: boolean) {
-  const z = s * (front ? .119 : .128)
-  const hip = front ? .34 : -.356
-  const foot = hip + (front ? .01 : -.04) + (s === 1 ? .046 : -.054)
-  const sole = ground(foot,z)
-  const step = foot - hip
-  const knee = front ? hip-.02 : hip+.066
-  const hock = front ? foot-.011 : hip-.085
-  const limb: Paint = (p,h,f,t) => {
-    const hide = mix(coat,brow,.16+.35*smooth(t,.32,.75))
-    const inside = .18*(1-smooth(Math.abs(p.z),.084,.145))
-    return mix(mix(hide,cream,inside),black,.59*smooth(t,.62,1))
-  }
-  const thigh = fawn ? .86 : 1
-  body.loft([
-    [hip-.028,.964,z*.4,.067,.053],[hip,.822,z*.59,.141*thigh,.099*thigh],
-    [knee,.675,z*.81,front ? .082 : .129,front ? .067 : .083],
-    [knee,.57,z*.93,front ? .049 : .079,front ? .048 : .057],
-    [hock+.013,.408+sole*.3,z,.034,.031],[hock,.337+sole*.45,z,.035,.03],
-    [foot-step*.43,.20+sole*.72,z,.02,.02],[foot-.014,.1+sole,z,.027,.025],
-    [foot+.011,.047+sole,z,.023,.022],[foot+.023,.029+sole,z,.012,.017]],
-    limb,{rings:12,steps:2,coat:.009,direction:1})
+function splitHoof(body: Sculpt) {
   for (const toe of sides) {
-    body.loft([[foot-.018,sole+.028,z+toe*.011,.015,.012],
-      [foot+.011,sole+.03,z+toe*.013,.032,.016],[foot+.054,sole+.016,z+toe*.015,.017,.013],
-      [foot+.065,sole+.009,z+toe*.017,.007,.004]],0x372c23,{rings:8,steps:2})
+    body.loft([[-.018,.028,toe*.011,.015,.012],[.011,.03,toe*.013,.032,.016],
+      [.054,.016,toe*.015,.017,.013],[.065,.009,toe*.017,.007,.004]],0x372c23,{rings:8,steps:2})
   }
 }
 
-export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Ground, grass=0) {
+// One leg as four rigid parts, each hanging down -Y from its upper joint. The parts overlap
+// at the joints and inside the trunk, so the coat closes over every angle a stride reaches.
+function leg(ctx: Coat, root: THREE.Group, coat: THREE.Color, spec: LegSpec, fawn: boolean): LegJoints {
+  const front = spec.fore, bulk = fawn ? .86 : 1
+  const hide: Paint = (p,h,f,t) => mix(coat,brow,.16+.3*t)
+  const shin: Paint = (p,h,f,t) => mix(mix(coat,brow,.5),black,.18+.3*t)
+  const sock: Paint = (p,h,f,t) => mix(mix(coat,brow,.55),black,.45+.25*t)
+  const part = (name: string) => joint(root,name)
+  const upper = part(front ? 'Shoulder' : 'Haunch'), lower = part(front ? 'Forearm' : 'Gaskin')
+  const cannon = part('Cannon'), foot = part('Hoof')
+  const u = spec.upper, l = spec.lower, c = spec.cannon
+  const muscle = new Sculpt(ctx,upper,front ? 'Shoulder muscle' : 'Haunch muscle')
+  muscle.loft(front
+    ? [[.01,.10,0,.085*bulk,.05],[.012,.02,0,.118*bulk,.074*bulk],[.006,-u*.5,0,.098*bulk,.068*bulk],[0,-u,0,.066,.052],[0,-u-.03,0,.04,.036]]
+    : [[.02,.11,0,.1*bulk,.055],[.02,.02,0,.15*bulk,.09*bulk],[.012,-u*.5,0,.125*bulk,.083*bulk],[0,-u,0,.078,.058],[0,-u-.035,0,.046,.04]],
+    hide,{rings:12,steps:2,coat:.009,direction:1})
+  muscle.finish(true)
+  const shank = new Sculpt(ctx,lower,front ? 'Forearm coat' : 'Gaskin coat')
+  shank.loft(front
+    ? [[0,.035,0,.05,.042],[0,-.02,0,.064,.05],[0,-l*.45,0,.046,.04],[0,-l*.85,0,.031,.03],[0,-l,0,.034,.032],[0,-l-.02,0,.022,.021]]
+    : [[0,.04,0,.058,.046],[0,-.02,0,.08,.058],[-.006,-l*.45,0,.058,.045],[-.004,-l*.85,0,.036,.032],[0,-l,0,.037,.033],[0,-l-.022,0,.024,.022]],
+    shin,{rings:12,steps:2,coat:.008,direction:1})
+  shank.finish(true)
+  const bone = new Sculpt(ctx,cannon,'Cannon coat')
+  bone.loft([[0,.02,0,.03,.028],[0,-.03,0,.027,.024],[0,-c*.5,0,.018,.018],[0,-c*.9,0,.021,.02],
+    [0,-c,0,.026,.024],[0,-c-.018,0,.018,.018]],sock,{rings:10,steps:2})
+  bone.finish(true)
+  const toes = new Sculpt(ctx,foot,'Cloven hoof')
+  toes.loft([[-.004,spec.ankle+.016,0,.024,.022],[.004,spec.ankle-.02,0,.024,.023],[.012,.03,0,.021,.022]],sock,{rings:8,steps:2})
+  splitHoof(toes)
+  toes.finish(true)
+  return { upper, lower, cannon, foot }
+}
+
+export interface DeerLook {
+  /** Head down to feed or drink, 0 to 1. */
+  feed: number
+  /** Head up, ears forward, looking about or at a visitor, 0 to 1. */
+  alert: number
+  /** Where the alert head turns, radians from straight ahead. */
+  turn: number
+  /** Standing easy with the head carried low, 0 to 1. */
+  rest: number
+  /** How fast it is going against its cruise, 0 to 1, and strides taken. */
+  pace: number
+  stride: number
+}
+
+/** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */
+export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], hipHeight: number, land: (x: number, z: number) => number) {
   const buck = kind === 'buck', fawn = kind === 'fawn'
   const coat = color(buck ? 0x836950 : fawn ? 0xb37143 : 0x997555)
-  const body = new Sculpt(ctx,root,'Mule deer')
-  const tail = joint(root,'Tail',-.511,.945)
+  const trunk = joint(root,'Deer trunk',0,hipHeight)
+  const torso = joint(trunk,'Deer torso',0,-hipHeight)
+  const body = new Sculpt(ctx,torso,'Mule deer')
+  const tail = joint(torso,'Tail',-.511,.945)
   const flag = new Sculpt(ctx,tail,'Black-tipped flag')
   flag.loft([[0,0,0,.025],[-.055,-.038,0,.038],[-.062,-.127,0,.028],[-.053,-.193,0,.006]],
     (p,h,f,t) => mix(cream,black,smooth(t,.58,.73)),{coat:.024,direction:1})
-  flag.finish()
+  flag.finish(true)
   const spots: number[][] = []
   if (fawn) {
     for (const s of sides) {
@@ -144,12 +175,9 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Gro
       }
       return base
     }, {rings:fawn?40:24,steps:fawn?6:3,coat:fawn ? .013 : .02})
-  for (const s of sides) {
-    leg(body,coat,true,s,ground,fawn)
-    leg(body,coat,false,s,ground,fawn)
-  }
-  body.finish()
-  const neck = joint(root,'Withers',.31,.92)
+  body.finish(true)
+  const joints = legs.map(spec => leg(ctx,root,coat,spec,fawn))
+  const neck = joint(torso,'Withers',.31,.92)
   const mane = new Sculpt(ctx,neck,'Neck and throat')
   mane.loft([[-.115,-.096,0,.068,.081],[.033,.04,0,.138,.12],[.132,.152,0,.141,.109],
     [.17,.27,0,.112,.09],[.214,.368,0,.085,.074],[.268,.419,0,.072,.065]],
@@ -157,28 +185,36 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Gro
       const nape = mix(coat,brow,(buck ? .59 : .37)*smooth(h,-.1,1)*smooth(t,.22,.6))
       return mix(nape,cream, smooth(t,.47,.78)*(1-smooth(h,-.78,-.22)))
     },{rings:20,steps:4,coat:buck ? .031 : .015})
-  mane.finish()
+  mane.finish(true)
   const {head,earPivots,eyes} = deerHead(ctx, neck, coat, buck, fawn)
   // Reach through the shoulder when grazing. At full extension the skull
-  // counter-rotates and the muzzle rests just above the sampled grass.
+  // counter-rotates and the muzzle comes down to the ground it actually stands over.
   const down = -2.16, noseDown = -1.06
-  const reach = .265*Math.sin(down)+.417*Math.cos(down)
-  const muzzle = head.scale.x*(.239*Math.sin(noseDown)-.104*Math.cos(noseDown)-.029)
-  const low = grass+.018-reach-muzzle
-  return (t: number,curiosity=0,turn=0,seconds=t) => {
+  const nose = new THREE.Vector3(), size = new THREE.Vector3()
+  function animate(t: number, look: DeerLook) {
+    const dip = look.feed*(1-look.alert), alert = look.alert, easy = look.rest*(1-alert)
     const swing = Math.sin(t*.35)
-    const browse = buck ? Math.sin(seconds*.23-1.25) : fawn ? Math.sin(seconds*.38-.6) : Math.cos(seconds*.31)
-    const dip = smooth(browse,buck ? .46 : -.12,.86)*(1-curiosity)
-    neck.position.set(.31+.112*dip,.92+(low-.92)*dip,0)
-    neck.rotation.z = (-.08+.032*Math.sin(t*1.65)+curiosity*.16)*(1-dip) + down*dip
-    neck.rotation.y = (.1*swing*(1-curiosity) + turn*curiosity*.39)*(1-dip)
-    head.rotation.y = ((-.15 + .24*Math.sin(.54*t))*(1-curiosity) + turn*curiosity*.61)*(1-dip)
-    head.rotation.z = (-.05-curiosity*.09)*(1-dip) + dip*(noseDown-down+.039*Math.sin(t*5))
-    eyes.scale.y = 1-.95*smooth(Math.cos(t*1.24+.18*Math.sin(t*.7)),.992,.9999)
+    // The head nods once a step at the walk and the neck carries a little lower at speed.
+    const nod = look.pace*(.035*Math.sin(Math.PI*4*look.stride) - .1)
+    neck.position.set(.31+.112*dip,.92-.56*dip,0)
+    neck.rotation.z = (-.08+.032*Math.sin(t*1.65)+alert*.16-.34*easy+nod)*(1-dip) + down*dip
+    neck.rotation.y = (.1*swing*(1-alert)*(1-look.pace) + look.turn*alert*.39)*(1-dip)
+    head.rotation.y = ((-.15 + .24*Math.sin(.54*t))*(1-alert)*(1-look.pace) + look.turn*alert*.61)*(1-dip)
+    head.rotation.z = (-.05-alert*.09+.2*easy-nod*.6)*(1-dip) + dip*(noseDown-down+.039*Math.sin(t*5))
+    if (dip > .001) {
+      neck.updateWorldMatrix(true,true)
+      head.localToWorld(nose.set(.239,-.133,0))
+      root.getWorldScale(size)
+      const target = land(nose.x,nose.z) + .018*size.y
+      if (Number.isFinite(target)) neck.position.y += Math.max(-.5,Math.min(.5,(target-nose.y)/size.y)) * dip
+    }
+    eyes.scale.y = 1-.95*smooth(Math.cos(t*1.24+.18*Math.sin(t*.7)),.992,.9999) - .35*easy
     for (let i = 0; i < 2; i++) {
       const flick = Math.max(0, Math.cos(t*1.9 + 2.35*i)) ** 42
-      earPivots[i].rotation.x = sides[i] * (.11*Math.sin(t*.8 + i) + .45*flick - .33*curiosity)
+      earPivots[i].rotation.x = sides[i] * (.11*Math.sin(t*.8 + i) + .45*flick - .33*alert + .25*easy)
     }
     tail.rotation.x = .07*Math.sin(t*1.3) + .38*Math.max(0,Math.sin(t*1.7))**22
   }
+  const rig: CreatureRig = { root, trunk, legs: joints, fold: [.95, .45] }
+  return { rig, animate }
 }

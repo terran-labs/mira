@@ -905,7 +905,8 @@ export class Volcanics implements System {
     if (previousSea !== this.newSea) this.sunDirtyMask |= 1
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
     if (isSierra(data)) {
-      this.newSea.setColours(0x338c84, 0x083949)
+      // #762: a clear mountain lake, dark blue-green in depth (the owner's reference), not turquoise.
+      this.newSea.setColours(0x2e5f52, 0x0a2c35)
       this.newSea.setSierraCanopy?.(data)
     }
     setWaterSplitBed(this.bed)
