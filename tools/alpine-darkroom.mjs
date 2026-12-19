@@ -9,8 +9,8 @@
  *     [--seeds 373048,1] [--views lake,fir] [--phone] [--before <earlier out dir>]
  *     [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout 170]
  *
- * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot and meadow
- * on request. Every frame line and sheet caption carries the revision and relief the world was
+ * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot, meadow and
+ * treeline on request (meadow and treeline are found on every run from the world's own data). Every frame line and sheet caption carries the revision and relief the world was
  * built with, read back from the generated terrain; --require-revision N exits non-zero below N.
  *
  * It refuses to start unless the heavy queue (tools/heavy.py) is one of its ancestor processes,
@@ -58,6 +58,7 @@ const VIEWS = {
   alpine: 'Above the treeline',
   wallfoot: 'Foot of the big wall, looking up',
   meadow: 'Deer meadow toward the shore',
+  treeline: 'Treeline clumps, looking upslope',
 }
 
 /**
@@ -449,6 +450,42 @@ function discoverPoses(names, hints = {}) {
       if (!poses.meadow) notes.meadow = 'No dry clear eye 20 m behind the deer stop'
     } else notes.meadow = 'No deer plan or deer in the scene at entry'
   }
+  if (names.includes('treeline')) {
+    // The highest trees: the top 3% by base height, and the densest 30 m clump among them. Stand on
+    // open ground 60 to 120 m below it, at 0.30 to 0.40 of zoneTop where the branch has zones, and
+    // look across the clump upslope toward the bare rock above.
+    const top = window.__darkroomZoneTop
+    const byHeight = trees.slice().sort((a, b) => b[1] - a[1])
+    const high = byHeight.slice(0, Math.max(12, Math.floor(trees.length * 0.03)))
+    let clump = null
+    for (const t of high) {
+      const near = high.filter(o => Math.hypot(o[0] - t[0], o[2] - t[2]) < 30)
+      if (!clump || near.length > clump.length) clump = near
+    }
+    if (clump?.length) {
+      const cx = clump.reduce((a, t) => a + t[0], 0) / clump.length, cz = clump.reduce((a, t) => a + t[2], 0) / clump.length
+      const cy = h(cx, cz), krum = clump.filter(t => t[4] === 9).length
+      const bands = top ? [[0.30, 0.40], [0.25, 0.45], [0.15, 0.6], [-Infinity, Infinity]] : [[-Infinity, Infinity]]
+      for (const [lo, hi] of bands) {
+        let best = null
+        for (let r = 60; r <= 120; r += 10) for (let k = 0; k < 36; k++) {
+          const a = k * Math.PI / 18, x = cx + Math.sin(a) * r, z = cz - Math.cos(a) * r, y = h(x, z)
+          if (!dry(x, z) || !(y < cy - 3)) continue // below the clump, so the view runs upslope
+          if (top && !(y >= lo * top && y <= hi * top)) continue
+          if (trees.some(t => Math.hypot(t[0] - x, t[2] - z) < 8)) continue
+          const eye = [x, y + 1.8, z]
+          if (!clear(eye, [cx, cy + 3, cz])) continue
+          const score = Math.abs(r - 90)
+          if (!best || score < best.score) {
+            const dx = (cx - x) / r, dz = (cz - z) / r
+            best = { score, pose: { from: eye, target: [cx + dx * 40, cy + 12, cz + dz * 40], fov: 60, clump: [+cx.toFixed(1), +cy.toFixed(1), +cz.toFixed(1), clump.length], krummholz: krum, band: [lo, hi], zoneTop: top } }
+          }
+        }
+        if (best) { poses.treeline = best.pose; break }
+      }
+      if (!poses.treeline) notes.treeline = 'No open ground 60 to 120 m below the highest tree clump with a clear line'
+    } else notes.treeline = 'No trees'
+  }
   const round = p => ({ ...p, from: p.from.map(v => +v.toFixed(2)), target: p.target.map(v => +v.toFixed(2)) })
   return { poses: Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, round(p)])), notes, lake: lake ? { x: +lake.x.toFixed(1), z: +lake.z.toFixed(1), radius: +R.toFixed(1), surface } : null, pad: [pad.x, pad.z], treeTop }
 }
@@ -509,11 +546,12 @@ async function enterWorld(page, origin, seed, gfx) {
       seed: m.terrain.data.seed,
       relief: built.alpineRelief ?? null,
       revision: settingsModule.alpineRevision ? settingsModule.alpineRevision(built) : (built.alpineRevision ?? null),
-      zoneTop: 'zoneTop' in built ? built.zoneTop : (built.alpineZoneTop ?? null),
+      zoneTop: await import('/src/world/terrain/elevationZones.ts').then(z => z.zoneTop ? +z.zoneTop(m.terrain.data).toFixed(1) : null, () => null),
       revisionParam: m.params.get('terrain.alpineRevision')?.value ?? null,
       room: new URL(location.href).searchParams.get('room'),
       address: location.pathname + location.search.replace(/([?&]room=)[^&]+/, '$1…'),
     }
+    window.__darkroomZoneTop = world.zoneTop
     return { stragglers, world, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
       canvas: [g.canvas.width, g.canvas.height], offset }
   }, { hour: LOCAL_HOUR })
@@ -635,7 +673,7 @@ async function capturePass(context, origin, seed, mode, views) {
   const staleViews = new Set(stale.map(s => s.split(' ')[0]))
   if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
   // The herd's home moves between branches, so meadow is always found on this world.
-  if (poses?.meadow && views.includes('meadow')) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== 'meadow'))
+  for (const dynamic of ['meadow', 'treeline']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
