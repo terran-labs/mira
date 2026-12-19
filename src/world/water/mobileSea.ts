@@ -724,7 +724,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // Toksvig roughness AA + gentle distance sheen floor.
       const baseR = float(0.05).add(foam.mul(0.6)).add(smoothstep(80, 900, dist).mul(0.04)).clamp(0.04, 1).toConst()
-      const rough = filteredRoughness(baseR, lost).toConst()
+      const filtered = filteredRoughness(baseR, lost)
+      // The Sierra lake keeps a small sun reflection from above (alpineLakeLook maxRoughness, #762).
+      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(sierraLakeLook.maxRoughness), filtered) : filtered).toConst()
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.
       const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
 

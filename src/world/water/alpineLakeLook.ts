@@ -58,6 +58,12 @@ export const sierraLakeLook = {
    * a faint trace, enough for a lap at a sandy edge, and none of the pale curves and blotches.
    */
   foamKeep: 0.12,
+  /**
+   * Highest specular roughness on the lake. The water's roughness rises with distance (specular
+   * anti-aliasing), which on a calm lake seen from above spreads the sun into a white sheet over
+   * the whole basin (#762). Capped, the sun stays a small, bright reflection.
+   */
+  maxRoughness: 0.14,
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
     const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
