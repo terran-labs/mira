@@ -68,6 +68,7 @@ export const sierraLakeLook = {
    * far sea's. Unbounded, the whole basin seen from above became one white sheet; a single low
    * cap made it one blown disc (#762). Bounded by the gusts, calm slicks mirror the sun small and
    * sharp while ruffled bands spread it into a broad, dimmer glitter, so it breaks into patches.
+   * At 0.24 a ruffled band under the sun still read as a white sheet from above; 0.16 keeps it glitter.
    */
   /**
    * The sea's gust bands, curved and broken for the lake (#762). The sea's two straight sine bands
@@ -86,7 +87,7 @@ export const sierraLakeLook = {
     return bands.mul(mix(float(0.45), float(1), fade))
   },
   roughnessCeiling(gust: N): N {
-    return mix(float(0.08), float(0.24), smoothstep(0.15, 0.85, gust))
+    return mix(float(0.07), float(0.16), smoothstep(0.15, 0.85, gust))
   },
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
     // #762: the reference's reflections break into fine horizontal ripple streaks; at the
