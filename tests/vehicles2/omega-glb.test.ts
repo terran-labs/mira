@@ -13,6 +13,7 @@ import {
 } from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { PALETTE_SLOTS } from '../../src/vehicles/skins/palette'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { harness } from './harness'
 
@@ -94,6 +95,85 @@ describe('Omega procedural base and configuration geometry', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
+  it.each(BUILDS)('%s: fades the dashboard and footwell with the hull while hiding cabin details', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
+    const ride = new RideVehicleLook()
+    try {
+      truck.mountSculpted(base, undefined, delta)
+      truck.craft.setRoofOpen(0)
+      const body = truck.craft.object.getObjectByName('omega-body')!
+      const draws = body.children.filter((o): o is THREE.Mesh =>
+        o instanceof THREE.Mesh && !Array.isArray(o.material) && mergedSurfaces.has(o.material))
+      expect(draws).toHaveLength(2)
+      const hull = draws.find(draw => !draw.userData.rideInterior)!
+      const cabin = draws.find(draw => draw.userData.rideInterior)!
+      const hullMaterials = mergedSurfaces.get(hull.material as THREE.Material)!
+      const cabinMaterials = mergedSurfaces.get(cabin.material as THREE.Material)!
+      expect(hullMaterials.length).toBeLessThanOrEqual(PALETTE_SLOTS)
+
+      const fascia = base.getObjectByName('omega-dashboard-fascia')!
+      const ids = hull.geometry.attributes.surfaceId
+      for (const role of ['screen', 'seat', 'bronze', 'trimlight']) {
+        const source = fascia.getObjectByName(role) as THREE.Mesh
+        const material = truck.craft.glbMaterial(role)!
+        const slot = hullMaterials.indexOf(material)
+        expect(slot, role).toBeGreaterThanOrEqual(0)
+        let vertices = 0
+        for (let i = 0; i < ids.count; i++) if (ids.getX(i) === slot) vertices++
+        expect(vertices, role).toBe(source.geometry.index!.count)
+        if (role !== 'screen') expect(cabinMaterials, role).toContain(material)
+      }
+      expect(cabinMaterials).not.toContain(truck.craft.glbMaterial('screen'))
+
+      // The hull retains the actual tub and inner shell faces in their original tint.
+      // The same tint on unrelated cabin fittings still belongs to the hidden draw.
+      const tub = base.getObjectByName('omega-cabin-tub')!
+      const shell = (delta ?? base).getObjectByName('omega-body')!
+      const cabinTint = truck.craft.glbMaterial('cabin')!
+      const floorSlot = hullMaterials.indexOf(cabinTint)
+      expect(floorSlot).toBeGreaterThanOrEqual(0)
+      let structuralVertices = 0
+      for (const root of [tub, shell]) {
+        root.traverse(o => {
+          if (o instanceof THREE.Mesh && !Array.isArray(o.material) && o.material.name === 'cabin') {
+            structuralVertices += o.geometry.index?.count ?? o.geometry.attributes.position.count
+          }
+        })
+      }
+      expect(structuralVertices).toBeGreaterThan(0)
+      let floorVertices = 0
+      for (let i = 0; i < ids.count; i++) if (ids.getX(i) === floorSlot) floorVertices++
+      expect(floorVertices).toBe(structuralVertices)
+      expect(cabinMaterials).toContain(cabinTint)
+
+      const closedGlass = truck.craft.sculptedParts!.closedGlass!
+      const driverMeshes: THREE.Mesh[] = []
+      truck.craft.driver.object.traverse(o => { if (o instanceof THREE.Mesh) driverMeshes.push(o) })
+      expect(driverMeshes.length).toBeGreaterThan(0)
+      const steeringMeshes: THREE.Mesh[] = []
+      truck.craft.sculptedParts!.steer.traverse(o => { if (o instanceof THREE.Mesh) steeringMeshes.push(o) })
+      expect(steeringMeshes.length).toBeGreaterThan(0)
+      const hidden = [cabin, closedGlass, ...driverMeshes, ...steeringMeshes]
+      const originalMasks = hidden.map(mesh => mesh.layers.mask)
+      ride.select(truck)
+      for (const percent of [99, 80]) {
+        ride.apply(percent)
+        expect(hull.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+        for (const mesh of hidden) expect(mesh.layers.mask).toBe(0)
+      }
+      ride.apply(0)
+      expect(hull.layers.mask).toBe(0)
+      ride.apply(100)
+      expect(hull.layers.mask).toBe(1)
+      expect(hidden.map(mesh => mesh.layers.mask)).toEqual(originalMasks)
+    } finally {
+      ride.dispose()
+      truck.dispose()
+    }
+  })
+
   it('keeps the Ride fade alive when the sculpted wheels arrive mid-drive', async () => {
     const [base] = await loadOmegaShape(0)
     const h = harness()

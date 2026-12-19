@@ -355,6 +355,7 @@ export class Shell implements System {
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
   hasWorldToResume = false
   selectedFreshAlpine = false
+  private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
@@ -1860,7 +1861,11 @@ export class Shell implements System {
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
       if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
-      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) this.applyGalaxyWorld(galaxyId, timeOfDay)
+      // A same-world return is never a request to change a peer's intervening edit.
+      if (this.started && id === 'alpine' && id === current) return
+      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) {
+        if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
+      }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
     })
     return true
@@ -1872,7 +1877,10 @@ export class Shell implements System {
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
-      if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
+      if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => {
+        if (this.onSwitchPublicWorld?.(id, timeOfDay)) return
+        return this.applyGalaxyWorld(galaxyId, timeOfDay)
+      })
       else this.closeMenu()
     } else {
       const releaseAudio = this.audio.holdLoadingAudio()
@@ -2247,7 +2255,16 @@ export class Shell implements System {
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
     if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
-    this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
+    // A welcome may have replaced the proposed recipe. Only replace the previous
+    // vehicle reload intent once we actually enter the new private Alpine world.
+    if (this.lobbyAddress) {
+      const room = this.sessionNet()?.room ?? this.room
+      const switched = this.alpineSwitchRoom === room && currentPlanet().id === 'alpine'
+        && params.get('terrain.alpineAscent')?.value === 1
+        && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+      this.lobbyAddress.showPlay(room, switched ? encodeWorld() : undefined)
+    }
+    this.alpineSwitchRoom = undefined
     this.sessionNet()?.returnToWorld()
     this.biomeBanner?.close(false)
     this.closePlanetDetails()
@@ -4578,7 +4595,15 @@ export class Shell implements System {
   }
 
   private isFreshAlpineSelection(galaxyId: string): boolean {
-    return galaxyId.split('~')[0] === 'alpine' && !this.started && !this.invited && !this.savedEntering
+    if (galaxyId.split('~')[0] !== 'alpine' || this.savedEntering) return false
+    if (this.started) {
+      // A private room keeps its identity across planet changes. During a lobby
+      // departure canEditWorld permits offline edits, but the last lock still matters.
+      const net = this.sessionNet()
+      return !this.isPublicSession && currentPlanet().id !== 'alpine' && canEditWorld()
+        && !(net?.locked && !net.connected && !net.lastKnownHost)
+    }
+    return !this.invited
       && !this.hasWorldToResume && (isDefaultRoom(this.room) || isNamedWorldRoom(this.room))
   }
 
@@ -4586,15 +4611,23 @@ export class Shell implements System {
    * Make a galaxy world the world: its recipe, and the seed and name its sphere and label
    * showed, so what the player saw is where they land.
    */
-  private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): void {
+  private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): boolean {
     const world = this.galaxyWorlds.find(w => w.id === galaxyId)
+    const id = galaxyId.split('~')[0]
     const fresh = this.isFreshAlpineSelection(galaxyId)
+    if (this.started && id === 'alpine') {
+      // Recheck after the flight. A peer may have changed or locked the world.
+      if (currentPlanet().id === id) return true
+      if (!fresh) { this.say('This room controls its world settings.'); return false }
+    }
     this.selectedFreshAlpine = fresh
-    applyPlanet(galaxyId.split('~')[0], world?.seed, {
+    applyPlanet(id, world?.seed, {
       fresh,
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
       ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     })
+    if (this.started && fresh) this.alpineSwitchRoom = this.sessionNet()?.room ?? this.room
+    return true
   }
   private applyGalaxyTime(timeOfDay: number): void {
     if (Number.isFinite(timeOfDay)) params.set('sun.timeOfDay', timeOfDay, 'preset')

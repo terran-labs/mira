@@ -368,8 +368,11 @@ describe.each(brushScenes)('shallow $label brush', scene => {
       let contact = -1, contactSpeed = NaN, outgoingSpeed = NaN
       let rise = 0, wheelRise = 0, maxAcross = -Infinity
       let furthestApproach = -Infinity
+      // On foot, Rey's analog input requests a fraction of walking speed. A partial
+      // press here asks Rey to slow down, so use the ordinary forward key up to PACE.
+      const forwardInput = kind === 'rey' ? 1 : 0.35
       for (let step = 0; step < 55; step++) {
-        input.state.y = v.body.linvel().z * direction < PACE ? 0.35 : 0
+        input.state.y = v.body.linvel().z * direction < PACE ? forwardInput : 0
         h.step(v)
         game.time += FIXED_DT
         const p = v.body.translation()
