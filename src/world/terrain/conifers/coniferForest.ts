@@ -219,7 +219,9 @@ export class ConiferForest {
   /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover. */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void): void {
     if (this.impostor) return
-    const key = `${frame}`
+    // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
+    const sprays = this.material.map!
+    const key = `${frame}:${sprays.uuid}:${sprays.version}`
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
@@ -245,6 +247,14 @@ export class ConiferForest {
     this.impostor.receiveShadow = true
     this.group.add(this.impostor)
     this.stats.impostors = this.count
+  }
+
+  /** Drop the impostors so the next bake draws them again (after the atlas changed). */
+  unbake(): void {
+    if (!this.impostor) return
+    this.impostor.removeFromParent()
+    this.impostor.geometry.dispose()
+    this.impostor = undefined
   }
 
   get bakeMs(): number { return impostorCache?.atlas.bakeMs ?? 0 }
