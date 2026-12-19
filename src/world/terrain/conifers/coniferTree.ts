@@ -455,7 +455,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       // tip and on short side twigs, so the crown is clumped with sky between clumps.
       const tuft = (root: Vec, dir: Vec, length: number, tone: number, cards: number) => {
         const path = (s: number) => add(add(root, dir, s * length), v3(0, 1, 0), 0.12 * length * s * s)
-        const half = length * 0.55
+        const half = length * 0.34
         // Three cards a third of a turn apart: from any side at least one faces the eye.
         const spin = random() * Math.PI
         for (let c = 0; c < cards; c++) {
