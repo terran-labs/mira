@@ -66,7 +66,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   frame: number): ImpostorAtlas {
   const t0 = performance.now()
   const n = IMPOSTOR_GRID
-  const cols = Math.ceil(Math.sqrt(geometries.length))
+  // Two rows of blocks keep the atlas near 2:1 for the usual seven or eight variants.
+  const cols = Math.ceil(geometries.length / 2)
   const rows = Math.ceil(geometries.length / cols)
   const width = cols * n * frame, height = rows * n * frame
   const make = (srgb: boolean) => {
@@ -262,6 +263,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return colorTex.a.mul(float(1).add(level.mul(0.35)))
   })()
   material.alphaTest = CONIFER_ALPHA_CUTOFF
+  material.alphaToCoverage = true
   material.normalNode = Fn(() => {
     const local = normalTex.xyz.mul(2).sub(1)
     const c = cos(yawV), s = sin(yawV)

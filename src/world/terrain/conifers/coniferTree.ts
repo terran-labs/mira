@@ -20,7 +20,7 @@ import { BufferGeometry, Float32BufferAttribute } from 'three/webgpu'
 import { rng } from '../noise'
 import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
 
-export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old'
+export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old' | 'hemlock'
 export type ConiferLevel = 'hero' | 'mid'
 
 export interface ConiferSpec {
@@ -70,27 +70,34 @@ export const CONIFER_HEIGHT = { fir: 19.4, pine: 16.8, krum: 9.3 } as const
 export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit: number): ConiferSpec {
   switch (form) {
     case 'fir': return {
-      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.07, spacing: [0.32, 0.55], boughs: [4, 6],
+      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.07, spacing: [0.38, 0.62], boughs: [4, 6],
       // A narrow spire that keeps its breadth low down, rounded a touch at the shoulders.
       profile: t => (1 - t) ** 0.92 * (0.9 + 0.1 * Math.sin(Math.PI * Math.min(1, t * 1.6))),
       pitch: t => lerp(-0.32, 0.55, t ** 1.3), droop: 0.42, lift: 0.34,
       stem, sway: 0.35, spray: 'fir', bark: 'fir', fullness: 0.62, flag: 0, deadLimbs: false, tint: [1, 1, 1],
     }
     case 'old': return {
-      form, height: CONIFER_HEIGHT.fir, radius: 4.6, limit, crownBase: 0.3, spacing: [0.36, 0.6], boughs: [4, 6],
+      form, height: CONIFER_HEIGHT.fir, radius: 4.6, limit, crownBase: 0.17, spacing: [0.42, 0.66], boughs: [4, 6],
       profile: t => (1 - t) ** 0.8 * (0.82 + 0.18 * Math.sin(Math.PI * Math.min(1, t * 1.25))),
       pitch: t => lerp(-0.38, 0.45, t ** 1.2), droop: 0.5, lift: 0.36,
       stem, sway: 0.5, spray: 'fir', bark: 'fir', fullness: 0.6, flag: 0, deadLimbs: true, tint: [0.92, 0.96, 0.98],
     }
     case 'young': return {
-      form, height: CONIFER_HEIGHT.fir, radius: 5.0, limit, crownBase: 0.02, spacing: [0.4, 0.6], boughs: [5, 6],
+      form, height: CONIFER_HEIGHT.fir, radius: 5.0, limit, crownBase: 0.02, spacing: [0.55, 0.8], boughs: [4, 5],
       // Saplings are broad for their height and full to the ground.
       profile: t => (1 - t) ** 0.95,
       pitch: t => lerp(-0.12, 0.7, t), droop: 0.26, lift: 0.4,
       stem, sway: 0.25, spray: 'young', bark: 'fir', fullness: 0.68, flag: 0, deadLimbs: false, tint: [1.02, 1.04, 0.98],
     }
+    case 'hemlock': return {
+      // Mountain hemlock: broader than the fir, boughs sweeping down, a nodding leader.
+      form, height: CONIFER_HEIGHT.pine, radius: 4.9, limit, crownBase: 0.05, spacing: [0.42, 0.66], boughs: [4, 6],
+      profile: t => (1 - t) ** 0.85 * (0.92 + 0.08 * Math.sin(Math.PI * Math.min(1, t * 1.4))),
+      pitch: t => lerp(-0.45, 0.35, t ** 1.2), droop: 0.55, lift: 0.22,
+      stem, sway: 0.5, spray: 'fir', bark: 'fir', fullness: 0.64, flag: 0, deadLimbs: false, tint: [0.96, 1, 1.02],
+    }
     case 'pine': return {
-      form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.28, spacing: [0.5, 0.85], boughs: [3, 5],
+      form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.14, spacing: [0.5, 0.85], boughs: [3, 5],
       // A broad, round-shouldered crown with a blunt top.
       profile: t => Math.sin(Math.PI * Math.min(1, 0.35 + t * 0.75)) ** 0.7 * (1 - t ** 3 * 0.5),
       pitch: t => lerp(-0.18, 0.6, t), droop: 0.38, lift: 0.62,
@@ -176,8 +183,8 @@ export function growConifer(spec: ConiferSpec, seed: number): Skeleton {
     }
     const spacing = lerp(spec.spacing[0], spec.spacing[1], smooth(0, 0.5, 1 - t)) * lerp(0.85, 1.15, random())
     // Smaller interwhorl boughs fill the crown between whorls (Abies and Picea grow them).
-    if (spec.form !== 'pine' && t < 0.9) {
-      for (let j = 0; j < (t < 0.6 ? 2 : 1); j++) {
+    if (spec.form !== 'pine' && spec.form !== 'young' && t < 0.7) {
+      for (let j = 0; j < 1; j++) {
         const az = az0 + Math.PI / n + j * Math.PI + (random() - 0.5)
         grow(y - spacing * 0.5, az, reachAt * lerp(0.5, 0.72, random()), t, 1)
       }
@@ -224,6 +231,15 @@ export function growConifer(spec: ConiferSpec, seed: number): Skeleton {
       const to = v3(from.x + Math.cos(az) * l, y - l * lerp(0.05, 0.45, random()), from.z + Math.sin(az) * l)
       stubs.push({ from, to, radius: lerp(0.025, 0.06, random()) })
     }
+    // A few live boughs hang from the bare section of old trees, so the lower stem is
+    // broken up by foliage instead of standing as a clean pole.
+    if (spec.form === 'old') {
+      const reach = crownRadius(base + 0.4) * 0.75
+      for (let k = 0; k < 5; k++) {
+        const y = lerp(base * 0.35, base - 0.4, (k + random()) / 5)
+        grow(y, random() * Math.PI * 2, reach * lerp(0.5, 0.95, random()), 0, 0)
+      }
+    }
   }
   return { spec, axis, stemRadius, crownRadius, boughs, stubs }
 }
@@ -265,6 +281,8 @@ class MeshOut {
 }
 
 const WHITE = [1, 1, 1] as const
+/** Boughs rooted below this height (unit scale) keep only their outer sprays. */
+export const LOW_BOUGH = 2.2
 
 /**
  * Build one level of a grown tree.
@@ -298,7 +316,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
     const r = Math.max(0.4, crownRadius(Math.max(base, Math.min(H - 0.2, p.y))))
     const depth = clamp01(Math.hypot(p.x - c.x, p.z - c.z) / r)
     const height = clamp01((p.y - base) / (H - base))
-    return lerp(0.42, 1, smooth(0.05, 0.95, depth) ** 0.8) * lerp(0.82, 1, height)
+    return lerp(0.5, 1.05, smooth(0.05, 0.95, depth) ** 0.8) * lerp(0.84, 1, height)
   }
 
   // -- Stem ------------------------------------------------------------------
@@ -399,8 +417,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       for (let j = 0; j < cols; j++) {
         const across = j / (cols - 1) * 2 - 1
         const q = add(add(p, side, across * w), up, -fold * w * Math.abs(across) + (j === 1 ? 0 : 0))
-        const shade = occlusion(q) * lerp(0.85, 1.12, tone) * (1 + newGrowth * 0.12 * along)
-        out.vertex(q, foliageNormal(q, up), shade, tint, sprayUV(spec.spray, along, (across + 1) / 2), 1)
+        const lit = occlusion(q)
+        // This year's shoots: lighter and yellower at the tips of sprays on the outside of the crown.
+        const fresh = newGrowth * along * along * smooth(0.55, 0.95, lit)
+        const shade = lit * lerp(0.85, 1.12, tone) * (1 + 0.18 * fresh)
+        const tipTint = [tint[0] * (1 + 0.2 * fresh), tint[1] * (1 + 0.16 * fresh), tint[2] * (1 - 0.12 * fresh)] as const
+        out.vertex(q, foliageNormal(q, up), shade, tipTint, sprayUV(spec.spray, along, (across + 1) / 2), 1)
       }
     }
     for (let i = 0; i + 1 < rows; i++) for (let j = 0; j + 1 < cols; j++) {
@@ -424,34 +446,44 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
     const L = b.length
     const path = (s: number) => at(b, s)
     // Bough wood under the foliage: seen from beneath and between sprays up close.
-    if (hero && L > 0.9 && b.t < 0.8) {
-      const r0 = Math.min(0.065, 0.01 + 0.012 * L) * (b.order ? 0.6 : 1)
-      limb([0, 0.35, 0.7, 0.95].map(s => at(b, s)), r0, r0 * 0.25, 3)
+    if (hero && L > 1.3 && b.t < 0.65 && b.order === 0) {
+      const r0 = Math.min(0.065, 0.01 + 0.012 * L)
+      limb([0, 0.45, 0.9].map(s => at(b, s)), r0, r0 * 0.25, 3)
     }
     if (spec.form === 'pine') {
       // Pine limbs are open: bare wood inside, needles in dense crossed tufts toward each
       // tip and on short side twigs, so the crown is clumped with sky between clumps.
-      const tuft = (root: Vec, dir: Vec, length: number, tone: number) => {
+      const tuft = (root: Vec, dir: Vec, length: number, tone: number, cards: number) => {
         const path = (s: number) => add(add(root, dir, s * length), v3(0, 1, 0), 0.12 * length * s * s)
-        const half = length * 0.42
-        for (const roll of hero ? [0.2, 1.75] : [0.9]) {
-          sprayCard(path, 0, 1, s => half * (0.55 + 0.45 * Math.sin(Math.PI * (0.15 + 0.85 * s))), roll + (random() - 0.5) * 0.4,
-            0.3, 2, tone, 1)
+        const half = length * 0.55
+        // Three cards a third of a turn apart: from any side at least one faces the eye.
+        const spin = random() * Math.PI
+        for (let c = 0; c < cards; c++) {
+          const roll = c * Math.PI / cards
+          sprayCard(path, 0, 1, s => half * (0.6 + 0.4 * Math.sin(Math.PI * (0.15 + 0.85 * s))), roll + spin,
+            0.25, 2, tone, 1)
         }
       }
-      const endDir = tangentAt(b, 0.85)
-      tuft(path(0.62), endDir, L * 0.45 + 0.4, b.tone)
-      const twigs = Math.max(1, Math.round(L / (hero ? 1.1 : 1.8)))
+      // A fan of tufts at the limb's end, as a pine shoot forks into its candles.
+      const endDir = tangentAt(b, 0.9)
+      const flatEnd = norm(v3(endDir.x, 0, endDir.z))
+      const tipLen = Math.min(1.2, L * 0.28 + 0.35)
+      tuft(path(0.72), endDir, tipLen, b.tone, hero ? 3 : 2)
+      for (const side of [-1, 1]) {
+        const d = norm(add(turn(flatEnd, side * lerp(0.5, 0.8, random()), -0.25), endDir, 0.5))
+        tuft(path(lerp(0.62, 0.72, random())), d, tipLen * lerp(0.7, 0.9, random()), b.tone * 0.95, hero ? 2 : 1)
+      }
+      const twigs = Math.max(1, Math.round(L / (hero ? 0.55 : 1.0)))
       for (let k = 0; k < twigs; k++) {
-        const s = lerp(0.3, 0.8, (k + 0.5) / twigs)
+        const s = lerp(0.25, 0.7, (k + 0.5) / twigs)
         const flat = norm(v3(tangentAt(b, s).x, 0, tangentAt(b, s).z))
         const hand = k % 2 ? 1 : -1
         const angle = hand * lerp(0.6, 1.1, random())
-        const dir = norm(v3(flat.x * Math.cos(angle) - flat.z * Math.sin(angle), lerp(0.1, 0.45, random()),
+        const dir = norm(v3(flat.x * Math.cos(angle) - flat.z * Math.sin(angle), lerp(0.15, 0.5, random()),
           flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
-        const reach = Math.min(1.6, L * lerp(0.25, 0.4, random()))
-        if (hero) limb([path(s), add(path(s), dir, reach * 0.5)], 0.02, 0.008, 3)
-        tuft(add(path(s), dir, reach * 0.35), dir, reach * 0.9 + 0.3, b.tone * 0.92)
+        const reach = Math.min(1.1, L * lerp(0.2, 0.32, random()))
+        if (hero) limb([path(s), add(path(s), dir, reach * 0.4)], 0.018, 0.008, 3)
+        tuft(add(path(s), dir, reach * 0.3), dir, reach * 0.9 + 0.3, b.tone * 0.92, hero ? 2 : 1)
       }
       continue
     }
@@ -462,6 +494,10 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       // Overlap neighbours so the bough has no gaps along its length.
       const s0 = Math.max(0, inner + k * span - span * 0.3)
       const s1 = Math.min(1, inner + (k + 1) * span + span * 0.2)
+      // The lowest boughs sit where a vehicle passes the trunk. Keep only their outer
+      // sprays, so it brushes through foliage instead of passing through a solid core.
+      const low = b.points[0].y < LOW_BOUGH
+      if (low && s1 < 0.55) continue
       const cardLen = (s1 - s0) * L
       const outer = (k + 1) / n
       const mid = path((s0 + s1) / 2)
@@ -476,17 +512,17 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       const flat = norm(v3(tangent.x, 0, tangent.z))
       // Side sprays reach into the gap between boughs and droop, so a bough is a deep
       // drooping mass from the side, not a flat plate seen edge on.
-      const sideCount = hero ? 2 : (cardLen > 0.8 ? 1 : 0)
+      const sideCount = hero ? (cardLen > 0.6 ? 2 : 1) : (cardLen > 0.8 ? 1 : 0)
       for (let m = 0; m < sideCount; m++) {
         const hand = (m === 0 ? 1 : -1) * (k % 2 ? 1 : -1)
         const root = path(lerp(s0, s1, lerp(0.15, 0.5, random())))
         const angle = hand * lerp(0.75, 1.2, random())
         const length = Math.max(cardLen * 0.55, Math.min(2.4, gapHalf * lerp(0.95, 1.25, random()))) * (hero ? 1 : 1.15)
         branchlet(root, turn(flat, angle, lerp(0.25, 0.6, random())), length, lerp(0.15, 0.35, random()),
-          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, 2)
+          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > 1.1 ? 3 : 2)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
-      if (b.t < 0.75 && (k + b.order) % 2 === 0 && cardLen > 0.35) {
+      if (!low && b.t < 0.75 && (k + b.order) % (hero ? 3 : 2) === 0 && cardLen > 0.35) {
         const root = path(lerp(s0, s1, 0.55))
         const length = Math.min(1.4, cardLen * lerp(0.7, 1.0, random())) * (hero ? 1 : 1.2)
         branchlet(root, turn(flat, (random() - 0.5) * 0.6, lerp(1.1, 1.9, random())), length, 0.1,

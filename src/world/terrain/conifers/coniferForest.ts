@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { Discard, Fn, If, cameraPosition, float, length, positionWorld, texture, uniform, uv } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
+import { sprayOpacity } from './coniferMaterial'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { bakeImpostors, ditherThreshold, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
@@ -46,6 +47,7 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'pine', seed: 5, stem: PINE_STEM },
   { form: 'pine', seed: 6, stem: PINE_STEM },
   { form: 'krum', seed: 7, stem: KRUM_STEM },
+  { form: 'hemlock', seed: 8, stem: PINE_STEM },
 ]
 
 export type ConiferKind = 'fir' | 'pine' | 'krum'
@@ -54,8 +56,10 @@ export type ConiferKind = 'fir' | 'pine' | 'krum'
 export function coniferVariant(kind: ConiferKind, scale: number, hash: number): number {
   if (kind === 'krum') return 6
   if (scale < 0.5) return 3
-  if (kind === 'pine') return 4 + ((hash >>> 3) & 1)
-  if (scale > 1.36) return 2
+  // The hemlock slot is mountain hemlock, with one pine in eight until the pine reads as one.
+  if (kind === 'pine') return [7, 7, 7, 7, 7, 7, 7, 4 + ((hash >>> 6) & 1)][(hash >>> 3) & 7]
+  // Old growth only among the very largest, and not all of them.
+  if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
   return (hash >>> 3) & 1
 }
 
@@ -146,7 +150,7 @@ export class ConiferForest {
     if (!midMaterial.userData.coniferFade) midMaterial.userData.coniferFade = Fn(() => {
       const fade = length(positionWorld.sub(cameraPosition)).sub(near).div(band).clamp()
       If(fade.greaterThan(ditherThreshold()), () => { Discard() })
-      return texture(atlas, uv()).a
+      return sprayOpacity(atlas)
     })()
     midMaterial.opacityNode = midMaterial.userData.coniferFade
     midMaterial.alphaTest = CONIFER_ALPHA_CUTOFF

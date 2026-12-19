@@ -52,6 +52,18 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
 
 export const sierraLakeLook = {
   extinction: 0.49,
+  /**
+   * The Sierra lake is drawn as a 'sea' surface, so it inherits the ocean's spill foam, roll lines
+   * and wind caps. A calm mountain lake has none of those (#762, the owner's reference): keep only
+   * a faint trace, enough for a lap at a sandy edge, and none of the pale curves and blotches.
+   */
+  foamKeep: 0.12,
+  /**
+   * Highest specular roughness on the lake. The water's roughness rises with distance (specular
+   * anti-aliasing), which on a calm lake seen from above spreads the sun into a white sheet over
+   * the whole basin (#762). Capped, the sun stays a small, bright reflection.
+   */
+  maxRoughness: 0.14,
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
     const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
@@ -73,8 +85,10 @@ export const sierraLakeLook = {
   body(body: N, depth: N, foam: N): N {
     // The recipe's low body scatter keeps the bed clear. Lift green in the water that
     // does scatter, with a little less lift in the deeper basin and none on white foam.
+    // #762: the reference lake is dark blue-green in depth and clear over the bed in the shallows;
+    // the former 1.8 to 2.2 times green lift read as milky turquoise. Keep only a slight green.
     const shallows = smoothstep(0.04, 0.34, depth).mul(float(1).sub(smoothstep(1.4, 5, depth)))
-    const gain = mix(vec3(1.17, 1.76, 1.28), vec3(1.28, 2.20, 1.47), shallows)
+    const gain = mix(vec3(1.0, 1.06, 1.02), vec3(1.0, 1.12, 1.04), shallows)
     return vec3(body).mul(mix(gain, vec3(1), foam))
   },
   /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */

@@ -250,19 +250,19 @@ const srgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255
 /** Raw atlas levels: level 0 plus coverage-preserving mips, RGBA8 sRGB. Pure, for tests. */
 export function coniferAtlasLevels(): { data: Uint8Array; width: number; height: number }[] {
   const c = new Canvas()
-  const fir = { dark: srgb(0x2b4a30), mid: srgb(0x467049), light: srgb(0x6a935c), wood: srgb(0x5b4636) }
+  const fir = { dark: srgb(0x2d5133), mid: srgb(0x467c46), light: srgb(0x67a055), wood: srgb(0x5b4636) }
   drawFlatSpray(c, SPRAY.fir, 7621, {
     needle: 8, needleWidth: 1.6, branchletStep: 14,
     envelope: t => Math.min(1, t / 0.32) ** 0.6 * (1 - Math.max(0, (t - 0.45) / 0.55) ** 1.6) * 0.98 + 0.08,
-    ...fir, tip: srgb(0x97b86a),
+    ...fir, tip: srgb(0x9cc660),
   })
   drawFlatSpray(c, SPRAY.young, 7622, {
     needle: 9, needleWidth: 1.7, branchletStep: 13,
     envelope: t => Math.min(1, t / 0.25) ** 0.5 * (1 - Math.max(0, (t - 0.5) / 0.5) ** 1.8) + 0.1,
-    dark: srgb(0x29452a), mid: srgb(0x44703f), light: srgb(0x6a9452), tip: srgb(0x9bbb63), wood: srgb(0x6b5440),
+    dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
   })
-  drawPineTufts(c, SPRAY.pine, 7623, srgb(0x2b4127), srgb(0x4d6a36), srgb(0x7f9551), srgb(0x6a4e38))
-  drawBark(c, BARK.fir, 7624, srgb(0x8a7f78), srgb(0x3a2b25), 7)
+  drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
+  drawBark(c, BARK.fir, 7624, srgb(0x93766a), srgb(0x3e2a22), 7)
   drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
 
   // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
