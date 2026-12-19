@@ -34,10 +34,12 @@ import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
+import { ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
   sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 
@@ -60,6 +62,8 @@ export const SPECIES = {
   alpineKrum: 9,
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
+/** The zoned Sierra forest's tree kinds (sierraForest.ts SIERRA_ZONE_TREES) as species. */
+const SIERRA_TREE_SPECIES: Record<SierraTreeKind, number> = { fir: SPECIES.alpineFir, hemlock: SPECIES.alpineHemlock, krum: SPECIES.alpineKrum }
 
 const GROVE_CORE = 25
 const GROVE_EDGE = 36
@@ -286,8 +290,13 @@ export const forestPass: TerrainPass = {
     const worldSize = data.size
     const half = worldSize * 0.5
     const invCell = 1 / data.cell
+    // Elevation zones (#762) from Alpine revision 1: trees by band, up to a tree limit that follows the terrain.
+    // Earlier revisions keep their forest exactly, so saved worlds keep their collision.
+    const zoned = sierra && alpineRevision(data.settings) >= 1
+    const top = zoned ? zoneTop(data) : L.summitHeight
+    const zoneFloor = top * ZONE_BANDS.montane * 0.7
     // Trees thin out toward the tree line, well below the snow.
-    const treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
+    const treeLine = zoned ? sierraZoneTreeCeiling(top) : sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
     const lake = data.lava.lake
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
@@ -377,10 +386,16 @@ export const forestPass: TerrainPass = {
         if (y < (sierra ? SIERRA_PLANT_HEIGHT : MIN_PLANT_HEIGHT)) continue
         let yFactor = 0
         let stand = 0, bank = 0
+        let zoneSite: SierraZoneSite | undefined
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
           bank = sierraBankCover(x, y, z)
+          // Above the valley floor, the band (by height, aspect and shelter) sets density.
+          if (zoned && !site && y > zoneFloor) {
+            zoneSite = sierraZoneSite((qx, qz) => s.heightAt(qx, qz), x, y, z, top, maskSeed)
+            stand = sierraZoneStand(stand, zoneSite, x, z, maskSeed)
+          }
           if (!site && roll >= stand * cover && pick >= SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) continue
         } else if (ascent) {
           if (y > treeLine || roll >= cover) continue
@@ -445,8 +460,16 @@ export const forestPass: TerrainPass = {
             scale = growth * 0.82
           } else {
             if (roll >= stand * cover) continue
-            species = stunted ? SPECIES.alpineKrum : pick < 0.57 ? SPECIES.alpineFir : SPECIES.alpineHemlock
-            scale = growth * (y > 275 ? 0.78 : 1.04)
+            if (zoned) {
+              // Species and size by band (sierraForest.ts SIERRA_ZONE_TREES); the valley floor is the old growth.
+              const tree = sierraZoneTree(zoneSite ?? { point: { elevation: 0, zone: 'valley', within: 0 }, shelter: 0, slope: 0 }, pick, growth)
+              if (!tree) continue
+              species = SIERRA_TREE_SPECIES[tree.kind]
+              scale = tree.scale
+            } else {
+              species = stunted ? SPECIES.alpineKrum : pick < 0.57 ? SPECIES.alpineFir : SPECIES.alpineHemlock
+              scale = growth * (y > 275 ? 0.78 : 1.04)
+            }
           }
           minNormal = y > 275 ? 0.76 : 0.80
           // Shore plants can anchor between the stones of the moraine.
