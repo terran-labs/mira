@@ -335,6 +335,14 @@ export const coverNightLife = defineParam({ id: 'cover.nightLife', label: 'Firef
  */
 export const coverUndergrowth = defineParam({ id: 'cover.undergrowth', label: 'Ferns, shrubs, short sward and litter', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 
+/**
+ * Where plants start to thin with distance on the glacial Alpine lake (#762), as a share of each
+ * layer's reach: each plant is gone somewhere between this and 0.95 of it. Every other world thins
+ * from 0.5. A row of PRESET_TABLE in core/quality.ts: later on the levels that can afford it, so banks
+ * seen across the water keep their cover. Changes no instance count, only how much of each is drawn.
+ */
+export const coverLakeThin = defineParam({ id: 'cover.lakeThin', label: 'Lake cover thins from (share of reach)', group: 'Graphics', scope: 'client', default: 0.72, min: 0.5, max: 0.9, step: 0.01 })
+
 /** The glacial Alpine lake's open meadow grass (#762): 0 leaves only the bank turf, 1 a full sward. */
 export const sierraMeadowGrass = defineParam({
   id: 'terrain.sierraMeadowGrass', label: 'Alpine lake meadow grass', group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1.5, step: 0.05,
@@ -358,6 +366,9 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
 const reachScale = uniform(1).setGroup(renderGroup)
+/** Where plants start to thin, as a share of the reach, and the span over which they go (coverLakeThin). */
+const thinStart = uniform(0.5).setGroup(renderGroup)
+const thinSpan = uniform(0.45).setGroup(renderGroup)
 const invReachScale = uniform(1).setGroup(renderGroup)
 const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
   const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
@@ -2120,7 +2131,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
     If(inView, () => {
       const dReach = drawnReach.toVar()
-      const goneAt = pick.mul(0.45).add(0.5).mul(dReach).toVar()
+      const goneAt = pick.mul(thinSpan).add(thinStart).mul(dReach).toVar()
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
@@ -3096,6 +3107,18 @@ export class GroundCover implements System {
             shoreField(x, z, ground.y, sea, shore)
             forestFloor?.(x, z, floor)
             const pick = unit(hash, 11)
+            if (spec.forestFloor === 'bankSward') {
+              // Bank sward (#762): a coarser, longer-reaching mat on the lake's banks only, so a bank
+              // seen from the water at 15 to 40 m reads as grass rather than spaced tufts on soil.
+              if (shore.open || shore.gravel > 0.4 || shore.bank < 0.2) return 0
+              const cover = smoothstep(-0.3, 0.05, swardPatch(x, z))
+              const chance = Math.min(0.8, meadowGrass * underAmount * shore.bank * cover * Math.max(0.4, floor.soil)
+                * (1 - 0.6 * smoothstep(0.45, 0.85, floor.shelter)))
+              if (unit(hash, 22) >= chance) return 0
+              plant.scale = 1.15 + 0.4 * unit(hash, 2)
+              setTint(plant, floor.dry > 0.5 ? 0xece4c0 : 0xdcecc6, 0.18, hash)
+              return 0
+            }
             if (spec.forestFloor === 'sward') {
               if (shore.open || shore.gravel > 0.4) return 0
               const patch = swardPatch(x, z)
@@ -3307,6 +3330,7 @@ export class GroundCover implements System {
     this.plantedCaptureReach = captureGroundCoverReach.value
     this.plantedSierraSea = glacial ? seaLevel() : undefined
     this.plantedUndergrowth = coverUndergrowth.value
+    this.lakeWorld = glacial
     this.plantedMeadowGrass = sierraMeadowGrass.value
     this.plantedSierraUnder = sierraUndergrowth.value
     this.puddlesStale = true
@@ -3366,6 +3390,8 @@ export class GroundCover implements System {
   private plantedCaptureReach = 0
   private plantedSierraSea?: number
   private plantedUndergrowth = 1
+  /** This world is the glacial Alpine lake, whose cover thins later with distance (coverLakeThin). */
+  private lakeWorld = false
   private plantedMeadowGrass = 1
   private plantedSierraUnder = 1
 
@@ -3392,6 +3418,8 @@ export class GroundCover implements System {
   private lastFootBlend = 0
 
   update(dt = 1 / 60): void {
+    const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
+    if (thinStart.value !== start) { thinStart.value = start; thinSpan.value = 0.95 - start }
     this.updateLayers(dt)
     // After every layer has written its batches this frame (and whatever the early returns skipped).
     this.merged?.sync()
