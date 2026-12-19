@@ -77,7 +77,7 @@ export interface MemberSpec {
   scale: number
   /** Seconds this member waits after the leader sets off. */
   lag: number
-  /** Metres out from the leader's line it walks, on whichever side keeps clear of the leader's next turn. The lag puts it behind. */
+  /** Metres to the leader's right it walks. The lag puts it behind. A leader turning right round swings left, away from its followers. */
   side: number
 }
 
@@ -331,7 +331,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean): 
  * smoothed line would leave ground with `need` metres of clearance.
  */
 function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, hz: number,
-  turn: number, look: number, ds: number, need: number): CreaturePath | undefined {
+  turn: number, look: number, ds: number, need: number, shy = 0): CreaturePath | undefined {
   const count = points.length / 2
   const cum = [0]
   for (let i = 1; i < count; i++) {
@@ -362,7 +362,8 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     if (q >= total && d < ds * 1.2) break
     const cross = d > 0 ? (hx * dz - hz * dx) / d : 0
     const dot = d > 0 ? (hx * dx + hz * dz) / d : 1
-    let bend = dot < 0 ? (cross < 0 ? -1 : 1) / turn : 2 * cross / Math.max(d, look * .5)
+    // Turning right round, a leader swings away from the side its followers stand on.
+    let bend = dot < 0 ? (shy ? -shy : cross < 0 ? -1 : 1) / turn : 2 * cross / Math.max(d, look * .5)
     bend = Math.max(-1 / turn, Math.min(1 / turn, bend))
     const nx = hx - hz * bend * ds, nz = hz + hx * bend * ds
     const inv = 1 / Math.sqrt(nx * nx + nz * nz)
@@ -575,7 +576,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (!points) break
             points[0] = x; points[1] = z
             if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
-            path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
+            path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             if (path) break
           }
           if (!path) { failed = to; break }
@@ -608,16 +609,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         }
       }
       built.push({ spec: member, legs, x: startX, z: startZ, hx: 1, hz: 0, seed: subSeed(seed, 700 + m) })
-      if (!m && failed < 0) {
-        // Which side the followers keep on the way to each stop: the side the leader turns
-        // away from when it leaves, so it never walks back through them.
-        for (let s = 0; s < stops.length; s++) {
-          const arriving = legs[(s + stops.length - 1) % stops.length].path, leaving = legs[s].path
-          const e = arriving.n - 1, i = Math.min(leaving.n - 1, Math.round(3 / leaving.ds))
-          const turn = arriving.hx[e] * (leaving.z[i] - leaving.z[0]) - arriving.hz[e] * (leaving.x[i] - leaving.x[0])
-          mirrors.push(turn > 0 ? -1 : 1)
-        }
-      }
+      if (!m) for (let s = 0; s < stops.length; s++) mirrors.push(1)
     }
     if (failed < 0) {
       // The shared timetable: linger, then a window long enough for the slowest member.
