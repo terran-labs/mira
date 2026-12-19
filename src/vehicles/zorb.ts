@@ -204,13 +204,13 @@ const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
 const PULSE_EASE = 7
 
-type PulseListener = (ball: ZorbBall, centre: THREE.Vector3) => void
+type PulseListener = (ball: ZorbBall | null, centre: THREE.Vector3) => void
 const pulseListeners = new Set<PulseListener>()
 const pulseCentreScratch = new THREE.Vector3()
 /**
  * Called on every hop's pulse, on every client that sees it (the owner, remote copies and
- * bots alike), with the ball and its world centre. For a future pulse sound; nothing listens
- * yet. Returns the unsubscribe function.
+ * bots alike), with the ball (or null for a standalone planetary wildlife shield) and its
+ * world centre. Returns the unsubscribe function.
  */
 export function onZorbPulse(listener: PulseListener): () => void {
   pulseListeners.add(listener)
@@ -223,7 +223,7 @@ export function onZorbPulse(listener: PulseListener): () => void {
  */
 export function emitZorbPulse(centre: THREE.Vector3): void {
   pulseCentreScratch.copy(centre)
-  for (const listener of pulseListeners) listener(null as unknown as ZorbBall, pulseCentreScratch)
+  for (const listener of pulseListeners) listener(null, pulseCentreScratch)
 }
 
 /**
