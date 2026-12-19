@@ -2923,11 +2923,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const withIce = (r: GroundNode) => biomeAscent
       ? mix(r, float(0.34), base.ascentIce.mul(curSnow).mul(float(1).sub(paved)))
       : r
-    // Glacier-polished patches on Sierra granite (#762), ten metres and more across, break up
-    // the sun's highlight on bare rock. Reuses the 11 m noise; no new taps.
+    // Bare Sierra granite is matte (#762), with small glacier-polished patches that break up
+    // the sun's highlight. Reuses the 11 m noise; no new taps.
     const granite = curAscentGranite
     const withAscentIce = (r: GroundNode) => biomeGranitic && granite
-      ? mix(withIce(r), float(0.66), smoothstep(0.45, 0.72, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.6))
+      ? mix(max(withIce(r), mix(withIce(r), float(0.93), vec4(granite).w)), float(0.7),
+          smoothstep(0.55, 0.75, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.5))
       : withIce(r)
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
@@ -3338,7 +3339,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
       curGraniteFace = biomeGranitic
-        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine).toVar()
+        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine, pDx, pDy).toVar()
         : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
