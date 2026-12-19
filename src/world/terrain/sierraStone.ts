@@ -180,7 +180,7 @@ export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNo
  * multiplier in xyz and shading relief in metres in w; the ground computes it once per pixel
  * and shares it between colour and normal.
  *
- * - Ledges: wavy bands about 55 m tall, warped by a plate field, rise up every face. Each band
+ * - Ledges: wavy bands about 90 m tall, warped by a plate field, rise up every face. Each band
  *   ends at a lip, which is an exfoliation step in the relief and the edge of a plate of its
  *   own tone.
  * - Stains: three widths, about 1.5, 5 and 20 m. They start under a lip and fade toward the
@@ -190,7 +190,8 @@ export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNo
  *
  * Each field is drawn on the face's own plane: across the slope by a world axis, down it by
  * height alone, so streaks run down the fall line on any wall or slab whatever its bearing.
- * No texture reads. 2D noise taps per projection: four on phones, six on rich tiers; a face
+ * No texture reads. 2D noise taps per projection: three on phones, four on rich tiers, plus
+ * the shared sheet-joint field; a face
  * takes one projection, or both in a narrow band near the diagonal. Gentle ground takes none.
  */
 export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode, broad: GroundNode,
@@ -205,7 +206,7 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const at = vec3(p).add(vec3(phase).mul(61)).toVar()
       const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
       const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
-      // a: streaks (5 m), seeps (20 m), unused, plates. b: fine streaks (1.5 m), cross joints.
+      // a: streaks (5 m), seeps (20 m), unused, plates. b: fine streaks (1.5 m).
       // The sheet joints come from graniteSheetJoint, shared with the snow's ledges.
       const fields = (across: GroundNode) => {
         const a = float(across), y = float(at.y)
@@ -216,10 +217,7 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
             float(0),
             mx_noise_float(vec2(a.mul(0.011), y.mul(0.016)).add(203)),
           ),
-          b: rich ? vec2(
-            mx_noise_float(vec2(a.mul(0.33), y.mul(0.008)).add(13)),
-            mx_noise_float(vec2(a.mul(0.006), y.mul(0.03)).add(87)),
-          ) : vec2(0, 1),
+          b: rich ? vec2(mx_noise_float(vec2(a.mul(0.33), y.mul(0.008)).add(13)), 0) : vec2(0),
         }
       }
       const fa = vec4(0).toVar(), fb = vec2(0).toVar()
@@ -237,10 +235,10 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const sheet = float(graniteSheetJoint(p, normal, phase)).toVar()
 
       // Ledge bands: height rises through each band; t runs from 0 at its foot to 1 at its lip.
-      const band = float(55).mul(float(broad).mul(0.3).add(1)).toVar()
+      const band = float(90).mul(float(broad).mul(0.3).add(1)).toVar()
       const q = float(at.y).add(fa.w.mul(30)).div(band).toVar()
       const t = q.fract().toVar()
-      const lip = max(float(1.5), foot.mul(2)).div(band).min(0.3).toVar()
+      const lip = max(float(4), foot.mul(3)).div(band).min(0.35).toVar()
       const step = t.mul(float(1).sub(smoothstep(float(1).sub(lip), 1, t))).toVar()
       // Streaks begin just under the lip and fade toward the band's foot.
       const head = smoothstep(0, 0.8, t).mul(float(1).sub(smoothstep(float(1).sub(lip.mul(1.5)), 1, t)))
@@ -263,13 +261,17 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       const ink = (field: GroundNode, w: GroundNode) => float(1).sub(smoothstep(w.mul(0.35), w, float(field).abs()))
         .mul(float(0.05).div(w).min(1))
       // Broken into segments tens of metres long that taper rather than stop.
-      const cracks = ink(sheet, width).mul(smoothstep(0.25, 0.55, slope))
+      const cracks = ink(sheet, width).mul(smoothstep(0.35, 0.6, slope))
         .mul(smoothstep(-0.6, 0.3, float(mid))).toVar()
-      if (rich) cracks.assign(max(cracks, ink(fb.y, width.mul(1.4)).mul(0.3).mul(steep)))
 
       // Plates: each band and each side of a joint takes its own tone.
-      const plateId = q.floor().add(smoothstep(-0.1, 0.1, sheet).mul(7)).add(1024)
-      const plate = hash(plateId.toUint()).sub(0.5).mul(float(1).sub(smoothstep(2, 8, foot))).toVar()
+      // Blend across both the lip and the joint so no plate edge draws a line of its own.
+      const plateId = q.floor().add(1024)
+      const across = smoothstep(-0.25, 0.25, sheet)
+      const plateA = mix(hash(plateId.toUint()), hash(plateId.add(517).toUint()), across)
+      const plateB = mix(hash(plateId.sub(1).toUint()), hash(plateId.add(516).toUint()), across)
+      const plate = mix(plateB, plateA, smoothstep(0, 0.3, t)).sub(0.5)
+        .mul(float(1).sub(smoothstep(2, 8, foot))).toVar()
       const tone = vec3(plate.mul(0.18).add(1)).mul(mix(vec3(0.94, 0.95, 0.97), vec3(1.04, 1.02, 0.99), smoothstep(-0.2, 0.2, sheet)))
       const lichen = smoothstep(0.25, 0.7, float(mid)).mul(float(1).sub(steep.mul(0.6))).mul(0.35)
       const colour = tone
@@ -277,7 +279,9 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
         .mul(float(1).sub(cracks.mul(0.75)))
         .mul(mix(vec3(1), vec3(0.78, 0.8, 0.7), lichen))
       // Relief in metres: a step at each lip, a groove at each joint.
-      const relief = step.sub(0.5).mul(2.4).mul(wallMask).sub(cracks.mul(1.6))
+      // Exfoliation steps read on domes and slabs; sheer walls keep only a faint lip.
+      const dome = smoothstep(0.1, 0.25, slope).mul(float(1).sub(smoothstep(0.5, 0.75, slope)).mul(0.75).add(0.25))
+      const relief = step.sub(0.5).mul(2).mul(dome).sub(cracks.mul(1.6))
       out.assign(vec4(colour, relief))
     })
     return out
@@ -408,7 +412,7 @@ export function sierraLandColour(
   // Faces turned from the sun see only the blue sky, which made shaded granite read cold blue
   // (worst on phones). Lean them warm, as light bounced from sunlit rock and ground would.
   const litGranite = granitic && sunward
-    ? granite.mul(mix(vec3(1.12, 1.0, 0.86), vec3(1.05, 1.02, 0.96), sunward))
+    ? granite.mul(mix(vec3(1.06, 1.0, 0.93), vec3(1.05, 1.02, 0.96), sunward))
     : granite
   const dryGranite = granitic && face ? litGranite.mul(vec4(face).xyz) : litGranite
   const alpine = smoothstep(float(summit).mul(0.43), float(summit).mul(0.69),
