@@ -253,6 +253,30 @@ function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, 
   }
 }
 
+/** Lower any sample more than `step` metres above a neighbour, so no face is steeper than a
+ * deliberate cliff band across one cell. Only lowers, wraps across the tile, and leaves the
+ * duplicated last row and column equal to the first. */
+function limitSteps(heights: Float32Array, n: number, step: number) {
+  const m = n - 1
+  for (let pass = 0; pass < 8; pass++) {
+    let changed = false
+    for (const dir of [1, -1]) {
+      for (let k = 0; k < m * m; k++) {
+        const idx = dir === 1 ? k : m * m - 1 - k
+        const j = Math.floor(idx / m), i = idx - j * m
+        const at = j * n + i
+        const l = j * n + (i + m - 1) % m, r = j * n + (i + 1) % m
+        const u = ((j + m - 1) % m) * n + i, d = ((j + 1) % m) * n + i
+        const limit = Math.min(heights[l], heights[r], heights[u], heights[d]) + step
+        if (heights[at] > limit) { heights[at] = Math.fround(limit); changed = true }
+      }
+    }
+    if (!changed) break
+  }
+  for (let j = 0; j < n; j++) heights[j * n + m] = heights[j * n]
+  for (let i = 0; i < n; i++) heights[m * n + i] = heights[i]
+}
+
 /** Keep metre scale at the water. Fold the outer divide into the available tile,
  * including the opposite flank where adjacent copies of the valley meet. */
 export const sierraBasinPass: TerrainPass = {
@@ -330,6 +354,14 @@ export const sierraBasinPass: TerrainPass = {
         if (shapeInlet && Math.abs(x) >= 20 && Math.abs(x) < 36) y = shapeInlet(x, z, y)
         heights[j*n+i] = y
         if(y>summit){summit=y;sx=x;sz=z}
+      }
+    }
+    if (rock) {
+      limitSteps(heights, n, 60)
+      summit = -Infinity
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const y = heights[j * n + i]
+        if (y > summit) { summit = y; sx = i * cell - half; sz = j * cell - half }
       }
     }
     layout.summitHeight = summit
