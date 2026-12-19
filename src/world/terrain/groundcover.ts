@@ -1448,6 +1448,8 @@ class Layer {
 
   /** How many plants of each shape this layer draws now, full and far shapes together. */
   get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0)) }
+  /** Slots where something grows, drawn or not (for diagnostics). */
+  get planted(): number { return this.activeCount }
 
   /** Filter planet-wide clearance lists once per treadmill block shift instead of per grass cell. */
   private refreshNearClearances(lowX: number, lowZ: number): void {
@@ -2769,10 +2771,11 @@ export class GroundCover implements System {
   }
 
   /** How many plants each layer draws now, and whether every layer has caught up with the camera. */
-  stats(): { drawn: number[]; near: number[]; shapes: number[][]; settled: boolean } {
+  stats(): { drawn: number[]; near: number[]; shapes: number[][]; planted: number[]; settled: boolean } {
     return {
       drawn: this.layers.map((l) => l.drawn), near: this.layers.map((l) => l.drawnNear),
       shapes: this.layers.map((l) => l.drawnByShape),
+      planted: this.layers.map((l) => l.planted),
       settled: this.layers.every((l) => l.settled),
     }
   }
