@@ -7,7 +7,11 @@
  *
  *   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir>
  *     [--seeds 373048,1] [--views lake,fir] [--phone] [--before <earlier out dir>]
- *     [--clip <view> --seconds N] [--discover] [--timeout 170]
+ *     [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout 170]
+ *
+ * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot and meadow
+ * on request. Every frame line and sheet caption carries the revision and relief the world was
+ * built with, read back from the generated terrain; --require-revision N exits non-zero below N.
  *
  * It refuses to start unless the heavy queue (tools/heavy.py) is one of its ancestor processes,
  * and only one darkroom job runs at a time (a lock in /tmp/alpine-darkroom.lock holds its PID).
@@ -52,6 +56,8 @@ const VIEWS = {
   shore: 'Shoreline at water level along the bank',
   valley: 'High lookout down the valley',
   alpine: 'Above the treeline',
+  wallfoot: 'Foot of the big wall, looking up',
+  meadow: 'Deer meadow toward the shore',
 }
 
 /**
@@ -59,6 +65,9 @@ const VIEWS = {
  * feature/762-alpine-next at 4aab0822c and chosen by eye; keep them when the art changes so
  * before and after frames match. Re-bake only when the landform itself moves.
  */
+/** Where to search for a view on a seed, when a builder names a spot. */
+const HINTS = { 373048: { wallfoot: [-240, -432] } }
+
 const POSES = {
   1: {
     lake: { from: [1.67,4.34,-4.16], target: [158.58,177.29,-870.06], fov: 62 },
@@ -68,6 +77,8 @@ const POSES = {
     shore: { from: [61.99,0.45,-254.32], target: [93.19,1.5,-203.07], fov: 66 },
     valley: { from: [-357.36,117.24,-334.61], target: [233.93,15,-89.69], fov: 62 },
     alpine: { from: [-288.33,435.3,-482.05], target: [12.19,174.12,-181.53], fov: 62 },
+    wallfoot: { from: [-86.97,26.65,-599.94], target: [-35.23,70.4,-621.37], fov: 70 },
+    meadow: { from: [21.52,4.05,17.36], target: [7.69,2.48,-3.42], fov: 60 },
   },
   373048: {
     lake: { from: [-1.41,4.41,-3.42], target: [159.94,177.24,-848.15], fov: 62 },
@@ -77,12 +88,14 @@ const POSES = {
     shore: { from: [77.26,0.45,-305.94], target: [72.29,1.5,-246.15], fov: 66 },
     valley: { from: [-333.72,134.56,-311.8], target: [183.66,15,-97.5], fov: 62 },
     alpine: { from: [-204.81,292.93,-468.88], target: [-10.36,117.17,-177.87], fov: 62 },
+    wallfoot: { from: [-173.69,27.46,-357.15], target: [-184.04,58.72,-395.79], fov: 70 },
+    meadow: { from: [23.18,4.05,15.52], target: [6.83,2.48,-3.97], fov: 60 },
   },
 }
 
-const usage = 'Usage: node tools/alpine-darkroom.mjs --worktree <path> --out <dir> [--seeds 373048,1] [--views a,b] [--phone] [--before <dir>] [--clip <view> --seconds N] [--discover] [--timeout s]'
+const usage = 'Usage: tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir> [--seeds 373048,1] [--views a,b] [--phone] [--before <dir>] [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout s]'
 function parseArgs(argv) {
-  const o = { seeds: [373048, 1], views: Object.keys(VIEWS), phone: false, discover: false, timeout: 170, seconds: 8 }
+  const o = { seeds: [373048, 1], views: ['lake', 'westwall', 'fir', 'grove', 'shore', 'valley', 'alpine'], phone: false, discover: false, timeout: 170, seconds: 8 }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value\n${usage}`); return v }
     if (a === '--worktree') o.worktree = next()
@@ -95,6 +108,7 @@ function parseArgs(argv) {
     else if (a === '--seconds') o.seconds = Number(next())
     else if (a === '--discover') o.discover = true
     else if (a === '--timeout') o.timeout = Number(next())
+    else if (a === '--require-revision') o.requireRevision = Number(next())
     else throw new Error(`Unknown argument ${a}\n${usage}`)
   }
   if (!o.worktree || !o.out) throw new Error(usage)
@@ -158,6 +172,7 @@ async function freePort() {
 }
 
 let room = null, vite = null, browser = null
+let exitCode = 0
 const owned = [] // PIDs this process started, for the record
 async function stopAll() {
   try { await browser?.close() } catch {}
@@ -202,7 +217,7 @@ async function startServers() {
 }
 
 /** In page: find a pose for each named view on this terrain. Deterministic for a seed. */
-function discoverPoses(names) {
+function discoverPoses(names, hints = {}) {
   const { terrain } = window.mira
   const data = terrain.data
   const h = (x, z) => terrain.heightAt(x, z)
@@ -367,6 +382,63 @@ function discoverPoses(names) {
     }
     if (best) poses.alpine = best; else notes.alpine = 'No open ground above the treeline'
   }
+  if (names.includes('wallfoot')) {
+    // Stand on near-level drivable floor with a wall rising sharply 40 to 60 m ahead, and look
+    // up it at about 38 degrees. A hint (x, z) searches around that spot; otherwise around the lake.
+    const centre = hints.wallfoot ?? lakeC, reach = hints.wallfoot ? 250 : 500
+    const slope = (x, z) => Math.hypot(h(x + 2, z) - h(x - 2, z), h(x, z + 2) - h(x, z - 2)) / 4
+    let best = null
+    for (let r = 0; r <= reach; r += 10) for (let k = 0; k < Math.max(1, Math.round(r / 8)); k++) {
+      const a = k * 2 * Math.PI / Math.max(1, Math.round(r / 8)), x = centre[0] + Math.sin(a) * r, z = centre[1] - Math.cos(a) * r
+      if (!dry(x, z) || slope(x, z) > 0.12) continue
+      if (trees.some(t => Math.hypot(t[0] - x, t[2] - z) < 8)) continue
+      const y = h(x, z)
+      for (let b = 0; b < 48; b++) {
+        const yaw = b * Math.PI / 24, sx = Math.sin(yaw), sz = -Math.cos(yaw)
+        let floor = true
+        for (let d = 4; d <= 36 && floor; d += 4) { const px = x + sx * d, pz = z + sz * d; floor = dry(px, pz) && Math.abs(h(px, pz) - y) < 8 }
+        if (!floor) continue
+        // No trunk within 4 m of the first 40 m of the line of sight.
+        if (trees.some(t => { const dx = t[0] - x, dz = t[2] - z, along = dx * sx + dz * sz; return along > 0 && along < 40 && Math.abs(dx * sz - dz * sx) < 4 })) continue
+        const foot = d => h(x + sx * d, z + sz * d) - y
+        let wallAt = null
+        for (let d = 40; d <= 60 && wallAt === null; d += 2) if (foot(d + 10) - foot(d) > 6) wallAt = d
+        if (wallAt === null) continue
+        const rise = foot(wallAt + 80) - foot(wallAt)
+        const score = rise - (hints.wallfoot ? Math.hypot(x - centre[0], z - centre[1]) * 0.3 : 0)
+        if (rise > 50 && (!best || score > best.score)) {
+          const eye = [x, y + 2, z], up = Math.tan(38 * Math.PI / 180) * wallAt
+          best = { score, pose: { from: eye, target: [x + sx * wallAt, eye[1] + up, z + sz * wallAt], fov: 70, wallAt, rise: Math.round(rise) } }
+        }
+      }
+    }
+    if (best) poses.wallfoot = best.pose; else notes.wallfoot = 'No level floor with a wall rising 40 to 60 m ahead'
+  }
+  if (names.includes('meadow')) {
+    // The deer family's ground, from window.__darkroomDeer (their positions at entry): stand
+    // 30 m from them on the side away from the lake, eye 1.6 m up, looking through them to the shore.
+    const deer = window.__darkroomDeer ?? []
+    if (deer.length) {
+      const cx = deer.reduce((t, d) => t + d[0], 0) / deer.length, cz = deer.reduce((t, d) => t + d[2], 0) / deer.length
+      const away = Math.atan2(cx - lakeC[0], -(cz - lakeC[1]))
+      const offPad = (ax, az, bx, bz) => { // pad at least 18 m from the segment a to b
+        const vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, ((pad.x - ax) * vx + (pad.z - az) * vz) / (vx * vx + vz * vz)))
+        return Math.hypot(ax + vx * t - pad.x, az + vz * t - pad.z) > 18
+      }
+      const toShore = Math.atan2(cx - lakeC[0], -(cz - lakeC[1]))
+      const s = shoreAt(toShore)
+      const tgt = s ? [s.x, surface + 1.5, s.z] : [lakeC[0], surface + 1.5, lakeC[1]]
+      for (const off of [0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 0]) {
+        const ex = cx + Math.sin(away + off) * 20, ez = cz - Math.cos(away + off) * 20
+        if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 22) continue
+        // The camera looks past the deer at the shore; keep the pad out of that line.
+        if (!offPad(ex, ez, tgt[0], tgt[2])) continue
+        const eye = [ex, h(ex, ez) + 1.6, ez]
+        if (clear(eye, [cx, h(cx, cz) + 1, cz])) { poses.meadow = { from: eye, target: [(cx + tgt[0]) / 2, (h(cx, cz) + tgt[1]) / 2 + 0.5, (cz + tgt[2]) / 2], fov: 60, deer: deer.length, deerCentre: [+cx.toFixed(1), +cz.toFixed(1)] }; break }
+      }
+      if (!poses.meadow) notes.meadow = 'No dry clear eye 30 m behind the deer'
+    } else notes.meadow = 'No deer in the scene at entry'
+  }
   const round = p => ({ ...p, from: p.from.map(v => +v.toFixed(2)), target: p.target.map(v => +v.toFixed(2)) })
   return { poses: Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, round(p)])), notes, lake: lake ? { x: +lake.x.toFixed(1), z: +lake.z.toFixed(1), radius: +R.toFixed(1), surface } : null, pad: [pad.x, pad.z], treeTop }
 }
@@ -414,9 +486,25 @@ async function enterWorld(page, origin, seed, gfx) {
     // Bots hop home when the count drops; wait for the last one to leave (or hide stragglers).
     const manager = g.systems?.find(s => s.daydream && 'vehicles' in s)
     window.__darkroomBots = manager
+    const wildlife = g.scene.getObjectByName('Sierra wildlife')
+    const v = new (g.camera.position.constructor)()
+    window.__darkroomDeer = (wildlife?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
+      .map(n => n.getWorldPosition(v).toArray())
     for (let i = 0; i < 240 && manager?.vehicles.length; i++) await frame()
     const stragglers = manager?.vehicles.length ?? 0
-    return { stragglers, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
+    // What the world was actually built with, read from the generated terrain's own settings.
+    const settingsModule = await import('/src/world/terrain/settings.ts')
+    const built = m.terrain.data.settings
+    const world = {
+      seed: m.terrain.data.seed,
+      relief: built.alpineRelief ?? null,
+      revision: settingsModule.alpineRevision ? settingsModule.alpineRevision(built) : (built.alpineRevision ?? null),
+      zoneTop: 'zoneTop' in built ? built.zoneTop : (built.alpineZoneTop ?? null),
+      revisionParam: m.params.get('terrain.alpineRevision')?.value ?? null,
+      room: new URL(location.href).searchParams.get('room'),
+      address: location.pathname + location.search.replace(/([?&]room=)[^&]+/, '$1…'),
+    }
+    return { stragglers, world, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
       canvas: [g.canvas.width, g.canvas.height], offset }
   }, { hour: LOCAL_HOUR })
 }
@@ -478,12 +566,33 @@ async function capturePass(context, origin, seed, mode, views) {
   page.on('console', m => m.type() === 'error' && faults.length < 8 && faults.push(m.text()))
   const t0 = Date.now()
   const scene = await enterWorld(page, origin, seed, size.gfx)
-  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  const stamp = `rev ${scene.world.revision} · relief ${scene.world.relief}${scene.world.zoneTop != null ? ' · zoneTop ' + scene.world.zoneTop : ''}`
+  if (opts.requireRevision != null && !(scene.world.revision >= opts.requireRevision)) {
+    await page.close()
+    throw new Error(`REVISION seed=${seed} ${mode}: world built at revision ${scene.world.revision}, below the required ${opts.requireRevision}`)
+  }
+  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} world: seed=${scene.world.seed} relief=${scene.world.relief} revision=${scene.world.revision} zoneTop=${scene.world.zoneTop} in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
   let poses = POSES[seed]
+  // A baked pose belongs to the landform it was chosen on. A branch that moves the land can put
+  // its camera underground, high in the air or in the lake; find such views again on this world.
+  const stale = poses ? await page.evaluate(({ poses, views }) => {
+    const t = window.mira.terrain, out = []
+    for (const v of views) {
+      const p = poses[v]; if (!p) continue
+      const [x, y, z] = p.from, clearance = y - t.heightAt(x, z), body = t.liquidBodyAt(x, z)
+      const wetOk = v === 'shore'
+      const high = v === 'valley' || v === 'alpine' ? 25 : 6
+      if (!(clearance > 0.2 && clearance < high) || (!wetOk && body && !body.frozen)) out.push(`${v} (clearance ${clearance.toFixed(1)} m${body && !wetOk ? ', over liquid' : ''})`)
+    }
+    return out
+  }, { poses, views }) : []
+  if (stale.length) log(`STALE seed=${seed} ${mode}: baked poses do not fit this landform, rediscovering: ${stale.join(', ')}`)
+  const staleViews = new Set(stale.map(s => s.split(' ')[0]))
+  if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
-    discovered = await page.evaluate(discoverPoses, opts.discover ? views : missing)
+    discovered = await page.evaluate(`(${discoverPoses})(${JSON.stringify(opts.discover ? views : missing)}, ${JSON.stringify(HINTS[seed] ?? {})})`)
     poses = { ...(opts.discover ? {} : poses), ...discovered.poses }
     await writeFile(join(out, `poses-${seed}.json`), JSON.stringify(discovered, null, 2) + '\n')
     for (const [v, why] of Object.entries(discovered.notes)) log(`NOPOSE seed=${seed} ${v}: ${why}`)
@@ -499,14 +608,14 @@ async function capturePass(context, origin, seed, mode, views) {
       if (opts.clip) await recordClip(page, seed, mode, view)
       else await snap(page, join(out, file))
       frames.push({ view, file, pose })
-      if (!opts.clip) log(`FRAME ${join(out, file)} ${((Date.now() - t) / 1000).toFixed(1)}s`)
+      if (!opts.clip) log(`FRAME ${join(out, file)} ${stamp} ${((Date.now() - t) / 1000).toFixed(1)}s`)
     } catch (e) {
       frames.push({ view, missing: true, error: e.message }); log(`FAIL  ${file} ${e.message.split('\n')[0]}`)
     }
   }
   if (faults.length) log(`PAGE  seed=${seed} ${mode} console errors: ${faults.slice(0, 3).join(' | ').slice(0, 300)}`)
   await page.close()
-  return { seed, mode, scene, frames, faults }
+  return { seed, mode, scene, stamp, frames, faults }
 }
 
 async function recordClip(page, seed, mode, view) {
@@ -534,7 +643,7 @@ async function contactSheets(context, results) {
     const cells = []
     if (refData) cells.push({ label: 'Owner reference', src: REFERENCE, data: 'data:image/jpeg;base64,' + refData })
     for (const r of results.filter(r => r.seed === seed)) for (const f of r.frames) {
-      const label = `${r.mode === 'phone' ? 'Phone · ' : ''}${VIEWS[f.view]}`
+      const label = `${r.mode === 'phone' ? 'Phone · ' : ''}${VIEWS[f.view]}  [seed ${seed} · ${r.stamp}]`
       if (f.missing) { cells.push({ label: label + ' (no frame)' }); continue }
       const path = join(out, f.file)
       const cell = { label, src: path, data: 'data:image/png;base64,' + (await readFile(path)).toString('base64') }
@@ -594,7 +703,6 @@ ${cells.map(c => `<figure>${c.before ? `<div class="p"><img src="${relative(out,
   return sheets
 }
 
-let exitCode = 0
 try {
   const origin = await startServers()
   log(`SERVE ${worktree} vite=${origin} roomPID=${room.pid} (${elapsed()})`)
@@ -609,7 +717,7 @@ try {
   if (phone) for (const seed of opts.seeds) jobs.push(capturePass(phone, origin, seed, 'phone', opts.views.filter(v => PHONE_VIEWS.includes(v))))
   const settled = await Promise.allSettled(jobs)
   const results = settled.filter(s => s.status === 'fulfilled').map(s => s.value)
-  for (const s of settled) if (s.status === 'rejected') log(`FAIL  pass: ${String(s.reason?.message ?? s.reason).split('\n')[0]}`)
+  for (const s of settled) if (s.status === 'rejected') { exitCode = 1; log(`FAIL  pass: ${String(s.reason?.message ?? s.reason).split('\n')[0]}`) }
   results.sort((a, b) => (a.mode === b.mode ? 0 : a.mode === 'desktop' ? -1 : 1))
   await phone?.close()
   if (!opts.clip) await contactSheets(desk, results)
@@ -617,6 +725,7 @@ try {
   const shot = results.flatMap(r => r.frames).filter(f => !f.missing).length
   const total = results.flatMap(r => r.frames).length
   if (!shot) exitCode = 1
+  if (opts.requireRevision != null && results.some(r => !(r.scene.world.revision >= opts.requireRevision))) exitCode = 1
   log(`DONE  ${shot}/${total} frames in ${elapsed()} → ${out}`)
 } catch (e) {
   console.error(`ERROR ${e.stack ?? e}`)
