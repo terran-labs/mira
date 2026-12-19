@@ -34,10 +34,24 @@ import type { HeightSampler } from './sampler'
 import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
+import { ZONE_WIND } from './elevationZones'
 import { ConiferForest, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas } from './conifers/coniferAtlas'
 import { coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
+
+/** Half the yaw that turns local +x (a krummholz's lean and flag) to the Alpine wind's downwind direction. */
+const KRUM_WIND_HALF_YAW = -Math.atan2(ZONE_WIND[1], ZONE_WIND[0]) / 2
+
+/**
+ * A krummholz's turn, the same for its drawing and its collider. In Alpine worlds it
+ * flags downwind with ZONE_WIND (elevationZones.ts), as the snow drifts do; elsewhere it
+ * keeps its old fixed lean.
+ */
+function krumHalfYaw(hash: number, alpine: boolean): number {
+  const jitter = ((hash & 255) / 255 - 0.5) * 0.48
+  return (alpine ? KRUM_WIND_HALF_YAW : -0.33) + jitter
+}
 
 /** Patches per side of the world. */
 const PATCHES = 8
@@ -791,12 +805,12 @@ export class Trees implements System {
       const base = i * TREE_STRIDE
       const species = trees[base + 4], s = trees[base + 3]
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
-      const halfYaw = species === SPECIES.alpineKrum ? -0.33 + ((h & 255) / 255 - 0.5) * 0.48 : (h & 255) * Math.PI / 255
+      const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
       const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
       const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
       planted.push({
         x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw: halfYaw * 2,
-        girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20),
+        girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20, trees[base + 1]),
       })
     }
     this.coniferAtlasTexture ??= coniferAtlas()
@@ -840,7 +854,8 @@ export class Trees implements System {
   private bakeConifers(): void {
     const renderer = this.renderer?.()
     if (!this.conifers || this.conifers.baked || !renderer) return
-    const frame = resolvedQualityProfile() === 'mobile' ? 64 : 96
+    // Ten variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+    const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
     this.conifers.bake(renderer, frame, material => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
@@ -897,6 +912,7 @@ export class Trees implements System {
     this.lastX = px
     this.lastZ = pz
     const { trees, treeOriginalSlots, size, seed } = this.sampler.data
+    const sierraWorld = sierraForestActive(this.sampler.data)
     const half = size * 0.5
     const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
@@ -947,7 +963,7 @@ export class Trees implements System {
           const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
           const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
           const angle = species === SPECIES.alpineKrum
-            ? 2 * (-0.33 + ((hash & 255) * inv255 - 0.5) * 0.48)
+            ? 2 * krumHalfYaw(hash, sierraWorld)
             : (hash & 255) * twoPiOver255
           axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
           pos.x = x + axis.x * 0.5

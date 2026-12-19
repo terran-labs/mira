@@ -18,7 +18,7 @@ import {
 
 export type BroadleafForm = 'willow' | 'alder'
 
-interface Crown { center: Vec; radius: Vec }
+export interface Crown { center: Vec; radius: Vec }
 
 /** Where a point sits in an ellipsoidal crown: 0 at the centre, 1 on the surface. */
 const crownDepth = (c: Crown, p: Vec) => Math.hypot((p.x - c.center.x) / c.radius.x, (p.y - c.center.y) / c.radius.y, (p.z - c.center.z) / c.radius.z)
@@ -35,7 +35,7 @@ const occlusion = (c: Crown, p: Vec) => {
 }
 
 /** One leaf card: a twig tile from `root` along `dir`, `length` long, rolled about its axis. */
-function leafCard(out: MeshOut, crown: Crown, tile: SprayTile, root: Vec, dir: Vec, length: number, width: number,
+export function leafCard(out: MeshOut, crown: Crown, tile: SprayTile, root: Vec, dir: Vec, length: number, width: number,
   roll: number, droop: number, tone: number): void {
   const axis = norm(dir)
   const ref = Math.abs(axis.y) > 0.95 ? v3(1, 0, 0) : v3(0, 1, 0)
@@ -60,7 +60,7 @@ function leafCard(out: MeshOut, crown: Crown, tile: SprayTile, root: Vec, dir: V
 }
 
 /** A woody limb through points, three sided. */
-function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: number) {
+export function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: number, bark: 'alder' | 'fir' = 'alder') {
   const n = 3, start = out.position.length / 3
   pts.forEach((p, i) => {
     const s = i / (pts.length - 1)
@@ -69,7 +69,7 @@ function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: number) {
     for (let j = 0; j < n; j++) {
       const a = j / n * Math.PI * 2
       const d = add(v3(u.x * Math.cos(a), u.y * Math.cos(a), u.z * Math.cos(a)), w, Math.sin(a))
-      out.vertex(add(p, d, lerp(r0, r1, s)), d, 0.5 + 0.4 * occlusion(crown, p), WHITE, barkUV('alder', j / n, s * 0.5), 0)
+      out.vertex(add(p, d, lerp(r0, r1, s)), d, 0.5 + 0.4 * occlusion(crown, p), WHITE, barkUV(bark, j / n, s * 0.5), 0)
     }
   })
   for (let i = 0; i + 1 < pts.length; i++) for (let j = 0; j < n; j++) {
@@ -79,7 +79,7 @@ function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: number) {
 }
 
 /** A closed ellipsoid of dense leaf card faces inside the crown, dissolved where edge on. */
-function shell(out: MeshOut, crown: Crown, tile: SprayTile, share: number, rings: number, sides: number, random: () => number) {
+export function shell(out: MeshOut, crown: Crown, tile: SprayTile, share: number, rings: number, sides: number, random: () => number) {
   const at = (lat: number, lon: number) => v3(
     crown.center.x + Math.cos(lat) * Math.cos(lon) * crown.radius.x * share,
     crown.center.y + Math.sin(lat) * crown.radius.y * share,
@@ -233,7 +233,7 @@ export function alderShrub(seed: number, top: number, radius: number): BufferGeo
   return willowShrub(seed, top, radius, 'alder')
 }
 
-function clampRadius(out: MeshOut, limit: number) {
+export function clampRadius(out: MeshOut, limit: number) {
   const p = out.position
   for (let i = 0; i < p.length; i += 3) {
     const d = Math.hypot(p[i], p[i + 2])

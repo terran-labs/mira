@@ -8,13 +8,16 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cross, dFdx, dFdy, float, mix, normalViewGeometry, normalize, positionView, smoothstep, texture, uv } from 'three/tsl'
+import { attribute, bumpMap, cross, dFdx, dFdy, float, mix, normalViewGeometry, normalize, positionView, smoothstep, texture, uv } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { ditherThreshold } from './coniferImpostor'
 
-export function coniferMaterial(atlas: THREE.Texture): THREE.MeshStandardNodeMaterial {
+/** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
+export const BARK_RELIEF = 4
+
+export function coniferMaterial(atlas: THREE.Texture, relief = BARK_RELIEF): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({
     vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide,
     map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
@@ -23,7 +26,10 @@ export function coniferMaterial(atlas: THREE.Texture): THREE.MeshStandardNodeMat
   // Where the scene pass is multisampled (desktop), spray edges resolve to partial coverage
   // instead of flickering on and off; three keeps it off on single-sample targets (phones).
   material.alphaToCoverage = true
-  material.normalNode = normalViewGeometry
+  // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
+  // dark fissures read as recessed, so a trunk catches light on its ridges up close.
+  const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
+  material.normalNode = attribute('leaf', 'float').greaterThan(0.5).select(normalViewGeometry, barkRelief)
   material.opacityNode = sprayOpacity(atlas)
   useSubsurfaceLighting(material, attribute('leaf', 'float'), LEAF_TINT, false)
   return material
