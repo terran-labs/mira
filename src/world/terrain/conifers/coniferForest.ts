@@ -64,8 +64,9 @@ export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder'
 
 /** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
 export function coniferVariant(kind: ConiferKind, scale: number, hash: number, altitude = 0): number {
-  // Krummholz at the tree limit is a mat; the low islets keep the small upright form.
-  if (kind === 'krum') return altitude > 200 ? 9 : 4
+  // Krummholz up the mountain is a mat; only the lake's islet trees (a few metres above the
+  // water) keep the small upright form.
+  if (kind === 'krum') return altitude > 30 ? 9 : 4
   // Small bank broadleaves are thickets; the rest single or clumped trunks, half and half.
   if (kind === 'alder') return scale < 0.5 ? 8 : 6 + ((hash >>> 3) & 1)
   if (scale < 0.5) return 3
