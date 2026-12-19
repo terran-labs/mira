@@ -110,4 +110,43 @@ describe('Alpine lake shore stones', () => {
     expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0).length)
     stones.dispose()
   })
+  it('adds shore collision only to worlds made at Alpine revision 1', () => {
+    const base = sierra(1)
+    for (const revision of [0, 1]) {
+      const data = { ...base, settings: { ...base.settings, alpineRevision: revision } }
+      const sampler = new HeightSampler(data)
+      const world = createWorld(9.81)
+      const rocks = new MarsRocks(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), false)
+      try {
+        // The glacial erratics are unchanged by the revision; only the shore stones depend on it.
+        const erratics = plantSierraErratics(data, sampler).filter(r => r.solid).length
+        const shore = plantSierraShoreStones(data, sampler).filter(s => s.solid).length
+        if (revision) expect(shore).toBeGreaterThan(40)
+        else expect(shore).toBe(0)
+        expect(rocks.solidPlanted).toBe(erratics + shore)
+        expect(world.colliders.len()).toBe(rocks.solidPlanted)
+        expect(rocks.obstacles()).toHaveLength(rocks.solidPlanted)
+        expect(rocks.shoreStones?.stats.solid ?? 0).toBe(shore)
+      } finally {
+        rocks.dispose()
+        world.free()
+      }
+    }
+  })
+
+  it.each([1, 373048] as const)('offers a small seeded conifer grove on the islet core on seed %i', seed => {
+    const data = sierra(seed), sampler = new HeightSampler(data)
+    const sites = sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1)
+    expect(sites).toEqual(sierraIsletGroveSites((x, z) => sampler.heightAt(x, z), seed, 1))
+    const slots = new Set(sites.map(site => site.slot))
+    expect(slots.size).toBeGreaterThanOrEqual(3)
+    for (const site of sites) {
+      expect(site.slot).toBeGreaterThanOrEqual(SIERRA_ISLET_GROVE_SLOT)
+      expect([SPECIES.alpineFir, SPECIES.alpineHemlock]).toContain(site.species)
+      expect(sierraIsletFootprint(site.x, site.z)).toBe(true)
+      expect(sampler.heightAt(site.x, site.z)).toBeGreaterThan(0.42)
+      expect(sierraShorePlantClear(site.x, site.z, 1)).toBe(true)
+    }
+    expect(sierraIsletGroveSites(() => 2, seed, 0)).toEqual([])
+  })
 })

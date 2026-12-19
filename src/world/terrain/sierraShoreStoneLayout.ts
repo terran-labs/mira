@@ -48,7 +48,7 @@ export interface SierraShoreStone {
 
 export const SIERRA_SHORE_BOULDER_CAP = 900
 export const SIERRA_SHORE_COBBLE_CAP = 2600
-export const SIERRA_SHORE_SOLID_CAP = 110
+export const SIERRA_SHORE_SOLID_CAP = 200
 /** The rim of the boulder mesh in units of its scale (see buildShoreStoneGeometry). */
 export const SHORE_STONE_REACH = 1.12
 /** Solid stones are at least this wide, so a buggy meets what it sees. */
@@ -195,6 +195,18 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const gap = primary.radius * 0.8 + cs * SHORE_STONE_REACH * lerp(0.6, 1.1, unit(bits, 17))
       if (boulder(primary.x + Math.cos(angle) * gap, primary.z + Math.sin(angle) * gap, cs, bits, 0.12 + 0.78 * unit(bits, 27))) planted++
     }
+    // Large stones up the dry bank behind the waterline: a cluster reads as half in the water
+    // and half on the land, not as a rim of pebbles.
+    const banked = Math.floor(unit(form, 26) * (1 + 2.5 * strength)) + (strength > 0.35 ? 1 : 0)
+    for (let i = 0, made = 0; i < 12 && made < banked; i++) {
+      const bits = hash2(key, 400 + i, seed)
+      const up = lerp(2.5, 10, unit(bits, 4)), side = (unit(bits, 14) - 0.5) * 10
+      const px = primary.x - wx * up + tx * side, pz = primary.z - wz * up + tz * side
+      const ground = sampler.heightAt(px, pz)
+      if (!(ground > 0.3 && ground < 4.5)) continue
+      const bs = s * lerp(0.7, 1.25, unit(bits, 24)) + 0.25
+      if (boulder(px, pz, bs, bits, 0.04 + 0.5 * unit(bits, 8))) made++
+    }
     // Stones half out of the water, a few metres lakeward.
     const wading = 1 + Math.floor(unit(form, 18) * (1.5 + 2.5 * strength))
     for (let i = 0, made = 0; i < 10 && made < wading; i++) {
@@ -281,8 +293,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   const centres = new SceneryOccupancy(size)
   for (const site of shoreline) {
     const gate = unit(site.key, 20)
-    if (gate > 0.3 * (0.2 + site.strength)) continue
-    const spacing = lerp(14, 6, site.strength)
+    if (gate > 0.5 * (0.35 + site.strength)) continue
+    const spacing = lerp(12, 5.5, site.strength)
     if (centres.overlaps(site.x, site.z, spacing * 0.5, 0)) continue
     if (cluster(site.x, site.z, site.key, site.strength)) {
       centres.register({ x: site.x, z: site.z, radius: spacing * 0.5, clearance: 0, category: 'shore-cluster' })

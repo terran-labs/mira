@@ -112,12 +112,14 @@ export function sierraWildlifeClear(x: number, z: number, crown: number): boolea
   return Math.hypot(dx, dz) >= crown + 1
 }
 
-interface ShorePlantSite {
+export interface ShorePlantSite {
   slot: number
   x: number
   z: number
   scale: number
   tree: boolean
+  /** The species to plant (forest.ts SPECIES); when absent, the row's own choice. */
+  species?: number
 }
 
 /** The tall willow crowns sit behind the low lip, with their existing girth and rooted spring. */
@@ -197,5 +199,37 @@ export function sierraShorePlantSites(heightAt: (x: number, z: number) => number
       }
     }
   })
+  return sites
+}
+
+/** Young conifers on the islet's dry core (#762), between its two krummholz. Species as forest.ts SPECIES. */
+const ISLET_GROVE = [[-47, -297], [-35, -311], [-44, -315], [-34, -297]] as const
+const ALPINE_FIR = 7, ALPINE_HEMLOCK = 8
+export const SIERRA_ISLET_GROVE_SLOT = 200
+
+/**
+ * Candidates for a small grove on the islet, in preference order within each slot: young firs and
+ * mountain hemlocks as in the reference's wooded islets. Their stems carry colliders, so forest
+ * placement offers them only to worlds made at Alpine revision 1 or later.
+ */
+export function sierraIsletGroveSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  const slots = Math.max(1, Math.min(ISLET_GROVE.length, Math.round(ISLET_GROVE.length * Math.min(1, cover * 1.6))))
+  for (let slot = 0; slot < slots; slot++) {
+    const [x, z] = ISLET_GROVE[slot]
+    const bits = hash2(slot, 57, seed)
+    const species = (bits & 3) === 0 ? ALPINE_HEMLOCK : ALPINE_FIR
+    const scale = 0.36 + 0.24 * (((bits >>> 4) & 255) / 255)
+    const phase = 2 * Math.PI * (((bits >>> 12) & 1023) / 1024)
+    for (let i = 0; i < 10; i++) {
+      const reach = 1.4 * Math.sqrt(i), angle = phase + i * 2.39996323
+      const sx = x + reach * Math.cos(angle), sz = z + reach * Math.sin(angle)
+      if (!sierraIsletFootprint(sx, sz)) continue
+      const y = heightAt(sx, sz)
+      if (!(y >= SIERRA_PLANT_HEIGHT + 0.25 && y <= 6)) continue
+      sites.push({ slot: SIERRA_ISLET_GROVE_SLOT + slot, x: sx, z: sz, scale, tree: true, species })
+    }
+  }
   return sites
 }

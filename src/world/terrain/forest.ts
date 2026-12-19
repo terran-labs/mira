@@ -33,11 +33,11 @@ import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCa
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
-import { KIND_ALPINE, KIND_DESERT } from './settings'
+import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraHeadlandFirSites, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 
@@ -276,7 +276,11 @@ export const forestPass: TerrainPass = {
     const glacial = isGlacialBasin(data)
     const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
-    const headlandFirs = glacial ? sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
+    const headlandFirs = glacial ? [
+      ...sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover),
+      ...(alpineRevision(data.settings) >= 1 ? sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover) : []),
+    ] : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -429,7 +433,7 @@ export const forestPass: TerrainPass = {
         let riverDist = Infinity
         let scale = 0.6 + unit(h2)
         if (site) {
-          species = headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush
+          species = site.species ?? (headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush)
           scale = site.scale
           minNormal = 0.80
           respectVolcanic = site.tree || bank < 0.20
