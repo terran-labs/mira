@@ -266,10 +266,11 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     const slope = float(1).sub(up.y)
     // Mid-steep ground, about 25 to 50 degrees, below the walls; and the bare gentle fell-field of the alpine band.
     const scree = smoothstep(0.1, 0.2, slope).mul(float(1).sub(smoothstep(0.36, 0.5, slope)))
-    const foot = float(0.75).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.25))
+    // Full strength on mid-steep ground, a little more in hollows at a wall's foot.
+    const foot = float(1).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.2))
     // Stony fell-field on gentle ground only where wind scours it bare, and toward the top of the band (w.w, snow).
     const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(max(float(scour), w.w)).mul(0.95)
-    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.85), w.z)), fell).toVar()
+    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.9), w.z)), fell).min(1).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
       const xz = vec2(float(vec3(p).x), float(vec3(p).z)).toVar()
@@ -317,8 +318,9 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
         if (cells) {
           // Broken stones about a metre across (nine cells): a dark joint where two meet, each its own tone.
           const c = vec3(stoneCells(xz, float(0.95)))
-          const joint = smoothstep(0.03, 0.11, c.y)
-          gaps.assign(mix(float(1), joint.mul(c.z.mul(0.45).add(0.7)), near))
+          // Joints wide enough to read at 60 m (a few pixels), each stone lit a little differently.
+          const joint = smoothstep(0.05, 0.17, c.y)
+          gaps.assign(mix(float(1), joint.mul(c.z.mul(0.5).add(0.65)), near))
         } else {
           // Lean tiers: one noise tap, softer.
           const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
@@ -328,7 +330,7 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       const tone = smoothstep(-0.45, 0.45, streak.mul(0.6).add(blocks.mul(0.4)))
       // Darker on the fell-field (gentle ground) than on fresh scree below the walls, so it never reads as sand.
       const fresh = mix(float(0.55), float(1), steep)
-      col.assign(mix(vec3(0.15, 0.15, 0.13), vec3(0.5, 0.49, 0.46).mul(fresh), tone).mul(mix(float(0.3), float(1), gaps)))
+      col.assign(mix(vec3(0.14, 0.14, 0.12), vec3(0.58, 0.56, 0.52).mul(fresh), tone).mul(mix(float(0.22), float(1), gaps)))
       // Runnels: the dark grooves between streaks, where finer debris and water run.
       col.assign(col.mul(float(1).sub(runnels.mul(0.45))))
       // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
