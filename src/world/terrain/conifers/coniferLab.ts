@@ -60,7 +60,7 @@ async function main() {
     const hero = mode === 'before' ? coniferMaterial(atlas, { relief: 4 }) : coniferMaterial(atlas, { relief: mode === 'phone' ? 0 : 4, fade: true })
     const mid = mode === 'before' ? coniferMaterial(atlas, { relief: 4, fade: true }) : hero
     const shrub = coniferMaterial(atlas, { relief: mode === 'before' ? 4 : 0 })
-    const meshes = [new THREE.Mesh(variant.hero, hero), new THREE.Mesh(variant.mid, mid), new THREE.Mesh(willow, shrub)]
+    const meshes = [new THREE.Mesh(variant.detail ?? variant.base, hero), new THREE.Mesh(variant.base, mid), new THREE.Mesh(willow, shrub)]
     meshes.forEach((m, i) => { m.position.x = i * 12 - 12; m.castShadow = m.receiveShadow = true; scene.add(m) })
     const sun = new THREE.DirectionalLight(0xffffff, 3)
     sun.castShadow = true
@@ -122,7 +122,7 @@ async function main() {
   let allBakeMs = -1
   if (q.has('bakeAll')) {
     const { coniferVariants } = await import('./coniferForest')
-    const heroes = coniferVariants().map(v => v.hero)
+    const heroes = coniferVariants().map(v => v.base)
     const t5 = performance.now()
     bakeImpostors(renderer, heroes, atlas, Number(q.get('frame') ?? 96)).dispose()
     allBakeMs = performance.now() - t5
@@ -152,7 +152,19 @@ async function main() {
   sun.shadow.normalBias = 0.05
 
   const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 5000)
+  // ?split=1: near trees as the base crown plus the detail layer, as the game now draws them.
+  const split = q.has('split') && 'boughs' in skeleton && (skeleton as { boughs: unknown[] }).boughs.length > 0
+  const detail = split ? coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'detail') : null
   const place = (geometry: THREE.BufferGeometry, x: number, z: number, yaw = 0, s = 1) => {
+    if (detail && geometry === hero) {
+      const extra = new THREE.Mesh(detail, material)
+      extra.position.set(x, -0.4 * s, z)
+      extra.rotation.y = yaw
+      extra.scale.setScalar(s)
+      extra.castShadow = extra.receiveShadow = true
+      scene.add(extra)
+      geometry = mid
+    }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.position.set(x, -0.4 * s, z)
     mesh.rotation.y = yaw
