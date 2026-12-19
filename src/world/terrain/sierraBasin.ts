@@ -162,8 +162,9 @@ function makeInletRibs(seed: number, cell: number) {
   }
 }
 
-/** Base valley profile before pad grading, inlet ribs and the outer divide blend. */
-function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }) {
+/** Base valley profile before pad grading, inlet ribs and the outer divide blend. With
+ * `rockless`, `wet.inside` reports how far inside the shore a point lies (sierraBasinFrame). */
+export function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
