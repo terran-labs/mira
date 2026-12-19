@@ -230,8 +230,7 @@ export class ProceduralTerrain implements Terrain {
         (x, z) => this.liquidHeightAt(x, z),
         isGlacialBasin(this.data),
         (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
-          // The first build plants the animals before the rock field exists.
-          && !(this.marsRocks && this.staticObstacles().some(o => !o.airOnly && Math.hypot(o.x - x, o.z - z) < o.radius + r)),
+          && !this.marsRocks.obstacles().some(o => Math.hypot(o.x - x, o.z - z) < o.radius + r),
       )
       : undefined
   }
@@ -407,7 +406,6 @@ export class ProceduralTerrain implements Terrain {
     else clearWaterLevelMap()
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.trees.setRenderer(() => game.renderer)
-    this.refreshFauna()
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
@@ -424,6 +422,8 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
+    // After the trees and the rocks: the animals plan their routes round both.
+    this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -1015,7 +1015,6 @@ export class ProceduralTerrain implements Terrain {
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
-      this.refreshFauna()
       this.monument.rebuild()
       this.spaceBases.rebuild()
       this.spawnPad.rebuild()
@@ -1030,6 +1029,7 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.rebuild()
       this.succulents.rebuild()
       this.marsRocks.rebuild()
+      this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
