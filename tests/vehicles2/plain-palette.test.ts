@@ -14,6 +14,7 @@ import { createLiquidState } from '../../src/vehicles/lava'
 import { mergeStatic, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
 import { applySharedPlainShowroom, getPackedSources } from '../../src/vehicles/skins/sharedPlain'
 import { setRole } from '../../src/vehicles/skins/showroom'
+import { isWaterHalfMaterial } from '../../src/world/water/sideOfSurface'
 
 afterEach(() => { params.set(vehicleShading.def.id, vehicleShading.def.default) })
 
@@ -193,6 +194,8 @@ it('gives a far vehicle\'s instanced parts the palette and its coated glass the 
     expect(farGlass).not.toBeInstanceOf(T.MeshPhysicalNodeMaterial)
     expect(farGlass.transparent).toBe(true); expect(farGlass.side).toBe(T.DoubleSide); expect(farGlass.opacity).toBe(.88)
     expect(farGlass.color.getHex()).toBe(coated.color.getHex())
+    expect(isWaterHalfMaterial(farGlass)).toBe(true)
+    expect(isWaterHalfMaterial(omegaGlass.material)).toBe(true)
     expect(wgsl(cyberGlass)).toBe(wgsl(omegaGlass))
     // Near again: the parts' own materials, as they were.
     at(5, true)

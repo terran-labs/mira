@@ -119,7 +119,7 @@ export function cover(rock: T.Material, grass: T.Material, contacts: Contact[]) 
     }
     tufts.count = plants
     tufts.computeBoundingSphere()
-    for (const mesh of meshes) mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    for (const mesh of meshes) mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     root.add(...meshes, tufts)
     rockTiers.push({ meshes, sites })
     grassTiers.push({ mesh: tufts, full: plants, economy: Math.round(plants * .59) })
