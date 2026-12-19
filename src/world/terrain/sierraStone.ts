@@ -351,14 +351,15 @@ function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine:
         const inv = float(1).div(stones.x.max(1))
         const tone = stones.y.mul(inv).toVar()
         const hue = stones.z.mul(inv).toVar()
-        const silt = mix(color(0x342f22), color(0x463f2d), float(fine).mul(0.5).add(0.5)).toVar()
+        // Grey-olive glacial silt: a warmer brown read as a flat mud band at 40 m, where the cobbles fade.
+        const silt = mix(color(0x2e2f27), color(0x3e3d33), float(fine).mul(0.5).add(0.5)).toVar()
         const algae = mix(silt, color(0x29351f), smoothstep(-0.4, 0.5, float(mid)).mul(0.5))
         // Wet granite and darker basalt-like cobbles, some warmer, some cooler: close to the silt in value.
         // Packed stones: the gaps between them are dark silt in shadow, and the stones' tones straddle
         // the silt's so no single stone stands out as a pale dot.
         const cobble = mix(color(0x24241e), color(0x4c483c), tone.add(float(fine).mul(0.12)).clamp(0, 1))
           .mul(vec3(float(1).add(hue.mul(0.3)), float(1), float(1).sub(hue.mul(0.22))))
-        const average = mix(algae, color(0x3f3d35), 0.35)
+        const average = mix(algae, color(0x393b34), 0.45)
         const gaps = mix(algae, algae.mul(0.72), stones.x.min(1).mul(near))
         const bed = mix(mix(gaps, cobble, cover), average, float(1).sub(near))
         // A step darker and greener with depth; the water's absorption deepens it further.
