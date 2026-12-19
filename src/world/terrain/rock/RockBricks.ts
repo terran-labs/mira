@@ -21,11 +21,10 @@
  * at once, nearest first. The rock stands proud of the height grid (brickField.ts), so the grid is
  * never changed and `heightAt` is the floor it always was.
  *
- * Material, provisional until the shared ground library (S1): the terrain's own material for
- * meshes (the one Caverns draw their hill surface with when the clipmap is off), so the rock takes
- * the ground's full colour, granite included. The cave rock at skin 1 was tried first: its reduced
- * ground colour drew Sierra granite blue-grey with horizontal strata. Known differences from the
- * clipmap beside it are listed on issue 762 as S1's acceptance test.
+ * Material: the clipmap's own ground graph fed by brick meshes (brickLook.ts), so granite, snow,
+ * baked cavity light, fog and lighting come from the same functions as on the slope beside it.
+ * Without a clipmap, the terrain's mesh material. (The cave rock at skin 1 was tried first: its
+ * reduced ground colour drew Sierra granite blue-grey with horizontal strata.)
  */
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
@@ -34,7 +33,6 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { ROAD_DIST_CAP } from '../generate'
-import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { type BrickCubeCost, type BrickLevelBudget, assignBrickDetail, currentBrickBudget } from './brickBudget'
 import { type BrickMesh, BrickPatchField, type BrickVoxel, brickSlabs, buildBrick } from './brickField'
@@ -151,8 +149,11 @@ export class RockBricks implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera | undefined,
-    /** The terrain's mesh material (ProceduralTerrain's `look`), shared. Not owned here. */
-    private readonly look: TerrainMaterial,
+    /**
+     * The material bricks wear: the clipmap's ground fed by brick meshes (brickLook.ts), or the
+     * terrain's mesh material without a clipmap. Shared, not owned; asked again on `refreshMaterial`.
+     */
+    private readonly materialOf: () => THREE.Material,
     /** Mesh in a worker in play; off in tests, which build on the calling thread. */
     private readonly useWorker: boolean = typeof Worker !== 'undefined',
   ) {
@@ -264,7 +265,7 @@ export class RockBricks implements System {
     // The wanted level, or any level as a stand-in while a cube has nothing drawn yet.
     if ((cube.want === voxel || (cube.want !== 0 && cube.levels.size === 0)) && !cube.levels.has(voxel)) {
       const geometry = groundGeometry(`rock-brick-${voxel}m`, mesh.positions, mesh.normals, mesh.indices)
-      const drawn = new THREE.Mesh(geometry, this.look.material)
+      const drawn = new THREE.Mesh(geometry, this.materialOf())
       drawn.name = `rock-brick-${voxel}m`
       drawn.castShadow = true
       drawn.receiveShadow = resolvedQualityProfile() !== 'mobile'
@@ -490,12 +491,19 @@ export class RockBricks implements System {
     if (!this.warm) {
       const geometry = groundGeometry('rock-brick-warm', new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
         new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), new Uint32Array([0, 1, 2]))
-      this.warm = new THREE.Mesh(geometry, this.look.material)
+      this.warm = new THREE.Mesh(geometry, this.materialOf())
       this.warm.name = 'rock-brick-warm'
       this.warm.castShadow = true
     }
     this.warm.receiveShadow = resolvedQualityProfile() !== 'mobile'
     yield this.warm
+  }
+
+  /** The terrain made its materials anew (a clipmap rebuild): wear the new one. */
+  refreshMaterial(): void {
+    const material = this.materialOf()
+    for (const cube of this.cubes) for (const mesh of cube.levels.values()) mesh.material = material
+    if (this.warm) this.warm.material = material
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {

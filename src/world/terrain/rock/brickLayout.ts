@@ -14,8 +14,8 @@
  *
  * Not every steep cell gets one. A brick qualifies only where the cliff is sheer (SHEER_NY) over
  * a real share of it and rises at least MIN_WALL_HEIGHT within it, and a world keeps at most
- * `brickCap(size)` of them, ranked by prominence near where players go: tall sheer walls close to
- * the launch pad and the valley floor first. Rock tapers to nothing at the edge of a brick that was
+ * `brickCap(size)` of them, ranked for the close and middle view: tall sheer walls with the most
+ * ground a player can stand or drive on within STAND_REACH, those by a launch pad first. Rock tapers to nothing at the edge of a brick that was
  * not chosen, so a wall's bricks end cleanly where the cap ends them.
  *
  * Enabled only on Sierra worlds stamped with Alpine revision 1 or later: bricks change collision,
@@ -46,11 +46,13 @@ export const SHEER_NY = 0.5
 export const SHEER_SHARE = 0.25
 /** A brick's sheer cells must rise at least this far within it, metres: a wall, not a bank. */
 export const MIN_WALL_HEIGHT = 40
-/** Prominence halves at this distance, metres, from where players go (the pads and the valley floor). */
-export const PROMINENCE_REACH = 300
-/** Valley floor: a cell at least this flat (a face normal's y) and below this height over the sea. */
-export const FLOOR_NY = 0.9
-export const FLOOR_HEIGHT = 80
+/**
+ * Bricks are for the close and middle view: a wall ranks by how much ground a player can stand or
+ * drive on within STAND_REACH metres of it (dry cells gentler than the cliff threshold: wall feet,
+ * benches, ridgelines), times its height and sheerness. Walls by the launch pad count double.
+ */
+export const STAND_REACH = 150
+export const PAD_REACH = 300
 
 /** Most bricks a world keeps: 96 on a 2 km tile, by area, at most 192. */
 export function brickCap(size: number): number {
@@ -234,21 +236,21 @@ export function layoutBricks(data: TerrainData): BrickLayout & { isChosen(bx: nu
   const cliff = cliffCells(data.heights, data.roadDist, row, cell)
   const per = Math.round(BRICK_SIZE / cell)
   const count = Math.round(data.size / BRICK_SIZE)
-  const sheerLimit = 1 / (SHEER_NY * SHEER_NY) - 1, floorLimit = 1 / (FLOOR_NY * FLOOR_NY) - 1
+  const sheerLimit = 1 / (SHEER_NY * SHEER_NY) - 1, standLimit = 1 / (CLIFF_NY * CLIFF_NY) - 1
   const h = data.heights
-  // Per brick: sheer cells and their rise, and whether it holds valley floor players drive on.
-  const floorBrick = new Uint8Array(count * count)
+  // Per brick: sheer cells and their rise, and how many cells a player can stand on.
+  const standCells = new Uint16Array(count * count)
   const found: BrickPlacement[] = []
   for (let bz = 0; bz < count; bz++) {
     for (let bx = 0; bx < count; bx++) {
-      let sheer = 0, cliffCount = 0, lo = Infinity, hi = -Infinity, floorCells = 0
+      let sheer = 0, cliffCount = 0, lo = Infinity, hi = -Infinity, stand = 0
       for (let j = 0; j < per; j++) {
         for (let i = 0; i < per; i++) {
           const cz = bz * per + j, cx = bx * per + i
           const a = cz * row + cx, b = a + 1, c = a + row, d = c + 1
           const g1 = ((h[b] - h[a]) ** 2 + (h[c] - h[a]) ** 2) / (cell * cell)
           const g2 = ((h[d] - h[c]) ** 2 + (h[d] - h[b]) ** 2) / (cell * cell)
-          if (g1 < floorLimit && g2 < floorLimit && h[a] > SEA_LEVEL && h[a] < SEA_LEVEL + FLOOR_HEIGHT) floorCells++
+          if (g1 < standLimit && g2 < standLimit && h[a] > SEA_LEVEL + WATER_CLEAR) stand++
           if (!cliff[cz * m + cx]) continue
           cliffCount++
           if (g1 > sheerLimit && g2 > sheerLimit) {
@@ -258,29 +260,28 @@ export function layoutBricks(data: TerrainData): BrickLayout & { isChosen(bx: nu
           }
         }
       }
-      if (floorCells >= per) floorBrick[bz * count + bx] = 1
+      standCells[bz * count + bx] = stand
       if (sheer < SHEER_SHARE * per * per || hi - lo < MIN_WALL_HEIGHT) continue
       found.push({ bx, bz, x0: -half + bx * BRICK_SIZE, z0: -half + bz * BRICK_SIZE, cliffCells: cliffCount, yMin: 0, yMax: 0, wall: hi - lo, prominence: (hi - lo) * sheer / (per * per) })
     }
   }
-  // Distance, in metres over the brick lattice, from where players go: the pads and the floor.
-  const dist = new Float32Array(count * count).fill(Infinity)
-  const queue: number[] = []
-  const seed = (k: number) => { if (dist[k] !== 0) { dist[k] = 0; queue.push(k) } }
-  for (let k = 0; k < floorBrick.length; k++) if (floorBrick[k]) seed(k)
-  for (const pad of data.layout.spawns ?? []) {
-    seed(wrapIndex(Math.floor((pad.z + half) / BRICK_SIZE), count) * count + wrapIndex(Math.floor((pad.x + half) / BRICK_SIZE), count))
-  }
-  for (let q = 0; q < queue.length; q++) {
-    const k = queue[q], bx = k % count, bz = (k - bx) / count
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nk = wrapIndex(bz + dz, count) * count + wrapIndex(bx + dx, count)
-      if (dist[nk] > dist[k] + BRICK_SIZE) { dist[nk] = dist[k] + BRICK_SIZE; queue.push(nk) }
-    }
-  }
+  // Standable ground within STAND_REACH of each candidate, as a share of the disc; doubled near a pad.
+  const r = Math.ceil(STAND_REACH / BRICK_SIZE), disc = Math.PI * (STAND_REACH / cell) ** 2
+  const pads = data.layout.spawns ?? []
   for (const b of found) {
-    const d = dist[b.bz * count + b.bx]
-    b.prominence /= 1 + (Number.isFinite(d) ? d / PROMINENCE_REACH : 1e3) ** 2
+    let stand = 0
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if ((dx * dx + dz * dz) * BRICK_SIZE * BRICK_SIZE > STAND_REACH * STAND_REACH) continue
+        stand += standCells[wrapIndex(b.bz + dz, count) * count + wrapIndex(b.bx + dx, count)]
+      }
+    }
+    const cx = b.x0 + BRICK_SIZE / 2, cz = b.z0 + BRICK_SIZE / 2
+    const nearPad = pads.some(p => {
+      const dx = cx - p.x - data.size * Math.round((cx - p.x) / data.size), dz = cz - p.z - data.size * Math.round((cz - p.z) / data.size)
+      return dx * dx + dz * dz <= PAD_REACH * PAD_REACH
+    })
+    b.prominence *= Math.sqrt(Math.min(1, stand / disc)) * (nearPad ? 2 : 1)
   }
   // The cap, by prominence; ties go to the lower index so the choice is the same everywhere.
   const ranked = [...found].sort((a, b) => b.prominence - a.prominence || (a.bz * count + a.bx) - (b.bz * count + b.bx))

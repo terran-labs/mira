@@ -22,10 +22,10 @@ export const rockBrickFinest = defineParam({
   ...G, id: 'terrain.rockBrickFinest', label: 'Rock bricks: finest voxel (m)', default: 1, min: 1, max: 4, step: 1,
 })
 export const rockBrickNear = defineParam({
-  ...G, id: 'terrain.rockBrickNear', label: 'Rock bricks: 1 m detail within (m)', default: 50, min: 0, max: 300, step: 5,
+  ...G, id: 'terrain.rockBrickNear', label: 'Rock bricks: 1 m detail within (m)', default: 90, min: 0, max: 300, step: 5,
 })
 export const rockBrickMiddle = defineParam({
-  ...G, id: 'terrain.rockBrickMiddle', label: 'Rock bricks: 2 m detail within (m)', default: 160, min: 0, max: 500, step: 10,
+  ...G, id: 'terrain.rockBrickMiddle', label: 'Rock bricks: 2 m detail within (m)', default: 220, min: 0, max: 500, step: 10,
 })
 export const rockBrickFar = defineParam({
   ...G, id: 'terrain.rockBrickFar', label: 'Rock bricks: drawn within (m)', default: 320, min: 0, max: 800, step: 10,

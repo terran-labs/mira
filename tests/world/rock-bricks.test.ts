@@ -282,8 +282,8 @@ describe('rock bricks in the world (#762, S3b)', () => {
     const camera = new THREE.PerspectiveCamera()
     // Stand 40 m out from the most cliff-filled brick, at its foot.
     camera.position.set(wall.x0 + BRICK_SIZE / 2 + 40, wall.yMin + 2, wall.z0 + BRICK_SIZE / 2)
-    const look = { material: new THREE.MeshStandardNodeMaterial() } as unknown as import('../../src/world/terrain/material').TerrainMaterial
-    const rock = new RockBricks(scene, world, new HeightSampler(data), camera, look, false)
+    const material = new THREE.MeshStandardNodeMaterial()
+    const rock = new RockBricks(scene, world, new HeightSampler(data), camera, () => material, false)
     rock.update()
     const s = rock.stats
     console.log(`rock bricks at the wall foot: ${s.bricks} bricks, ${s.cubes} cubes; drawn 1 m ${s.drawn[1]}, 2 m ${s.drawn[2]}, 4 m ${s.drawn[4]}; ${s.triangles} triangles of ${currentBrickBudget().triangles}; ${s.colliders} colliders (${s.colliderTriangles} triangles); layout ${s.layoutMs.toFixed(0)} ms, cover build ${s.prepareMs.toFixed(0)} ms`)

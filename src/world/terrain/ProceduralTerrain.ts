@@ -43,6 +43,7 @@ import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { RockBricks } from './rock/RockBricks'
+import { brickTerrainNodes, mirrorTerrainMaterial } from './rock/brickLook'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
@@ -164,6 +165,8 @@ export class ProceduralTerrain implements Terrain {
   private lastRenderQuality: TerrainRenderQuality | null = null
   private readonly look: TerrainMaterial
   private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
+  /** The clipmap's material fed by rock brick meshes (rock/brickLook.ts); set with the clipmap. */
+  private brickLook: TerrainMaterial | null = null
 
   private detail = 1
   private disposed = false
@@ -174,7 +177,10 @@ export class ProceduralTerrain implements Terrain {
   private makeMeshes(deferCavity = false): TerrainMeshes {
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
     const field = new ClipmapField()
-    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
+    const ground = createTerrainMaterial(field.nodes(), this.look.roadField)
+    // Rock bricks wear the same ground, fed by their own meshes; every setter reaches both.
+    this.brickLook = createTerrainMaterial(brickTerrainNodes(field), this.look.roadField)
+    const look = mirrorTerrainMaterial(ground, this.brickLook)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
@@ -190,7 +196,9 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.dispose()
     this.clip?.look.dispose()
     this.clip = null
+    this.brickLook = null
     this.meshes = this.makeMeshes()
+    this.rockBricks?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
@@ -419,7 +427,7 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
-    this.rockBricks = game.add(new RockBricks(game.scene, game.world, this.sampler, game.camera, this.look), 'Rock bricks')
+    this.rockBricks = game.add(new RockBricks(game.scene, game.world, this.sampler, game.camera, () => (this.brickLook ?? this.look).material), 'Rock bricks')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')

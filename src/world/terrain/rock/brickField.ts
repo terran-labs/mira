@@ -43,9 +43,22 @@ export const BRICK_VOXELS: readonly BrickVoxel[] = [1, 2, 4]
  * other reader of the grid see the same ground with bricks or without. A joint's recess is a
  * recess relative to the slabs round it, not into the grid.
  */
-export const PROUD_BIAS = 2.4
+export const PROUD_BIAS = 5
 export const PROUD_MIN = 0.3
-export const DISP_MAX = 5.5
+export const DISP_MAX = 9
+/**
+ * The skirt: where the rock's share is low (its last metres before ordinary ground) the rock dives
+ * this far under the drawn ground, so the join is the two surfaces crossing, not lying on each
+ * other (which drew a sawtooth). It returns to the collider's surface where the share is 0.
+ */
+export const SKIRT_DEPTH = 1.5
+/**
+ * Metres over which rock fades in from the edge of an unchosen brick, its outline broken by noise.
+ * Their reach together (feather times one plus noise) must stay under one brick, 32 m: a brick's
+ * patch knows only its eight neighbours, and two bricks must agree on every point they share.
+ */
+const OUTLINE_FEATHER = 16
+const OUTLINE_NOISE = 0.75
 /** The carved grid sits at least this far inside the rock, metres. */
 export const CARVE_MARGIN = 0.3
 /**
@@ -55,9 +68,11 @@ export const CARVE_MARGIN = 0.3
  * sheets bounded by curving lips (lips that face down overhang). Not faceted: every sheet is
  * the smooth parent face moved out (docs/ART-STYLE.md, section 3).
  */
-const SHEET_RANGE = 3
-const SHEET_SCALE = 30
-const SHEET_THICKNESS = 1.2
+const SHEET_RANGE = 4.8
+const SHEET_SCALE = 34
+// Thick enough to survive the 2 m level, which draws most walls in view from their feet (#762:
+// at the wallfoot pose every visible cube was 2 m or 4 m, and 1.2 m sheets were softened away).
+const SHEET_THICKNESS = 2.4
 /** Share of a sheet's thickness taken by the step at its edge. */
 const SHEET_STEP = 0.18
 /** A little grain at the near level only, metres. */
@@ -149,6 +164,7 @@ export class BrickPatchField {
     const s = 1 / Math.sqrt(1 + gradX * gradX + gradZ * gradZ)
     out.h = this.heightAt(x, z)
     out.w = bl(this.weights)
+    if (out.w > 0) out.w *= this.outline(x, z)
     const smooth = out.w > 0 ? this.smoothHeightAt(gx, gz) : out.h
     out.hs = out.h + (smooth - out.h) * out.w
     out.hd = smooth > out.h ? smooth : out.h
@@ -156,6 +172,28 @@ export class BrickPatchField {
     out.nx = -gradX * s
     out.nz = -gradZ * s
     return out
+  }
+
+  /**
+   * Fade toward bricks that were not chosen, over OUTLINE_FEATHER metres warped by noise, so a
+   * wall's rock ends in an irregular edge rather than a brick's square one. Exactly 0 at the edge.
+   */
+  private outline(x: number, z: number): number {
+    const chosen = this.patch.chosen
+    let nearest = Infinity
+    for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < 3; i++) {
+        if (chosen[j * 3 + i]) continue
+        const bx0 = this.patch.brickX0 + (i - 1) * BRICK_SIZE, bz0 = this.patch.brickZ0 + (j - 1) * BRICK_SIZE
+        const dx = Math.max(bx0 - x, 0, x - bx0 - BRICK_SIZE), dz = Math.max(bz0 - z, 0, z - bz0 - BRICK_SIZE)
+        const d = Math.sqrt(dx * dx + dz * dz)
+        if (d < nearest) nearest = d
+      }
+    }
+    if (nearest >= OUTLINE_FEATHER * (1 + OUTLINE_NOISE)) return 1
+    const warp = 1 + OUTLINE_NOISE * noise3(x / 13, 0.5, z / 13, this.grainSeed)
+    const t = Math.min(1, Math.max(0, (nearest * warp) / OUTLINE_FEATHER))
+    return t * t * (3 - 2 * t)
   }
 
   /** Catmull-Rom through the grid's nodes at patch grid coordinates (gx, gz). */
@@ -196,8 +234,8 @@ export class BrickPatchField {
     if (col.w <= 0) return base
     // The drawn ground's half-space, a hair proud: the rock is its union with this, so neither the
     // collider's grid nor the terrain's smoothed surface shows through the rock.
-    const grid = col.s * (col.hd - y) + col.w * PROUD_MIN
-    const smooth = col.s * (col.hs - y)
+    const grid = col.s * (col.hd - y) + col.w * PROUD_MIN - skirt(col.w)
+    const smooth = col.s * (col.hs - y) - skirt(col.w)
     // Deep in the rock nothing can reach the surface; high in the air only the proud rock can.
     if (smooth > 2 * voxel || smooth < -(DISP_MAX + 2 * voxel)) return grid > smooth ? grid : smooth
     const rock = smooth + col.w * this.relief(x, y, z, col, voxel)
@@ -214,7 +252,9 @@ export class BrickPatchField {
    */
   floorAt(x: number, z: number, voxel: number): number {
     const col = this.column(x, z, { h: 0, hs: 0, hd: 0, s: 1, nx: 0, nz: 0, w: 0 })
-    if (col.w <= 0) return col.h
+    // Ordinary ground, and the skirt band where the rock dives under the drawn ground on purpose:
+    // there the grid is the floor and the surface the player sees.
+    if (col.w < 0.4) return col.h
     // The relief is never below the grid, so the column is rock just under it.
     let lo = col.h - 0.5
     let hi = lo
@@ -230,6 +270,13 @@ export class BrickPatchField {
     }
     return lo
   }
+}
+
+/** How far the rock dives under the drawn ground at share `w`: 0 at 0, deepest near 0.1, 0 from 0.4. */
+function skirt(w: number): number {
+  if (w <= 0 || w >= 0.4) return 0
+  const a = Math.min(1, w / 0.1), b = Math.min(1, Math.max(0, (w - 0.1) / 0.3))
+  return SKIRT_DEPTH * a * a * (3 - 2 * a) * (1 - b * b * (3 - 2 * b))
 }
 
 const scratch: BrickColumn = { h: 0, hs: 0, hd: 0, s: 1, nx: 0, nz: 0, w: 0 }
@@ -300,7 +347,8 @@ export function buildBrick(patch: BrickPatch, voxel: BrickVoxel, slab: number, f
           // Exactly valueIn's early-out, so a lattice point two cubes share has one value.
           const y = y0 + j * voxel, b = col.s * (col.h - y)
           if (col.w <= 0) { values[fi] = b; continue }
-          const g = col.s * (col.hd - y) + col.w * PROUD_MIN, sm = col.s * (col.hs - y)
+          const k = skirt(col.w)
+          const g = col.s * (col.hd - y) + col.w * PROUD_MIN - k, sm = col.s * (col.hs - y) - k
           values[fi] = g > sm ? g : sm
         }
         continue

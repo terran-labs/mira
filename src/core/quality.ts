@@ -321,8 +321,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // reach, because the rock collides on every level. Proposals until measured on the reference phone.
   'terrain.rockBrickTriangles': [12_000, 20_000, 40_000, 70_000, 110_000, 160_000],
   'terrain.rockBrickFinest': [4, 4, 2, 1, 1, 1],
-  'terrain.rockBrickNear': [0, 0, 0, 50, 80, 110],
-  'terrain.rockBrickMiddle': [0, 0, 120, 160, 200, 260],
+  'terrain.rockBrickNear': [0, 0, 0, 90, 120, 150],
+  'terrain.rockBrickMiddle': [0, 0, 160, 220, 260, 320],
   'terrain.rockBrickFar': [140, 200, 260, 320, 400, 480],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
@@ -410,8 +410,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Rock bricks (issue 762): High on the reference phone is over its GPU budget already.
   'terrain.rockBrickTriangles': [8_000, 12_000, 20_000, 40_000, 70_000, 100_000],
   'terrain.rockBrickFinest': [4, 4, 4, 2, 1, 1],
-  'terrain.rockBrickNear': [0, 0, 0, 0, 40, 60],
-  'terrain.rockBrickMiddle': [0, 0, 0, 100, 140, 180],
+  'terrain.rockBrickNear': [0, 0, 0, 0, 60, 80],
+  'terrain.rockBrickMiddle': [0, 0, 0, 140, 180, 220],
   'terrain.rockBrickFar': [100, 140, 180, 220, 280, 340],
 }
 function legacyTerrainPreset(id: string): boolean {
