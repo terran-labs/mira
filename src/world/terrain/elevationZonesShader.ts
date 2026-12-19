@@ -7,6 +7,7 @@ import { Fn, If, float, max, min, mix, mx_noise_float, smoothstep, vec2, vec3, v
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
+import { graniteLedge, graniteSheetJoint } from './sierraStone'
 
 const G = { group: 'Terrain' as const, scope: 'client' as const }
 /** Snow line on gentle ground, as a share of the summit (ground look only). */
@@ -60,26 +61,6 @@ export function zoneWeights(p: GroundNode, normal: GroundNode, summit: GroundNod
       smoothstep(ZONE_BANDS.snow - soft, ZONE_BANDS.snow + soft, e),
     )
   })().toVar()
-}
-
-/**
- * The granite's sheet-joint field (#762), the same field sierraStone.ts graniteFace draws its crack lines from: a 2D
- * noise on the face's own plane (across by a world axis, down by height), shifted by the world's seeded phase, whose
- * zero contour is a joint. Positive just above a joint. Kept identical to graniteFace's `sheet` so snow ledges and
- * cracks agree; to be replaced by an export from sierraStone.ts when the granite lane provides one.
- */
-export function graniteSheetJoint(p: GroundNode, up: GroundNode, phase: GroundNode): GroundNode {
-  return Fn(() => {
-    const n = vec3(up)
-    const at = vec3(p).add(vec3(phase).mul(61)).toVar()
-    const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
-    const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
-    const sheet = (across: GroundNode) => mx_noise_float(vec2(float(across).mul(0.04), float(at.y).mul(0.0025)).add(41))
-    const f = float(0).toVar()
-    If(facingX.greaterThan(0), () => { f.addAssign(sheet(at.z).mul(facingX)) })
-    If(facingX.lessThan(1), () => { f.addAssign(sheet(at.x).mul(float(1).sub(facingX))) })
-    return f
-  })()
 }
 
 /**
@@ -141,9 +122,16 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
       const ledge = float(0).toVar()
       If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
-        const joint = graniteSheetJoint(p, up, phase)
-        const above = smoothstep(0.0, 0.045, joint).mul(float(1).sub(smoothstep(0.07, 0.16, joint)))
-        ledge.assign(above.mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
+        // Gullies: a thin line of snow lodged in each of the granite's fall-line sheet joints (graniteSheetJoint,
+        // the field graniteFace draws its cracks from), on the step just above the joint.
+        const joint = float(graniteSheetJoint(p, up, phase))
+        const gully = smoothstep(0.0, 0.03, joint).mul(float(1).sub(smoothstep(0.05, 0.11, joint))).mul(0.55)
+        // Ledges: a shelf of snow on the step at the top of each of the granite's ledge bands (graniteLedge: t runs
+        // from 0 at a band's foot to 1 at its lip, the lip a share of the band), the band the relief steps out.
+        const bands = vec4(graniteLedge(p, up, phase, broad))
+        const shelf = smoothstep(float(1).sub(bands.y.mul(1.4)), float(1).sub(bands.y.mul(0.75)), bands.x)
+          .mul(float(1).sub(smoothstep(float(1).sub(bands.y.mul(0.12)), 1, bands.x)))
+        ledge.assign(max(shelf, gully).mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
           .mul(smoothstep(-0.35, 0.25, float(mid))))
       })
       const cover = max(gentleCover, ledge).toVar()
@@ -191,7 +179,8 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
     const valley = mix(vec3(0.075, 0.105, 0.055), vec3(0.11, 0.135, 0.07), m)
     const montane = mix(vec3(0.09, 0.115, 0.065), vec3(0.15, 0.16, 0.09), m)
     // Subalpine parkland: dry grass, low heath (red-brown) and bare soil in a mosaic.
-    const subalpine = mix(mix(vec3(0.21, 0.20, 0.11), vec3(0.19, 0.12, 0.09), smoothstep(0.35, 0.75, f)), vec3(0.26, 0.21, 0.15), smoothstep(0.55, 0.9, m))
+    // Broad, low-contrast patches (the mid field, softly), so it never reads as stripes or blotches up close.
+    const subalpine = mix(mix(vec3(0.21, 0.20, 0.11), vec3(0.20, 0.15, 0.10), smoothstep(0.2, 0.9, m).mul(0.6)), vec3(0.24, 0.20, 0.14), smoothstep(0.45, 1.0, m.mul(0.7).add(f.mul(0.3))).mul(0.5))
     const talus = mix(vec3(0.24, 0.23, 0.21), vec3(0.34, 0.33, 0.30), m.mul(0.6).add(f.mul(0.4)))
     const col = mix(valley, montane, w.x).toVar()
     col.assign(mix(col, subalpine, w.y))

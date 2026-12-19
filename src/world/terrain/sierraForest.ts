@@ -246,25 +246,28 @@ export function sierraZoneStand(base: number, site: SierraZoneSite, x: number, z
 /** The kinds of tree a zone grows. Adding a species is one entry; the forest pass maps names to SPECIES. */
 export type SierraTreeKind = 'fir' | 'hemlock' | 'krum'
 
-/** Per zone: the share of each kind (in order, summing to 1) and the scale range from the band's foot to its top. */
-export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: readonly (readonly [SierraTreeKind, number])[]; scale: readonly [number, number] }>>> = {
+/**
+ * Per zone: the share of each kind (in order, summing to 1), the scale range from the band's foot to its top, and
+ * the least upward normal a root may stand on (steeper ground is refused). High trees cling to steeper ledges.
+ */
+export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: readonly (readonly [SierraTreeKind, number])[]; scale: readonly [number, number]; minUp: number }>>> = {
   // Tall old growth on the valley floor.
-  valley: { kinds: [['fir', 0.55], ['hemlock', 0.45]], scale: [1.26, 1.1] },
-  montane: { kinds: [['fir', 0.6], ['hemlock', 0.4]], scale: [1.08, 0.94] },
-  // Parkland: smaller trees, hemlock and the first krummholz.
-  subalpine: { kinds: [['hemlock', 0.5], ['fir', 0.3], ['krum', 0.2]], scale: [0.86, 0.7] },
-  // At the limit: stunted krummholz.
-  treeLimit: { kinds: [['krum', 0.85], ['hemlock', 0.15]], scale: [0.74, 0.58] },
+  valley: { kinds: [['fir', 0.55], ['hemlock', 0.45]], scale: [1.26, 1.1], minUp: 0.8 },
+  montane: { kinds: [['fir', 0.6], ['hemlock', 0.4]], scale: [1.08, 0.94], minUp: 0.8 },
+  // Parkland: smaller trees, hemlock and the first krummholz, on ground a little steeper.
+  subalpine: { kinds: [['hemlock', 0.45], ['fir', 0.25], ['krum', 0.3]], scale: [0.86, 0.7], minUp: 0.72 },
+  // At the limit: stunted krummholz in shelter, on ledges between steep rock.
+  treeLimit: { kinds: [['krum', 0.85], ['hemlock', 0.15]], scale: [0.74, 0.58], minUp: 0.62 },
 }
 
 /** Which tree and how big for a zoned site; null where nothing grows. `pick` and `growth` are the pass's own rolls. */
-export function sierraZoneTree(site: SierraZoneSite, pick: number, growth: number): { kind: SierraTreeKind; scale: number } | null {
+export function sierraZoneTree(site: SierraZoneSite, pick: number, growth: number): { kind: SierraTreeKind; scale: number; minUp: number } | null {
   const row = SIERRA_ZONE_TREES[site.point.zone]
   if (!row) return null
   let acc = 0, kind = row.kinds[row.kinds.length - 1][0]
   for (const [k, share] of row.kinds) { acc += share; if (pick < acc) { kind = k; break } }
   const scale = growth * (row.scale[0] + (row.scale[1] - row.scale[0]) * site.point.within)
-  return { kind, scale }
+  return { kind, scale, minUp: row.minUp }
 }
 
 /** The highest ground any zoned tree can stand on, for early rejection: the tree limit with every lowering at its least. */
