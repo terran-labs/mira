@@ -98,6 +98,7 @@ import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat, filterName, nameFiltered,
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
+import { CREATURE_EVENT_WINDOW, creatureKey, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -458,6 +459,12 @@ export class Room {
   private readonly reportSenderBuckets = new Map<string, { bucket: ChatBucket; at: number }>()
   /** Vehicles the host simulates, by bot id. */
   private readonly bots = new Map<number, Player>()
+  /**
+   * Animal trips the room accepted (shared/creatureEvents.ts), by animal, until their end. A
+   * trip whose person left stops `blocking` new ones for its animal at once, but is still
+   * handed to newcomers until it ends, since every client present is still playing it.
+   */
+  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
   private it = 0
@@ -817,6 +824,9 @@ export class Room {
         if (actor) this.onCharge(peer, actor, msg.c)
         break
       }
+      case 'creature':
+        this.onCreature(player, msg.e)
+        break
       case 'voice-join':
         this.voice.join(peer, player, msg.listen)
         break
@@ -916,6 +926,7 @@ export class Room {
     this.endCarry(player)
     // Nor is it there to be pulled or carried: its vehicle is frozen where it was last seen.
     this.releaseTiesTo(player.info.id)
+    this.releaseCreatures(player.info.id)
     if (player.info.id === this.host) this.clearBots()
     if (wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
@@ -1009,6 +1020,7 @@ export class Room {
     this.endCarry(player)
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
+    this.releaseCreatures(player.info.id)
     if (wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
       this.activeAt = this.now()
@@ -1542,6 +1554,7 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      creatures: this.liveCreatures(),
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -1717,6 +1730,7 @@ export class Room {
     this.dropCord(bot)
     this.endCarry(bot)
     this.releaseTiesTo(id)
+    this.releaseCreatures(id)
     this.bots.delete(id)
     delete this.scores[id]
     this.broadcast({ type: 'leave', id })
@@ -2224,6 +2238,42 @@ export class Room {
       player.chargeAt = now
     }
     this.broadcast({ type: 'charge', from: player.info.id, c }, peer)
+  }
+
+  /**
+   * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it
+   * concerns, or from the host for a bot it drives, while that person or bot is here, with a
+   * start near the room's clock and the animal free; then relayed to everyone, the sender
+   * included, which is the sender's signal to play it. Anything else is dropped without a word:
+   * a refused trip is simply never seen.
+   */
+  private onCreature(player: Player, raw: unknown): void {
+    const e = decodeCreatureEvent(raw)
+    if (!e || player.heldUntil) return
+    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
+    const now = this.now() / 1000
+    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW) return
+    for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
+    const key = creatureKey(e)
+    if (this.creatures.get(key)?.blocking) return
+    this.creatures.set(key, { e, blocking: true })
+    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+  }
+
+  /** Trips still playing, for a newcomer's welcome. */
+  private liveCreatures() {
+    const now = this.now() / 1000
+    const out = []
+    for (const [key, live] of this.creatures) {
+      if (live.e.end <= now) this.creatures.delete(key)
+      else out.push(encodeCreatureEvent(live.e))
+    }
+    return out
+  }
+
+  /** Person or bot `id` is gone: its animals are free for anyone else's trip at once. */
+  private releaseCreatures(id: number): void {
+    for (const live of this.creatures.values()) if (live.e.who === id) live.blocking = false
   }
 
   /** Tell everyone a player's cord is gone: it stretched out of reach, or its owner dropped out. */
@@ -2943,6 +2993,8 @@ export class Room {
     }
     for (const [id, value] of keepHostParams) this.storeParam(id, value)
     this.resetRound()
+    // A new world has other animals on other routes: no trip from the old one carries over.
+    this.creatures.clear()
     this.koth.zone = null
     this.locked = false
     this.activeLeft = false

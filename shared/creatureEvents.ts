@@ -1,0 +1,81 @@
+/**
+ * A creature event (issue #762): one animal stepping off its planned round for a short trip
+ * (src/world/creatures/visit.ts), agreed by the room so every client starts it at the same
+ * instant toward the same point.
+ *
+ * Animals follow routes planned once per world and sampled on the room clock, so they need no
+ * network. A trip is the one thing a client decides from what it sees (a person waiting quietly,
+ * a vehicle passing close and fast), and two clients can see that a moment apart. So the client
+ * of the person concerned proposes the trip as this record; the room checks who sent it and that
+ * the animal is free, then relays it to everyone, the sender included. Every client then builds
+ * the same trip from the same numbers. The room never needs terrain or paths.
+ *
+ * Not specific to one world: `plan` names whose plan the animal belongs to (CREATURE_PLANS), and
+ * a client that does not hold that plan, or cannot build the trip, ignores the record.
+ *
+ * On the wire it is a JSON tuple, like every rare message (shared/protocol.ts):
+ *   [plan, group, member, kind, start, end, x, z, who]
+ * plan, group and member are 0 to 255; kind is CREATURE_VISIT or CREATURE_ASIDE (1 to 255
+ * accepted, so a newer kind passes an older room); start and end are room seconds; x and z are
+ * the trip's target in whole quarter metres; who is the person or bot it concerns.
+ *
+ * No browser or Node dependencies: the client, the Node server and the Worker share it.
+ */
+
+/** A patient person earned a visit: the animal walks over, looks and comes back. */
+export const CREATURE_VISIT = 1
+/** A vehicle passed close and fast: the animal walks a few paces aside and back. Never fear. */
+export const CREATURE_ASIDE = 2
+
+/** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
+export const CREATURE_PLANS = { sierraDeer: 1 } as const
+
+/** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
+export const CREATURE_EVENT_LEAD = 0.5
+/** The room refuses a start further than this from its own clock, seconds. */
+export const CREATURE_EVENT_WINDOW = 2
+/** The longest trip the room will hold an animal for, seconds. Real trips are well under. */
+export const CREATURE_TRIP_MAX = 30
+/** Target coordinates beyond this many quarter metres (2 km) are refused. */
+const QUARTER_LIMIT = 8000
+
+export interface CreatureEvent {
+  plan: number
+  group: number
+  member: number
+  kind: number
+  /** Room seconds the trip starts and, as the sender computed it, ends. */
+  start: number
+  end: number
+  /** The trip's target in whole quarter metres. */
+  x: number
+  z: number
+  /** The person, or bot, the trip concerns: whose client sent it. */
+  who: number
+}
+
+export type CreatureEventWire = [number, number, number, number, number, number, number, number, number]
+
+/** One animal, across plans: what the room holds at most one live record for. */
+export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>) => e.plan * 65536 + e.group * 256 + e.member
+
+/** A coordinate in metres to whole quarter metres, as a target goes on the wire. */
+export const toQuarters = (metres: number) => Math.round(metres * 4)
+
+export function encodeCreatureEvent(e: CreatureEvent): CreatureEventWire {
+  return [e.plan, e.group, e.member, e.kind, e.start, e.end, e.x, e.z, e.who]
+}
+
+const byte = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 255
+
+/** A record off the wire, checked for shape and range only, or null. */
+export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
+  if (!Array.isArray(raw) || raw.length !== 9) return null
+  const [plan, group, member, kind, start, end, x, z, who] = raw as unknown[]
+  if (!byte(plan) || !byte(group) || !byte(member) || !byte(kind) || kind === 0) return null
+  if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
+  if (!(end > start) || end - start > CREATURE_TRIP_MAX) return null
+  if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
+  if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
+  return { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
+}

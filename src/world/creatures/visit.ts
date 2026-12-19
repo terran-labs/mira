@@ -43,11 +43,19 @@ const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const quarter = (v: number) => Math.round(v * 4) / 4
 
 /**
+ * How long each kind of trip stands at its far end (up to `rest`, no fewer than `least` seconds)
+ * and whether it looks at the person concerned. A room record names the kind and the target, and
+ * every client rebuilds the trip from these (src/world/creatures/events.ts).
+ */
+export const VISIT_TRIP = { rest: 7, least: 2.5, gaze: true } as const
+export const ASIDE_TRIP = { rest: 5, least: 1, gaze: false } as const
+
+/**
  * Plan a walk for member `index` from the seat `home` to (tx, tz) and back, starting at room
  * time `start` with `spare` seconds before it must be standing on `home` again. It stands at
  * the far end for up to `rest` seconds and no fewer than `least`.
  */
-function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
+export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean): CreatureVisit | undefined {
   const member = group.members[index], spec = member.spec, scale = spec.scale
   const outPath = sideTrip(group, index, home.x, home.z, home.hx, home.hz, tx, tz)
@@ -74,6 +82,15 @@ function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   px: number, pz: number, spare: number): CreatureVisit | undefined {
+  const target = visitTarget(group, index, home, px, pz)
+  return target && planTrip(group, index, home, start, target[0], target[1], VISIT_TRIP.rest, VISIT_TRIP.least, spare, VISIT_TRIP.gaze)
+}
+
+/**
+ * Where a visit from `home` toward a person at (px, pz) walks to, on the quarter metre, or
+ * nothing when the person is too near, too far, or the walk would be too short to read.
+ */
+export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number): [number, number] | undefined {
   const spec = group.members[index].spec, scale = spec.scale
   const dx = px - home.x, dz = pz - home.z
   const distance = Math.sqrt(dx * dx + dz * dz)
@@ -81,7 +98,7 @@ export function planVisit(group: CreatureGroup, index: number, home: CreatureSea
   const walk = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale)
   if (walk < 1.2 * spec.species.radius * scale + .4) return
   // Quantised, so two clients that see the person a hand's breadth apart still agree.
-  return planTrip(group, index, home, start, quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk), 7, 2.5, spare, true)
+  return [quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk)]
 }
 
 /**
@@ -91,12 +108,18 @@ export function planVisit(group: CreatureGroup, index: number, home: CreatureSea
  */
 export function planStepAside(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   vx: number, vz: number, spare: number): CreatureVisit | undefined {
+  const target = asideTarget(group, index, home, vx, vz)
+  return target && planTrip(group, index, home, start, target[0], target[1], ASIDE_TRIP.rest, ASIDE_TRIP.least, spare, ASIDE_TRIP.gaze)
+}
+
+/** Where a step aside from `home` away from a vehicle at (vx, vz) walks to, on the quarter metre. */
+export function asideTarget(group: CreatureGroup, index: number, home: CreatureSeat, vx: number, vz: number): [number, number] | undefined {
   const scale = group.members[index].spec.scale
   const dx = home.x - vx, dz = home.z - vz
   const distance = Math.sqrt(dx * dx + dz * dz)
   if (!(distance > .5)) return
   const walk = 1.4 + 1.8 * scale
-  return planTrip(group, index, home, start, quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk), 5, 1, spare, false)
+  return [quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk)]
 }
 
 /**

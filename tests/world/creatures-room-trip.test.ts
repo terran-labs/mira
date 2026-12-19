@@ -1,0 +1,78 @@
+import { afterEach, expect, it } from 'vitest'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
+import { planCreatures } from '../../src/world/creatures/plan'
+import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
+import { visitPose } from '../../src/world/creatures/visit'
+import { creatureTrip, proposeCreatureTrip, setCreatureRoom } from '../../src/world/creatures/events'
+import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
+
+// Two clients given the same room record must draw the same animal in the same place at every
+// room time; otherwise players standing side by side watch the fawn walk to different spots.
+// Each client here builds its own world and plan from the seed, as a real client does.
+function client(seed: number) {
+  const terrain = generateTerrain(seed, {
+    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
+  })
+  const sampler = new HeightSampler(terrain)
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const pad = SIERRA_PAD_KEEP_OUT, trees = forestOccupancy(terrain)
+  const plan = planCreatures({
+    seed, ground, water: 0,
+    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r),
+  }, [SIERRA_DEER_FAMILY])
+  return { plan, ground }
+}
+
+afterEach(() => setCreatureRoom(undefined))
+
+it('plays one record as the same trip on two clients, at the same room times', () => {
+  const seed = 373048
+  const sender = client(seed), receiver = client(seed)
+  const sent: CreatureEvent[] = []
+  setCreatureRoom({ active: () => true, speaksFor: id => id === 7, send: e => sent.push(e) })
+  const fawn = 1, seat = { x: 0, z: 0, hx: 1, hz: 0 }
+  const base = 1_800_000_000
+  let visits = 0, asides = 0
+  for (let second = 0; second < sender.plan.groups[0].cycle && (visits < 2 || asides < 2); second += 7) {
+    const now = base + second
+    if (creatureStanding(sender.plan, 0, fawn, now, seat) < 14) continue
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, x = seat.x + 8 * Math.cos(a), z = seat.z + 8 * Math.sin(a)
+      const kind = visits <= asides ? CREATURE_VISIT : CREATURE_ASIDE
+      // Not for someone this client does not speak for.
+      expect(proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 8)).toBe(false)
+      if (!proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 7)) continue
+      // Through the wire, as the room relays it.
+      const record = decodeCreatureEvent(JSON.parse(JSON.stringify(encodeCreatureEvent(sent.at(-1)!))))!
+      expect(record.start).toBeGreaterThan(now)
+      const mine = creatureTrip(sender.plan, record), theirs = creatureTrip(receiver.plan, record)
+      expect(mine, 'the sender can play its own record').toBeDefined()
+      expect(theirs, 'another client can build it').toEqual(mine)
+      const p = newCreaturePose(4), q = newCreaturePose(4)
+      for (let t = record.start - 0.5; t < record.end + 1; t += 0.1) {
+        creaturePose(sender.plan, 0, fawn, t, sender.ground, p)
+        creaturePose(receiver.plan, 0, fawn, t, receiver.ground, q)
+        expect(visitPose(sender.plan.groups[0], mine!, t, sender.ground, p)).toBe(visitPose(receiver.plan.groups[0], theirs!, t, receiver.ground, q))
+        expect(q, `room time ${t}`).toEqual(p)
+      }
+      if (kind === CREATURE_VISIT) visits++; else asides++
+      break
+    }
+  }
+  expect(visits, 'found visits to check').toBeGreaterThanOrEqual(2)
+  expect(asides, 'found steps aside to check').toBeGreaterThanOrEqual(2)
+  // A record for an animal this world does not have, or a kind it does not know, builds nothing.
+  const any = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
+  expect(creatureTrip(receiver.plan, { ...any, member: 9 })).toBeUndefined()
+  expect(creatureTrip(receiver.plan, { ...any, kind: 9 })).toBeUndefined()
+  expect(creatureTrip(receiver.plan, { ...any, end: any.end + 5 })).toBeUndefined()
+})
+
+it('sends nothing without a room', () => {
+  // Offline the fauna decides locally and never reaches for a plan here.
+  expect(proposeCreatureTrip({ groups: [] } as never, CREATURE_PLANS.sierraDeer, 0, 1, CREATURE_VISIT, 1_800_000_000, 8, 0, 7)).toBe(false)
+})

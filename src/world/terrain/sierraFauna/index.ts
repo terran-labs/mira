@@ -10,6 +10,8 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../../cre
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { creatureRoom, creatureTrip, proposeCreatureTrip, takeCreatureEvent } from '../../creatures/events'
+import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
@@ -91,6 +93,8 @@ interface Deer extends Watcher {
   settled?: number
   /** The time before which it will not consider stepping aside again. */
   aside?: number
+  /** When its last trip ended: a room's record that began before then is not started midway. */
+  tripEnd?: number
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -315,37 +319,55 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       if (!(dt > 0 && dt < .6) || moved > 1.4*dt) was.since = seconds
       was.x = person.x; was.z = person.z
     }
+    // In a room, a trip is the room's word (world/creatures/events.ts): this client proposes one
+    // only for the person or bots it speaks for, and every client plays the record that comes back.
+    const agreeing = creatureRoom()
     for (const deer of herd) {
       const { member, root, pose, phase } = deer
       const index = herd.indexOf(deer)
       creaturePose(plan,0,index,shown,land,pose)
+      if (!deer.trip) {
+        const agreed = takeCreatureEvent(CREATURE_PLANS.sierraDeer,0,index,shown)
+        if (agreed && agreed.start >= (deer.tripEnd ?? -Infinity)) {
+          deer.trip = creatureTrip(plan,agreed)
+          deer.visitor = agreed.kind === CREATURE_VISIT ? agreed.who : undefined
+        }
+      }
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
       // looks, and comes back to its place before the family moves on.
       let visiting = -1
       if (deer.trip) {
         visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
-        if (shown >= deer.trip.end) deer.trip = undefined
+        if (shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
       } else if (index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
         const spare = creatureStanding(plan,0,index,shown,standing)-3
         let guest: WorldPerson | undefined, best = VISIT_FAR
         if (spare > 9) for (const person of people) {
           const d = Math.hypot(person.x-standing.x,person.z-standing.z)
+          if (agreeing && !agreeing.speaksFor(person.id)) continue
           if (d > VISIT_NEAR && d < best && seconds-(calm.get(person.id)?.since ?? seconds) > 3) { best = d; guest = person }
         }
         if (guest) {
           // One try per stop: planning searches the ground, so it is not repeated every frame.
           deer.settled = shown+spare
-          deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
-          deer.visitor = guest.id
+          if (agreeing) proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,guest.x,guest.z,guest.id)
+          else {
+            deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
+            deer.visitor = guest.id
+          }
         }
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
       // further notice of it.
       if (!deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
         if ((calm.get(person.id)?.speed ?? 0) < 5 || Math.hypot(person.x-pose.x,person.z-pose.z) > 7) continue
+        if (agreeing && !agreeing.speaksFor(person.id)) continue
         deer.aside = shown+6
         const spare = creatureStanding(plan,0,index,shown,standing)-3
-        if (spare > 5) deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,person.x,person.z,spare)
+        if (spare > 5) {
+          if (agreeing) proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,person.x,person.z,person.id)
+          else deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,person.x,person.z,spare)
+        }
         deer.visitor = undefined
         break
       }
