@@ -21,16 +21,23 @@ it('measures zones against the high ground, not a single spike', () => {
   expect(zoneTop({ heights: new Float32Array(16), layout: { summitHeight: 300 } })).toBe(300)
 })
 
-it('runs the zones in order from valley to snow, and grows nothing at or above rock', () => {
+it('runs the zones in order from valley to snow, grows only krummholz past the tree limit and nothing above it', () => {
   const order = ['valley', 'montane', 'subalpine', 'treeLimit', 'rock', 'snow']
   let last = 0
   for (let e = 0; e <= 1.2; e += 0.01) {
     const zone = zoneOf(e).zone, index = order.indexOf(zone)
     expect(index).toBeGreaterThanOrEqual(last)
     last = index
-    if (zone === 'rock' || zone === 'snow') {
+    if (e >= ZONE_BANDS.krummholz) {
       expect(zoneTreeDensity(zoneOf(e), 1)).toBe(0)
       expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, 0.5, 1)).toBeNull()
+    } else if (zone === 'treeLimit') {
+      // At the tree limit only krummholz: upright trees there are the wrong picture (owner direction, #762).
+      for (const pick of [0, 0.5, 0.99]) expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, pick, 1)?.kind).toBe('krum')
+    } else if (zone === 'rock' || zone === 'snow') {
+      // Sparse, sheltered mats only: never denser than the band below the limit.
+      expect(zoneTreeDensity(zoneOf(e), 1)).toBeLessThanOrEqual(zoneTreeDensity(zoneOf(ZONE_BANDS.treeLimit - 0.001), 1))
+      for (const pick of [0, 0.5, 0.99]) expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, pick, 1)?.kind).toBe('krum')
     }
   }
   expect(last).toBe(order.length - 1)
@@ -38,6 +45,7 @@ it('runs the zones in order from valley to snow, and grows nothing at or above r
   expect(treeElevation(200, 500, 1, 0, 0)).toBeGreaterThan(treeElevation(200, 500, 0, 0, 0))
   expect(treeElevation(200, 500, 0, 1, 0)).toBeLessThan(treeElevation(200, 500, 0, 0, 0))
   expect(ZONE_BANDS.treeLimit).toBeLessThan(ZONE_BANDS.snow)
+  expect(ZONE_BANDS.snow).toBeLessThan(ZONE_BANDS.krummholz)
 })
 
 // A whole-array toEqual is never used on terrain here: on a mismatch vitest diffs a million samples and appears to hang.

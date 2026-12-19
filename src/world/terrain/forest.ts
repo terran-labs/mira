@@ -44,6 +44,7 @@ import {
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraBasinFrame } from './sierraBasinFrame'
+import { sierraBankThicketSites } from './sierraShore'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
@@ -291,7 +292,10 @@ export const forestPass: TerrainPass = {
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
     const headlandFirs = glacial ? [
       ...sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
-      ...(alpineRevision(data.settings) >= 1 ? sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : []),
+      ...(alpineRevision(data.settings) >= 1 ? [
+        ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+        ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+      ] : []),
     ] : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
