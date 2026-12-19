@@ -42,7 +42,7 @@ describe('Alpine lake shore stones', () => {
     const boulders = stones.filter(s => s.kind === 0), cobbles = stones.filter(s => s.kind === 1)
     expect(boulders.length).toBeGreaterThan(120)
     expect(boulders.length).toBeLessThanOrEqual(SIERRA_SHORE_BOULDER_CAP)
-    expect(cobbles.length).toBeGreaterThan(400)
+    expect(cobbles.length).toBeGreaterThan(250)
     expect(cobbles.length).toBeLessThanOrEqual(SIERRA_SHORE_COBBLE_CAP)
     const solid = stones.filter(s => s.solid)
     expect(solid.length).toBeGreaterThan(0)
@@ -75,8 +75,9 @@ describe('Alpine lake shore stones', () => {
   })
 
   it('builds smooth welded stones in discrete levels and a valid shader', () => {
-    for (const [name, detail] of Object.entries(SHORE_DETAIL)) {
-      const geometry = buildShoreStoneGeometry(detail, name.startsWith('boulder') ? 0 : 1)
+    // Every boulder form keeps its detail's triangles; cobbles have the one form.
+    for (const [name, detail] of Object.entries(SHORE_DETAIL)) for (const form of (name.startsWith('boulder') ? [0, 1, 2, 3] : [0]) as (0 | 1 | 2 | 3)[]) {
+      const geometry = buildShoreStoneGeometry(detail, name.startsWith('boulder') ? 0 : 1, form)
       expect(geometry.index!.count / 3, name).toBe(icosphereTriangles(detail))
       // Welded: one vertex per position, so normals are shared across faces (no flat facets).
       expect(geometry.getAttribute('position').count, name).toBe(10 * (detail + 1) ** 2 + 2)
@@ -88,7 +89,9 @@ describe('Alpine lake shore stones', () => {
     const data = sierra(1), sampler = new HeightSampler(data)
     stones.rebuild(plantSierraShoreStones(data, sampler), data.size)
     const meshes = [...stones.precompileMeshes()]
-    expect(meshes).toHaveLength(5)
+    // One per form and detail present (four boulder forms in three details, two cobble details).
+    expect(meshes.length).toBeGreaterThanOrEqual(8)
+    expect(meshes.length).toBeLessThanOrEqual(14)
     expect(validateShaderMesh(meshes[0])).toEqual([])
     stones.update(0, -120)
     stones.dispose()
