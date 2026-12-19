@@ -244,6 +244,8 @@ type Pt = { x: number; z: number }
 interface Bench { at: number; width: number }
 interface Glacier {
   pts: Pt[]; cum: number[]; length: number
+  /** Points beyond this box always lie under rock the glacier cannot reach. */
+  box?: { x0: number; x1: number; z0: number; z1: number; inner: number; floor: number }
   floor: (s: number) => number
   width: (s: number, side: number) => number
   face: number; apron: number; upper: number; bands: number; salt: number
@@ -254,6 +256,8 @@ interface Dome { base: number; x: number; z: number; ax: number; az: number; ru:
 interface Spoke { ax: number; az: number; dx: number; dz: number; length: number; top: number; fall: number; crest: number; flank: number }
 
 const NOMINAL_HALF = 1024
+/** Nearest copy of an offset on the wrapped nominal tile. */
+const image = (d: number) => d - 2 * NOMINAL_HALF * Math.floor((d + NOMINAL_HALF) / (2 * NOMINAL_HALF))
 const unit = (x: number, z: number): Pt => { const l = Math.sqrt(x * x + z * z) || 1; return { x: x / l, z: z / l } }
 const hermite = (t: number) => t * t * (3 - 2 * t)
 
@@ -313,9 +317,10 @@ function jointBlock(x: number, z: number, size: number, sideShare: number, seed:
     const spanA = size / norm2(ax, az), spanB = size / norm2(bx, bz)
     const wa = smooth(spanA - ease, spanA, (pa - ia) * spanA)
     const wb = smooth(spanB - ease, spanB, (pb - ib) * spanB)
-    const k = seed + salt
-    return mix(mix(random(ia, ib, k), random(ia + 1, ib, k), wa),
-      mix(random(ia, ib + 1, k), random(ia + 1, ib + 1, k), wa), wb)
+    // Eight strips per tile in each set, as the shader wraps them, so the tile seam is exact.
+    const k = seed + salt, a0 = cycle(ia, 8), a1 = cycle(ia + 1, 8), b0 = cycle(ib, 8), b1 = cycle(ib + 1, 8)
+    return mix(mix(random(a0, b0, k), random(a1, b0, k), wa),
+      mix(random(a0, b1, k), random(a1, b1, k), wa), wb)
   }
   const side = sideShare > 0 ? group(8, 32, -8, 8, 13) : 0
   const rear = sideShare < 1 ? group(32, -8, 8, 8, 29) : 0
@@ -460,7 +465,7 @@ export function makeGlacialLandform(seed: number) {
     const dc = norm2(x - colX, Math.abs(z) - colZ)
     u = mix(u, colH + 30 + .18 * dc, 1 - smooth(160, 420, dc))
     for (const sp of spokes) {
-      const rx = x - sp.ax, rz = z - sp.az
+      const rx = image(x - sp.ax), rz = image(z - sp.az)
       const t = rx * sp.dx + rz * sp.dz
       if (t < -60 || t > sp.length + 300) continue
       const perp = Math.abs(rx * sp.dz - rz * sp.dx)
@@ -468,7 +473,7 @@ export function makeGlacialLandform(seed: number) {
       if (h > u) u = h
     }
     for (const hn of horns) {
-      const h = hn.h + 25 - 2.6 * Math.max(0, norm2(x - hn.x, z - hn.z) - 10)
+      const h = hn.h + 25 - 2.6 * Math.max(0, norm2(image(x - hn.x), image(z - hn.z)) - 10)
       if (h > u) u = h
     }
     return u
@@ -510,12 +515,33 @@ export function makeGlacialLandform(seed: number) {
     domes.push({ base: trunkFloor(sd), x: p.x - p.dz * side * (w + ru * .6), z: p.z + p.dx * side * (w + ru * .6), ax: -p.dz * side, az: p.dx * side, ru, rv: ru * span(352, .85, 1.05), h: span(353, 300, 380), pluck: -.62, plucked: -1 })
   }
 
+  // The highest ground anywhere, and how far each glacier can cut below it.
+  const ceiling = Math.max(...horns.map(h => h.h + 25), 250 + 120 + 40 + 12 + 150 + 70 + 110)
+  for (const g of glaciers) {
+    let maxWidth = 0, minFloor = Infinity
+    for (let q = 0; q <= g.length; q += 8) {
+      maxWidth = Math.max(maxWidth, g.width(q, 1), g.width(q, -1))
+      minFloor = Math.min(minFloor, g.floor(q))
+    }
+    let reach = 0
+    while (minFloor + wallProfile(reach, g.apron * 1.25, g.face * .62, 5.5, g.upper * .6, 160) < ceiling) reach += 4
+    const inner = maxWidth + 11 + 8
+    const xs = g.pts.map(p => p.x), zs = g.pts.map(p => p.z)
+    g.box = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), inner: inner, floor: minFloor }
+    void reach
+  }
+
   return (x: number, z: number): number => {
     const edge = Math.max(Math.abs(x), Math.abs(z))
     let surface = upland(x, z)
     // Beyond the ring no glacier reaches; the upland alone keeps the tile's seam exact.
     const seamGuard = 4000 * smooth(.88, .97, edge / NOMINAL_HALF)
     for (const g of glaciers) {
+      // A cheap lower bound from the flow line's box skips glaciers that cannot cut here.
+      const box = g.box!
+      const bx = Math.max(box.x0 - x, 0, x - box.x1), bz = Math.max(box.z0 - z, 0, z - box.z1)
+      const near = Math.sqrt(bx * bx + bz * bz) - box.inner - 16
+      if (near > 0 && box.floor + wallProfile(near, g.apron * 1.25, g.face * .62, 5.5, g.upper * .6, 160) >= surface) continue
       const { d, s, side, nx } = locate(g, x, z)
       const base = g.floor(s)
       if (base + seamGuard >= surface) continue

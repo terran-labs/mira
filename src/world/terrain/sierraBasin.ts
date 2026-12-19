@@ -1,5 +1,5 @@
 import type { TerrainData, TerrainPass } from './generate'
-import { KIND_ALPINE } from './settings'
+import { alpineRevision, KIND_ALPINE } from './settings'
 import { makeGlacialLandform, makeGraniticRelief } from './sierraRelief'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
@@ -8,18 +8,10 @@ export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
 }
 
 /** Only the new lake has freshwater ecology. Earlier worlds keep their solid scenery. */
-/** The Alpine world revision a world was made with (#762). Mirrors alpineRevision() from
- * feature/762-elevation (src/world/terrain/settings.ts); replace this with that helper when
- * the branches meet. 0 is every world made before the setting, and keeps its heights. */
-export function sierraRevision(settings: object): number {
-  const r = Number((settings as { alpineRevision?: unknown }).alpineRevision ?? 0)
-  return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
-}
-
 /** Revision 1 replaces everything outside the lake, its shore and the arrival shelf with
  * the glacial landform. Smaller tiles than the 2048 m default keep the earlier relief. */
 export function isGlacialLandform(data: Pick<TerrainData, 'settings' | 'size'>): boolean {
-  return isGlacialBasin(data) && sierraRevision(data.settings) >= 1 && data.size >= 2048
+  return isGlacialBasin(data) && alpineRevision(data.settings) >= 1 && data.size >= 2048
 }
 
 export function isGlacialBasin(data: Pick<TerrainData, 'settings'>): boolean {
