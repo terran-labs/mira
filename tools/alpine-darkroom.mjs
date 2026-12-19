@@ -1,0 +1,628 @@
+#!/usr/bin/env node
+/**
+ * Alpine darkroom (#762): photograph the ordinary Alpine world of any worktree from fixed
+ * cameras and lay the frames beside the owner's reference.
+ *
+ * The one way to run it, from any checkout, through the trunk's heavy queue:
+ *
+ *   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir>
+ *     [--seeds 373048,1] [--views lake,fir] [--phone] [--before <earlier out dir>]
+ *     [--clip <view> --seconds N] [--discover] [--timeout 170]
+ *
+ * It refuses to start unless the heavy queue (tools/heavy.py) is one of its ancestor processes,
+ * and only one darkroom job runs at a time (a lock in /tmp/alpine-darkroom.lock holds its PID).
+ * Servers and the browser start and stop inside the job; --timeout is a hard limit on all of it.
+ *
+ * One process starts the worktree's room server (a child, by recorded PID) and its Vite dev
+ * server (in process), drives headless Chrome on WebGPU, and stops exactly what it started.
+ * The game is entered as a player would (/?planet=alpine&seed=N&autoplay=1), then the clock is
+ * frozen at mid-morning, bots are sent home, the governor is held, and the camera is pinned to
+ * each pose by overriding the chase camera's update. Frames come from game.snapshot(), the
+ * world without the interface.
+ *
+ * Poses are fixed world coordinates in POSES below, so a run after an art change photographs
+ * the same ground. --discover searches the terrain for each view instead and prints the poses
+ * it found (paste them into POSES); a seed without baked poses is discovered automatically.
+ *
+ * It is a camera, not a check: it exits non-zero only when it could not take the pictures.
+ */
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { createServer as reservePort } from 'node:net'
+import { createHash } from 'node:crypto'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+
+const REFERENCE = '/tmp/mira762-reference.jpg'
+const DESKTOP = { width: 1440, height: 900, gfx: 3 } // High, the desktop first-visit level
+const PHONE = { width: 390, height: 844, gfx: 2 } // Medium, the phone first-visit level
+const PHONE_VIEWS = ['lake', 'fir', 'shore']
+const LOCAL_HOUR = 10 // mid-morning where the camera stands
+
+/** Every view, in sheet order, with what it is for. */
+const VIEWS = {
+  lake: 'Across the lake toward the split peak',
+  westwall: 'West wall across the lake',
+  fir: 'Close fir from 6 m',
+  grove: 'Grove edge from 40 m',
+  shore: 'Shoreline at water level along the bank',
+  valley: 'High lookout down the valley',
+  alpine: 'Above the treeline',
+}
+
+/**
+ * Baked poses: [eye x, y, z], [target x, y, z], vertical field of view. Found with --discover on
+ * feature/762-alpine-next at 4aab0822c and chosen by eye; keep them when the art changes so
+ * before and after frames match. Re-bake only when the landform itself moves.
+ */
+const POSES = {
+  1: {
+    lake: { from: [1.67,4.34,-4.16], target: [158.58,177.29,-870.06], fov: 62 },
+    westwall: { from: [174.88,3.92,-181.53], target: [-725.12,95.12,-181.53], fov: 62 },
+    fir: { from: [-77.49,2.38,-142.63], target: [-77.49,7.29,-136.63], fov: 70 },
+    grove: { from: [79.31,28.9,-458.37], target: [79.31,29.91,-410.37], fov: 60 },
+    shore: { from: [61.99,0.45,-254.32], target: [93.19,1.5,-203.07], fov: 66 },
+    valley: { from: [-357.36,117.24,-334.61], target: [233.93,15,-89.69], fov: 62 },
+    alpine: { from: [-288.33,435.3,-482.05], target: [12.19,174.12,-181.53], fov: 62 },
+  },
+  373048: {
+    lake: { from: [-1.41,4.41,-3.42], target: [159.94,177.24,-848.15], fov: 62 },
+    westwall: { from: [142.32,3.61,-177.87], target: [-617.68,85.44,-177.87], fov: 62 },
+    fir: { from: [-112.23,1.91,-96.98], target: [-116.47,5.44,-101.22], fov: 70 },
+    grove: { from: [206.04,27.67,-485.15], target: [206.04,30.1,-437.15], fov: 60 },
+    shore: { from: [77.26,0.45,-305.94], target: [72.29,1.5,-246.15], fov: 66 },
+    valley: { from: [-333.72,119.56,-311.8], target: [183.66,15,-97.5], fov: 62 },
+    alpine: { from: [-204.81,292.93,-468.88], target: [-10.36,117.17,-177.87], fov: 62 },
+  },
+}
+
+const usage = 'Usage: node tools/alpine-darkroom.mjs --worktree <path> --out <dir> [--seeds 373048,1] [--views a,b] [--phone] [--before <dir>] [--clip <view> --seconds N] [--discover] [--timeout s]'
+function parseArgs(argv) {
+  const o = { seeds: [373048, 1], views: Object.keys(VIEWS), phone: false, discover: false, timeout: 170, seconds: 8 }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i], next = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value\n${usage}`); return v }
+    if (a === '--worktree') o.worktree = next()
+    else if (a === '--out') o.out = next()
+    else if (a === '--seeds') o.seeds = next().split(',').map(Number)
+    else if (a === '--views') o.views = next().split(',')
+    else if (a === '--phone') o.phone = true
+    else if (a === '--before') o.before = next()
+    else if (a === '--clip') o.clip = next()
+    else if (a === '--seconds') o.seconds = Number(next())
+    else if (a === '--discover') o.discover = true
+    else if (a === '--timeout') o.timeout = Number(next())
+    else throw new Error(`Unknown argument ${a}\n${usage}`)
+  }
+  if (!o.worktree || !o.out) throw new Error(usage)
+  for (const v of [...o.views, ...(o.clip ? [o.clip] : [])]) if (!VIEWS[v]) throw new Error(`Unknown view ${v}; views: ${Object.keys(VIEWS).join(', ')}`)
+  if (o.seeds.some(s => !Number.isInteger(s))) throw new Error('Seeds are integers')
+  if (o.clip) { o.views = [o.clip]; if (!(o.seconds > 0 && o.seconds <= 60)) throw new Error('--seconds is 1 to 60') }
+  return o
+}
+
+const opts = parseArgs(process.argv.slice(2))
+
+// Queue guard: walk this process's ancestors and require the heavy queue among them.
+{
+  const { execFileSync } = await import('node:child_process')
+  let pid = process.ppid, queued = false
+  for (let i = 0; i < 12 && pid > 1 && !queued; i++) {
+    const line = execFileSync('ps', ['-o', 'ppid=,command=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+    if (!line) break
+    // The command itself, not text inside it: a shell whose script mentions the queue does not count.
+    queued = /^\d+\s+\S*python[0-9.]*\s+(?:-\S+\s+)*\S*tools\/heavy\.py(?:\s|$)/i.test(line)
+    pid = Number(line.split(/\s+/)[0])
+  }
+  if (!queued) {
+    console.error('Refusing to run outside the heavy queue. Use:\n  /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir>')
+    process.exit(3)
+  }
+}
+// One darkroom job at a time.
+const LOCK = '/tmp/alpine-darkroom.lock'
+{
+  const { openSync, writeSync, closeSync, readFileSync, unlinkSync } = await import('node:fs')
+  const take = () => { const fd = openSync(LOCK, 'wx'); writeSync(fd, String(process.pid)); closeSync(fd) }
+  try { take() } catch {
+    const holder = Number(readFileSync(LOCK, 'utf8'))
+    let alive = false
+    try { process.kill(holder, 0); alive = true } catch {}
+    if (alive) { console.error(`Another darkroom job (PID ${holder}) is running; one at a time.`); process.exit(4) }
+    unlinkSync(LOCK); take()
+  }
+  process.on('exit', () => { try { if (readFileSync(LOCK, 'utf8') === String(process.pid)) unlinkSync(LOCK) } catch {} })
+}
+const started = Date.now()
+const deadline = started + opts.timeout * 1000
+const left = (cap = Infinity) => Math.max(1, Math.min(cap, deadline - Date.now()))
+const elapsed = () => ((Date.now() - started) / 1000).toFixed(1) + 's'
+const log = line => console.log(line)
+
+const worktree = await realpath(resolve(opts.worktree))
+const out = resolve(opts.out)
+await mkdir(out, { recursive: true })
+const require = createRequire(join(worktree, 'package.json'))
+const { chromium, devices } = require('playwright-core')
+
+// A persistent Vite cache per worktree: dependency optimisation is the slowest part of a cold
+// start and does not change between art edits.
+const cacheDir = join('/tmp/alpine-darkroom-cache', createHash('sha1').update(worktree).digest('hex').slice(0, 12))
+
+async function freePort() {
+  const listener = reservePort(); listener.listen(0, '127.0.0.1'); await once(listener, 'listening')
+  const { port } = listener.address(); await new Promise(r => listener.close(r)); return port
+}
+
+let room = null, vite = null, browser = null
+const owned = [] // PIDs this process started, for the record
+async function stopAll() {
+  try { await browser?.close() } catch {}
+  try { await vite?.close() } catch {}
+  if (room && room.exitCode === null && room.signalCode === null) {
+    room.kill('SIGTERM')
+    const stopped = await Promise.race([once(room, 'exit').then(() => true), delay(2000, false)])
+    if (!stopped && room.exitCode === null) room.kill('SIGKILL')
+  }
+}
+const hardStop = setTimeout(async () => {
+  console.error(`TIMEOUT after ${opts.timeout}s; stopping room PID ${room?.pid ?? '-'} and the browser`)
+  await stopAll(); process.exit(2)
+}, opts.timeout * 1000)
+hardStop.unref()
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, async () => { await stopAll(); process.exit(130) })
+
+async function startServers() {
+  const roomPort = await freePort()
+  room = spawn(process.execPath, ['--import', pathToFileURL(require.resolve('tsx')).href, join(worktree, 'server/dev.ts')], {
+    cwd: worktree, stdio: 'ignore',
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR ?? '/tmp', PORT: String(roomPort), HOST: '127.0.0.1' },
+  })
+  owned.push(room.pid)
+  const roomURL = `http://127.0.0.1:${roomPort}/status`
+  process.env.MIRA_NO_ROOM_SERVER = '1'
+  process.env.MIRA_ROOM_PORT = String(roomPort)
+  process.env.MIRA_VITE_CACHE = cacheDir
+  delete process.env.PASEO_PREVIEW_ORIGIN
+  const { createServer } = await import(pathToFileURL(require.resolve('vite')).href)
+  process.chdir(worktree)
+  vite = await createServer({ root: worktree, configFile: join(worktree, 'vite.config.ts'), configLoader: 'runner', cacheDir, logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0, strictPort: true, watch: null, hmr: false } })
+  await vite.listen()
+  for (const until = Date.now() + left(15000); ;) {
+    if (room.exitCode !== null) throw new Error('Room server exited during start')
+    try { if ((await fetch(roomURL, { signal: AbortSignal.timeout(500) })).ok) break } catch {}
+    if (Date.now() > until) throw new Error('Room server did not answer')
+    await delay(150)
+  }
+  return `http://127.0.0.1:${vite.httpServer.address().port}`
+}
+
+/** In page: find a pose for each named view on this terrain. Deterministic for a seed. */
+function discoverPoses(names) {
+  const { terrain } = window.mira
+  const data = terrain.data
+  const h = (x, z) => terrain.heightAt(x, z)
+  const wet = (x, z) => { const b = terrain.liquidBodyAt(x, z); return b?.liquid === 'water' && !b.frozen }
+  const level = (x, z) => terrain.liquidLevelAt(x, z)
+  const dry = (x, z) => !terrain.liquidBodyAt(x, z) && Number.isFinite(h(x, z))
+  const clear = (a, b) => { // the heightfield stays below the line from a to b
+    const d = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(2, Math.ceil(d / 2))
+    for (let i = 1; i < n; i++) { const s = i / n; if (h(a[0] + (b[0] - a[0]) * s, a[2] + (b[2] - a[2]) * s) > a[1] + (b[1] - a[1]) * s - 0.2) return false }
+    return true
+  }
+  const ascent = data.alpineAscent
+  const pad = terrain.materializationPoint().position
+  // The lake nearest the pad, found from the water itself: the ordinary world carries no
+  // alpineAscent record. Centroid and equivalent radius of the wet cells joined to the nearest.
+  let lake = ascent?.lake ? { x: ascent.lake.x, z: ascent.lake.z, radius: ascent.lake.radius } : null
+  if (!lake) {
+    const cell = 3, cells = new Map(); let seed = null
+    for (let x = pad.x - 360; x <= pad.x + 360; x += cell) for (let z = pad.z - 360; z <= pad.z + 360; z += cell) {
+      if (!wet(x, z)) continue
+      cells.set(x + ',' + z, [x, z])
+      const d = Math.hypot(x - pad.x, z - pad.z); if (!seed || d < seed.d) seed = { d, x, z }
+    }
+    if (seed) {
+      const seen = new Set([seed.x + ',' + seed.z]), queue = [[seed.x, seed.z]]; let sx = 0, sz = 0
+      while (queue.length) {
+        const [x, z] = queue.pop(); sx += x; sz += z
+        for (const [dx, dz] of [[cell, 0], [-cell, 0], [0, cell], [0, -cell]]) {
+          const k = (x + dx) + ',' + (z + dz); if (cells.has(k) && !seen.has(k)) { seen.add(k); queue.push([x + dx, z + dz]) }
+        }
+      }
+      lake = { x: sx / seen.size, z: sz / seen.size, radius: Math.sqrt(seen.size * cell * cell / Math.PI) }
+    }
+  }
+  const lakeC = lake ? [lake.x, lake.z] : [pad.x, pad.z - 60]
+  const surface = lake ? (level(lake.x, lake.z) ?? 0) : 0
+  const R = lake?.radius ?? 30
+  // Trees: [x, y, z, scale, species] records.
+  const trees = []
+  const stride = window.__darkroomStride, firSpecies = window.__darkroomFir
+  for (let i = 0; i < data.trees.length; i += stride) trees.push([data.trees[i], data.trees[i + 1], data.trees[i + 2], data.trees[i + 3], data.trees[i + 4]])
+  const treeTop = trees.map(t => t[1]).sort((a, b) => a - b)[Math.floor(trees.length * 0.95)] ?? 0 // 95th percentile base height
+  // The highest ground along a bearing from (x, z), out to `reach` metres.
+  const peakAlong = (x, z, yaw, reach = 1200) => {
+    let best = null
+    for (let d = 80; d <= reach; d += 20) {
+      const px = x + Math.sin(yaw) * d, pz = z - Math.cos(yaw) * d, y = h(px, pz)
+      if (Number.isFinite(y) && (!best || y > best[1])) best = [px, y, pz]
+    }
+    return best
+  }
+  const shoreAt = angle => { // first dry ground walking out from the lake centre
+    for (let r = R * 0.4; r < R * 3; r += 1) {
+      const x = lakeC[0] + Math.sin(angle) * r, z = lakeC[1] - Math.cos(angle) * r
+      if (!wet(x, z)) return { x, z, r }
+    }
+    return null
+  }
+  const poses = {}, notes = {}
+  const yawTo = (a, b) => Math.atan2(b[0] - a[0], -(b[2] - a[2]))
+
+  if (names.includes('lake') || names.includes('westwall')) {
+    // Lake: stand on the bank on the side nearest the pad, look across the water at the highest
+    // ground beyond. The split peak is the tallest thing in that cone.
+    const fromPad = yawTo([lakeC[0], 0, lakeC[1]], [pad.x, 0, pad.z])
+    let lakePose = null
+    for (const off of [0, 0.25, -0.25, 0.5, -0.5]) {
+      const s = shoreAt(fromPad + off); if (!s) continue
+      const back = 6, ex = s.x + Math.sin(fromPad + off) * back, ez = s.z - Math.cos(fromPad + off) * back
+      if (!dry(ex, ez)) continue
+      const eye = [ex, Math.max(h(ex, ez), surface) + 2.2, ez]
+      const look = yawTo(eye, [lakeC[0], 0, lakeC[1]])
+      let best = null
+      for (let k = -4; k <= 4; k++) { const p = peakAlong(ex, ez, look + k * 0.06); if (p && (!best || p[1] > best[1])) best = p }
+      if (!best) continue
+      const tgt = [best[0], eye[1] + (best[1] - eye[1]) * 0.35, best[2]]
+      lakePose = { from: eye, target: tgt, fov: 62 }; break
+    }
+    if (lakePose) poses.lake = lakePose; else notes.lake = 'No dry bank facing the lake'
+    // West wall: from the east bank, look due west across the water at the wall.
+    const s = shoreAt(Math.PI / 2)
+    if (s) {
+      const ex = s.x + 5, ez = s.z, eye = [ex, Math.max(h(ex, ez), surface) + 2.2, ez]
+      const p = peakAlong(ex, ez, -Math.PI / 2, 900)
+      if (p) poses.westwall = { from: eye, target: [p[0], eye[1] + (p[1] - eye[1]) * 0.45, p[2]], fov: 62 }
+    }
+    if (!poses.westwall) notes.westwall = 'No east bank'
+  }
+  if (names.includes('fir')) {
+    const firs = trees.filter(t => t[4] === firSpecies)
+      .map(t => ({ t, d: Math.hypot(t[0] - lakeC[0], t[2] - lakeC[1]) })).sort((a, b) => a.d - b.d)
+    for (const { t } of firs) {
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4, ex = t[0] + Math.sin(a) * 6, ez = t[2] - Math.cos(a) * 6
+        if (!dry(ex, ez)) continue
+        const eye = [ex, h(ex, ez) + 1.7, ez], tgt = [t[0], t[1] + 5, t[2]] // trunk and lower crown
+        if (clear(eye, tgt)) { poses.fir = { from: eye, target: tgt, fov: 70, subject: t.slice(0, 4) }; break }
+      }
+      if (poses.fir) break
+    }
+    if (!poses.fir) notes.fir = 'No fir with a clear dry eye at 6 m'
+  }
+  if (names.includes('grove')) {
+    // The densest conifer patches within 400 m of the lake; stand 40 m off an edge in the open.
+    const conifers = trees.filter(t => window.__darkroomConifers.includes(t[4]) && Math.hypot(t[0] - lakeC[0], t[2] - lakeC[1]) < 400)
+    const dense = conifers.map(c => { let n = 0; for (const o of conifers) if (Math.hypot(o[0] - c[0], o[2] - c[2]) < 18) n++; return { c, n } })
+      .sort((a, b) => b.n - a.n).slice(0, 12)
+    for (const { c: [cx, cy, cz], n } of dense) {
+      for (let k = 0; k < 16 && !poses.grove; k++) {
+        const a = k * Math.PI / 8, ex = cx + Math.sin(a) * 48, ez = cz - Math.cos(a) * 48 // ~40 m to the edge
+        if (!dry(ex, ez)) continue
+        if (conifers.some(o => Math.hypot(o[0] - ex, o[2] - ez) < 9)) continue
+        const eye = [ex, h(ex, ez) + 1.8, ez], tgt = [cx, cy + 6, cz]
+        if (clear(eye, tgt)) poses.grove = { from: eye, target: tgt, fov: 60, subject: [cx, cy, cz, n] }
+      }
+      if (poses.grove) break
+    }
+    if (!poses.grove) notes.grove = 'No open ground 40 m from a grove'
+  }
+  if (names.includes('shore')) {
+    // Lens a hand above the water just off the bank, looking along it.
+    for (const a0 of [0.6, 2.2, 3.8, 5.4]) {
+      const s1 = shoreAt(a0), s2 = shoreAt(a0 + 0.45)
+      if (!s1 || !s2) continue
+      const inward = 2.5, ex = s1.x - Math.sin(a0) * inward, ez = s1.z + Math.cos(a0) * inward
+      if (!wet(ex, ez)) continue
+      const lv = level(ex, ez); if (!Number.isFinite(lv)) continue
+      const eye = [ex, lv + 0.45, ez]
+      const dir = [s2.x - s1.x, s2.z - s1.z], len = Math.hypot(...dir)
+      const tgt = [ex + dir[0] / len * 60, lv + 1.5, ez + dir[1] / len * 60]
+      poses.shore = { from: eye, target: tgt, fov: 66 }; break
+    }
+    if (!poses.shore) notes.shore = 'No wet lens point beside a bank'
+  }
+  if (names.includes('valley')) {
+    // The road's lookout when the world has one; otherwise the highest open bench 150 to 400 m
+    // from the lake, 30 to 120 m above it, with a clear line down to the water.
+    const lk = ascent?.lookout
+    let best = lk ? { from: [lk.x, h(lk.x, lk.z) + 2.5, lk.z] } : null
+    if (!best) for (let r = 150; r <= 400; r += 25) for (let k = 0; k < 32; k++) {
+      const a = k * Math.PI / 16, x = lakeC[0] + Math.sin(a) * r, z = lakeC[1] - Math.cos(a) * r, y = h(x, z)
+      const rise = y - surface
+      if (!(rise > 30 && rise < 120) || !dry(x, z)) continue
+      const eye = [x, y + 2.5, z]
+      if (!clear(eye, [lakeC[0], surface + 1, lakeC[1]])) continue
+      if (!best || y > best.from[1]) best = { from: eye }
+    }
+    if (best) poses.valley = { from: best.from, target: [lakeC[0] + (lakeC[0] - best.from[0]) * 0.6, surface + 15, lakeC[1] + (lakeC[1] - best.from[2]) * 0.6], fov: 62 }
+    else notes.valley = 'No lookout or open bench above the lake'
+  }
+  if (names.includes('alpine')) {
+    // Above the treeline: the nearest open ground to the lake 20 m above nearly every tree base
+    // (95th percentile) with no tree within 50 m, looking back across the basin, gently down.
+    let best = null
+    for (let r = 150; r <= 900 && !best; r += 25) for (let k = 0; k < 32; k++) {
+      const a = k * Math.PI / 16, x = lakeC[0] + Math.sin(a) * r, z = lakeC[1] - Math.cos(a) * r, y = h(x, z)
+      if (!(y > treeTop + 20) || !dry(x, z)) continue
+      if (trees.some(t => Math.hypot(t[0] - x, t[2] - z) < 50)) continue
+      const eye = [x, y + 2, z], drop = eye[1] - surface
+      const tgt = [lakeC[0], eye[1] - drop * 0.6, lakeC[1]]
+      if (clear(eye, [eye[0] + (tgt[0] - eye[0]) * 0.3, eye[1] + (tgt[1] - eye[1]) * 0.3, eye[2] + (tgt[2] - eye[2]) * 0.3])) { best = { from: eye, target: tgt, fov: 62 }; break }
+    }
+    if (best) poses.alpine = best; else notes.alpine = 'No open ground above the treeline'
+  }
+  const round = p => ({ ...p, from: p.from.map(v => +v.toFixed(2)), target: p.target.map(v => +v.toFixed(2)) })
+  return { poses: Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, round(p)])), notes, lake: lake ? { x: +lake.x.toFixed(1), z: +lake.z.toFixed(1), radius: +R.toFixed(1), surface } : null, pad: [pad.x, pad.z], treeTop }
+}
+
+// The first page to load makes Vite transform the whole module graph; the others wait for it so
+// they are served from its cache instead of all asking for cold transforms at once.
+let firstLoad = null
+async function enterWorld(page, origin, seed, gfx) {
+  if (firstLoad) await firstLoad.catch(() => {})
+  const url = `${origin}/?planet=alpine&seed=${seed}&autoplay=1&gfx=${gfx}`
+  const loading = page.goto(url, { waitUntil: 'domcontentloaded', timeout: left(90000) })
+  firstLoad ??= loading
+  const response = await loading
+  if (!response?.ok()) throw new Error(`Game root answered ${response?.status()}`)
+  await page.waitForFunction(() => {
+    const m = window.mira
+    const shown = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' && Number(getComputedStyle(e).opacity) > 0
+    const veiled = [...document.querySelectorAll('.quality-change-veil, .mira-loading, dialog[open]')].some(shown)
+    return document.documentElement.dataset.boot === 'done' && !veiled && m?.shell?.playing && !m.shell.transitioning &&
+      m.terrain?.ready && m.game?.performance.drawCalls > 0
+  }, null, { timeout: left(90000), polling: 250 })
+  await page.waitForFunction(() => {
+    const m = window.mira, fx = m?.materialize
+    return m?.player?.object.visible && fx?.isMaterializing(m.player) === false &&
+      (fx.looks ?? []).every(l => !l.active && !l.object.visible) && fx.cloud?.mesh.visible !== true
+  }, null, { timeout: left(30000), polling: 250 })
+  // Hold the scene still: no bots, no governor, the clock stopped; the player's vehicle hidden.
+  return page.evaluate(async ({ hour }) => {
+    const m = window.mira
+    const forest = await import('/src/world/terrain/forest.ts')
+    window.__darkroomStride = forest.TREE_STRIDE
+    window.__darkroomFir = forest.SPECIES.alpineFir
+    window.__darkroomConifers = [forest.SPECIES.alpineFir, forest.SPECIES.alpineHemlock, forest.SPECIES.alpineKrum].filter(v => v !== undefined)
+    m.params.set('bots.count', 0)
+    m.params.set('gfx.auto', false)
+    m.params.set('sun.dayLength', 0)
+    const { localSolarHour } = await import('/src/world/sky/localHour.ts')
+    const frame = () => new Promise(r => requestAnimationFrame(() => r()))
+    for (let i = 0; i < 3; i++) await frame()
+    const planet = m.params.get('sun.timeOfDay').value
+    const offset = Number.isFinite(localSolarHour.value) ? localSolarHour.value - planet : 0
+    m.params.set('sun.timeOfDay', ((hour - offset) % 24 + 24) % 24)
+    m.player.object.visible = false
+    const g = m.game
+    // Bots hop home when the count drops; wait for the last one to leave (or hide stragglers).
+    const manager = g.systems?.find(s => s.daydream && 'vehicles' in s)
+    window.__darkroomBots = manager
+    for (let i = 0; i < 240 && manager?.vehicles.length; i++) await frame()
+    const stragglers = manager?.vehicles.length ?? 0
+    return { stragglers, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
+      canvas: [g.canvas.width, g.canvas.height], offset }
+  }, { hour: LOCAL_HOUR })
+}
+
+/** Pin the camera exactly to a pose: run the chase camera's own update, then overwrite it. */
+async function pinCamera(page, pose) {
+  await page.evaluate(({ from, target, fov }) => {
+    const m = window.mira, camera = m.game.camera
+    const pin = window.__darkroomPin ??= { update: m.camera.update, frames: 0 }
+    pin.frames = 0
+    m.player.object.visible = false
+    m.camera.update = function (...args) {
+      pin.update.apply(this, args)
+      camera.position.set(...from); camera.up.set(0, 1, 0); camera.lookAt(...target)
+      camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld()
+      m.player.object.visible = false
+      for (const bot of window.__darkroomBots?.vehicles ?? []) if (bot.object) bot.object.visible = false
+      pin.frames++
+    }
+  }, pose)
+  // Settled: a dozen pinned frames, ground cover filled for this view (or 5 s, whichever first).
+  await page.waitForFunction(() => {
+    const pin = window.__darkroomPin, cover = window.mira.terrain.cover
+    const settled = cover?.settled ?? cover?.stats?.().settled ?? true
+    pin.since ??= performance.now()
+    return pin.frames >= 12 && (settled || performance.now() - pin.since > 5000)
+  }, null, { timeout: left(12000), polling: 'raf' }).finally(() => page.evaluate(() => { delete window.__darkroomPin.since }))
+  // The local hour follows the camera's longitude, so set the planet's hour for this spot, then
+  // give the sky's half-second ease and the shadows time to land.
+  await page.evaluate(async hour => {
+    const m = window.mira
+    const { localSolarHour } = await import('/src/world/sky/localHour.ts')
+    const planet = m.params.get('sun.timeOfDay').value
+    if (Number.isFinite(localSolarHour.value) && Math.abs(localSolarHour.value - hour) > 0.02) {
+      m.params.set('sun.timeOfDay', ((planet + hour - localSolarHour.value) % 24 + 24) % 24)
+      const pin = window.__darkroomPin; pin.frames = 0
+      const t0 = performance.now()
+      while (pin.frames < 20 || performance.now() - t0 < 900) await new Promise(r => requestAnimationFrame(r))
+    }
+    return localSolarHour.value
+  }, LOCAL_HOUR)
+}
+
+async function snap(page, path, type = 'png') {
+  const data = await page.evaluate(type => {
+    const canvas = window.mira.game.snapshot()
+    if (!canvas) return null
+    return canvas.toDataURL(type === 'png' ? 'image/png' : 'image/jpeg', 0.9).split(',')[1]
+  }, type)
+  if (!data) throw new Error('The renderer returned no snapshot')
+  await writeFile(path, Buffer.from(data, 'base64'))
+}
+
+async function capturePass(context, origin, seed, mode, views) {
+  const size = mode === 'phone' ? PHONE : DESKTOP
+  const page = await context.newPage()
+  const faults = []
+  page.on('pageerror', e => faults.length < 8 && faults.push(e.message))
+  page.on('console', m => m.type() === 'error' && faults.length < 8 && faults.push(m.text()))
+  const t0 = Date.now()
+  const scene = await enterWorld(page, origin, seed, size.gfx)
+  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  let poses = POSES[seed]
+  const missing = views.filter(v => !poses?.[v])
+  let discovered = null
+  if (opts.discover || missing.length) {
+    discovered = await page.evaluate(discoverPoses, opts.discover ? views : missing)
+    poses = { ...(opts.discover ? {} : poses), ...discovered.poses }
+    await writeFile(join(out, `poses-${seed}.json`), JSON.stringify(discovered, null, 2) + '\n')
+    for (const [v, why] of Object.entries(discovered.notes)) log(`NOPOSE seed=${seed} ${v}: ${why}`)
+  }
+  const frames = []
+  for (const view of views) {
+    const pose = poses?.[view]
+    const file = `${seed}-${mode}-${view}.png`
+    if (!pose) { frames.push({ view, missing: true }); log(`MISS  ${file} no pose`); continue }
+    const t = Date.now()
+    try {
+      await pinCamera(page, pose)
+      if (opts.clip) await recordClip(page, seed, mode, view)
+      else await snap(page, join(out, file))
+      frames.push({ view, file, pose })
+      if (!opts.clip) log(`FRAME ${join(out, file)} ${((Date.now() - t) / 1000).toFixed(1)}s`)
+    } catch (e) {
+      frames.push({ view, missing: true, error: e.message }); log(`FAIL  ${file} ${e.message.split('\n')[0]}`)
+    }
+  }
+  if (faults.length) log(`PAGE  seed=${seed} ${mode} console errors: ${faults.slice(0, 3).join(' | ').slice(0, 300)}`)
+  await page.close()
+  return { seed, mode, scene, frames, faults }
+}
+
+async function recordClip(page, seed, mode, view) {
+  const dir = join(out, `clip-${seed}-${mode}-${view}`)
+  await mkdir(dir, { recursive: true })
+  const until = Date.now() + opts.seconds * 1000
+  let n = 0
+  const t0 = Date.now()
+  while (Date.now() < until && left() > 8000) {
+    await snap(page, join(dir, `f${String(n++).padStart(4, '0')}.jpg`), 'jpeg')
+  }
+  const fps = Math.max(1, n / ((Date.now() - t0) / 1000))
+  const mp4 = join(out, `clip-${seed}-${mode}-${view}.mp4`)
+  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', fps.toFixed(2), '-i', join(dir, 'f%04d.jpg'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', mp4], { stdio: 'inherit' })
+  const [code] = await once(ff, 'exit')
+  log(`CLIP  ${code === 0 ? mp4 : dir} ${n} frames at ${fps.toFixed(1)} fps over ${((Date.now() - t0) / 1000).toFixed(1)}s (real time; game clock running)`)
+}
+
+/** One HTML sheet and one stitched PNG per seed: the reference first, then every view. */
+async function contactSheets(context, results) {
+  const page = await context.newPage()
+  const refData = existsSync(REFERENCE) ? (await readFile(REFERENCE)).toString('base64') : null
+  const sheets = []
+  for (const seed of opts.seeds) {
+    const cells = []
+    if (refData) cells.push({ label: 'Owner reference', src: REFERENCE, data: 'data:image/jpeg;base64,' + refData })
+    for (const r of results.filter(r => r.seed === seed)) for (const f of r.frames) {
+      const label = `${r.mode === 'phone' ? 'Phone · ' : ''}${VIEWS[f.view]}`
+      if (f.missing) { cells.push({ label: label + ' (no frame)' }); continue }
+      const path = join(out, f.file)
+      const cell = { label, src: path, data: 'data:image/png;base64,' + (await readFile(path)).toString('base64') }
+      if (opts.before) {
+        const prior = join(resolve(opts.before), f.file)
+        if (existsSync(prior)) cell.before = { src: prior, data: 'data:image/png;base64,' + (await readFile(prior)).toString('base64') }
+      }
+      cells.push(cell)
+    }
+    const pairs = Boolean(opts.before)
+    const html = `<!doctype html><meta charset="utf-8"><title>Alpine darkroom seed ${seed}</title>
+<style>body{background:#111;color:#ddd;font:14px system-ui;margin:16px}.g{display:grid;grid-template-columns:repeat(${pairs ? 2 : 3},1fr);gap:12px}
+figure{margin:0}img{width:100%;max-height:70vh;object-fit:contain;display:block}figcaption{padding:4px 0}.p{display:grid;grid-template-columns:1fr 1fr;gap:4px}</style>
+<h1>Seed ${seed} · ${basename(worktree)} · ${new Date().toISOString()}</h1><div class="g">
+${cells.map(c => `<figure>${c.before ? `<div class="p"><img src="${relative(out, c.before.src)}" title="before"><img src="${relative(out, c.src)}" title="after"></div>` : c.src ? `<img src="${c.src.startsWith(out) ? relative(out, c.src) : 'file://' + c.src}">` : '<div style="aspect-ratio:16/10;background:#300"></div>'}<figcaption>${c.label}${c.before ? ' · before | after' : ''}</figcaption></figure>`).join('\n')}
+</div>`
+    const htmlPath = join(out, `sheet-${seed}.html`)
+    await writeFile(htmlPath, html)
+    const png = await page.evaluate(async ({ cells, pairs }) => {
+      const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src })
+      const cw = 720, cols = pairs ? 2 : 3, pad = 10, cap = 26
+      const imgs = await Promise.all(cells.map(async c => ({ c, img: c.data ? await load(c.data) : null, before: c.before ? await load(c.before.data) : null })))
+      const boxH = Math.round(cw * 0.625), heights = imgs.map(() => boxH)
+      const rows = Math.ceil(imgs.length / cols)
+      const rowH = [...Array(rows)].map((_, r) => Math.max(...heights.slice(r * cols, r * cols + cols)) + cap)
+      const canvas = document.createElement('canvas')
+      canvas.width = cols * (cw + pad) + pad; canvas.height = rowH.reduce((a, b) => a + b + pad, pad)
+      const fit = (img, x, y, w, hh) => { // contain: a portrait phone frame sits centred in the box
+        const k = Math.min(w / img.width, hh / img.height), dw = img.width * k, dh = img.height * k
+        g.drawImage(img, x + (w - dw) / 2, y + (hh - dh) / 2, dw, dh)
+      }
+      const g = canvas.getContext('2d'); g.fillStyle = '#111'; g.fillRect(0, 0, canvas.width, canvas.height)
+      g.font = '16px system-ui'; g.fillStyle = '#ddd'
+      let y = pad
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const k = r * cols + c, item = imgs[k]; if (!item) continue
+          const x = pad + c * (cw + pad), hgt = heights[k]
+          if (item.before) {
+            const half = (cw - 4) / 2
+            fit(item.before, x, y, half, hgt); fit(item.img, x + half + 4, y, half, hgt)
+          } else if (item.img) fit(item.img, x, y, cw, hgt)
+          else { g.fillStyle = '#300'; g.fillRect(x, y, cw, hgt); g.fillStyle = '#ddd' }
+          g.fillText(item.c.label + (item.before ? '  (before | after)' : ''), x + 2, y + hgt + 18)
+        }
+        y += rowH[r] + pad
+      }
+      return canvas.toDataURL('image/png').split(',')[1]
+    }, { cells: cells.map(c => ({ label: c.label, data: c.data, before: c.before && { data: c.before.data } })), pairs })
+    const pngPath = join(out, `sheet-${seed}.png`)
+    await writeFile(pngPath, Buffer.from(png, 'base64'))
+    sheets.push(pngPath, htmlPath)
+    log(`SHEET ${pngPath}`)
+    log(`SHEET ${htmlPath}`)
+  }
+  await page.close()
+  return sheets
+}
+
+let exitCode = 0
+try {
+  const origin = await startServers()
+  log(`SERVE ${worktree} vite=${origin} roomPID=${room.pid} (${elapsed()})`)
+  browser = await chromium.launch({ channel: 'chrome', headless: true, timeout: left(15000),
+    args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-software-rasterizer'] })
+  const desk = await browser.newContext({ viewport: { width: DESKTOP.width, height: DESKTOP.height }, deviceScaleFactor: 1, serviceWorkers: 'block' })
+  // Every seed and mode enters at once, each in its own page: entry is world generation and
+  // shader preparation, which overlap well; the captures themselves take a second or two each.
+  const phone = opts.phone && !opts.clip ? await browser.newContext({ viewport: { width: PHONE.width, height: PHONE.height }, deviceScaleFactor: 2,
+    hasTouch: true, isMobile: true, userAgent: devices['Pixel 7'].userAgent, serviceWorkers: 'block' }) : null
+  const jobs = opts.seeds.map(seed => capturePass(desk, origin, seed, 'desktop', opts.views))
+  if (phone) for (const seed of opts.seeds) jobs.push(capturePass(phone, origin, seed, 'phone', opts.views.filter(v => PHONE_VIEWS.includes(v))))
+  const settled = await Promise.allSettled(jobs)
+  const results = settled.filter(s => s.status === 'fulfilled').map(s => s.value)
+  for (const s of settled) if (s.status === 'rejected') log(`FAIL  pass: ${String(s.reason?.message ?? s.reason).split('\n')[0]}`)
+  results.sort((a, b) => (a.mode === b.mode ? 0 : a.mode === 'desktop' ? -1 : 1))
+  await phone?.close()
+  if (!opts.clip) await contactSheets(desk, results)
+  await writeFile(join(out, 'run.json'), JSON.stringify({ worktree, at: new Date().toISOString(), seconds: (Date.now() - started) / 1000, results }, null, 2) + '\n')
+  const shot = results.flatMap(r => r.frames).filter(f => !f.missing).length
+  const total = results.flatMap(r => r.frames).length
+  if (!shot) exitCode = 1
+  log(`DONE  ${shot}/${total} frames in ${elapsed()} → ${out}`)
+} catch (e) {
+  console.error(`ERROR ${e.stack ?? e}`)
+  exitCode = 1
+} finally {
+  await stopAll()
+  clearTimeout(hardStop)
+}
+process.exit(exitCode)
