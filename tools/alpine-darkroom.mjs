@@ -61,6 +61,7 @@ const VIEWS = {
   meadow: 'Deer meadow toward the shore',
   treeline: 'Treeline clumps, looking upslope',
   snowwall: 'Granite face above the snow line',
+  arrival: 'Deer arriving at a stop, fixed camera',
 }
 
 /**
@@ -487,6 +488,41 @@ function discoverPoses(names, hints = {}) {
       notes.meadow = herd ? `No leg of ${legsN} (${candidates.length} within 30 s) can be tracked side-on 10 to 14 m out; rejections: ${JSON.stringify(why)}` : 'No herd plan on this branch'
     }
   }
+  if (names.includes('arrival')) {
+    // A still vantage: a fixed camera side-on to the last 6 m of a leg and the stop it reaches,
+    // 10 to 13 m out. The clip starts as the last member comes within 6 m of its end and holds
+    // for 8 s of grazing after everyone has arrived.
+    const herd = window.mira.terrain.fauna?.creatures?.groups?.[0]
+    const members = herd?.members ?? []
+    const legsN = members[0]?.legs?.length ?? 0
+    const tail = (leg, metres) => { const p = leg.path, n = p.n ?? p.x.length, k = Math.max(0, n - 1 - Math.round(metres / (p.ds || 1))); return [[p.x[k], p.z[k]], [p.x[Math.round((k + n - 1) / 2)], p.z[Math.round((k + n - 1) / 2)]], [p.x[n - 1], p.z[n - 1]]] }
+    const options = []
+    for (let i = 0; i < legsN; i++) {
+      const legs = members.map(mb => mb.legs[i]).filter(Boolean)
+      if (legs.length !== members.length) continue
+      const pts = legs.flatMap(l => tail(l, 6))
+      const doe = tail(legs[0], 6)
+      let dx = doe[2][0] - doe[0][0], dz = doe[2][1] - doe[0][1]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
+      const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cz = pts.reduce((a, q) => a + q[1], 0) / pts.length
+      const spread = Math.max(...pts.map(q => Math.hypot(q[0] - cx, q[1] - cz)))
+      if (spread > 7) continue
+      const enter = Math.max(...legs.map(l => l.start + l.move - Math.min(l.move, 6 / Math.max(0.3, l.speed))))
+      const arrived = Math.max(...legs.map(l => l.start + l.move))
+      options.push({ i, pts, cx, cz, dx, dz, enter, arrived, spread })
+    }
+    options.sort((a, b) => a.spread - b.spread)
+    arrive:
+    for (const o of options) for (const dist of [11, 12, 10, 13]) for (const side of [1, -1]) {
+      const ex = o.cx - o.dz * side * dist, ez = o.cz + o.dx * side * dist
+      if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 16 || !openEye(ex, ez, 1)) continue
+      const eye = [ex, h(ex, ez) + 1.6, ez]
+      for (const [x, z] of o.pts) for (const up of [0.5, 1.2]) { const at = [x, h(x, z) + up, z]; if (!clear(eye, at) || !crownsClear(eye, at)) continue arrive }
+      poses.arrival = { from: eye, target: [o.cx, h(o.cx, o.cz) + 0.9, o.cz], fov: 45, leg: o.i, walkFrom: +o.enter.toFixed(1), walkTo: +o.arrived.toFixed(1),
+        clipStart: +(o.enter - 0.5).toFixed(1), stillAt: +(o.arrived + 3).toFixed(1), clipSeconds: Math.ceil(o.arrived - o.enter + 8.5), distance: dist }
+      break
+    }
+    if (!poses.arrival) notes.arrival = herd ? `No stop of ${legsN} can be watched side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
+  }
   if (names.includes('treeline')) {
     // The highest trees: the top 3% by base height, and the densest 30 m clump among them. Stand on
     // open ground 60 to 120 m below it, at 0.30 to 0.40 of zoneTop where the branch has zones, and
@@ -665,7 +701,7 @@ async function stageHerd(page, pose, clip) {
     if (!herd || pose.leg == null) return 'no herd plan; deer as found'
     const day = await import('/src/world/sky/dayCycle.ts')
     const mod = (x, d) => ((x % d) + d) % d
-    const at = clip ? pose.walkFrom - 3 : (pose.walkFrom + pose.walkTo) / 2
+    const at = clip ? (pose.clipStart ?? pose.walkFrom - 3) : (pose.stillAt ?? (pose.walkFrom + pose.walkTo) / 2)
     const base = day.dayNow()
     const shift = mod(at - (base + herd.phase), herd.cycle)
     const real = () => performance.timeOrigin / 1000 + performance.now() / 1000
@@ -867,7 +903,7 @@ async function capturePass(context, origin, seed, mode, views) {
   if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
   // The herd's home moves between branches, so meadow is always found on this world.
   // Trees and herds change from branch to branch, so views framed on them are found on every run.
-  for (const dynamic of ['meadow', 'treeline', 'fir', 'grove', 'snowwall']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
+  for (const dynamic of ['meadow', 'arrival', 'treeline', 'fir', 'grove', 'snowwall']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
@@ -883,13 +919,13 @@ async function capturePass(context, origin, seed, mode, views) {
     if (!pose) { frames.push({ view, missing: true }); log(`MISS  ${file} no pose`); continue }
     const t = Date.now()
     try {
-      if (view === 'meadow') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
+      if (view === 'meadow' || view === 'arrival') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
       if (pose.track) log(`TRACK seed=${seed} ${mode} ${await startTracking(page, pose)}`)
-      if (view === 'meadow' && !opts.clip) {
+      if ((view === 'meadow' || view === 'arrival') && !opts.clip) {
         const vis = await deerVisibility(page)
         for (const line of vis.lines) log(`DEER  seed=${seed} ${mode} still: ${line}`)
-        if (!vis.pass) { exitCode = 1; log(`FAIL  seed=${seed} ${mode} meadow: a deer is not visible in the still`) }
+        if (!vis.pass) { exitCode = 1; log(`FAIL  seed=${seed} ${mode} ${view}: a deer is not visible in the still`) }
       }
       if (opts.clip) await recordClip(page, seed, mode, view, pose)
       else await snap(page, join(out, file))
@@ -911,13 +947,14 @@ async function recordClip(page, seed, mode, view, pose) {
   const dir = join(out, `clip-${seed}-${mode}-${view}`)
   await mkdir(dir, { recursive: true })
   // A meadow clip lasts as long as the framed walk needs (3 s before, 4 s after), at least --seconds.
-  const seconds = view === 'meadow' && pose?.clipSeconds ? Math.min(40, Math.max(opts.seconds, pose.clipSeconds)) : opts.seconds
+  const herdView = view === 'meadow' || view === 'arrival'
+  const seconds = herdView && pose?.clipSeconds ? Math.min(40, Math.max(opts.seconds, pose.clipSeconds)) : opts.seconds
   const until = Date.now() + seconds * 1000
   let n = 0, midChecked = false
   const t0 = Date.now()
   const checks = []
   const check = async label => {
-    if (view !== 'meadow') return
+    if (!herdView) return
     const vis = await deerVisibility(page)
     checks.push({ label, ...vis })
     for (const line of vis.lines) log(`DEER  seed=${seed} ${mode} ${label} frame ${n}: ${line}`)
@@ -943,9 +980,9 @@ async function recordClip(page, seed, mode, view, pose) {
   const [gcode] = await once(gf, 'exit')
   log(`CLIP  ${code === 0 ? mp4 : dir} ${n} frames at ${fps.toFixed(1)} fps over ${elapsedS.toFixed(1)} s of real time (game clock running)`)
   if (gcode === 0) log(`GRID  ${grid} (left to right, top to bottom: ${picks.map(k => `frame ${k} at ${(k / fps).toFixed(1)} s`).join(', ')})`)
-  if (view === 'meadow' && checks.some(c => !c.pass)) {
+  if (herdView && checks.some(c => !c.pass)) {
     exitCode = 1
-    log(`FAIL  seed=${seed} ${mode} meadow clip: a deer failed the visibility test at the ${checks.filter(c => !c.pass).map(c => c.label).join(', ')} check`)
+    log(`FAIL  seed=${seed} ${mode} ${view} clip: a deer failed the visibility test at the ${checks.filter(c => !c.pass).map(c => c.label).join(', ')} check`)
   }
 }
 
