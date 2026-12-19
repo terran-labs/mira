@@ -16,7 +16,8 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import type { HeightSampler } from './sampler'
 import { isGlacialBasin } from './sierraBasin'
-import { SIERRA_PAD as PAD, sierraWildlifeClear } from './sierraForest'
+import { sierraBasinPoint, sierraPad, sierraWildlifeClear, sierraWorldPoint } from './sierraForest'
+import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { recordSierraErraticContacts } from './sierraFootprints'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
@@ -39,12 +40,17 @@ const INLET_SHELVES = [
 const INLET_STEPS = [[0, 0], ...COMPASS] as const
 type InletSeat = { yaw: number; kind: 'wet-lead' | 'dry-face' }
 
-/** Includes all fallback swim lanes, stroke travel and the area used by the wake. */
-export function sierraErraticClearsArrival(x: number, z: number, radius: number): boolean {
-  if (Math.hypot(x - PAD.x, z - PAD.z) < PAD.radius + CLEARANCE + radius) return false
-  if (!sierraWildlifeClear(x, z, radius)) return false
-  // Keep the forward view and the dry route into the water open.
-  return distanceToPolylineCapped(LAUNCH_AXIS, false, x, z, radius + 7) >= radius + 7
+/**
+ * Includes all fallback swim lanes, stroke travel and the area used by the wake. With a world's
+ * frame (#762) the pad, lanes and launch axis follow the seeded basin; without one, as before.
+ */
+export function sierraErraticClearsArrival(x: number, z: number, radius: number, frame?: SierraBasinFrame): boolean {
+  const pad = sierraPad(frame)
+  if (Math.hypot(x - pad.x, z - pad.z) < pad.radius + CLEARANCE + radius) return false
+  if (!sierraWildlifeClear(x, z, radius, frame)) return false
+  // Keep the forward view and the dry route into the water open (an axis in basin coordinates).
+  const b = sierraBasinPoint(x, z, frame)
+  return distanceToPolylineCapped(LAUNCH_AXIS, false, b.x, b.z, radius + 7) >= radius + 7
 }
 
 /** Works from visible ground, after forest and structural placement. */
@@ -52,6 +58,13 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   if (!isGlacialBasin(data)) return []
   const seed = subSeed(data.seed, 762), out: MarsRock[] = []
   const size = data.size, half = size / 2
+  // The authored shelves, stations and moraine below are basin coordinates (#762): place each at
+  // its world point in this world's frame and turn its seat yaw with the basin. Identity at revision 0.
+  const frame = sierraBasinFrame(data)
+  const at = (x: number, z: number) => sierraWorldPoint(x, z, frame)
+  const across = frame.dirToWorld({ x: 1, z: 0 })
+  const turn = Math.atan2(-across.z, across.x)
+  const PAD = sierraPad(frame)
   const spawns = data.layout.spawns.filter(p => Math.hypot(p.x - PAD.x, p.z - PAD.z) > 1)
   const structures = structuralOccupancy({ ...data, layout: { ...data.layout, spawns } })
   const forest = forestOccupancy(data), occupied = new SceneryOccupancy(size)
@@ -63,7 +76,7 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     if (out.length === SIERRA_ERRATIC_CAP) return
     const radius = SIERRA_ERRATIC_REACH * Math.max(sx, sz)
     if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return
-    if (!sierraErraticClearsArrival(x, z, radius) || forest.overlaps(x, z, radius, 1.55)
+    if (!sierraErraticClearsArrival(x, z, radius, frame) || forest.overlaps(x, z, radius, 1.55)
       || occupied.overlaps(x, z, radius, 0.68) || structures.overlaps(x, z, radius, 2)) return
     if (nearCavern(data, x, z, radius + 16)) return
     for (const cave of data.caves ?? []) {
@@ -172,10 +185,11 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
   for (const [side, shelf] of INLET_SHELVES.entries()) {
     const inletStart = out.length
     const bits = hash2(side, 61, seed)
-    const wetSeat: InletSeat = { yaw: shelf.yaw + (unit(bits, 7) - 0.5) * 0.24, kind: 'wet-lead' }
-    const drySeat: InletSeat = { yaw: shelf.fractureYaw + (unit(bits, 17) - 0.5) * 0.36, kind: 'dry-face' }
+    const wetSeat: InletSeat = { yaw: shelf.yaw + turn + (unit(bits, 7) - 0.5) * 0.24, kind: 'wet-lead' }
+    const drySeat: InletSeat = { yaw: shelf.fractureYaw + turn + (unit(bits, 17) - 0.5) * 0.36, kind: 'dry-face' }
     let lead: MarsRock | undefined
-    for (const [x, z] of shelf.lead) {
+    for (const [bx, bz] of shelf.lead) {
+      const { x, z } = at(bx, bz)
       for (const [dx, dz] of INLET_STEPS) {
         lead = tryRock(x + dx, z + dz, 3.0, 2.55, 1.84, bits, true, wetSeat)
           ?? tryRock(x + dx, z + dz, 2.58, 2.10, 1.66, bits, true, wetSeat)
@@ -196,7 +210,8 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
       }
     } else {
       const [x, z, fallbackX, fallbackZ] = shelf.backup
-      if (!cluster(x, z, side, true, true)) cluster(fallbackX, fallbackZ, side + 3, true, true)
+      const first = at(x, z), fallback = at(fallbackX, fallbackZ)
+      if (!cluster(first.x, first.z, side, true, true)) cluster(fallback.x, fallback.z, side + 3, true, true)
     }
 
     // Stay within the existing maximum of one inlet primary and three
@@ -204,7 +219,8 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     if (out.length - inletStart >= 4) continue
     let face: MarsRock | undefined
     for (const [sx, sy, sz] of [[3.25, 2.52, 1.52], [2.65, 2.10, 1.31]]) {
-      for (const [x, z] of shelf.front) {
+      for (const [bx, bz] of shelf.front) {
+        const { x, z } = at(bx, bz)
         for (const [dx, dz] of INLET_STEPS) {
           face = tryRock(x + dx, z + dz, sx, sy, sz, bits | 2, true, drySeat)
           if (face) break
@@ -215,7 +231,8 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
     }
   }
   // Seat stone along the lakeward edge of the islet, clear of its two tree sites.
-  cluster(-41, -293, 2, true)
+  const isletSeat = at(-41, -293)
+  cluster(isletSeat.x, isletSeat.z, 2, true)
   for (const side of [-1, 1]) {
     for (const [i, station] of [-47, -94, -151, -218, -275, -326].entries()) {
       const key = 10 + i * 2 + (side > 0 ? 1 : 0)
@@ -223,18 +240,20 @@ export function plantSierraErratics(data: TerrainData, sampler: HeightSampler): 
       // Walk in from the outer dry bank. Small offshore islands do not replace the main shore.
       let searchedShelf = false
       for (let x = 172; x > 20; x -= 3) {
-        const y = sampler.heightAt(side * x, z)
+        const probe = at(side * x, z)
+        const y = sampler.heightAt(probe.x, probe.z)
         // A low terrace may be dry and too far from the lake for the first
         // cluster. Give the actual waterline one chance before moving on.
         if (y >= 0.38 || (searchedShelf && y >= 0)) continue
-        if (cluster(side * (x + 3.5), z, key, true) || y < 0) break
+        const seat = at(side * (x + 3.5), z)
+        if (cluster(seat.x, seat.z, key, true) || y < 0) break
         searchedShelf = true
       }
     }
   }
   const moraine = [[-47, -18], [54, -28], [-64, 66], [62, 58], [-157, -112], [164, -103],
     [-198, -265], [192, -250], [-78, -382], [84, -388], [-210, 88], [210, 104]] as const
-  for (const [i, [x, z]] of moraine.entries()) cluster(x, z, 50 + i, false)
+  for (const [i, [x, z]] of moraine.entries()) { const w = at(x, z); cluster(w.x, w.z, 50 + i, false) }
   recordSierraErraticContacts(data, out)
   return out
 }
