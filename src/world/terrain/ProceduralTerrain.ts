@@ -79,6 +79,7 @@ import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { isGlacialBasin, isSierra } from './sierraBasin'
 import { createSierraFauna } from './sierraFauna'
+import { forestOccupancy } from './forest'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -226,6 +227,9 @@ export class ProceduralTerrain implements Terrain {
         (x, z) => this.sampler.heightAt(x, z),
         (x, z) => this.liquidHeightAt(x, z),
         isGlacialBasin(this.data),
+        (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
+          // The first build plants the animals before the rock field exists.
+          && !(this.marsRocks && this.staticObstacles().some(o => !o.airOnly && Math.hypot(o.x - x, o.z - z) < o.radius + r)),
       )
       : undefined
   }
@@ -399,6 +403,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
+    this.trees.setRenderer(() => game.renderer)
     this.refreshFauna()
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')

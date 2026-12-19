@@ -34,6 +34,9 @@ import type { HeightSampler } from './sampler'
 import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
+import { ConiferForest, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
+import { coniferAtlas } from './conifers/coniferAtlas'
+import { coniferMaterial } from './conifers/coniferMaterial'
 
 /** Patches per side of the world. */
 const PATCHES = 8
@@ -599,6 +602,11 @@ export class Trees implements System {
   /** Spatial 8x8 index of tree slots that carry a solid stem collider, for O(local) syncColliders. */
   private stemBuckets: Int32Array[] = []
   private drawDistance = 1600
+  /** Alpine conifers drawn per tree with hero, mid and impostor levels (issue 762). */
+  private conifers?: ConiferForest
+  private coniferAtlasTexture?: THREE.Texture
+  private coniferMaterials?: [THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial]
+  private renderer?: () => THREE.WebGPURenderer | undefined
   /** Plants currently planted. */
   count = 0
 
@@ -674,7 +682,13 @@ export class Trees implements System {
     }
   }
 
+  /** The renderer the far conifers' impostors are baked with, behind the loading cover. */
+  setRenderer(renderer: () => THREE.WebGPURenderer | undefined): void {
+    this.renderer = renderer
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
     if (!this.canopyWarmMeshes) return
     for (const mesh of this.canopyWarmMeshes) {
       this.camera.getWorldDirection(mesh.position).multiplyScalar(4).add(this.camera.position)
@@ -706,6 +720,7 @@ export class Trees implements System {
     const legacySlots = detailed && !ascent && !sierra ? PATCHES * PATCHES * speciesCount : 0
     const buckets = new Array<number[] | undefined>(legacySlots + renderPatches * renderPatches * speciesCount)
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+    const conifers: number[] = []
     for (let i = 0; i < this.count; i++) {
       const base = i * TREE_STRIDE
       const x = trees[base]
@@ -715,15 +730,20 @@ export class Trees implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
       let slot = pIdx * speciesCount + sp
+      if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
+      if (sierra && treeUsesCanopy(data, sp)) {
+        conifers.push(i)
+        continue
+      }
       if (ascent || sierra || treeUsesCanopy(data, sp)) {
         const rx = Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell)))
         const rz = Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell)))
         slot = legacySlots + (rz * renderPatches + rx) * speciesCount + sp
       }
       ;(buckets[slot] ??= []).push(i)
-      if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
+    if (conifers.length) this.plantConifers(conifers)
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const p = new THREE.Vector3()
@@ -849,8 +869,61 @@ export class Trees implements System {
     markStaticCurveTree(this.group)
   }
 
+  /** Hand Alpine conifers to the per-tree forest with the planting's own pose, scale and tint. */
+  private plantConifers(slots: readonly number[]): void {
+    const data = this.sampler.data, trees = data.trees
+    const planted: PlantedConifer[] = []
+    for (const i of slots) {
+      const base = i * TREE_STRIDE
+      const species = trees[base + 4], s = trees[base + 3]
+      const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
+      const halfYaw = species === SPECIES.alpineKrum ? -0.33 + ((h & 255) / 255 - 0.5) * 0.48 : (h & 255) * Math.PI / 255
+      const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
+      const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : 'fir'
+      planted.push({
+        x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw: halfYaw * 2,
+        girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20),
+      })
+    }
+    this.coniferAtlasTexture ??= coniferAtlas()
+    const prepare = (material: THREE.MeshStandardNodeMaterial) => {
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      useRoughEnvironment(material)
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, 'instance')
+    }
+    // Built once per tree system: a rebuild of the world reuses their pipelines.
+    if (!this.coniferMaterials) {
+      const material = coniferMaterial(this.coniferAtlasTexture), midMaterial = coniferMaterial(this.coniferAtlasTexture)
+      prepare(material)
+      prepare(midMaterial)
+      midMaterial.name = 'Conifer sprays (mid)'
+      this.coniferMaterials = [material, midMaterial]
+    }
+    this.conifers = new ConiferForest(planted, data.size, ...this.coniferMaterials)
+    this.conifers.group.matrixAutoUpdate = false
+    this.group.add(this.conifers.group)
+    this.conifers.group.updateMatrixWorld(true)
+  }
+
+  /** Bake the far conifers once the renderer exists, behind the cover. */
+  private bakeConifers(): void {
+    const renderer = this.renderer?.()
+    if (!this.conifers || this.conifers.baked || !renderer) return
+    const frame = resolvedQualityProfile() === 'mobile' ? 64 : 96
+    this.conifers.bake(renderer, frame, material => {
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material)
+    })
+    // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
+    console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
+    this.cullDirty = true
+  }
+
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
   prepareCoveredDraw(): void {
+    this.bakeConifers()
     for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
     this.cullDirty = true
   }
@@ -1005,6 +1078,17 @@ export class Trees implements System {
       }
     }
     if (!changed) return
+    if (this.conifers) {
+      // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
+      const forestProfile = resolvedQualityProfile()
+      const forestDetail = qualityBudget(forestProfile).detail
+      const shadowLevel = shadowQuality.value
+      this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
+        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value, band: 15,
+        shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
+        far: Math.min(drawDist, (forestProfile === 'mobile' ? 760 : 1050) * forestDetail),
+      })
+    }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
     this.lastCanopyShadow = canopyShadow
@@ -1150,6 +1234,11 @@ export class Trees implements System {
     }
   }
 
+  private frustumFor(): THREE.Frustum {
+    this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    return this.frustum.setFromProjectionMatrix(this.projScreen)
+  }
+
   private chainFor(species: number): ChainShape {
     let c = this.chains.get(species)
     if (!c) {
@@ -1172,6 +1261,8 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.conifers?.dispose()
+    this.conifers = undefined
     this.canopyView = undefined
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
@@ -1207,5 +1298,7 @@ export class Trees implements System {
     this.geometries.clear()
     this.material.dispose()
     this.glow.dispose()
+    for (const material of this.coniferMaterials ?? []) material.dispose()
+    this.coniferAtlasTexture?.dispose()
   }
 }
