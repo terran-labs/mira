@@ -109,6 +109,8 @@ export class Sculpt {
   private readonly seams: [number, number][] = []
   private readonly fringe: [number, THREE.Vector3][] = []
 
+  get vertexCount(): number { return this.positions.length / 3 }
+
   constructor(ctx: Coat, private readonly parent: THREE.Group, private readonly name: string, glossy = false) {
     this.random = ctx.random
     this.mobile = ctx.mobile

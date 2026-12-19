@@ -5,9 +5,11 @@ import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
+import { dayNow } from '../../sky/dayCycle'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
-import { muleDeer } from './deer'
+import { movingMuleDeer, muleDeer } from './deer'
+import { createSierraDeerMotion, createSierraDeerPose } from './motion'
 import { beaver, chipmunk, cottontail } from './small'
 
 // Local Sierra coordinates. Each resting animal faces local +X with feet on the sampled ground.
@@ -99,16 +101,20 @@ function wake(root: THREE.Group, mobile: boolean) {
 // patches. All seven residents and their hoof shadows share one draw.
 function contactBatch(land: Ground, parent: THREE.Group, mobile: boolean) {
   const points: number[] = [], colors: number[] = [], indices: number[] = []
-  function shadow(x: number,z: number,yaw: number,rx: number,rz: number,opacity: number) {
+  let position: THREE.BufferAttribute, rgba: THREE.BufferAttribute
+  let movingStamps = false, positionsDirty = false, colorsDirty = false
+  function shadow(x: number,z: number,yaw: number,rx: number,rz: number,opacity: number,moving = false) {
     const c = Math.cos(yaw), s = Math.sin(yaw)
     const offset = points.length/3
-    const segments = rx < .15 ? 8 : 16
-    const rings = rx < .15 ? 2 : 4
+    const segments = rx < .15 ? 8 : moving ? 12 : 16
+    const rings = rx < .15 ? 2 : moving ? 3 : 4
+    const offsets: number[] = []
     for (let i = 0; i <= rings; i++) {
       const r = i/rings
       for (let j = 0; j < segments; j++) {
         const a = j * Math.PI*2/segments
         const dx = rx*r*Math.cos(a), dz = rz*r*Math.sin(a)
+        if (moving) offsets.push(dx,dz,(1-r*r)**3)
         const px = x + dx*c + dz*s, pz = z - dx*s + dz*c
         points.push(px,land(px,pz)+.0035,pz)
         colors.push(.037,.023,.013,opacity*(1-r*r)**3)
@@ -119,26 +125,74 @@ function contactBatch(land: Ground, parent: THREE.Group, mobile: boolean) {
         }
       }
     }
+    if (!moving) return
+    movingStamps = true
+    let lastX = x, lastZ = z, lastYaw = yaw, lastOpacity = opacity
+    return (x: number,z: number,yaw: number,opacity: number) => {
+      const moved = opacity > 0 && (x !== lastX || z !== lastZ || yaw !== lastYaw)
+      if (!moved && opacity === lastOpacity) return
+      const c = Math.cos(yaw), s = Math.sin(yaw)
+      for (let i = 0; i < offsets.length; i += 3) {
+        const j = offset+i/3
+        if (moved) {
+          const dx = offsets[i], dz = offsets[i+1]
+          const px = x+dx*c+dz*s, pz = z+dz*c-dx*s
+          position.setXYZ(j,px,land(px,pz)+.0035,pz)
+        }
+        if (opacity !== lastOpacity) rgba.setW(j,opacity*offsets[i+2])
+      }
+      if (moved) { lastX = x; lastZ = z; lastYaw = yaw; positionsDirty = true }
+      if (opacity !== lastOpacity) { lastOpacity = opacity; colorsDirty = true }
+    }
   }
   function finish() {
     const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
-    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
+    position = new THREE.Float32BufferAttribute(points,3)
+    rgba = new THREE.Float32BufferAttribute(colors,4)
+    if (movingStamps) {
+      position.setUsage(THREE.DynamicDrawUsage)
+      rgba.setUsage(THREE.DynamicDrawUsage)
+    }
+    geometry.setAttribute('position',position)
+    geometry.setAttribute('color',rgba)
     geometry.setIndex(indices)
     const material = scenery(new THREE.MeshBasicNodeMaterial({
       vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
     }),mobile)
     const mesh = new THREE.Mesh(geometry,material)
     mesh.name = 'Wildlife ground occlusion'
+    if (movingStamps) mesh.frustumCulled = false
     freezeMatrix(mesh)
     parent.add(mesh)
     registerAcrossWater(mesh, 'above')
     return mesh
   }
-  return {shadow,finish}
+  function flush() {
+    if (positionsDirty) position.needsUpdate = true
+    if (colorsDirty) rgba.needsUpdate = true
+    positionsDirty = colorsDirty = false
+  }
+  return {shadow,finish,flush}
 }
 
 type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number) => void
+type DeerKind = 'buck' | 'doe' | 'fawn'
+type Stamp = NonNullable<ReturnType<ReturnType<typeof contactBatch>['shadow']>>
+interface DeerRig {
+  kind: DeerKind
+  scale: number
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pose: ReturnType<typeof createSierraDeerPose>
+  rest: THREE.Group
+  gait: THREE.Group
+  motion: ReturnType<typeof movingMuleDeer>
+  stamp: Stamp
+  feet: { x: number; z: number; stamp: Stamp }[]
+  moving: boolean
+}
 interface Actor {
   root: THREE.Group
   animate: Pose
@@ -151,6 +205,7 @@ interface Actor {
   dive?: number
   resume?: number
   crowdedSince?: number
+  deer?: DeerRig
 }
 
 /** Local scenery only. No bodies, interaction targets, or separate animation loop. */
@@ -169,6 +224,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const contacts = contactBatch(land,group,mobile)
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
+  const motion = glacialContacts ? createSierraDeerMotion({seed,ground:land,
+    isClear: (x,z,radius) => Math.hypot(x-9,z-3)+radius <= 4.8}) : undefined
   for (const pose of residents) {
     const fit = fitPatch(land,pose,poses)
     if (!fit) continue
@@ -181,8 +238,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     const ground: Ground = (dx,dz) => (height(dx*scale,dz*scale)-y)/scale
     const deer = kind === 'buck' || kind === 'doe' || kind === 'fawn'
     const rabbit = kind === 'rabbit' || kind === 'kit'
+    let belly: Stamp | undefined
+    const hoofStamps: DeerRig['feet'] = []
     if (glacialContacts && deer) {
-      contacts.shadow(x,z,yaw,pose.length*1.48,pose.width*1.76,.25)
+      belly = contacts.shadow(x,z,yaw,pose.length*1.48,pose.width*1.76,.25,true)
     } else if (glacialContacts && rabbit) {
       // Let the paw contacts read separately from the softer shade under the belly.
       contacts.shadow(x,z,yaw,pose.length*1.35,pose.width*1.68,.42)
@@ -208,17 +267,31 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       const px = x + scale*(stampX*c+dz*s)
       const pz = z + scale*(dz*c-stampX*s)
-      contacts.shadow(px,pz,yaw,rx,rz,opacity)
+      const stamp = contacts.shadow(px,pz,yaw,rx,rz,opacity,Boolean(belly))
+      if (stamp) hoofStamps.push({x:px,z:pz,stamp})
       return ground(dx,dz)
     }
     let animate: Pose
-    if (deer) animate = muleDeer(ctx,root,kind,feet,ground(.624,0))
+    let rig: DeerRig | undefined
+    if (deer) {
+      const rest = belly ? joint(root,'Resting deer mesh') : root
+      animate = muleDeer(ctx,rest,kind,feet,ground(.624,0))
+      if (belly) {
+        const gait = joint(root,'Walking deer mesh')
+        const paletteCtx = {...ctx,random:randomStream(seed ^ (kind === 'buck' ? 0xd5089 : kind === 'doe' ? 0x5eb82 : 0x31de4))}
+        const walking = movingMuleDeer(paletteCtx,gait,kind,land)
+        gait.visible = false
+        // Legacy sculpture visits fore-/hind- first, then fore+/hind+.
+        const feet = [hoofStamps[2],hoofStamps[0],hoofStamps[3],hoofStamps[1]]
+        rig = {kind,scale,x,y,z,yaw,pose:createSierraDeerPose(),rest,gait,motion:walking,stamp:belly,feet,moving:false}
+      }
+    }
     else if (kind === 'beaver') animate = beaver(ctx,root,false,feet)
     else if (kind === 'chipmunk') animate = chipmunk(ctx,root,feet)
     else animate = cottontail(ctx,root,kind==='kit',feet)
     const phase = poses()*36
     const range = Math.max(24, (mobile ? 86 : 156)*pose.length)
-    actors.push({root,animate,phase,range,radius:deer ? 13 : 8})
+    actors.push({root,animate,phase,range,radius:deer ? 13 : 8,deer:rig})
   }
   const shadows = contacts.finish()
   const lane = swimLane(land)
@@ -268,10 +341,41 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       for (const actor of actors) actor.quietSince = undefined
       return
     }
+    const roomSeconds = motion ? dayNow() : seconds
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
+      const rig = actor.deer
+      if (rig && motion) {
+        const pose = rig.pose
+        const sampled = motion.sample(rig.kind,roomSeconds,pose)
+        const visible = sampled && (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2 < range*range
+        if (sampled && !visible) {
+          root.visible = false
+          actor.quietSince = undefined
+          rig.stamp(0,0,0,0)
+          for (const foot of rig.feet) foot.stamp(0,0,0,0)
+          continue
+        }
+        rig.moving = visible && rig.motion.plant(pose,rig.scale)
+        rig.rest.visible = !rig.moving
+        rig.gait.visible = rig.moving
+        root.position.set(rig.moving ? pose.x : rig.x,rig.moving ? pose.y : rig.y,rig.moving ? pose.z : rig.z)
+        root.rotation.y = rig.moving ? pose.yaw : rig.yaw
+        root.updateMatrix()
+      }
       const distance = eye.distanceToSquared(root.position)
       root.visible = distance < range*range
+      if (rig) {
+        const pose = rig.pose
+        rig.stamp(root.position.x,root.position.z,root.rotation.y,root.visible ? .25 : 0)
+        for (let i = 0; i < rig.feet.length; i++) {
+          const {stamp,x,z} = rig.feet[i], hoof = pose.hooves[i]
+          if (rig.moving) {
+            const toe = .028*rig.scale
+            stamp(hoof.x+toe*Math.cos(hoof.yaw),hoof.z-toe*Math.sin(hoof.yaw),hoof.yaw,root.visible ? .68*hoof.stance : 0)
+          } else stamp(x,z,rig.yaw,root.visible ? .68 : 0)
+        }
+      }
       if (!root.visible) {
         actor.quietSince = undefined
         if (!actor.swimmer) continue
@@ -308,8 +412,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const curiosity = THREE.MathUtils.smoothstep(age,0,1.4)*(1-THREE.MathUtils.smoothstep(age,2.6,4.8))
       const direction = Math.atan2(root.position.z-eye.z,eye.x-root.position.x)-root.rotation.y
       const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
-      animate(seconds+phase,curiosity,turn,seconds,depth)
+      if (rig?.moving) rig.motion.animate(roomSeconds+phase,curiosity,turn,roomSeconds,rig.pose.feed)
+      else animate(seconds+phase,curiosity,turn,seconds,depth)
     }
+    contacts.flush()
   }
   function dispose() {
     group.removeFromParent()

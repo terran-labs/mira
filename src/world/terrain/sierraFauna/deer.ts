@@ -1,6 +1,7 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import type { Coat, Paint, Ground } from './sculpt'
 import { Sculpt, joint, sides, color, mix, smooth } from './sculpt'
+import type { DeerPose } from './motion'
 
 const cream = color(0xe7d6b8), black = color(0x2e221d), ivory = color(0xf3e5c9)
 const velvet = color(0x664637), brow = color(0x473327)
@@ -102,6 +103,10 @@ function leg(body: Sculpt, coat: THREE.Color, front: boolean, s: number, ground:
     [foot-step*.43,.20+sole*.72,z,.02,.02],[foot-.014,.1+sole,z,.027,.025],
     [foot+.011,.047+sole,z,.023,.022],[foot+.023,.029+sole,z,.012,.017]],
     limb,{rings:12,steps:2,coat:.009,direction:1})
+  splitHoof(body, foot, sole, z)
+}
+
+function splitHoof(body: Sculpt, foot: number, sole: number, z: number) {
   for (const toe of sides) {
     body.loft([[foot-.018,sole+.028,z+toe*.011,.015,.012],
       [foot+.011,sole+.03,z+toe*.013,.032,.016],[foot+.054,sole+.016,z+toe*.015,.017,.013],
@@ -110,10 +115,17 @@ function leg(body: Sculpt, coat: THREE.Color, front: boolean, s: number, ground:
 }
 
 export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Ground, grass=0) {
+  const { animate } = buildDeer(ctx,root,kind,ground,grass,false)
+  return (t: number,curiosity=0,turn=0,seconds=t) => animate(t,curiosity,turn,seconds)
+}
+
+function buildDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Ground, grass: number, moving: boolean) {
   const buck = kind === 'buck', fawn = kind === 'fawn'
   const coat = color(buck ? 0x836950 : fawn ? 0xb37143 : 0x997555)
-  const body = new Sculpt(ctx,root,'Mule deer')
-  const tail = joint(root,'Tail',-.511,.945)
+  const pelvis = moving ? joint(root,'Deer pelvis',0,.83) : root
+  const torso = moving ? joint(pelvis,'Deer torso',0,-.83) : root
+  const body = new Sculpt(ctx,torso,'Mule deer')
+  const tail = joint(torso,'Tail',-.511,.945)
   const flag = new Sculpt(ctx,tail,'Black-tipped flag')
   flag.loft([[0,0,0,.025],[-.055,-.038,0,.038],[-.062,-.127,0,.028],[-.053,-.193,0,.006]],
     (p,h,f,t) => mix(cream,black,smooth(t,.58,.73)),{coat:.024,direction:1})
@@ -144,12 +156,12 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Gro
       }
       return base
     }, {rings:fawn?40:24,steps:fawn?6:3,coat:fawn ? .013 : .02})
-  for (const s of sides) {
+  if (!moving) for (const s of sides) {
     leg(body,coat,true,s,ground,fawn)
     leg(body,coat,false,s,ground,fawn)
   }
   body.finish()
-  const neck = joint(root,'Withers',.31,.92)
+  const neck = joint(torso,'Withers',.31,.92)
   const mane = new Sculpt(ctx,neck,'Neck and throat')
   mane.loft([[-.115,-.096,0,.068,.081],[.033,.04,0,.138,.12],[.132,.152,0,.141,.109],
     [.17,.27,0,.112,.09],[.214,.368,0,.085,.074],[.268,.419,0,.072,.065]],
@@ -164,16 +176,24 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Gro
   const down = -2.16, noseDown = -1.06
   const reach = .265*Math.sin(down)+.417*Math.cos(down)
   const muzzle = head.scale.x*(.239*Math.sin(noseDown)-.104*Math.cos(noseDown)-.029)
-  const low = grass+.018-reach-muzzle
-  return (t: number,curiosity=0,turn=0,seconds=t) => {
+  const nosePoint = new THREE.Vector3(), vertical = new THREE.Vector3()
+  function animate(t: number,curiosity=0,turn=0,seconds=t, feed?: number, land?: Ground) {
     const swing = Math.sin(t*.35)
     const browse = buck ? Math.sin(seconds*.23-1.25) : fawn ? Math.sin(seconds*.38-.6) : Math.cos(seconds*.31)
-    const dip = smooth(browse,buck ? .46 : -.12,.86)*(1-curiosity)
+    const dip = (feed ?? smooth(browse,buck ? .46 : -.12,.86))*(1-curiosity)
+    const low = grass+.018-reach-muzzle
     neck.position.set(.31+.112*dip,.92+(low-.92)*dip,0)
     neck.rotation.z = (-.08+.032*Math.sin(t*1.65)+curiosity*.16)*(1-dip) + down*dip
     neck.rotation.y = (.1*swing*(1-curiosity) + turn*curiosity*.39)*(1-dip)
     head.rotation.y = ((-.15 + .24*Math.sin(.54*t))*(1-curiosity) + turn*curiosity*.61)*(1-dip)
     head.rotation.z = (-.05-curiosity*.09)*(1-dip) + dip*(noseDown-down+.039*Math.sin(t*5))
+    if (land && dip > 0) {
+      head.localToWorld(nosePoint.set(.239,-.133,0))
+      pelvis.getWorldScale(vertical)
+      const target = land(nosePoint.x,nosePoint.z) + .018*vertical.y
+      const up = vertical.y * (1-2*(pelvis.quaternion.x**2+pelvis.quaternion.z**2))
+      if (Number.isFinite(target) && up > 0) neck.position.y += (target-nosePoint.y)/up * dip
+    }
     eyes.scale.y = 1-.95*smooth(Math.cos(t*1.24+.18*Math.sin(t*.7)),.992,.9999)
     for (let i = 0; i < 2; i++) {
       const flick = Math.max(0, Math.cos(t*1.9 + 2.35*i)) ** 42
@@ -181,4 +201,102 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, ground: Gro
     }
     tail.rotation.x = .07*Math.sin(t*1.3) + .38*Math.max(0,Math.sin(t*1.7))**22
   }
+  return { animate, pelvis, coat }
+}
+
+type Range = readonly [number, number]
+
+/** The walking legs share one vertex buffer. Bone lengths and hoof anchors stay rigid. */
+export function movingMuleDeer(ctx: Coat, root: THREE.Group, kind: string, land: Ground) {
+  const { animate, pelvis, coat } = buildDeer(ctx,root,kind,() => 0,0,true)
+  const limbs = new Sculpt(ctx,root,'Articulated deer legs')
+  const shank = color(0x5d4939)
+  const down = new THREE.Vector3(0,-1,0), up = new THREE.Vector3(0,1,0)
+  const forward = new THREE.Vector3(), right = new THREE.Vector3(), soleUp = new THREE.Vector3()
+  const frame = new THREE.Matrix4(), rootInverse = new THREE.Quaternion(), tilt = new THREE.Quaternion()
+  const bodyAngles = new THREE.Euler()
+  const aim = new THREE.Vector3(), pole = new THREE.Vector3()
+  const legs = [true,true,false,false].map((front,i) => {
+    const side = i%2 ? -1 : 1
+    const upper = front ? .390 : .412, lower = front ? .407 : .416
+    const bulk = kind === 'fawn' ? .86 : 1
+    const upperStart = limbs.vertexCount
+    limbs.loft([[0,.075,-side*.024,.066,.053],[0,0,0,(front ? .115 : .131)*bulk,.083*bulk],
+      [0,-upper*.40,0,front ? .070 : .091,.060],[0,-upper*.79,0,.044,.039],
+      [0,-upper-.022,0,.031,.029]], (p,h,f,t) => mix(coat,shank,.18+.53*t),{rings:12,steps:2})
+    const lowerStart = limbs.vertexCount
+    limbs.loft([[0,.020,0,.030,.027],[0,-.085,0,.028,.024],[0,-lower*.62,0,.017,.017],
+      [0,-lower+.028,0,.024,.021],[0,-lower-.012,0,.020,.019]],
+    (p,h,f,t) => mix(shank,black,.34*t),{rings:10,steps:2})
+    const hoofStart = limbs.vertexCount
+    splitHoof(limbs,0,0,0)
+    return {
+      front, upper, lower, hip: new THREE.Vector3(front ? .34 : -.356,-.008,side*(front ? .075 : .080)),
+      thigh: [upperStart,lowerStart] as Range, shank: [lowerStart,hoofStart] as Range, toe: [hoofStart,limbs.vertexCount] as Range,
+      start: new THREE.Vector3(), knee: new THREE.Vector3(), ankle: new THREE.Vector3(), sole: new THREE.Vector3(),
+      shoe: new THREE.Quaternion(),
+    }
+  })
+  const mesh = limbs.finish()
+  mesh.frustumCulled = false
+  const position = (mesh.geometry.getAttribute('position') as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage)
+  const normal = (mesh.geometry.getAttribute('normal') as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage)
+  const rest = new Float32Array(position.array), normals = new Float32Array(normal.array)
+  // Use the actual tessellated minimum so both split toes share the sampled sole datum.
+  for (const {toe:[first,end]} of legs) {
+    let bottom = Infinity
+    for (let i = first; i < end; i++) bottom = Math.min(bottom,rest[i*3+1])
+    for (let i = first; i < end; i++) rest[i*3+1] -= bottom
+  }
+  const p = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Quaternion()
+  function write([first,end]: Range, at: THREE.Vector3, rotation: THREE.Quaternion) {
+    for (let i = first; i < end; i++) {
+      p.fromArray(rest,i*3).applyQuaternion(rotation).add(at)
+      n.fromArray(normals,i*3).applyQuaternion(rotation)
+      position.setXYZ(i,p.x,p.y,p.z)
+      normal.setXYZ(i,n.x,n.y,n.z)
+    }
+  }
+  function plant(pose: DeerPose, scale: number): boolean {
+    if (!Number.isFinite(pose.x+pose.y+pose.z+pose.yaw+pose.bodyLift+pose.pitch+pose.roll+pose.feed)) return false
+    const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw)
+    const pelvisY = .83 + pose.bodyLift/scale
+    rootInverse.setFromAxisAngle(up,-pose.yaw)
+    tilt.setFromEuler(bodyAngles.set(pose.roll,0,pose.pitch))
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i], hoof = pose.hooves[i]
+      const dx = hoof.x-pose.x, dz = hoof.z-pose.z
+      leg.sole.set((dx*c-dz*s)/scale,(hoof.y-pose.y)/scale,(dx*s+dz*c)/scale)
+      soleUp.set(hoof.nx,hoof.ny,hoof.nz)
+      if (!(soleUp.y > 0) || !Number.isFinite(hoof.yaw+soleUp.x+soleUp.y+soleUp.z)) return false
+      forward.set(Math.cos(hoof.yaw),0,-Math.sin(hoof.yaw))
+      // Lift the tread along the supplied plane without changing its world heading.
+      forward.y = -forward.dot(soleUp)/soleUp.y
+      forward.normalize()
+      right.crossVectors(forward,soleUp).normalize()
+      leg.shoe.setFromRotationMatrix(frame.makeBasis(forward,soleUp,right)).premultiply(rootInverse)
+      leg.ankle.copy(leg.sole).addScaledVector(soleUp.applyQuaternion(rootInverse),.054)
+      leg.start.copy(leg.hip).applyQuaternion(tilt)
+      leg.start.y += pelvisY
+      aim.subVectors(leg.ankle,leg.start)
+      const d = aim.length()
+      if (!(d > Math.abs(leg.upper-leg.lower) && d < leg.upper+leg.lower)) return false
+      aim.multiplyScalar(1/d)
+      pole.set(leg.front ? -1 : 1,0,0)
+      pole.addScaledVector(aim,-pole.dot(aim)).normalize()
+      if (pole.lengthSq() < .5) return false
+      const along = (leg.upper**2-leg.lower**2+d*d)/(2*d)
+      leg.knee.copy(leg.start).addScaledVector(aim,along).addScaledVector(pole,Math.sqrt(Math.max(0,leg.upper**2-along**2)))
+    }
+    pelvis.position.y = pelvisY
+    pelvis.quaternion.copy(tilt)
+    for (const leg of legs) {
+      write(leg.thigh,leg.start,q.setFromUnitVectors(down,aim.subVectors(leg.knee,leg.start).normalize()))
+      write(leg.shank,leg.knee,q.setFromUnitVectors(down,aim.subVectors(leg.ankle,leg.knee).normalize()))
+      write(leg.toe,leg.sole,leg.shoe)
+    }
+    position.needsUpdate = normal.needsUpdate = true
+    return true
+  }
+  return { plant, animate: (t: number,curiosity: number,turn: number,seconds: number,feed: number) => animate(t,curiosity,turn,seconds,feed,land) }
 }
