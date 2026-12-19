@@ -14,13 +14,13 @@ describe('Sierra undergrowth', () => {
     expect(glacial.map((spec) => spec.forestFloor).sort()).toEqual(['litter', 'under'])
   })
 
-  it('keeps every undergrowth shape under the plant height cap at its largest scale', () => {
-    for (const spec of FLORA[2].layers(510, true).filter((s) => s.undergrowth)) {
+  it('keeps every undergrowth and meadow shape under the plant height cap', () => {
+    for (const spec of FLORA[2].layers(510, true).filter((s) => s.undergrowth || s.shade)) {
       for (const shape of layerShapes(spec)) {
         const top = plantTop(shape.geometry)
         expect(top).toBeGreaterThan(0)
-        // Placement scales shrubs to 1.12 and ferns to 1.22 at most (groundcover.ts).
-        expect(top * 1.22).toBeLessThanOrEqual(MAX_PLANT_HEIGHT + 0.08)
+        // Layer.plantCell presses every plant under the cap; the shape itself must start below it.
+        expect(top).toBeLessThanOrEqual(MAX_PLANT_HEIGHT)
         if (shape.far) expect(shape.far.getAttribute('position').count).toBeLessThan(shape.geometry.getAttribute('position').count)
       }
     }

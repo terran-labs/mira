@@ -3020,8 +3020,9 @@ export class GroundCover implements System {
             forestFloor?.(x, z, floor)
             const pick = unit(hash, 11)
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {
-              if (shore.open || shore.gravel > 0.45) return 0
+              if (shore.open || shore.gravel > 0.7) return 0
               if (spec.forestFloor === 'litter') {
+                if (shore.gravel > 0.3) return 0
                 // Shed needles, twigs and cones under the crowns, thickest by the trunks.
                 const under = smoothstep(0.32, 0.72, floor.shelter) * (0.55 + 0.45 * floor.root) * floor.soil
                 if (unit(hash, 22) >= Math.min(0.8, 0.78 * under * underAmount)) return 0
@@ -3029,20 +3030,30 @@ export class GroundCover implements System {
                 setTint(plant, floor.dry > 0.5 ? 0xf0e6d6 : 0xdcd4c8, 0.16, hash)
                 return 0
               }
-              // Ferns and low shrubs: the ring just outside a stand's crowns, and the banks above
-              // the shingle, gathered into drifts with open ground between them.
-              const edge = smoothstep(0.05, 0.26, floor.shelter) * (1 - 0.6 * smoothstep(0.62, 0.9, floor.shelter))
-              const bank = shore.bank * (1 - smoothstep(0.12, 0.45, shore.gravel)) * smoothstep(0.15, 0.6, shore.turf + 0.3)
-              const drift = smoothstep(-0.12, 0.3, pperlin(x * driftScale, z * driftScale, data.seed + 761, driftPeriod, driftPeriod))
-              const chance = Math.min(0.62, (0.55 * edge + 0.5 * bank) * drift * floor.soil * underAmount)
+              // Ferns, low shrubs and rushes in drifts: the ring just outside a stand's crowns and
+              // into its edge, and the bank above the waterline, with open ground between drifts so
+              // animals and vehicles keep their ways down to the water.
+              const edge = smoothstep(0.04, 0.22, floor.shelter) * (1 - 0.45 * smoothstep(0.66, 0.92, floor.shelter))
+              const bank = shore.bank * (1 - smoothstep(0.35, 0.7, shore.gravel))
+              const driftNoise = pperlin(x * driftScale, z * driftScale, data.seed + 761, driftPeriod, driftPeriod)
+              const drift = smoothstep(-0.18, 0.12, driftNoise)
+              // The heart of a drift is thick; its rim thins plant by plant.
+              const heart = 0.55 + 0.45 * smoothstep(0.12, 0.4, driftNoise)
+              const chance = Math.min(0.85, (0.95 * edge + 0.85 * bank) * drift * heart * Math.max(0.35, floor.soil) * underAmount)
               if (unit(hash, 22) >= chance) return 0
-              // Shrubs on the drier shoulders and the sunny side of a stand; ferns in its damp lee and by the water.
-              const shrub = unit(hash, 6) < 0.2 + 0.45 * floor.dry + 0.35 * shore.shoulder - 0.25 * shore.bank * (1 - shore.shoulder)
-              plant.shape = shrub ? 1 : 0
-              const scale = shrub ? 0.78 + 0.34 * unit(hash, 2) : 0.72 + 0.5 * unit(hash, 2) * (0.6 + 0.4 * edge)
-              if (!sierraDryFootprint(this.heightAtBound, x, z, 0.42 * scale, sea + SIERRA_SHINGLE_DRY)) return 0
+              // Rushes nearest the water; shrubs on drier shoulders and a stand's sunny rim; ferns in
+              // the damp lee of a stand and on the bank between.
+              const wetEdge = bank * (1 - smoothstep(0.9, 2.6, ground.y - sea))
+              const roll = unit(hash, 6)
+              const shape = roll < 0.75 * wetEdge ? 2 : roll < 0.18 + 0.42 * floor.dry + 0.3 * shore.shoulder ? 1 : 0
+              if (shape !== 2 && shore.gravel > 0.35) return 0
+              plant.shape = shape
+              const r = unit(hash, 2)
+              const scale = shape === 1 ? 0.95 + 0.35 * r : shape === 2 ? 0.95 + 0.4 * r : 0.95 + 0.45 * r * (0.6 + 0.4 * Math.max(edge, bank))
+              if (!sierraDryFootprint(this.heightAtBound, x, z, (shape === 2 ? 0.2 : 0.42) * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
-              setTint(plant, shrub ? (floor.dry > 0.55 ? 0xd8d2b8 : 0xc8d0b4) : (floor.dry > 0.5 ? 0xd6d0a8 : 0xc4d2ae), 0.16, hash)
+              setTint(plant, shape === 1 ? (floor.dry > 0.55 ? 0xf2ead2 : 0xe4ecd4) : shape === 2 ? 0xeeeedc
+                : floor.dry > 0.5 ? 0xf0ecca : 0xe6f2d8, 0.16, hash)
               return 0
             }
             if (spec.forestFloor === 'stone') {
@@ -3090,12 +3101,13 @@ export class GroundCover implements System {
             const heightRand = unit(hash, 2)
             const lush = sward > sierraCover.grass ? (0.7 + 0.3 * floor.meadow) * (1 - 0.35 * floor.dry) : 0
             const scale = shore.open ? 0.24 + 0.12 * heightRand
-              : Math.max(0.61 + 0.53 * heightRand + 0.35 * shore.turf + 0.18 * shore.bank, lush * (0.75 + 0.75 * heightRand))
+              : Math.max(0.5 + 0.4 * heightRand + 0.25 * shore.turf + 0.12 * shore.bank, lush * (0.9 + 0.7 * heightRand))
             if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.grass * scale, sea + SIERRA_SHINGLE_DRY)) return shade
             plant.scale = scale
             // Meadow sward: fresh green in the lush patches, sun-cured straw on the dry ribs.
-            setTint(plant, lush > 0 && shore.bank < 0.4 ? (floor.dry > 0.55 ? 0xd2c9a0 : floor.dry > 0.3 ? 0xc0cc9c : 0xb2cc92)
-              : shore.bank > 0.4 || floor.dry < 0.32 ? 0xc2c9b1 : 0xcfc2ac, 0.18, hash)
+            // The clump carries its own dark root and pale tips; the tint only shifts its hue.
+            setTint(plant, lush > 0 && shore.bank < 0.4 ? (floor.dry > 0.55 ? 0xf2e6c0 : floor.dry > 0.3 ? 0xe2ecc4 : 0xd6ecc0)
+              : shore.bank > 0.4 || floor.dry < 0.32 ? 0xdce4cc : 0xe6dcc4, 0.18, hash)
             return shade
           }
         : forestFloor && !spec.motes
