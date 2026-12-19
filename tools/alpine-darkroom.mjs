@@ -698,20 +698,29 @@ function discoverPoses(names, hints = {}) {
       if (best) poses.treeband = best; else notes.treeband = `No eye below ${lo.toFixed(0)} m, 300 to 500 m from a band patch, with a clear line`
     }
     if (names.includes('treeclump')) {
-      // Inside the band, in the open, 1.7 m up, facing upslope, with the most band trees 10 to
-      // 60 m ahead inside a 70 degree cone.
+      // Inside the band, in the open, 1.7 m up, facing upslope, looking at clump trees 10 to 60 m
+      // ahead inside a 70 degree cone. First choice: trees standing at or above the tree limit
+      // (0.37 of zoneTop, ZONE_BANDS.treeLimit), the krummholz mats the view is named for; only
+      // where none exist, the densest stand of band trees.
+      const limit = 0.37 * top
       let best = null
-      for (const t of band.filter((_, i) => i % 3 === 0)) for (const r of [14, 22, 30]) for (let k = 0; k < 8; k++) {
-        const a = k * Math.PI / 4, x = t[0] + Math.sin(a) * r, z = t[2] - Math.cos(a) * r, y = h(x, z)
-        if (!dry(x, z) || !(y >= lo && y <= hi) || !openEye(x, z, 1)) continue
-        const [gx, gz] = grad(x, z), up = Math.atan2(gx, -gz) // bearing that climbs
-        const ahead = band.filter(o => { const dx = o[0] - x, dz = o[2] - z, d = Math.hypot(dx, dz); if (d < 10 || d > 60) return false; const b = Math.atan2(dx, -dz); return Math.abs(((b - up + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.61 })
-        if (ahead.length < 3 || (best && ahead.length <= best.count)) continue
-        const eye = [x, y + 1.7, z]
-        const cx = ahead.reduce((s2, o) => s2 + o[0], 0) / ahead.length, cz = ahead.reduce((s2, o) => s2 + o[2], 0) / ahead.length
-        const tgtClump = [cx, Math.max(eye[1], h(cx, cz) + 4), cz]
-        if (!clear(eye, [cx, h(cx, cz) + 1.5, cz]) || !nearOpen(eye, tgtClump)) continue
-        best = { count: ahead.length, pose: { from: eye, target: [cx, Math.max(eye[1], h(cx, cz) + 4), cz], fov: 62, clumpsAhead: ahead.length, groundShare: +(y / top).toFixed(3), zoneTop: top } }
+      for (const pass of ['limit', 'densest']) {
+        const pool = pass === 'limit' ? band.filter(o => o[1] >= limit) : band
+        for (const t of pool.filter((_, i) => pass === 'limit' || i % 3 === 0)) for (const r of [14, 22, 30]) for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4, x = t[0] + Math.sin(a) * r, z = t[2] - Math.cos(a) * r, y = h(x, z)
+          if (!dry(x, z) || !(y >= lo && y <= hi) || !openEye(x, z, 1)) continue
+          const [gx, gz] = grad(x, z), up = Math.atan2(gx, -gz) // bearing that climbs
+          const ahead = pool.filter(o => { const dx = o[0] - x, dz = o[2] - z, d = Math.hypot(dx, dz); if (d < 10 || d > 60) return false; const b = Math.atan2(dx, -dz); return Math.abs(((b - up + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.61 })
+          if (ahead.length < 3 || (best && ahead.length <= best.count)) continue
+          const eye = [x, y + 1.7, z]
+          const cx = ahead.reduce((s2, o) => s2 + o[0], 0) / ahead.length, cz = ahead.reduce((s2, o) => s2 + o[2], 0) / ahead.length
+          const tgtClump = [cx, Math.max(eye[1], h(cx, cz) + 4), cz]
+          if (!clear(eye, [cx, h(cx, cz) + 1.5, cz]) || !nearOpen(eye, tgtClump)) continue
+          const meanShare = ahead.reduce((s2, o) => s2 + o[1], 0) / ahead.length / top
+          best = { count: ahead.length, pose: { from: eye, target: tgtClump, fov: 62, clumpsAhead: ahead.length, choice: pass === 'limit' ? 'at or above the tree limit' : 'densest stand (none at the limit)',
+            treesMeanShare: +meanShare.toFixed(3), krummholzAhead: ahead.filter(o => o[4] === 9).length, groundShare: +(y / top).toFixed(3), zoneTop: top } }
+        }
+        if (best) break
       }
       if (best) poses.treeclump = best.pose; else notes.treeclump = 'No open spot inside the band with three band trees 10 to 60 m upslope'
     }
