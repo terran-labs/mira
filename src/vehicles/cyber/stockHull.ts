@@ -20,7 +20,8 @@ const v = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
 const steel = 'CyberSteel',
   clad = 'CyberCladding',
   liner = 'CyberLiner',
-  interior = 'CyberInterior'
+  interior = 'CyberInterior',
+  foldedEdge = 'CyberAlloy'
 const frontZ = (y: number) => 1.791 + ((0.997 - 1.791) * (y - 0.375)) / (2.8 - 0.375)
 const deckZ = (y: number) => 1.358 + ((1.791 - 1.358) * (y + 2.84)) / (0.375 + 2.84)
 const recolor = (s: Solid, mat: string) => s.map((f) => ({ ...f, mat }))
@@ -132,7 +133,6 @@ function shutlines() {
     ])
       cuts.push(box(v(0.04, 0.0055, top - 0.56), v(side * 1.01, y, (top + 0.56) / 2), liner))
     cuts.push(box(v(0.04, 2.1, 0.0055), v(side * 0.974, 0.01, 0.565), liner))
-    cuts.push(box(v(0.0055, 0.055, 0.54), v(side * 0.895, -2.825, 1.01), liner))
     const dy = 1.88 - 2.58,
       dz = frontZ(1.88) - frontZ(2.58),
       pitch = Math.atan2(dz, dy),
@@ -185,8 +185,56 @@ function tonneau(s: Solid, finished: boolean) {
     const coverFace = { ...f, pts, mat: 'CyberTonneau' }
     if (!seal) return [...outside(f, cover), coverFace]
     const rim = { ...f, pts: inside(f.pts, seal), mat: liner }
-    return [...outside(f, seal), ...outside(rim, cover), coverFace]
+    return [...outside(f, seal), ...outside(rim, cover), ...formedTonneau(coverFace)]
   })
+}
+
+/** Press the inset into the cover so it hides with the plain cover on solar deployment. */
+function formedTonneau(face: Solid[number]): Solid {
+  const y0 = -2.700, y1 = -0.973, w = 0.721
+  const die = box(v(2 * w, y1 - y0, 2), v(0, (y0 + y1) / 2, 1.35), liner)
+  const inset = inside(face.pts, die)
+  const at = (x: number, y: number, depth: number) =>
+    v(x, y, -(face.plane.normal.x * x + face.plane.normal.y * y + face.plane.constant) / face.plane.normal.z - depth)
+  const loop = (x: number, rear: number, fore: number, depth: number) =>
+    [at(-x, rear, depth), at(x, rear, depth), at(x, fore, depth), at(-x, fore, depth)]
+  const outer = loop(w, y0, y1, 0)
+  if (inset.length !== 4 || outer.some(point => !inset.some(hit => point.distanceToSquared(hit) < 1e-10))) return [face]
+  const floor = loop(w - 0.031, y0 + 0.038, y1 - 0.028, 0.014)
+  const lip = outer.map((p, i) => {
+    const next = (i + 1) % outer.length
+    return facet([p, outer[next], floor[next], floor[i]], face.mat)
+  })
+  return [...outside(face, die), ...lip, facet(floor, face.mat)]
+}
+
+/** A matching dark socket and folded shoulder around the original blade. */
+function tailSocket(hull: Solid) {
+  const opening = lightBarClip('rear', liner, 0.008)
+  const seat = lightBarClip('rear', liner, 0.017)
+  // Extend only the rear-facing cover of the socket. Its inner faces join
+  // the existing tailgate and the blade keeps its original lit plane.
+  const bezel = carve(intersect(transform(hull, p => v(p.x, p.y - 0.014, p.z)), seat), [opening])
+    .filter(f => f.plane.normal.y < -0.1 || f.mat === liner)
+    .flatMap(f => outside(f, hull))
+    .map(f => ({ ...f, mat: f.mat === liner ? liner : foldedEdge }))
+  return { opening, bezel }
+}
+
+function sideSeamBands(panels: Solid) {
+  // Recessed shutlines remain in the shell. Darken their shoulders on the
+  // stock wall plane where the raked doors otherwise catch a flat highlight.
+  const stripes = [1.06, -0.08, -1.04].map(y =>
+    box(v(2.5, 0.010, 0.52), v(0, y, 0.825), liner))
+  let result = panels
+  for (const stripe of stripes) {
+    result = result.flatMap(face => {
+      if (face.mat !== steel || Math.abs(face.plane.normal.x) < 0.88) return [face]
+      const shadow = inside(face.pts, stripe)
+      return shadow.length < 3 ? [face] : [...outside(face, stripe), { ...face, pts: shadow, mat: liner }]
+    })
+  }
+  return result
 }
 
 function dressApertures(outer: Solid, windows: Solid[]): Solid {
@@ -210,6 +258,81 @@ function dressApertures(outer: Solid, windows: Solid[]): Solid {
     })
   }
   return panels
+}
+
+function cleanLoop(points: T.Vector3[], minArea: number) {
+  const distinct = points.filter((p, i) => p.distanceToSquared(points[(i + points.length - 1) % points.length]) > 1e-14)
+  const loop = distinct.filter((p, i) => {
+    const a = p.clone().sub(distinct[(i + distinct.length - 1) % distinct.length])
+    const b = distinct[(i + 1) % distinct.length].clone().sub(p)
+    return a.cross(b).lengthSq() > 1e-18
+  })
+  const area = v(0, 0, 0)
+  for (let i = 1; i + 1 < loop.length; i++)
+    area.add(loop[i].clone().sub(loop[0]).cross(loop[i + 1].clone().sub(loop[0])))
+  return loop.length >= 3 && area.lengthSq() > (2 * minArea) ** 2 ? loop : []
+}
+
+function tailgateGrooves(panels: Solid, hull: Solid): Solid {
+  const rearPlanes = new Set(hull.filter(face => face.plane.normal.y < -1e-6).map(face => face.plane))
+  const heel = 0.729, socket = 1.278, runout = 0.016, half = 0.00275
+  const breaks = [heel, heel + runout, socket - runout, socket]
+  const depth = (z: number) => 0.005 * Math.max(0, Math.min(1, (z - heel) / runout, (socket - z) / runout))
+  const clipBox = (x: number, a: number, b: number) => box(v(2 * half, 6, b - a), v(x, 0, (a + b) / 2), liner)
+  const slots = [-0.895, 0.895].map(x => ({
+    x,
+    outline: clipBox(x, heel, socket),
+    sections: breaks.slice(1).map((b, i) => clipBox(x, breaks[i], b)),
+  }))
+  // Recess the surface fragments themselves, keeping the existing folds.
+  // Sidewalls belong only on the two long slot edges.
+  return slots.reduce((faces, { x, outline, sections }) => faces.flatMap(face => {
+    if (face.mat !== steel || !rearPlanes.has(face.plane)) return [face]
+    const strip = cleanLoop(inside(face.pts, outline), 1e-9)
+    if (!strip.length) return [face]
+    const formed = sections.flatMap(section => {
+      const lip = cleanLoop(inside(strip, section), 1e-9)
+      if (!lip.length) return []
+      const floor = lip.map(p => v(p.x, p.y + depth(p.z), p.z))
+      const parts = [facet(floor, liner)]
+      for (let i = 0; i < lip.length; i++) {
+        const j = (i + 1) % lip.length
+        if (Math.abs(lip[i].x - lip[j].x) > 1e-7 || Math.abs(Math.abs(lip[i].x - x) - half) > 1e-7) continue
+        const wall = cleanLoop([lip[i], lip[j], floor[j], floor[i]], 1e-9)
+        if (wall.length) parts.push(facet(wall, liner))
+      }
+      return parts
+    })
+    return formed.length ? [...outside(face, outline), ...formed] : [face]
+  }), panels)
+}
+
+/** Form the back of the Standard wheel tub from the actual cut wall. The
+ * shared perimeter stays put, and every new face recedes from the opening. */
+function formedWellCeilings(panels: Solid, hull: Solid, wells: Solid[], guards: Solid[], otherCuts: Solid[]): Solid {
+  const roofPlanes = wells.flatMap(well => well
+    .filter(face => face.plane.normal.z > 0.28)
+    .map(face => face.plane.clone().negate()))
+  return panels.flatMap(face => {
+    const { plane, mat } = face
+    if (mat !== liner || !roofPlanes.some(roof =>
+      roof.normal.dot(plane.normal) > 1 - 1e-7 && Math.abs(roof.constant - plane.constant) < 1e-6)) return [face]
+    const pts = cleanLoop(face.pts, 0.004)
+    if (!pts.length) return [face]
+    const width = Math.max(...pts.map(p => p.x)) - Math.min(...pts.map(p => p.x))
+    const length = Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y))
+    if (width < 0.15 || length < 0.06) return [face]
+    const centre = pts.reduce((sum, p) => sum.add(p), v(0, 0, 0)).divideScalar(pts.length)
+    const back = pts.map(p => p.clone().lerp(centre, 0.22).add(v(0, 0, 0.020)))
+    if (back.some(p => hull.some(wall => wall.plane.distanceToPoint(p) >= -1e-5))) return [face]
+    if (!guards.some(guard => back.every(p => guard.every(wall => wall.plane.distanceToPoint(p) <= 1e-7)))) return [face]
+    const recess = convex([...pts, ...back], mat)
+    if (otherCuts.some(cut => intersect(recess, cut).length)) return [face]
+    return [...pts.map((p, i) => {
+      const next = (i + 1) % pts.length
+      return facet([p, pts[next], back[next], back[i]], mat)
+    }), facet(back, mat)]
+  })
 }
 
 export function steelShell(
@@ -240,7 +363,8 @@ export function steelShell(
       interior
     )
   ]
-  const outer = carve(hull, cuts).flatMap((f) => {
+  const rear = detail ? tailSocket(hull) : null
+  const outer = carve(hull, rear ? [...cuts, rear.opening] : cuts).flatMap((f) => {
     const inCab = inside(f.pts, cabin)
     if (inCab.length < 3) return [f]
     const result = outside(f, cabin)
@@ -255,7 +379,11 @@ export function steelShell(
     for (const cut of cuts) fs = fs.flatMap((q) => outside(q, cut))
     return fs
   })
-  return tonneau([...(detail ? dressApertures(outer, windows) : outer), ...inner], detail)
+  const tub = rear && wells === wellCutters(0)
+    ? formedWellCeilings(outer, hull, wells, tubGuards, [...cuts.filter(cut => !wells.includes(cut)), rear.opening])
+    : outer
+  const exterior = rear ? [...sideSeamBands(dressApertures(tailgateGrooves(tub, hull), windows)), ...rear.bezel] : tub
+  return tonneau([...exterior, ...inner], detail)
 }
 
 function surface(hull: Solid, axis: 'x' | 'z', at: T.Vector3, positive: boolean) {
@@ -359,6 +487,24 @@ function archBand(hull: Solid, profile: Pair[], side: number, axle: number, leve
       oz = z + n.y * band
     const xs = surface(hull, 'x', v(0, y, z), true),
       xo = surface(hull, 'x', v(0, oy, oz), true)
+    if (!level) {
+      const lipY = y + (oy - y) * 0.38, lipZ = z + (oz - z) * 0.38
+      const lipX = surface(hull, 'x', v(0, lipY, lipZ), true)
+      // Standard uses the same opening profile as the steel die. Start
+      // its wheel-facing strip at the exact cut edge instead of overlapping
+      // the cavity wall. The other builds use their own carried or chamfered dies.
+      const seat = shape === stockCladding
+        ? v(side * xs, y, z)
+        : v(side * 0.542 * shape.width, y + (oy - y) * 0.24, z + (oz - z) * 0.24)
+      return [
+        seat,
+        v(side * (xs + flare * 0.79), y, z),
+        v(side * (lipX + flare), lipY, lipZ),
+        v(side * (xo + flare * 0.73), oy, oz),
+        v(side * (xo + 0.003), oy, oz),
+        v(side * (xo - 0.045), oy, oz),
+      ]
+    }
     return [
       v(side * Math.max(0.56 * shape.width, xs - 0.22), y, z),
       v(side * (xs + flare), y, z),
@@ -367,9 +513,10 @@ function archBand(hull: Solid, profile: Pair[], side: number, axle: number, leve
     ]
   })
   const solid: Solid = []
+  const roles = level ? [clad, clad, clad, clad] : [liner, foldedEdge, clad, foldedEdge, liner, liner]
   for (let j = 1; j < rings.length; j++)
-    for (let k = 0; k < 4; k++) {
-      const m = (k + 1) % 4,
+    for (let k = 0; k < roles.length; k++) {
+      const m = (k + 1) % roles.length,
         points = [rings[j - 1][k], rings[j][k], rings[j][m], rings[j - 1][m]]
       // The outer lip follows the changing flank planes, so each quad can twist.
       for (const ids of [
@@ -379,15 +526,60 @@ function archBand(hull: Solid, profile: Pair[], side: number, axle: number, leve
         solid.push(
           facet(
             (side > 0 ? ids : ids.reverse()).map((i) => points[i]),
-            clad
+            roles[k]
           )
         )
     }
   solid.push(
-    facet(side > 0 ? rings[0] : [...rings[0]].reverse(), clad),
-    facet(side < 0 ? rings[rings.length - 1] : [...rings[rings.length - 1]].reverse(), clad)
+    facet(side > 0 ? rings[0] : [...rings[0]].reverse(), level ? clad : liner),
+    facet(side < 0 ? rings[rings.length - 1] : [...rings[rings.length - 1]].reverse(), level ? clad : liner)
   )
   return solid
+}
+
+/** A single formed section over the lower steel hem. The end tapers into
+ * the doorsill ahead of the two existing running gear cuts. */
+function foldedRocker(hull: Solid, side: number, shape: CladdingShape): Solid {
+  const rear = shape.plateEnds[0], front = shape.plateEnds[1]
+  const points = [[rear + 0.012, 0], [rear + 0.127, 1], [front - 0.129, 1], [front - 0.013, 0]]
+    .flatMap(([y, full]) => {
+      const h = shape.height
+      const heel = 0.05 * (1 - full)
+      const section = [
+        [0.506 + heel, -0.062], [0.482 + heel, 0.008 + 0.015 * full],
+        [0.442 + heel, 0.008 + 0.032 * full], [0.371 + heel, 0.007 + 0.027 * full],
+        [0.347 + heel, -0.042], [0.365 + heel, -0.092],
+      ]
+      return section.map(([z, rise]) => {
+        const hZ = z * h
+        const x = surface(hull, 'x', v(0, y, Math.max(0.49 * h, hZ)), true)
+        return v(side * (x + rise * shape.width), y, hZ)
+      })
+    })
+  return convex(points, clad).map(face => ({
+    ...face,
+    mat: face.plane.normal.z > 0.38 && Math.abs(face.plane.normal.x) > 0.22 ? foldedEdge
+      : face.plane.normal.z < -0.45 ? liner : clad,
+  }))
+}
+
+/** Arch caps and diffuser cuts can leave several points on the same edge.
+ * Keep the original liner fan and plane, dropping only its collapsed triangles. */
+function nearCladdingLiner(solids: Solid[]): Solid[] {
+  const a = v(0, 0, 0), b = v(0, 0, 0)
+  return solids.map(solid => solid.flatMap(face => {
+    if (face.mat !== liner || face.pts.length < 3) return [face]
+    // solidGroup stores Float32 points and fans from the first vertex.
+    const points = face.pts.map(p => v(Math.fround(p.x), Math.fround(p.y), Math.fround(p.z)))
+    const triangles: Solid = []
+    for (let i = 2; i < points.length; i++) {
+      a.subVectors(points[i - 1], points[0])
+      b.subVectors(points[i], points[0])
+      if (a.cross(b).lengthSq() === 0) continue
+      triangles.push({ ...face, pts: [face.pts[0], face.pts[i - 1], face.pts[i]] })
+    }
+    return triangles.length === points.length - 2 ? [face] : triangles
+  }))
 }
 
 export function cladding(hull: Solid, level: number, shape = stockCladding) {
@@ -424,19 +616,24 @@ export function cladding(hull: Solid, level: number, shape = stockCladding) {
     )
   }
   solids.push(carve(bumper, level ? clears : [...slots, ...clears]))
-  const rear = prism(
-    [
+  const rearProfile: Pair[] = [
       [rearFace + 0.585, 0.355 * height],
       [start, 0.355 * height],
       [rearFace, 0.5 * height],
       [rearFace, 0.735 * height],
       [rearFace + 0.075, 0.765 * height],
       [rearFace + 0.585, 0.745 * height]
-    ],
-    -0.975 * width,
-    0.975 * width,
-    clad
-  )
+  ]
+  const rear = level ? prism(rearProfile, -0.975 * width, 0.975 * width, clad)
+    : convex([-0.975, -0.79, 0.79, 0.975].flatMap(x => {
+      const end = Math.abs(x) > 0.8
+      return rearProfile.map(([y, z], i) => v(x * width,
+        y + (end && i >= 2 && i <= 4 ? 0.063 * length : 0),
+        z + (end && i >= 2 ? -0.025 * height : 0)))
+    }), clad).map(face => ({
+      ...face, mat: face.plane.normal.z > 0.38 && face.plane.normal.y < -0.16 ? foldedEdge
+        : face.plane.normal.z < -0.42 ? liner : clad,
+    }))
   const rearCuts: Solid[] = []
   if (!chamfer)
     for (const s of [-1, 1]) {
@@ -496,11 +693,11 @@ export function cladding(hull: Solid, level: number, shape = stockCladding) {
   }
   for (const side of [-1, 1]) {
     const [front, rear] = arches
-    const sill = box(
+    const sill = level ? box(
       v(0.1, front.axle - rear.axle, 0.12),
       v(side * 0.955 * width, (front.axle + rear.axle) / 2, 0.4 * height),
       clad
-    )
+    ) : foldedRocker(hull, side, shape)
     solids.push(carve(sill, clears))
   }
   const lo = shape.plateEnds[0] + 0.05,
@@ -517,7 +714,7 @@ export function cladding(hull: Solid, level: number, shape = stockCladding) {
   const plateCuts = !level && bells ? bellyCuts(16) : []
   if (chamfer) plateCuts.push(...clears)
   solids.push(plateCuts.length ? carve(plate, plateCuts) : plate)
-  return solids
+  return level === 0 ? nearCladdingLiner(solids) : solids
 }
 /** The belly plate is viewed from below. Four square mouths represent the
  * same thruster clearances that use sixteen sides in the near build. */

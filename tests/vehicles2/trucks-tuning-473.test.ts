@@ -31,6 +31,10 @@ import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../s
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { headlightDrl, headlightsEnabled } from '../../src/vehicles/effects/headlights'
+import { headlightCones } from '../../src/vehicles/effects/cones'
+import { headlampGlow } from '../../src/vehicles/effects/headlampOptics'
+import { lampDepth } from '../../src/vehicles/effects/lamps'
+import { seaLevel } from '../../src/world/seaLevel'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { headlampOptics } from '../../shared/previewParams'
 import { makeBed } from '../vehicles/harness'
@@ -195,7 +199,7 @@ describe('zero hexagon scale shader on Cyber and Omega (#450, #451)', () => {
 })
 
 describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => {
-  it('emits above the daylight HDR bloom threshold (exposed > 3.0 at 0.3 exposure) on Omega, Cyber, Hovercraft, Buggy, and Jet optics', async () => {
+  it('emits above the daylight HDR bloom threshold (exposed > 3.0 at 0.3 exposure) on Omega, Cyber, Hovercraft and Buggy, and lights the Jet ribbon by its daytime running light', async () => {
     const DAY_EXPOSURE = 0.3
     const BLOOM_THRESHOLD = 3.0
     headlightsEnabled.value = true
@@ -243,12 +247,15 @@ describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => 
     const hoverHead = (hover as unknown as { study: { levels: { head: THREE.MeshStandardMaterial }[] } }).study.levels[0].head
     expect(hoverHead.emissive.b * DAY_EXPOSURE).toBeGreaterThan(BLOOM_THRESHOLD)
 
-    // 5. HeadlampOptics (Buggy / Hovercraft / Jet) stay lit in daylight as DRLs while road spotlights stay 0
+    // 5. The Jet's daytime running light: since #380 its visible lamp is the wing ribbon, lit by the
+    // level the effects send to setHeadlampLevel. In dry daylight it comes from the DRL alone.
     headlampOptics.value = 1
     ;(bed.game as unknown as { add: () => void; remove: () => void }).add = () => {}
     ;(bed.game as unknown as { add: () => void; remove: () => void }).remove = () => {}
+    const jetLevels: number[] = []
     const jetStub = {
       kind: 'jet',
+      setHeadlampLevel: (level: number) => { jetLevels.push(level) },
       object: new THREE.Object3D(),
       body: { linvel: () => ({ x: 0, y: 0, z: 0 }) },
       input: { x: 0, y: 0, z: 0, brakes: false },
@@ -258,21 +265,41 @@ describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => 
       landingImpact: 0,
       getWheelEffects: () => [],
     }
+    // Well above the sea, so no underwater light can stand in for the DRL.
+    jetStub.object.position.set(0, seaLevel() + 30, 0)
     bed.game.scene.add(jetStub.object)
     const detachFx = attachVehicleEffects(bed.game, bed.terrain, jetStub as never, { local: true })
+    const wasOn = headlightsEnabled.value, wasCones = headlightCones.value, wasDrl = headlightDrl.value
     try {
-      const fxWorld = (bed.game as unknown as { systems?: unknown[] }).systems
-      void fxWorld
       const lamp = bed.game.scene.getObjectByName('headlamps') as THREE.InstancedMesh | undefined
       expect(lamp).toBeDefined()
       bed.game.scene.updateMatrixWorld()
-      const cam = new THREE.PerspectiveCamera()
-      cam.position.set(0, 2, -10)
-      cam.updateMatrixWorld()
-      lamp!.onBeforeRender({} as never, bed.game.scene, cam, lamp!.geometry, lamp!.material as THREE.Material, bed.game.scene as never)
-      const litW = lamp!.geometry.attributes.lampLight.getW(0)
-      expect(litW).toBeGreaterThanOrEqual(0.5)
+      // Each frame's lamps are written once per camera: a fresh camera draws a fresh frame.
+      const frame = () => {
+        const cam = new THREE.PerspectiveCamera()
+        cam.position.set(0, jetStub.object.position.y + 2, -10)
+        cam.updateMatrixWorld()
+        jetLevels.length = 0
+        lamp!.onBeforeRender({} as never, bed.game.scene, cam, lamp!.geometry, lamp!.material as THREE.Material, bed.game.scene as never)
+        expect(jetLevels.length, 'the effects drive the Jet\'s ribbon').toBeGreaterThan(0)
+        return jetLevels[jetLevels.length - 1]
+      }
+      expect(lampDepth(jetStub.object.position.y)).toBeLessThan(0)
+      expect(Number(headlampGlow.value)).toBeGreaterThan(0)
+      expect(Number(headlightDrl.value)).toBeGreaterThan(0)
+      expect(frame()).toBeGreaterThan(0)
+      // Headlights still on, DRL gain 0: nothing else lights it in dry daylight.
+      headlightDrl.value = 0
+      expect(frame()).toBe(0)
+      headlightDrl.value = wasDrl
+      // Switched off (no headlights and no beams): dark.
+      headlightsEnabled.value = false
+      headlightCones.value = 0
+      expect(frame()).toBe(0)
     } finally {
+      headlightsEnabled.value = wasOn
+      headlightCones.value = wasCones
+      headlightDrl.value = wasDrl
       detachFx()
     }
   })

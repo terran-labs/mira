@@ -473,7 +473,9 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         for (const [label, lookIdx, snowH, expectedKey] of [
           ['alpine', 2, 110, '-snow-alpine'],
           ['archipelago', 3, 1e6, ''],
-          ['ice', 4, 20, '-snow'],
+          ['archipelago with snow', 3, 20, '-snow'],
+          // Glacial's regolith uses the bare-ground variant; ice has its own surface treatment (#756).
+          ['ice', 4, 20, ''],
           ['mire', 8, 1e6, ''],
         ] as const) {
           const look = createTerrainMaterial()

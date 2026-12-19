@@ -24,8 +24,9 @@ import { emptyInputLike } from './helpers'
 import { island } from '../bots/island'
 
 const TOKEN = 'visibility-token-1234567890'
+// The current client declares Alpine relief 4; a fresh public Alpine room refuses a hello without it.
 const hello = (name: string, resume?: string) =>
-  JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, modes: 2, name, params: { 'game.rejoin': true }, ...(resume ? { resume } : {}) })
+  JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, modes: 2, alpineRelief4: true, name, params: { 'game.rejoin': true }, ...(resume ? { resume } : {}) })
 const state = (pos: [number, number, number], paused = false, userPaused = false, id = 0, bot = false) =>
   encodeState({ id, t: 12, p: pos, q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: emptyInputLike(), paused, userPaused, bot })
 

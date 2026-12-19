@@ -73,13 +73,38 @@ describe('Space Bases planet visits', () => {
     const plain = buildSpaceBaseGeometry(plan, 1)
     const dressed = buildSpaceBaseGeometry(plan, 1, true, undefined, detail)
     // Roof colliders may cover the closed conservatories, never the lane around them.
-    const extra = dressed.collider.vertices.subarray(plain.collider.vertices.length)
-    expect(extra.length).toBeGreaterThan(0)
-    for (let i = 0; i < extra.length; i += 3) {
-      const onRing = dressed.biosphereDomes.some(d =>
-        Math.hypot(extra[i] - d.x, extra[i + 2] - d.z) <= d.radius + Math.max(0.24, d.radius * 0.028))
-      if (!onRing) throw Error(`Roof overhangs the driving lane on ${biome}`)
+    // Mire also adds colliding beacon footings. Identify their rendered trim faces
+    // in the deck fascia so they cannot be mistaken for overhanging roof.
+    const footings = new Set<string>()
+    if (biome === 'swamp') {
+      const trim = dressed.meshes.trim.positions.subarray(plain.meshes.trim.positions.length)
+      const rings = plan.primitives.filter(p => p.kind === 'deck')
+      for (let i = 0; i < trim.length; i += 9) {
+        const face = trim.subarray(i, i + 9)
+        const heights = [face[1], face[4], face[7]]
+        if (rings.some(ring => ring.innerRadius &&
+          heights.every(y => y >= ring.y - ring.thickness && y < ring.y))) {
+          footings.add(face.join(','))
+        }
+      }
     }
+    const extra = dressed.collider.vertices.subarray(plain.collider.vertices.length)
+    let roofFaces = 0
+    let footingFaces = 0
+    for (let i = 0; i < extra.length; i += 9) {
+      if (footings.has(extra.subarray(i, i + 9).join(','))) {
+        footingFaces++
+        continue
+      }
+      roofFaces++
+      for (let j = i; j < i + 9; j += 3) {
+        const onRing = dressed.biosphereDomes.some(d =>
+          Math.hypot(extra[j] - d.x, extra[j + 2] - d.z) <= d.radius + Math.max(0.24, d.radius * 0.028))
+        if (!onRing) throw Error(`Roof overhangs the driving lane on ${biome}`)
+      }
+    }
+    expect(roofFaces).toBeGreaterThan(0)
+    if (biome === 'swamp') expect(footingFaces).toBeGreaterThan(0)
     const pose = spaceBaseSpawnPose(site.core, archetype)
     const x = site.x + pose.x * Math.cos(site.yaw) + pose.z * Math.sin(site.yaw)
     const z = site.z - pose.x * Math.sin(site.yaw) + pose.z * Math.cos(site.yaw)
