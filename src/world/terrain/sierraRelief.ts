@@ -364,7 +364,7 @@ export function makeGlacialLandform(seed: number) {
       grade: kind === Face.Ramp ? .2 + .05 * next() : kind === Face.Scree ? 1.6 + 1.2 * next() : 5 + 4 * next(),
       ledges: [], slots: [], bow: 1 / (1400 + 2600 * next()), wander: 14 + 30 * next(), salt: (seed + 7800 + salt) | 0,
     }
-    if (kind === Face.Ramp) plane.bench = { height: 110 + 110 * next(), width: 40 + 50 * next(), grade: .36 + .12 * next() }
+    if (kind === Face.Ramp) plane.bench = { height: 110 + 110 * next(), width: 40 + 50 * next(), grade: .28 + .1 * next() }
     if (kind === Face.Stepped) {
       const count = 2 + Math.floor(next() * 2)
       for (let k = 0; k < count; k++) plane.ledges.push({ at: 50 + (k + .3 + .4 * next()) * (240 / count), width: 6 + 20 * next() })
@@ -435,12 +435,16 @@ export function makeGlacialLandform(seed: number) {
   let away = unit(next() - .5, next() - .5)
   for (let k = 0; k < 12 && (away.x * VIEW.x + away.z * VIEW.z > .2 || away.x * sideSign * -VIEW.z + away.z * sideSign * VIEW.x > .6); k++) away = unit(next() - .5, next() - .5)
   const cd = 760 + 180 * next()
+  let centralTop = 0
   const central = { x: lake.x + away.x * cd, z: lake.z + away.z * cd / .72 }
   {
     const front = facing({ x: -away.x, z: -away.z })
-    const top = 420 + 80 * next()
+    const top = 330 + 50 * next()
     const m = massif(central.x, central.z, front, 210 + 60 * next(), 170 + 50 * next(), top, .75, false)
-    m.horn = { x: front.z * 40, z: -front.x * 40, h: top + 330 + 150 * next(), faces: [] }
+    m.relief = 18
+    centralTop = top
+    m.tilt = { x: 0, z: 0 }
+    m.horn = { x: front.z * 40, z: -front.x * 40, h: top + 400 + 100 * next(), faces: [] }
     const hornA = JOINTS[Math.floor(next() * 4)], hornB = { x: -hornA.z, z: hornA.x }
     m.horn.faces = [hornA, { x: -hornA.x, z: -hornA.z }, hornB, { x: -hornB.x, z: -hornB.z }].map(n => {
       const j = jitter(n, (next() - .5) * .5)
@@ -449,23 +453,26 @@ export function makeGlacialLandform(seed: number) {
     massifs.push(m)
     placed.push({ x: central.x, z: central.z, radius: 280 })
     // Ridgelines fall from the shoulder at driving grades; the first points at the lake.
-    const arms = 2 + Math.floor(next() * 2)
+    // One overlook spur runs level towards the lake and ends in a cliff above the valley.
+    // The long drivable ridgeline is the mid chain below, round the side of the valley.
+    const arms = 1
     for (let k = 0; k < arms; k++) {
       const base = k === 0 ? unit(-away.x, -away.z) : JOINTS[Math.floor(next() * 4)]
       const dir = k === 0 ? base : (next() < .5 ? base : { x: -base.x, z: -base.z })
       let len = 560 + 280 * next()
-      const startH = top - 30
-      const grade = .2 + .06 * next()
+      // The ridgeline climbs onto the summit shoulder; only the horn stands above it.
+      const startH = top + 20
+      const grade = .05 + .05 * next()
       // Keep the arm's end well back from the lake.
       for (let q = 0; q < 20 && fromLake(central.x + dir.x * len, central.z + dir.z * len) < 560; q++) len -= 30
       const endH = Math.max(50, startH - grade * len)
       const half = 35 + 35 * next()
       const sideN = { x: -dir.z, z: dir.x }
-      const ramp = makePlane(dir, len * .5, Face.Ramp)
-      ramp.grade = .24; ramp.bench = { height: 2000, width: 0, grade: 1 }
+      const planes = [makePlane(sideN, half, next() < .5 ? Face.Sheer : Face.Stepped), makePlane({ x: -sideN.x, z: -sideN.z }, half, Face.Scree), makePlane(dir, len * .5, Face.Stepped)]
+      for (const p of planes) p.bow = 0
       massifs.push({
         x: central.x + dir.x * len * .5, z: central.z + dir.z * len * .5, reach: len * .5 + 300,
-        planes: [makePlane(sideN, half, next() < .5 ? Face.Sheer : Face.Stepped), makePlane({ x: -sideN.x, z: -sideN.z }, half, next() < .5 ? Face.Stepped : Face.Scree), ramp],
+        planes,
         top: startH, tilt: { x: 0, z: 0 }, relief: 0, skirt: { height: 30 + 30 * next(), reach: 160 },
         notch: { depth: 0, axis: dir, salt: 0 }, corner: 20, salt: 7600 + k,
         slope: { dir, start: startH, grade: (startH - endH) / len, half: len * .5 },
@@ -476,7 +483,7 @@ export function makeGlacialLandform(seed: number) {
   // --- Chains: the backdrop range farthest from the lake, and a mid chain through the
   // central peak. Each runs through passes and carries the lesser massifs.
   const chains: Chain[] = []
-  const chain = (raw: Pt[], closed: boolean, crestLo: number, crestHi: number, serration: number, passes: number) => {
+  const chain = (raw: Pt[], closed: boolean, crestLo: number, crestHi: number, serration: number, passes: number, ridgeline?: { from: number; to: number }) => {
     // Catmull-Rom through the control points, in wrapped coordinates.
     const pts: Pt[] = []
     const m = raw.length, spans = closed ? m : m - 1
@@ -518,11 +525,14 @@ export function makeGlacialLandform(seed: number) {
     const toothPeriod = closed ? Math.max(1, Math.round(length / 150)) : 0
     /** The ridge body: a slowly swelling height that drops to each pass. */
     const crest = (s: number) => {
+      // A ridgeline falls evenly from the summit shoulder to the valley: a road to the top.
+      if (ridgeline) return mix(ridgeline.from, ridgeline.to, s / length) + 8 * (swellAt(s) - .5)
       const swell = swellAt(s)
       return mix(mix(crestLo, crestHi, swell), 130 + 50 * swell, passOf(s))
     }
     /** Serrated teeth stand only on the crest line, every 60 to 130 m. */
     const teeth = (s: number) => {
+      if (ridgeline) return 0
       // Uneven spacing, and mostly small teeth with the odd tall spire.
       const warp = noise(closed ? s / length * warpPeriod : s / 260, 7, seed + peakSalt + 4, warpPeriod)
       const u = (closed ? s / length * toothPeriod : s / 150) + 1.6 * warp
@@ -534,7 +544,7 @@ export function makeGlacialLandform(seed: number) {
       return a * a * serration * 1.1 * Math.sqrt(tooth) * (1 - passOf(s))
     }
     chains.push({
-      pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: 6 + 10 * next(),
+      pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
       foot: { height: 60 + 40 * next(), reach: 260 + 140 * next() }, sheerSide: next() < .5 ? -1 : 1, salt: peakSalt,
       along: (s, wavelength, row, extra) => {
         const p = closed ? Math.max(1, Math.round(length / wavelength)) : 0
@@ -559,20 +569,21 @@ export function makeGlacialLandform(seed: number) {
     }
     chain(cross, false, 260, 400, 120, 2)
     // The mid chain sweeps from the central peak round one side of the valley.
-    const turn = sideSign * (next() < .5 ? 1 : -1)
+    // Sweep round the side of the valley away from the arrival view.
+    const turn = -away.z * VIEW.x + away.x * VIEW.z > 0 ? -1 : 1
     const mid: Pt[] = []
-    for (let i = 0; i <= 6; i++) {
-      const t = i / 6
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7 * 1.8
       const ang = { x: away.x * (1 - t) - away.z * turn * t, z: away.z * (1 - t) + away.x * turn * t }
-      const dir = unit(ang.x, ang.z), dist = cd + 60 * (noise(t * 3, 4, seed + 7722, 0) - .5) * 2 - 80 * t
+      const dir = unit(ang.x, ang.z), dist = cd + 60 * (noise(t * 3, 4, seed + 7722, 0) - .5) * 2 - 60 * t
       mid.push({ x: image(lake.x + dir.x * dist), z: image(lake.z + dir.z * dist / .72) })
     }
-    chain(mid, false, 230, 380, 90, 2)
+    chain(mid, false, 0, 0, 0, 0, { from: centralTop + 10, to: 70 })
   }
 
   // --- Lesser massifs sit on the chains: blocks, horns and domes.
   for (let tries = 0; tries < 300 && placed.length < 12; tries++) {
-    const c = chains[Math.floor(next() * chains.length)]
+    const c = chains[Math.floor(next() * 2)]
     const length = c.cum[c.cum.length - 1]
     const s = next() * length
     let i = 0
@@ -638,16 +649,17 @@ export function makeGlacialLandform(seed: number) {
     return norm2(qx - ax - dx * t, qz - az - dz * t)
   }
 
-  return (x: number, z: number): number => {
+  const heightAt = (x: number, z: number): number => {
     // The valley floor: a gentle climb away from the lake, knolls and hollows, benches
     // stepping the climb, and stream courses running between them.
     const climb = 80 * smooth(330, 980, fromLake(x, z))
     // Benches at levels that wander with the ground, so they never ring the lake.
     const level = (climb + 40 * pn(x, z, 3, 7653)) / 26, k = Math.floor(level), f = level - k
-    let rock = climb + 26 * .45 * (smooth(.3, .7, f) - f) * smooth(0, 20, climb)
-    rock += 26 * (pn(x, z, 6, 7650) - .5) + 9 * (pn(x, z, 15, 7651) - .5)
+    const bench = 26 * .45 * (smooth(.3, .7, f) - f) * smooth(0, 20, climb)
+    const knolls = 26 * (pn(x, z, 6, 7650) - .5) + 9 * (pn(x, z, 15, 7651) - .5)
+    let rock = climb
     const stream = Math.abs(pn(x, z, 5, 7652) - .5)
-    rock -= 6 * (1 - smooth(0, .05, stream)) * smooth(250, 420, fromLake(x, z))
+    const channel = 6 * (1 - smooth(0, .09, stream)) * smooth(250, 420, fromLake(x, z))
 
     for (const mo of moraines) {
       const qx = image(x - mo.a.x), qz = image(z - mo.a.z)
@@ -746,6 +758,22 @@ export function makeGlacialLandform(seed: number) {
       }
       peak = Math.max(peak, Math.min(h, cap))
     }
+    // Knolls, benches and stream courses belong to the low ground between the mountains,
+    // which carry their own relief.
+    const low = 1 - smooth(8, 40, peak)
+    rock += (knolls + bench) * (1 - smooth(30, 140, peak) * .8) - channel * low
+    // The ridgeline is a road: anything standing on its crest is notched down to it.
+    const ridge = chains[2]
+    if (ridge) {
+      const { d, s } = onChain(ridge, x, z)
+      const band = ridge.crestWidth + 30
+      if (d < band && s > 140) {
+        const road = ridge.crest(s)
+        if (peak > road) peak = mix(road, peak, smooth(ridge.crestWidth, band, d))
+      }
+    }
     return Math.max(0, rock + peak)
   }
+  /** The plan, for reports and tests: massif centres and the ridgeline arms. */
+  return Object.assign(heightAt, { massifs, chains, central })
 }
