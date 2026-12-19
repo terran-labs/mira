@@ -102,7 +102,7 @@ export interface LayerSpec {
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
-  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward'
+  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward'
   /**
    * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
    * level's `cover.undergrowth` row as well as its flowers row.
@@ -1529,9 +1529,16 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.85,
       grow() {},
     }, {
-      // Short sward under and between the clumps, only near the camera (96 x 0.4 m: about 19 m).
-      n: 96, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      // Short sward under and between the clumps, out through mid range (128 x 0.4 m: about 26 m at
+      // full reach, scaled by the level's cover.reach).
+      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
+      grow() {},
+    }, {
+      // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
+      // (96 x 0.8 m: about 38 m at full reach). Banks only.
+      n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }, {
       n: 64, spacing: 1.6, geometry: sierraLitter(), far: sierraLitter(true), forestFloor: 'litter' as const, undergrowth: true,

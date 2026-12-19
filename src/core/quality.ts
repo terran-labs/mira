@@ -306,6 +306,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Ferns, low shrubs and forest litter (#762, only the glacial Alpine lake grows them): on top
   // of the flowers row, none at Low.
   'cover.undergrowth': [0, 0, 1, 1, 1, 1],
+  // Where cover starts to thin with distance on the glacial Alpine lake (#762), as a share of reach.
+  'cover.lakeThin': [0.5, 0.5, 0.62, 0.7, 0.72, 0.72],
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
@@ -386,8 +388,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
-  'terrain.sierraShoreStones': [0.2, 0.3, 0.45, 0.6, 0.85, D],
-  'terrain.sierraShoreNear': [0, 12, 20, 30, 45, D],
+  'terrain.sierraShoreStones': [0.2, 0.3, 0.38, 0.6, 0.85, D],
+  'terrain.sierraShoreNear': [0, 10, 20, 30, 45, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
@@ -399,6 +401,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
   'cover.undergrowth': [0, 0, 0.5, 0.7, 0.85, 1],
+  'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
