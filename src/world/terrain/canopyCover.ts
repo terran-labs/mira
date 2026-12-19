@@ -21,9 +21,27 @@ const CROWN_RADIUS: Partial<Record<number, number>> = {
   [SPECIES.bush]: 1.2,
 }
 
+type CanopyWorld = Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell' | 'size'>
+
+/**
+ * Bakes are cached per world's tree array: a world's trees are fixed, so the first atlas pack (at
+ * world build, behind the loading cover) bakes and every later repack (the cavity light turned on
+ * or off in play) reuses it. About 17 to 36 ms, which must never land on a frame in play.
+ */
+const baked = new WeakMap<Float32Array, { key: string; field: Float32Array | null }>()
+
 /** Per-cell canopy, n × n for the atlas's n = resolution − 1 cells, or null off the Sierra forest. */
-export function bakeCanopyCover(data: Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell' | 'size'>): Float32Array | null {
+export function bakeCanopyCover(data: CanopyWorld): Float32Array | null {
   if (!isSierra(data) || !data.trees?.length) return null
+  const key = `${data.resolution}:${data.cell}:${data.size}`
+  const hit = baked.get(data.trees)
+  if (hit && hit.key === key) return hit.field
+  const field = bakeCanopyField(data)
+  baked.set(data.trees, { key, field })
+  return field
+}
+
+function bakeCanopyField(data: CanopyWorld): Float32Array {
   const n = data.resolution - 1, cell = data.cell, half = data.size * 0.5
   const wrap = (i: number) => ((i % n) + n) % n
   const raw = new Float32Array(n * n)

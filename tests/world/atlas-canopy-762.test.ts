@@ -59,3 +59,18 @@ describe('atlas road and canopy channel (#762)', () => {
     expect(canopy.every(v => v >= 0 && v <= 1)).toBe(true)
   })
 })
+
+describe('canopy bake cache (#762)', () => {
+  it('bakes once per world and returns the same field on a repack', () => {
+    applyWorldLink(sierraPlaytestURL(new URL('https://example.test/lab.html'), 373048).searchParams.get('world')!)
+    const data = generateTerrain(373048, { ...currentTerrainSettings(), alpineRevision: 1 })
+    const first = bakeCanopyCover(data)
+    // A repack (the cavity light toggled in play) must not rebake: the same array comes back.
+    expect(bakeCanopyCover(data)).toBe(first)
+    packClipmap(data, false)
+    expect(bakeCanopyCover(data)).toBe(first)
+    // A different world (its own tree array) bakes its own.
+    const other = { ...data, trees: new Float32Array(data.trees) }
+    expect(bakeCanopyCover(other)).not.toBe(first)
+  })
+})
