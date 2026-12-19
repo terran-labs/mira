@@ -16,7 +16,7 @@ const C = (hex: number) => new THREE.Color(hex)
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
 /** Fern frond count, leaflet pairs per frond, and their far counterparts. */
-export const FERN_SHAPE = { fronds: 7, pairs: 7, farFronds: 5 } as const
+export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 5 } as const
 
 /**
  * A fern: arching pinnate fronds from one crown. Each frond rises, arches out and droops at the
@@ -58,7 +58,7 @@ export function sierraFern(far = false): THREE.BufferGeometry {
       const rw = 0.006 * (1 - t0)
       b.tri([p0[0] - sx * rw, p0[1], p0[2] - sz * rw], [p0[0] + sx * rw, p0[1], p0[2] + sz * rw], p1,
         [rachis, rachis, rachis], [t0, t0, t1], 1)
-      const span = 0.14 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * t0)), 0.8) + 0.012
+      const span = 0.1 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * t0)), 0.8) + 0.012
       // Dark at the rachis and the frond's base, light toward each leaflet's tip and the frond's.
       const colour = leaf.clone().lerp(tipCol, 0.1 + 0.5 * t0 + 0.15 * r01(f * 7 + i, 29))
       const lit = leaf.clone().lerp(tipCol, 0.45 + 0.55 * t0)
@@ -67,7 +67,7 @@ export function sierraFern(far = false): THREE.BufferGeometry {
         const base = side < 0 ? p0 : on((t0 * 0.55 + t1 * 0.45))
         const st = side < 0 ? t0 : (t0 + t1) * 0.5
         const tip = [base[0] + sx * side * span + dx * span * 0.42, base[1] - span * 0.32, base[2] + sz * side * span + dz * span * 0.42]
-        const forward = [base[0] + dx * 0.045, base[1] + 0.004, base[2] + dz * 0.045]
+        const forward = [base[0] + dx * 0.03, base[1] + 0.004, base[2] + dz * 0.03]
         b.tri(base, side < 0 ? tip : forward, side < 0 ? forward : tip,
           side < 0 ? [rachis, lit, colour] : [rachis, colour, lit], side < 0 ? [st, st + 0.1, st + 0.05] : [st, st + 0.05, st + 0.1], 1)
       }
@@ -80,14 +80,16 @@ export function sierraFern(far = false): THREE.BufferGeometry {
  * A low shrub (huckleberry, mountain heather): a few woody stems from a dark seat carrying
  * clusters of small oval leaves, densest toward the top and rim of a knee-high mound.
  */
-export function sierraShrub(far = false): THREE.BufferGeometry {
+export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
   const b = new Builder(0.1)
-  const bark = C(0x4a3d2c), dark = C(0x2a3f22), leaf = C(0x45652f), sun = C(0x7a9348), rust = C(0x8a5a36)
-  const stems = 5
+  // A dwarf willow has grey-green, narrow leaves on more upright, reddish stems.
+  const bark = C(willow ? 0x6a3e2a : 0x4a3d2c), dark = C(willow ? 0x34442e : 0x2a3f22)
+  const leaf = C(willow ? 0x5c7452 : 0x45652f), sun = C(willow ? 0xa4b49a : 0x7a9348), rust = C(willow ? 0xb0a070 : 0x8a5a36)
+  const stems = willow ? 6 : 5
   for (let s = 0; s < stems; s++) {
     const a = (s / stems) * Math.PI * 2 + 0.6 * r01(s + 1, 43)
     const ox = Math.cos(a), oz = Math.sin(a)
-    const lean = 0.16 + 0.16 * r01(s + 2, 31)
+    const lean = (willow ? 0.08 : 0.16) + 0.16 * r01(s + 2, 31)
     const h = 0.30 + 0.12 * r01(s + 3, 37)
     const top = [ox * lean, h, oz * lean]
     if (!far) {
@@ -95,26 +97,27 @@ export function sierraShrub(far = false): THREE.BufferGeometry {
       b.tri([-oz * w, -0.03, ox * w], [oz * w, -0.03, -ox * w], top, [bark, bark, bark], [0, 0, 0.6], 0.3)
     }
     // Leaf clusters along the upper half of the stem and round its top.
-    const clusters = far ? 1 : 4
+    // Many small leaves, never a few big ones: five clusters of five on each stem near the camera.
+    const clusters = far ? 2 : 5
     for (let c = 0; c < clusters; c++) {
-      const t = far ? 0.92 : 0.45 + 0.18 * c
+      const t = far ? 0.6 + 0.35 * c : 0.4 + 0.15 * c
       const cx = top[0] * t + (r01(s * 5 + c, 23) - 0.5) * 0.12
-      const cy = top[1] * t + 0.03 * c
+      const cy = top[1] * t + 0.02 * c
       const cz = top[2] * t + (r01(s * 5 + c, 47) - 0.5) * 0.12
-      const leaves = far ? 2 : 3
+      const leaves = far ? 3 : 5
       for (let l = 0; l < leaves; l++) {
         const la = a + (l / leaves) * Math.PI * 2 + 1.3 * r01(s * 11 + c * 3 + l, 19)
         const lx = Math.cos(la), lz = Math.sin(la)
-        const len = far ? 0.19 : 0.075 + 0.03 * r01(s + c + l + 4, 59)
-        const wid = len * 0.45
+        const len = far ? 0.09 : 0.045 + 0.025 * r01(s + c + l + 4, 59)
+        const wid = len * (willow ? 0.22 : 0.45)
         const tint = r01(s * 13 + c * 5 + l, 71) < 0.12 ? rust : leaf.clone().lerp(sun, 0.2 + 0.25 * c + 0.3 * r01(l + c + s, 17))
         const base = [cx, cy, cz]
         const end = [cx + lx * len, cy + 0.025 - (far ? 0.03 : 0.01 * l), cz + lz * len]
         const mid = [cx + lx * len * 0.5, cy + 0.03, cz + lz * len * 0.5]
         const side = [mid[0] - lz * wid, mid[1] - 0.008, mid[2] + lx * wid]
         const other = [mid[0] + lz * wid, mid[1] - 0.008, mid[2] - lx * wid]
-        b.tri(base, side, end, [dark, tint, tint], [0.6, 0.8, 1], 1)
-        b.tri(base, end, other, [dark, tint, tint], [0.6, 1, 0.8], 1)
+        // One small pointed leaf, folded a little along its midrib by alternating the side.
+        b.tri(base, l % 2 ? side : other, end, [dark, tint, tint], [0.6, 0.8, 1], 1)
       }
     }
   }
@@ -169,13 +172,14 @@ export function sierraLitter(far = false): THREE.BufferGeometry {
  * blades. Read from standing height it has volume and a lit top, not a flat carpet. Three
  * triangles a blade; the far shape is a third of the blades at one triangle each.
  */
-export const MEADOW_CLUMP = { blades: 14, farBlades: 5 } as const
+export const MEADOW_CLUMP = { blades: 22, farBlades: 11 } as const
 export function sierraMeadowClump(far = false): THREE.BufferGeometry {
   const b = new Builder(0.05)
   const root = C(0x121a0b), body = C(0x3a5822), tip = C(0xaac270), straw = C(0xc6b27a), dark = C(0x24361a)
   const blades = far ? MEADOW_CLUMP.farBlades : MEADOW_CLUMP.blades
   for (let i = 0; i < blades; i++) {
-    const k = far ? i * 3 + 1 : i
+    // The far clump keeps every other blade, so mid-range grass keeps its mass at one triangle a blade.
+    const k = far ? i * 2 : i
     const a = (k / MEADOW_CLUMP.blades) * Math.PI * 2 + 2.4 * r01(k + 1, 37)
     const ox = Math.cos(a), oz = Math.sin(a)
     // Inner blades stand tall; outer ones are shorter and arch further out.
@@ -183,7 +187,8 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
     const h = 0.26 + 0.24 * inner
     const lean = 0.22 + 0.32 * (1 - inner) + 0.1 * r01(k + 3, 71)
     const seat = 0.015 + 0.05 * (1 - inner)
-    const width = (far ? 0.03 : 0.016) + 0.006 * r01(k + 4, 29)
+    // Thin blades: many fine ones read as grass where a few wide ones read as leaves.
+    const width = (far ? 0.016 : 0.0065) + 0.003 * r01(k + 4, 29)
     const wx = -oz * width, wz = ox * width
     const cx = ox * seat, cz = oz * seat
     const dry = r01(k + 5, 43) < 0.18
@@ -198,7 +203,7 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
       b.tri(a0, a1, t, [root, root, top], [0, 0, 1], 1)
       continue
     }
-    const m0 = [m[0] - wx * 0.7, m[1], m[2] - wz * 0.7], m1 = [m[0] + wx * 0.7, m[1], m[2] + wz * 0.7]
+    const m0 = [m[0] - wx * 0.8, m[1], m[2] - wz * 0.8], m1 = [m[0] + wx * 0.8, m[1], m[2] + wz * 0.8]
     b.tri(a0, a1, m1, [root, root, mid], [0, 0, 0.5], 1)
     b.tri(a0, m1, m0, [root, mid, mid], [0, 0.5, 0.5], 1)
     b.tri(m0, m1, t, [mid, mid, top], [0.5, 0.5, 1], 1)
@@ -238,6 +243,35 @@ export function sierraRush(far = false): THREE.BufferGeometry {
       b.tri([s0[0] - wx * 2.2, s0[1], s0[2] - wz * 2.2], [s0[0] + wx * 2.2, s0[1], s0[2] + wz * 2.2],
         [s0[0] + ox * 0.012, s0[1] + 0.05, s0[2] + oz * 0.012], [seed, seed, seed], [0.85, 0.85, 0.95], 1)
     }
+  }
+  return b.build()
+}
+
+/**
+ * Short sward (#762): a low mat of fine blades about half a metre across, laid densely within
+ * some fifteen metres of the camera so the soil between the taller clumps is grass, not dirt.
+ * One thin triangle a blade; the far shape keeps a third of them, a little wider.
+ */
+export const SWARD = { blades: 26, farBlades: 14 } as const
+export function sierraSward(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.03)
+  const root = C(0x1a2410), body = C(0x3c5a24), tip = C(0x93b060), straw = C(0xb4a46e)
+  const blades = far ? SWARD.farBlades : SWARD.blades
+  for (let i = 0; i < blades; i++) {
+    const k = far ? i * 2 : i
+    // Spread over a disc with a denser heart, so neighbouring mats knit together.
+    const a = 2.39996 * k
+    const r = 0.36 * Math.sqrt((k + 0.5) / SWARD.blades)
+    const cx = Math.cos(a) * r, cz = Math.sin(a) * r
+    const h = 0.09 + 0.13 * r01(k + 1, 53) * (1 - 0.4 * r / 0.36)
+    const lean = 0.25 + 0.35 * r01(k + 2, 31)
+    const d = a + 1.1 * (r01(k + 3, 71) - 0.5)
+    const ox = Math.cos(d), oz = Math.sin(d)
+    const w = far ? 0.012 : 0.006
+    const wx = -oz * w, wz = ox * w
+    const top = r01(k + 4, 43) < 0.15 ? straw : body.clone().lerp(tip, 0.5 + 0.5 * r01(k + 5, 29))
+    b.tri([cx - wx, -0.015, cz - wz], [cx + wx, -0.015, cz + wz], [cx + ox * h * lean, h, cz + oz * h * lean],
+      [root, root, top], [0, 0, 1], 1)
   }
   return b.build()
 }

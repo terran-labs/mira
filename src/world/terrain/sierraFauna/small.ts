@@ -4,7 +4,7 @@ import type { CreaturePose } from '../../creatures/pose'
 import type { CreatureRig, LegJoints } from '../../creatures/rig'
 import type { Coat, Paint } from './sculpt'
 import { Sculpt, color, joint, mix, sides, smooth } from './sculpt'
-import { sitUp } from './speciesSmall'
+import { BEAVER_RISE, sitUp, waddle } from './speciesSmall'
 
 const ivory = color(0xede0c7)
 const dark = color(0x37251d)
@@ -62,6 +62,8 @@ export interface SmallAnimal {
   /** Rear up or carry the fore paws for the moment, before the rig is applied. Display only. */
   posture(pose: CreaturePose, member: CreatureMember, look: SmallLook): void
   animate(t: number, look: SmallLook): void
+  /** Rises now and then to look about while it lingers, on the room clock (`lookout`). */
+  lookout?: boolean
 }
 
 interface LimbShape {
@@ -133,7 +135,7 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
   body.finish()
   const shin: Paint = (p,h,f,t) => mix(ash,ivory,.35+.5*t)
   const joints = legs.map(spec => limb(ctx,root,spec.fore ? 'Cottontail foreleg' : 'Cottontail hind leg', spec.fore ? {
-    lower: [[0,.012,0,.014,.013],[0,-.032,0,.012,.011],[0,-.07,0,.009,.009],[0,-.077,0,.006,.006]],
+    lower: [[0,.012,0,.014,.013],[0,-.035,0,.012,.011],[0,-.076,0,.009,.009],[0,-.083,0,.006,.006]],
     cannon: [[0,.006,0,.008],[0,-.03,0,.007],[0,-.036,0,.005]],
     paw: paw => paw.loft([[-.006,.012,0,.008,.009],[.008,.008,0,.008,.01],[.022,.005,0,.005,.008],[.028,.004,0,.001,.002]],0xe1cbaf,{rings:8,steps:2}),
     paint: shin,
@@ -172,6 +174,8 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
   const rig: CreatureRig = { root, trunk, legs: joints, fold: [.6,.3] }
   return {
     rig,
+    // In tall grass a rabbit is seen when it sits up, so it does so of its own accord too.
+    lookout: true,
     // Up on the haunches to look about, fore paws off the ground.
     posture: (pose, member, look) => sitUp(pose,member,.85*look.alert,look.alert,[.13,.15]),
     animate(t, look) {
@@ -342,7 +346,8 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
 /** The beaver of the bank on four jointed legs: a low waddle, up on its tail to groom. */
 export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
   const trunk = joint(root,'Beaver trunk',0,hipHeight)
-  const torso = joint(trunk,'Beaver torso',0,-hipHeight)
+  // The sculpt sits on the ground; the torso carries it up by BEAVER_RISE with the hips.
+  const torso = joint(trunk,'Beaver torso',0,BEAVER_RISE-hipHeight)
   const body = new Sculpt(ctx,torso,'Beaver coat')
   const seal = color(0x674737)
   const fur = beaverFur(seal)
@@ -366,8 +371,8 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
   const head = beaverHead(ctx,torso,fur,false)
   const hand = color(0x382b26)
   const joints = legs.map(spec => limb(ctx,root,spec.fore ? 'Beaver foreleg' : 'Beaver hind leg', spec.fore ? {
-    lower: [[0,.015,0,.04,.035],[0,-.04,0,.03,.028],[0,-.08,0,.022,.022],[0,-.09,0,.016,.016]],
-    cannon: [[0,.008,0,.018],[0,-.03,0,.016],[0,-.038,0,.012]],
+    lower: [[0,.015,0,.042,.037],[0,-.055,0,.033,.03],[0,-.125,0,.023,.023],[0,-.135,0,.017,.017]],
+    cannon: [[0,.008,0,.02],[0,-.03,0,.017],[0,-.038,0,.013]],
     paw: paw => {
       paw.loft([[-.01,.018,0,.016,.018],[.015,.012,0,.014,.022],[.035,.008,0,.008,.016]],seal,{rings:8,steps:2})
       for (let k = -2; k <= 2; k++) {
@@ -376,8 +381,8 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
     },
     paint: (p,h,f,t) => mix(seal,dark,.3+.5*t),
   } : {
-    lower: [[0,.02,0,.05,.045],[0,-.05,0,.038,.034],[0,-.1,0,.026,.026],[0,-.11,0,.018,.018]],
-    cannon: [[0,.01,0,.022],[0,-.045,0,.02],[0,-.055,0,.015]],
+    lower: [[0,.02,0,.055,.048],[0,-.065,0,.042,.037],[0,-.13,0,.028,.028],[0,-.14,0,.02,.02]],
+    cannon: [[0,.01,0,.024],[0,-.045,0,.021],[0,-.055,0,.016]],
     // The great webbed hind foot reaches forward of the heel.
     paw: paw => {
       paw.oval([.06,.014,0],[.085,.016,.05],0x43332a,0,12)
@@ -391,16 +396,20 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
   return {
     rig,
     // Up on its tail to groom, fore paws working at its face.
-    posture: (pose, member, look) => sitUp(pose,member,.95*look.rest,look.rest,[.3,.26]),
+    posture(pose, member, look) {
+      waddle(pose,.07,look.pace)
+      sitUp(pose,member,.95*look.rest,look.rest,[.3,.26+BEAVER_RISE])
+    },
     animate(t, look) {
       const { feed, alert, turn, rest, pace } = look
       const dip = feed*(1-alert)
       head.rotation.y = .12*Math.sin(t*.86)*(1-alert)*(1-dip) + .63*turn*alert + .2*rest*Math.sin(t*2.3)
       head.rotation.z = -.07 + .045*Math.sin(t*1.72) + .02*Math.sin(t*4) + .26*alert
         - (.42 + .05*Math.sin(t*7))*dip + .18*rest*Math.sin(t*3.1)
-      // The paddle sways with the waddle and lies flat on the ground at rest.
+      // The paddle sways with the waddle and drags: angled down by the body's rise so its
+      // tip stays on the ground, lifted a touch at a walk.
       tail.rotation.y = .1*pace*Math.sin(2*Math.PI*look.stride) + .04*Math.sin(t*.4)
-      tail.rotation.z = .05*pace
+      tail.rotation.z = .15 - .04*pace
     },
   }
 }

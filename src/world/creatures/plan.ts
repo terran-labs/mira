@@ -107,6 +107,18 @@ export interface GroupSpec {
   reach: number
   /** Steepest ground this group walks, rise over run. */
   maxSlope: number
+  /** How far its stops keep from trunks and rocks, metres: the reach of a crown over a tall animal. */
+  canopy?: number
+  /**
+   * How strongly its stops favour sparse or short cover, where a small animal can be seen:
+   * the cover at a stop, 0 to 1, is taken this many times off its score. Needs `cover`.
+   */
+  sparse?: number
+  /**
+   * A swimming group: water at least this many metres deep is its ground and dry land is
+   * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
+   */
+  swim?: number
 }
 
 export interface CreatureWorld {
@@ -116,6 +128,12 @@ export interface CreatureWorld {
   water: number
   /** False where a trunk, boulder or built thing fills the disc. */
   clear?(x: number, z: number, radius: number): boolean
+  /**
+   * How thick or tall the plant cover is, 0 bare to 1 dense. Read only by groups that ask for
+   * `sparse` stops. It must depend on the world alone, never on a player's graphics settings,
+   * or two players would plan different rounds.
+   */
+  cover?(x: number, z: number): number
 }
 
 /** A smoothed path sampled every `ds` metres. */
@@ -140,6 +158,8 @@ export interface CreatureLeg {
   speed: number; ramp: number
   /** The stop this leg arrives at. */
   to: number
+  /** A turn on the spot: the path's headings change and its positions do not. */
+  still?: boolean
 }
 
 export interface CreatureMember {
@@ -159,6 +179,8 @@ export interface CreatureGroup {
   /** Cycle length and this group's offset into it, seconds. */
   cycle: number
   phase: number
+  /** The walkable ground the round was planned on, kept for short walks off the timetable. */
+  grid?: CreatureGrid
 }
 
 export interface CreaturePlan { groups: CreatureGroup[] }
@@ -166,6 +188,8 @@ export interface CreaturePlan { groups: CreatureGroup[] }
 const SQRT2 = 1.4142135623730951
 const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967296
 
+/** Walkable ground round a group's home. Opaque outside this file. */
+export type CreatureGrid = Grid
 interface Grid {
   n: number; cell: number; x0: number; z0: number
   /** Metres to the nearest blocked cell, 0 when blocked. */
@@ -216,12 +240,18 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
     const cx = x0 + (i + .5) * cell, cz = z0 + (j + .5) * cell
     const dx = cx - x, dz = cz - z
     shore[k] = h < world.water ? 0 : far
-    let open = Number.isFinite(h) && h > world.water + .06 && dx * dx + dz * dz < radius * radius
-      && i > 0 && j > 0 && i < n - 1 && j < n - 1
-    if (open) {
+    const swim = spec.swim
+    let open = Number.isFinite(h) && (swim === undefined ? h > world.water + .06 : h < world.water - swim)
+      && dx * dx + dz * dz < radius * radius && i > 0 && j > 0 && i < n - 1 && j < n - 1
+    if (open && swim !== undefined) open = world.clear?.(cx, cz, cell * .75) ?? true
+    else if (open) {
       const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
         Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
-      open = rise <= maxSlope * cell && (world.clear?.(cx, cz, cell * .75) ?? true)
+      // Steepness is the whole gradient, not the worse of two axes: a diagonal slope is
+      // steeper than either reading.
+      const gx = (height[k + 1] - height[k - 1]) / (2 * cell), gz = (height[k + n] - height[k - n]) / (2 * cell)
+      open = rise <= maxSlope * cell * 1.2 && gx * gx + gz * gz <= maxSlope * maxSlope
+        && (world.clear?.(cx, cz, cell * .75) ?? true)
       if (open) {
         // A ledge narrower than a cell hides between cell centres: look half a cell out too.
         const q = cell * .5
@@ -343,6 +373,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean): 
 function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, hz: number,
   turn: number, look: number, ds: number, need: number, shy = 0): CreaturePath | undefined {
   const count = points.length / 2
+  const startX = hx, startZ = hz
   const cum = [0]
   for (let i = 1; i < count; i++) {
     cum.push(cum[i - 1] + Math.sqrt((points[2 * i] - points[2 * i - 2]) ** 2 + (points[2 * i + 1] - points[2 * i - 1]) ** 2))
@@ -415,6 +446,8 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     const inv = 1 / Math.sqrt(dx * dx + dz * dz)
     path.hx[i] = dx * inv; path.hz[i] = dz * inv
   }
+  // It sets off on exactly the heading it stood on, so standing and stepping off agree.
+  path.hx[0] = startX; path.hz[0] = startZ
   return path
 }
 
@@ -479,6 +512,93 @@ function crowds(built: CreatureMember[], s: number, m: number, wait: number): bo
   return false
 }
 
+/** A leg along `path` at `speed`: stride count and timing. `start` is left for the timetable. */
+export function legOn(path: CreaturePath, gait: GaitSpec, scale: number, speed: number, to: number): CreatureLeg {
+  // Stride lengthens with speed, as the square root of it.
+  const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
+  countStrides(path, stride)
+  const ramp = Math.min(gait.ramp ?? 1.1, path.length / speed)
+  const cadence = speed / stride
+  return {
+    path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
+    move: path.length / speed + ramp, speed, ramp, to,
+  }
+}
+
+/**
+ * A short walk off the timetable: from where a member stands, on the heading it has, to a
+ * point nearby, over the same walkable ground its round was planned on. Undefined when the
+ * point cannot be reached with the member's clearance.
+ */
+export function sideTrip(group: CreatureGroup, index: number, x: number, z: number, hx: number, hz: number,
+  toX: number, toZ: number): CreaturePath | undefined {
+  const g = group.grid, member = group.members[index]
+  if (!g) return
+  const species = member.spec.species, scale = member.spec.scale
+  const need = species.radius * scale + .1
+  const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
+  if (from < 0 || goal < 0 || g.clearance[goal] < need) return
+  const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
+  for (const tight of [1, .5, .28]) {
+    const points = route(g, from, goal, need, true)
+    if (!points) return
+    points[0] = x; points[1] = z
+    if (points.length < 4) points.push(toX, toZ)
+    points[points.length - 2] = toX; points[points.length - 1] = toZ
+    const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
+    if (path) return path
+  }
+}
+
+/**
+ * A turn on the spot from one heading to another, as a leg whose path stays where it is while
+ * its heading comes round. The feet step through it like any other leg. Undefined when the
+ * headings are already close.
+ */
+export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number, az: number, bx: number, bz: number, to: number): CreatureLeg | undefined {
+  const dot = ax * bx + az * bz
+  if (dot > .99999) return
+  const strides = dot > .5 ? 2 : dot > -.5 ? 3 : 4
+  const n = strides * 12 + 1
+  const path: CreaturePath = {
+    n, ds: 1, length: n - 1, x: new Float64Array(n).fill(x), z: new Float64Array(n).fill(z),
+    hx: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n),
+  }
+  // Round by way of the side it is nearer to, so a full about-turn never passes through zero.
+  const side = ax * bz - az * bx < 0 ? -1 : 1
+  const mx = dot < 0 ? -az * side : (ax + bx) * .5, mz = dot < 0 ? ax * side : (az + bz) * .5
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1), t = f < .5 ? f * 2 : f * 2 - 1
+    const hx = f < .5 ? ax + (mx - ax) * t : mx + (bx - mx) * t
+    const hz = f < .5 ? az + (mz - az) * t : mz + (bz - mz) * t
+    const inv = 1 / Math.sqrt(hx * hx + hz * hz)
+    path.hx[i] = hx * inv; path.hz[i] = hz * inv
+    path.u[i] = strides * f
+  }
+  path.hx[n - 1] = bx; path.hz[n - 1] = bz
+  const gait = member.species.walk, rate = 1.5
+  const move = strides / rate + .3
+  return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: .3, to, still: true }
+}
+
+/**
+ * Whether the ground along a path, and a foot's width to either side of it, rises and falls no
+ * faster than the group walks. The walkability grid looks every half cell; a ledge between
+ * its samples shows up here, where the feet will actually land.
+ */
+function even(world: CreatureWorld, path: CreaturePath, maxSlope: number, half: number): boolean {
+  const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
+  const most = maxSlope * run * 1.25 + .02
+  let a = 0, b = 0, c = 0
+  for (let i = 0; i < path.n; i += every) {
+    const x = path.x[i], z = path.z[i], sx = -path.hz[i] * half, sz = path.hx[i] * half
+    const na = world.ground(x, z), nb = world.ground(x + sx, z + sz), nc = world.ground(x - sx, z - sz)
+    if (i && (Math.abs(na - a) > most || Math.abs(nb - b) > most || Math.abs(nc - c) > most)) return false
+    a = na; b = nb; c = nc
+  }
+  return true
+}
+
 function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
   const g = buildGrid(world, spec)
@@ -506,7 +626,12 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   if (home < 0) return stand(-1)
   const reachable = search(g, home, widest + .1).cost
   const candidates: number[] = []
-  for (let k = 0; k < g.n * g.n; k++) if (reachable[k] < Infinity && g.clearance[k] >= room + .6) candidates.push(k)
+  for (let k = 0; k < g.n * g.n; k++) {
+    if (!(reachable[k] < Infinity) || g.clearance[k] < room + .6) continue
+    // A stop under a tree's skirt looks wrong however clear the trunk is.
+    if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy)) continue
+    candidates.push(k)
+  }
   if (candidates.length < 4) return stand(home)
 
   // Stops: home first, then seeded picks a walk apart. The shore stop is the reachable
@@ -528,7 +653,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       stops.push({ cell: shoreStop, activity: 'drink' })
       continue
     }
-    let pick = -1, score = -1
+    let pick = -1, score = -Infinity
     for (let attempt = 0; attempt < 48; attempt++) {
       const k = candidates[Math.floor(unit(s * 64 + attempt, 11, seed) * candidates.length)]
       const d = Math.sqrt((cellX(g, k) - cellX(g, at)) ** 2 + (cellZ(g, k) - cellZ(g, at)) ** 2)
@@ -537,7 +662,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       for (const other of stops) {
         if ((cellX(g, k) - cellX(g, other.cell)) ** 2 + (cellZ(g, k) - cellZ(g, other.cell)) ** 2 < minGap * minGap) apart = false
       }
-      const value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      let value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      // Cover is read in sixteenths, so a last-bit difference between engines cannot change
+      // which stop wins except exactly on a step.
+      if (apart && spec.sparse && world.cover) value -= spec.sparse * Math.round(16 * Math.min(1, Math.max(0, world.cover(cellX(g, k), cellZ(g, k))))) / 16
       if (apart && value > score) { score = value; pick = k }
     }
     if (pick >= 0) stops.push({ cell: pick, activity: activities[Math.floor(unit(s, 23, seed) * activities.length)] })
@@ -564,6 +692,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
       const k = z * g.n + x
       if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      // A follower keeps out from under the trees too, by a little less than the stop itself.
+      if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy * .45)) continue
       // Each follower stands further back along the way they came than the one before it,
       // so a later arrival never has to walk past an earlier one to reach its spot.
       if ((cellX(g, k) - lead.x[e]) * lead.hx[e] + (cellZ(g, k) - lead.z[e]) * lead.hz[e] > behind - .25) continue
@@ -638,6 +768,9 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             points[0] = x; points[1] = z
             if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
             path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
+            // A line that crosses a ledge is no line: try the next way round.
+            // A swimmer never touches the bed it passes over.
+            if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
             if (path) break
           }
           if (!path) { failed = to; break }
@@ -654,15 +787,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             speed = lead.speed
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
           }
-          // Stride lengthens with speed, as the square root of it.
-          const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
-          countStrides(path, stride)
-          const ramp = Math.min(gait.ramp ?? 1.1, path.length / speed)
-          const cadence = speed / stride
-          const leg: CreatureLeg = {
-            path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
-            move: path.length / speed + ramp, speed, ramp, to,
-          }
+          const leg = legOn(path, gait, scale, speed, to)
           if (pass) legs[0] = leg
           else legs.push(leg)
           x = path.x[path.n - 1]; z = path.z[path.n - 1]
@@ -686,7 +811,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           let wait = members[m].lag
           if (m) {
             const options: number[] = []
-            for (let k = 0; k < 7; k++) options.push(wait + .8 * k)
+            for (let k = 0; k < 18; k++) options.push(wait + .8 * k)
             wait = options.find(option => !crowds(built, s, m, option)) ?? wait
           }
           leg.start = wait
@@ -696,6 +821,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         t += window + .5
       }
       group.cycle = t
+      group.grid = g
       group.phase = unit(spec.id, 91, seed) * t
       group.members = built
       group.stops = stops.map(stop => ({ x: cellX(g, stop.cell), z: cellZ(g, stop.cell), activity: stop.activity }))

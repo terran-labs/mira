@@ -323,12 +323,19 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
   }
 
   // -- Stem ------------------------------------------------------------------
-  const sides = hero ? 10 : 6
+  const sides = hero ? 9 : 6
+  // The bark tile repeats round the stem (once per sector) and every barkRepeat metres up
+  // it, so a metre-wide trunk is not one 256 px tile stretched around it.
+  const sectors = hero ? 3 : 2
+  const perSector = sides / sectors
   const foot = -0.6
-  const ringYs: number[] = []
-  for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : hero ? 1.1 : 2.6) ringYs.push(y)
+  const barkRepeat = 1.3
+  const ringSet = new Set<number>()
+  for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : hero ? 1.1 : 2.6) ringSet.add(+y.toFixed(3))
+  // A ring on every tile edge, so no segment spans two tiles.
+  for (let y = foot + barkRepeat; y < H - 0.05; y += barkRepeat) ringSet.add(+y.toFixed(3))
+  const ringYs = [...ringSet].sort((a, b) => a - b)
   ringYs.push(H)
-  const barkRepeat = 2.6
   const ringPoints = (y: number) => {
     const c = axis(y)
     const flare = y < 1.5 ? (hero ? 0.55 : 0.4) * Math.exp(-Math.max(0, y) * 2.6) : 0
@@ -350,13 +357,23 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
     const k = Math.floor(v0)
     const a = ringPoints(y0), b = ringPoints(y1)
     const startA = out.position.length / 3
-    const shadeAt = (y: number) => lerp(0.55, 1, smooth(foot, 2, y)) * (y > base ? 0.7 : 1)
-    for (let j = 0; j <= sides; j++) out.vertex(a[j].p, a[j].n, shadeAt(y0), WHITE, barkUV(spec.bark, j / sides, clamp01(v0 - k)), 0)
-    const startB = out.position.length / 3
-    for (let j = 0; j <= sides; j++) out.vertex(b[j].p, b[j].n, shadeAt(y1), WHITE, barkUV(spec.bark, j / sides, clamp01(v1 - k)), 0)
-    for (let j = 0; j < sides; j++) {
-      if (y1 >= H) out.tri(startA + j, startB + j, startA + j + 1)
-      else out.quad(startA + j, startB + j, startB + j + 1, startA + j + 1)
+    const shadeAt = (y: number) => lerp(0.6, 1, smooth(foot, 2, y)) * (y > base ? 0.8 : 1)
+    void startA
+    for (let sct = 0; sct < sectors; sct++) {
+      const sa = out.position.length / 3
+      for (let m = 0; m <= perSector; m++) {
+        const j = sct * perSector + m
+        out.vertex(a[j].p, a[j].n, shadeAt(y0), WHITE, barkUV(spec.bark, m / perSector, clamp01(v0 - k)), 0)
+      }
+      const sb = out.position.length / 3
+      for (let m = 0; m <= perSector; m++) {
+        const j = sct * perSector + m
+        out.vertex(b[j].p, b[j].n, shadeAt(y1), WHITE, barkUV(spec.bark, m / perSector, clamp01(v1 - k)), 0)
+      }
+      for (let m = 0; m < perSector; m++) {
+        if (y1 >= H) out.tri(sa + m, sb + m, sa + m + 1)
+        else out.quad(sa + m, sb + m, sb + m + 1, sa + m + 1)
+      }
     }
   }
 
