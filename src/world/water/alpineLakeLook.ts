@@ -41,7 +41,8 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
     .add(glacialStone(base.add(vec2(1, 1)), point, patch)).toVar()
   const matrix = mix(color(0x343a33), color(0x4a463a), patch)
   const slate = color(0x3e413b)
-  const granite = color(0x777062)
+  // #762: wet granite, near the bed's own cobbles. The dry 0x777062 read as pale dots under clear water.
+  const granite = color(0x4d4a41)
   const cover = stones.x.min(1).toVar()
   const mineral = mix(matrix, slate, cover).add(granite.rgb.sub(slate.rgb).mul(stones.y.div(stones.x.max(1))))
   const grit = sin(dot(warped, vec2(97, 61))).mul(sin(dot(warped, vec2(-72, 113)).add(bend.x.mul(3))))
@@ -238,7 +239,7 @@ export const sierraLakeLook = {
           .mul(float(1).sub(foam))
         If(glacial.greaterThan(0.5), () => {
           const mineral = glacialGravel(bed, distance, eye.y)
-          out.assign(mix(body, mineral, share.mul(0.43)))
+          out.assign(mix(body, mineral, share.mul(0.24)))
         }).Else(() => {
           const warp = vec2(sin(bed.y.mul(1.9)), sin(bed.x.mul(1.47))).mul(0.18)
           const lattice = bed.add(warp).mul(vec2(4.3, 3.4)).toVar()

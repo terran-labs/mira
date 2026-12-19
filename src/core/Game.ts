@@ -36,7 +36,8 @@ import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { ViewFit } from './viewFit'
-import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
 import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
@@ -369,19 +370,32 @@ export class Game {
     // Nothing to draw with: no WebGPU adapter to start (or WebGL forced) and no WebGL 2 context
     // either. Stop here with a plain reason rather than inside three.js (graphicsSupport.ts).
     if ((forceWebGL || !webgpuUsable(probe)) && !canCreateWebGL2()) throw new NoGraphicsError(`no WebGL 2 context; WebGPU ${forceWebGL ? 'not tried (?webgl=1)' : `adapter probe: ${probe}`}`)
+    // The lit ground samples more textures than a WebGPU device grants by default (#772,
+    // core/textureBudget.ts): ask for what it needs, capped by what the adapter three.js itself
+    // will use reports (the same options as its WebGPUBackend), so the device request cannot fail
+    // on the limit. ?textures=16 asks for nothing extra, as a device that grants no more.
+    let sampledTextures: number | undefined
+    if (!forceWebGL && webgpuUsable(probe) && probe !== 'timeout' && !flashSwitches.textures16) {
+      const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o?: object): Promise<{ limits?: { maxSampledTexturesPerShaderStage?: number }; isFallbackAdapter?: boolean } | null> } }).gpu
+      const { adapter } = await probeAdapter(gpu, { featureLevel: 'compatibility' }, gpuDeadlineMs(location.search))
+      sampledTextures = sampledTexturesToRequest(adapter?.limits?.maxSampledTexturesPerShaderStage)
+    }
     const started = await timeStartup('renderer.init (adapter, device, context)', () => startRenderer((webgl, freshCanvas) => {
       if (freshCanvas) this.replaceCanvas()
       // ?samples=1 / ?samples=4 (core/flashSwitches.ts): single-sample by default on phones/tablets
       // (Medium..Ultra use Zero-MRT TAAU; Low/Minimal/shed share single-sample pipelines with no 4x MSAA stall).
       // ?presentLate=1 (presentLate.ts): installed on the canvas before three takes its context.
       if (!webgl && flashSwitches.presentLate) installPresentLate(this.canvas)
-      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: rendererAntialias(deviceClassSync(), flashSwitches), forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque })
+      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: rendererAntialias(deviceClassSync(), flashSwitches), forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque,
+        ...(!webgl && sampledTextures !== undefined ? { requiredLimits: { maxSampledTexturesPerShaderStage: sampledTextures } } : {}) })
       this.observeRenderer?.()
       return this.renderer
     }, { forceWebGL, deadlineMs: gpuDeadlineMs(location.search), probe, skipWebGPU: probe === 'timeout' ? 'the WebGPU adapter probe stalled; started WebGL 2' : undefined }))
     this.renderer = started.renderer
     if (started.fallbackReason) { startupTiming.fallbackReason = started.fallbackReason; console.warn(`Mira: ${started.fallbackReason}`) }
     this.backend = (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl'
+    // What the device actually granted: the sun's cascades fit within it (world/Environment.ts).
+    startupTiming.sampledTextures = noteGrantedSampledTextures(this.renderer as unknown as Parameters<typeof noteGrantedSampledTextures>[0], flashSwitches.textures16)
     startupTiming.backend = this.backend
     // Device or context loss leaves a frozen canvas; tell the player and offer a reload. Once:
     // three's device.lost and the guard below can both report the same loss.

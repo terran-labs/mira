@@ -812,6 +812,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           if (m) {
             const options: number[] = []
             for (let k = 0; k < 18; k++) options.push(wait + .8 * k)
+            // Failing all of those, it waits until everyone ahead has arrived and is standing.
+            let arrived = 0
+            for (let j = 0; j < m; j++) arrived = Math.max(arrived, built[j].legs[s].start + built[j].legs[s].pre + built[j].legs[s].move + built[j].legs[s].post)
+            options.push(arrived + 1, arrived + 3)
             wait = options.find(option => !crowds(built, s, m, option)) ?? wait
           }
           leg.start = wait

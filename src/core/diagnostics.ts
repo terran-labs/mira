@@ -23,6 +23,8 @@ export interface StartupTiming {
   navigation?: { responseEndMs: number; domContentLoadedMs: number; loadEventMs: number; scripts: number; scriptBytes: number; lastScriptEndMs: number }
   backend?: string
   fallbackReason?: string
+  /** Sampled textures per fragment shader the renderer was granted (core/textureBudget.ts, #772). */
+  sampledTextures?: number
   /** Why the lobby drew the flat wordmark instead of the name in the scene (src/ui/galaxy/Galaxy.ts), if it did. */
   wordmarkFallback?: string
   /** Set when the renderer's GPU device or WebGL context was lost. */
@@ -215,6 +217,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   const lines = timing.phases.map(p => `${p.startMs.toFixed(0).padStart(6)} +${p.ms.toFixed(0).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
   if (nav) lines.unshift(`html ${nav.responseEndMs.toFixed(0)}, ${nav.scripts} scripts ${(nav.scriptBytes / 1024).toFixed(0)} KB, last script ${nav.lastScriptEndMs.toFixed(0)}, DOMContentLoaded ${nav.domContentLoadedMs.toFixed(0)}`)
   if (timing.pipelines) lines.push(`pipelines ${timing.pipelines.render} render, ${timing.pipelines.compute} compute, shaders ${timing.pipelines.vertexShaders} vertex / ${timing.pipelines.fragmentShaders} fragment`)
+  if (timing.sampledTextures !== undefined) lines.push(`textures per shader: ${timing.sampledTextures}`)
   if (timing.fallbackReason) lines.push(`fallback: ${timing.fallbackReason}`)
   if (timing.deviceLost) lines.push(`lost: ${timing.deviceLost}`)
   const out = lines.join('\n')

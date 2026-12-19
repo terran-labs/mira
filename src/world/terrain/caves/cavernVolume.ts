@@ -153,6 +153,136 @@ function bakePatchCavityAo(data: TerrainData, g: CavernPlacement['ground']): Flo
   return ao
 }
 
+/** The meshed volume's box in the cavern's frame, and the grid cells of the hill's surface it draws. */
+export interface CavernGroundPlan {
+  endS: number
+  s0: number
+  s1: number
+  t0: number
+  t1: number
+  maxCavityH: number
+  y0: number
+  yTop: number
+  /** Plan distance, cavern-local s and t at each vertex of the patch (`c.ground`). */
+  pv: Float32Array
+  ps: Float32Array
+  pt: Float32Array
+  cellsX: number
+  cellsZ: number
+  /** 1 where a grid cell of the hill's surface is drawn by the cavern's ground mesh (before the outlet test). */
+  covered: Uint8Array
+  /** Plan distance past which no cell is drawn. */
+  limit: number
+}
+
+/**
+ * Where the cavern's meshed volume sits and which cells of the patch its ground mesh draws as a
+ * copy of the uncarved hill. Split out of buildCavernVolume (#762) so the terrain inset registry
+ * (../terrainInsets.ts) can say which terrain cells a cavern covers without meshing its rock.
+ * Independent of the voxel size, so both levels of detail draw the same cells.
+ */
+export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernGroundPlan {
+  const cell = data.cell, half = data.size / 2
+  const g = c.ground
+  const local = { s: 0, t: 0 }
+  const endS = tunnelEndS(c)
+  let s0 = -c.apron - VOLUME_MARGIN
+  let s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN
+  const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25) + VOLUME_MARGIN
+  let t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
+  let maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
+  for (const b of c.branches ?? []) {
+    const eS = b.startS + b.dirS * b.length
+    const eT = b.startT + b.dirT * b.length
+    const padS = b.pocketRadius + VOLUME_MARGIN
+    const padT = b.pocketRadius + VOLUME_MARGIN
+    if (b.startS - b.halfWidth - VOLUME_MARGIN < s0) s0 = b.startS - b.halfWidth - VOLUME_MARGIN
+    if (eS - padS < s0) s0 = eS - padS
+    if (b.startS + b.halfWidth + VOLUME_MARGIN > s1) s1 = b.startS + b.halfWidth + VOLUME_MARGIN
+    if (eS + padS > s1) s1 = eS + padS
+    if (b.startT - b.halfWidth - VOLUME_MARGIN < t0) t0 = b.startT - b.halfWidth - VOLUME_MARGIN
+    if (eT - padT < t0) t0 = eT - padT
+    if (b.startT + b.halfWidth + VOLUME_MARGIN > t1) t1 = b.startT + b.halfWidth + VOLUME_MARGIN
+    if (eT + padT > t1) t1 = eT + padT
+    if (b.height > maxCavityH) maxCavityH = b.height
+    if (b.pocketHeight > maxCavityH) maxCavityH = b.pocketHeight
+  }
+  const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
+  const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
+  const y0 = minFloorY - 2.5
+  // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
+  // either valley portal mouth sit cleanly inside the meshed volume (no hanging grid triangles).
+  const headroom = c.through ? VOLUME_HEADROOM + 10 : VOLUME_HEADROOM
+  const baseYTop = maxFloorY + maxCavityH + headroom
+  // --- Grid cells of the hill's surface: which exist, and which the meshed skin replaces -----
+  const gNx = g.nx, gNz = g.nz
+  const patchCount = gNx * gNz
+  const pv = new Float32Array(patchCount) // plan distance at each patch vertex
+  const ps = new Float32Array(patchCount) // cavern-local s at each patch vertex
+  const pt = new Float32Array(patchCount) // cavern-local t at each patch vertex
+  for (let iz = 0; iz < gNz; iz++) {
+    const wz = -half + (g.iz0 + iz) * cell
+    const rowOff = iz * gNx
+    for (let ix = 0; ix < gNx; ix++) {
+      const idx = rowOff + ix
+      toLocal(c, -half + (g.ix0 + ix) * cell, wz, local)
+      ps[idx] = local.s; pt[idx] = local.t
+      pv[idx] = planDistance(c, local.s, local.t)
+    }
+  }
+  const cellsX = gNx - 1, cellsZ = gNz - 1
+  const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
+  let yTop = baseYTop
+  {
+    // On sheer mountain/volcano cliffs, a single 4 m cell straddling the portal lip can jump
+    // steeply; ensure yTop clears the upper corner of any cell dipping into the mouth. Every cave,
+    // not only through-tunnels and volcano chambers: a single-mouth Alpine 7 cavern on a steep
+    // approach otherwise kept such a cell as drawn grid, its low corner hanging 2.4 m over the
+    // floor of the open mouth, in the lane (#705, clear lane).
+    const portalBandY = maxFloorY + maxCavityH + 8
+    const maxYTop = baseYTop + (c.through ? 44 : 26)
+    for (let iz = 1; iz < cellsZ - 1; iz++) {
+      for (let ix = 1; ix < cellsX - 1; ix++) {
+        const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
+        if (Math.min(pv[a], pv[b], pv[c0], pv[d0]) >= BREACH_REACH) continue
+        if (
+          ps[a] < sMinIn || ps[a] > sMaxIn || pt[a] < tMinIn || pt[a] > tMaxIn ||
+          ps[b] < sMinIn || ps[b] > sMaxIn || pt[b] < tMinIn || pt[b] > tMaxIn ||
+          ps[c0] < sMinIn || ps[c0] > sMaxIn || pt[c0] < tMinIn || pt[c0] > tMaxIn ||
+          ps[d0] < sMinIn || ps[d0] > sMaxIn || pt[d0] < tMinIn || pt[d0] > tMaxIn
+        ) continue
+        const lo = Math.min(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
+        if (lo >= portalBandY) continue
+        const hi = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0]) + 2
+        if (hi > yTop) yTop = hi < maxYTop ? hi : maxYTop
+      }
+    }
+  }
+  /** 1 where a grid cell of the hill's surface is drawn. */
+  const covered = new Uint8Array(cellsX * cellsZ)
+  const limit = CAVERN_REACH - 2
+  const yTopLim = yTop - 1
+  for (let iz = 1; iz < cellsZ - 1; iz++) {
+    for (let ix = 1; ix < cellsX - 1; ix++) {
+      const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
+      const pva = pv[a], pvb = pv[b], pvc = pv[c0], pvd = pv[d0]
+      if (pva > limit || pvb > limit || pvc > limit || pvd > limit) continue
+      // Replaced by the meshed skin where the whole cell lies inside the volume, under its top.
+      const inside =
+        ps[a] >= sMinIn && ps[a] <= sMaxIn && pt[a] >= tMinIn && pt[a] <= tMaxIn &&
+        ps[b] >= sMinIn && ps[b] <= sMaxIn && pt[b] >= tMinIn && pt[b] <= tMaxIn &&
+        ps[c0] >= sMinIn && ps[c0] <= sMaxIn && pt[c0] >= tMinIn && pt[c0] <= tMaxIn &&
+        ps[d0] >= sMinIn && ps[d0] <= sMaxIn && pt[d0] >= tMinIn && pt[d0] <= tMaxIn
+      const top = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
+      // Only near the cavity's outline, where the tunnel and its collar can break the surface.
+      const near = Math.min(pva, pvb, pvc, pvd) < BREACH_REACH
+      if (inside && near && top < yTopLim) continue
+      covered[iz * cellsX + ix] = 1
+    }
+  }
+  return { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit }
+}
+
 export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolume {
   const start = performance.now()
   const cell = data.cell, half = data.size / 2
@@ -202,36 +332,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     return out
   }
 
-  // --- The meshed volume's box, in the cavern's own frame ------------------------------------
-  const endS = tunnelEndS(c)
-  let s0 = -c.apron - VOLUME_MARGIN
-  let s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN
-  const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25) + VOLUME_MARGIN
-  let t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
-  let maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
-  for (const b of c.branches ?? []) {
-    const eS = b.startS + b.dirS * b.length
-    const eT = b.startT + b.dirT * b.length
-    const padS = b.pocketRadius + VOLUME_MARGIN
-    const padT = b.pocketRadius + VOLUME_MARGIN
-    if (b.startS - b.halfWidth - VOLUME_MARGIN < s0) s0 = b.startS - b.halfWidth - VOLUME_MARGIN
-    if (eS - padS < s0) s0 = eS - padS
-    if (b.startS + b.halfWidth + VOLUME_MARGIN > s1) s1 = b.startS + b.halfWidth + VOLUME_MARGIN
-    if (eS + padS > s1) s1 = eS + padS
-    if (b.startT - b.halfWidth - VOLUME_MARGIN < t0) t0 = b.startT - b.halfWidth - VOLUME_MARGIN
-    if (eT - padT < t0) t0 = eT - padT
-    if (b.startT + b.halfWidth + VOLUME_MARGIN > t1) t1 = b.startT + b.halfWidth + VOLUME_MARGIN
-    if (eT + padT > t1) t1 = eT + padT
-    if (b.height > maxCavityH) maxCavityH = b.height
-    if (b.pocketHeight > maxCavityH) maxCavityH = b.pocketHeight
-  }
-  const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
-  const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
-  const y0 = minFloorY - 2.5
-  // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
-  // either valley portal mouth sit cleanly inside the meshed volume (no hanging grid triangles).
-  const headroom = c.through ? VOLUME_HEADROOM + 10 : VOLUME_HEADROOM
-  const baseYTop = maxFloorY + maxCavityH + headroom
+  // --- The meshed volume's box, and which grid cells of the hill it draws (cavernGroundPlan) --
+  const { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit } = cavernGroundPlan(data, c)
+  const patchCount = gNx * gNz
+  const isBurrowCave = isBurrow(c)
   /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
@@ -241,73 +345,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const fieldGround = (s: number, t: number, before: number) => before - Math.max(
     boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, planDistance(c, s, t)))
 
-  // --- Grid cells of the hill's surface: which exist, and which the meshed skin replaces -----
-  const patchCount = gNx * gNz
-  const pv = new Float32Array(patchCount) // plan distance at each patch vertex
-  const ps = new Float32Array(patchCount) // cavern-local s at each patch vertex
-  const pt = new Float32Array(patchCount) // cavern-local t at each patch vertex
-  for (let iz = 0; iz < gNz; iz++) {
-    const wz = -half + (g.iz0 + iz) * cell
-    const rowOff = iz * gNx
-    for (let ix = 0; ix < gNx; ix++) {
-      const idx = rowOff + ix
-      toLocal(c, -half + (g.ix0 + ix) * cell, wz, local)
-      ps[idx] = local.s; pt[idx] = local.t
-      pv[idx] = planDistance(c, local.s, local.t)
-    }
-  }
-  const cellsX = gNx - 1, cellsZ = gNz - 1
-  const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
-  let yTop = baseYTop
-  const isBurrowCave = isBurrow(c)
-  {
-    // On sheer mountain/volcano cliffs, a single 4 m cell straddling the portal lip can jump
-    // steeply; ensure yTop clears the upper corner of any cell dipping into the mouth. Every cave,
-    // not only through-tunnels and volcano chambers: a single-mouth Alpine 7 cavern on a steep
-    // approach otherwise kept such a cell as drawn grid, its low corner hanging 2.4 m over the
-    // floor of the open mouth, in the lane (#705, clear lane).
-    const portalBandY = maxFloorY + maxCavityH + 8
-    const maxYTop = baseYTop + (c.through ? 44 : 26)
-    for (let iz = 1; iz < cellsZ - 1; iz++) {
-      for (let ix = 1; ix < cellsX - 1; ix++) {
-        const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
-        if (Math.min(pv[a], pv[b], pv[c0], pv[d0]) >= BREACH_REACH) continue
-        if (
-          ps[a] < sMinIn || ps[a] > sMaxIn || pt[a] < tMinIn || pt[a] > tMaxIn ||
-          ps[b] < sMinIn || ps[b] > sMaxIn || pt[b] < tMinIn || pt[b] > tMaxIn ||
-          ps[c0] < sMinIn || ps[c0] > sMaxIn || pt[c0] < tMinIn || pt[c0] > tMaxIn ||
-          ps[d0] < sMinIn || ps[d0] > sMaxIn || pt[d0] < tMinIn || pt[d0] > tMaxIn
-        ) continue
-        const lo = Math.min(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
-        if (lo >= portalBandY) continue
-        const hi = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0]) + 2
-        if (hi > yTop) yTop = hi < maxYTop ? hi : maxYTop
-      }
-    }
-  }
   const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
-  /** 1 where a grid cell of the hill's surface is drawn. */
-  const covered = new Uint8Array(cellsX * cellsZ)
-  const limit = CAVERN_REACH - 2
-  const yTopLim = yTop - 1
-  for (let iz = 1; iz < cellsZ - 1; iz++) {
-    for (let ix = 1; ix < cellsX - 1; ix++) {
-      const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
-      const pva = pv[a], pvb = pv[b], pvc = pv[c0], pvd = pv[d0]
-      if (pva > limit || pvb > limit || pvc > limit || pvd > limit) continue
-      // Replaced by the meshed skin where the whole cell lies inside the volume, under its top.
-      const inside =
-        ps[a] >= sMinIn && ps[a] <= sMaxIn && pt[a] >= tMinIn && pt[a] <= tMaxIn &&
-        ps[b] >= sMinIn && ps[b] <= sMaxIn && pt[b] >= tMinIn && pt[b] <= tMaxIn &&
-        ps[c0] >= sMinIn && ps[c0] <= sMaxIn && pt[c0] >= tMinIn && pt[c0] <= tMaxIn &&
-        ps[d0] >= sMinIn && ps[d0] <= sMaxIn && pt[d0] >= tMinIn && pt[d0] <= tMaxIn
-      const top = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
-      // Only near the cavity's outline, where the tunnel and its collar can break the surface.
-      const near = Math.min(pva, pvb, pvc, pvd) < BREACH_REACH
-      if (inside && near && top < yTopLim) continue
-      covered[iz * cellsX + ix] = 1
-    }
-  }
   const coveredAt = (x: number, z: number): boolean => {
     const ix = Math.floor((x + half) * invCell) - g.ix0, iz = Math.floor((z + half) * invCell) - g.iz0
     return ix >= 0 && iz >= 0 && ix < cellsX && iz < cellsZ && covered[iz * cellsX + ix] === 1
@@ -586,3 +624,53 @@ export function cavernRoofAt(data: TerrainData, c: CavernPlacement, x: number, z
 }
 
 export { centreline }
+
+/** Least height (m) by which the cavern's drawn hill stands over the terrain grid, at every corner of a cell it owns. */
+export const OWN_SURFACE_COVER = 0.25
+/**
+ * How far outside the cavity's plan outline (m) every corner of a cell it owns must be. Over the
+ * cavity the grid is the floor a driver sees and stands on inside, so it is never given up.
+ */
+export const OWN_SURFACE_CAVITY_CLEAR = 3
+
+/** Cells of the terrain grid, in a box of whole-grid indices, that an inset draws itself. */
+export interface InsetCells {
+  ix0: number
+  iz0: number
+  cellsX: number
+  cellsZ: number
+  /** 1 where the inset draws the cell's surface itself, row-major from (ix0, iz0). */
+  cells: Uint8Array
+}
+
+/**
+ * The terrain cells a cavern's ground mesh draws over completely (#762): cells it draws as a copy
+ * of the uncarved hill (`cavernGroundPlan`), clear of the cavity, whose drawn corners all stand at
+ * least OWN_SURFACE_COVER over the carved grid. Under such a cell the grid is the hidden pit; the
+ * rim, where the hill dives under the terrain, is left to the grid. Reads `data.heights` as it is.
+ */
+export function cavernOwnSurface(data: TerrainData, c: CavernPlacement): InsetCells {
+  const g = c.ground
+  const { pv, ps, cellsX, cellsZ, covered, limit } = cavernGroundPlan(data, c)
+  const gNx = g.nx, row = data.resolution
+  const over = new Float32Array(gNx * g.nz)
+  for (let iz = 0; iz < g.nz; iz++) {
+    for (let ix = 0; ix < gNx; ix++) {
+      const i = iz * gNx + ix
+      // The height buildCavernVolume gives this patch vertex (its gridVertex), less the grid's.
+      const sink = Math.max(2.5 * smoothstep(SKIN_DIVE, limit, pv[i]), openGroundSink(g.heights[i] - floorAt(c, ps[i])))
+      over[i] = pv[i] >= OWN_SURFACE_CAVITY_CLEAR
+        ? g.heights[i] - sink - data.heights[(iz + g.iz0) * row + ix + g.ix0]
+        : -Infinity
+    }
+  }
+  const cells = new Uint8Array(cellsX * cellsZ)
+  for (let iz = 0; iz < cellsZ; iz++) {
+    for (let ix = 0; ix < cellsX; ix++) {
+      if (!covered[iz * cellsX + ix]) continue
+      const a = iz * gNx + ix
+      if (Math.min(over[a], over[a + 1], over[a + gNx], over[a + gNx + 1]) >= OWN_SURFACE_COVER) cells[iz * cellsX + ix] = 1
+    }
+  }
+  return { ix0: g.ix0, iz0: g.iz0, cellsX, cellsZ, cells }
+}
