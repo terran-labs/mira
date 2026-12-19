@@ -9,8 +9,9 @@
  *     [--seeds 373048,1] [--views lake,fir] [--phone] [--before <earlier out dir>]
  *     [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout 170]
  *
- * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot, meadow and
- * treeline on request (meadow and treeline are found on every run from the world's own data). Every frame line and sheet caption carries the revision and relief the world was
+ * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot, meadow,
+ * treeline and snowwall on request. fir, grove, meadow, treeline and snowwall are found on every run
+ * from the world's own trees, herd and heights, because those differ between branches. Every frame line and sheet caption carries the revision and relief the world was
  * built with, read back from the generated terrain; --require-revision N exits non-zero below N.
  *
  * It refuses to start unless the heavy queue (tools/heavy.py) is one of its ancestor processes,
@@ -59,6 +60,7 @@ const VIEWS = {
   wallfoot: 'Foot of the big wall, looking up',
   meadow: 'Deer meadow toward the shore',
   treeline: 'Treeline clumps, looking upslope',
+  snowwall: 'Granite face above the snow line',
 }
 
 /**
@@ -258,6 +260,27 @@ function discoverPoses(names, hints = {}) {
   const trees = []
   const stride = window.__darkroomStride, firSpecies = window.__darkroomFir
   for (let i = 0; i < data.trees.length; i += stride) trees.push([data.trees[i], data.trees[i + 1], data.trees[i + 2], data.trees[i + 3], data.trees[i + 4]])
+  // Crowns, not only trunks: the conifers are wide. A generous estimate per tree record: radius
+  // 3 + 2.5 x scale, top 4 + 12 x scale above its base. A sightline is open when no crown (other
+  // than the excluded subjects) holds any point of it short of the last `keep` metres, and the
+  // eye itself stands outside every crown.
+  const crownR = t => 3 + 2.5 * t[3], crownTop = t => t[1] + 4 + 12 * t[3]
+  const crownsClear = (a, b, exclude = () => false, keep = 0) => {
+    const len = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(2, Math.ceil(len / 1.5))
+    for (const t of trees) {
+      if (exclude(t)) continue
+      const R = crownR(t)
+      if (Math.abs(t[0] - a[0]) > len + R || Math.abs(t[2] - a[2]) > len + R) continue
+      for (let i = 0; i <= n; i++) {
+        const s = i / n; if (s * len > len - keep && i > 0) break
+        const x = a[0] + (b[0] - a[0]) * s, z = a[2] + (b[2] - a[2]) * s, y = a[1] + (b[1] - a[1]) * s
+        if (Math.hypot(t[0] - x, t[2] - z) < R && y < crownTop(t) && y > t[1] - 1) return false
+      }
+    }
+    return true
+  }
+  // An eye in the open: no crown within `margin` metres of its edge.
+  const openEye = (x, z, margin = 4) => !trees.some(t => Math.hypot(t[0] - x, t[2] - z) < crownR(t) + margin)
   const treeTop = trees.map(t => t[1]).sort((a, b) => a - b)[Math.floor(trees.length * 0.95)] ?? 0 // 95th percentile base height
   // The highest ground along a bearing from (x, z), out to `reach` metres.
   const peakAlong = (x, z, yaw, reach = 1200) => {
@@ -306,14 +329,15 @@ function discoverPoses(names, hints = {}) {
     if (!poses.westwall) notes.westwall = 'No east bank'
   }
   if (names.includes('fir')) {
-    const firs = trees.filter(t => t[4] === firSpecies)
+    const firs = trees.filter(t => t[4] === firSpecies && crownR(t) < 5.5) // crown edge inside 6 m
       .map(t => ({ t, d: Math.hypot(t[0] - lakeC[0], t[2] - lakeC[1]) })).sort((a, b) => a.d - b.d)
     for (const { t } of firs) {
       for (let k = 0; k < 8; k++) {
         const a = k * Math.PI / 4, ex = t[0] + Math.sin(a) * 6, ez = t[2] - Math.cos(a) * 6
         if (!dry(ex, ez)) continue
         const eye = [ex, h(ex, ez) + 1.7, ez], tgt = [t[0], t[1] + 5, t[2]] // trunk and lower crown
-        if (clear(eye, tgt)) { poses.fir = { from: eye, target: tgt, fov: 70, subject: t.slice(0, 4) }; break }
+        const own = o => o[0] === t[0] && o[2] === t[2]
+        if (clear(eye, tgt) && crownsClear(eye, tgt, own)) { poses.fir = { from: eye, target: tgt, fov: 70, subject: t.slice(0, 4) }; break }
       }
       if (poses.fir) break
     }
@@ -328,9 +352,9 @@ function discoverPoses(names, hints = {}) {
       for (let k = 0; k < 16 && !poses.grove; k++) {
         const a = k * Math.PI / 8, ex = cx + Math.sin(a) * 48, ez = cz - Math.cos(a) * 48 // ~40 m to the edge
         if (!dry(ex, ez)) continue
-        if (conifers.some(o => Math.hypot(o[0] - ex, o[2] - ez) < 9)) continue
+        if (!openEye(ex, ez, 2)) continue
         const eye = [ex, h(ex, ez) + 1.8, ez], tgt = [cx, cy + 6, cz]
-        if (clear(eye, tgt)) poses.grove = { from: eye, target: tgt, fov: 60, subject: [cx, cy, cz, n] }
+        if (clear(eye, tgt) && crownsClear(eye, tgt, o => Math.hypot(o[0] - cx, o[2] - cz) < 22)) poses.grove = { from: eye, target: tgt, fov: 60, subject: [cx, cy, cz, n] }
       }
       if (poses.grove) break
     }
@@ -390,7 +414,7 @@ function discoverPoses(names, hints = {}) {
     for (let r = 0; r <= reach; r += 10) for (let k = 0; k < Math.max(1, Math.round(r / 8)); k++) {
       const a = k * 2 * Math.PI / Math.max(1, Math.round(r / 8)), x = centre[0] + Math.sin(a) * r, z = centre[1] - Math.cos(a) * r
       if (!dry(x, z) || slope(x, z) > 0.12) continue
-      if (trees.some(t => Math.hypot(t[0] - x, t[2] - z) < 8)) continue
+      if (!openEye(x, z)) continue
       const y = h(x, z)
       for (let b = 0; b < 48; b++) {
         const yaw = b * Math.PI / 24, sx = Math.sin(yaw), sz = -Math.cos(yaw)
@@ -398,7 +422,7 @@ function discoverPoses(names, hints = {}) {
         for (let d = 4; d <= 36 && floor; d += 4) { const px = x + sx * d, pz = z + sz * d; floor = dry(px, pz) && Math.abs(h(px, pz) - y) < 8 }
         if (!floor) continue
         // No trunk within 4 m of the first 40 m of the line of sight.
-        if (trees.some(t => { const dx = t[0] - x, dz = t[2] - z, along = dx * sx + dz * sz; return along > 0 && along < 40 && Math.abs(dx * sz - dz * sx) < 4 })) continue
+        if (!crownsClear([x, y + 2, z], [x + sx * 40, y + 6, z + sz * 40])) continue
         const foot = d => h(x + sx * d, z + sz * d) - y
         let wallAt = null
         for (let d = 40; d <= 60 && wallAt === null; d += 2) if (foot(d + 10) - foot(d) > 6) wallAt = d
@@ -420,34 +444,35 @@ function discoverPoses(names, hints = {}) {
     const herd = window.mira.terrain.fauna?.creatures?.groups?.[0]
     const stops = herd?.stops ?? []
     const deer = window.__darkroomDeer ?? []
-    let focus = null
+    const foci = []
     if (stops.length) {
       const drink = stops.filter(st => st.activity === 'drink')
-      const pick = (drink.length ? drink : stops).map(st => ({ st, d: Math.hypot(st.x - lakeC[0], st.z - lakeC[1]) })).sort((a, b) => a.d - b.d)[0].st
-      focus = { x: pick.x, z: pick.z, from: 'plan', activity: pick.activity }
+      for (const st of [...drink, ...stops.filter(st => st.activity !== 'drink')]
+        .map(st => ({ st, d: Math.hypot(st.x - lakeC[0], st.z - lakeC[1]) + (st.activity === 'drink' ? 0 : 1000) })).sort((a, b) => a.d - b.d))
+        foci.push({ x: st.st.x, z: st.st.z, from: 'plan', activity: st.st.activity })
     } else if (deer.length) {
-      focus = { x: deer.reduce((t, d) => t + d[0], 0) / deer.length, z: deer.reduce((t, d) => t + d[2], 0) / deer.length, from: 'entry' }
+      foci.push({ x: deer.reduce((t, d) => t + d[0], 0) / deer.length, z: deer.reduce((t, d) => t + d[2], 0) / deer.length, from: 'entry' })
     }
-    if (focus) {
-      const { x: cx, z: cz } = focus
+    if (foci.length) {
       const offPad = (ax, az, bx, bz) => {
         const vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, ((pad.x - ax) * vx + (pad.z - az) * vz) / (vx * vx + vz * vz)))
         return Math.hypot(ax + vx * t - pad.x, az + vz * t - pad.z) > 18
       }
-      const away = Math.atan2(cx - lakeC[0], -(cz - lakeC[1]))
-      const s = shoreAt(away)
-      const tgt = s ? [s.x, surface + 1.5, s.z] : [lakeC[0], surface + 1.5, lakeC[1]]
-      for (const off of [0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 0, 1.4, -1.4]) {
-        const ex = cx + Math.sin(away + off) * 20, ez = cz - Math.cos(away + off) * 20
-        if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 22) continue
-        if (!offPad(ex, ez, tgt[0], tgt[2])) continue
-        const eye = [ex, h(ex, ez) + 1.6, ez]
-        if (clear(eye, [cx, h(cx, cz) + 1, cz])) {
-          poses.meadow = { from: eye, target: [cx * 0.7 + tgt[0] * 0.3, h(cx, cz) + 1.2, cz * 0.7 + tgt[2] * 0.3], fov: 58, focus: [+cx.toFixed(1), +cz.toFixed(1)], focusFrom: focus.from, activity: focus.activity ?? null }
-          break
+      const tgt = [lakeC[0], surface + 1.5, lakeC[1]]
+      search:
+      for (const f of foci) for (const margin of [4, 2]) for (const dist of [20, 25, 16, 30]) for (const off of [0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 0, 1.4, -1.4, 1.8, -1.8]) {
+        const fx = f.x, fz = f.z, fa = Math.atan2(fx - lakeC[0], -(fz - lakeC[1]))
+        const fs = shoreAt(fa), ft = fs ? [fs.x, surface + 1.5, fs.z] : tgt
+        const ex = fx + Math.sin(fa + off) * dist, ez = fz - Math.cos(fa + off) * dist
+        if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 22 || !openEye(ex, ez, margin)) continue
+        if (!offPad(ex, ez, ft[0], ft[2])) continue
+        const eye = [ex, h(ex, ez) + 1.6, ez], at = [fx, h(fx, fz) + 1, fz]
+        if (clear(eye, at) && crownsClear(eye, at)) {
+          poses.meadow = { from: eye, target: [fx * 0.7 + ft[0] * 0.3, h(fx, fz) + 1.2, fz * 0.7 + ft[2] * 0.3], fov: 58, focus: [+fx.toFixed(1), +fz.toFixed(1)], focusFrom: f.from, activity: f.activity ?? null, distance: dist, margin }
+          break search
         }
       }
-      if (!poses.meadow) notes.meadow = 'No dry clear eye 20 m behind the deer stop'
+      if (!poses.meadow) notes.meadow = 'No dry open eye 16 to 30 m from any deer stop with a clear line'
     } else notes.meadow = 'No deer plan or deer in the scene at entry'
   }
   if (names.includes('treeline')) {
@@ -472,9 +497,9 @@ function discoverPoses(names, hints = {}) {
           const a = k * Math.PI / 18, x = cx + Math.sin(a) * r, z = cz - Math.cos(a) * r, y = h(x, z)
           if (!dry(x, z) || !(y < cy - 3)) continue // below the clump, so the view runs upslope
           if (top && !(y >= lo * top && y <= hi * top)) continue
-          if (trees.some(t => Math.hypot(t[0] - x, t[2] - z) < 8)) continue
+          if (!openEye(x, z)) continue
           const eye = [x, y + 1.8, z]
-          if (!clear(eye, [cx, cy + 3, cz])) continue
+          if (!clear(eye, [cx, cy + 3, cz]) || !crownsClear(eye, [cx, cy + 3, cz], o => clump.includes(o), 15)) continue
           const score = Math.abs(r - 90)
           if (!best || score < best.score) {
             const dx = (cx - x) / r, dz = (cz - z) / r
@@ -485,6 +510,61 @@ function discoverPoses(names, hints = {}) {
       }
       if (!poses.treeline) notes.treeline = 'No open ground 60 to 120 m below the highest tree clump with a clear line'
     } else notes.treeline = 'No trees'
+  }
+  if (names.includes('snowwall')) {
+    // A steep granite face (1 - normal.y over 0.45) whose foot stands at 0.42 to 0.6 of zoneTop.
+    // From each steep cell walk downhill to the foot and uphill to the top; keep the tallest face.
+    // Stand 120 to 200 m out from the foot, level with the face's lower third, looking at its middle.
+    const top = window.__darkroomZoneTop ?? (() => { const a = Array.from(data.heights).filter(v => v > 0).sort((x, y) => x - y); return a[Math.floor(a.length * 0.995)] })()
+    const grad = (x, z) => [(h(x + 2, z) - h(x - 2, z)) / 4, (h(x, z + 2) - h(x, z - 2)) / 4]
+    const steep = (x, z) => { const [gx, gz] = grad(x, z); return 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz) }
+    const walk = (x, z, dir) => { // follow the gradient (dir 1 up, -1 down) while the ground stays steep
+      for (let i = 0; i < 60; i++) {
+        const [gx, gz] = grad(x, z), g = Math.hypot(gx, gz) || 1
+        const nx = x + dir * gx / g * 4, nz = z + dir * gz / g * 4
+        if (steep(nx, nz) < 0.3) return [nx, nz]
+        x = nx; z = nz
+      }
+      return [x, z]
+    }
+    let best = null
+    const span = Math.min(900, (data.size ?? 2000) / 2)
+    for (let x = lakeC[0] - span; x <= lakeC[0] + span; x += 16) for (let z = lakeC[1] - span; z <= lakeC[1] + span; z += 16) {
+      if (steep(x, z) < 0.45) continue
+      const [bx, bz] = walk(x, z, -1), [tx, tz] = walk(x, z, 1)
+      const base = h(bx, bz), crest = h(tx, tz), height = crest - base
+      if (!(base >= 0.42 * top && base <= 0.6 * top) || height < 40) continue
+      if (best && height <= best.height) continue
+      // Out from the foot, away from the face, 120 to 200 m.
+      const ox = bx - tx, oz = bz - tz, ol = Math.hypot(ox, oz) || 1
+      const mid = [(bx + tx) / 2, base + height / 2, (bz + tz) / 2]
+      // Nothing in the near field of view may rise into the frame: across +-28 degrees and out to
+      // 80% of the way, the ground stays below the eye's own sightline to the face's foot.
+      const fieldOpen = (eye, d) => {
+        const yaw = Math.atan2(mid[0] - eye[0], -(mid[2] - eye[2]))
+        for (const off of [-0.49, -0.3, 0, 0.3, 0.49]) for (let r = 12; r < d * 0.8; r += 8) {
+          const px = eye[0] + Math.sin(yaw + off) * r, pz = eye[2] - Math.cos(yaw + off) * r
+          if (h(px, pz) > eye[1] + (base - eye[1]) * (r / d) + 2) return false
+        }
+        return true
+      }
+      for (const float of [false, true]) {
+        for (const d of [160, 140, 180, 120, 200]) for (const swing of [0, 0.25, -0.25, 0.5, -0.5]) {
+          const ang = Math.atan2(ox, -oz) + swing
+          const ex = bx + Math.sin(ang) * d, ez = bz - Math.cos(ang) * d
+          if (!dry(ex, ez)) continue
+          const ground = h(ex, ez), lower = base + height / 3
+          // On foot near the lower third; floating up to it only when no footing exists.
+          if (!float && !(ground + 2 >= base + height * 0.1 && ground + 2 <= base + height * 0.5)) continue
+          const eye = [ex, float ? Math.max(ground + 2, lower) : ground + 2, ez]
+          if (!clear(eye, mid) || !fieldOpen(eye, d)) continue
+          best = { height, pose: { from: eye, target: mid, fov: 55, faceBase: +base.toFixed(1), faceTop: +crest.toFixed(1), baseShare: +(base / top).toFixed(3), zoneTop: top, standoff: d, eyeAboveGround: +(eye[1] - ground).toFixed(1), floating: float } }
+          break
+        }
+        if (best?.height === height) break
+      }
+    }
+    if (best) poses.snowwall = best.pose; else notes.snowwall = 'No face over 0.45 steepness with its foot at 0.42 to 0.6 of zoneTop and a clear eye 120 to 200 m out'
   }
   const round = p => ({ ...p, from: p.from.map(v => +v.toFixed(2)), target: p.target.map(v => +v.toFixed(2)) })
   return { poses: Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, round(p)])), notes, lake: lake ? { x: +lake.x.toFixed(1), z: +lake.z.toFixed(1), radius: +R.toFixed(1), surface } : null, pad: [pad.x, pad.z], treeTop }
@@ -513,7 +593,7 @@ async function enterWorld(page, origin, seed, gfx) {
       (fx.looks ?? []).every(l => !l.active && !l.object.visible) && fx.cloud?.mesh.visible !== true
   }, null, { timeout: left(30000), polling: 250 })
   // Hold the scene still: no bots, no governor, the clock stopped; the player's vehicle hidden.
-  return page.evaluate(async ({ hour }) => {
+  return page.evaluate(async ({ hour, hasZones }) => {
     const m = window.mira
     const forest = await import('/src/world/terrain/forest.ts')
     window.__darkroomStride = forest.TREE_STRIDE
@@ -546,7 +626,8 @@ async function enterWorld(page, origin, seed, gfx) {
       seed: m.terrain.data.seed,
       relief: built.alpineRelief ?? null,
       revision: settingsModule.alpineRevision ? settingsModule.alpineRevision(built) : (built.alpineRevision ?? null),
-      zoneTop: await import('/src/world/terrain/elevationZones.ts').then(z => z.zoneTop ? +z.zoneTop(m.terrain.data).toFixed(1) : null, () => null),
+      // Only ask for the module when the worktree has it: a missing one is a 404 in the console.
+      zoneTop: hasZones ? await import('/src/world/terrain/elevationZones.ts').then(z => z.zoneTop ? +z.zoneTop(m.terrain.data).toFixed(1) : null, () => null) : null,
       revisionParam: m.params.get('terrain.alpineRevision')?.value ?? null,
       room: new URL(location.href).searchParams.get('room'),
       address: location.pathname + location.search.replace(/([?&]room=)[^&]+/, '$1…'),
@@ -554,7 +635,7 @@ async function enterWorld(page, origin, seed, gfx) {
     window.__darkroomZoneTop = world.zoneTop
     return { stragglers, world, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
       canvas: [g.canvas.width, g.canvas.height], offset }
-  }, { hour: LOCAL_HOUR })
+  }, { hour: LOCAL_HOUR, hasZones: existsSync(join(worktree, 'src/world/terrain/elevationZones.ts')) })
 }
 
 /** Pin the camera exactly to a pose: run the chase camera's own update, then overwrite it. */
@@ -639,6 +720,10 @@ async function capturePass(context, origin, seed, mode, views) {
   const page = await context.newPage()
   const faults = []
   page.on('pageerror', e => faults.length < 8 && faults.push(e.message))
+  // The URL behind a "Failed to load resource" line: every 4xx/5xx response and failed request.
+  const failedRequests = []
+  page.on('response', r => { if (r.status() >= 400 && failedRequests.length < 50) failedRequests.push(`${r.status()} ${r.request().resourceType()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`) })
+  page.on('requestfailed', r => { if (failedRequests.length < 50) failedRequests.push(`failed(${r.failure()?.errorText ?? '?'}) ${r.resourceType()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`) })
   // Keep every error and warning, and any line that names a bake, sampled textures or validation.
   const consoleLines = []
   const notable = /\[conifers\]|sampled texture|validation|bake/i
@@ -660,12 +745,15 @@ async function capturePass(context, origin, seed, mode, views) {
   // its camera underground, high in the air or in the lake; find such views again on this world.
   const stale = poses ? await page.evaluate(({ poses, views }) => {
     const t = window.mira.terrain, out = []
+    const rec = t.data.trees, stride = window.__darkroomStride
+    const inCrown = (x, z) => { for (let i = 0; i < rec.length; i += stride) if (Math.hypot(rec[i] - x, rec[i + 2] - z) < 3 + 2.5 * rec[i + 3] - 0.5) return true; return false }
     for (const v of views) {
       const p = poses[v]; if (!p) continue
       const [x, y, z] = p.from, clearance = y - t.heightAt(x, z), body = t.liquidBodyAt(x, z)
       const wetOk = v === 'shore'
       const high = v === 'valley' || v === 'alpine' ? 25 : 6
-      if (!(clearance > 0.2 && clearance < high) || (!wetOk && body && !body.frozen)) out.push(`${v} (clearance ${clearance.toFixed(1)} m${body && !wetOk ? ', over liquid' : ''})`)
+      const crowned = inCrown(x, z)
+      if (!(clearance > 0.2 && clearance < high) || (!wetOk && body && !body.frozen) || crowned) out.push(`${v} (clearance ${clearance.toFixed(1)} m${body && !wetOk ? ', over liquid' : ''}${crowned ? ', inside a crown' : ''})`)
     }
     return out
   }, { poses, views }) : []
@@ -673,7 +761,8 @@ async function capturePass(context, origin, seed, mode, views) {
   const staleViews = new Set(stale.map(s => s.split(' ')[0]))
   if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
   // The herd's home moves between branches, so meadow is always found on this world.
-  for (const dynamic of ['meadow', 'treeline']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
+  // Trees and herds change from branch to branch, so views framed on them are found on every run.
+  for (const dynamic of ['meadow', 'treeline', 'fir', 'grove', 'snowwall']) if (poses?.[dynamic] && views.includes(dynamic)) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== dynamic))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
@@ -691,6 +780,12 @@ async function capturePass(context, origin, seed, mode, views) {
     try {
       if (view === 'meadow') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
+      if (view === 'meadow') log(`DEER  seed=${seed} ${mode} ${await page.evaluate(() => {
+        const g = window.mira.game, w = g.scene.getObjectByName('Sierra wildlife'), v = new (g.camera.position.constructor)()
+        const deer = (w?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
+        if (!deer.length) return 'no deer in the scene'
+        return deer.map(n => { n.getWorldPosition(v); const d = v.distanceTo(g.camera.position); v.project(g.camera); const inside = Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1; return n.name + (inside ? ' in frame' : ' out of frame') + ' at ' + d.toFixed(0) + ' m' }).join(', ')
+      })}`)
       if (opts.clip) await recordClip(page, seed, mode, view)
       else await snap(page, join(out, file))
       frames.push({ view, file, pose })
@@ -702,8 +797,9 @@ async function capturePass(context, origin, seed, mode, views) {
   const seen = new Map()
   for (const line of consoleLines) seen.set(line, (seen.get(line) ?? 0) + 1)
   for (const [line, n] of seen) log(`CONSOLE seed=${seed} ${mode}${n > 1 ? ` x${n}` : ''} ${line.slice(0, 400)}`)
+  for (const line of new Set(failedRequests)) log(`REQUEST seed=${seed} ${mode} ${line.slice(0, 300)}`)
   await page.close()
-  return { seed, mode, scene, stamp, frames, faults, console: consoleLines }
+  return { seed, mode, scene, stamp, frames, faults, console: consoleLines, failedRequests }
 }
 
 async function recordClip(page, seed, mode, view) {
