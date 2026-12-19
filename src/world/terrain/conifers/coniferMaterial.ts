@@ -20,6 +20,9 @@ export function coniferMaterial(atlas: THREE.Texture): THREE.MeshStandardNodeMat
     map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
   })
   material.name = 'Conifer sprays'
+  // Where the scene pass is multisampled (desktop), spray edges resolve to partial coverage
+  // instead of flickering on and off; three keeps it off on single-sample targets (phones).
+  material.alphaToCoverage = true
   material.normalNode = normalViewGeometry
   material.opacityNode = sprayOpacity(atlas)
   useSubsurfaceLighting(material, attribute('leaf', 'float'), LEAF_TINT, false)
