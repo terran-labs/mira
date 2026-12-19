@@ -753,7 +753,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
             path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
-            if (path && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+            // A swimmer never touches the bed it passes over.
+            if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
             if (path) break
           }
           if (!path) { failed = to; break }
