@@ -109,6 +109,11 @@ export interface GroupSpec {
   maxSlope: number
   /** How far its stops keep from trunks and rocks, metres: the reach of a crown over a tall animal. */
   canopy?: number
+  /**
+   * A swimming group: water at least this many metres deep is its ground and dry land is
+   * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
+   */
+  swim?: number
 }
 
 export interface CreatureWorld {
@@ -224,9 +229,11 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
     const cx = x0 + (i + .5) * cell, cz = z0 + (j + .5) * cell
     const dx = cx - x, dz = cz - z
     shore[k] = h < world.water ? 0 : far
-    let open = Number.isFinite(h) && h > world.water + .06 && dx * dx + dz * dz < radius * radius
-      && i > 0 && j > 0 && i < n - 1 && j < n - 1
-    if (open) {
+    const swim = spec.swim
+    let open = Number.isFinite(h) && (swim === undefined ? h > world.water + .06 : h < world.water - swim)
+      && dx * dx + dz * dz < radius * radius && i > 0 && j > 0 && i < n - 1 && j < n - 1
+    if (open && swim !== undefined) open = world.clear?.(cx, cz, cell * .75) ?? true
+    else if (open) {
       const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
         Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
       open = rise <= maxSlope * cell && (world.clear?.(cx, cz, cell * .75) ?? true)

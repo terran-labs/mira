@@ -240,6 +240,12 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
   const species = member.spec.species, scale = member.spec.scale, count = species.legs.length
   const bob = ride.bob, rock = ride.rock
   out.yaw = Math.atan2(-out.hz, out.hx)
+  if (!count) {
+    // A swimmer has no feet: it rides the surface it was given as the ground.
+    out.pitch = rock; out.roll = 0
+    out.y = ground(out.x, out.z) + bob
+    return
+  }
 
   // The body follows the ground it stands over, sampled under its shoulders, haunches and
   // flanks. That is smooth in where the animal is, so the trunk never twitches with a footfall;
