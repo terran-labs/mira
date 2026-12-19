@@ -1137,6 +1137,17 @@ export const aerialRayleigh = defineParam<number>({
   id: 'weather.aerialRayleigh', label: 'Aerial perspective: blue air', group: 'Weather', scope: 'world',
   default: 0.5, min: 0, max: 2, step: 0.05,
 })
+/**
+ * How much of the sky's colour its fill light keeps in the shade (#762). The sky light that
+ * reaches a face the sun misses was the zenith's own saturated blue, so shaded rock read cold
+ * blue-teal, worst on phones. Clear-day shade is cooler than sunlight but not saturated blue:
+ * below 1 the fill moves toward its own brightness, leaning a little warm. 1 is the light as it
+ * was; a world setting, so everyone in a room sees the same shade.
+ */
+export const skyFillSaturation = defineParam<number>({
+  id: 'sky.fillSaturation', label: 'Sky fill colour in shade', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
 /** Share of the sky's own Mie haze (dust, vapour) that stands between the camera and the land. */
 export const aerialMie = defineParam<number>({
   id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
