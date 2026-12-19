@@ -26,7 +26,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
-import { sierraFern, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub } from './sierraUndergrowth'
+import { sierraFern, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './sierraUndergrowth'
 import { seaLevel } from '../seaLevel'
 
 // ---------------------------------------------------------------------------------------
@@ -102,7 +102,7 @@ export interface LayerSpec {
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
-  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter'
+  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward'
   /**
    * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
    * level's `cover.undergrowth` row as well as its flowers row.
@@ -1518,8 +1518,15 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     // is never called for them.
     ...(shore ? [{
       geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true,
-      n: 64, spacing: 1.6, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.6,
+      // 96 x 1.6 m: out to about 77 m at full reach, so the banks seen across a cove carry their drifts.
+      n: 96, spacing: 1.6, share: 0.5, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }, { geometry: sierraRush(), far: sierraRush(true) },
+        { geometry: sierraShrub(false, true), far: sierraShrub(true, true) }],
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.85,
+      grow() {},
+    }, {
+      // Short sward under and between the clumps, only near the camera (96 x 0.4 m: about 19 m).
+      n: 96, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
     }, {
       n: 64, spacing: 1.6, geometry: sierraLitter(), far: sierraLitter(true), forestFloor: 'litter' as const, undergrowth: true,

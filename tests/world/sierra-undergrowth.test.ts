@@ -11,7 +11,7 @@ describe('Sierra undergrowth', () => {
       expect(layers.some((spec) => spec.undergrowth || spec.forestFloor === 'under' || spec.forestFloor === 'litter'), `look ${look}`).toBe(false)
     }
     const glacial = FLORA[2].layers(510, true).filter((spec) => spec.undergrowth)
-    expect(glacial.map((spec) => spec.forestFloor).sort()).toEqual(['litter', 'under'])
+    expect(glacial.map((spec) => spec.forestFloor).sort()).toEqual(['litter', 'sward', 'under'])
   })
 
   it('keeps every undergrowth and meadow shape under the plant height cap', () => {
