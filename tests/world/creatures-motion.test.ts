@@ -31,6 +31,16 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
   expect(herd.stops.some(stop => stop.activity === 'drink'), 'a shore stop').toBe(true)
 
   const dt = 1 / 30, frames = Math.ceil(herd.cycle / dt) + 30
+  // Nobody walks through anybody.
+  const all = herd.members.map(() => newCreaturePose(4))
+  for (let frame = 0; frame < frames; frame += 3) {
+    for (const [m] of herd.members.entries()) creaturePose(plan, 0, m, 1_800_000_000 + frame * dt, ground, all[m])
+    for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
+      const room = .45 * (herd.members[a].spec.species.radius * herd.members[a].spec.scale + herd.members[b].spec.species.radius * herd.members[b].spec.scale)
+      const gap = Math.hypot(all[a].x - all[b].x, all[a].z - all[b].z)
+      if (gap < room) throw Error(`Members ${a} and ${b} overlap at ${gap.toFixed(2)} m, seed ${seed}, frame ${frame}`)
+    }
+  }
   const start = 1_800_000_000
   const hip = { x: 0, y: 0, z: 0 }
   for (const [m, member] of herd.members.entries()) {
@@ -53,7 +63,7 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
         const moved = Math.hypot(pose.x - old.x, pose.z - old.z)
         walked += moved
         const fastest = member.spec.species.fast.speed * scale
-        if (moved > fastest * dt * 1.2 + 1e-6) throw Error(`Body jumped ${moved} m, ${label}`)
+        if (moved > fastest * dt * 1.3 + 1e-6) throw Error(`Body jumped ${moved} m, ${label}`)
         // The body may climb as fast as the ground does, and no faster.
         if (Math.abs(pose.y - old.y) > .03 + 1.5 * moved) throw Error(`Body height jumped ${pose.y - old.y} over ${moved} m, ${label}`)
         let turn = Math.abs(pose.yaw - old.yaw)

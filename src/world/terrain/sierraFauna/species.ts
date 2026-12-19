@@ -25,16 +25,16 @@ export const MULE_DEER: SpeciesSpec = {
 }
 
 /** Where the arrival pad is kept clear of animals, local Sierra metres. */
-export const SIERRA_PAD_KEEP_OUT = { x: 0, z: 23, radius: 9.5 }
+export const SIERRA_PAD_KEEP_OUT = { x: 0, z: 23, radius: 17 }
 
 export const SIERRA_DEER_FAMILY: GroupSpec = {
   id: 1,
   home: { x: 9, z: 3, radius: 40 },
-  // The doe leads. Her fawn dawdles and trots to catch up; the buck follows at his own pace.
+  // The doe leads. Her fawn sets off a moment late and trots to keep up; the buck follows.
   members: [
-    { species: MULE_DEER, scale: .91, lag: 0, hurries: false },
-    { species: MULE_DEER, scale: .57, lag: 1.6, hurries: true },
-    { species: MULE_DEER, scale: 1.01, lag: 2.6, hurries: false },
+    { species: MULE_DEER, scale: .91, lag: 0, side: 0 },
+    { species: MULE_DEER, scale: .57, lag: 1.6, side: .95 },
+    { species: MULE_DEER, scale: 1.01, lag: 3.6, side: 2.1 },
   ],
   stops: 5,
   drinks: true,

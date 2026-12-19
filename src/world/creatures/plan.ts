@@ -77,8 +77,8 @@ export interface MemberSpec {
   scale: number
   /** Seconds this member waits after the leader sets off. */
   lag: number
-  /** Whether it catches up at its fast gait. */
-  hurries: boolean
+  /** Metres out from the leader's line it walks, on whichever side keeps clear of the leader's next turn. The lag puts it behind. */
+  side: number
 }
 
 export interface GroupSpec {
@@ -212,6 +212,13 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
       const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
         Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
       open = rise <= maxSlope * cell && (world.clear?.(cx, cz, cell * .75) ?? true)
+      if (open) {
+        // A ledge narrower than a cell hides between cell centres: look half a cell out too.
+        const q = cell * .5
+        const lip = Math.max(Math.abs(world.ground(cx - q, cz) - h), Math.abs(world.ground(cx + q, cz) - h),
+          Math.abs(world.ground(cx, cz - q) - h), Math.abs(world.ground(cx, cz + q) - h))
+        open = lip <= maxSlope * q * 1.5
+      }
     }
     clearance[k] = open ? far : 0
   }
@@ -477,37 +484,38 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   }
   if (stops.length < 2) return stand(home)
 
-  // Each member's own spot at each stop: the leader on the stop, the rest beside it.
-  function spots(): number[][] {
-    return stops.map((stop, s) => {
-      const taken: number[] = []
-      for (let m = 0; m < members.length; m++) {
-        if (!m) { taken.push(stop.cell); continue }
-        const sx = stop.cell % g.n, sz = (stop.cell - sx) / g.n
-        const span = Math.ceil((2.4 * widest + 1.2) / g.cell)
-        let pick = -1, score = Infinity
-        for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
-          const x = sx + dx, z = sz + dz
-          if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
-          const k = z * g.n + x
-          if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
-          let free = true, nearest = Infinity
-          for (let o = 0; o < taken.length; o++) {
-            const d = Math.sqrt((cellX(g, k) - cellX(g, taken[o])) ** 2 + (cellZ(g, k) - cellZ(g, taken[o])) ** 2)
-            if (d < radii[m] + radii[o] + .3) free = false
-            nearest = Math.min(nearest, d - radii[m] - radii[o])
-          }
-          const value = Math.abs(nearest - .55) + .5 * unit(k, 40 + m * 8 + s, seed)
-          if (free && value < score) { score = value; pick = k }
-        }
-        taken.push(pick < 0 ? stop.cell : pick)
+  // A follower's spot at a stop is its place in the formation as the leader arrives there:
+  // to its own side and a little behind, on the nearest ground it fits. It keeps that side all
+  // the way, so it never has to cross the leader to reach its spot.
+  function spot(m: number, lead: CreaturePath, taken: number[], mirror: number): number {
+    const e = lead.n - 1, member = members[m]
+    const side = mirror * member.side
+    const back = Math.min(2.5, .5 + member.lag * .5) * (radii[0] + radii[m])
+    const tx = lead.x[e] - lead.hz[e] * side - lead.hx[e] * back * .5
+    const tz = lead.z[e] + lead.hx[e] * side - lead.hz[e] * back * .5
+    const c = cellAt(g, tx, tz)
+    const sx = c < 0 ? taken[0] % g.n : c % g.n, sz = Math.floor((c < 0 ? taken[0] : c) / g.n)
+    const span = Math.ceil((2 * widest + 1.5) / g.cell)
+    let pick = -1, score = Infinity
+    for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
+      const x = sx + dx, z = sz + dz
+      if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
+      const k = z * g.n + x
+      if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      let free = true
+      for (let o = 0; o < taken.length; o++) {
+        const d = Math.sqrt((cellX(g, k) - cellX(g, taken[o])) ** 2 + (cellZ(g, k) - cellZ(g, taken[o])) ** 2)
+        if (d < radii[m] + radii[o] + .3) free = false
       }
-      return taken
-    })
+      const value = (cellX(g, k) - tx) ** 2 + (cellZ(g, k) - tz) ** 2
+      if (free && value < score) { score = value; pick = k }
+    }
+    return pick
   }
 
   for (let attempt = 0; attempt < 6 && stops.length >= 2; attempt++) {
-    const places = spots()
+    const places: number[][] = stops.map(stop => [stop.cell])
+    const mirrors: number[] = []
     let failed = -1
     const built: CreatureMember[] = []
     for (let m = 0; m < members.length && failed < 0; m++) {
@@ -515,6 +523,15 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       const need = radii[m] + .1
       const ds = Math.max(.03, .1 * scale * species.radius / .7)
       const legs: CreatureLeg[] = []
+      if (m) {
+        for (let s = 0; s < stops.length && failed < 0; s++) {
+          const arriving = built[0].legs[(s + stops.length - 1) % stops.length].path
+          const k = spot(m, arriving, places[s], mirrors[s])
+          if (k < 0) failed = s
+          else places[s].push(k)
+        }
+        if (failed >= 0) break
+      }
       const first = places[0][m]
       let x = cellX(g, first), z = cellZ(g, first)
       // Seeded first heading; the last leg's arrival replaces it on the second pass.
@@ -530,7 +547,30 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           const from = cellAt(g, x, z)
           let path: CreaturePath | undefined
           const turn = species.turnRadius * scale
+          const ahead = m ? built[0].legs[pass ? 0 : s] : undefined
+          const side = m ? mirrors[to] * member.side : 0
+          if (ahead) {
+            // A follower keeps its place beside the leader's line instead of finding its own
+            // way, so the group walks abreast and nobody passes through anybody. Where the
+            // ground beside the leader is blocked it closes in behind.
+            const lp = ahead.path, every = Math.max(1, Math.round(1 / lp.ds))
+            const gx = cellX(g, goal), gz = cellZ(g, goal)
+            const points = [x, z]
+            for (let i = 2 * every; i < lp.n - 2 * every; i += every) {
+              const f = i / (lp.n - 1), w = Math.min(1, f / .2, (1 - f) / .2)
+              const ox = (x - lp.x[0]) * (1 - f) + (gx - lp.x[lp.n - 1]) * f
+              const oz = (z - lp.z[0]) * (1 - f) + (gz - lp.z[lp.n - 1]) * f
+              for (const k of [1, .5, 0]) {
+                const px = lp.x[i] + ox * (1 - w) * k - lp.hz[i] * side * w * k
+                const pz = lp.z[i] + oz * (1 - w) * k + lp.hx[i] * side * w * k
+                if (clearanceAt(g, px, pz) >= need) { points.push(px, pz); break }
+              }
+            }
+            points.push(gx, gz)
+            path = pursue(g, points, x, z, hx, hz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
+          }
           for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
+            if (path) break
             const points = from < 0 ? undefined : route(g, from, goal, need, taut)
             if (!points) break
             points[0] = x; points[1] = z
@@ -539,12 +579,24 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (path) break
           }
           if (!path) { failed = to; break }
-          const far = path.length > species.hurryOver * scale
-          const gait = member.hurries || (far && unit(s, 60 + m, seed) < .35) ? species.fast : species.walk
-          countStrides(path, gait.stride * scale)
-          const speed = gait.speed * scale
+          // The leader sets the pace, now and then at its fast gait over a long leg. Everyone
+          // else travels at whatever speed arrives with it, so the group stays a group: a
+          // short-legged follower has to trot where the leader walks.
+          const lead = m ? built[0].legs[s] : undefined
+          let gait = species.walk, speed = gait.speed * scale
+          if (!lead) {
+            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < .25) gait = species.fast
+            speed = gait.speed * scale
+          } else {
+            speed = path.length * lead.speed / lead.path.length
+            if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
+            speed = Math.max(.6 * gait.speed * scale, Math.min(1.25 * gait.speed * scale, speed))
+          }
+          // Stride lengthens with speed, as the square root of it.
+          const stride = gait.stride * scale * Math.sqrt(speed / (gait.speed * scale))
+          countStrides(path, stride)
           const ramp = Math.min(1.1, path.length / speed)
-          const cadence = speed / (gait.stride * scale)
+          const cadence = speed / stride
           const leg: CreatureLeg = {
             path, gait, start: 0, pre: .55 / Math.max(.8, cadence), post: 1 / Math.max(1, cadence),
             move: path.length / speed + ramp, speed, ramp, to,
@@ -556,6 +608,16 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         }
       }
       built.push({ spec: member, legs, x: startX, z: startZ, hx: 1, hz: 0, seed: subSeed(seed, 700 + m) })
+      if (!m && failed < 0) {
+        // Which side the followers keep on the way to each stop: the side the leader turns
+        // away from when it leaves, so it never walks back through them.
+        for (let s = 0; s < stops.length; s++) {
+          const arriving = legs[(s + stops.length - 1) % stops.length].path, leaving = legs[s].path
+          const e = arriving.n - 1, i = Math.min(leaving.n - 1, Math.round(3 / leaving.ds))
+          const turn = arriving.hx[e] * (leaving.z[i] - leaving.z[0]) - arriving.hz[e] * (leaving.x[i] - leaving.x[0])
+          mirrors.push(turn > 0 ? -1 : 1)
+        }
+      }
     }
     if (failed < 0) {
       // The shared timetable: linger, then a window long enough for the slowest member.
@@ -566,7 +628,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
         let window = 0
         for (let m = 0; m < built.length; m++) {
           const leg = built[m].legs[s]
-          leg.start = t + members[m].lag * (.6 + .8 * unit(s, 80 + m, seed))
+          leg.start = t + members[m].lag
           window = Math.max(window, leg.start - t + leg.pre + leg.move + leg.post)
         }
         t += window + .5
