@@ -1,5 +1,5 @@
-import { lerp, pperlin, smoothstep } from './noise'
-import { sierraBasinPoint, sierraWorldPoint } from './sierraForest'
+import { hash2, lerp, pperlin, smoothstep } from './noise'
+import { SIERRA_ALDER_SPECIES, SIERRA_PLANT_HEIGHT, sierraBasinPoint, sierraIsletFootprint, sierraWorldPoint, type ShorePlantSite } from './sierraForest'
 import type { SierraBasinFrame } from './sierraBasinFrame'
 
 const clearings = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2], [-13, 0, 2]] as const
@@ -138,4 +138,41 @@ export function makeSierraShoreField(size: number, seed: number, heightAt: Heigh
     const run = smoothstep(-0.20, 0.32, region * 0.90 + patch * 0.35)
     out.shoulder = out.bank * dryCrest * (0.30 + 0.70 * run) * (1 - smoothstep(0.19, 0.66, out.gravel))
   }
+}
+
+export const SIERRA_BANK_THICKET_SLOT = 300
+export const SIERRA_BANK_THICKET_MAX = 36
+
+/**
+ * Low alder thickets on the lake's banks and headlands (#762): dry ground a little above the water
+ * with water close by, seeded and spaced along the shore. One candidate per slot; forest placement
+ * still checks the lanes, roads and its own clearances. Revision 1 and later only (stems collide):
+ * forest.ts offers them in its headland row beside sierraIsletGroveSites.
+ */
+export function sierraBankThicketSites(heightAt: (x: number, z: number) => number, seed: number, cover: number): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  const max = Math.round(SIERRA_BANK_THICKET_MAX * Math.min(1, cover * 1.6))
+  const taken: [number, number][] = []
+  const step = 8
+  for (let gz = Math.ceil(-392 / step); gz <= Math.floor(8 / step) && sites.length < max; gz++) {
+    for (let gx = -Math.floor(165 / step); gx <= Math.floor(165 / step) && sites.length < max; gx++) {
+      const bits = hash2(gx, gz, seed + 911)
+      if ((bits & 1023) / 1023 > 0.34) continue
+      const x = gx * step + (((bits >>> 10) & 255) / 255 - 0.5) * step
+      const z = gz * step + (((bits >>> 18) & 255) / 255 - 0.5) * step
+      const y = heightAt(x, z)
+      if (!(y >= SIERRA_PLANT_HEIGHT + 0.35 && y <= 6.5)) continue
+      if (sierraIsletFootprint(x, z)) continue
+      let wet = false
+      for (const [dx, dz] of LANDING_DIRECTIONS) {
+        if (heightAt(x + dx * 9, z + dz * 9) < -0.1) { wet = true; break }
+      }
+      if (!wet || taken.some(([tx, tz]) => Math.hypot(x - tx, z - tz) < 13)) continue
+      taken.push([x, z])
+      const scale = 0.3 + 0.15 * (((bits >>> 26) & 63) / 63)
+      sites.push({ slot: SIERRA_BANK_THICKET_SLOT + sites.length, x, z, scale, tree: true, species: SIERRA_ALDER_SPECIES })
+    }
+  }
+  return sites
 }

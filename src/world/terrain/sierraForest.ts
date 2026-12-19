@@ -312,14 +312,15 @@ function isletAnchors(frame: SierraBasinFrame, points: readonly (readonly [numbe
   return out
 }
 
-/** Young conifers on the islet's dry core (#762), between its two krummholz. Species as forest.ts SPECIES. */
+/** Small trees on the islet's dry core (#762), between its two krummholz. */
 const ISLET_GROVE = [[-47, -297], [-35, -311], [-44, -315], [-34, -297]] as const
-const ALPINE_FIR = 7, ALPINE_HEMLOCK = 8
+/** forest.ts SPECIES.broadleaf: drawn in Sierra worlds as a small alder, a multi-stemmed thicket below scale 0.5. */
+export const SIERRA_ALDER_SPECIES = 1
 export const SIERRA_ISLET_GROVE_SLOT = 200
 
 /**
- * Candidates for a small grove on the islet, in preference order within each slot: young firs and
- * mountain hemlocks as in the reference's wooded islets. Their stems carry colliders, so forest
+ * Candidates for a small grove on the islet, in preference order within each slot: small alders,
+ * as in the reference's wooded islets. Their stems carry colliders, so forest
  * placement offers them only to worlds made at Alpine revision 1 or later.
  */
 export function sierraIsletGroveSites(heightAt: (x: number, z: number) => number, seed: number, cover: number,
@@ -334,8 +335,8 @@ export function sierraIsletGroveSites(heightAt: (x: number, z: number) => number
   for (let slot = 0; slot < anchors.length; slot++) {
     const { x, z } = anchors[slot]
     const bits = hash2(slot, 57, seed)
-    const species = (bits & 3) === 0 ? ALPINE_HEMLOCK : ALPINE_FIR
-    const scale = 0.36 + 0.24 * (((bits >>> 4) & 255) / 255)
+    const species = SIERRA_ALDER_SPECIES
+    const scale = 0.5 + 0.3 * (((bits >>> 4) & 255) / 255)
     const phase = 2 * Math.PI * (((bits >>> 12) & 1023) / 1024)
     for (let i = 0; i < 10; i++) {
       const reach = 1.4 * Math.sqrt(i), angle = phase + i * 2.39996323
