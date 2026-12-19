@@ -34,8 +34,11 @@ export const CREATURE_PLANS = { sierraDeer: 1 } as const
 export const CREATURE_EVENT_LEAD = 0.5
 /** The room refuses a start further than this from its own clock, seconds. */
 export const CREATURE_EVENT_WINDOW = 2
-/** The longest trip the room will hold an animal for, seconds. Real trips are well under. */
-export const CREATURE_TRIP_MAX = 30
+/**
+ * The longest trip the room will hold an animal for, seconds. A fawn's visit at its slow walk,
+ * routed round trees, with seven seconds looking, has measured 35 seconds; this leaves room.
+ */
+export const CREATURE_TRIP_MAX = 60
 /** Target coordinates beyond this many quarter metres (2 km) are refused. */
 const QUARTER_LIMIT = 8000
 

@@ -47,7 +47,9 @@ it('plays one record as the same trip on two clients, at the same room times', (
       expect(proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 8)).toBe(false)
       if (!proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 7)) continue
       // Through the wire, as the room relays it.
-      const record = decodeCreatureEvent(JSON.parse(JSON.stringify(encodeCreatureEvent(sent.at(-1)!))))!
+      const wire = JSON.parse(JSON.stringify(encodeCreatureEvent(sent.at(-1)!)))
+      const record = decodeCreatureEvent(wire)!
+      expect(record, JSON.stringify(wire)).not.toBeNull()
       expect(record.start).toBeGreaterThan(now)
       const mine = creatureTrip(sender.plan, record), theirs = creatureTrip(receiver.plan, record)
       expect(mine, 'the sender can play its own record').toBeDefined()
