@@ -32,14 +32,7 @@ In practice:
   load time and improve visual quality. Choose implementation techniques for this
   browser experience and measure their results.
 - Measure before claiming a win: bytes shipped, time to first frame, frame cost.
-- **Reaffirmed for all assets, with periodic head-to-head review (19 December 2026, `#762`):**
-  Always prefer procedural in-game generation for all assets for the immediate future. In the
-  blind Alpine conifer comparison (`6 m`, `40 m`, `400 m` under matched lighting), our generated
-  fir (`0` bytes downloaded, `9,590` hero / `3,214` mid triangles, painted needle/bark atlas
-  and baked hemi-octahedral impostors) beat the pre-made spruce (`8.2 MB`, `41,432` triangles)
-  on visual quality, distant silhouettes, load speed and wire efficiency. Keep running honest
-  head-to-head comparisons whenever we face new asset classes or pre-generated tech that could
-  deliver clearly superior results, and revisit this rule as the tech evolves.
+- **Prefer procedural generation for all assets:** Default to procedural in-game generation across all asset classes for the immediate future. Keep running honest head-to-head comparisons whenever new asset classes or superior pre-generated techniques emerge, and revisit this rule as the tech evolves.
 - **Build size and zero embedded media (8 December 2026, `#476`):** Never embed video or
   animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) or dead/legacy images into the
   deployed build. Curated Welcome/About stills stay lightweight WebP files loaded strictly after
