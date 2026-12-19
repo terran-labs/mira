@@ -357,7 +357,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     const k = Math.floor(v0)
     const a = ringPoints(y0), b = ringPoints(y1)
     const startA = out.position.length / 3
-    const shadeAt = (y: number) => lerp(0.6, 1, smooth(foot, 2, y)) * (y > base ? 0.8 : 1)
+    const shadeAt = (y: number) => lerp(0.75, 1, smooth(foot, 2, y)) * (y > base ? 0.9 : 1)
     void startA
     for (let sct = 0; sct < sectors; sct++) {
       const sa = out.position.length / 3

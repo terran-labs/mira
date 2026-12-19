@@ -289,7 +289,7 @@ function drawLeafSpray(c: Canvas, tile: Rect, seed: number, o: {
 }
 
 /** Furrowed bark: vertical plates between dark fissures, broken by cross checks. */
-function drawBark(c: Canvas, tile: Rect, seed: number, plate: RGB, fissure: RGB, ridges: number, lichen = 0): void {
+function drawBark(c: Canvas, tile: Rect, seed: number, plate: RGB, fissure: RGB, ridges: number, lichen = 0, crack = 0.25): void {
   const tw = tile.w * c.res, th = tile.h * c.res
   for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
     const u = x / tw, v = y / th
@@ -297,7 +297,8 @@ function drawBark(c: Canvas, tile: Rect, seed: number, plate: RGB, fissure: RGB,
     const warp = 0.35 * pperlin(u * 4, v * 3, seed, 4, 3) + 0.12 * pperlin(u * 9, v * 11, seed + 1, 9, 11)
     const f = (u * ridges + warp * 2) % 1
     const groove = Math.abs(f - 0.5) * 2
-    const plates = smoothstep01(0.25, 0.75, groove)
+    // `crack` sets how much of the bark is fissure: lower means narrow cracks between broad plates.
+    const plates = smoothstep01(crack, 2 * crack + 0.25, groove)
     const check = smoothstep01(0.85, 0.98, Math.abs(Math.sin((v * 7 + warp * 3) * Math.PI)))
     const grain = 0.85 + 0.25 * pperlin(u * 24, v * 30, seed + 2, 24, 30)
     const t = Math.max(0, plates - check * 0.6)
@@ -336,7 +337,8 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
     dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
   })
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
-  drawBark(c, BARK.fir, 7624, srgb(0xa08273), srgb(0x3e2a22), 7, 0.55)
+  // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
+  drawBark(c, BARK.fir, 7624, srgb(0xc2b2a2), srgb(0x463429), 7, 0.55, 0.1)
   drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
   // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
   drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
