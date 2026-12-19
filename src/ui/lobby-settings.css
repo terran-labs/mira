@@ -144,13 +144,16 @@ html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-setti
 /* Player Name is a row like the section headings under it: the same type, height and inset as
    GRAPHICS or SOUND, the name itself at the right where their summaries stand (#747). */
 html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name {
-  display: flex; align-items: center; gap: 12px; flex: 0 0 auto; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; flex: 0 0 auto; box-sizing: border-box;
   min-height: var(--wi-head, 44px); margin: 0; padding: 0 11px;
   font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase;
+  /* The heading keeps one line; the field takes the rest, and drops below it only where even its
+     narrowest no longer fits beside it (a very narrow screen or a large text zoom). */
+  white-space: nowrap;
   color: var(--s3-ink); text-shadow: var(--halo-under); border: 0;
 }
 html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input {
-  flex: 1 1 auto; min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 0 2px;
+  flex: 1 1 7em; min-width: 7em; max-width: 100%; height: auto; min-height: 44px; margin: 0; padding: 0 2px;
   font: 400 15px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; text-align: right;
   color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid transparent; border-radius: 0; box-shadow: none;
 }

@@ -99,10 +99,12 @@ function shell(out: MeshOut, crown: Crown, tile: SprayTile, share: number, rings
  * A bank willow: seven to ten stems fanning up and out from one root, leafy along their
  * upper two thirds, a soft dome about `top` tall and `radius` across.
  */
-export function willowShrub(seed: number, top: number, radius: number): BufferGeometry {
+export function willowShrub(seed: number, top: number, radius: number, tile: SprayTile = 'willow'): BufferGeometry {
   const random = rng(seed * 4099 + 3)
   const out = new MeshOut()
   const crown: Crown = { center: v3(0, top * 0.52, 0), radius: v3(radius * 0.9, top * 0.55, radius * 0.9) }
+  // Leaf clusters grow with the plant: a 1.6 m willow and a 7 m alder thicket share the structure.
+  const scaleUp = Math.max(1, top / 1.65) ** 0.68
   const stems = 13 + Math.floor(random() * 4)
   for (let i = 0; i < stems; i++) {
     const az = i / stems * Math.PI * 2 + random() * 0.6
@@ -119,76 +121,116 @@ export function willowShrub(seed: number, top: number, radius: number): BufferGe
       pts.push(p)
     }
     // The wood stops short of the leaves at the tip, so no bare stick pokes out.
-    limb(out, crown, [pts[0], pts[1], add(pts[1], sub(pts[2], pts[1]), 0.9)], 0.022, 0.01)
+    limb(out, crown, [pts[0], pts[1], add(pts[1], sub(pts[2], pts[1]), 0.9)], 0.022 * scaleUp ** 1.5, 0.01 * scaleUp)
     // Leaf clusters along the upper stem: crossed pairs, the end one pointing on.
-    for (let s = 0.22; s <= 1.001; s += 0.26) {
+    for (let s = 0.16; s <= 1.001; s += 0.26 / Math.sqrt(scaleUp)) {
       const k = Math.min(2, Math.floor(s * 3)), f = s * 3 - k
       const at = add(pts[k], sub(pts[k + 1] ?? pts[k], pts[k]), f)
       const out2 = norm(add(sub(pts[3], pts[0]), v3(Math.cos(az + (random() - 0.5)), 0.2, Math.sin(az + (random() - 0.5))), 0.6))
       const size = lerp(0.6, 0.85, random()) * (0.75 + 0.25 * s)
       const tone = lerp(0.9, 1.12, random())
       const roll = random() * Math.PI
-      leafCard(out, crown, 'willow', at, out2, size, size * 0.48, roll, 0.08, tone)
-      leafCard(out, crown, 'willow', at, out2, size * 0.9, size * 0.44, roll + Math.PI / 2, 0.12, tone * 0.95)
+      leafCard(out, crown, tile, at, out2, size * scaleUp, size * 0.48 * scaleUp, roll, 0.08, tone)
+      leafCard(out, crown, tile, at, out2, size * 0.9 * scaleUp, size * 0.44 * scaleUp, roll + Math.PI / 2, 0.12, tone * 0.95)
     }
   }
-  shell(out, crown, 'willow', 0.7, 3, 7, random)
+  shell(out, crown, tile, 0.7, 3, 7, random)
   clampRadius(out, radius)
   return out.build()
 }
 
 /**
- * A small alder: a trunk to the crown base, a leader and a dozen limbs rising at 40 to 60
- * degrees, each ending in clusters of crossed leaf cards round an ellipsoidal crown.
+ * A small alder in three forms, all in the unit frame of SPECIES.broadleaf (top 8.2 m):
+ * - stems 1: one trunk, crown from about a metre up;
+ * - stems 2 or 3: a clump of trunks leaning apart, as alders grow on a bank;
+ * Its crown is two to four overlapping lobes rather than one ball, so the outline is
+ * irregular, and leaf clusters cover each lobe's outer half down to near the ground.
  */
-export function alderTree(seed: number, level: 'hero' | 'mid', stem: { height: number; radius: number; tip: number }, limit: number): BufferGeometry {
+export function alderTree(seed: number, level: 'hero' | 'mid', stem: { height: number; radius: number; tip: number }, limit: number,
+  stems = 1): BufferGeometry {
   const random = rng(seed * 6151 + 11)
   const hero = level === 'hero'
   const out = new MeshOut()
-  const top = 8.2, base = stem.height * 0.5
-  const crown: Crown = { center: v3(0, (base + top) / 2 + 0.2, 0), radius: v3(3.2, (top - base) / 2 + 0.4, 3.2) }
-  // Trunk, then a leader through the crown.
-  const trunkPts = [v3(0, -0.5, 0), v3(0.05, stem.height * 0.5, 0.02), v3(0.1, stem.height, 0.05), v3(0.12, top - 0.6, 0.1)]
-  const ringN = hero ? 8 : 6, startT = out.position.length / 3
-  trunkPts.forEach((p, i) => {
-    const r = i === 3 ? 0.05 : lerp(stem.radius, stem.tip, i / 2)
-    for (let j = 0; j <= ringN; j++) {
-      const a = j / ringN * Math.PI * 2
-      out.vertex(v3(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r), v3(Math.cos(a), 0, Math.sin(a)), 0.75, WHITE, barkUV('alder', j / ringN, (p.y + 0.5) / 9), 0)
-    }
-  })
-  for (let i = 0; i < 3; i++) for (let j = 0; j < ringN; j++) {
-    const a = startT + i * (ringN + 1) + j
-    out.quad(a, a + ringN + 1, a + ringN + 2, a + 1)
+  const top = 8.2, base = 1.1
+  const whole: Crown = { center: v3(0, (base + top) / 2, 0), radius: v3(3.4, (top - base) / 2 + 0.3, 3.4) }
+  // Lobes: off-centre ellipsoids whose union is the crown.
+  const lobes: Crown[] = []
+  const lobeCount = 3 + Math.floor(random() * 2)
+  for (let i = 0; i < lobeCount; i++) {
+    const a = random() * Math.PI * 2, d = lerp(0.6, 1.5, random())
+    // The first lobe sits low, so the crown starts near the ground on every alder.
+    const cy = i === 0 ? base + lerp(1.4, 2.0, random()) : lerp(base + 2.4, top - 1.3, random())
+    const r = lerp(2.0, 2.8, random())
+    lobes.push({ center: v3(Math.cos(a) * d, cy, Math.sin(a) * d), radius: v3(r, r * lerp(0.75, 1.0, random()), r) })
   }
-  const limbs = hero ? 20 : 14
-  for (let i = 0; i < limbs; i++) {
-    const t = (i + random() * 0.6) / limbs
-    const y = lerp(base, top - 1.4, t)
-    const az = i * 2.39996 + random() * 0.5
-    const rise = lerp(0.6, 1.1, random()) - t * 0.2
-    const length = lerp(1.8, 3.0, random()) * (1 - 0.4 * t)
-    const from = v3(0.1, y, 0.05)
-    const dir = norm(v3(Math.cos(az), rise, Math.sin(az)))
-    const end = add(from, dir, length)
-    const midP = add(add(from, dir, length * 0.5), v3(0, -0.12 * length, 0))
-    if (hero) limb(out, crown, [from, midP, end], 0.07 * (1 - 0.5 * t), 0.015)
-    // Clusters at the limb's end and along its outer half: three crossed cards each.
-    const clusters = hero ? 4 : 3
-    for (let k = 0; k < clusters; k++) {
-      const s = lerp(0.35, 1, k / Math.max(1, clusters - 1))
-      const at = add(from, dir, length * s)
-      const outward = norm(add(dir, v3(Math.cos(az + (random() - 0.5) * 1.4), lerp(-0.1, 0.5, random()), Math.sin(az + (random() - 0.5) * 1.4)), 0.8))
-      const size = lerp(0.9, 1.3, random()) * (hero ? 1 : 1.25)
-      const tone = lerp(0.88, 1.1, random())
+  // Trunks lean apart from a shared root; the first follows the collider's axis.
+  const trunks: { pts: Vec[]; r0: number }[] = []
+  for (let k = 0; k < stems; k++) {
+    const a = k / stems * Math.PI * 2 + random()
+    const lean = k === 0 ? 0.05 : lerp(0.15, 0.32, random())
+    const r0 = k === 0 ? stem.radius : stem.radius * lerp(0.55, 0.75, random())
+    // Trunks end inside the crown: no bare tip above the leaves.
+    const tipY = Math.min(top - 1.2, Math.max(...lobes.map(l => l.center.y))) - (k ? 0.6 : 0)
+    const foot = v3(Math.cos(a) * (k ? 0.18 : 0), -0.5, Math.sin(a) * (k ? 0.18 : 0))
+    const dir = v3(Math.cos(a) * Math.sin(lean), Math.cos(lean), Math.sin(a) * Math.sin(lean))
+    const pts = [0, 0.35, 0.7, 1].map(t => add(add(foot, dir, (tipY + 0.5) * t / Math.cos(lean)), v3(Math.cos(a), 0, Math.sin(a)), 0.25 * t * t * (k ? 1 : 0.3)))
+    trunks.push({ pts, r0 })
+  }
+  const ringN = hero ? 7 : 5
+  for (const { pts, r0 } of trunks) {
+    const start = out.position.length / 3
+    pts.forEach((p, i) => {
+      const r = i === pts.length - 1 ? 0.04 : lerp(r0, r0 * 0.55, i / (pts.length - 2))
+      for (let j = 0; j <= ringN; j++) {
+        const a = j / ringN * Math.PI * 2
+        out.vertex(v3(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r), v3(Math.cos(a), 0, Math.sin(a)), 0.72, WHITE,
+          barkUV('alder', j / ringN, (p.y + 0.5) / 9), 0)
+      }
+    })
+    for (let i = 0; i + 1 < pts.length; i++) for (let j = 0; j < ringN; j++) {
+      const a = start + i * (ringN + 1) + j
+      out.quad(a, a + ringN + 1, a + ringN + 2, a + 1)
+    }
+  }
+  const trunkAt = (y: number) => {
+    const { pts } = trunks[Math.floor(random() * trunks.length)]
+    const t = clamp01((y - pts[0].y) / (pts[pts.length - 1].y - pts[0].y)) * (pts.length - 1)
+    const i = Math.min(pts.length - 2, Math.floor(t))
+    return add(pts[i], sub(pts[i + 1], pts[i]), t - i)
+  }
+  // Limbs reach from the trunks into each lobe and end in leaf clusters over its surface.
+  const perLobe = hero ? 15 : 9
+  for (const lobe of lobes) {
+    for (let i = 0; i < perLobe; i++) {
+      const u = random() * Math.PI * 2, v = lerp(-0.55, 1.1, random())
+      const target = v3(lobe.center.x + Math.cos(u) * Math.cos(v) * lobe.radius.x * 0.95, lobe.center.y + Math.sin(v) * lobe.radius.y * 0.9,
+        lobe.center.z + Math.sin(u) * Math.cos(v) * lobe.radius.z * 0.95)
+      const from = trunkAt(Math.min(target.y - 0.4, lobe.center.y))
+      const midP = add(from.y > target.y ? from : from, sub(target, from), 0.5)
+      midP.y -= 0.15 * len(sub(target, from))
+      if (hero) limb(out, whole, [from, midP, target], 0.06, 0.012)
+      const outward = norm(sub(target, lobe.center))
+      const tone = lerp(0.85, 1.12, random())
+      const size = lerp(1.25, 1.75, random()) * (hero ? 1 : 1.25)
       for (let c = 0; c < (hero ? 3 : 2); c++) {
-        leafCard(out, crown, 'alder', add(at, outward, -size * 0.35), outward, size, size * 0.5, c * Math.PI / 3 + random() * 0.5, 0.2, tone)
+        leafCard(out, whole, 'alder', add(target, outward, -size * 0.45), norm(add(outward, v3(random() - 0.5, 0.2, random() - 0.5), 0.6)),
+          size, size * 0.52, c * Math.PI / 3 + random() * 0.5, 0.2, tone)
+      }
+      // A second cluster part way along the limb fills the lobe's inside.
+      if (hero || i % 2 === 0) {
+        const at = add(from, sub(target, from), 0.6)
+        leafCard(out, whole, 'alder', at, norm(add(outward, v3(0, -0.2, 0))), size * 0.85, size * 0.45, random() * Math.PI, 0.25, tone * 0.85)
       }
     }
+    shell(out, lobe, 'alder', 0.7, hero ? 3 : 2, hero ? 7 : 5, random)
   }
-  shell(out, crown, 'alder', 0.72, hero ? 5 : 4, hero ? 9 : 7, random)
   clampRadius(out, limit)
   return out.build()
+}
+
+/** A multi-stemmed alder thicket for banks: the willow's arching clump with alder leaves. */
+export function alderShrub(seed: number, top: number, radius: number): BufferGeometry {
+  return willowShrub(seed, top, radius, 'alder')
 }
 
 function clampRadius(out: MeshOut, limit: number) {

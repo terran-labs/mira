@@ -66,8 +66,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   frame: number): ImpostorAtlas {
   const t0 = performance.now()
   const n = IMPOSTOR_GRID
-  // Two rows of blocks keep the atlas near 2:1 for the usual seven or eight variants.
-  const cols = Math.ceil(geometries.length / 2)
+  // Two rows of blocks for up to eight variants, three rows beyond, keeping the atlas compact.
+  const cols = Math.ceil(geometries.length / (geometries.length > 8 ? 3 : 2))
   const rows = Math.ceil(geometries.length / cols)
   const width = cols * n * frame, height = rows * n * frame
   const make = (srgb: boolean) => {
