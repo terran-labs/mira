@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
@@ -9,6 +9,7 @@ import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
+import { ROAD_DIST_CAP } from './generate'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -356,9 +357,19 @@ export class ClipmapField {
     }
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
     // Skip morph Hermite, odd-parity floor, and collapse projection inside the non-morphing interior (~70%+ of vertices).
+    // Inset meshes (a cave's hill surface and outer rock, #762) wear this same material, so they
+    // are the slope's own ground with no second terrain program to compile. They are marked by
+    // `userData.clipmapInset` and carry `insetFrame`: their geometric normal (xyz) and how much of
+    // the atlas's volcanic, cavity and road to take there (w: 0 over a carved pit, whose atlas
+    // values describe the pit, not the hill drawn over it). The rings carry a zero frame, so both
+    // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
+    // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
+    const inset = uniform(0).onObjectUpdate(({ object }) => (object?.userData.clipmapInset ? 1 : 0))
+    const insetFrame = attribute('insetFrame', 'vec4')
+    const isInset = inset.greaterThan(0.5)
     const world: GroundNode = Fn(() => {
       const w = initial.toVar()
-      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)), () => {
+      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)).and(isInset.not()), () => {
         const morph = float(1).toVar()
         If(deltaMax.lessThan(this.morphBand.y), () => {
           morph.assign(hermite(deltaMax, this.morphBand.x, this.invMorphSpan))
@@ -510,7 +521,8 @@ export class ClipmapField {
     })().toVar()
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
+      If(isInset, () => { n.assign(insetFrame.xyz.normalize()) })
+      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)).and(isInset.not()), () => {
         const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
         const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
         const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
@@ -534,13 +546,14 @@ export class ClipmapField {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
       })
+      If(isInset, () => { out.assign(mix(vec4(0, 1, 0, ROAD_DIST_CAP), out, insetFrame.w)) })
       return out
     })().toVarying('vClipAttrs')
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     return {
-      position: vec3(local.x, fetchAnchor.add(raw), local.y),
+      position: select(isInset, positionGeometry, vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,

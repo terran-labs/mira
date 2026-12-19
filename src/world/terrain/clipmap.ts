@@ -34,6 +34,8 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.update(data)
   }
   const lattice = createClipmapLattice()
+  // Inset meshes share this material and so this vertex layout (clipmapField.ts, insetFrame); rings carry zeros.
+  const insetFrameZero = new T.BufferAttribute(new Float32Array(lattice.grid.count * 4), 4)
   const rings: T.Mesh[] = []
   const cutover = new ClipmapCutover()
   let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
@@ -47,6 +49,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     while (rings.length < levels + 4 * tiles * tiles) {
       const geometry = new T.BufferGeometry()
       geometry.setAttribute('position', lattice.grid)
+      geometry.setAttribute('insetFrame', insetFrameZero)
       geometry.setIndex(lattice.index)
       // Covered preparation can warm every object's bindings with one parked triangle.
       geometry.setDrawRange(0, 3)

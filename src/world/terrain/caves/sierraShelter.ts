@@ -58,6 +58,11 @@ export function mouthSize(distance: number): { wide: number; tall: number } {
 
 /** Half the opening's horizontal field on desktop (1440 x 900 at a vertical 62 degrees). */
 const VIEW_HALF_DEGREES = 43
+/**
+ * Sites this near the opening view's centre come first: in a phone's narrow portrait frame too,
+ * and composed rather than at the edge (the lead, 19 December 2026).
+ */
+export const VIEW_PREFER_DEGREES = 25
 
 export interface ShelterSite {
   /** The mouth's foot: the floor point at the wall's base, world metres. */
@@ -169,7 +174,7 @@ export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, 
       const offView = Math.acos(Math.max(-1, Math.min(1, (vx * frame.view.dirX + vz * frame.view.dirZ) / vl))) * 180 / Math.PI
       const inView = offView <= VIEW_HALF_DEGREES
       const distanceToPad = Math.hypot(fx - pad.x, fz - pad.z)
-      const score = (inView ? 1e4 : 0) + (opts.rank === 'sheerest'
+      const score = (offView <= VIEW_PREFER_DEGREES ? 2e4 : inView ? 1e4 : 0) + (opts.rank === 'sheerest'
         ? Math.min(rise, 120) - Math.abs(distanceToPad - SHELTER_BEST) * 0.3 - offView
         : -distanceToPad - 2 * floor)
       if (score > bestScore) {
@@ -215,7 +220,7 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
     centreX: 0, centreZ: 0,
     clearRadius: Math.ceil((length + SHELTER_APRON) / 2 + half + 4),
     seed,
-    archetype: 'cavern', kind: 'cavern',
+    archetype: 'cavern', kind: 'cavern', shelter: true,
     ...opening,
     // A flat stratified lintel reads as a granite overhang; the other profiles read as a cave.
     profile: 'karst-ledge',

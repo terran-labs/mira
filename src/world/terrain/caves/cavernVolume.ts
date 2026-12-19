@@ -457,8 +457,11 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
     vSkin[v] = skin
     vAo[v] = aoBefore(world.x, world.z)
-    const depth = smoothstep(-3, 16, distIn)
-    vOcc[v] = onFloor ? 1 - 0.62 * depth : 1 - 0.62 * depth * (1 - skin)
+    // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
+    // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
+    const depth = c.shelter ? smoothstep(-2, Math.max(4, (c.length - c.portal) * 0.6), distIn) : smoothstep(-3, 16, distIn)
+    const darkest = c.shelter ? 0.8 : 0.62
+    vOcc[v] = onFloor ? 1 - darkest * depth : 1 - darkest * depth * (1 - skin)
     // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
     // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
     // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at

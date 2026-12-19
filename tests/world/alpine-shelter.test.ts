@@ -81,3 +81,41 @@ describe('the Alpine lakeside shelter (#762)', () => {
     require('node:fs').writeFileSync('/tmp/mira762-shelter/volume.txt', `shelter at (${shelter.x.toFixed(0)}, ${shelter.z.toFixed(0)}) mouth ${(shelter.tunnelHalf * 2).toFixed(0)} x ${shelter.tunnelHeight.toFixed(0)} m, depth ${shelter.length.toFixed(0)} m, portal ${shelter.portal} m\n${report.join('\n')}\n`)
   })
 })
+
+describe('cave insets share the clipmap ground program (#762)', () => {
+  it('builds byte-identical shaders for a ring and an inset mesh, both precisions', async () => {
+    const THREE = await import('three/webgpu')
+    const { ClipmapField } = await import('../../src/world/terrain/clipmapField')
+    const { createTerrainMaterial } = await import('../../src/world/terrain/material')
+    const { createClipmapLattice } = await import('../../src/world/terrain/clipmapLattice')
+    const { shaderF16Enabled } = await import('../../src/core/shaderF16')
+    const { buildStages, shaderScopeErrors } = await import('../lib/shaderScope')
+    const s = settings(373048, 1)
+    const data = generateTerrain(373048, s)
+    for (const f16 of [false, true]) {
+      shaderF16Enabled.value = f16
+      const field = new ClipmapField()
+      field.update(data)
+      const look = createTerrainMaterial(field.nodes())
+      look.setLook(data.settings.look, false, false, 400, false, true, data.settings.alpineRelief)
+      const lattice = createClipmapLattice()
+      const ring = new THREE.BufferGeometry()
+      ring.setAttribute('position', lattice.grid)
+      ring.setAttribute('insetFrame', new THREE.BufferAttribute(new Float32Array(lattice.grid.count * 4), 4))
+      ring.setIndex(lattice.index)
+      const inset = new THREE.BufferGeometry()
+      inset.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 80, 0, 1, 80, 0, 0, 81, 0]), 3))
+      inset.setAttribute('insetFrame', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]), 4))
+      inset.setIndex([0, 1, 2])
+      const insetMesh = new THREE.Mesh(inset, look.material)
+      insetMesh.userData.clipmapInset = true
+      const a = buildStages(new THREE.Mesh(ring, look.material), THREE.WGSLNodeBuilder)
+      const b = buildStages(insetMesh, THREE.WGSLNodeBuilder)
+      expect(shaderScopeErrors(b.vertex, b.fragment, 'wgsl'), `f16=${f16}`).toEqual([])
+      expect(b.fragment).not.toMatch(/Recursion detected/)
+      expect(b.vertex === a.vertex, `f16=${f16} vertex`).toBe(true)
+      expect(b.fragment === a.fragment, `f16=${f16} fragment`).toBe(true)
+    }
+    shaderF16Enabled.value = false
+  })
+})
