@@ -2,8 +2,9 @@ import { expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forestOccupancy } from '../../src/world/terrain/forest'
+import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
+import { CREATURE_ACTIVITIES, bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
 
@@ -20,9 +21,13 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = SIERRA_PAD_KEEP_OUT
   const trees = forestOccupancy(terrain)
+  // Every collider the terrain reports near the deer: trunks and the solid granite erratics.
+  const rocks = plantSierraErratics(terrain, sampler).filter(rock => rock.solid)
+  expect(rocks.length, 'solid rocks to route round').toBeGreaterThan(0)
+  const inRock = (x: number, z: number, r: number) => rocks.some(rock => Math.hypot(rock.x - x, rock.z - z) < rock.radius + r)
   const world = {
     seed, ground, water: WATER,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r),
+    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
   }
   const plan = planCreatures(world, [SIERRA_DEER_FAMILY])
   const late = planCreatures(world, [SIERRA_DEER_FAMILY])
@@ -36,11 +41,10 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
   for (let frame = 0; frame < frames; frame += 3) {
     for (const [m] of herd.members.entries()) creaturePose(plan, 0, m, 1_800_000_000 + frame * dt, ground, all[m])
     for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
-      // Bodies are long and narrow: overlapping means close both along and across the heading.
-      const reach = herd.members[a].spec.species.radius * herd.members[a].spec.scale + herd.members[b].spec.species.radius * herd.members[b].spec.scale
-      const dx = all[b].x - all[a].x, dz = all[b].z - all[a].z
-      const along = Math.abs(dx * all[a].hx + dz * all[a].hz), across = Math.abs(dz * all[a].hx - dx * all[a].hz)
-      if (along < .8 * reach && across < .3 * reach) throw Error(`Members ${a} and ${b} overlap, ${along.toFixed(2)} m along and ${across.toFixed(2)} m across, seed ${seed}, frame ${frame}`)
+      const ra = herd.members[a].spec.species.radius * herd.members[a].spec.scale, rb = herd.members[b].spec.species.radius * herd.members[b].spec.scale
+      if (bodiesOverlap(all[a].x, all[a].z, all[a].hx, all[a].hz, .8 * ra, all[b].x, all[b].z, all[b].hx, all[b].hz, .8 * rb)) {
+        throw Error(`Members ${a} and ${b} overlap (${[a, b].map(i => `${all[i].moving ? 'moving' : 'standing'} at ${all[i].x.toFixed(1)},${all[i].z.toFixed(1)}`).join('; ')}), seed ${seed}, frame ${frame}`)
+      }
     }
   }
   const start = 1_800_000_000
@@ -59,6 +63,7 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
       if (!(ground(pose.x, pose.z) > WATER)) throw Error(`Body over water, ${label}`)
       if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the arrival pad, ${label}`)
       if (trees.overlaps(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a tree, ${label}`)
+      if (inRock(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a rock, ${label}`)
       farthest = Math.max(farthest, Math.hypot(pose.x - SIERRA_DEER_FAMILY.home.x, pose.z - SIERRA_DEER_FAMILY.home.z))
       if (pose.graze > .9 || pose.drink > .9) grazed = true
       if (frame) {
