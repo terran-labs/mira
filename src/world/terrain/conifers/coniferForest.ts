@@ -91,6 +91,9 @@ const MID_BAND = uniform(15)
 let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
 
 const CELL = 32
+/** An empty instance slot: collapsed to a point the rasteriser discards. */
+const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0)
+const EMPTY: readonly number[] = []
 const STRIDE = 8
 
 export interface ConiferView {
@@ -118,6 +121,9 @@ export class ConiferForest {
   private readonly midNear = MID_NEAR
   private readonly midBand = MID_BAND
   private readonly wasHero = new Set<number>()
+  private readonly wanted = new Map<THREE.InstancedMesh, number[]>()
+  private readonly slots = new Map<THREE.InstancedMesh, { of: Map<number, number>; free: Set<number> }>()
+  private readonly keep = new Set<number>()
   private readonly order: number[] = []
   private readonly dist: Float32Array
   private readonly m = new THREE.Matrix4()
@@ -270,7 +276,11 @@ export class ConiferForest {
       if (list) visit(list)
     }
     order.sort((a, b) => this.dist[a] - this.dist[b])
-    for (const list of [this.hero, this.mid, this.midShadow]) for (const mesh of list) mesh.count = 0
+    // Choose each tree's level, then keep every tree in the instance slot it already has
+    // while it stays at that level. Motion vectors compare a slot with its own previous
+    // matrix (three's previousInstanceMatrix), so re-sorting slots by distance each frame
+    // would show temporal anti-aliasing a tree jumping to another tree's place.
+    for (const list of this.wanted.values()) list.length = 0
     let heroes = 0
     const stats = this.stats
     stats.hero = stats.mid = stats.midShadow = stats.triangles = 0
@@ -291,20 +301,51 @@ export class ConiferForest {
         mesh = shadow ? this.midShadow[variant] : this.mid[variant]
         if (shadow) stats.midShadow++; else stats.mid++
       }
-      if (mesh.count >= mesh.instanceMatrix.count) continue
-      let x = d[o], z = d[o + 2]
-      if (size > 0) { x -= size * Math.round((x - cam.x) / size); z -= size * Math.round((z - cam.z) / size) }
-      const yaw = d[o + 3] / 2
-      this.q.set(0, Math.sin(yaw), 0, Math.cos(yaw))
-      this.m.compose(this.p.set(x, d[o + 1], z), this.q, this.s.set(d[o + 4], d[o + 5], d[o + 4]))
-      mesh.setMatrixAt(mesh.count, this.m)
-      const t = d[o + 6]
-      mesh.setColorAt(mesh.count, this.c.setRGB(t, t * 0.98, t * 0.94))
-      mesh.count++
-      stats.triangles += mesh.geometry.index!.count / 3
+      let list = this.wanted.get(mesh)
+      if (!list) this.wanted.set(mesh, list = [])
+      list.push(i)
     }
-    for (const list of [this.hero, this.mid, this.midShadow]) for (const mesh of list) {
-      if (!mesh.count) continue
+    for (const group of [this.hero, this.mid, this.midShadow]) for (const mesh of group) {
+      const want = this.wanted.get(mesh) ?? EMPTY
+      let slots = this.slots.get(mesh)
+      if (!slots) this.slots.set(mesh, slots = { of: new Map(), free: new Set() })
+      const keep = this.keep
+      keep.clear()
+      for (const i of want) keep.add(i)
+      let dirty = false
+      for (const [tree, slot] of slots.of) {
+        if (keep.has(tree)) continue
+        slots.of.delete(tree)
+        slots.free.add(slot)
+        mesh.setMatrixAt(slot, HIDDEN)
+        dirty = true
+      }
+      for (const i of want) {
+        let slot = slots.of.get(i)
+        if (slot === undefined) {
+          const reuse = slots.free.values().next()
+          if (!reuse.done) { slot = reuse.value; slots.free.delete(slot) }
+          else if (mesh.count < mesh.instanceMatrix.count) slot = mesh.count++
+          else continue
+          slots.of.set(i, slot)
+          const t = d[i * STRIDE + 6]
+          mesh.setColorAt(slot, this.c.setRGB(t, t * 0.98, t * 0.94))
+        }
+        // Rewritten every time: identical while the tree stays put, moved a world's width
+        // when the camera crosses the seam.
+        const o = i * STRIDE
+        let x = d[o], z = d[o + 2]
+        if (size > 0) { x -= size * Math.round((x - cam.x) / size); z -= size * Math.round((z - cam.z) / size) }
+        const yaw = d[o + 3] / 2
+        this.q.set(0, Math.sin(yaw), 0, Math.cos(yaw))
+        this.m.compose(this.p.set(x, d[o + 1], z), this.q, this.s.set(d[o + 4], d[o + 5], d[o + 4]))
+        mesh.setMatrixAt(slot, this.m)
+        dirty = true
+      }
+      // Give back trailing empty slots so the draw does not grow without end.
+      while (mesh.count > 0 && slots.free.has(mesh.count - 1)) slots.free.delete(--mesh.count)
+      stats.triangles += want.length * mesh.geometry.index!.count / 3
+      if (!dirty || !mesh.count) continue
       mesh.instanceMatrix.clearUpdateRanges()
       mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
       mesh.instanceMatrix.needsUpdate = true
