@@ -458,12 +458,21 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
   const lake = frame ? nominal(frame.lake.centre) : { x: 0, z: -185 }
   const fromLake = frame
     ? (x: number, z: number) => {
-      // frame.toLocal without allocating: offsets on the world tile, then the inverse turn.
+      // Distance on the lake's ellipse, which lies along the turned basin axis. Take the
+      // nearest of the neighbouring tile copies in that metric: picking the copy by world
+      // axes first leaves a straight step 1024 m from the lake, a ruler-straight wall.
       const span = TILE * stretch, hx = frame.heading.x, hz = frame.heading.z
-      let dx = x * stretch - frame.origin.x, dz = z * stretch - frame.origin.z
+      const centre = frame.lake.centre
+      let dx = x * stretch - centre.x, dz = z * stretch - centre.z
       dx -= span * Math.floor((dx + span / 2) / span); dz -= span * Math.floor((dz + span / 2) / span)
-      const lx = -dx * hz + dz * hx, lz = -(dx * hx + dz * hz)
-      return norm2(lx, (lz + 185) * .72) / stretch
+      let best = Infinity
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const ox = dx + i * span, oz = dz + j * span
+        const lx = -ox * hz + oz * hx, lz = -(ox * hx + oz * hz)
+        const e = lx * lx + lz * .72 * lz * .72
+        if (e < best) best = e
+      }
+      return Math.sqrt(best) / stretch
     }
     : (x: number, z: number) => norm2(image(x - lake.x), image(z - lake.z) * .72)
   const jitter = (n: Pt, j: number) => unit(n.x - n.z * j, n.z + n.x * j)
@@ -733,7 +742,7 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
     // The ridgeline is a road: its flanks keep their broad form.
     for (let at = 80 * r(30000 + chains.length * 997), k = 0; !ridgeline && at < length && k < 64; k++) {
       const u = r(30001 + chains.length * 997 + k * 3), v = r(30002 + chains.length * 997 + k * 3), w = r(30003 + chains.length * 997 + k * 3)
-      features.push({ at, width: 60 + 160 * u * u, depth: w < .7 ? 15 + 45 * v : -(10 + 25 * v) })
+      features.push({ at, width: 60 + 160 * u * u, depth: w < .7 ? 30 + 30 * v : -(10 + 25 * v) })
       at += 90 + 420 * r(30004 + chains.length * 997 + k * 3) * r(30005 + chains.length * 997 + k * 3) + 40
     }
     chains.push({
@@ -1011,7 +1020,7 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
           const f = fs[q], gap = Math.abs(base - f.at)
           if (gap > f.width) continue
         // A V in plan, deepest at its axis, fading in below the crest and out at its toe.
-          cut += f.depth * (1 - smooth(f.width * .05, f.width * .5, gap)) * smooth(8, 50, out) * (1 - smooth(200, 200 + 300 * reachOf, out))
+          cut += f.depth * (1 - smooth(f.width * .05, f.width * .5, gap)) * smooth(3, 22, out) * (1 - smooth(200, 200 + 300 * reachOf, out))
         }
       }
       const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out - cut
