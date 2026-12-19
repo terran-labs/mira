@@ -32,7 +32,7 @@ const baked = new WeakMap<Float32Array, { key: string; field: Float32Array | nul
 
 /** Per-cell canopy, n × n for the atlas's n = resolution − 1 cells, or null off the Sierra forest. */
 export function bakeCanopyCover(data: CanopyWorld): Float32Array | null {
-  if (!isSierra(data) || !data.trees?.length) return null
+  if (!data.settings || !isSierra(data) || !data.trees?.length) return null
   const key = `${data.resolution}:${data.cell}:${data.size}`
   const hit = baked.get(data.trees)
   if (hit && hit.key === key) return hit.field
