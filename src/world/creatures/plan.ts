@@ -236,7 +236,11 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
     else if (open) {
       const rise = Math.max(Math.abs(height[k - 1] - h), Math.abs(height[k + 1] - h),
         Math.abs(height[k - n] - h), Math.abs(height[k + n] - h))
-      open = rise <= maxSlope * cell && (world.clear?.(cx, cz, cell * .75) ?? true)
+      // Steepness is the whole gradient, not the worse of two axes: a diagonal slope is
+      // steeper than either reading.
+      const gx = (height[k + 1] - height[k - 1]) / (2 * cell), gz = (height[k + n] - height[k - n]) / (2 * cell)
+      open = rise <= maxSlope * cell * 1.2 && gx * gx + gz * gz <= maxSlope * maxSlope
+        && (world.clear?.(cx, cz, cell * .75) ?? true)
       if (open) {
         // A ledge narrower than a cell hides between cell centres: look half a cell out too.
         const q = cell * .5
@@ -358,6 +362,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean): 
 function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, hz: number,
   turn: number, look: number, ds: number, need: number, shy = 0): CreaturePath | undefined {
   const count = points.length / 2
+  const startX = hx, startZ = hz
   const cum = [0]
   for (let i = 1; i < count; i++) {
     cum.push(cum[i - 1] + Math.sqrt((points[2 * i] - points[2 * i - 2]) ** 2 + (points[2 * i + 1] - points[2 * i - 1]) ** 2))
@@ -430,6 +435,8 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     const inv = 1 / Math.sqrt(dx * dx + dz * dz)
     path.hx[i] = dx * inv; path.hz[i] = dz * inv
   }
+  // It sets off on exactly the heading it stood on, so standing and stepping off agree.
+  path.hx[0] = startX; path.hz[0] = startZ
   return path
 }
 
