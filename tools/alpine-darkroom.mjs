@@ -438,42 +438,45 @@ function discoverPoses(names, hints = {}) {
     if (best) poses.wallfoot = best.pose; else notes.wallfoot = 'No level floor with a wall rising 40 to 60 m ahead'
   }
   if (names.includes('meadow')) {
-    // The deer family walks a planned round (fauna.creatures.groups[0].stops on branches that have
-    // it). Frame the stop where they drink, from the land side; without a plan, frame where the
-    // deer stood at entry. The pad stays out of the line of sight.
+    // The deer family walks a planned round (fauna.creatures.groups[0]). Pick a short leg whose
+    // whole walk, for every member, fits in frame, and stand side-on to it 10 to 13 m out at
+    // standing eye height, with no crown or ground between the camera and any point of any
+    // member's path. The clip runs from a few seconds before the doe steps off to a few seconds
+    // after the last member arrives. Branches without a plan get no meadow pose.
     const herd = window.mira.terrain.fauna?.creatures?.groups?.[0]
-    const stops = herd?.stops ?? []
-    const deer = window.__darkroomDeer ?? []
-    const foci = []
-    if (stops.length) {
-      const drink = stops.filter(st => st.activity === 'drink')
-      for (const st of [...drink, ...stops.filter(st => st.activity !== 'drink')]
-        .map(st => ({ st, d: Math.hypot(st.x - lakeC[0], st.z - lakeC[1]) + (st.activity === 'drink' ? 0 : 1000) })).sort((a, b) => a.d - b.d))
-        foci.push({ x: st.st.x, z: st.st.z, from: 'plan', activity: st.st.activity })
-    } else if (deer.length) {
-      foci.push({ x: deer.reduce((t, d) => t + d[0], 0) / deer.length, z: deer.reduce((t, d) => t + d[2], 0) / deer.length, from: 'entry' })
+    const members = herd?.members ?? []
+    const legsN = members[0]?.legs?.length ?? 0
+    const pathPts = (leg, k) => { const p = leg.path, n = p.n ?? p.x.length; return [0, 0.25, 0.5, 0.75, 1].slice(0, k).map(f => { const i = Math.min(n - 1, Math.round(f * (n - 1))); return [p.x[i], p.z[i]] }) }
+    const candidates = []
+    for (let i = 0; i < legsN; i++) {
+      const legs = members.map(m => m.legs[i]).filter(Boolean)
+      if (legs.length !== members.length) continue
+      const pts = legs.flatMap(l => pathPts(l, 5))
+      const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cz = pts.reduce((a, q) => a + q[1], 0) / pts.length
+      const d0 = legs[0].path, n0 = d0.n ?? d0.x.length
+      let dx = d0.x[n0 - 1] - d0.x[0], dz = d0.z[n0 - 1] - d0.z[0]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
+      // Extent along and across the line of travel, over every member's path.
+      let along = 0, across = 0
+      for (const [x, z] of pts) { along = Math.max(along, Math.abs((x - cx) * dx + (z - cz) * dz)); across = Math.max(across, Math.abs((x - cx) * -dz + (z - cz) * dx)) }
+      const begin = Math.min(...legs.map(l => l.start)), finish = Math.max(...legs.map(l => l.start + l.move))
+      if (along > 7 || across > 4 || finish - begin > 26 || legs[0].move < 2.5) continue
+      candidates.push({ i, cx, cz, dx, dz, along, pts, begin, finish, legs })
     }
-    if (foci.length) {
-      const offPad = (ax, az, bx, bz) => {
-        const vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, ((pad.x - ax) * vx + (pad.z - az) * vz) / (vx * vx + vz * vz)))
-        return Math.hypot(ax + vx * t - pad.x, az + vz * t - pad.z) > 18
+    candidates.sort((a, b) => a.along - b.along)
+    search:
+    for (const c of candidates) for (const dist of [11, 12, 10, 13]) for (const side of [1, -1]) {
+      const ex = c.cx - c.dz * side * dist, ez = c.cz + c.dx * side * dist
+      if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 20 || !openEye(ex, ez, 2)) continue
+      const eye = [ex, h(ex, ez) + 1.6, ez]
+      for (const [x, z] of c.pts) for (const up of [0.5, 1.2]) {
+        const at = [x, h(x, z) + up, z]
+        if (!clear(eye, at) || !crownsClear(eye, at)) continue search
       }
-      const tgt = [lakeC[0], surface + 1.5, lakeC[1]]
-      search:
-      for (const f of foci) for (const margin of [4, 2]) for (const dist of [20, 25, 16, 30]) for (const off of [0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 0, 1.4, -1.4, 1.8, -1.8]) {
-        const fx = f.x, fz = f.z, fa = Math.atan2(fx - lakeC[0], -(fz - lakeC[1]))
-        const fs = shoreAt(fa), ft = fs ? [fs.x, surface + 1.5, fs.z] : tgt
-        const ex = fx + Math.sin(fa + off) * dist, ez = fz - Math.cos(fa + off) * dist
-        if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 22 || !openEye(ex, ez, margin)) continue
-        if (!offPad(ex, ez, ft[0], ft[2])) continue
-        const eye = [ex, h(ex, ez) + 1.6, ez], at = [fx, h(fx, fz) + 1, fz]
-        if (clear(eye, at) && crownsClear(eye, at)) {
-          poses.meadow = { from: eye, target: [fx * 0.7 + ft[0] * 0.3, h(fx, fz) + 1.2, fz * 0.7 + ft[2] * 0.3], fov: 58, focus: [+fx.toFixed(1), +fz.toFixed(1)], focusFrom: f.from, activity: f.activity ?? null, distance: dist, margin }
-          break search
-        }
-      }
-      if (!poses.meadow) notes.meadow = 'No dry open eye 16 to 30 m from any deer stop with a clear line'
-    } else notes.meadow = 'No deer plan or deer in the scene at entry'
+      poses.meadow = { from: eye, target: [c.cx, h(c.cx, c.cz) + 0.9, c.cz], fov: 45, leg: c.i, walkFrom: +c.begin.toFixed(1), walkTo: +c.finish.toFixed(1),
+        clipSeconds: Math.ceil(c.finish - c.begin + 7), focus: [+c.cx.toFixed(1), +c.cz.toFixed(1)], distance: dist, extent: +(2 * c.along).toFixed(1) }
+      break
+    }
+    if (!poses.meadow) notes.meadow = herd ? `No leg of ${legsN} fits side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
   }
   if (names.includes('treeline')) {
     // The highest trees: the top 3% by base height, and the densest 30 m clump among them. Stand on
@@ -646,25 +649,84 @@ async function enterWorld(page, origin, seed, gfx) {
  * are left as they are.
  */
 async function stageHerd(page, pose, clip) {
-  return page.evaluate(async ({ focus, clip }) => {
+  // Move the day clock the herd walks on (the sun is frozen separately). A clip starts 3 s
+  // before the first member steps off on the framed leg; a still lands mid-walk.
+  return page.evaluate(async ({ pose, clip }) => {
     const m = window.mira, herd = m.terrain.fauna?.creatures?.groups?.[0]
-    const legs = herd?.members?.[0]?.legs
-    if (!legs?.length || !focus) return 'no herd plan on this branch; deer as found'
+    if (!herd || pose.leg == null) return 'no herd plan; deer as found'
     const day = await import('/src/world/sky/dayCycle.ts')
     const mod = (x, d) => ((x % d) + d) % d
-    // The leg that ends nearest the framed stop.
-    let i = 0, best = Infinity
-    legs.forEach((leg, k) => { const p = leg.path, n = p.n ?? p.x.length; const d = Math.hypot(p.x[n - 1] - focus[0], p.z[n - 1] - focus[1]); if (d < best) { best = d; i = k } })
-    const next = legs[(i + 1) % legs.length]
-    // Clip: the doe steps off two seconds in. Still: five seconds before she leaves the stop.
-    const at = clip ? legs[i].start - 2 : next.start - 5
+    const at = clip ? pose.walkFrom - 3 : (pose.walkFrom + pose.walkTo) / 2
     const base = day.dayNow()
     const shift = mod(at - (base + herd.phase), herd.cycle)
     const real = () => performance.timeOrigin / 1000 + performance.now() / 1000
     const offset = base - real() + shift
     day.setDayClock(() => real() + offset)
-    return `leg ${i} of ${legs.length} ends ${best.toFixed(1)} m from the framed stop; clock moved ${shift.toFixed(0)} s (${clip ? 'doe steps off 2 s into the clip' : 'family at the stop'})`
-  }, { focus: pose.focus, clip })
+    return `leg ${pose.leg}: walk ${pose.walkFrom}..${pose.walkTo} s of a ${herd.cycle.toFixed(0)} s round; clock moved ${shift.toFixed(0)} s (${clip ? 'family steps off 3 s into the clip' : 'mid-walk'})`
+  }, { pose, clip })
+}
+
+/**
+ * Is each deer really visible? From its world bounding box: projected height at least 8% of the
+ * frame, centre inside the central 80%, and no ground or conifer crown between the camera and
+ * three body points (centre, shoulder, low chest). Returns one line per deer and a pass flag.
+ */
+async function deerVisibility(page) {
+  return page.evaluate(() => {
+    const m = window.mira, g = m.game, cam = g.camera, t = m.terrain
+    const wildlife = g.scene.getObjectByName('Sierra wildlife')
+    const deer = (wildlife?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
+    if (!deer.length) return { pass: false, lines: ['no deer in the scene'] }
+    const V = cam.position.constructor
+    const rec = t.data.trees, stride = window.__darkroomStride
+    const blocked = (a, b) => {
+      const len = a.distanceTo(b), n = Math.max(4, Math.ceil(len / 0.75))
+      for (let i = 1; i < n; i++) { // ground
+        const s = i / n, x = a.x + (b.x - a.x) * s, z = a.z + (b.z - a.z) * s, y = a.y + (b.y - a.y) * s
+        if (t.heightAt(x, z) > y + 0.05) return 'ground'
+      }
+      for (let k = 0; k < rec.length; k += stride) { // crowns: radius 3 + 2.5 x scale, top 4 + 12 x scale
+        const R = 3 + 2.5 * rec[k + 3], top = rec[k + 1] + 4 + 12 * rec[k + 3]
+        if (Math.abs(rec[k] - a.x) > len + R || Math.abs(rec[k + 2] - a.z) > len + R) continue
+        for (let i = 1; i < n; i++) {
+          const s = i / n, x = a.x + (b.x - a.x) * s, z = a.z + (b.z - a.z) * s, y = a.y + (b.y - a.y) * s
+          if (Math.hypot(rec[k] - x, rec[k + 2] - z) < R && y < top && y > rec[k + 1] - 1) return 'crown'
+        }
+      }
+      return null
+    }
+    let pass = true
+    const lines = deer.map(node => {
+      node.updateWorldMatrix(true, true)
+      // Bounds from every mesh under the node, in world space.
+      let min = new V(Infinity, Infinity, Infinity), max = new V(-Infinity, -Infinity, -Infinity)
+      node.traverse(o => {
+        if (!o.isMesh || !o.geometry) return
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+        const bb = o.geometry.boundingBox
+        for (let c = 0; c < 8; c++) {
+          const v = new V(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyMatrix4(o.matrixWorld)
+          min.min(v); max.max(v)
+        }
+      })
+      if (!Number.isFinite(min.x)) return (pass = false, `${node.name}: no mesh`)
+      let sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity, behind = false
+      for (let c = 0; c < 8; c++) {
+        const v = new V(c & 1 ? max.x : min.x, c & 2 ? max.y : min.y, c & 4 ? max.z : min.z).project(cam)
+        if (v.z > 1) behind = true
+        sx0 = Math.min(sx0, v.x); sx1 = Math.max(sx1, v.x); sy0 = Math.min(sy0, v.y); sy1 = Math.max(sy1, v.y)
+      }
+      const height = (sy1 - sy0) / 2, cx = (sx0 + sx1) / 2, cy = (sy0 + sy1) / 2
+      const centre = new V().addVectors(min, max).multiplyScalar(0.5)
+      const points = [centre, new V(centre.x, max.y - 0.15 * (max.y - min.y), centre.z), new V(centre.x, min.y + 0.35 * (max.y - min.y), centre.z)]
+      const hits = points.map(p => blocked(cam.position, p)).filter(Boolean)
+      const ok = !behind && height >= 0.08 && Math.abs(cx) <= 0.8 && Math.abs(cy) <= 0.8 && hits.length === 0
+      if (!ok) pass = false
+      const px = ((cx + 1) / 2 * 100).toFixed(0), py = ((1 - cy) / 2 * 100).toFixed(0)
+      return `${node.name}: ${ok ? 'VISIBLE' : 'NOT VISIBLE'} height ${(height * 100).toFixed(1)}% at (${px}%, ${py}%) ${cam.position.distanceTo(centre).toFixed(1)} m${hits.length ? ' blocked by ' + [...new Set(hits)].join('+') : ''}${behind ? ' behind camera' : ''}`
+    })
+    return { pass, lines }
+  })
 }
 
 async function pinCamera(page, pose) {
@@ -780,13 +842,12 @@ async function capturePass(context, origin, seed, mode, views) {
     try {
       if (view === 'meadow') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
-      if (view === 'meadow') log(`DEER  seed=${seed} ${mode} ${await page.evaluate(() => {
-        const g = window.mira.game, w = g.scene.getObjectByName('Sierra wildlife'), v = new (g.camera.position.constructor)()
-        const deer = (w?.children ?? []).filter(n => /deer|doe|fawn|buck/i.test(n.name ?? ''))
-        if (!deer.length) return 'no deer in the scene'
-        return deer.map(n => { n.getWorldPosition(v); const d = v.distanceTo(g.camera.position); v.project(g.camera); const inside = Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1; return n.name + (inside ? ' in frame' : ' out of frame') + ' at ' + d.toFixed(0) + ' m' }).join(', ')
-      })}`)
-      if (opts.clip) await recordClip(page, seed, mode, view)
+      if (view === 'meadow' && !opts.clip) {
+        const vis = await deerVisibility(page)
+        for (const line of vis.lines) log(`DEER  seed=${seed} ${mode} still: ${line}`)
+        if (!vis.pass) { exitCode = 1; log(`FAIL  seed=${seed} ${mode} meadow: a deer is not visible in the still`) }
+      }
+      if (opts.clip) await recordClip(page, seed, mode, view, pose)
       else await snap(page, join(out, file))
       frames.push({ view, file, pose })
       if (!opts.clip) log(`FRAME ${join(out, file)} ${stamp} ${((Date.now() - t) / 1000).toFixed(1)}s`)
@@ -802,20 +863,46 @@ async function capturePass(context, origin, seed, mode, views) {
   return { seed, mode, scene, stamp, frames, faults, console: consoleLines, failedRequests }
 }
 
-async function recordClip(page, seed, mode, view) {
+async function recordClip(page, seed, mode, view, pose) {
   const dir = join(out, `clip-${seed}-${mode}-${view}`)
   await mkdir(dir, { recursive: true })
-  const until = Date.now() + opts.seconds * 1000
-  let n = 0
+  // A meadow clip lasts as long as the framed walk needs (3 s before, 4 s after), at least --seconds.
+  const seconds = view === 'meadow' && pose?.clipSeconds ? Math.min(40, Math.max(opts.seconds, pose.clipSeconds)) : opts.seconds
+  const until = Date.now() + seconds * 1000
+  let n = 0, midChecked = false
   const t0 = Date.now()
+  const checks = []
+  const check = async label => {
+    if (view !== 'meadow') return
+    const vis = await deerVisibility(page)
+    checks.push({ label, ...vis })
+    for (const line of vis.lines) log(`DEER  seed=${seed} ${mode} ${label} frame ${n}: ${line}`)
+  }
+  await check('first')
   while (Date.now() < until && left() > 8000) {
     await snap(page, join(dir, `f${String(n++).padStart(4, '0')}.jpg`), 'jpeg')
+    if (!midChecked && Date.now() - t0 >= seconds * 500) { midChecked = true; await check('middle') }
   }
-  const fps = Math.max(1, n / ((Date.now() - t0) / 1000))
+  await check('last')
+  const elapsedS = (Date.now() - t0) / 1000
+  const fps = Math.max(1, n / elapsedS)
   const mp4 = join(out, `clip-${seed}-${mode}-${view}.mp4`)
   const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', fps.toFixed(2), '-i', join(dir, 'f%04d.jpg'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', mp4], { stdio: 'inherit' })
   const [code] = await once(ff, 'exit')
-  log(`CLIP  ${code === 0 ? mp4 : dir} ${n} frames at ${fps.toFixed(1)} fps over ${((Date.now() - t0) / 1000).toFixed(1)}s (real time; game clock running)`)
+  // A 3x2 grid of six frames spread over the clip, for a human to look at.
+  const picks = [0, 1, 2, 3, 4, 5].map(k => Math.round(k * (n - 1) / 5))
+  const grid = join(out, `clip-${seed}-${mode}-${view}-grid.jpg`)
+  const inputs = picks.flatMap(k => ['-i', join(dir, `f${String(k).padStart(4, '0')}.jpg`)])
+  const filter = picks.map((_, k) => `[${k}]scale=640:-2[v${k}]`).join(';') +
+    `;[v0][v1][v2]hstack=3[r0];[v3][v4][v5]hstack=3[r1];[r0][r1]vstack[g]`
+  const gf = spawn('ffmpeg', ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filter, '-map', '[g]', '-frames:v', '1', grid], { stdio: 'inherit' })
+  const [gcode] = await once(gf, 'exit')
+  log(`CLIP  ${code === 0 ? mp4 : dir} ${n} frames at ${fps.toFixed(1)} fps over ${elapsedS.toFixed(1)} s of real time (game clock running)`)
+  if (gcode === 0) log(`GRID  ${grid} (left to right, top to bottom: ${picks.map(k => `frame ${k} at ${(k / fps).toFixed(1)} s`).join(', ')})`)
+  if (view === 'meadow' && checks.some(c => !c.pass)) {
+    exitCode = 1
+    log(`FAIL  seed=${seed} ${mode} meadow clip: a deer failed the visibility test at the ${checks.filter(c => !c.pass).map(c => c.label).join(', ')} check`)
+  }
 }
 
 /** One HTML sheet and one stitched PNG per seed: the reference first, then every view. */
