@@ -13,6 +13,7 @@ import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
+import { FaunaBatch } from './batch'
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from './species'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -164,7 +165,9 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
   const palette = materials(mobile)
-  const ctx = { mobile, palette, random:randomStream(seed ^ 0x72beaf) }
+  // Every sculpted part of every animal goes into one shared draw per material.
+  const batch = new FaunaBatch()
+  const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
@@ -201,6 +204,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     return {member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:poses()*36}
   })
   const deerRange = mobile ? 60 : 110
+  const deerNear = mobile ? 16 : 30, smallNear = mobile ? 5 : 9
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
   const smallPlan = planCreatures({
@@ -273,6 +277,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     }
     actors.push({root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10})
   }
+  batch.build(group,palette.fur,palette.polished,!mobile)
   markStaticCurveTree(group)
   const previous = camera.position.clone()
   let last = 0
@@ -348,6 +353,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < deerRange*deerRange
+      // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
+      root.userData.level = distance > deerNear*deerNear ? 1 : 0
       if (!root.visible) {
         deer.quietSince = undefined
         for (const patch of deer.hooves) patch.visible = false
@@ -392,6 +399,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       creaturePose(smallPlan,animal.group,animal.index,shown,land,pose)
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < range*range
+      root.userData.level = distance > smallNear*smallNear ? 1 : 0
       if (!root.visible) { animal.quietSince = undefined; continue }
       // Like the deer, a small animal looks up at a quiet visitor only while it is standing.
       const curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
@@ -414,6 +422,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const { root, radius, range, phase, animate } = actor
       const distance = eye.distanceToSquared(root.position)
       root.visible = distance < range*range
+      root.userData.level = distance > 4*smallNear*smallNear ? 1 : 0
       if (!root.visible) {
         actor.quietSince = undefined
         if (!actor.swimmer) continue
@@ -444,9 +453,11 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       animate(seconds+phase,curiosity,turn,seconds,depth)
     }
+    batch.sync()
   }
   function dispose() {
     group.removeFromParent()
+    batch.dispose()
     if (ripple) unregisterAcrossWater(ripple)
     for (const deer of herd) {
       unregisterAcrossWater(deer.shade)
