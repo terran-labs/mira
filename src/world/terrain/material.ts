@@ -2687,7 +2687,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
               // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
               If(talusAmount.greaterThan(0.002), () => {
-                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile, windScoured))
+                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile, windScoured,
+                  worldFootprintSq.sqrt()))
                 out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
               })
             })

@@ -9,11 +9,24 @@ import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
+import { insetSinkLevels } from './terrainInsets'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
 export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
-function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float32Array; relief: number } {
+/**
+ * Terrain insets (#762): the top two bits of the alpha channel (2^22 and 2^23, above MICRO_FLAG) carry
+ * a lattice point's sink level, 0 to 3 (terrainInsets.ts insetSinkLevels): how many cells round the
+ * point an inset draws itself. The whole word stays below 2^24, exact in a float.
+ */
+export const HOLE_FLAG = 2 ** 22
+/**
+ * How far a hidden vertex is sunk (m). Its cells are drawn by the inset over it, and the rim cells
+ * keep their outer corners, so this only has to put the hidden grid below anything seen through the
+ * inset's own surface: under the pit's floor and the rock's lowest wall.
+ */
+export const HOLE_SINK = 40
+function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): { rgba: Float32Array; relief: number } {
   const row = data.resolution
   const n = row - 1
   const isPow2 = (n & (n - 1)) === 0, mask = n - 1
@@ -133,6 +146,8 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
     if (heights[i] > top) top = heights[i]
   }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
+  const sink = holes ? insetSinkLevels(data) : null
+  if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
     const baked = bakeCavity(data)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
@@ -154,8 +169,8 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
  * second channel carries the baked occlusion and cavity; the shader is told by ClipmapField.cavity.
  */
-export function packClipmap(data: TerrainData, cavity = false): Float32Array {
-  return packClipmapWithRelief(data, cavity).rgba
+export function packClipmap(data: TerrainData, cavity = false, holes = false): Float32Array {
+  return packClipmapWithRelief(data, cavity, holes).rgba
 }
 
 export interface ClipmapUpdateOptions {
@@ -184,6 +199,12 @@ export class ClipmapField {
   readonly harmonics = uniform(new T.Vector2())
   /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
   relief = 0
+  /**
+   * 1 while the atlas carries inset sink levels (#762): set by whoever also draws the insets' own
+   * surfaces (ProceduralTerrain, with the Caverns system), through setInsetHoles. A field with no
+   * cavern meshes over it never sinks anything.
+   */
+  readonly holes = uniform(0)
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
@@ -213,7 +234,7 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    const packed = packClipmapWithRelief(data, wantCavity)
+    const packed = packClipmapWithRelief(data, wantCavity, this.holes.value > 0.5)
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
@@ -284,6 +305,16 @@ export class ClipmapField {
     this._cavityPending = false
     this.cavity.value = 1
     this.revision++
+  }
+
+  /**
+   * Sink the grid under cells the terrain's insets draw themselves (#762). Call before update(),
+   * or the atlas is packed again now. Only for a field whose insets are drawn (the Caverns system).
+   */
+  setInsetHoles(on: boolean): void {
+    if (this.disposed || (this.holes.value > 0.5) === on) return
+    this.holes.value = on ? 1 : 0
+    if (this.data) this.update(this.data)
   }
 
   dispose(): void {
@@ -373,7 +404,11 @@ export class ClipmapField {
     const sample = interpolateTri(corner, b, c).toVar()
     // Unpack flags lazily inside their active LOD branches so outer clipmap rings skip smooth/micro
     // unpacking completely, and normal decoding only strips flags on the 3 active triangle corners.
-    const unpackMicro = (p: GroundNode) => p.w.mul(1 / MICRO_FLAG).floor()
+    const unpackMicro = (p: GroundNode) => {
+      const m = p.w.mul(1 / MICRO_FLAG).floor()
+      return m.sub(m.mul(0.5).floor().mul(2))
+    }
+    const unpackSink = (p: GroundNode) => p.w.mul(1 / HOLE_FLAG).floor()
     const unpackSmooth = (p: GroundNode) => {
       const m = p.w.mul(1 / MICRO_FLAG).floor()
       return p.w.sub(m.mul(MICRO_FLAG)).mul(1 / SMOOTH_FLAG).floor()
@@ -402,6 +437,17 @@ export class ClipmapField {
             .clamp(aR.min(b.r).min(c.r).min(dR), aR.max(b.r).max(c.r).max(dR))
           y.addAssign(clamp(surface.sub(sample.x), -0.01, 0.01))
         })
+      })
+      // Terrain insets (#762): a vertex under cells an inset draws itself is sunk out of the way, so
+      // the hidden grid neither doubles the inset's surface nor casts its shadow. A vertex sinks only
+      // where every cell its triangles can reach is hidden: two of its own spacings, as a morph to the
+      // parent ring doubles them, in cells, at least one. Level-0 corners never move, so the rim cells
+      // keep their outer edges and no sunk triangle crosses ground the grid still draws.
+      If(this.holes.greaterThan(0.5), () => {
+        const reach = step.mul(2).mul(this.invCell).sub(1e-3).ceil().max(1).toVar()
+        const hidden = interpolateTri(unpackSink(corner).greaterThanEqual(reach).toFloat(),
+          unpackSink(b).greaterThanEqual(reach).toFloat(), unpackSink(c).greaterThanEqual(reach).toFloat())
+        y.subAssign(hidden.mul(HOLE_SINK))
       })
       return y
     })().toVar()
