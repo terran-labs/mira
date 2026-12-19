@@ -326,14 +326,17 @@ export const sierraBasinPass: TerrainPass = {
           // floor beyond eases to a periodic meadow so the tile's seam stays exact.
           const core = norm(x, (z + 160) * .75)
           const far = 6 + 16 * noise((x / half + 1) * 4, (z / half + 1) * 4, data.seed + 77, 8)
+          const mountain = rock(x / stretch, z / stretch)
           let floor = far, keep = 1
           if (core < 520) {
             const near = shape(x, z)
             const t = smooth(330, 520, core)
             floor = lerp(near, far, t)
-            keep = lerp(smooth(2, 30, -wet.inside), 1, t) * smooth(58, 140, norm(x, z - pad.z))
+            // Mountain ground eases up from the shore over a run that grows with its height,
+            // so the far shore climbs as a slope instead of standing as a wall at the water.
+            keep = lerp(smooth(2, Math.min(180, 30 + 2.2 * mountain), -wet.inside), 1, t) * smooth(58, 140, norm(x, z - pad.z))
           }
-          y = floor + rock(x / stretch, z / stretch) * keep
+          y = floor + mountain * keep
         } else if (relief && useRelief === 1) {
           y = relief(x, z)
         } else {
