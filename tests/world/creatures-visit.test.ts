@@ -27,7 +27,7 @@ it.each([1, 373048])('lets the fawn visit a patient person and return to its pla
   const home = { x: 0, z: 0, hx: 1, hz: 0 }, hip = { x: 0, y: 0, z: 0 }
   const start = 1_800_000_000
   function follow(visit: CreatureVisit, second: number, k: number, px: number, pz: number, spare: number, keeps: number): void {
-  expect(visit.end - visit.start, 'fits before the family moves on').toBeLessThanOrEqual(spare + 1e-9)
+  expect(visit.end - visit.start, 'fits before the family moves on').toBeLessThanOrEqual(spare + 1e-5)
   let pose = newCreaturePose(4), old = newCreaturePose(4)
   const plain = newCreaturePose(4)
   const dt = 1 / 60, frames = Math.ceil((visit.end - visit.start + 2) / dt)

@@ -57,7 +57,7 @@ import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
-import { setWorldPeople, type WorldPerson } from './world/people'
+import { setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
@@ -973,6 +973,17 @@ async function main(): Promise<void> {
       landPeople.push({ id, x: q.x, y: q.y, z: q.z })
     }
     return landPeople
+  })
+  // Every vehicle, bots included: an animal makes room for anything that passes close and fast.
+  const landVehicles: WorldPerson[] = []
+  setWorldVehicles(() => {
+    landVehicles.length = 0
+    const p = slot.current.body.translation()
+    landVehicles.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
+    if (net) for (const [id, r] of net.remotes) { const q = r.vehicle.body.translation(); landVehicles.push({ id, x: q.x, y: q.y, z: q.z }) }
+    // Bots this client drives are not among the remotes; any id that cannot collide will do.
+    bots.vehicles.forEach((bot, i) => { const q = bot.body.translation(); landVehicles.push({ id: -1 - i, x: q.x, y: q.y, z: q.z }) })
+    return landVehicles
   })
   // Phone home and study links share one local visit slot. The slot is cheap to keep in Game;
   // the flight and craft modules load only when a player asks to see one.

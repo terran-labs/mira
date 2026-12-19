@@ -9,7 +9,7 @@ import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../../creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
-import { worldPeople, type WorldPerson } from '../../people'
+import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
@@ -282,8 +282,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   markStaticCurveTree(group)
   const previous = camera.position.clone()
   let last = 0
-  // How long each person has been unhurried, by id. Only a person can be a patient visitor:
-  // bots are not in the list, and a vehicle passing at speed earns nothing.
+  // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
+  // passing close and fast is made room for; only a person can be a patient visitor.
   const calm = new Map<number, { x: number; z: number; since: number; speed: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
@@ -305,7 +305,9 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     // Offline, in the lab and in tests there is nobody but the camera.
     let people = worldPeople()
     if (!people.length) { self.x = eye.x; self.y = eye.y; self.z = eye.z; people = alone }
-    for (const person of people) {
+    let vehicles = worldVehicles()
+    if (!vehicles.length) vehicles = people
+    for (const person of vehicles) {
       const was = calm.get(person.id)
       if (!was) { calm.set(person.id,{x:person.x,z:person.z,since:seconds,speed:0}); continue }
       const moved = Math.hypot(person.x-was.x,person.z-was.z)
@@ -339,7 +341,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
       // further notice of it.
-      if (!deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of people) {
+      if (!deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
         if ((calm.get(person.id)?.speed ?? 0) < 5 || Math.hypot(person.x-pose.x,person.z-pose.z) > 7) continue
         deer.aside = shown+6
         const spare = creatureStanding(plan,0,index,shown,standing)-3
