@@ -296,6 +296,16 @@ export function sierraHeathMat(): THREE.BufferGeometry {
     const tip = r01(i + 3, 29) < 0.4 ? tawny : sedge
     b.tri([cx - oz * w, -0.015, cz + ox * w], [cx + oz * w, -0.015, cz - ox * w], [cx + ox * h * 0.45, h, cz + oz * h * 0.45], [root, root, tip], [0, 0, 1], 1)
   }
+  // Thatch: last year's sedge blades lying out from the mat a little off the ground, so seen from
+  // standing height, looking down, the turf covers the soil instead of showing it between blades.
+  const thatch = C(0x7a6a42), thatchPale = C(0x9a8656)
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.7 * r01(i + 7, 43), ox = Math.cos(a), oz = Math.sin(a)
+    const r0 = 0.05 + 0.12 * r01(i + 8, 31), len = 0.14 + 0.06 * r01(i + 9, 59), w = 0.016
+    const bx = ox * r0, bz = oz * r0
+    b.tri([bx - oz * w, 0.012, bz + ox * w], [bx + oz * w, 0.012, bz - ox * w], [bx + ox * len, 0.03 + 0.02 * r01(i, 23), bz + oz * len],
+      [thatch, thatch, i % 3 ? thatch : thatchPale], [0.1, 0.1, 0.4], 1)
+  }
   for (let s = 0; s < 8; s++) {
     // A heather sprig: a short dark stem of tiny leaves, sometimes a bell at its tip.
     const a = 2.39996 * (s * 3 + 1), r = 0.36 * Math.sqrt((s + 0.5) / 8)

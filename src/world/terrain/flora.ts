@@ -1543,7 +1543,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // on a 0.8 m grid that reaches about 45 m, so a bank seen across the water carries them.
       n: 112, spacing: 0.8, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, undergrowth: true,
       shapes: [fern!, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.7,
-      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.9,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
     }, {
       // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
