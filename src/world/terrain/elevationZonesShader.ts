@@ -272,22 +272,28 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     const amount = max(scree.mul(foot).mul(max(w.y.mul(0.85), w.z)), fell).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
-      // Fall line: the normal's horizontal part points downhill.
-      const run = vec2(up.x, up.z)
-      const down = run.div(max(run.length(), float(1e-3))).toVar()
       const xz = vec2(float(vec3(p).x), float(vec3(p).z)).toVar()
-      const along = xz.dot(down)
-      const across = xz.dot(vec2(down.y.negate(), down.x))
       const steep = smoothstep(0.08, 0.2, slope).toVar()
       // Each pattern fades out before it is small enough on screen to alias (the pixel's world footprint, measured by
-      // the caller in uniform control flow): at a few hundred metres fine streaks became horizontal moire on a cone.
+      // the caller in uniform control flow).
       const px = max(float(footprint), float(1e-4)).toVar()
       const seen = (size: number) => float(1).sub(smoothstep(size * 0.15, size * 0.35, px))
-      // Streaks down the fall line on scree: broad fans about 40 m apart that hold at a distance, finer runs about 8 m
-      // apart close up; plain patches on the flat fell-field.
-      const stretch = mix(float(1), float(0.15), steep)
-      const fans = mx_noise_float(vec2(across.mul(0.025), along.mul(stretch.mul(0.025))).add(vec2(7.7, 1.3)))
-      const runs = mx_noise_float(vec2(across.mul(0.12), along.mul(stretch.mul(0.12))).add(vec2(3.1, 9.7))).mul(seen(8))
+      // Streaks down the fall line, drawn on the face's own plane as the granite does: across the slope by a world
+      // axis (z on faces turned toward x, x on faces turned toward z, blended near the diagonal), down it by height.
+      // Never project world position onto the per-pixel normal: at a kilometre from the origin its small wobbles
+      // swing the coordinate by metres and the streaks break into horizontal bands.
+      const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
+      const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
+      const height = float(vec3(p).y)
+      const stretch = mix(float(1), float(0.15), steep).toVar()
+      const onFace = (freq: number, offset: number) => mix(
+        mx_noise_float(vec2(xz.x.mul(freq), height.mul(stretch.mul(freq))).add(vec2(offset, 1.3))),
+        mx_noise_float(vec2(xz.y.mul(freq), height.mul(stretch.mul(freq))).add(vec2(offset, 4.9))), facingX)
+      // Broad fans about 40 m apart that hold at a distance; finer runs about 8 m apart close up.
+      const fans = onFace(0.025, 7.7)
+      const runs = float(0).toVar()
+      const runsSeen = seen(8).toVar()
+      If(runsSeen.greaterThan(0.001), () => { runs.assign(onFace(0.12, 3.1).mul(runsSeen)) })
       const streak = fans.mul(0.55).add(runs.mul(0.45))
       const blocks = mx_noise_float(xz.mul(0.32).add(vec2(float(mid).mul(0.6), 1.7))).mul(seen(3)).toVar()
       const near = float(1).sub(smoothstep(30, 90, vec3(p).sub(vec3(eye)).length())).toVar()
