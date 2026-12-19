@@ -60,7 +60,7 @@ async function main() {
     return
   }
 
-  const material = coniferMaterial(atlas)
+  const material = coniferMaterial(atlas, q.has('relief') ? Number(q.get('relief')) : undefined)
   // Bank plants share the lab: ?form=willow (1.65 m shrub) or ?form=alder (8 m tree).
   const shrub = (q.get('form') ?? '') as string
   const stems = Number(q.get('stems') ?? 1)
@@ -134,7 +134,11 @@ async function main() {
   let sunDir = light === 'back' ? sunFrom(0.35, -1, 0.42) : sunFrom(0.6, 1, 0.75)
   let shadowSpan = 30
 
-  if (view === 'shrub') {
+  if (view === 'bark') {
+    place(hero, 0, 0)
+    camera.position.set(0.4, 1.6, 2.6)
+    camera.lookAt(0, 2.2, 0)
+  } else if (view === 'shrub') {
     place(hero, 0, 0)
     place(hero, 3.2, -2.5, 1.3, 0.8)
     camera.position.set(0.5, 1.6, 5.5)
