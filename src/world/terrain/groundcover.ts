@@ -934,6 +934,8 @@ class Layer {
   private readonly glacialStone: boolean
   /** The launch pad in this world's basin frame. */
   private readonly pad: { x: number; z: number; radius: number }
+  /** The glacial lake's waterline drifts, which grow down to the shingle's dry line. */
+  private readonly glacialEdge: boolean
   /** On the glacial lake, cover may grow on steeper banks than elsewhere. */
   private readonly glacialSlope: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
@@ -1036,6 +1038,7 @@ class Layer {
     const glacial = isGlacialBasin(sampler.data)
     this.glacialGrass = this.kind === 'grass' && glacial
     this.glacialStone = spec.forestFloor === 'stone' && glacial
+    this.glacialEdge = glacial && spec.forestFloor === 'edge'
     this.glacialSlope = glacial && !spec.motes && spec.forestFloor !== 'stone' && spec.forestFloor !== 'litter'
     const count = spec.n * spec.n
     this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
@@ -1812,7 +1815,7 @@ class Layer {
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    const dryMargin = this.glacialStone ? SIERRA_SHINGLE_DRY : this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN
+    const dryMargin = this.glacialStone || this.glacialEdge ? SIERRA_SHINGLE_DRY : this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN
     // The lake's banks and headlands carry turf, sedge and rushes on slopes to about 50 degrees (#762).
     if (y < sea + dryMargin || y > this.maxHeight || UP.y < (this.glacialSlope ? (this.spec.forestFloor === 'under' ? 0.5 : 0.6) : 0.84)) return false
     const worldSize = data.size, halfWorld = this.halfSize
@@ -3071,6 +3074,9 @@ export class GroundCover implements System {
     const driftPeriod = Math.max(1, Math.round(data.size / 24))
     const driftScale = driftPeriod / data.size
     const meadowGrass = sierraMeadowGrass.value
+    // Waterline drift lanes: about 50 m wavelength, so drifts run some twenty to thirty metres.
+    const edgePeriod = Math.max(1, Math.round(data.size / 48))
+    const edgeScale = edgePeriod / data.size
     const underAmount = sierraUndergrowth.value
     // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
     // grass gathers into continuous patches with bare soil only between some of them.
@@ -3107,6 +3113,32 @@ export class GroundCover implements System {
             shoreField(x, z, ground.y, sea, shore)
             forestFloor?.(x, z, floor)
             const pick = unit(hash, 11)
+            if (spec.forestFloor === 'edge') {
+              // Waterline drifts (#762): ferns and sedge massed from the edge of the water to about
+              // 4 m inland (1.1 m above it on the gentle bank toe), in seeded drifts some twenty to
+              // thirty metres long with open lanes to the water between them.
+              const rise = ground.y - sea
+              if (shore.open || rise > 1.3 || shore.gravel > 0.75) return 0
+              const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
+              const drift = smoothstep(-0.04, 0.22, lane)
+              if (drift <= 0) return 0
+              // Only where open water lies within about 5 m.
+              const wet = sea - 0.05
+              if (!(this.heightAtBound(x + 5, z) < wet || this.heightAtBound(x - 5, z) < wet
+                || this.heightAtBound(x, z + 5) < wet || this.heightAtBound(x, z - 5) < wet)) return 0
+              const heart = 0.6 + 0.4 * smoothstep(0.22, 0.45, lane)
+              const chance = Math.min(0.9, 0.9 * drift * heart * underAmount * (1 - 0.6 * smoothstep(0.4, 0.75, shore.gravel)))
+              if (unit(hash, 22) >= chance) return 0
+              // Sedge right at the water and on gravel; ferns massing just above it.
+              const sedge = unit(hash, 6) < 0.25 + 0.55 * (1 - smoothstep(0.25, 0.7, rise)) + 0.4 * shore.gravel
+              plant.shape = sedge ? 1 : 0
+              const r = unit(hash, 2)
+              const scale = sedge ? 0.95 + 0.4 * r : 1.1 + 0.4 * r
+              if (!sierraDryFootprint(this.heightAtBound, x, z, (sedge ? 0.15 : 0.3) * scale, sea + 0.12, frame)) return 0
+              plant.scale = scale
+              setTint(plant, sedge ? 0xeeeedc : floor.dry > 0.5 ? 0xf0ecca : 0xe2f2d6, 0.16, hash)
+              return 0
+            }
             if (spec.forestFloor === 'bankSward') {
               // Bank sward (#762): a coarser, longer-reaching mat on the lake's banks only, so a bank
               // seen from the water at 15 to 40 m reads as grass rather than spaced tufts on soil.

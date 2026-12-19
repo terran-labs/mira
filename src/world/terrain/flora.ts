@@ -102,7 +102,7 @@ export interface LayerSpec {
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
-  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward'
+  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
   /**
    * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
    * level's `cover.undergrowth` row as well as its flowers row.
@@ -1533,6 +1533,13 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // full reach, scaled by the level's cover.reach).
       n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
+      grow() {},
+    }, {
+      // Waterline drifts: dense fern and sedge masses from the water's edge to about 4 m inland,
+      // on a 0.8 m grid that reaches about 45 m, so a bank seen across the water carries them.
+      n: 112, spacing: 0.8, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, undergrowth: true,
+      shapes: [fern!, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.7,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.9,
       grow() {},
     }, {
       // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
