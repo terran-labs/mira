@@ -4,20 +4,20 @@
  * Generation is pure (a seed and settings in, arrays out), so the result is the same as the
  * main thread's. One request at a time, answered with the arrays transferred.
  *
- * It also meshes rock bricks (#762, rock/brickWorker.ts): a request with `type: 'rockBrick'`
- * carries its own patch of the grid, so it needs no world from an earlier request.
+ * It also lays out and meshes rock bricks (#762, rock/brickWorker.ts): a `rockLayout` or
+ * `rockBrick` request carries its own copy of the grid, so it needs no world from an earlier one.
  */
 import { generateTerrain } from './generate'
-import { isRockBrickRequest, meshRockBrick, type RockBrickRequest } from './rock/brickWorker'
+import { answerRockRequest, isRockBrickRequest, type RockBrickRequest, type RockLayoutRequest } from './rock/brickWorker'
 import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
 
 interface Request { key: string; seed: number; settings: TerrainSettings }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RockBrickRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RockBrickRequest | RockLayoutRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (isRockBrickRequest(event.data)) {
     try {
-      const { reply, transfer } = meshRockBrick(event.data)
+      const { reply, transfer } = answerRockRequest(event.data)
       scope.postMessage(reply, transfer)
     } catch (error) {
       scope.postMessage({ key: event.data.key, error: String(error) })

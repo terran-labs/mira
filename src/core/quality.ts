@@ -307,6 +307,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // Rock bricks (issue 762, src/world/terrain/rock/brickParams.ts): granite cliff rock under a hard
+  // triangle budget, finest lattice and reaches in metres. Every level draws at least 4 m rock in
+  // reach, because the rock collides on every level. Proposals until measured on the reference phone.
+  'terrain.rockBrickTriangles': [12_000, 20_000, 40_000, 70_000, 110_000, 160_000],
+  'terrain.rockBrickFinest': [4, 4, 2, 1, 1, 1],
+  'terrain.rockBrickNear': [0, 0, 0, 50, 80, 110],
+  'terrain.rockBrickMiddle': [0, 0, 120, 160, 200, 260],
+  'terrain.rockBrickFar': [140, 200, 260, 320, 400, 480],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -387,6 +395,12 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  // Rock bricks (issue 762): High on the reference phone is over its GPU budget already.
+  'terrain.rockBrickTriangles': [8_000, 12_000, 20_000, 40_000, 70_000, 100_000],
+  'terrain.rockBrickFinest': [4, 4, 4, 2, 1, 1],
+  'terrain.rockBrickNear': [0, 0, 0, 0, 40, 60],
+  'terrain.rockBrickMiddle': [0, 0, 0, 100, 140, 180],
+  'terrain.rockBrickFar': [100, 140, 180, 220, 280, 340],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)

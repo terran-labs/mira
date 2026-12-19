@@ -41,6 +41,7 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { RockBricks } from './rock/RockBricks'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
@@ -242,6 +243,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   readonly caverns: Caverns
+  /** Granite rock on Sierra cliffs (#762, rock/RockBricks.ts). */
+  readonly rockBricks: RockBricks
   private readonly cascadeFerns: ArchipelagoFerns
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
   private readonly caveRock: CaveRock
@@ -411,6 +414,7 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
+    this.rockBricks = game.add(new RockBricks(game.scene, game.world, this.sampler, game.camera, this.caveRock), 'Rock bricks')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
@@ -579,6 +583,7 @@ export class ProceduralTerrain implements Terrain {
     this.caves.syncColliders(px, pz, otherBodies)
     this.arches.syncColliders(px, pz)
     this.caverns.syncColliders(px, pz, otherBodies)
+    this.rockBricks.syncColliders(px, pz, otherBodies)
     this.grottos.syncColliders(px, pz, otherBodies)
     this.succulents.syncColliders(px, pz, otherBodies)
     this.marsRocks.syncColliders(px, pz, otherBodies)
@@ -1015,6 +1020,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.rockBricks.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
       this.grottos.rebuild()
@@ -1801,6 +1807,7 @@ export class ProceduralTerrain implements Terrain {
     this.succulents.setDrawDistance(wideDraw)
     this.arches.setDrawDistance(objFar)
     this.caverns.setDrawDistance(objFar)
+    this.rockBricks.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
@@ -1955,6 +1962,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
+    this.game.remove(this.rockBricks)
     setSkyAccessGrids([], 0)
     this.game.remove(this.cascadeFerns)
     this.game.remove(this.grottos)

@@ -12,13 +12,13 @@
  * out from the farthest end, and a collider is only ever made for a drawn cube (S3b), so nothing
  * stands in the way that cannot be seen.
  *
- * Levels follow src/core/quality.ts LEVELS: Minimal, Low, Medium, High, Cinematic, Ultra. These
- * numbers are proposals until measured on the reference phone and become PRESET_TABLE rows with
- * registry parameters in S3b (docs/PERFORMANCE-STANDARDS.md).
+ * The numbers are the levels' (src/core/quality.ts, the rock bricks block), through the registry
+ * (brickParams.ts). They are proposals until measured on the reference phone.
  *
  * Pure: no three.js.
  */
 import type { BrickVoxel } from './brickField'
+import { rockBrickFar, rockBrickFinest, rockBrickMiddle, rockBrickNear, rockBrickTriangles } from './brickParams'
 
 export interface BrickLevelBudget {
   /** Triangles every drawn rock cube together may carry. */
@@ -30,18 +30,19 @@ export interface BrickLevelBudget {
   middleReach: number
   /** Beyond this no rock is drawn (the height grid and the shader carry the cliff). */
   farReach: number
-  /** Milliseconds of meshing the worker may be given each frame. */
-  buildMsPerFrame: number
 }
 
-export const BRICK_LEVEL_BUDGETS: readonly BrickLevelBudget[] = [
-  { triangles: 12_000, finest: 4, nearReach: 0, middleReach: 0, farReach: 140, buildMsPerFrame: 2 },
-  { triangles: 20_000, finest: 4, nearReach: 0, middleReach: 0, farReach: 200, buildMsPerFrame: 2 },
-  { triangles: 40_000, finest: 2, nearReach: 0, middleReach: 120, farReach: 260, buildMsPerFrame: 3 },
-  { triangles: 70_000, finest: 1, nearReach: 50, middleReach: 160, farReach: 320, buildMsPerFrame: 4 },
-  { triangles: 110_000, finest: 1, nearReach: 80, middleReach: 200, farReach: 400, buildMsPerFrame: 6 },
-  { triangles: 160_000, finest: 1, nearReach: 110, middleReach: 260, farReach: 480, buildMsPerFrame: 8 },
-]
+/** The budget the registry holds now (the quality level writes it, brickParams.ts). */
+export function currentBrickBudget(): BrickLevelBudget {
+  const f = Math.round(rockBrickFinest.value)
+  return {
+    triangles: rockBrickTriangles.value,
+    finest: f <= 1 ? 1 : f <= 2 ? 2 : 4,
+    nearReach: rockBrickNear.value,
+    middleReach: rockBrickMiddle.value,
+    farReach: rockBrickFar.value,
+  }
+}
 
 export interface BrickCubeCost {
   /** Metres from the camera to the nearest point of the cube. */

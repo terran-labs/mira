@@ -24,7 +24,9 @@ import {
   BRICK_SIZE, CLIFF_NY, MIN_WALL_HEIGHT, PATCH_APRON, ROAD_CLEAR, SHEER_NY, SHEER_SHARE, WATER_CLEAR,
   brickCap, brickPatch, layoutBricks, rockBricksEnabled,
 } from '../../src/world/terrain/rock/brickLayout'
-import { BRICK_LEVEL_BUDGETS, assignBrickDetail, cubeTriangles } from '../../src/world/terrain/rock/brickBudget'
+import { type BrickLevelBudget, assignBrickDetail, cubeTriangles } from '../../src/world/terrain/rock/brickBudget'
+import { presetCell, type QualityLevel } from '../../src/core/quality'
+import '../../src/world/terrain/rock/brickParams'
 import { BRICK_VOXELS, BrickPatchField, type BrickVoxel, brickCarve, brickSlabs, buildBrick } from '../../src/world/terrain/rock/brickField'
 import { meshRockBrick } from '../../src/world/terrain/rock/brickWorker'
 import { pcgHash } from '../../src/world/terrain/rock/graniteJoints'
@@ -114,7 +116,15 @@ describe('rock bricks (#762)', () => {
 
   it('never assigns more rock than a level can draw, and refines the nearest first', () => {
     const cubes = Array.from({ length: 400 }, (_, i) => ({ distance: (i * 37.1) % 600, far: 60 + ((i * 53) % 220) }))
-    for (const budget of BRICK_LEVEL_BUDGETS) {
+    const budgets: BrickLevelBudget[] = []
+    for (const profile of ['desktop', 'mobile'] as const) {
+      for (let level = 0; level < 6; level++) {
+        const cell = (id: string) => Number(presetCell(`terrain.${id}`, level as QualityLevel, profile))
+        budgets.push({ triangles: cell('rockBrickTriangles'), finest: cell('rockBrickFinest') as 1 | 2 | 4, nearReach: cell('rockBrickNear'), middleReach: cell('rockBrickMiddle'), farReach: cell('rockBrickFar') })
+      }
+    }
+    for (const budget of budgets) {
+      expect(Number.isFinite(budget.triangles) && budget.farReach > 0).toBe(true)
       const voxels = assignBrickDetail(cubes, budget)
       let total = 0
       voxels.forEach((v, i) => {
@@ -253,5 +263,43 @@ describe('rock bricks (#762)', () => {
       report.push(`${voxel} m: most ${most} triangles a cube, slowest ${slowest.toFixed(1)} ms`)
     }
     console.log(`rock bricks on Sierra ${SEED}: ${layout.bricks.length} of ${layout.candidates} candidates; ${report.join('; ')}`)
+  })
+})
+
+describe('rock bricks in the world (#762, S3b)', () => {
+  it('draws within the level budget, collides round the start and switches off for comparison', async () => {
+    const THREE = await import('three/webgpu')
+    const { initPhysics, createWorld } = await import('../../src/core/physics')
+    const { RockBricks, COLLIDER_CAP } = await import('../../src/world/terrain/rock/RockBricks')
+    const { currentBrickBudget } = await import('../../src/world/terrain/rock/brickBudget')
+    const { rockBricksOn } = await import('../../src/world/terrain/rock/brickParams')
+    await initPhysics()
+    const data = sierra(1)
+    const layout = layoutBricks(data)
+    const wall = [...layout.bricks].sort((a, b) => b.cliffCells - a.cliffCells)[0]
+    const scene = new THREE.Scene()
+    const world = createWorld(-9.81)
+    const camera = new THREE.PerspectiveCamera()
+    // Stand 40 m out from the most cliff-filled brick, at its foot.
+    camera.position.set(wall.x0 + BRICK_SIZE / 2 + 40, wall.yMin + 2, wall.z0 + BRICK_SIZE / 2)
+    const caveRock = { material: new THREE.MeshStandardNodeMaterial() } as unknown as import('../../src/world/terrain/caves/rockMaterial').CaveRock
+    const rock = new RockBricks(scene, world, new HeightSampler(data), camera, caveRock, false)
+    rock.update()
+    const s = rock.stats
+    console.log(`rock bricks at the wall foot: ${s.bricks} bricks, ${s.cubes} cubes; drawn 1 m ${s.drawn[1]}, 2 m ${s.drawn[2]}, 4 m ${s.drawn[4]}; ${s.triangles} triangles of ${currentBrickBudget().triangles}; ${s.colliders} colliders (${s.colliderTriangles} triangles); layout ${s.layoutMs.toFixed(0)} ms, cover build ${s.prepareMs.toFixed(0)} ms`)
+    expect(s.bricks).toBe(layout.bricks.length)
+    expect(s.triangles).toBeGreaterThan(0)
+    expect(s.triangles).toBeLessThanOrEqual(currentBrickBudget().triangles)
+    expect(s.colliders).toBeGreaterThan(0)
+    expect(s.colliders).toBeLessThanOrEqual(COLLIDER_CAP)
+    for (const m of rock.meshes()) expect(m.geometry.getAttribute('cavernData').count).toBe(m.geometry.getAttribute('position').count)
+    // Off hides the rock; collision is the world's and stays.
+    rockBricksOn.value = 0
+    rock.update()
+    expect(scene.getObjectByName('rock-bricks')!.visible).toBe(false)
+    expect(rock.stats.colliders).toBe(s.colliders)
+    rockBricksOn.value = 1
+    rock.dispose()
+    expect(scene.getObjectByName('rock-bricks')).toBeUndefined()
   })
 })
