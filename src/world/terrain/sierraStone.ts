@@ -180,17 +180,17 @@ const lakeCobble = Fn(([cell, point]: [GroundNode, GroundNode]) => {
   h.addAssign(dot(h, h.yxz.add(33.33)))
   const r = fract(h.xxy.add(h.yzz).mul(h.zyx)).toVar()
   const r2 = fract(r.zxy.mul(17.37).add(r.yzx)).toVar()
-  const present = smoothstep(0.42, 0.5, r2.x)
+  const present = smoothstep(0.1, 0.18, r2.x)
   const delta = point.sub(cell.add(0.5).add(r.xy.sub(0.5).mul(0.7))).toVar()
   // Stretch along a random direction: a flattened, elongated stone.
   const axis = vec2(r2.y.sub(0.5), r2.z.sub(0.5)).normalize()
   const along = dot(delta, axis), across = dot(delta, vec2(axis.y.negate(), axis.x))
-  const size = mix(float(0.16), float(0.5), r.z.mul(r.z)).toVar()
+  const size = mix(float(0.3), float(0.66), r.z).toVar()
   const d2 = along.mul(along).mul(0.55).add(across.mul(across).mul(1.5)).div(size.mul(size)).toVar()
-  const cover = float(1).sub(smoothstep(0.55, 1, d2)).mul(present)
-  // Lit crown, darker seat at the rim.
+  const cover = float(1).sub(smoothstep(0.62, 1, d2)).mul(present)
+  // Each stone has its own tone (some darker than the silt, some lighter) and a slightly lit crown.
   const crown = float(1).sub(smoothstep(0.0, 1, d2))
-  return vec3(cover, crown.mul(0.55).add(r.z.mul(0.45)).mul(cover), r2.y.sub(0.5).mul(cover))
+  return vec3(cover, crown.mul(0.25).add(fract(r.z.mul(7.13)).mul(0.75)).mul(cover), r2.y.sub(0.5).mul(cover))
 }, { cell: 'vec2', point: 'vec2', return: 'vec3' })
 
 /** The bed under the Sierra lake and the wet band at its edge; `ground` everywhere else. */
@@ -220,10 +220,13 @@ function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine:
         const silt = mix(color(0x342f22), color(0x463f2d), float(fine).mul(0.5).add(0.5)).toVar()
         const algae = mix(silt, color(0x29351f), smoothstep(-0.4, 0.5, float(mid)).mul(0.5))
         // Wet granite and darker basalt-like cobbles, some warmer, some cooler: close to the silt in value.
-        const cobble = mix(color(0x2f302b), color(0x575449), tone)
-          .mul(vec3(float(1).add(hue.mul(0.18)), float(1), float(1).sub(hue.mul(0.14))))
+        // Packed stones: the gaps between them are dark silt in shadow, and the stones' tones straddle
+        // the silt's so no single stone stands out as a pale dot.
+        const cobble = mix(color(0x24241e), color(0x4c483c), tone.add(float(fine).mul(0.12)).clamp(0, 1))
+          .mul(vec3(float(1).add(hue.mul(0.3)), float(1), float(1).sub(hue.mul(0.22))))
         const average = mix(algae, color(0x3f3d35), 0.35)
-        const bed = mix(mix(algae, cobble, cover), average, float(1).sub(near))
+        const gaps = mix(algae, algae.mul(0.72), stones.x.min(1).mul(near))
+        const bed = mix(mix(gaps, cobble, cover), average, float(1).sub(near))
         // A step darker and greener with depth; the water's absorption deepens it further.
         const deep = smoothstep(0.2, 3.0, y.negate())
         out.assign(mix(out, bed.mul(mix(vec3(1), vec3(0.62, 0.72, 0.68), deep)), submerged))
