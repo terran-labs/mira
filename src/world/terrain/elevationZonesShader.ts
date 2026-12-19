@@ -210,8 +210,9 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     const subalpine = mix(turf, olive, float(0.15))
     // Above the tree limit: thinner turf drying toward straw and rust, lichen-crusted fell-field with gravel only on
     // scoured ground, in patches, and toward the top of the band where snow begins (w.w).
-    const lichen = mix(vec3(0.2, 0.19, 0.17), vec3(0.28, 0.29, 0.24), f)
-    const fellShare = max(float(scour), w.w).mul(0.8).add(smoothstep(0.72, 0.92, f.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.4)).min(1)
+    // Lichen-crusted stone: dark grey-green with paler crust, never the pale grey that reads as sand in low sun.
+    const lichen = mix(mix(vec3(0.11, 0.12, 0.09), vec3(0.16, 0.17, 0.12), f), vec3(0.08, 0.075, 0.065), smoothstep(0.6, 0.9, m).mul(0.4))
+    const fellShare = max(float(scour), w.w.mul(0.7)).mul(0.65).add(smoothstep(0.72, 0.92, f.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.35)).min(0.85)
     const alpine = mix(mix(turf, straw, float(0.15)), lichen, fellShare)
     const col = mix(valley, montane, w.x).toVar()
     col.assign(mix(col, subalpine, w.y))
@@ -296,7 +297,9 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
         }
       })
       const tone = smoothstep(-0.45, 0.45, streak.mul(0.6).add(blocks.mul(0.4)))
-      col.assign(mix(vec3(0.2, 0.2, 0.19), vec3(0.5, 0.49, 0.46), tone).mul(mix(float(0.3), float(1), gaps)))
+      // Darker on the fell-field (gentle ground) than on fresh scree below the walls, so it never reads as sand.
+      const fresh = mix(float(0.55), float(1), steep)
+      col.assign(mix(vec3(0.15, 0.15, 0.13), vec3(0.5, 0.49, 0.46).mul(fresh), tone).mul(mix(float(0.3), float(1), gaps)))
       // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
       col.assign(mix(col, vec3(0.34, 0.33, 0.24), smoothstep(0.35, 0.8, blocks).mul(float(1).sub(steep)).mul(0.35)))
     })
