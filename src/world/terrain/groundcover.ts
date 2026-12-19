@@ -53,10 +53,12 @@ import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
-import { hash2, phash2, pperlin, smoothstep } from './noise'
+import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
+import { zoneTop } from './elevationZones'
+import { alpineRevision } from './settings'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
-import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive } from './sierraForest'
+import { SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraZoneSite, type SierraZoneSite } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
@@ -172,6 +174,51 @@ function roadDistAt(data: HeightSampler['data'], wx: number, wz: number, half = 
   const a = r[i] + (r[i + 1] - r[i]) * tx
   const b = r[i + n] + (r[i + n + 1] - r[i + n]) * tx
   return a + (b - a) * tz
+}
+
+/**
+ * Ground cover by height zone on revised Alpine worlds (#762): full in the valley and montane bands,
+ * thinning through the subalpine, a little left in sheltered spots at the tree limit, none on the
+ * rock band or the snow. The zones are the trees' own (elevationZones.ts, sierraZoneSite).
+ */
+export function zoneCoverShare(site: Pick<SierraZoneSite, 'point' | 'shelter'>): number {
+  const { zone, within } = site.point
+  switch (zone) {
+    case 'valley': case 'montane': return 1
+    case 'subalpine': return 1 - 0.6 * within
+    case 'treeLimit': return 0.35 * (1 - within) * (0.7 + 0.6 * smoothstep(0.1, 0.6, site.shelter))
+    default: return 0
+  }
+}
+
+/**
+ * zoneCoverShare over a world, sampled on an 8 m lattice and blended between its corners, so
+ * every layer's cells share a few lattice samples instead of each sampling the slope ring.
+ */
+export function zoneCoverField(data: TerrainData, heightAt: (x: number, z: number) => number): (x: number, z: number) => number {
+  const top = zoneTop(data)
+  const maskSeed = subSeed(data.seed, 71)
+  const cells = Math.max(1, Math.round(data.size / 8))
+  const spacing = data.size / cells, half = data.size * 0.5
+  const cache = new Map<number, number>()
+  const at = (ix: number, iz: number): number => {
+    ix = ((ix % cells) + cells) % cells; iz = ((iz % cells) + cells) % cells
+    const key = iz * cells + ix
+    let v = cache.get(key)
+    if (v === undefined) {
+      const x = ix * spacing - half, z = iz * spacing - half
+      v = zoneCoverShare(sierraZoneSite(heightAt, x, heightAt(x, z), z, top, maskSeed))
+      if (cache.size >= 16384) cache.clear()
+      cache.set(key, v)
+    }
+    return v
+  }
+  return (x: number, z: number): number => {
+    const fx = (wrapCoord(x, data.size) + half) / spacing, fz = (wrapCoord(z, data.size) + half) / spacing
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+    const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz
+  }
 }
 
 /** Plants count as near a river, pool or shore within this many metres of its edge. */
@@ -2994,6 +3041,8 @@ export class GroundCover implements System {
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     const shoreField = glacial ? makeSierraShoreField(data.size, seed, this.heightAtBound) : null
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
+    // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
+    const zoneCover = glacial && alpineRevision(data.settings) >= 1 ? zoneCoverField(data, this.heightAtBound) : null
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     // Undergrowth drifts (#762): runs some fifteen to thirty metres long with open gaps between,
     // so the banks keep ways down to the water for animals and vehicles.
@@ -3028,6 +3077,10 @@ export class GroundCover implements System {
       const growForestFloor = shoreField && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             const x = wrapCoord(ground.x, data.size), z = wrapCoord(ground.z, data.size)
+            if (zoneCover && spec.forestFloor !== 'stone') {
+              const share = zoneCover(x, z)
+              if (share <= 0 || (share < 1 && ((hash2(Math.floor(x * 5), Math.floor(z * 5), data.seed + 919) >>> 4) & 1023) / 1023 >= share)) return 0
+            }
             const sea = this.plantedSierraSea ?? worldLavaAltitude.value
             shoreField(x, z, ground.y, sea, shore)
             forestFloor?.(x, z, floor)
