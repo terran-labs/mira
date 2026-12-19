@@ -263,6 +263,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return colorTex.a.mul(float(1).add(level.mul(0.35)))
   })()
   material.alphaTest = CONIFER_ALPHA_CUTOFF
+  material.alphaToCoverage = true
   material.normalNode = Fn(() => {
     const local = normalTex.xyz.mul(2).sub(1)
     const c = cos(yawV), s = sin(yawV)
