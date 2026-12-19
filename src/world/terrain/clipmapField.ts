@@ -359,9 +359,9 @@ export class ClipmapField {
     // Skip morph Hermite, odd-parity floor, and collapse projection inside the non-morphing interior (~70%+ of vertices).
     // Inset meshes (a cave's hill surface and outer rock, #762) wear this same material, so they
     // are the slope's own ground with no second terrain program to compile. They are marked by
-    // `userData.clipmapInset` and carry `insetFrame`: their geometric normal (xyz) and how much of
-    // the atlas's volcanic, cavity and road to take there (w: 0 over a carved pit, whose atlas
-    // values describe the pit, not the hill drawn over it). The rings carry a zero frame, so both
+    // `userData.clipmapInset` and carry `insetFrame`: their geometric normal (xyz) and, in w, how
+    // much of the atlas's volcanic, cavity and road to take there (0 over a carved pit, whose atlas
+    // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
     // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
     // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
     const inset = uniform(0).onObjectUpdate(({ object }) => (object?.userData.clipmapInset ? 1 : 0))
@@ -546,7 +546,13 @@ export class ClipmapField {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
       })
-      If(isInset, () => { out.assign(mix(vec4(0, 1, 0, ROAD_DIST_CAP), out, insetFrame.w)) })
+      // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
+      // pre-carve occlusion stands in for the atlas's, which describes the pit.
+      If(isInset, () => {
+        const code = insetFrame.w.mul(0.5).floor()
+        const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
+        out.assign(mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share))
+      })
       return out
     })().toVarying('vClipAttrs')
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,

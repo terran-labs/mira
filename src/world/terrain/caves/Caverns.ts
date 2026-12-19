@@ -172,7 +172,7 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * surface). Positions are metres from (wx, 0, wz).
  */
 function insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number): THREE.BufferGeometry {
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array): THREE.BufferGeometry {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
@@ -182,7 +182,9 @@ function insetGeometry(name: string, positions: Float32Array, normals: Float32Ar
     const over = positions[i * 3 + 1] - sampler.heightAt(wx + positions[i * 3], wz + positions[i * 3 + 2])
     const t = Math.min(1, Math.max(0, (over - 1.5) / 1.5))
     frame[i * 4] = normals[i * 3]; frame[i * 4 + 1] = normals[i * 3 + 1]; frame[i * 4 + 2] = normals[i * 3 + 2]
-    frame[i * 4 + 3] = 1 - t * t * (3 - 2 * t)
+    // w = share of the atlas + 2 * the vertex's own pre-carve occlusion in 255ths (clipmapField.ts).
+    const own = ao ? Math.round(Math.min(1, Math.max(0, ao[i])) * 255) : 255
+    frame[i * 4 + 3] = (1 - t * t * (3 - 2 * t)) + 2 * own
   }
   const g = new THREE.BufferGeometry()
   g.name = name
@@ -210,7 +212,7 @@ function splitOuterRock(v: CavernVolume, rockGeo: THREE.BufferGeometry, sampler:
   }
   if (!outer.length) return null
   rockGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(inner), 1))
-  return insetGeometry('cavern-outer-rock', v.rock.positions, v.rock.normals, outer, sampler, wx, wz)
+  return insetGeometry('cavern-outer-rock', v.rock.positions, v.rock.normals, outer, sampler, wx, wz, v.rock.ao)
 }
 
 export class Caverns implements System {
@@ -352,7 +354,7 @@ export class Caverns implements System {
     const receiveShadow = !isMobile
     const meshGround = isSierra(this.sampler.data) && !outletPilot ? this.groundMaterial() : null
     const ground = meshGround
-      ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz), meshGround)
+      ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
       : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
     if (meshGround) ground.userData.clipmapInset = true
     const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO, submerged), this.caveRock.material)
