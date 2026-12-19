@@ -205,10 +205,13 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
         const fu = colF.fract().toVar()
         const cell = row.mul(977).add(col).add(40000).toVar()
         // Pixels per cell along each axis; a pattern under about three pixels fades to its mean.
-        const pxU = float(acrossPx).add(upPx.mul(0.35)).div(width).max(1e-5)
-        // The row coordinate moves with height (1/6 a metre, plus the warp's pull of up to about
-        // 0.12) and sideways with the zone's tilt and the warp (up to about 0.12): bound both.
-        const pxV = upPx.mul(0.29).add(float(acrossPx).mul(0.12))
+        // Size a cell on screen by the largest footprint along all three world axes: on a face
+        // turning away, the axis into the wall can dominate and two face axes undercount it.
+        const anyPx = max(max(per('x'), per('y')), per('z')).max(float(acrossPx)).toVar()
+        const pxU = anyPx.mul(1.35).div(width).max(1e-5)
+        // The row coordinate moves up to about 0.29 a metre with height and 0.12 sideways, so
+        // never more than 0.41 a metre in any direction.
+        const pxV = anyPx.mul(0.41)
         const shown = smoothstep(3, 6, float(1).div(max(pxU, pxV))).toVar()
         // Which edges show: every edge in blocky rock; in massive rock only a third of the
         // sheeting lines, as long cracks, and no column joints.
@@ -237,9 +240,11 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
         const face = lift.mul(1.0)
           .add(tiltU.mul(fu.sub(0.5)).mul(width).mul(0.06))
           .add(tiltV.mul(fv.sub(0.5)).mul(0.6))
-          .mul(blocky.mul(blocky))
+          // Only clearly blocky rock lifts: a faint lift in massive rock drew a lone pale rim.
+          .mul(smoothstep(0.55, 0.9, blocky))
         // A few blocks have fallen away: a sharp recess with a dark back and an overhang above.
-        const missing = hash(cell.add(33333).toUint()).lessThan(blocky.mul(0.08)).toVar()
+        // Fallen-block holes read as dark windows at this scale; none for now.
+        const missing = hash(cell.add(33333).toUint()).lessThan(0).toVar()
         const sharp = smoothstep(0, max(pxU.mul(2), float(0.08).div(width)), allU)
           .mul(smoothstep(0, max(pxV.mul(2), float(0.015)), allV))
         // Relief only where a block spans at least about eight pixels.
@@ -257,9 +262,10 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
       // line, and the seam band pays one noise tap, not two.
       const share = nx.div(max(nx.add(nz), 0.0001)).toVar()
       const seam = smoothstep(0, 0.1, share.sub(0.5).abs()).toVar()
-      const picked = vec4(0).toVar()
-      If(share.greaterThan(0.5), () => { picked.assign(cells(at.z, per('z'))) })
-        .Else(() => { picked.assign(cells(at.x, per('x'))) })
+      // Choose the axis first and build the cells once: an If and Else around two calls would
+      // emit the whole block pattern twice in the shader (#762, about 5 KB of WGSL).
+      const useSide = share.greaterThan(0.5)
+      const picked = vec4(cells(select(useSide, at.z, at.x), select(useSide, per('z'), per('x')))).toVar()
       out.assign(vec4(picked.x, picked.y.mul(seam), picked.z.mul(seam), near))
     })
     return out
@@ -291,7 +297,7 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
  */
 export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode, broad: GroundNode,
   mid: GroundNode, footprint: GroundNode, rich: boolean, fineField: GroundNode = float(0),
-  dpx: GroundNode = vec3(0), dpy: GroundNode = vec3(0)): GroundNode {
+  dpx: GroundNode = vec3(0), dpy: GroundNode = vec3(0), closeRock = true): GroundNode {
   return Fn(() => {
     const out = vec4(1, 1, 1, 0).toVar()
     const up = vec3(normal)
@@ -391,8 +397,10 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
       // Close rock, within about 150 m: straight-edged blocks with flat faces, grooved edges
       // and their own heights and tilts, and crystal grain. Each fades by footprint.
       const close = vec4(1, 1, 1, 0).toVar()
-      const block = vec4(graniteBlock(p, normal, phase, foot, dpx, dpy, broad)).toVar()
-      If(block.w.greaterThan(0.001), () => {
+      // Phones up to High omit the close layer from the shader (about 12 KB of WGSL), as the
+      // route look omits its cells: what a phone resolves at range is all drawn above.
+      const block = (closeRock ? vec4(graniteBlock(p, normal, phase, foot, dpx, dpy, broad)) : vec4(0, 0, 0, 0)).toVar()
+      if (closeRock) If(block.w.greaterThan(0.001), () => {
         const near = block.w
         // Flat block faces stepping at their edges; raised blocks weather a little paler.
         const plateRelief = block.y.toVar()
