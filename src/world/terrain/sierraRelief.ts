@@ -259,7 +259,7 @@ interface Massif {
   top: number; tilt: Pt; relief: number
   horn?: { x: number; z: number; h: number; faces: { nx: number; nz: number; grade: number }[] }
   skirt: { height: number; reach: number }
-  notch: { depth: number; axis: Pt; salt: number }
+  notch: { depth: number; axis: Pt; salt: number; width?: number }
   corner: number
   dome?: { ux: number; uz: number; ru: number; rv: number; h: number; shells: number; pluck: number }
   /** A ridgeline arm: level across, falling along dir at a driving grade. */
@@ -465,38 +465,52 @@ export function makeGlacialLandform(seed: number) {
     skirt: { height: 40 + 30 * next(), reach: radius * .9 }, notch: { depth: 0, axis: { x: 1, z: 0 }, salt: 0 }, corner: 0, salt: 7500 + massifs.length,
     dome: { ux: toward.x, uz: toward.z, ru: radius, rv: radius * (.75 + .25 * next()), h, shells: 3 + Math.floor(next() * 2), pluck: .3 + .25 * next() },
   })
-  const put = (tan: number, distance: number, radius: number, kind: 'wall' | 'dome' | 'block' | 'horn') => {
+  // The game draws this view from point samples 16 to 32 m apart on a phone (clipmap.ts), and
+  // nothing past 1024 m. So the world's dominant massif stands dead ahead, its face 480 to
+  // 700 m out and 450 to 700 m tall, as a big simple mass whose faces are hundreds of metres
+  // across. One nearer wall stands on a flank; the serrated range behind is backdrop only.
+  type Kind = 'wall' | 'dome' | 'block' | 'horn'
+  const hornOn = (m: Massif, x: number, z: number, h: number) => {
+    const hornA = JOINTS[Math.floor(next() * 4)], hornB = { x: -hornA.z, z: hornA.x }
+    m.horn = { x, z, h, faces: [hornA, { x: -hornA.x, z: -hornA.z }, hornB, { x: -hornB.x, z: -hornB.z }].map(n => {
+      const j = jitter(n, (next() - .5) * .4)
+      return { nx: j.x, nz: j.z, grade: 1.1 + .9 * next() }
+    }) }
+  }
+  /** Place a mass whose nearest face stands `front` metres from the arrival eye. */
+  const put = (tan: number, front: number, radius: number, kind: Kind, top: number) => {
     const dir = bearing(tan)
-    const at = { x: eye.x + dir.x * distance, z: eye.z + dir.z * distance }
     const toward = { x: -dir.x, z: -dir.z }
-    if (kind === 'dome') massifs.push(dome(at, toward, radius, radius * (1 + .35 * next())))
-    else {
-      const top = kind === 'wall' ? 420 + 160 * next() : kind === 'horn' ? 300 + 80 * next() : 300 + 140 * next()
-      const m = massif(at.x, at.z, facing(toward), radius * (kind === 'wall' ? .75 : .8), radius, top, kind === 'block' ? .5 : .7, true)
-      if (kind === 'horn') {
-        const hornA = JOINTS[Math.floor(next() * 4)], hornB = { x: -hornA.z, z: hornA.x }
-        m.horn = { x: 0, z: 0, h: top + 330 + 150 * next(), faces: [hornA, { x: -hornA.x, z: -hornA.z }, hornB, { x: -hornB.x, z: -hornB.z }].map(n => {
-          const j = jitter(n, (next() - .5) * .5)
-          return { nx: j.x, nz: j.z, grade: 1.2 + 1.2 * next() }
-        }) }
-      }
-      massifs.push(m)
+    if (kind === 'dome') {
+      const pluck = .3 + .2 * next()
+      const at = { x: eye.x + dir.x * (front + pluck * radius), z: eye.z + dir.z * (front + pluck * radius) }
+      const d = dome(at, toward, radius, top)
+      d.dome!.pluck = pluck
+      massifs.push(d)
+      placed.push({ x: at.x, z: at.z, radius })
+      return
     }
+    const long = radius * (kind === 'wall' ? .7 : .8)
+    const at = { x: eye.x + dir.x * (front + long), z: eye.z + dir.z * (front + long) }
+    const m = massif(at.x, at.z, facing(toward), long, radius, top, kind === 'block' ? .5 : .75, true)
+    // Crest notches wide enough to survive coarse sampling.
+    m.notch.width = 70 + 50 * next()
+    for (const p of m.planes) for (const slot of p.slots) slot.width = Math.max(slot.width, 40 + 40 * next())
+    if (kind === 'horn') hornOn(m, (next() - .5) * radius * .3, (next() - .5) * radius * .3, top + 160 + 140 * next())
+    massifs.push(m)
     placed.push({ x: at.x, z: at.z, radius })
   }
-  if (opening === 0) {
-    put(sideSign * (.05 + .25 * next()), 860 + 200 * next(), 260 + 80 * next(), 'wall')
-    put(-sideSign * (.75 + .45 * next()), 600 + 220 * next(), 220 + 80 * next(), next() < .5 ? 'dome' : 'block')
-  } else if (opening === 1) {
-    put(sideSign * (.55 + .35 * next()), 620 + 200 * next(), 220 + 90 * next(), 'wall')
-    put(-sideSign * (.6 + .4 * next()), 700 + 250 * next(), 200 + 80 * next(), next() < .5 ? 'dome' : 'block')
-  } else if (opening === 2) {
-    put(sideSign * (.1 + .2 * next()), 820 + 200 * next(), 230 + 60 * next(), 'dome')
-    put(-sideSign * (.7 + .4 * next()), 650 + 250 * next(), 220 + 80 * next(), 'block')
-  } else {
-    put(sideSign * (.0 + .25 * next()), 1050 + 200 * next(), 220 + 60 * next(), 'horn')
-    put(-sideSign * (.5 + .5 * next()), 560 + 200 * next(), 230 + 80 * next(), next() < .6 ? 'block' : 'wall')
+  const front = 480 + 220 * next(), height = 450 + 250 * next()
+  const ahead = sideSign * .12 * next()
+  if (opening === 0) put(ahead, front, 300 + 80 * next(), 'wall', height)
+  else if (opening === 1) put(ahead, front, 300 + 60 * next(), 'dome', height * .85)
+  else if (opening === 2) put(ahead, front, 260 + 60 * next(), 'horn', height - 200)
+  else {
+    // A split peak: two broad summits with a wide notch between them.
+    put(ahead - .14, front, 200 + 40 * next(), 'horn', height - 220)
+    put(ahead + .14, front + 40 * next(), 200 + 40 * next(), 'horn', height - 260 - 60 * next())
   }
+  put(-sideSign * (.6 + .4 * next()), 350 + 170 * next(), 220 + 80 * next(), next() < .7 ? 'wall' : 'dome', 250 + 170 * next())
 
   // --- The dominant massif: the central peak, out of the arrival view, with ridgelines.
   let away = unit(next() - .5, next() - .5)
@@ -511,7 +525,7 @@ export function makeGlacialLandform(seed: number) {
     m.relief = 18
     centralTop = top
     m.tilt = { x: 0, z: 0 }
-    m.horn = { x: front.z * 40, z: -front.x * 40, h: top + 400 + 100 * next(), faces: [] }
+    m.horn = { x: front.z * 40, z: -front.x * 40, h: top + 150 + 100 * next(), faces: [] }
     const hornA = JOINTS[Math.floor(next() * 4)], hornB = { x: -hornA.z, z: hornA.x }
     m.horn.faces = [hornA, { x: -hornA.x, z: -hornA.z }, hornB, { x: -hornB.x, z: -hornB.z }].map(n => {
       const j = jitter(n, (next() - .5) * .5)
@@ -626,11 +640,12 @@ export function makeGlacialLandform(seed: number) {
   }
   {
     // The backdrop runs right round the tile, through the point farthest from the lake.
-    const row = lake.z + NOMINAL_HALF + (next() - .5) * 300, pts: Pt[] = []
+    // Inside the 1024 m the game draws, behind the dominant massif.
+    const row = eye.z - 900 - 60 * next(), pts: Pt[] = []
     const steps = 16
     for (let i = 0; i < steps; i++) {
       const x = -NOMINAL_HALF + i * TILE / steps
-      pts.push({ x, z: row + 150 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2 })
+      pts.push({ x, z: image(row + 80 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2) })
     }
     chain(pts, true, 320 + 80 * next(), 440 + 120 * next(), 110 + 100 * next(), 2 + Math.floor(next() * 4))
     // A cross range down the far side, so the backdrop stands behind the walls east and west.
@@ -826,7 +841,7 @@ export function makeGlacialLandform(seed: number) {
           + .4 * m.relief * (noise(qx / 48 + 7, qz / 48 + 7, seed + m.salt + 1, 0) - .5)
         if (m.notch.depth > 0) {
           const station = qx * m.notch.axis.x + qz * m.notch.axis.z
-          const cell = station / 34, i = Math.floor(cell), fr = cell - i
+          const cell = station / (m.notch.width ?? 34), i = Math.floor(cell), fr = cell - i
           const a = random(i, 3, seed + m.notch.salt), b = random(i + 1, 3, seed + m.notch.salt)
           const drop = mix(smooth(.55, .62, a), smooth(.55, .62, b), smooth(.9, 1, fr))
           cap -= m.notch.depth * drop * smooth(0, 60, inner)
