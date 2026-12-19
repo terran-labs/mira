@@ -299,6 +299,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'trees.coniferHeroReach': [0, 16, 22, 28, 32, 40],
   'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
   'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
+  'trees.coniferDeepCrowns': [true, true, true, true, true, true],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
@@ -394,6 +395,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
   'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
   'trees.coniferMidReach': [40, 50, 60, 75, 90, 110],
+  // Phones keep the hero conifer at its earlier triangle count.
+  'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
   'cover.undergrowth': [0, 0, 0.5, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.

@@ -291,7 +291,7 @@ export const SHELL_LEAF = 0.97
  * hero: full bough wood, every bough with layered main and side sprays.
  * mid: whorl boughs only, one folded spray per bough plus a crossing spray on long ones.
  */
-export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeometry {
+export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true): BufferGeometry {
   const { spec, axis, stemRadius, crownRadius } = tree
   const out = new MeshOut()
   const hero = level === 'hero'
@@ -540,7 +540,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
         const length = Math.max(cardLen * 0.55, lerp(0.3, 0.75, smooth(0.45, 0.9, b.t)), Math.min(2.4, gapHalf * lerp(0.95, 1.25, random()))) * (hero ? 1 : 1.15)
         // Mid sprays stay flatter: each bough reads as a tier from a distance, not a curtain.
         branchlet(root, turn(flat, angle, hero ? lerp(0.25, 0.6, random()) : lerp(0.05, 0.25, random())), length, lerp(0.15, 0.35, random()),
-          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > 1.5 ? 3 : 2)
+          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > (deep ? 1.5 : 1.1) ? 3 : 2)
       }
       // A short drooping spray under each bough reaches down to the tier below, so the
       // tiers overlap into one mass instead of plates with sky between them.
@@ -553,12 +553,16 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       // Hero only: two dark layers of older shoots along the inside of the bough, one tipped
       // above and one below it, so looking into the crown from close by you see depth of
       // foliage, not sky between bare limbs.
-      if (hero && k === 0 && !low && L > 1.25 && b.t < 0.8) {
+      // `deep` off (phones, trees.coniferDeepCrowns) keeps the single inner layer.
+      if (hero && deep && k === 0 && !low && L > 1.25 && b.t < 0.8) {
         const reachIn = Math.min(0.55, s1 + 0.15)
         for (const lean of [-1, 1]) {
           sprayCard(path, 0.04, reachIn, s => 0.34 * (0.6 + 0.4 * Math.sin(Math.PI * s * 2)),
             lean * lerp(0.6, 1.1, random()), 0.3, 2, b.tone * (lean > 0 ? 0.6 : 0.5), 0)
         }
+      } else if (hero && !deep && k === 0 && !low && L > 1.2 && b.t < 0.6) {
+        sprayCard(path, 0.04, Math.min(0.5, s1 + 0.1), s => 0.32 * (0.6 + 0.4 * Math.sin(Math.PI * s * 2)),
+          (random() - 0.5) * 2.2, 0.3, 2, b.tone * 0.55, 0)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
       if (hero && !low && b.t < 0.75 && (k + b.order) % 3 === 0 && cardLen > 0.35) {
