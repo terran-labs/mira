@@ -28,10 +28,10 @@ export interface ZoneBands {
 }
 
 /** The bands scenery uses. Fixed: tree placement is collision and must be the same on every client. */
-export const ZONE_BANDS: Readonly<ZoneBands> = Object.freeze({ montane: 0.11, subalpine: 0.3, treeLimit: 0.5, snow: 0.6, ice: 0.72 })
+export const ZONE_BANDS: Readonly<ZoneBands> = Object.freeze({ montane: 0.09, subalpine: 0.23, treeLimit: 0.37, snow: 0.42, ice: 0.6 })
 
 /** How far a fully north-facing slope (in shade) lowers each band, as a share of the summit. */
-export const ZONE_ASPECT = 0.07
+export const ZONE_ASPECT = 0.09
 /** How far full shelter (a hollow) lowers the tree bands and raises snow hold, as a share of the summit. */
 export const ZONE_SHELTER = 0.05
 

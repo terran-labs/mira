@@ -15,7 +15,7 @@ export const zoneSnowLine = defineParam({
 })
 /** How soft the snow line is, as a share of the summit. */
 export const zoneSnowSoftness = defineParam({
-  ...G, id: 'zones.snowSoftness', label: 'Mountain snow line softness', default: 0.05, min: 0.005, max: 0.2, step: 0.005,
+  ...G, id: 'zones.snowSoftness', label: 'Mountain snow line softness', default: 0.07, min: 0.005, max: 0.2, step: 0.005,
 })
 /** How much lower snow lies on shaded north faces, as a share of the summit. */
 export const zoneSnowAspect = defineParam({
@@ -27,7 +27,7 @@ export const zoneIceLine = defineParam({
 })
 /** Steepest slope (1 - normal.y) that still holds snow fully; above it snow thins to nothing. */
 export const zoneSnowHold = defineParam({
-  ...G, id: 'zones.snowHold', label: 'Steepest slope that holds snow (1 - up)', default: 0.34, min: 0.05, max: 0.6, step: 0.01,
+  ...G, id: 'zones.snowHold', label: 'Steepest slope that holds snow (1 - up)', default: 0.45, min: 0.05, max: 0.7, step: 0.01,
 })
 /** Wind scour on exposed ridges and windward faces: 0 none, 1 bare granite on every crest. */
 export const zoneWindScour = defineParam({
