@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { forestOccupancy } from '../../src/world/terrain/forest'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
@@ -18,9 +19,10 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
   const sampler = new HeightSampler(terrain)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = SIERRA_PAD_KEEP_OUT
+  const trees = forestOccupancy(terrain)
   const world = {
     seed, ground, water: WATER,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r,
+    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r),
   }
   const plan = planCreatures(world, [SIERRA_DEER_FAMILY])
   const late = planCreatures(world, [SIERRA_DEER_FAMILY])
@@ -44,6 +46,7 @@ it.each([1, 373048])('walks the deer family over Sierra seed %i on planted hoove
       if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
       if (!(ground(pose.x, pose.z) > WATER)) throw Error(`Body over water, ${label}`)
       if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the arrival pad, ${label}`)
+      if (trees.overlaps(pose.x, pose.z, .2 * scale)) throw Error(`Walking through a tree, ${label}`)
       farthest = Math.max(farthest, Math.hypot(pose.x - SIERRA_DEER_FAMILY.home.x, pose.z - SIERRA_DEER_FAMILY.home.z))
       if (pose.graze > .9 || pose.drink > .9) grazed = true
       if (frame) {

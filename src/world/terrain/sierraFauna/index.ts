@@ -5,16 +5,19 @@ import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
+import { dayNow } from '../../sky/dayCycle'
+import { planCreatures, type CreatureMember } from '../../creatures/plan'
+import { creaturePose, newCreaturePose, type CreaturePose } from '../../creatures/pose'
+import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
-import { muleDeer } from './deer'
+import { muleDeer, type DeerLook } from './deer'
+import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from './species'
 import { beaver, chipmunk, cottontail } from './small'
 
-// Local Sierra coordinates. Each resting animal faces local +X with feet on the sampled ground.
+// The deer family walks its own planned round (species.ts, world/creatures). These are the
+// residents that still keep to one spot. Each faces local +X with feet on the sampled ground.
 const residents = [
-  { name:'Mule deer buck', kind:'buck', x:9, z:3, yaw:-.28, scale:1.01,  length:.66, width:.24, search:.62 },
-  { name:'Mule deer doe', kind:'doe', x:6.56, z:2.18, yaw:-2.57, scale:.91,  length:.62, width:.24, search:.56 },
-  { name:'Spotted fawn', kind:'fawn', x:7.03, z:4.01, yaw:-.45, scale:.57,  length:.42, width:.15, search:.37 },
   { name:'Cottontail', kind:'rabbit', x:-3, z:6, yaw:-.22, scale:1,  length:.2, width:.095, search:.39 },
   { name:'Young cottontail', kind:'kit', x:-3.76, z:6.34, yaw:-1.06, scale:.71,  length:.15, width:.07, search:.21 },
   { name:'Beaver on the bank', kind:'beaver', x:5, z:-8, yaw:-.28, scale:1,  length:.59, width:.21, search:1.24 },
@@ -139,22 +142,77 @@ function contactBatch(land: Ground, parent: THREE.Group, mobile: boolean) {
 }
 
 type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number) => void
-interface Actor {
+interface Watcher {
+  quietSince?: number
+  visit?: number
+  dive?: number
+}
+interface Deer extends Watcher {
+  member: CreatureMember
+  root: THREE.Group
+  rig: CreatureRig
+  animate(t: number, look: DeerLook): void
+  pose: CreaturePose
+  shade: THREE.Mesh
+  phase: number
+}
+// In family order: the doe leads, her fawn follows, the buck brings up the rear.
+const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
+
+// A soft patch of shade that travels under a walking animal.
+function shadeGeometry() {
+  const points: number[] = [], colors: number[] = [], indices: number[] = []
+  const rings = 4, segments = 16
+  for (let i = 0; i <= rings; i++) {
+    const r = i/rings
+    for (let j = 0; j < segments; j++) {
+      const a = j*Math.PI*2/segments
+      points.push(r*Math.cos(a),0,r*Math.sin(a))
+      colors.push(.037,.023,.013,.3*(1-r*r)**2)
+      if (i) {
+        const n = segments*i+j, next = segments*i+(j+1)%segments
+        indices.push(n-segments,next,n,next,n-segments,next-segments)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+/** A patient visitor at a respectful distance earns a look. Passing at speed or closing right
+ * in earns nothing, and each look is followed by a long stretch of ordinary life. */
+function attention(actor: Watcher, seconds: number, gentle: boolean, distance: number, radius: number, phase: number): number {
+  if (!gentle || distance >= radius*radius || distance < 2.5*2.5) actor.quietSince = undefined
+  else {
+    actor.quietSince ??= seconds
+    if (seconds-actor.quietSince > 2.5+.65*Math.sin(phase) &&
+        seconds-(actor.visit ?? -Infinity)>18 && actor.dive == null) actor.visit = seconds
+  }
+  const age = seconds-(actor.visit ?? -Infinity)
+  return THREE.MathUtils.smoothstep(age,0,1.4)*(1-THREE.MathUtils.smoothstep(age,2.6,4.8))
+}
+
+interface Actor extends Watcher {
   root: THREE.Group
   animate: Pose
   phase: number
   range: number
   radius: number
   swimmer?: boolean
-  quietSince?: number
-  visit?: number
-  dive?: number
   resume?: number
   crowdedSince?: number
 }
 
-/** Local scenery only. No bodies, interaction targets, or separate animation loop. */
-export function createSierraFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false): {
+/**
+ * Local scenery only. No bodies, interaction targets, or separate animation loop.
+ * `clear` is false where a trunk or a solid rock fills the disc; it is asked once, while the
+ * deer plan their round, never per frame.
+ */
+export function createSierraFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
+  clear?: (x: number, z: number, radius: number) => boolean): {
   update(seconds: number): void
   dispose(): void
 } {
@@ -179,7 +237,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     root.scale.setScalar(scale)
     freezeMatrix(root)
     const ground: Ground = (dx,dz) => (height(dx*scale,dz*scale)-y)/scale
-    const deer = kind === 'buck' || kind === 'doe' || kind === 'fawn'
+    const deer = false
     const rabbit = kind === 'rabbit' || kind === 'kit'
     if (glacialContacts && deer) {
       contacts.shadow(x,z,yaw,pose.length*1.48,pose.width*1.76,.25)
@@ -212,8 +270,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       return ground(dx,dz)
     }
     let animate: Pose
-    if (deer) animate = muleDeer(ctx,root,kind,feet,ground(.624,0))
-    else if (kind === 'beaver') animate = beaver(ctx,root,false,feet)
+    if (kind === 'beaver') animate = beaver(ctx,root,false,feet)
     else if (kind === 'chipmunk') animate = chipmunk(ctx,root,feet)
     else animate = cottontail(ctx,root,kind==='kit',feet)
     const phase = poses()*36
@@ -221,6 +278,34 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     actors.push({root,animate,phase,range,radius:deer ? 13 : 8})
   }
   const shadows = contacts.finish()
+  // The deer family: one plan for the world, the same in every client, sampled on the room clock.
+  const pad = SIERRA_PAD_KEEP_OUT
+  const plan = planCreatures({
+    seed, ground: land, water: 0,
+    clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
+  }, [SIERRA_DEER_FAMILY])
+  const shade = shadeGeometry()
+  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
+    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
+  }),mobile)
+  const herd: Deer[] = plan.groups[0].members.map((member,i) => {
+    const [name,kind,salt] = DEER[i]
+    const root = joint(group,name)
+    root.scale.setScalar(member.spec.scale)
+    const {rig,animate} = muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,
+      member.spec.species.legs,trunkHeight(member),land)
+    const patch = new THREE.Mesh(shade,shadeMaterial)
+    patch.name = 'Deer shade'
+    patch.position.y = .012
+    patch.scale.set(.86,1,.36)
+    root.add(patch)
+    registerAcrossWater(patch,'above')
+    return {member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,phase:poses()*36}
+  })
+  const deerRange = mobile ? 60 : 110
+  // The room clock can step when the network first syncs. Follow it without a jump unless the
+  // gap is too large to walk off.
+  let shown = Number.NaN
   const lane = swimLane(land)
   let ripple: ReturnType<typeof wake> | undefined
   if (lane) {
@@ -268,6 +353,30 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       for (const actor of actors) actor.quietSince = undefined
       return
     }
+    const room = dayNow()
+    if (!(Math.abs(room-shown) < 6) || !(dt > 0 && dt < .6)) shown = room
+    else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
+    for (const deer of herd) {
+      const { member, root, pose, phase } = deer
+      creaturePose(plan,0,herd.indexOf(deer),shown,land,pose)
+      const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
+      root.visible = distance < deerRange*deerRange
+      if (!root.visible) { deer.quietSince = undefined; continue }
+      applyCreaturePose(deer.rig,member,pose)
+      deer.shade.rotation.set(pose.roll,0,pose.pitch)
+      // A deer looks up only while it is standing; one on the move keeps its own counsel.
+      const curiosity = pose.moving ? 0 : attention(deer,seconds,gentle,distance,13,phase)
+      if (pose.moving) deer.quietSince = undefined
+      const direction = Math.atan2(pose.z-eye.z,eye.x-pose.x)-pose.yaw
+      const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
+      const scan = .55*Math.sin(shown*.37+phase)
+      const cruise = member.spec.species.walk.speed*member.spec.scale
+      deer.animate(shown%3600+phase,{
+        feed: Math.max(pose.graze,pose.drink), alert: Math.max(.75*pose.look,curiosity),
+        turn: curiosity > .02 ? toward : scan, rest: pose.rest,
+        pace: Math.min(1,pose.speed/cruise), stride: pose.stride,
+      })
+    }
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
       const distance = eye.distanceToSquared(root.position)
@@ -279,15 +388,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       // Stay a respectful distance. Passing at speed or closing right in
       // earns no attention. Each visit ends in a long stretch of ordinary life.
       const crowded = distance < 2.5*2.5
-      if (!gentle || distance >= radius*radius || crowded) {
-        actor.quietSince = undefined
-      } else {
-        actor.quietSince ??= seconds
-        if (seconds-actor.quietSince > 2.5+.65*Math.sin(phase) &&
-            seconds-(actor.visit ?? -Infinity)>18 && actor.dive == null) {
-          actor.visit = seconds
-        }
-      }
+      const curiosity = attention(actor,seconds,gentle,distance,radius,phase)
       let depth = 0
       if (actor.swimmer) {
         if (crowded) {
@@ -304,8 +405,6 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
           }
         }
       }
-      const age = seconds-(actor.visit ?? -Infinity)
-      const curiosity = THREE.MathUtils.smoothstep(age,0,1.4)*(1-THREE.MathUtils.smoothstep(age,2.6,4.8))
       const direction = Math.atan2(root.position.z-eye.z,eye.x-root.position.x)-root.rotation.y
       const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       animate(seconds+phase,curiosity,turn,seconds,depth)
@@ -315,10 +414,13 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     group.removeFromParent()
     unregisterAcrossWater(shadows)
     if (ripple) unregisterAcrossWater(ripple)
+    for (const deer of herd) unregisterAcrossWater(deer.shade)
     retire(group)
     group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
     palette.dispose()
     shadows.material.dispose()
+    shadeMaterial.dispose()
+    herd.length = 0
     ripple?.material.dispose()
     actors.length = 0
     group.clear()
