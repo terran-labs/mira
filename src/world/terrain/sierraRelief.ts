@@ -270,6 +270,8 @@ interface Chain {
   pts: Pt[]; cum: number[]; closed: boolean
   /** Per segment: start x, z, wrapped delta x, z, squared length. */
   segs: Float64Array
+  /** For each 32 m lattice cell, the only segments that can be nearest within it. */
+  cellStart: Int32Array; cellSegs: Int32Array
   crest: (s: number) => number
   teeth: (s: number) => number
   /** 0 on a rough flank, 1 across a pass where the saddle is drivable. */
@@ -317,10 +319,49 @@ function planeHeight(p: Plane, t: number, along: number): number {
 }
 
 /** Closest point on a chain: distance, arc length and which side. */
+const LATTICE = 64, LATTICE_CELL = TILE / LATTICE
+
+function latticeCell(x: number, z: number) {
+  const i = Math.min(LATTICE - 1, Math.floor((image(x) + NOMINAL_HALF) / LATTICE_CELL))
+  const j = Math.min(LATTICE - 1, Math.floor((image(z) + NOMINAL_HALF) / LATTICE_CELL))
+  return j * LATTICE + i
+}
+
+function segmentDistance2(g: Float64Array, i: number, x: number, z: number) {
+  const o = i * 5
+  const qx = image(x - g[o]), qz = image(z - g[o + 1])
+  const dx = g[o + 2], dz = g[o + 3], den = g[o + 4]
+  const t = den > 0 ? clamp((qx * dx + qz * dz) / den) : 0
+  const ex = qx - dx * t, ez = qz - dz * t
+  return ex * ex + ez * ez
+}
+
+/** Candidate lists: a segment farther from a cell's centre than the nearest one plus the
+ * cell's diagonal can never be the nearest anywhere in that cell. */
+function buildLattice(g: Float64Array) {
+  const segments = g.length / 5, lists: number[][] = []
+  const slack = LATTICE_CELL * Math.SQRT2
+  for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
+    const x = -NOMINAL_HALF + (i + .5) * LATTICE_CELL, z = -NOMINAL_HALF + (j + .5) * LATTICE_CELL
+    const d = new Float64Array(segments)
+    let min = Infinity
+    for (let k = 0; k < segments; k++) { d[k] = Math.sqrt(segmentDistance2(g, k, x, z)); if (d[k] < min) min = d[k] }
+    const list: number[] = []
+    for (let k = 0; k < segments; k++) if (d[k] <= min + slack) list.push(k)
+    lists.push(list)
+  }
+  const cellStart = new Int32Array(LATTICE * LATTICE + 1)
+  for (let c = 0; c < lists.length; c++) cellStart[c + 1] = cellStart[c] + lists[c].length
+  const cellSegs = new Int32Array(cellStart[lists.length])
+  lists.forEach((list, c) => cellSegs.set(list, cellStart[c]))
+  return { cellStart, cellSegs }
+}
+
 function onChain(c: Chain, x: number, z: number) {
   let best = Infinity, s = 0, side = 1
-  const g = c.segs, segments = g.length / 5
-  for (let i = 0; i < segments; i++) {
+  const g = c.segs, cell = latticeCell(x, z)
+  for (let n = c.cellStart[cell], end = c.cellStart[cell + 1]; n < end; n++) {
+    const i = c.cellSegs[n]
     const o = i * 5
     const qx = image(x - g[o]), qz = image(z - g[o + 1])
     const dx = g[o + 2], dz = g[o + 3], den = g[o + 4]
@@ -367,7 +408,7 @@ export function makeGlacialLandform(seed: number) {
     const plane: Plane = {
       nx: n.x, nz: n.z, d, kind,
       apron: kind === Face.Ramp ? 0 : 50 + 90 * next(),
-      grade: kind === Face.Ramp ? .25 + .05 * next() : kind === Face.Scree ? 1.6 + 1.2 * next() : 5 + 4 * next(),
+      grade: kind === Face.Ramp ? .25 + .05 * next() : kind === Face.Scree ? 1.4 + .8 * next() : 2.8 + 1.6 * next(),
       ledges: [], slots: [], bow: 1 / (1400 + 2600 * next()), wander: 14 + 30 * next(), salt: (seed + 7800 + salt) | 0,
     }
     if (kind === Face.Ramp) plane.bench = { height: 60 + 60 * next(), width: 40 + 50 * next(), grade: .26 + .1 * next() }
@@ -575,7 +616,7 @@ export function makeGlacialLandform(seed: number) {
       segs.set([a.x, a.z, dx, dz, dx * dx + dz * dz], i * 5)
     }
     chains.push({
-      segs, pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
+      segs, ...buildLattice(segs), pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
       foot: { height: 60 + 40 * next(), reach: 260 + 140 * next() }, sheerSide: next() < .5 ? -1 : 1, salt: peakSalt,
       along: (s, wavelength, row, extra) => {
         const p = closed ? Math.max(1, Math.round(length / wavelength)) : 0
@@ -606,7 +647,7 @@ export function makeGlacialLandform(seed: number) {
     for (let i = 0; i <= 7; i++) {
       const t = i / 7 * 1.8
       const ang = { x: away.x * (1 - t) - away.z * turn * t, z: away.z * (1 - t) + away.x * turn * t }
-      const dir = unit(ang.x, ang.z), dist = cd + 60 * (noise(t * 3, 4, seed + 7722, 0) - .5) * 2 - 60 * t
+      const dir = unit(ang.x, ang.z), dist = cd + 130 * (noise(t * 3, 4, seed + 7722, 0) - .5) * 2 + 50 * (noise(t * 9, 6, seed + 7723, 0) - .5) * 2 - 60 * t
       mid.push({ x: image(lake.x + dir.x * dist), z: image(lake.z + dir.z * dist / .72) })
     }
     chain(mid, false, 0, 0, 0, 0, { from: centralTop + 10, to: 70 })
@@ -689,7 +730,7 @@ export function makeGlacialLandform(seed: number) {
   const heightAt = (x: number, z: number): number => {
     // The valley floor: a gentle climb away from the lake, knolls and hollows, benches
     // stepping the climb, and stream courses running between them.
-    const climb = 80 * smooth(330, 980, fromLake(x, z))
+    const climb = 80 * smooth(330, 980, fromLake(x, z) + 260 * (pn(x, z, 3, 7654) - .5))
     // Benches at levels that wander with the ground, so they never ring the lake.
     const level = (climb + 40 * pn(x, z, 3, 7653)) / 26, k = Math.floor(level), f = level - k
     const bench = 26 * .45 * (smooth(.3, .7, f) - f) * smooth(0, 20, climb)
@@ -714,11 +755,16 @@ export function makeGlacialLandform(seed: number) {
       const top = c.crest(s), pass = c.pass(s)
       // Flanks vary along the chain; some stretches stand sheer on the valley side.
       const rough = c.along(s, 260, side * 4.7, 2)
-      const sheer = side === c.sheerSide ? 1 + 2.5 * smooth(.6, .7, rough) : 1
-      const flank = mix(c.flank * (.8 + .5 * rough) * sheer, .3, pass)
+      const sheer = side === c.sheerSide ? 1 + 1.4 * smooth(.55, .75, rough) : 1
+      let flank = mix(c.flank * (.8 + .5 * rough) * sheer, .3, pass)
+      // The ridgeline's low end runs out onto the valley floor as a ramp.
+      if (c === chains[2]) flank = mix(flank, .25, smooth(c.cum[c.cum.length - 1] - 160, c.cum[c.cum.length - 1] - 20, s))
       const out = Math.max(0, d - c.crestWidth * (.6 + .8 * c.along(s, 180, 13, 5)))
       // Spurs and gullies down the flank; teeth only on the crest itself.
-      const spur = 1 + .35 * (c.along(s, 140, out / 110, 3) - .5)
+      // Spurs curve away from the crest and differ in spacing and length.
+      const bend = s + out * 1.4 * (c.along(s, 300, 21, 6) - .5)
+      const reachOf = .4 + .9 * c.along(bend, 210, 17, 7)
+      const spur = 1 + .3 * (c.along(bend, 95, 3, 3) - .5) * (1 - smooth(60, 60 + 340 * reachOf, out)) + .25 * (c.along(bend, 260, 9, 8) - .5)
       const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out
       const foot = c.foot.height * (1 - smooth(0, c.foot.reach, d)) * (1 - .5 * pass)
       peak = Math.max(peak, body, foot)
@@ -742,7 +788,8 @@ export function makeGlacialLandform(seed: number) {
         const back = mix(mix(Math.sqrt(1 - q), 1 - q, .35), Math.sqrt(Math.max(0, 1 - sheet * sheet)), .35 * arc)
         // Asymmetric profile: the summit sits back from the plucked face.
         let h = d.h * back * (1 - .18 * u)
-        h *= 1 - smooth(d.pluck, d.pluck + 7 / d.ru, u + .04 * (noise(v * 4, 2, seed + m.salt + 1, 0) - .5))
+        // The plucked face leans at about grade 3.5, across several cells rather than one.
+        h *= 1 - smooth(d.pluck, d.pluck + d.h / 3.5 / d.ru, u + .04 * (noise(v * 4, 2, seed + m.salt + 1, 0) - .5))
         peak = Math.max(peak, h)
         continue
       }
@@ -753,6 +800,7 @@ export function makeGlacialLandform(seed: number) {
         const along = qz * p.nx - qx * p.nz
         const t = p.d - (qx * p.nx + qz * p.nz) - along * along * p.bow
           + p.wander * (noise(along / 110 + 50, p.salt, seed + p.salt, 0) - .5)
+          + .35 * p.wander * (noise(along / 37 + 9, p.salt * .7, seed + p.salt + 2, 0) - .5)
         ts[i] = t
         if (t < inner) { second = inner; inner = t } else if (t < second) second = t
       }
@@ -764,7 +812,8 @@ export function makeGlacialLandform(seed: number) {
         if (-t > outside) outside = -t
         h = Math.min(h, planeHeight(p, t, qz * p.nx - qx * p.nz))
       }
-      peak = Math.max(peak, m.skirt.height * (1 - smooth(0, m.skirt.reach, outside)))
+      const warped = outside + .35 * m.skirt.reach * (noise(qx / 90 + 3, qz / 90 + 3, seed + m.salt + 7, 0) - .5)
+      peak = Math.max(peak, m.skirt.height * (1 - smooth(0, m.skirt.reach, warped)))
       if (h <= peak) continue
       let cap: number
       if (m.slope) {
@@ -789,8 +838,7 @@ export function makeGlacialLandform(seed: number) {
             const across = pz * fc.nx - px * fc.nz
             fall = Math.max(fall, fc.grade * (px * fc.nx + pz * fc.nz + 18 * (noise(across / 70 + 9, fc.grade * 7, seed + m.salt + 3, 0) - .5)))
           }
-          const top = m.horn.h - fall, band = top / 48, kk = Math.floor(band)
-          cap = Math.max(cap, top - 9 * (1 - smooth(0, .22, band - kk)))
+          cap = Math.max(cap, m.horn.h - fall)
         }
       }
       peak = Math.max(peak, Math.min(h, cap))
@@ -802,11 +850,24 @@ export function makeGlacialLandform(seed: number) {
     // The ridgeline is a road: anything standing on its crest is notched down to it.
     const ridge = chains[2]
     if (ridge) {
-      const { d, s } = onChain(ridge, x, z)
-      const band = ridge.crestWidth + 30
+      const { d, s, side } = onChain(ridge, x, z)
+      const band = ridge.crestWidth + 50
       if (d < band && s > 140) {
         const road = ridge.crest(s)
-        if (peak > road) peak = mix(road, peak, smooth(ridge.crestWidth, band, d))
+        const lane = .55 * ridge.crestWidth + 4
+        if (peak > road) peak = mix(road, peak, smooth(lane, lane + 16, d))
+        // Outcrops stand beside the road, never on it: blocks of 60 to 110 m, some bare.
+        // Rounded tors at irregular spacing on either side, clear of the road.
+        const k = Math.floor(s / 95)
+        for (const kk of [k - 1, k, k + 1]) {
+          const knob = random(kk, 5, seed + ridge.salt)
+          if (knob < .5) continue
+          const at = (kk + .2 + .6 * random(kk, 6, seed + ridge.salt)) * 95
+          const off = (lane + 10 + 14 * random(kk, 7, seed + ridge.salt)) * (random(kk, 8, seed + ridge.salt) < .5 ? -1 : 1)
+          const radius = 9 + 14 * random(kk, 9, seed + ridge.salt)
+          const q = norm2(s - at, side * d - off) / radius
+          if (q < 1) peak = Math.max(peak, road + (6 + 40 * (knob - .5)) * (1 - q * q))
+        }
       }
     }
     return Math.max(0, rock + peak)
