@@ -17,7 +17,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
-import { useRoughEnvironment } from './vegBlend'
+import { usePlantIrradiance, useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
@@ -816,7 +816,7 @@ export class Trees implements System {
     this.coniferAtlasTexture ??= coniferAtlas()
     const prepare = (material: THREE.MeshStandardNodeMaterial) => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
-      useRoughEnvironment(material)
+      usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
     }
@@ -841,7 +841,7 @@ export class Trees implements System {
       const material = coniferMaterial(this.coniferAtlasTexture)
       material.name = 'Bank shrub leaves'
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
-      useRoughEnvironment(material)
+      usePlantIrradiance(material)
       material.positionNode = landChainPosition()
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
@@ -858,6 +858,7 @@ export class Trees implements System {
     const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
     this.conifers.bake(renderer, frame, material => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
     })
