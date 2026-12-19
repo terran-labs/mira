@@ -52,10 +52,17 @@ export const CHIPMUNK: SpeciesSpec = {
   hurryOver: 1.2,
 }
 
+/**
+ * How far the bank beaver's body rides above its first sculpt, metres. On film its belly slid
+ * along the ground and its legs read as stubs; this much keeps daylight under it at mid-stride.
+ */
+export const BEAVER_RISE = .05
+
 export const BEAVER: SpeciesSpec = {
   legs: pair(
-    { hipX: .13, hipY: .15, upper: .075, lower: .08, cannon: .03, ankle: .01, footX: .165, fore: true },
-    { hipX: -.19, hipY: .16, upper: .1, lower: .1, cannon: .045, ankle: .02, footX: -.17, fore: false },
+    // Forepaws under the shoulders (footX), so the stride stays within the legs.
+    { hipX: .13, hipY: .15 + BEAVER_RISE, upper: .095, lower: .125, cannon: .03, ankle: .01, footX: .165, fore: true },
+    { hipX: -.19, hipY: .16 + BEAVER_RISE, upper: .1, lower: .13, cannon: .045, ankle: .02, footX: -.17, fore: false },
     [.09, .095], [.12, .13]),
   radius: .38,
   // A lateral walk, low and rolling, and a hurried version of it.
@@ -112,6 +119,74 @@ export const SIERRA_BANK_BEAVER: GroupSpec = {
 export const SIERRA_SMALL_GROUPS = [SIERRA_COTTONTAILS, SIERRA_CHIPMUNK, SIERRA_BANK_BEAVER] as const
 
 /**
+ * The swimming beaver: no legs, so no footfalls; it rides the lake's surface. Its stops are
+ * places to float and chew its willow sprig. It never hurries.
+ */
+export const SWIMMING_BEAVER: SpeciesSpec = {
+  legs: [],
+  radius: .45,
+  walk: { phases: [], duty: .5, stride: .6, speed: .3, lift: 0, bob: 0, bobRate: 1, rock: 0, ramp: 2.5 },
+  fast: { phases: [], duty: .5, stride: .6, speed: .3, lift: 0, bob: 0, bobRate: 1, rock: 0, ramp: 2.5 },
+  turnRadius: 1.4,
+  hurryOver: Infinity,
+}
+
+/** The swimming beaver's round on the lake, centred on the lane it used to swim. */
+export function swimmingBeaverGroup(home: { x: number; z: number }): GroupSpec {
+  return {
+    id: 5,
+    home: { x: home.x, z: home.z, radius: 9 },
+    members: [{ species: SWIMMING_BEAVER, scale: 1, lag: 0, side: 0 }],
+    stops: 4,
+    drinks: false,
+    linger: [5, 14],
+    cell: .5,
+    reach: 8,
+    maxSlope: 1,
+    // Deep enough for the body and both ripples of its wake.
+    swim: .5,
+  }
+}
+
+/** Where the swimming beaver lives: the first clear, submerged lane near the shore. */
+export function swimHome(land: (x: number, z: number) => number): { x: number; z: number } | undefined {
+  for (const z of [-18,-21,-24,-28,-33,-40,-48,-60]) {
+    for (const x of [4,0,-4,9,-10]) {
+      let deep = true
+      for (let i = -4; i <= 4 && deep; i++) {
+        for (const dz of [-1.55,0,1.55,2.85]) {
+          if (!(land(x+i,z+dz) < -.5)) deep = false
+        }
+      }
+      if (deep) return {x,z}
+    }
+  }
+}
+
+const smooth01 = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
+
+/**
+ * A lingering animal's lookout, 0 to 1: every 17 to 23 seconds it rises for about four. Read
+ * from the room clock and the member's seed only, so every player sees the same rabbit sit up
+ * at the same moment. It waits until the animal has settled after arriving and is down again
+ * well before it sets off.
+ */
+export function lookout(t: number, seed: number, since: number, until: number): number {
+  const s = seed >>> 0, period = 17 + s % 7
+  const w = ((t + s % 101) % period + period) % period
+  const up = smooth01(w / .9) * (1 - smooth01((w - 4.2) / 1.1))
+  return up * smooth01(since - 2.5) * smooth01(until - 3)
+}
+
+/**
+ * A waddle: the trunk rolls onto the side whose feet are planted, once each way per stride,
+ * and settles as the animal pulls up. Display only, like `sitUp`.
+ */
+export function waddle(pose: CreaturePose, amount: number, pace: number): void {
+  pose.roll += amount * pace * Math.sin(2 * Math.PI * pose.stride)
+}
+
+/**
  * Rear up by `angle` radians about the hind hips and carry the fore paws towards `paw` (a
  * point in the body frame at unit scale, before rising) by `lift`, 0 to 1. The hind feet and
  * hips stay where they are, so only the front of the animal moves. For display only: call it
@@ -132,7 +207,9 @@ export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number,
   // Keep the hind hip pivot fixed in the world while the trunk pitches about its middle.
   const dx = ((hx * c0 - hy * s0) - (hx * c1 - hy * s1)) * scale
   const dy = ((hx * s0 + hy * c0) - (hx * s1 + hy * c1)) * scale
-  pose.x += dx * pose.hx; pose.z += dx * pose.hz; pose.y += dy
+  // The trunk's roll turns the height part of that shift partly sideways.
+  const cr = Math.cos(pose.roll), sr = Math.sin(pose.roll)
+  pose.x += dx * pose.hx - dy * sr * pose.hz; pose.z += dx * pose.hz + dy * sr * pose.hx; pose.y += dy * cr
   pose.pitch = p1
   if (!(lift > 1e-4)) return
   const lx = paw[0], ly = paw[1] - mid
