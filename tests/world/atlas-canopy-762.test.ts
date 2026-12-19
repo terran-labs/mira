@@ -1,0 +1,61 @@
+// #762 atlas channel B: road distance in whole 1/16 m steps plus the Sierra forest canopy as its
+// fraction (clipmapField.ts layout table, canopyCover.ts). What must stay true: the decode returns
+// road distance to 1/32 m and canopy to 1e-3 on any cell; off the Sierra forest canopy is 0, so other
+// worlds change only by the road quantisation; on a Sierra world groves carry canopy and open
+// meadow does not.
+import { describe, expect, it } from 'vitest'
+import { applyWorldLink } from '../../src/world/planets'
+import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
+import { bakeCanopyCover, packRoadCanopy, unpackRoadCanopy } from '../../src/world/terrain/canopyCover'
+import { packClipmap } from '../../src/world/terrain/clipmapField'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { applyPlanet } from '../../src/world/planets'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+
+describe('atlas road and canopy channel (#762)', () => {
+  it('decodes road distance to 1/32 m and canopy to 1e-3 on random cells', () => {
+    let s = 12345
+    const rnd = () => ((s = (s * 1103515245 + 12345) >>> 0) / 2 ** 32)
+    for (let i = 0; i < 5000; i++) {
+      const road = rnd() * 64, canopy = rnd()
+      const back = unpackRoadCanopy(Math.fround(packRoadCanopy(road, canopy)))
+      expect(Math.abs(back.road - road)).toBeLessThanOrEqual(1 / 32)
+      expect(Math.abs(back.canopy - canopy)).toBeLessThanOrEqual(1e-3)
+    }
+    // Out-of-range and non-finite inputs stay inside the channel's layout.
+    expect(unpackRoadCanopy(packRoadCanopy(Infinity, 2)).road).toBe(64)
+    expect(unpackRoadCanopy(packRoadCanopy(-3, -1))).toEqual({ road: 0, canopy: 0 })
+  })
+
+  it('carries no canopy off the Sierra forest', () => {
+    applyPlanet('volcanic', 7, { source: 'preset' })
+    const data = generateTerrain(7, currentTerrainSettings(), { size: 1024 })
+    expect(bakeCanopyCover(data)).toBeNull()
+    const rgba = packClipmap(data)
+    for (let k = 2; k < rgba.length; k += 4) expect(rgba[k] - Math.floor(rgba[k])).toBe(0)
+  })
+
+  it('puts canopy under Sierra groves and none on open ground', () => {
+    applyWorldLink(sierraPlaytestURL(new URL('https://example.test/lab.html'), 1).searchParams.get('world')!)
+    const data = generateTerrain(1, { ...currentTerrainSettings(), alpineRevision: 1 })
+    const canopy = bakeCanopyCover(data)!
+    expect(canopy).not.toBeNull()
+    const n = data.resolution - 1, half = data.size / 2
+    const at = (x: number, z: number) => canopy[Math.floor((z + half) / data.cell) * n + Math.floor((x + half) / data.cell)]
+    let under = 0, firs = 0
+    for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+      if (data.trees[i + 4] !== SPECIES.alpineFir) continue
+      firs++
+      if (at(data.trees[i], data.trees[i + 2]) > 0.1) under++
+    }
+    expect(firs).toBeGreaterThan(20)
+    // A lone small fir leaves only a faint ring (about 0.13 after the blur); a misplaced or
+    // transposed bake would put almost no fir on canopy at all.
+    expect(under / firs).toBeGreaterThan(0.8)
+    let open = 0
+    for (const v of canopy) if (v === 0) open++
+    expect(open / canopy.length).toBeGreaterThan(0.5)
+    expect(canopy.every(v => v >= 0 && v <= 1)).toBe(true)
+  })
+})
