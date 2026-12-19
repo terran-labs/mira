@@ -70,7 +70,9 @@ export const sierraLakeLook = {
     return mix(float(0.08), float(0.24), smoothstep(0.15, 0.85, gust))
   },
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
-    const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
+    // #762: the reference's reflections break into fine horizontal ripple streaks; at the
+    // earlier 0.48 to 1.16 they read as soft, slow swells.
+    const strength = mix(float(0.75), float(1.85), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
     const slope = normal.xz.sub(ripples.mul(normal.y)).mul(strength).toVar()
     return vec3(slope.x, normal.y, slope.y).normalize().toVar()
