@@ -11,14 +11,12 @@
  * trees are drawn changes, so saved worlds load as before.
  */
 import * as THREE from 'three/webgpu'
-import { cameraPosition, float, length, positionWorld, uniform } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
-import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
-import { sprayOpacity } from './coniferMaterial'
+import { CONIFER_FADE } from './coniferMaterial'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { alderShrub, alderTree } from './broadleafTree'
 import { krummholzMat } from './krummholz'
-import { bakeImpostors, ditherThreshold, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
+import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
   id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
@@ -122,8 +120,6 @@ export function coniferVariants(deep = true): Built[] {
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
 // forest of the session so a rebuilt world reuses compiled pipelines.
 const UNIFORMS: ImpostorUniforms = { near: { value: 140 }, band: { value: 15 }, worldSize: { value: 0 }, far: { value: 2000 } }
-const MID_NEAR = uniform(140)
-const MID_BAND = uniform(15)
 let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
 
 const CELL = 32
@@ -154,8 +150,6 @@ export class ConiferForest {
   private readonly cellsPerSide: number
   private impostor?: THREE.Mesh
   readonly uniforms = UNIFORMS
-  private readonly midNear = MID_NEAR
-  private readonly midBand = MID_BAND
   private readonly wasHero = new Set<number>()
   private readonly wanted = new Map<THREE.InstancedMesh, number[]>()
   private readonly slots = new Map<THREE.InstancedMesh, { of: Map<number, number>; free: Set<number> }>()
@@ -173,7 +167,7 @@ export class ConiferForest {
   stats = { hero: 0, mid: 0, midShadow: 0, impostors: 0, triangles: 0 }
 
   constructor(trees: readonly PlantedConifer[], private readonly worldSize: number,
-    readonly material: THREE.MeshStandardNodeMaterial, readonly midMaterial: THREE.MeshStandardNodeMaterial, deep = true) {
+    readonly material: THREE.MeshStandardNodeMaterial, deep = true) {
     this.variants = coniferVariants(deep)
     this.group.name = 'Alpine conifers'
     this.count = trees.length
@@ -189,13 +183,6 @@ export class ConiferForest {
       list.push(i)
     })
     // Mid meshes dissolve out over the band where impostors dissolve in (coniferImpostor.ts).
-    const near = this.midNear, band = this.midBand
-    const atlas = material.map!
-    // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
-    const fade = length(positionWorld.sub(cameraPosition)).sub(near).div(band).clamp()
-    midMaterial.userData.coniferFade ??= fade.greaterThan(ditherThreshold()).select(float(0), sprayOpacity(atlas))
-    midMaterial.opacityNode = midMaterial.userData.coniferFade
-    midMaterial.alphaTest = CONIFER_ALPHA_CUTOFF
     const counts = new Array(this.variants.length).fill(0)
     for (const t of trees) counts[t.variant]++
     this.variants.forEach((v, i) => {
@@ -214,8 +201,9 @@ export class ConiferForest {
       }
       const n = counts[i]
       this.hero.push(make(v.hero, material, Math.min(n, 24), `Conifer ${i} hero`, true))
-      this.mid.push(make(v.mid, midMaterial, n, `Conifer ${i} mid`, false))
-      this.midShadow.push(make(v.mid, midMaterial, n, `Conifer ${i} mid shadow`, true))
+      // Hero and mid share the one material (coniferMaterial.ts CONIFER_FADE).
+      this.mid.push(make(v.mid, material, n, `Conifer ${i} mid`, false))
+      this.midShadow.push(make(v.mid, material, n, `Conifer ${i} mid shadow`, true))
     })
   }
 
@@ -277,7 +265,7 @@ export class ConiferForest {
   *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
     if (!this.warm.length) {
       const v = this.variants[0]
-      for (const [geometry, material, shadow] of [[v.hero, this.material, true], [v.mid, this.midMaterial, false], [v.mid, this.midMaterial, true]] as const) {
+      for (const [geometry, material, shadow] of [[v.hero, this.material, true], [v.mid, this.material, false]] as const) {
         const mesh = new THREE.InstancedMesh(geometry, material, 1)
         mesh.name = 'Conifer warm-up'
         mesh.visible = false
@@ -307,8 +295,8 @@ export class ConiferForest {
     this.uniforms.near.value = midReach
     this.uniforms.band.value = view.band
     this.uniforms.far.value = view.far
-    this.midNear.value = this.impostor ? midReach : 1e9
-    this.midBand.value = view.band
+    CONIFER_FADE.near.value = this.impostor ? midReach : 1e9
+    CONIFER_FADE.band.value = view.band
     const reach = midReach + view.band
     const span = Math.ceil(reach / CELL)
     const cx = Math.floor((cam.x + half) / CELL), cz = Math.floor((cam.z + half) / CELL)
