@@ -12,7 +12,7 @@
  * --param sets a registry value after entry (repeatable), e.g. --param terrain.clipmapCrests=0; the
  * value it took is printed on the ENTER line and stamped in every caption.
  *
- * Views: lake westwall fir grove shore valley alpine (the default set), plus wallfoot, meadow,
+ * Views: lake flank fir grove bank valley alpine (the default set), plus wallfoot, meadow,
  * treeline, snowwall, arrival, treeband and treeclump on request. fir, grove, meadow, treeline and snowwall are found on every run
  * from the world's own trees, herd and heights, because those differ between branches. Every frame line and sheet caption carries the revision and relief the world was
  * built with, read back from the generated terrain; --require-revision N exits non-zero below N.
@@ -48,7 +48,7 @@ import { pathToFileURL } from 'node:url'
 const REFERENCE = '/tmp/mira762-reference.jpg'
 const DESKTOP = { width: 1440, height: 900, gfx: 3 } // High, the desktop first-visit level
 const PHONE = { width: 390, height: 844, gfx: 2 } // Medium, the phone first-visit level
-const PHONE_VIEWS = ['lake', 'fir', 'shore', 'flank', 'relief']
+const PHONE_VIEWS = ['lake', 'fir', 'bank', 'shore', 'flank', 'relief']
 const LOCAL_HOUR = 10 // mid-morning where the camera stands
 
 /** Every view, in sheet order, with what it is for. */
@@ -68,6 +68,8 @@ const VIEWS = {
   treeband: 'Tree limit band across the valley',
   treeclump: 'Among the krummholz clumps, eye level',
   relief: 'Tallest relief from 400 to 1000 m',
+  talus: 'Scree slope at the foot of a wall, eye level',
+  bank: 'Along a turfed bank at the waterline',
 }
 
 /**
@@ -83,7 +85,7 @@ const POSES = {}
 
 const usage = 'Usage: tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir> [--seeds 373048,1] [--views a,b] [--phone] [--before <dir>] [--clip <view> --seconds N] [--discover] [--require-revision N] [--timeout s]'
 function parseArgs(argv) {
-  const o = { seeds: [373048, 1], views: ['lake', 'flank', 'fir', 'grove', 'shore', 'valley', 'alpine'], phone: false, discover: false, timeout: 170, seconds: 8 }
+  const o = { seeds: [373048, 1], views: ['lake', 'flank', 'fir', 'grove', 'bank', 'valley', 'alpine'], phone: false, discover: false, timeout: 170, seconds: 8 }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value\n${usage}`); return v }
     if (a === '--worktree') o.worktree = next()
@@ -253,9 +255,10 @@ function discoverPoses(names, hints = {}) {
       lake = { x: sx / seen.size, z: sz / seen.size, radius: Math.sqrt(seen.size * cell * cell / Math.PI) }
     }
   }
-  const lakeC = lake ? [lake.x, lake.z] : [pad.x, pad.z - 60]
+  const basin = window.__darkroomBasin?.eye ? window.__darkroomBasin : null
+  const lakeC = basin ? [basin.centre.x, basin.centre.z] : lake ? [lake.x, lake.z] : [pad.x, pad.z - 60]
   const surface = lake ? (level(lake.x, lake.z) ?? 0) : 0
-  const R = lake?.radius ?? 30
+  const R = basin?.radius ?? lake?.radius ?? 30
   // Trees: [x, y, z, scale, species] records.
   const trees = []
   const stride = window.__darkroomStride, firSpecies = window.__darkroomFir
@@ -282,6 +285,18 @@ function discoverPoses(names, hints = {}) {
   }
   // An eye in the open: no crown within `margin` metres of its edge.
   const openEye = (x, z, margin = 4) => !trees.some(t => Math.hypot(t[0] - x, t[2] - z) < crownR(t) + margin)
+  // Does nearby ground stand in front of the lens? Sample along the view ray and 20 degrees
+  // either side at 5, 15 and 40 m; refuse if the ground rises above the ray there.
+  const nearOpen = (eye, target) => {
+    const dx = target[0] - eye[0], dz = target[2] - eye[2], dist = Math.hypot(dx, dz) || 1, yaw = Math.atan2(dx, -dz)
+    const pitch = (target[1] - eye[1]) / dist
+    for (const off of [-0.35, 0, 0.35]) for (const r of [5, 15, 40]) {
+      if (r >= dist) continue
+      const x = eye[0] + Math.sin(yaw + off) * r, z = eye[2] - Math.cos(yaw + off) * r
+      if (h(x, z) > eye[1] + pitch * r + 0.3) return false
+    }
+    return true
+  }
   const treeTop = trees.map(t => t[1]).sort((a, b) => a - b)[Math.floor(trees.length * 0.95)] ?? 0 // 95th percentile base height
   // The highest ground along a bearing from (x, z), out to `reach` metres.
   const peakAlong = (x, z, yaw, reach = 1200) => {
@@ -307,7 +322,16 @@ function discoverPoses(names, hints = {}) {
     // ground beyond. The split peak is the tallest thing in that cone.
     const fromPad = yawTo([lakeC[0], 0, lakeC[1]], [pad.x, 0, pad.z])
     let lakePose = null
-    for (const off of [0, 0.25, -0.25, 0.5, -0.5]) {
+    if (basin) {
+      // The basin frame names the lake's eye and its view: use them, aiming at the highest ground
+      // along that bearing as the discovered lake view does.
+      const ex = basin.eye.x, ez = basin.eye.z, eye = [ex, Math.max(basin.eye.y, h(ex, ez) + 1.5), ez]
+      const yaw = Math.atan2(basin.dir[0], -basin.dir[1])
+      const p = peakAlong(ex, ez, yaw)
+      const far = p ?? [ex + basin.dir[0] * 800, eye[1] + 150, ez + basin.dir[1] * 800]
+      lakePose = { from: eye, target: [far[0], eye[1] + (far[1] - eye[1]) * 0.35, far[2]], fov: 62, source: 'basin frame' }
+    }
+    for (const off of lakePose ? [] : [0, 0.25, -0.25, 0.5, -0.5]) {
       const s = shoreAt(fromPad + off); if (!s) continue
       const back = 6, ex = s.x + Math.sin(fromPad + off) * back, ez = s.z - Math.cos(fromPad + off) * back
       if (!dry(ex, ez)) continue
@@ -558,6 +582,65 @@ function discoverPoses(names, hints = {}) {
     if (arrivals.length) poses.arrival = { ...arrivals[0], alternatives: arrivals.slice(1) }
     if (!poses.arrival) notes.arrival = herd ? `No stop of ${legsN} can be watched side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
   }
+  if (names.includes('talus')) {
+    // Scree: stand at eye level (1.7 m) on gentle open ground at or above 0.33 of zoneTop, facing
+    // upslope at a cone 15 to 60 m out where most of the ground is 25 to 60 degrees steep
+    // (normal.y 0.55 to 0.85), with no tree within 25 m of the view line; a wall rising behind
+    // (1 - normal.y over 0.45 within 100 m beyond) scores higher.
+    const top = window.__darkroomZoneTop ?? (() => { const a = Array.from(data.heights).filter(v => v > 0).sort((x, y) => x - y); return a[Math.floor(a.length * 0.995)] })()
+    const ny = (x, z) => { const gx = (h(x + 2, z) - h(x - 2, z)) / 4, gz = (h(x, z + 2) - h(x, z - 2)) / 4; return 1 / Math.sqrt(1 + gx * gx + gz * gz) }
+    let best = null
+    for (let x = lakeC[0] - 900; x <= lakeC[0] + 900; x += 20) for (let z = lakeC[1] - 900; z <= lakeC[1] + 900; z += 20) {
+      const y = h(x, z)
+      if (!(y >= 0.33 * top && y < 0.42 * top) || !dry(x, z) || ny(x, z) < 0.88 || !openEye(x, z, 2)) continue
+      const gx = (h(x + 3, z) - h(x - 3, z)) / 6, gz = (h(x, z + 3) - h(x, z - 3)) / 6
+      for (const swing of [0, 0.4, -0.4]) {
+        const yaw = Math.atan2(gx, -gz) + swing // upslope
+        let inBand = 0, total = 0
+        for (const off of [-0.35, -0.17, 0, 0.17, 0.35]) for (let r = 15; r <= 60; r += 9) {
+          const px = x + Math.sin(yaw + off) * r, pz = z - Math.cos(yaw + off) * r, n = ny(px, pz)
+          // Below the snow line (0.42 of zoneTop): above it the scree lies under snow.
+          total++; if (n >= 0.55 && n <= 0.85 && h(px, pz) < 0.42 * top) inBand++
+        }
+        const share = inBand / total
+        if (share < 0.6) continue
+        let wall = 0
+        for (let r = 60; r <= 160; r += 10) { const px = x + Math.sin(yaw) * r, pz = z - Math.cos(yaw) * r; if (1 - ny(px, pz) > 0.45) { wall = 1; break } }
+        const score = share + wall * 0.5
+        if (best && score <= best.score) continue
+        const eye = [x, y + 1.7, z]
+        const tx = x + Math.sin(yaw) * 45, tz = z - Math.cos(yaw) * 45, tgt = [tx, h(tx, tz) + 6, tz]
+        if (!clear(eye, [x + Math.sin(yaw) * 30, h(x + Math.sin(yaw) * 30, z - Math.cos(yaw) * 30) + 1, z - Math.cos(yaw) * 30]) || !nearOpen(eye, tgt)) continue
+        // No tree within 25 m of the view line, out to 60 m.
+        if (trees.some(t => { const dx = t[0] - x, dz = t[2] - z, along = dx * Math.sin(yaw) - dz * Math.cos(yaw); return along > -5 && along < 60 && Math.abs(dx * Math.cos(yaw) + dz * Math.sin(yaw)) < 25 })) continue
+        best = { score, pose: { from: eye, target: tgt, fov: 60, screeShare: +share.toFixed(2), wallBehind: Boolean(wall), groundShare: +(y / top).toFixed(3), zoneTop: top } }
+      }
+    }
+    if (best) poses.talus = best.pose; else notes.talus = 'No open ground above 0.33 of zoneTop facing a 25 to 60 degree slope clear of trees'
+  }
+  if (names.includes('bank')) {
+    // At the waterline on dry ground, 1.4 m up, looking along the bank with the water on one side.
+    // Prefer a gentle turfed bank (the ground a few metres inland is gentle and not sand-bare;
+    // sand cannot be told from heights, so gentleness and nearby plants stand in for turf).
+    let best = null
+    for (let k = 0; k < 48; k++) {
+      const a = k * Math.PI / 24, s1 = shoreAt(a), s2 = shoreAt(a + 0.25)
+      if (!s1 || !s2) continue
+      const ex = s1.x + Math.sin(a) * 1.5, ez = s1.z - Math.cos(a) * 1.5 // 1.5 m inland of the water's edge
+      if (!dry(ex, ez)) continue
+      const eye = [ex, h(ex, ez) + 1.4, ez]
+      const dx = s2.x - s1.x, dz = s2.z - s1.z, len = Math.hypot(dx, dz) || 1
+      const tgt = [ex + dx / len * 50, Math.max(surface, h(ex + dx / len * 50, ez + dz / len * 50)) + 1, ez + dz / len * 50]
+      if (!nearOpen(eye, tgt) || !openEye(ex, ez, 1)) continue
+      // The bank continues: 20 and 40 m along, the ground just inland is still dry and gentle.
+      let gentle = 0
+      for (const r of [10, 20, 30, 40]) { const px = ex + dx / len * r, pz = ez + dz / len * r; const gx = (h(px + 2, pz) - h(px - 2, pz)) / 4, gz = (h(px, pz + 2) - h(px, pz - 2)) / 4; if (Math.hypot(gx, gz) < 0.35) gentle++ }
+      const plants = trees.filter(t => Math.hypot(t[0] - ex, t[2] - ez) < 40).length
+      const score = gentle + Math.min(plants, 6) * 0.3
+      if (!best || score > best.score) best = { score, pose: { from: eye, target: tgt, fov: 62, gentle, plantsWithin40: plants } }
+    }
+    if (best) poses.bank = best.pose; else notes.bank = 'No dry waterline spot with an open view along the bank'
+  }
   if (names.includes('relief')) {
     // Any world: the highest ground within 1.5 km of the pad (and the next two summits at least
     // 300 m from it), seen from 400 to 1000 m away on any bearing where its flank is in sight
@@ -606,7 +689,7 @@ function discoverPoses(names, hints = {}) {
           const a = downhill + swing, ex = pch.x + Math.sin(a) * d, ez = pch.z - Math.cos(a) * d, y = h(ex, ez)
           if (!dry(ex, ez) || !(y < lo) || !openEye(ex, ez, 2)) continue
           const eye = [ex, y + 2, ez], tgt = [pch.x, (lo + hi) / 2, pch.z]
-          if (!clear(eye, [pch.x, h(pch.x, pch.z) + 2, pch.z])) continue
+          if (!clear(eye, [pch.x, h(pch.x, pch.z) + 2, pch.z]) || !nearOpen(eye, tgt)) continue
           best = { from: eye, target: tgt, fov: 50, patch: [+pch.x.toFixed(1), +pch.z.toFixed(1), pch.n], band: [+lo.toFixed(1), +hi.toFixed(1)], zoneTop: top, distance: d }
           break
         }
@@ -626,7 +709,8 @@ function discoverPoses(names, hints = {}) {
         if (ahead.length < 3 || (best && ahead.length <= best.count)) continue
         const eye = [x, y + 1.7, z]
         const cx = ahead.reduce((s2, o) => s2 + o[0], 0) / ahead.length, cz = ahead.reduce((s2, o) => s2 + o[2], 0) / ahead.length
-        if (!clear(eye, [cx, h(cx, cz) + 1.5, cz])) continue
+        const tgtClump = [cx, Math.max(eye[1], h(cx, cz) + 4), cz]
+        if (!clear(eye, [cx, h(cx, cz) + 1.5, cz]) || !nearOpen(eye, tgtClump)) continue
         best = { count: ahead.length, pose: { from: eye, target: [cx, Math.max(eye[1], h(cx, cz) + 4), cz], fov: 62, clumpsAhead: ahead.length, groundShare: +(y / top).toFixed(3), zoneTop: top } }
       }
       if (best) poses.treeclump = best.pose; else notes.treeclump = 'No open spot inside the band with three band trees 10 to 60 m upslope'
@@ -657,6 +741,7 @@ function discoverPoses(names, hints = {}) {
           if (!openEye(x, z)) continue
           const eye = [x, y + 1.8, z]
           if (!clear(eye, [cx, cy + 3, cz]) || !crownsClear(eye, [cx, cy + 3, cz], o => clump.includes(o), 15)) continue
+          { const dxx = (cx - x) / r, dzz = (cz - z) / r; if (!nearOpen(eye, [cx + dxx * 40, cy + 12, cz + dzz * 40])) continue }
           const score = Math.abs(r - 90)
           if (!best || score < best.score) {
             const dx = (cx - x) / r, dz = (cz - z) / r
@@ -750,7 +835,7 @@ async function enterWorld(page, origin, seed, gfx) {
       (fx.looks ?? []).every(l => !l.active && !l.object.visible) && fx.cloud?.mesh.visible !== true
   }, null, { timeout: left(30000), polling: 250 })
   // Hold the scene still: no bots, no governor, the clock stopped; the player's vehicle hidden.
-  return page.evaluate(async ({ hour, hasZones, setParams }) => {
+  return page.evaluate(async ({ hour, hasZones, hasBasin, setParams }) => {
     const m = window.mira
     const forest = await import('/src/world/terrain/forest.ts')
     window.__darkroomStride = forest.TREE_STRIDE
@@ -796,10 +881,23 @@ async function enterWorld(page, origin, seed, gfx) {
       address: location.pathname + location.search.replace(/([?&]room=)[^&]+/, '$1…'),
     }
     window.__darkroomZoneTop = world.zoneTop
+    // The Sierra basin frame (#762), where the worktree has it: the lake's own eye and view.
+    window.__darkroomBasin = null
+    if (hasBasin) {
+      try {
+        const mod = await import('/src/world/terrain/sierraBasinFrame.ts')
+        const d = m.terrain.data
+        if (!mod.seededBasin || mod.seededBasin(d)) {
+          const f = mod.sierraBasinFrame({ seed: d.seed, settings: d.settings, size: d.size })
+          window.__darkroomBasin = { eye: f.nearShore, dir: [f.view.dirX, f.view.dirZ], centre: f.lake.centre, radius: f.lake.radius }
+        }
+      } catch (e) { window.__darkroomBasin = { error: String(e.message ?? e) } }
+    }
+    world.basin = window.__darkroomBasin ? (window.__darkroomBasin.error ? 'error: ' + window.__darkroomBasin.error : 'frame') : (hasBasin ? 'unseeded' : 'absent')
     world.params = window.__darkroomParams ?? []
     return { stragglers, world, backend: g.backend, level: g.quality.getQualityState().name, pixelRatio: g.renderer.getPixelRatio(),
       canvas: [g.canvas.width, g.canvas.height], offset }
-  }, { hour: LOCAL_HOUR, hasZones: existsSync(join(worktree, 'src/world/terrain/elevationZones.ts')), setParams: opts.params ?? [] })
+  }, { hour: LOCAL_HOUR, hasZones: existsSync(join(worktree, 'src/world/terrain/elevationZones.ts')), hasBasin: existsSync(join(worktree, 'src/world/terrain/sierraBasinFrame.ts')), setParams: opts.params ?? [] })
 }
 
 /** Pin the camera exactly to a pose: run the chase camera's own update, then overwrite it. */
@@ -1128,7 +1226,7 @@ async function capturePass(context, origin, seed, mode, views) {
     await page.close()
     throw new Error(`REVISION seed=${seed} ${mode}: world built at revision ${scene.world.revision}, below the required ${opts.requireRevision}`)
   }
-  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} world: seed=${scene.world.seed} relief=${scene.world.relief} revision=${scene.world.revision} zoneTop=${scene.world.zoneTop} ${scene.world.params.length ? 'params: ' + scene.world.params.join(', ') + ' ' : ''}in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  log(`ENTER seed=${seed} ${mode} ${size.width}x${size.height} ${scene.level} backend=${scene.backend} canvas=${scene.canvas.join('x')} pixelRatio=${scene.pixelRatio} bots-left=${scene.stragglers} world: seed=${scene.world.seed} relief=${scene.world.relief} revision=${scene.world.revision} zoneTop=${scene.world.zoneTop} basin=${scene.world.basin} ${scene.world.params.length ? 'params: ' + scene.world.params.join(', ') + ' ' : ''}in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
   let poses = POSES[seed]
   // A baked pose belongs to the landform it was chosen on. A branch that moves the land can put
   // its camera underground, high in the air or in the lake; find such views again on this world.
