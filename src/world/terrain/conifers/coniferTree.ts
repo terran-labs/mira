@@ -93,13 +93,13 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
       form, height: CONIFER_HEIGHT.pine, radius: 5.0, limit, crownBase: 0.28, spacing: [0.5, 0.85], boughs: [3, 5],
       // A broad, round-shouldered crown with a blunt top.
       profile: t => Math.sin(Math.PI * Math.min(1, 0.35 + t * 0.75)) ** 0.7 * (1 - t ** 3 * 0.5),
-      pitch: t => lerp(0.08, 0.75, t), droop: 0.3, lift: 0.55,
+      pitch: t => lerp(-0.18, 0.6, t), droop: 0.38, lift: 0.62,
       stem, sway: 0.6, spray: 'pine', bark: 'pine', fullness: 0.7, flag: 0, deadLimbs: true, tint: [1.04, 1.02, 0.94],
     }
     case 'krum': return {
       form, height: CONIFER_HEIGHT.krum, radius: 4.6, limit, crownBase: 0.02, spacing: [0.3, 0.45], boughs: [5, 7],
       // Low and dense, wind-pruned: a thick skirt and a few flagged boughs up the stem.
-      profile: t => (1 - t) ** 1.5 * (1 + 0.25 * Math.sin(t * 9)),
+      profile: t => Math.max(0.28 * (1 - t) ** 0.5, (1 - t) ** 1.6) * (1 + 0.2 * Math.sin(t * 9)),
       pitch: t => lerp(-0.12, 0.35, t), droop: 0.22, lift: 0.3,
       stem, sway: 1.4, spray: 'fir', bark: 'fir', fullness: 0.72, flag: 0.85, deadLimbs: false, tint: [0.94, 0.98, 0.9],
     }
@@ -427,6 +427,33 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
     if (hero && L > 0.9 && b.t < 0.8) {
       const r0 = Math.min(0.065, 0.01 + 0.012 * L) * (b.order ? 0.6 : 1)
       limb([0, 0.35, 0.7, 0.95].map(s => at(b, s)), r0, r0 * 0.25, 3)
+    }
+    if (spec.form === 'pine') {
+      // Pine limbs are open: bare wood inside, needles in dense crossed tufts toward each
+      // tip and on short side twigs, so the crown is clumped with sky between clumps.
+      const tuft = (root: Vec, dir: Vec, length: number, tone: number) => {
+        const path = (s: number) => add(add(root, dir, s * length), v3(0, 1, 0), 0.12 * length * s * s)
+        const half = length * 0.42
+        for (const roll of hero ? [0.2, 1.75] : [0.9]) {
+          sprayCard(path, 0, 1, s => half * (0.55 + 0.45 * Math.sin(Math.PI * (0.15 + 0.85 * s))), roll + (random() - 0.5) * 0.4,
+            0.3, 2, tone, 1)
+        }
+      }
+      const endDir = tangentAt(b, 0.85)
+      tuft(path(0.62), endDir, L * 0.45 + 0.4, b.tone)
+      const twigs = Math.max(1, Math.round(L / (hero ? 1.1 : 1.8)))
+      for (let k = 0; k < twigs; k++) {
+        const s = lerp(0.3, 0.8, (k + 0.5) / twigs)
+        const flat = norm(v3(tangentAt(b, s).x, 0, tangentAt(b, s).z))
+        const hand = k % 2 ? 1 : -1
+        const angle = hand * lerp(0.6, 1.1, random())
+        const dir = norm(v3(flat.x * Math.cos(angle) - flat.z * Math.sin(angle), lerp(0.1, 0.45, random()),
+          flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
+        const reach = Math.min(1.6, L * lerp(0.25, 0.4, random()))
+        if (hero) limb([path(s), add(path(s), dir, reach * 0.5)], 0.02, 0.008, 3)
+        tuft(add(path(s), dir, reach * 0.35), dir, reach * 0.9 + 0.3, b.tone * 0.92)
+      }
+      continue
     }
     const n = Math.max(1, Math.round(L / segLen))
     const inner = spec.form === 'pine' ? 0.35 : 0.06

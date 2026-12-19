@@ -10,6 +10,7 @@ import * as THREE from 'three/webgpu'
 import { coniferAtlas } from './coniferAtlas'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { coniferMaterial } from './coniferMaterial'
+import { bakeImpostors, impostorGeometry, impostorMaterial } from './coniferImpostor'
 
 const q = new URLSearchParams(location.search)
 const form = (q.get('form') ?? 'fir') as ConiferForm
@@ -17,6 +18,7 @@ const seed = Number(q.get('seed') ?? 1)
 const view = q.get('view') ?? 'whole'
 const light = q.get('light') ?? 'front'
 const atlasView = q.has('atlas')
+const impostorView = q.has('impostors')
 
 const STEM = {
   fir: { radius: 0.52, tip: 0.37, height: 4.2, lean: 0.08 },
@@ -65,6 +67,18 @@ async function main() {
   const mid = coniferGeometry(skeleton, 'mid')
   const t3 = performance.now()
   const tris = (g: THREE.BufferGeometry) => g.index!.count / 3
+  const t4 = performance.now()
+  const atlasI = bakeImpostors(renderer, [hero], atlas, Number(q.get('frame') ?? 96))
+  const bakeMs = performance.now() - t4
+  const impostors = impostorGeometry(256)
+  const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 } }))
+  impostorMesh.frustumCulled = false
+  const impostorAt = (x: number, z: number, yaw = 0, s = 1) => {
+    const k = impostors.instanceCount++
+    ;(impostors.getAttribute('tree') as THREE.InstancedBufferAttribute).setXYZW(k, x, -0.4 * s, z, yaw)
+    ;(impostors.getAttribute('form') as THREE.InstancedBufferAttribute).setXYZW(k, s, s, 0, 1)
+  }
+  const useImpostors = q.get('far') !== 'mid'
 
   const groundMat = new THREE.MeshStandardNodeMaterial({ color: 0x6f7552, roughness: 1 })
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), groundMat)
@@ -109,8 +123,9 @@ async function main() {
     camera.position.set(0, 6, 40)
     camera.lookAt(0, H * 0.45, 0)
   } else if (view === 'levels') {
-    place(hero, -7, 0)
-    place(mid, 7, 0, 0)
+    place(hero, -12, 0)
+    place(mid, 0, 0, 0)
+    impostorAt(12, 0)
     camera.position.set(0, 6, 44)
     camera.lookAt(0, H * 0.45, 0)
   } else if (view === 'far') {
@@ -118,7 +133,8 @@ async function main() {
     const random = mulberry(seed)
     for (let i = 0; i < 70; i++) {
       const a = random() * Math.PI * 2, r = Math.sqrt(random()) * 70
-      place(mid, Math.cos(a) * r, -400 + Math.sin(a) * r * 0.6, random() * 6.3, 0.7 + random() * 0.7)
+      const x = Math.cos(a) * r, z = -400 + Math.sin(a) * r * 0.6, yaw = random() * 6.3, s = 0.7 + random() * 0.7
+      if (useImpostors) impostorAt(x, z, yaw, s); else place(mid, x, z, yaw, s)
     }
     camera.position.set(0, 8, 0)
     camera.lookAt(0, 12, -400)
@@ -134,6 +150,18 @@ async function main() {
     camera.position.set(0, 2, 12)
     camera.lookAt(0, 8, -40)
     shadowSpan = 70
+  }
+  if (impostors.instanceCount) {
+    for (const name of ['tree', 'form']) impostors.getAttribute(name).needsUpdate = true
+    scene.add(impostorMesh)
+  }
+  if (impostorView) {
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicNodeMaterial({ map: atlasI.color, transparent: true }))
+    const s2 = new THREE.Scene(); s2.background = new THREE.Color(0xd8d8d8); s2.add(plane)
+    const cam2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10); cam2.position.z = 2
+    await renderer.renderAsync(s2, cam2)
+    ;(window as unknown as { __conifer: unknown }).__conifer = { bakeMs }
+    return
   }
   camera.updateProjectionMatrix()
   const focus = view === 'far' ? new THREE.Vector3(0, 0, -400) : view === 'grove' ? new THREE.Vector3(0, 0, -40) : new THREE.Vector3()
@@ -155,7 +183,7 @@ async function main() {
   await renderer.renderAsync(scene, camera)
   ;(window as unknown as { __conifer: unknown }).__conifer = {
     form, seed, view, light, heroTriangles: tris(hero), midTriangles: tris(mid),
-    boughs: skeleton.boughs.length, atlasMs: Math.round(atlasMs), heroMs: Math.round(t2 - t1), midMs: Math.round(t3 - t2),
+    boughs: skeleton.boughs.length, bakeMs: Math.round(bakeMs), atlasMs: Math.round(atlasMs), heroMs: Math.round(t2 - t1), midMs: Math.round(t3 - t2),
   }
   renderer.setAnimationLoop(() => renderer.render(scene, camera))
 }
