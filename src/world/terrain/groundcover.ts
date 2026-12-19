@@ -392,6 +392,13 @@ export const coverUndergrowth = defineParam({ id: 'cover.undergrowth', label: 'F
  */
 export const coverLakeThin = defineParam({ id: 'cover.lakeThin', label: 'Lake cover thins from (share of reach)', group: 'Graphics', scope: 'client', default: 0.72, min: 0.5, max: 0.9, step: 0.01 })
 
+/**
+ * Share of the subalpine and tree-limit turf, cushions and willow that grows (#762), on top of the
+ * undergrowth row. A row of PRESET_TABLE in core/quality.ts (phone Medium 0.4): it keeps phone Medium inside the
+ * cover budget up high without thinning the lake's banks.
+ */
+export const coverTundra = defineParam({ id: 'cover.tundra', label: 'Tundra turf and cushions', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+
 /** The glacial Alpine lake's open meadow grass (#762): 0 leaves only the bank turf, 1 a full sward. */
 export const sierraMeadowGrass = defineParam({
   id: 'terrain.sierraMeadowGrass', label: 'Alpine lake meadow grass', group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1.5, step: 0.05,
@@ -3128,6 +3135,7 @@ export class GroundCover implements System {
     const edgePeriod = Math.max(1, Math.round(data.size / 48))
     const edgeScale = edgePeriod / data.size
     const underAmount = sierraUndergrowth.value
+    const tundraAmount = coverTundra.value
     // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
     // grass gathers into continuous patches with bare soil only between some of them.
     const swardPeriod = Math.max(1, Math.round(data.size / 6))
@@ -3166,6 +3174,8 @@ export class GroundCover implements System {
               const roll = drifts ? ((hash2(Math.floor(x / 6), Math.floor(z / 6), data.seed + 921) >>> 4) & 1023) / 1023
                 : ((hash2(Math.floor(x * 5), Math.floor(z * 5), data.seed + 919) >>> 4) & 1023) / 1023
               if (spec.forestFloor !== 'stone' && (keep <= 0 || (keep < 1 && roll >= keep))) return 0
+              // The level's tundra share thins the turf itself, once.
+              zone.tundra *= tundraAmount
             }
             const sea = this.plantedSierraSea ?? worldLavaAltitude.value
             shoreField(x, z, ground.y, sea, shore)
@@ -3176,19 +3186,21 @@ export class GroundCover implements System {
               // 4 m inland (1.1 m above it on the gentle bank toe), in seeded drifts some twenty to
               // thirty metres long with open lanes to the water between them.
               const rise = ground.y - sea
-              if (shore.open || rise > 1.3 || shore.gravel > 0.75) return 0
+              if (shore.open || rise > 1.3 || shore.gravel > 0.92) return 0
               const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
-              const drift = smoothstep(-0.04, 0.22, lane)
+              // About three fifths of the shore in drifts, the rest open lanes to the water.
+              const drift = smoothstep(-0.22, 0.05, lane)
               if (drift <= 0) return 0
               // Only where open water lies within about 5 m.
               const wet = sea - 0.05
               if (!(this.heightAtBound(x + 5, z) < wet || this.heightAtBound(x - 5, z) < wet
                 || this.heightAtBound(x, z + 5) < wet || this.heightAtBound(x, z - 5) < wet)) return 0
-              const heart = 0.6 + 0.4 * smoothstep(0.22, 0.45, lane)
-              const chance = Math.min(0.9, 0.9 * drift * heart * underAmount * (1 - 0.6 * smoothstep(0.4, 0.75, shore.gravel)))
+              const heart = 0.7 + 0.3 * smoothstep(0.05, 0.3, lane)
+              const chance = Math.min(0.95, 0.95 * drift * heart * underAmount * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
               if (unit(hash, 22) >= chance) return 0
               // Sedge right at the water and on gravel; ferns massing just above it.
-              const sedge = unit(hash, 6) < 0.25 + 0.55 * (1 - smoothstep(0.25, 0.7, rise)) + 0.4 * shore.gravel
+              // Gravel above 0.75 carries sedge only.
+              const sedge = shore.gravel > 0.75 || unit(hash, 6) < 0.25 + 0.55 * (1 - smoothstep(0.25, 0.7, rise)) + 0.4 * shore.gravel
               plant.shape = sedge ? 1 : 0
               const r = unit(hash, 2)
               const scale = sedge ? 0.95 + 0.4 * r : 1.1 + 0.4 * r
@@ -3230,8 +3242,11 @@ export class GroundCover implements System {
               const chance = Math.min(0.95, meadowGrass * underAmount * soil * cover * (1 - 0.6 * smoothstep(0.45, 0.85, floor.shelter))
                 * (1 - shore.gravel))
               if (unit(hash, 22) >= chance) return 0
-              plant.scale = (0.75 + 0.5 * unit(hash, 2)) * (0.7 + 0.3 * cover) * (1 - 0.3 * zone.tundra)
-              setTint(plant, zone.tundra > 0.5 ? 0xece0bc : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.18, hash)
+              // Up high, near the camera, the mat is the heath and sedge turf (#762).
+              const heath = zone.tundra > 0.05 && unit(hash, 8) < zone.tundra
+              plant.shape = heath ? 1 : 0
+              plant.scale = heath ? 1.0 + 0.3 * unit(hash, 2) : (0.75 + 0.5 * unit(hash, 2)) * (0.7 + 0.3 * cover)
+              setTint(plant, heath ? (unit(hash, 6) < 0.5 ? 0xf0ecdc : 0xe4eed6) : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.18, hash)
               return 0
             }
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {
@@ -3455,6 +3470,7 @@ export class GroundCover implements System {
     this.plantedCaptureReach = captureGroundCoverReach.value
     this.plantedSierraSea = glacial ? seaLevel() : undefined
     this.plantedUndergrowth = coverUndergrowth.value
+    this.plantedTundra = coverTundra.value
     this.lakeWorld = glacial
     this.plantedMeadowGrass = sierraMeadowGrass.value
     this.plantedSierraUnder = sierraUndergrowth.value
@@ -3515,6 +3531,7 @@ export class GroundCover implements System {
   private plantedCaptureReach = 0
   private plantedSierraSea?: number
   private plantedUndergrowth = 1
+  private plantedTundra = 1
   /** This world is the glacial Alpine lake, whose cover thins later with distance (coverLakeThin). */
   private lakeWorld = false
   private plantedMeadowGrass = 1
@@ -3531,6 +3548,7 @@ export class GroundCover implements System {
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
       || coverUndergrowth.value !== this.plantedUndergrowth
+      || coverTundra.value !== this.plantedTundra
       || sierraMeadowGrass.value !== this.plantedMeadowGrass
       || sierraUndergrowth.value !== this.plantedSierraUnder
       || (this.plantedSierraSea !== undefined && this.plantedSierraSea !== worldLavaAltitude.value && seaSettled())
