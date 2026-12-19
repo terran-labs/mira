@@ -78,7 +78,7 @@ export function zoneTreeDensity(point: ZonePoint, shelter: number): number {
     case 'valley': return 1
     case 'montane': return 1 - 0.35 * point.within
     case 'subalpine': return (0.62 - 0.32 * point.within) * (0.45 + 0.55 * smooth(0.1, 0.6, shelter))
-    case 'treeLimit': return 0.28 * (1 - point.within) * smooth(0.25, 0.75, shelter)
+    case 'treeLimit': return 0.45 * (1 - 0.6 * point.within) * smooth(0.12, 0.6, shelter)
     default: return 0
   }
 }

@@ -191,7 +191,8 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
     const valley = mix(vec3(0.075, 0.105, 0.055), vec3(0.11, 0.135, 0.07), m)
     const montane = mix(vec3(0.09, 0.115, 0.065), vec3(0.15, 0.16, 0.09), m)
     // Subalpine parkland: dry grass, low heath (red-brown) and bare soil in a mosaic.
-    const subalpine = mix(mix(vec3(0.21, 0.20, 0.11), vec3(0.19, 0.12, 0.09), smoothstep(0.35, 0.75, f)), vec3(0.26, 0.21, 0.15), smoothstep(0.55, 0.9, m))
+    // Broad, low-contrast patches (the mid field, softly), so it never reads as stripes or blotches up close.
+    const subalpine = mix(mix(vec3(0.21, 0.20, 0.11), vec3(0.20, 0.15, 0.10), smoothstep(0.2, 0.9, m).mul(0.6)), vec3(0.24, 0.20, 0.14), smoothstep(0.45, 1.0, m.mul(0.7).add(f.mul(0.3))).mul(0.5))
     const talus = mix(vec3(0.24, 0.23, 0.21), vec3(0.34, 0.33, 0.30), m.mul(0.6).add(f.mul(0.4)))
     const col = mix(valley, montane, w.x).toVar()
     col.assign(mix(col, subalpine, w.y))
