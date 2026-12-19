@@ -473,6 +473,17 @@ export const alpineAscent = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * The Alpine world revision (#762). Stamped at creation (shared/alpineSierra.ts), so a saved world keeps the
+ * revision it was made with and its ground, trees and collision stay as they were: 0 is every world made before
+ * this setting, 1 adds elevation zones (zoned forest) and the other collision-changing work gated with it.
+ * Test it with alpineRevision(settings) (src/world/terrain/settings.ts).
+ */
+export const alpineRevisionParam = defineParam<number>({
+  id: 'terrain.alpineRevision', label: 'Alpine world revision',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({

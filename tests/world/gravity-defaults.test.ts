@@ -29,8 +29,9 @@ function join(room: Room, gravity?: number) {
     close() {},
   }
   room.connect(peer)
+  // Speak as the current client, which declares Alpine relief 4 (public Alpine refuses a hello without it).
   room.receive(peer, JSON.stringify({
-    type: 'hello', v: PROTOCOL_VERSION, modes: 2, sparseWorld: true, largeWelcome: true,
+    type: 'hello', v: PROTOCOL_VERSION, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true,
     name: 'Explorer', params: gravity === undefined ? {} : { [gravityId]: gravity },
   }))
   const welcome = messages.find(message => message.type === 'welcome')

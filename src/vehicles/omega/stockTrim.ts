@@ -1,5 +1,8 @@
 // Authored fixed roof and configuration-specific running gear from blender/omega_class_a.py.
 // All stations are in its forward-positive, Z-up frame.
+import { Vector3 } from 'three/webgpu'
+import { TRACK_POD_HALF_WIDTH, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
+import { OMEGA_BUILDS, omegaSpareCollider } from './omegaChassis'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, fenderBulge, quarterBulge, stockSpec, type OmegaShapeSpec } from './stockShell'
 
@@ -172,6 +175,296 @@ export function planSweep(parts: StockParts, role: string, path: number[][], pro
   )
 }
 
+type ArchPoint = readonly [number, number]
+
+/** Join adjacent surface roles on the same vertices, including the rolled edge. */
+function trimSweep(parts: StockParts, rings: Point[][], roles: readonly string[],
+  opening?: { station: number; edge: number }): Point[] | undefined {
+  const width = roles.length
+  const points = rings.flat()
+  const faces = [Array.from({ length: width }, (_, i) => width - 1 - i)]
+  const materials = ['matte']
+  let rim: Point[] | undefined
+  for (let row = 0; row < rings.length - 1; row++) {
+    for (let i = 0; i < width; i++) {
+      const a = row * width + i, b = row * width + (i + 1) % width
+      const face = [a, b, b + width, a + width]
+      if (opening?.station === row && opening.edge === i) {
+        rim = face.map(j => points[j])
+        continue
+      }
+      faces.push(face)
+      materials.push(roles[i])
+    }
+  }
+  faces.push(Array.from({ length: width }, (_, i) => points.length - width + i))
+  materials.push('matte')
+  // Orient with the first cap. Mirroring a side flips the entire sweep.
+  const [o, a, b] = faces[0].map(i => points[i])
+  const cross = new Vector3().subVectors(new Vector3(...a), new Vector3(...o))
+    .cross(new Vector3(...b).sub(new Vector3(...o)))
+  const direction = new Vector3(...rings[1][0]).sub(new Vector3(...rings[0][0]))
+  if (cross.dot(direction) > 0) {
+    for (const face of faces) face.reverse()
+    rim?.reverse()
+  }
+  parts.surface(materials, points, faces, 44)
+  return rim
+}
+
+const nominalHubHeight = (spec: OmegaShapeSpec, front: boolean) => {
+  const build = OMEGA_BUILDS[spec.build]
+  return Math.min(stockSpec.restHub - build.lift + build.travel / 2,
+    build.archTop[front ? 0 : 1] - spec.wheelRadius - 0.002)
+}
+
+/** Support of a yawed cylindrical tyre along a unit direction in the side plane. */
+function tyreSupport(radius: number, halfWidth: number, fore: number, yaw: number) {
+  const sine = Math.min(Math.abs(fore) * Math.sin(yaw), halfWidth / Math.hypot(radius, halfWidth))
+  return radius * Math.sqrt(1 - sine * sine) + halfWidth * sine
+}
+
+// The mounted belt in stockTrackPod.ts runs round unequal idlers. The mount
+// scales its full length and seats its bottom, leaving the pivot uncentred.
+const mountedBeltCircles = [
+  [0, 0, 0.15], [0.603, -0.245, 0.125], [-0.499, -0.3, 0.115],
+  [-0.30, -0.354, 0.075], [-0.06, -0.354, 0.075],
+  [0.12, -0.354, 0.075], [0.36, -0.354, 0.075],
+] as const
+const beltThickness = 0.03
+const mountedBeltScale = TRACK_POD_TARGET_LENGTH / (0.603 + 0.125 + 0.499 + 0.115 + 2 * beltThickness)
+
+/** Side support of the rocking belt, with the larger idler on either side. */
+function podSupport(fore: number, up: number, front: boolean) {
+  const scale = TRACK_POD_TARGET_LENGTH / 1.3
+  const beltCorner = 0.15 * scale
+  // As in the mounted pod, put the belt's lowest point 0.49 m below the pivot.
+  const centres: Section = [[0, 0.51 * scale - 0.49], [-0.5 * scale, beltCorner - 0.49],
+    [0.5 * scale, beltCorner - 0.49]]
+  let support = -Infinity
+  for (const steer of [0, TRACK_POD_MAX_STEER_DEG / 2, TRACK_POD_MAX_STEER_DEG]) {
+    const yaw = steer * Math.PI / 180
+    const along = fore * Math.cos(yaw)
+    for (const rock of [-0.5, -0.25, 0, 0.25, 0.5]) {
+      const ny = along * Math.cos(rock) + up * Math.sin(rock)
+      const nz = up * Math.cos(rock) - along * Math.sin(rock)
+      const sideReach = TRACK_POD_HALF_WIDTH * Math.abs(fore) * Math.sin(yaw)
+      const radialReach = Math.hypot(ny, nz)
+      if (front) {
+        // The left pod is mounted half a turn around. Bound both flares
+        // by the longer end, including the rolled belt's thickness.
+        for (const [y, z, r] of mountedBeltCircles) {
+          const foreReach = Math.abs(y * ny) * mountedBeltScale
+          const height = (z + 0.459) * mountedBeltScale - 0.49
+          const round = (r + beltThickness) * mountedBeltScale * radialReach
+          support = Math.max(support, foreReach + height * nz + round + sideReach)
+        }
+      } else {
+        const edge = beltCorner * radialReach + sideReach
+        for (const [y, z] of centres) support = Math.max(support, y * ny + z * nz + edge)
+      }
+    }
+  }
+  return support
+}
+
+function moldedFlare(parts: StockParts, spec: OmegaShapeSpec, arch: readonly ArchPoint[],
+  side: number, front: boolean, lip: number) {
+  // Keep the original opening polyline. Short stations around a bend round
+  // the outside of the lip without cutting a chord across the tyre opening.
+  const normals = arch.slice(1).map(([y, z], i): ArchPoint => {
+    const dy = y - arch[i][0], dz = z - arch[i][1], length = Math.hypot(dy, dz)
+    return [-dz / length, dy / length]
+  })
+  const stations = arch.flatMap(([y, z], i) => {
+    const a = normals[Math.max(0, i - 1)], b = normals[Math.min(i, normals.length - 1)]
+    const length = Math.hypot(a[0] + b[0], a[1] + b[1])
+    const join = { y, z, ny: (a[0] + b[0]) / length, nz: (a[1] + b[1]) / length }
+    if (i === 0 || i === arch.length - 1 || a[0] * b[0] + a[1] * b[1] > 0.984) return [join]
+    const prev = arch[i - 1], next = arch[i + 1]
+    const before = Math.min(0.24, 0.026 / Math.hypot(y - prev[0], z - prev[1]))
+    const after = Math.min(0.24, 0.026 / Math.hypot(y - next[0], z - next[1]))
+    return [
+      { y: mix(y, prev[0], before), z: mix(z, prev[1], before), ny: a[0], nz: a[1] },
+      join,
+      { y: mix(y, next[0], after), z: mix(z, next[1], after), ny: b[0], nz: b[1] },
+    ]
+  })
+  const [start] = arch[0], [end] = arch[arch.length - 1]
+  const top = Math.max(...arch.map(([, z]) => z))
+  const span = end - start
+  const relief = spec.build !== 0
+  const tracks = spec.build === 2
+  const bump = nominalHubHeight(spec, front)
+  // Default yaw envelopes used by the mounted probe, including precision creep and crab.
+  const yaw = (spec.build === 3 ? (front ? 29 : 11) : (front ? 48 : 22)) * Math.PI / 180
+  const profiles = stations.map(({ y, z, ny, nz }) => {
+    const t = (y - start) / span
+    const lead = smooth(t, 0, 0.17), trail = smooth(1 - t, 0, 0.17)
+    const fullness = lead * trail, crown = smooth(z, top - 0.22, top - 0.045)
+    const reach = mix(front ? 0.044 : 0.061, 0.106, fullness)
+    const xs = spec.xPlan(y) - dIn(z) + fenderBulge(y) + quarterBulge(y)
+    const width = Math.max(0.05, lip - xs)
+    const stand = width * (0.62 + fullness * 0.22 + crown * 0.15)
+    const authored = [-0.024, -0.021, -0.015, -0.002, reach * 0.23,
+      reach * 0.50, reach * 0.76, reach * 0.94, reach, reach * 0.66]
+    if (!relief) return { xs, stand, offsets: authored }
+
+    // On the shared tandem arch use the nearest axle. The gap between axles
+    // stays a single sculpted span, as it does in the shell opening.
+    const axle = front || spec.axles.length === 2 || y >= (spec.axles[1] + spec.axles[2]) / 2
+      ? spec.axles[front ? 0 : 1] : spec.axles[2]
+    const support = tracks ? podSupport(ny, nz, front) : tyreSupport(spec.wheelRadius, spec.wheelHalfWidth, ny, yaw)
+    const required = Math.max(authored[0], support - (y - axle) * ny - (z - bump) * nz + 0.012)
+    // Pod crossings are at the ends facing the other axle. Leave the
+    // bumper-side ends seated and blend the relief in along the opening.
+    const opening = tracks ? mix(authored[0], required, smooth((y - axle) * (front ? -1 : 1), 0.35, 0.55)) : required
+    // Share the relief across the liner and rolled edge. Keep enough profile
+    // depth for the highlight and seat the outer rail into the painted shell.
+    const shoulder = Math.max(reach, opening + (reach - authored[0]) * 0.68)
+    const offsets = authored.map(offset => mix(opening, shoulder, (offset - authored[0]) / (reach - authored[0])))
+    return { xs, stand, offsets }
+  })
+  // Keep each offset rail moving forward through the tight miter stations.
+  // Averaging limits from both directions shares the correction around the bend.
+  const rails = profiles[0].offsets.map((_, column) => {
+    const raw = stations.map(({ y, ny }, i) => y + ny * profiles[i].offsets[column])
+    const lower = raw.slice(), upper = raw.slice()
+    for (let i = 1; i < raw.length; i++) {
+      const step = (stations[i].y - stations[i - 1].y) * 0.2
+      lower[i] = Math.max(raw[i], lower[i - 1] + step)
+    }
+    for (let i = raw.length - 2; i >= 0; i--) {
+      const step = (stations[i + 1].y - stations[i].y) * 0.2
+      upper[i] = Math.min(raw[i], upper[i + 1] - step)
+    }
+    return raw.map((_, i) => (lower[i] + upper[i]) * 0.5)
+  })
+  const sections = stations.map(({ z, nz }, i) => {
+    const { xs, stand, offsets } = profiles[i]
+    const height = (column: number) => z + nz * offsets[column]
+    const onShell = (column: number) => {
+      const fore = rails[column][i], heightAtRail = height(column)
+      return spec.xPlan(fore) - dIn(heightAtRail) + fenderBulge(fore) + quarterBulge(fore)
+    }
+    const point = (column: number, x: number): Point => [side * x, rails[column][i], height(column)]
+    return [
+      point(0, xs - (relief ? 0.12 : 0.28)), // shallow return on the relieved opening
+      point(1, xs + stand * 0.69),
+      point(2, xs + stand * 0.9),           // rolled inner edge
+      point(3, xs + stand),
+      point(4, xs + stand * 0.99),          // convex highlight band
+      point(5, xs + stand * 0.81),
+      point(6, mix(xs + stand * 0.55, onShell(6), 0.25)),
+      point(7, onShell(7) + 0.009),
+      point(8, onShell(8) + 0.003),         // narrow shadow seam into painted shoulder
+      point(8, onShell(8) - 0.032),
+      point(9, xs - (relief ? 0.08 : 0.13)),
+    ]
+  })
+  trimSweep(parts, sections, ['matte', 'matte', 'gloss', 'gloss', 'gloss', 'gloss',
+    'gloss', 'matte', 'matte', 'matte', 'matte'])
+}
+
+function mudguard(parts: StockParts, foot: ArchPoint, side: number, lip: number, width: number, height: number,
+  rearAtHeight?: (z: number) => number) {
+  const [y, z] = foot
+  const outline: Section = [[-0.42, -0.5], [0.36, -0.5], [0.50, -0.18], [0.5, 0.25],
+    [0.38, 0.5], [-0.37, 0.5], [-0.5, 0.22], [-0.5, -0.23]]
+  parts.rings('matte', [0, 0.14, 0.53, 0.88, 1].map(t => {
+    const w = width * mix(0.86, 0.96, t) * (1 - 0.23 * smooth(t, 0.82, 1))
+    const depth = mix(0.017, 0.009, t)
+    const heightAtRing = z + (0.08 - t) * height
+    const foreAtRing = Math.min(y - 0.028 - 0.040 * t, rearAtHeight?.(heightAtRing) ?? Infinity)
+    return outline.map(([x, fore]): Point => [
+      side * (lip - width * 0.53 + x * w - smooth(t, 0.58, 1) * 0.014),
+      foreAtRing + fore * depth,
+      heightAtRing,
+    ])
+  }), 52)
+}
+
+/** Rolled bumper end with a recessed lamp cut directly into the corner skin. */
+function rearBumperCorner(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  const rearAxle = spec.axles[spec.axles.length - 1]
+  const archFoot = spec.arches[1][0][0]
+  const tracks = spec.build === 2
+  const rearBump = OMEGA_BUILDS[spec.build].archTop[1] - spec.wheelRadius
+  const rise = 0.5
+  // A supporting plane for the yawed tyre at its highest hub. At the lower
+  // edge it retreats from the tyre while the shoulder can close at the arch.
+  const wheelReach = Math.hypot(spec.wheelRadius, spec.wheelHalfWidth) * Math.hypot(1, rise)
+  const wheelLimit = (z: number) => rearAxle + rise * (z - rearBump) - wheelReach
+  // The pod rocks up to 0.5 rad either way. Bound its belt at nominal size
+  // by its mounted length, half width, and 0.49 m drop from the pivot.
+  const podYaw = TRACK_POD_MAX_STEER_DEG * Math.PI / 180
+  const podFore = TRACK_POD_TARGET_LENGTH / 2 * Math.cos(0.5) + 0.49 * Math.sin(0.5)
+  const podReach = Math.hypot(podFore, TRACK_POD_HALF_WIDTH)
+  const podInboard = stockSpec.hubX + OMEGA_BUILDS[spec.build].outset
+    - podFore * Math.sin(podYaw) - TRACK_POD_HALF_WIDTH * Math.cos(podYaw)
+  const podLimit = rearAxle - podReach
+  const spare = omegaSpareCollider(spec.stretch)
+  // Tracks has about 45 mm between the rear collider plane and the pod-side
+  // cap limit. Leave 14 mm behind the skin for the 13 mm lamp recess.
+  const tracksBack = -spare.center[2] - spare.half[2] + 0.014
+  // The Tracks root turns behind the pod while still inboard of its swept
+  // width. The rest of that corner stays behind the pod at every height.
+  const path: Section = [[tracks ? podInboard - 0.060 : 0.55, 0.015],
+    [tracks ? podInboard - 0.034 : 0.742, 0.010], [0.811, 0.025],
+    [0.855, 0.046], [0.905, 0.081], [0.951, 0.138], [0.987, 0.213], [1.015, 0.299], [1.026, 0.37]]
+  const sections = path.map(([x, y], i) => {
+    const prev = path[Math.max(0, i - 1)], next = path[Math.min(path.length - 1, i + 1)]
+    const dx = next[0] - prev[0], dy = next[1] - prev[1], len = Math.hypot(dx, dy)
+    const tuck = smooth(i, 5, path.length - 1)
+    const profile: Section = [
+      [0.182, -0.010], [0.046, 0.007], [0.021, 0.003], [0.007, -0.014],
+      [0.001, -0.060], [0.004, -0.193], [0.014, -0.306], [0.045, -0.414],
+      [0.085, -0.472], [0.182, -0.425],
+    ]
+    return profile.map(([depth, z]): Point => [
+      tracks && i < 2 ? x : x - dy / len * depth * (1 - 0.38 * tuck),
+      y + dx / len * depth * (1 - 0.38 * tuck),
+      z + (z < -0.22 ? 0.072 : -0.01) * tuck,
+    ])
+  })
+  const sectionReach = sections[0].map((_, j) => Math.max(...sections.map(section => section[j][1])))
+  const rings = sections.map((section, i) => section.map(([x, y, z], j): Point => {
+    if (tracks && i === 0) return [side * x, spec.rear + y * 0.65, z]
+    // Let the tucked upper return land behind the arch foot while the
+    // visible edge stops short. The running-gear limit still applies to both.
+    const archLimit = archFoot + (j === 0 ? 0.010 : -0.018)
+    // Reserve depth for the recessed lamp behind the cap skin as well.
+    const limit = Math.min(archLimit, tracks ? podLimit - 0.023 : wheelLimit(z) - 0.023)
+    const back = tracks ? tracksBack : Math.min(spec.rear + 0.006, limit - 0.085)
+    return [side * x, mix(back, limit, y / sectionReach[j]), z]
+  }))
+  const rim = trimSweep(parts, rings, ['matte', 'accent', 'gloss', 'gloss', 'accent',
+    'accent', 'accent', 'matte', 'matte', 'matte'], { station: 2, edge: 4 })
+  if (!rim) return
+  const centre = rim.reduce((sum, point) => sum.add(new Vector3(...point)), new Vector3()).multiplyScalar(0.25)
+  const normal = new Vector3(...rim[1]).sub(new Vector3(...rim[0]))
+    .cross(new Vector3(...rim[2]).sub(new Vector3(...rim[0]))).normalize()
+  const inset = (scale: number, depth: number) => rim.map((point): Point =>
+    new Vector3(...point).lerp(centre, scale).addScaledVector(normal, -depth).toArray())
+  const points = [...rim, ...inset(0.11, 0.007), ...inset(0.23, 0.013)]
+  const faces: number[][] = [], roles: string[] = []
+  for (let row = 0; row < 2; row++) {
+    for (let i = 0; i < 4; i++) {
+      const a = row * 4 + i, b = row * 4 + (i + 1) % 4
+      faces.push([a, b, b + 4, a + 4])
+      roles.push(row === 0 ? 'matte' : 'gloss')
+    }
+  }
+  const lensCentre = points.slice(8).reduce((sum, point) => sum.add(new Vector3(...point)), new Vector3())
+    .multiplyScalar(0.25).addScaledVector(normal, 0.003)
+  points.push(lensCentre.toArray())
+  for (let i = 0; i < 4; i++) {
+    faces.push([8 + i, 8 + (i + 1) % 4, 12])
+    roles.push('tail')
+  }
+  parts.surface(roles, points, faces, 45)
+}
+
 function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
   const { rear, axles, arches } = spec,
     quarter = rear + 0.395
@@ -221,85 +514,24 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
     ],
     35,
   )
-  const rearTuck = arches[1][0][0] + 0.02
   const lip = Math.max(1.115, spec.hubX + 0.185)
+  const rearFlapLimit = offroad ? (z: number) => {
+    // The rear flap slopes back from its high attachment as it approaches
+    // the swept section of the tyre. Allow for the fore edge of its thickness.
+    const aboveHub = Math.max(0, z - nominalHubHeight(spec, false))
+    if (aboveHub >= spec.wheelRadius) return Infinity
+    const radiusAtHeight = Math.sqrt(spec.wheelRadius ** 2 - aboveHub ** 2)
+    return axles[1] - tyreSupport(radiusAtHeight, spec.wheelHalfWidth, 1, 22 * Math.PI / 180) - 0.020
+  } : undefined
   for (const side of [-1, 1]) {
-    const corner = [
-      [0.54, 0],
-      [0.8, 0],
-      [0.85, 0.045],
-      [0.92, 0.095],
-      [0.955, 0.155],
-      [0.985, 0.225],
-      [1.015, 0.305],
-    ].map(([x, dy]) => [side * x, rear + dy])
-    if (!tracks && !offroad) corner.push([side * 1.048, rearTuck])
-    planSweep(
-      parts,
-      'accent',
-      corner,
-      [
-        [0, -0.46],
-        [0, -0.007],
-        [0.02, 0.008],
-        [0.24, 0.008],
-        [0.24, -0.5],
-        [0.05, -0.5],
-      ],
-      35,
-      side,
-    )
-    // Sink the lower marker into a straight bumper facet. Its position follows
-    // the local rear station for every wheelbase, and only the lens face clears
-    // the cladding.
-    const [ax, ay] = corner[2], [bx, by] = corner[3]
-    const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy)
-    const nx = side * dy / length, ny = -Math.abs(dx) / length
-    parts.box('tail', [0.035, 0.009, 0.12], [(ax + bx) / 2 - 0.003 * nx, (ay + by) / 2 - 0.003 * ny, -0.1],
-      0.002, [0, 0, Math.atan2(dy, dx)])
-
+    rearBumperCorner(parts, spec, side)
     for (const [i, arch] of arches.entries()) {
-      const curve = arch.filter(([y]) => y < 2.09)
-      const axle = i === 0 ? axles[0] : (axles[1] + axles[axles.length - 1]) * 0.5
-      const top = Math.max(...arch.map(([, z]) => z))
-      const sections = curve.map(([y, z], k) => {
-        const prev = curve[Math.max(0, k - 1)],
-          next = curve[Math.min(curve.length - 1, k + 1)]
-        const dy = next[0] - prev[0],
-          dz = next[1] - prev[1],
-          len = Math.hypot(dy, dz)
-        const sign = (y - axle) * -dz + (z - top + 0.5) * dy < 0 ? -1 : 1
-        const xs = spec.xPlan(y) - dIn(z) + fenderBulge(y) + quarterBulge(y)
-        const width = Math.max(0.05, lip - xs)
-        return [
-          [-0.026, -0.28],
-          [-0.024, width],
-          [0.056, width],
-          [0.092, width * 0.35],
-          [0.096, -0.12],
-        ].map(([out, w]): Point => [side * (xs + w), y - (out * sign * dz) / len, z + (out * sign * dy) / len])
-      })
-      parts.rings('accent', sections, 35)
-      if (tracks) continue
-      const flapWidth = offroad ? 0.3 : 0.25
-      const [footY, footZ] = arch[0],
-        height = i === 0 ? 0.22 : 0.25
-      const flap = [0, 1].map((level) => {
-        const w = flapWidth * (level ? 1.02 : 0.88)
-        return [
-          [-0.5, 0.5],
-          [0.5, 0.5],
-          [0.5, -0.5],
-          [-0.5, -0.5],
-        ].map(
-          ([xx, yy]): Point => [
-            side * (lip - flapWidth * 0.52 + xx * w),
-            footY - 0.025 + yy * 0.016 - level * 0.022,
-            footZ + (0.08 - level) * height,
-          ],
-        )
-      })
-      parts.rings('matte', flap, 180, 0.005)
+      const front = i === 0
+      // The front bumper owns the last section ahead of the opening.
+      const exposed = front ? arch.filter(([y]) => y < 2.09) : arch
+      moldedFlare(parts, spec, exposed, side, front, lip)
+      if (!tracks) mudguard(parts, arch[0], side, lip, offroad ? 0.3 : 0.25, front ? 0.22 : 0.25,
+        front ? undefined : rearFlapLimit)
     }
     const margin = tracks || offroad ? 0.24 : 0.08
     const y0 = arches[0][0][0] - margin,
