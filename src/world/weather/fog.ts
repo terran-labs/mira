@@ -669,7 +669,10 @@ export function airAtFragment(layers: FogLayers, material: N): AirSample {
 export function usesAirVolume(material: N): boolean {
   const ud = material?.userData as { leanFog?: string; airVolume?: boolean } | undefined
   if (!ud || ud.airVolume === false) return false
-  return ud.leanFog === 'vehicle'
+  // The set the cheap fog tiers covered before #743: tagged props and vehicles, and every unlit
+  // sprite, ribbon, beam and point (particles, sparks, smoke, spray, glows).
+  return ud.leanFog === 'vehicle' || ud.leanFog === 'fx' || ud.leanFog === 'underwater'
+    || Boolean(material.isSpriteNodeMaterial || material.isMeshBasicNodeMaterial || material.isMeshBasicMaterial || material.isPointsNodeMaterial)
 }
 
 /**
