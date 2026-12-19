@@ -63,11 +63,13 @@ function session(mode: 'free' | 'tag-player-it' | 'tag-bot-it' | 'hill', seconds
     bots.push(bot); brains.push(brain)
   }
   const match: BotMatch | null = mode === 'free' ? null : mode === 'hill' ? { mode: 'hill', zone: { x: 40, z: 40, radius: 12 } } : { mode: 'tag', it: mode === 'tag-player-it' ? player : bots[0] }
-  for (const brain of brains) {
-    brain.match = match
-    // The bot manager's game targets: in tag everyone goes for "it"; on the hill nobody is in the zone.
-    if (match?.mode === 'tag' && match.it !== brain.vehicle) brain.gameTarget = match.it ?? null
+  for (const brain of brains) brain.match = match
+  const assignTagTargets = () => {
+    if (match?.mode !== 'tag') return
+    // Chasers follow the current "it". A bot that is "it" has the player to score on.
+    for (const brain of brains) brain.gameTarget = match.it === brain.vehicle ? player : match.it ?? null
   }
+  assignTagTargets()
   for (let i = 0; i < seconds / DT; i++) {
     const t = i * DT
     // The player drives slow loops that stay on the map, and stops now and then.
@@ -78,7 +80,10 @@ function session(mode: 'free' | 'tag-player-it' | 'tag-bot-it' | 'hill', seconds
     player.postPhysics(DT); for (const bot of bots) bot.postPhysics(DT)
     // In tag the room passes "it" on contact (server/room.ts onRam). Do the same here, so a
     // bot that is "it" does not stay glued to the player's bumper for five minutes.
-    if (match?.mode === 'tag' && match.it !== player && touching(match.it!, player)) match.it = player
+    if (match?.mode === 'tag' && match.it && match.it !== player && touching(match.it, player)) {
+      match.it = player
+      assignTagTargets()
+    }
     const q = player.body.translation(), v = player.body.linvel()
     farthest = Math.max(farthest, Math.hypot(q.x, q.z)); travelled += Math.hypot(v.x, v.z) * DT
   }

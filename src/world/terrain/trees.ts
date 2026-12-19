@@ -127,9 +127,9 @@ const UP = (y0: number, y1: number) => [V(0, y0, 0), V(0, y1, 0)] as const
 /** Stem dimensions in unscaled mesh space. Lean is the tip offset along local X. */
 const stems: Record<number, { height: number; radius: number; tip: number; lean: number }> = {
   [SPECIES.conifer]: SceneryCatalog.conifer.stem,
-  [SPECIES.alpineFir]: { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 },
-  [SPECIES.alpineHemlock]: { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 },
-  [SPECIES.alpineKrum]: { height: 2.4, radius: 0.35, tip: 0.2, lean: 0.65 },
+  [SPECIES.alpineFir]: SceneryCatalog.alpineFir.stem,
+  [SPECIES.alpineHemlock]: SceneryCatalog.alpineHemlock.stem,
+  [SPECIES.alpineKrum]: SceneryCatalog.alpineKrum.stem,
   [SPECIES.broadleaf]: SceneryCatalog.broadleaf.stem,
   [SPECIES.cactus]: SceneryCatalog.cactus.stem,
   [SPECIES.palm]: SceneryCatalog.palm.stem,

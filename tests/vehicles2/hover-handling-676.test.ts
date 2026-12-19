@@ -328,6 +328,7 @@ describe('Submerged hovercraft HUD controls and hints (#676)', () => {
         classes,
         label,
         querySelector: (sel: string) => (sel === '.glass-press-label' ? label : null),
+        getAttribute: (k: string) => attrs.get(k) ?? null,
         setAttribute: (k: string, v: string) => { attrs.set(k, v) },
         removeAttribute: (k: string) => { attrs.delete(k) },
         classList: {
