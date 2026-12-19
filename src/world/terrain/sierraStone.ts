@@ -1,4 +1,4 @@
-import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, dot, float, fract, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
@@ -163,6 +163,61 @@ export function sierraShelfSnow(p: GroundNode, normal: GroundNode, summit: Groun
   return smoothstep(-0.036, 0.041, drift).mul(smoothstep(0.58, 0.88, up.y))
 }
 
+// ---- #762 lake lane: the submerged lake bed and its wet margin (owned by the lake worker) ----
+// The glacial basin's water is clear, so what lies under it is what a player sees in the shallows.
+// The pale capillary silt and moraine gravel of the dry bank read as milky water there. Below the
+// waterline the bed becomes wet, darker granite cobbles in a brown-olive silt with a little algae,
+// darkening a step with depth (the water's own absorption does the rest). A narrow band just above
+// the waterline is wet and darker. Nothing above that band changes.
+
+/** One rounded cobble: coverage and a crown tone, both zero at its edge. */
+const lakeCobble = Fn(([cell, point]: [GroundNode, GroundNode]) => {
+  const h = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
+  h.addAssign(dot(h, h.yxz.add(33.33)))
+  const r = fract(h.xxy.add(h.yzz).mul(h.zyx)).toVar()
+  const delta = point.sub(cell.add(0.5).add(r.xy.sub(0.5).mul(0.7))).toVar()
+  const size = mix(float(0.26), float(0.6), r.z).toVar()
+  const d2 = dot(delta, delta).div(size.mul(size)).toVar()
+  const cover = float(1).sub(smoothstep(0.6, 1, d2))
+  const crown = float(1).sub(smoothstep(0.0, 0.9, d2))
+  return vec2(cover, crown.mul(0.6).add(r.z.mul(0.4)).mul(cover))
+}, { cell: 'vec2', point: 'vec2', return: 'vec2' })
+
+/** The bed under the Sierra lake and the wet band at its edge; `ground` everywhere else. */
+function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode): GroundNode {
+  return Fn(() => {
+    const y = float(p.y).toVar()
+    const out = vec3(ground).toVar()
+    If(y.lessThan(0.45), () => {
+      const edge = y.add(float(mid).mul(0.12)).toVar()
+      // Wet margin: darker and slightly olive from 0.45 m above the waterline down to it.
+      const wetBand = float(1).sub(smoothstep(0.05, 0.45, edge))
+      out.assign(mix(out, out.mul(vec3(0.62, 0.64, 0.6)), wetBand))
+      const submerged = float(1).sub(smoothstep(-0.18, 0.06, edge)).toVar()
+      If(submerged.greaterThan(0.001), () => {
+        // Cobbles about 0.5 m across, fading to their average tone before they can alias.
+        const pt = vec2(p.x, p.z).mul(1.7).toVar()
+        const base = pt.sub(0.5).floor().toVar()
+        const stones = lakeCobble(base, pt).add(lakeCobble(base.add(vec2(1, 0)), pt))
+          .add(lakeCobble(base.add(vec2(0, 1)), pt)).add(lakeCobble(base.add(vec2(1, 1)), pt)).toVar()
+        const near = float(1).sub(smoothstep(0.08, 0.45, footprint))
+        const cover = stones.x.min(1).mul(near).toVar()
+        const tone = stones.y.div(stones.x.max(1)).toVar()
+        const silt = mix(color(0x3a3527), color(0x4a4532), float(fine).mul(0.5).add(0.5)).toVar()
+        const algae = mix(silt, color(0x2c3a22), smoothstep(-0.4, 0.5, float(mid)).mul(0.45))
+        const cobble = mix(color(0x45453d), color(0x6e6a5c), tone)
+        const average = mix(algae, color(0x55534a), 0.45)
+        const bed = mix(mix(algae, cobble, cover), average, float(1).sub(near))
+        // A step darker and greener with depth; the water's absorption deepens it further.
+        const deep = smoothstep(0.2, 3.0, y.negate())
+        out.assign(mix(out, bed.mul(mix(vec3(1), vec3(0.62, 0.72, 0.68), deep)), submerged))
+      })
+    })
+    return out
+  })()
+}
+// ---- end of the lake lane's block ----
+
 /** Dry meadow, granular moraine gravel and shadowed granite under windblown snow. */
 export function sierraLandColour(
   p: GroundNode, normal: GroundNode, summit: GroundNode, stone: GroundNode, cavity: GroundNode,
@@ -222,6 +277,7 @@ export function sierraLandColour(
     : mix(color(0x534c40), color(0xa59b87), chips)
       .mul(mix(float(1), float(0.64), wet)).mul(grit.mul(0.85).add(1))
   const ground = mix(hillside, gravel, bank).toVar()
+  ground.assign(sierraLakeBed(p, ground, mid, fine, footprint))
   if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
   if (granitic && shelfSnow) {
     const snow = mix(color(0xbfc4c7), color(0xf6f3e9), mottled)

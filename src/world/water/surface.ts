@@ -1637,7 +1637,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     })
     // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
     if (glacialGravel) {
-      If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1)) })
+      If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(sierraLakeLook.foamKeep)) })
     }
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
