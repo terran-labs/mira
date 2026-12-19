@@ -447,6 +447,7 @@ function discoverPoses(names, hints = {}) {
     const herd = window.mira.terrain.fauna?.creatures?.groups?.[0]
     const members = herd?.members ?? []
     const legsN = members[0]?.legs?.length ?? 0
+    const EYE = 1.2 // a seated driver's eye, so the animals read larger against the scene
     const pathPts = (leg, k) => { const p = leg.path, n = p.n ?? p.x.length; return [0, 0.25, 0.5, 0.75, 1].slice(0, k).map(f => { const i = Math.min(n - 1, Math.round(f * (n - 1))); return [p.x[i], p.z[i]] }) }
     const candidates = []
     for (let i = 0; i < legsN; i++) {
@@ -466,26 +467,29 @@ function discoverPoses(names, hints = {}) {
     // clear line to the family at that point.
     candidates.sort((a, b) => (a.finish - a.begin) - (b.finish - b.begin))
     const tried = []
+    // A camera may stand in water up to 0.5 m deep (lens EYE above the surface) when the bank is blocked.
+    const footing = (x, z) => { if (dry(x, z)) return h(x, z); const b = terrain.liquidBodyAt(x, z), lv = level(x, z); return b?.liquid === 'water' && !b.frozen && Number.isFinite(lv) && lv - h(x, z) <= 0.5 ? lv : null }
     search:
-    for (const c of candidates) for (const dist of [12, 11, 13, 10, 14]) for (const side of [1, -1]) {
+    for (const c of candidates) for (const dist of [12, 11, 13, 10, 14, 9, 16, 8]) for (const side of [1, -1]) {
       const px = -c.dz * side, pz = c.dx * side
       const doe = c.legs[0].path, nd = doe.n ?? doe.x.length
       for (const f of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
         const k = Math.min(nd - 1, Math.round(f * (nd - 1))), x = doe.x[k], z = doe.z[k]
         const ex = x + px * dist, ez = z + pz * dist
-        if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 16 || !openEye(ex, ez, 1)) { tried.push('eye'); continue search }
-        const eye = [ex, h(ex, ez) + 1.6, ez]
+        const foot = footing(ex, ez)
+        if (foot === null || Math.hypot(ex - pad.x, ez - pad.z) < 16 || !openEye(ex, ez, 1)) { tried.push('eye'); continue search }
+        const eye = [ex, foot + EYE, ez]
         for (const up of [0.5, 1.2]) { const at = [x, h(x, z) + up, z]; if (!clear(eye, at)) { tried.push('ground'); continue search } if (!crownsClear(eye, at)) { tried.push('crown'); continue search } }
       }
       const mx = doe.x[Math.floor(nd / 2)], mz = doe.z[Math.floor(nd / 2)]
-      poses.meadow = { from: [mx + px * dist, h(mx + px * dist, mz + pz * dist) + 1.6, mz + pz * dist], target: [mx, h(mx, mz) + 0.9, mz], fov: 45,
-        track: { side: [+px.toFixed(4), +pz.toFixed(4)], dist }, leg: c.i, walkFrom: +c.begin.toFixed(1), walkTo: +c.finish.toFixed(1),
+      poses.meadow = { from: [mx + px * dist, (footing(mx + px * dist, mz + pz * dist) ?? h(mx + px * dist, mz + pz * dist)) + EYE, mz + pz * dist], target: [mx, h(mx, mz) + 0.9, mz], fov: 45,
+        track: { side: [+px.toFixed(4), +pz.toFixed(4)], dist, eye: EYE }, leg: c.i, walkFrom: +c.begin.toFixed(1), walkTo: +c.finish.toFixed(1),
         clipSeconds: Math.ceil(c.finish - c.begin + 7), legLength: +c.length.toFixed(1) }
       break
     }
     if (!poses.meadow) {
       const why = {}; for (const t of tried) why[t] = (why[t] ?? 0) + 1
-      notes.meadow = herd ? `No leg of ${legsN} (${candidates.length} within 30 s) can be tracked side-on 10 to 14 m out; rejections: ${JSON.stringify(why)}` : 'No herd plan on this branch'
+      notes.meadow = herd ? `No leg of ${legsN} (${candidates.length} within 30 s) can be tracked side-on 8 to 16 m out; rejections: ${JSON.stringify(why)}` : 'No herd plan on this branch'
     }
   }
   if (names.includes('arrival')) {
@@ -512,12 +516,13 @@ function discoverPoses(names, hints = {}) {
     }
     options.sort((a, b) => a.spread - b.spread)
     arrive:
-    for (const o of options) for (const dist of [11, 12, 10, 13]) for (const side of [1, -1]) {
+    for (const o of options) for (const dist of [10, 11, 12, 13]) for (const side of [1, -1]) {
       const ex = o.cx - o.dz * side * dist, ez = o.cz + o.dx * side * dist
       if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 16 || !openEye(ex, ez, 1)) continue
-      const eye = [ex, h(ex, ez) + 1.6, ez]
+      const eye = [ex, h(ex, ez) + 1.2, ez] // seated driver's eye
       for (const [x, z] of o.pts) for (const up of [0.5, 1.2]) { const at = [x, h(x, z) + up, z]; if (!clear(eye, at) || !crownsClear(eye, at)) continue arrive }
-      poses.arrival = { from: eye, target: [o.cx, h(o.cx, o.cz) + 0.9, o.cz], fov: 45, leg: o.i, walkFrom: +o.enter.toFixed(1), walkTo: +o.arrived.toFixed(1),
+      // A longer lens than the tracked view (fixed for the whole clip): the family fills more of the frame.
+      poses.arrival = { from: eye, target: [o.cx, h(o.cx, o.cz) + 0.7, o.cz], fov: 35, leg: o.i, walkFrom: +o.enter.toFixed(1), walkTo: +o.arrived.toFixed(1),
         clipStart: +(o.enter - 0.5).toFixed(1), stillAt: +(o.arrived + 3).toFixed(1), clipSeconds: Math.ceil(o.arrived - o.enter + 8.5), distance: dist }
       break
     }
@@ -740,9 +745,37 @@ async function deerVisibility(page) {
       }
       return null
     }
-    let pass = true
-    const lines = deer.map(node => {
+    // World bounds of every deer first, so each can be tested against the others.
+    const boxes = deer.map(node => {
       node.updateWorldMatrix(true, true)
+      const lo = new V(Infinity, Infinity, Infinity), hi = new V(-Infinity, -Infinity, -Infinity)
+      node.traverse(o => {
+        if (!o.isMesh || !o.geometry) return
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+        const bb = o.geometry.boundingBox
+        for (let c = 0; c < 8; c++) { const q = new V(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyMatrix4(o.matrixWorld); lo.min(q); hi.max(q) }
+      })
+      return { lo, hi }
+    })
+    // Does the segment a to b pass through box (lo, hi) before reaching b? Slab test, boxes shrunk
+    // by 15% on each side so the gaps between legs and around the head are not counted as body.
+    const throughBox = (a, b, lo, hi) => {
+      const sx = (hi.x - lo.x) * 0.15, sy = (hi.y - lo.y) * 0.15, sz = (hi.z - lo.z) * 0.15
+      const mn = [lo.x + sx, lo.y + sy, lo.z + sz], mx = [hi.x - sx, hi.y - sy, hi.z - sz]
+      const o = [a.x, a.y, a.z], d = [b.x - a.x, b.y - a.y, b.z - a.z]
+      let t0 = 0, t1 = 0.97
+      for (let k = 0; k < 3; k++) {
+        if (Math.abs(d[k]) < 1e-9) { if (o[k] < mn[k] || o[k] > mx[k]) return false; continue }
+        let ta = (mn[k] - o[k]) / d[k], tb = (mx[k] - o[k]) / d[k]
+        if (ta > tb) [ta, tb] = [tb, ta]
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb)
+        if (t0 > t1) return false
+      }
+      return true
+    }
+    let pass = true
+    const screen = [], verdict = []
+    const lines = deer.map((node, self) => {
       // Bounds from every mesh under the node, in world space.
       let min = new V(Infinity, Infinity, Infinity), max = new V(-Infinity, -Infinity, -Infinity)
       node.traverse(o => {
@@ -764,12 +797,49 @@ async function deerVisibility(page) {
       const height = (sy1 - sy0) / 2, cx = (sx0 + sx1) / 2, cy = (sy0 + sy1) / 2
       const centre = new V().addVectors(min, max).multiplyScalar(0.5)
       const points = [centre, new V(centre.x, max.y - 0.15 * (max.y - min.y), centre.z), new V(centre.x, min.y + 0.35 * (max.y - min.y), centre.z)]
-      const hits = points.map(p => blocked(cam.position, p)).filter(Boolean)
+      const hits = points.map(p => blocked(cam.position, p) ?? (boxes.some((b, j) => j !== self && throughBox(cam.position, p, b.lo, b.hi)) ? 'deer' : null)).filter(Boolean)
+      screen[self] = behind ? null : [sx0, sx1, sy0, sy1]
       const ok = !behind && height >= 0.08 && Math.abs(cx) <= 0.8 && Math.abs(cy) <= 0.8 && hits.length === 0
       if (!ok) pass = false
       const px = ((cx + 1) / 2 * 100).toFixed(0), py = ((1 - cy) / 2 * 100).toFixed(0)
+      verdict[self] = ok
       return `${node.name}: ${ok ? 'VISIBLE' : 'NOT VISIBLE'} height ${(height * 100).toFixed(1)}% at (${px}%, ${py}%) ${cam.position.distanceTo(centre).toFixed(1)} m${hits.length ? ' blocked by ' + [...new Set(hits)].join('+') : ''}${behind ? ' behind camera' : ''}`
     })
+    // Pixel truth: draw the frame with and without each animal and count how much of its screen
+    // box changes. Ground cover, crowns, other animals and anything else in front all show up here.
+    // An animal needs at least 30% of its box to change. Nothing steps between the draws.
+    const shot = () => g.snapshot()
+    const base = shot()
+    if (base) {
+      const W = base.width, H = base.height, ctxA = base.getContext('2d')
+      deer.forEach((node, i) => {
+        const b = screen[i]; if (!b) return
+        const x0 = Math.max(0, Math.floor((b[0] + 1) / 2 * W)), x1 = Math.min(W, Math.ceil((b[1] + 1) / 2 * W))
+        const y0 = Math.max(0, Math.floor((1 - b[3]) / 2 * H)), y1 = Math.min(H, Math.ceil((1 - b[2]) / 2 * H))
+        if (x1 - x0 < 2 || y1 - y0 < 2) return
+        // Hide it every way at once (the wildlife tree is marked static, so a flag on the group
+        // alone may not reach the draw): each mesh, each material, and a near-zero scale.
+        const saved = []
+        node.traverse(o => { saved.push([o, o.visible, o.material?.visible]); o.visible = false; if (o.material && !Array.isArray(o.material)) o.material.visible = false })
+        const scale = node.scale.clone(); node.scale.setScalar(1e-4); node.updateMatrixWorld(true)
+        const hidden = shot()
+        for (const [o, v, mv] of saved) { o.visible = v; if (mv !== undefined && o.material && !Array.isArray(o.material)) o.material.visible = mv }
+        node.scale.copy(scale); node.updateMatrixWorld(true)
+        if (!hidden) return
+        const A = ctxA.getImageData(x0, y0, x1 - x0, y1 - y0).data, B = hidden.getContext('2d').getImageData(x0, y0, x1 - x0, y1 - y0).data
+        let changed = 0
+        for (let k = 0; k < A.length; k += 4) if (Math.abs(A[k] - B[k]) + Math.abs(A[k + 1] - B[k + 1]) + Math.abs(A[k + 2] - B[k + 2]) > 30) changed++
+        const share = changed / (A.length / 4)
+        if (changed === 0) {
+          // The frame did not change at all: the hide did not reach the draw. Say so and keep the
+          // geometric verdict rather than report a false zero.
+          lines[i] += ' · pixel test could not hide this animal; geometric verdict only'
+          return
+        }
+        if (share < 0.3) { pass = false; verdict[i] = false }
+        lines[i] = lines[i].replace(/^([^:]+): (NOT VISIBLE|VISIBLE)/, (_, name) => `${name}: ${verdict[i] ? 'VISIBLE' : 'NOT VISIBLE'}`) + ` · ${(share * 100).toFixed(0)}% of its box shows it`
+      })
+    }
     return { pass, lines }
   })
 }
@@ -781,7 +851,7 @@ async function deerVisibility(page) {
  * camera glides instead of jittering with each stride.
  */
 async function startTracking(page, pose) {
-  return page.evaluate(async ({ side, dist, fov }) => {
+  return page.evaluate(async ({ side, dist, eye = 1.6, fov }) => {
     const m = window.mira, g = m.game, camera = g.camera, t = m.terrain
     const pin = window.__darkroomPin
     const wildlife = g.scene.getObjectByName('Sierra wildlife')
@@ -797,14 +867,15 @@ async function startTracking(page, pose) {
       const now = performance.now(), k = 1 - Math.exp(-(now - last) / 450); last = now
       eased = eased ? eased.lerp(centre, k) : centre.clone()
       const ex = eased.x + side[0] * dist, ez = eased.z + side[1] * dist
-      camera.position.set(ex, t.heightAt(ex, ez) + 1.6, ez); camera.up.set(0, 1, 0)
+      const body = t.liquidBodyAt(ex, ez), lv = body && !body.frozen ? t.liquidLevelAt(ex, ez) : -Infinity
+      camera.position.set(ex, Math.max(t.heightAt(ex, ez), Number.isFinite(lv) ? lv : -Infinity) + eye, ez); camera.up.set(0, 1, 0)
       camera.lookAt(eased.x, t.heightAt(eased.x, eased.z) + 0.9, eased.z)
       camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld()
       m.player.object.visible = false
       pin.frames++
     }
     for (let i = 0; i < 10; i++) await new Promise(r => requestAnimationFrame(r))
-    return `tracking ${deer.length} deer side-on at ${dist} m`
+    return `tracking ${deer.length} deer side-on at ${dist} m, eye ${eye} m`
   }, { ...pose.track, fov: pose.fov })
 }
 
