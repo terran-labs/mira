@@ -2,6 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
+import { zoneTop } from './elevationZones'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
@@ -65,7 +66,7 @@ import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrai
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
@@ -174,6 +175,7 @@ export class ProceduralTerrain implements Terrain {
     const look = createTerrainMaterial(field.nodes(), this.look.roadField)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
+    look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -277,6 +279,7 @@ export class ProceduralTerrain implements Terrain {
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
+    this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.meshes = this.makeMeshes(true)
@@ -923,6 +926,7 @@ export class ProceduralTerrain implements Terrain {
     } else this.data = this.generate()
     this.sampler.data = this.data
     this.look.setSummit(this.summitHeight())
+    this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     stage(ready ? 'adopt worker heights' : 'generate')
@@ -951,6 +955,7 @@ export class ProceduralTerrain implements Terrain {
     mark = performance.now()
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
+      this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
