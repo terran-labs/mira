@@ -1,7 +1,7 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
-import { lightTwilightReadability } from '../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -1606,6 +1606,14 @@ export function createEnvironment(
       natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
       natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
       natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      // Shade's sky light keeps only part of the sky's colour (sky.fillSaturation, #762).
+      const fillSat = skyFillSaturation.value
+      if (fillSat < 1) {
+        const lum = luminance(natHemiScratch), keep = Math.max(0, fillSat), lean = 1 - keep
+        natHemiScratch[0] = lum * (1 + 0.04 * lean) + (natHemiScratch[0] - lum) * keep
+        natHemiScratch[1] = lum + (natHemiScratch[1] - lum) * keep
+        natHemiScratch[2] = lum * (1 - 0.06 * lean) + (natHemiScratch[2] - lum) * keep
+      }
       const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
       starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
       hemi.color.setRGB(
