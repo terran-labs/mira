@@ -7,7 +7,7 @@
  *
  *   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/alpine-darkroom.mjs --worktree <path> --out <dir>
  *     [--seeds 373048,1] [--views lake,fir] [--phone] [--before <earlier out dir>]
- *     [--clip <view> --seconds N] [--discover] [--require-revision N] [--param id=value ...] [--timeout 170]
+ *     [--planet alpine|volcanic|badlands|ares|...] [--clip <view> --seconds N [--move dolly|pan]] [--discover] [--require-revision N] [--param id=value ...] [--timeout 170]
  *
  * --param sets a registry value after entry (repeatable), e.g. --param terrain.clipmapCrests=0; the
  * value it took is printed on the ENTER line and stamped in every caption.
@@ -23,7 +23,7 @@
  *
  * One process starts the worktree's room server (a child, by recorded PID) and its Vite dev
  * server (in process), drives headless Chrome on WebGPU, and stops exactly what it started.
- * The game is entered as a player would (/?planet=alpine&seed=N&autoplay=1), then the clock is
+ * The game is entered as a player would (/?planet=<id>&seed=N&autoplay=1, Alpine by default), then the clock is
  * frozen at mid-morning, bots are sent home, the governor is held, and the camera is pinned to
  * each pose by overriding the chase camera's update. Frames come from game.snapshot(), the
  * world without the interface.
@@ -48,7 +48,7 @@ import { pathToFileURL } from 'node:url'
 const REFERENCE = '/tmp/mira762-reference.jpg'
 const DESKTOP = { width: 1440, height: 900, gfx: 3 } // High, the desktop first-visit level
 const PHONE = { width: 390, height: 844, gfx: 2 } // Medium, the phone first-visit level
-const PHONE_VIEWS = ['lake', 'fir', 'shore']
+const PHONE_VIEWS = ['lake', 'fir', 'shore', 'flank', 'relief']
 const LOCAL_HOUR = 10 // mid-morning where the camera stands
 
 /** Every view, in sheet order, with what it is for. */
@@ -67,6 +67,7 @@ const VIEWS = {
   arrival: 'Deer arriving at a stop, fixed camera',
   treeband: 'Tree limit band across the valley',
   treeclump: 'Among the krummholz clumps, eye level',
+  relief: 'Tallest relief from 400 to 1000 m',
 }
 
 /**
@@ -97,6 +98,9 @@ function parseArgs(argv) {
     else if (a === '--timeout') o.timeout = Number(next())
     else if (a === '--require-revision') o.requireRevision = Number(next())
     else if (a === '--debug-deer') o.debugDeer = true
+    else if (a === '--planet') o.planet = next()
+    else if (a === '--move') o.move = next()
+    else if (a === '--move-speed') o.moveSpeed = Number(next())
     else if (a === '--param') { const [id, ...rest] = next().split('='); (o.params ??= []).push([id, rest.join('=')]) }
     else throw new Error(`Unknown argument ${a}\n${usage}`)
   }
@@ -105,6 +109,12 @@ function parseArgs(argv) {
   if (o.clip === 'westwall') o.clip = 'flank'
   for (const v of [...o.views, ...(o.clip ? [o.clip] : [])]) if (!VIEWS[v]) throw new Error(`Unknown view ${v}; views: ${Object.keys(VIEWS).join(', ')}`)
   if (o.seeds.some(s => !Number.isInteger(s))) throw new Error('Seeds are integers')
+  o.planet ??= 'alpine'
+  if (!/^[a-z]+$/.test(o.planet)) throw new Error('--planet takes a planet id such as alpine, volcanic, badlands, ares')
+  // Away from Alpine, the default set is the relief view; Alpine's views assume its lake and herd.
+  if (o.planet !== 'alpine' && !process.argv.includes('--views') && !o.clip) o.views = ['relief']
+  if (o.move && !['dolly', 'pan'].includes(o.move)) throw new Error('--move is dolly or pan')
+  if (o.move && !o.clip) throw new Error('--move needs --clip <view>')
   if (o.clip) { o.views = [o.clip]; if (!(o.seconds > 0 && o.seconds <= 60)) throw new Error('--seconds is 1 to 60') }
   return o
 }
@@ -548,6 +558,35 @@ function discoverPoses(names, hints = {}) {
     if (arrivals.length) poses.arrival = { ...arrivals[0], alternatives: arrivals.slice(1) }
     if (!poses.arrival) notes.arrival = herd ? `No stop of ${legsN} can be watched side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
   }
+  if (names.includes('relief')) {
+    // Any world: the highest ground within 1.5 km of the pad (and the next two summits at least
+    // 300 m from it), seen from 400 to 1000 m away on any bearing where its flank is in sight
+    // down to half its height, so no near hill hides the mountain. Camera on the ground, 2.5 m up.
+    const py = h(pad.x, pad.z)
+    const peaks = []
+    for (let x = pad.x - 1500; x <= pad.x + 1500; x += 30) for (let z = pad.z - 1500; z <= pad.z + 1500; z += 30) {
+      const y = h(x, z); if (Number.isFinite(y)) peaks.push({ x, y, z })
+    }
+    peaks.sort((a, b) => b.y - a.y)
+    const summits = []
+    for (const q of peaks) { if (summits.every(o => Math.hypot(o.x - q.x, o.z - q.z) > 300)) summits.push(q); if (summits.length >= 3) break }
+    search:
+    for (const top of summits) for (const d of [450, 400, 550, 650, 800, 1000]) for (let b = 0; b < 24; b++) {
+      const yaw = b * Math.PI / 12, ex = top.x + Math.sin(yaw) * d, ez = top.z - Math.cos(yaw) * d
+      const ground = h(ex, ez), body = terrain.liquidBodyAt(ex, ez)
+      if (!Number.isFinite(ground) || (body && !body.frozen) || ground > top.y - 120) continue
+      const eye = [ex, ground + 2.5, ez]
+      // Walk down the mountain toward the eye to where it is half as high as it rises above the eye.
+      const half = eye[1] + (top.y - eye[1]) / 2
+      let mx = top.x, mz = top.z
+      for (let k = 1; k < 100; k++) { const f = k / 100; mx = top.x + (ex - top.x) * f; mz = top.z + (ez - top.z) * f; if (h(mx, mz) <= half) break }
+      if (!clear(eye, [mx, h(mx, mz) + 2, mz])) continue
+      // A longer lens aimed a quarter of the way up: the relief fills the frame, not the sky.
+      poses.relief = { from: eye, target: [top.x, eye[1] + (top.y - eye[1]) * 0.25, top.z], fov: 42, summit: [+top.x.toFixed(1), +top.y.toFixed(1), +top.z.toFixed(1)], distance: d, rise: +(top.y - eye[1]).toFixed(1) }
+      break search
+    }
+    if (!poses.relief) notes.relief = 'No ground 400 to 1000 m from a summit with its flank in sight down to half height'
+  }
   if (names.includes('treeband') || names.includes('treeclump')) {
     // The tree limit band: trees whose base stands at 0.29 to 0.44 of zoneTop.
     const top = window.__darkroomZoneTop ?? (() => { const a = Array.from(data.heights).filter(v => v > 0).sort((x, y) => x - y); return a[Math.floor(a.length * 0.995)] })()
@@ -693,7 +732,7 @@ function discoverPoses(names, hints = {}) {
 let firstLoad = null
 async function enterWorld(page, origin, seed, gfx) {
   if (firstLoad) await firstLoad.catch(() => {})
-  const url = `${origin}/?planet=alpine&seed=${seed}&autoplay=1&gfx=${gfx}`
+  const url = `${origin}/?planet=${opts.planet}&seed=${seed}&autoplay=1&gfx=${gfx}`
   const loading = page.goto(url, { waitUntil: 'domcontentloaded', timeout: left(90000) })
   firstLoad ??= loading
   const response = await loading
@@ -1165,12 +1204,47 @@ async function capturePass(context, origin, seed, mode, views) {
   return { seed, mode, scene, stamp, frames, faults, console: consoleLines, failedRequests }
 }
 
+/**
+ * A slow, steady camera move for a clip, to show whatever changes as the camera travels (the
+ * clipmap rings move with the camera). dolly: slide sideways, square to the view, at `speed` m/s
+ * (default 3), centred on the pose, height kept above the ground. pan: sweep the view from -12 to
+ * +12 degrees about the pose over the clip. No zoom.
+ */
+async function startMove(page, pose, kind, speed = 3, seconds) {
+  return page.evaluate(({ from, target, fov, kind, speed, seconds }) => {
+    const m = window.mira, camera = m.game.camera, t = m.terrain, pin = window.__darkroomPin
+    const dx = target[0] - from[0], dz = target[2] - from[2], len = Math.hypot(dx, dz) || 1
+    const side = [-dz / len, dx / len], yaw0 = Math.atan2(dx, -dz)
+    const t0 = performance.now()
+    m.camera.update = function (...args) {
+      pin.update.apply(this, args)
+      const s = Math.min(1, (performance.now() - t0) / (seconds * 1000)) // 0..1 over the clip
+      if (kind === 'dolly') {
+        const off = (s - 0.5) * speed * seconds
+        const x = from[0] + side[0] * off, z = from[2] + side[1] * off
+        const y = Math.max(from[1], t.heightAt(x, z) + 1.5)
+        camera.position.set(x, y, z); camera.up.set(0, 1, 0)
+        camera.lookAt(target[0] + side[0] * off, target[1], target[2] + side[1] * off)
+      } else {
+        const yaw = yaw0 + (s - 0.5) * 2 * (12 * Math.PI / 180)
+        camera.position.set(...from); camera.up.set(0, 1, 0)
+        camera.lookAt(from[0] + Math.sin(yaw) * len, target[1], from[2] - Math.cos(yaw) * len)
+      }
+      camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld()
+      m.player.object.visible = false
+      pin.frames++
+    }
+    return kind === 'dolly' ? `dolly sideways ${(speed * seconds).toFixed(0)} m at ${speed} m/s over ${seconds} s` : `pan -12 to +12 degrees over ${seconds} s`
+  }, { ...pose, kind, speed: speed ?? 3, seconds })
+}
+
 async function recordClip(page, seed, mode, view, pose) {
   const dir = join(out, `clip-${seed}-${mode}-${view}`)
   await mkdir(dir, { recursive: true })
   // A meadow clip lasts as long as the framed walk needs (3 s before, 4 s after), at least --seconds.
   const herdView = view === 'meadow' || view === 'arrival'
   const seconds = herdView && pose?.clipSeconds ? Math.min(40, Math.max(opts.seconds, pose.clipSeconds)) : opts.seconds
+  if (opts.move) log(`MOVE  ${await startMove(page, pose, opts.move, opts.moveSpeed, seconds)}`)
   const until = Date.now() + seconds * 1000
   let n = 0, midChecked = false
   const t0 = Date.now()
