@@ -361,10 +361,10 @@ export function makeGlacialLandform(seed: number) {
     const plane: Plane = {
       nx: n.x, nz: n.z, d, kind,
       apron: kind === Face.Ramp ? 0 : 50 + 90 * next(),
-      grade: kind === Face.Ramp ? .2 + .05 * next() : kind === Face.Scree ? 1.6 + 1.2 * next() : 5 + 4 * next(),
+      grade: kind === Face.Ramp ? .25 + .05 * next() : kind === Face.Scree ? 1.6 + 1.2 * next() : 5 + 4 * next(),
       ledges: [], slots: [], bow: 1 / (1400 + 2600 * next()), wander: 14 + 30 * next(), salt: (seed + 7800 + salt) | 0,
     }
-    if (kind === Face.Ramp) plane.bench = { height: 110 + 110 * next(), width: 40 + 50 * next(), grade: .28 + .1 * next() }
+    if (kind === Face.Ramp) plane.bench = { height: 60 + 60 * next(), width: 40 + 50 * next(), grade: .26 + .1 * next() }
     if (kind === Face.Stepped) {
       const count = 2 + Math.floor(next() * 2)
       for (let k = 0; k < count; k++) plane.ledges.push({ at: 50 + (k + .3 + .4 * next()) * (240 / count), width: 6 + 20 * next() })
@@ -394,7 +394,7 @@ export function makeGlacialLandform(seed: number) {
     }
     const tilt = .08 + .22 * next()
     return {
-      x, z, reach: Math.max(long, wide) * 1.7 + 160 + (backRamp ? 700 : 0), planes,
+      x, z, reach: Math.min(1000 - Math.max(long, wide) * 1.4, Math.max(long, wide) * 1.7 + 160 + (backRamp ? 480 : 0)), planes,
       top, tilt: { x: front.x * tilt, z: front.z * tilt }, relief: 40 + 50 * next(),
       skirt: { height: 35 + 55 * next(), reach: Math.max(long, wide) * (.8 + .6 * next()) },
       notch: { depth: next() < .6 ? 12 + 28 * next() : 0, axis: side, salt: 7300 + salt },
@@ -407,28 +407,48 @@ export function makeGlacialLandform(seed: number) {
   const fits = (x: number, z: number, radius: number, gap: number) =>
     !placed.some(p => norm2(image(x - p.x), image(z - p.z)) < p.radius + radius + gap)
 
-  // --- The composed arrival view: a great wall ahead, a flank and the backdrop behind.
+  // --- The composed arrival view. Each world opens on one of four compositions, on its own
+  // side and at its own distances, so two worlds never greet a player with the same view:
+  // a great wall ahead with a flank; an open valley between two flanks with the backdrop
+  // through it; a great dome ahead; or a horn standing far ahead over a low shoulder.
   const sideSign = next() < .5 ? -1 : 1
-  {
-    const aDir = bearing(sideSign * (.05 + .25 * next()))
-    const aDist = 860 + 200 * next(), aRadius = 260 + 80 * next()
-    const a = { x: eye.x + aDir.x * aDist, z: eye.z + aDir.z * aDist }
-    const m = massif(a.x, a.z, facing({ x: -aDir.x, z: -aDir.z }), aRadius * .75, aRadius, 420 + 160 * next(), .7, true)
-    massifs.push(m)
-    placed.push({ x: a.x, z: a.z, radius: aRadius })
-    const bDir = bearing(-sideSign * (.75 + .45 * next()))
-    const bDist = 600 + 220 * next(), bRadius = 220 + 80 * next()
-    const b = { x: eye.x + bDir.x * bDist, z: eye.z + bDir.z * bDist }
-    if (next() < .5) {
-      massifs.push({
-        x: b.x, z: b.z, reach: bRadius * 1.5 + 100, planes: [], top: 1e4, tilt: { x: 0, z: 0 }, relief: 0,
-        skirt: { height: 40 + 30 * next(), reach: bRadius * .9 }, notch: { depth: 0, axis: { x: 1, z: 0 }, salt: 0 }, corner: 0, salt: 7500,
-        dome: { ux: -bDir.x, uz: -bDir.z, ru: bRadius, rv: bRadius * (.8 + .2 * next()), h: 290 + 90 * next(), shells: 3 + Math.floor(next() * 2), pluck: .35 + .2 * next() },
-      })
-    } else {
-      massifs.push(massif(b.x, b.z, facing({ x: -bDir.x, z: -bDir.z }), bRadius * .8, bRadius, 320 + 130 * next(), .5, true))
+  const opening = Math.floor(next() * 4)
+  const dome = (at: Pt, toward: Pt, radius: number, h: number): Massif => ({
+    x: at.x, z: at.z, reach: radius * 1.5 + 100, planes: [], top: 1e4, tilt: { x: 0, z: 0 }, relief: 0,
+    skirt: { height: 40 + 30 * next(), reach: radius * .9 }, notch: { depth: 0, axis: { x: 1, z: 0 }, salt: 0 }, corner: 0, salt: 7500 + massifs.length,
+    dome: { ux: toward.x, uz: toward.z, ru: radius, rv: radius * (.75 + .25 * next()), h, shells: 3 + Math.floor(next() * 2), pluck: .3 + .25 * next() },
+  })
+  const put = (tan: number, distance: number, radius: number, kind: 'wall' | 'dome' | 'block' | 'horn') => {
+    const dir = bearing(tan)
+    const at = { x: eye.x + dir.x * distance, z: eye.z + dir.z * distance }
+    const toward = { x: -dir.x, z: -dir.z }
+    if (kind === 'dome') massifs.push(dome(at, toward, radius, radius * (1 + .35 * next())))
+    else {
+      const top = kind === 'wall' ? 420 + 160 * next() : kind === 'horn' ? 300 + 80 * next() : 300 + 140 * next()
+      const m = massif(at.x, at.z, facing(toward), radius * (kind === 'wall' ? .75 : .8), radius, top, kind === 'block' ? .5 : .7, true)
+      if (kind === 'horn') {
+        const hornA = JOINTS[Math.floor(next() * 4)], hornB = { x: -hornA.z, z: hornA.x }
+        m.horn = { x: 0, z: 0, h: top + 330 + 150 * next(), faces: [hornA, { x: -hornA.x, z: -hornA.z }, hornB, { x: -hornB.x, z: -hornB.z }].map(n => {
+          const j = jitter(n, (next() - .5) * .5)
+          return { nx: j.x, nz: j.z, grade: 1.2 + 1.2 * next() }
+        }) }
+      }
+      massifs.push(m)
     }
-    placed.push({ x: b.x, z: b.z, radius: bRadius })
+    placed.push({ x: at.x, z: at.z, radius })
+  }
+  if (opening === 0) {
+    put(sideSign * (.05 + .25 * next()), 860 + 200 * next(), 260 + 80 * next(), 'wall')
+    put(-sideSign * (.75 + .45 * next()), 600 + 220 * next(), 220 + 80 * next(), next() < .5 ? 'dome' : 'block')
+  } else if (opening === 1) {
+    put(sideSign * (.55 + .35 * next()), 620 + 200 * next(), 220 + 90 * next(), 'wall')
+    put(-sideSign * (.6 + .4 * next()), 700 + 250 * next(), 200 + 80 * next(), next() < .5 ? 'dome' : 'block')
+  } else if (opening === 2) {
+    put(sideSign * (.1 + .2 * next()), 820 + 200 * next(), 230 + 60 * next(), 'dome')
+    put(-sideSign * (.7 + .4 * next()), 650 + 250 * next(), 220 + 80 * next(), 'block')
+  } else {
+    put(sideSign * (.0 + .25 * next()), 1050 + 200 * next(), 220 + 60 * next(), 'horn')
+    put(-sideSign * (.5 + .5 * next()), 560 + 200 * next(), 230 + 80 * next(), next() < .6 ? 'block' : 'wall')
   }
 
   // --- The dominant massif: the central peak, out of the arrival view, with ridgelines.
@@ -554,13 +574,13 @@ export function makeGlacialLandform(seed: number) {
   }
   {
     // The backdrop runs right round the tile, through the point farthest from the lake.
-    const row = lake.z + NOMINAL_HALF, pts: Pt[] = []
+    const row = lake.z + NOMINAL_HALF + (next() - .5) * 300, pts: Pt[] = []
     const steps = 16
     for (let i = 0; i < steps; i++) {
       const x = -NOMINAL_HALF + i * TILE / steps
       pts.push({ x, z: row + 150 * (noise(i * .6, 3, seed + 7720, Math.round(steps * .6)) - .5) * 2 })
     }
-    chain(pts, true, 360, 500, 160, 4)
+    chain(pts, true, 320 + 80 * next(), 440 + 120 * next(), 110 + 100 * next(), 2 + Math.floor(next() * 4))
     // A cross range down the far side, so the backdrop stands behind the walls east and west.
     const col = lake.x + NOMINAL_HALF, cross: Pt[] = []
     for (let i = 0; i <= 8; i++) {
@@ -582,7 +602,8 @@ export function makeGlacialLandform(seed: number) {
   }
 
   // --- Lesser massifs sit on the chains: blocks, horns and domes.
-  for (let tries = 0; tries < 300 && placed.length < 12; tries++) {
+  const lesser = 7 + Math.floor(next() * 7)
+  for (let tries = 0; tries < 300 && placed.length < lesser; tries++) {
     const c = chains[Math.floor(next() * 2)]
     const length = c.cum[c.cum.length - 1]
     const s = next() * length
@@ -649,6 +670,11 @@ export function makeGlacialLandform(seed: number) {
     return norm2(qx - ax - dx * t, qz - az - dz * t)
   }
 
+  // A feature must stay within half a tile of its centre, or its nearest copy would flip.
+  for (const m of massifs) {
+    if (m.reach + m.skirt.reach > 1010) m.skirt.reach = Math.max(1, 1010 - m.reach)
+  }
+
   const heightAt = (x: number, z: number): number => {
     // The valley floor: a gentle climb away from the lake, knolls and hollows, benches
     // stepping the climb, and stream courses running between them.
@@ -679,7 +705,7 @@ export function makeGlacialLandform(seed: number) {
       const rough = c.along(s, 260, side * 4.7, 2)
       const sheer = side === c.sheerSide ? 1 + 2.5 * smooth(.6, .7, rough) : 1
       const flank = mix(c.flank * (.8 + .5 * rough) * sheer, .3, pass)
-      const out = Math.max(0, d - c.crestWidth)
+      const out = Math.max(0, d - c.crestWidth * (.6 + .8 * c.along(s, 180, 13, 5)))
       // Spurs and gullies down the flank; teeth only on the crest itself.
       const spur = 1 + .35 * (c.along(s, 140, out / 110, 3) - .5)
       const body = top + c.teeth(s) * (1 - smooth(0, 70, out)) - flank * spur * out
@@ -700,9 +726,9 @@ export function makeGlacialLandform(seed: number) {
         if (q >= 1) continue
         // Exfoliation sheets break off in partial arcs, not full rings.
         const shell = outside * d.shells, kk = Math.floor(shell)
-        const arc = smooth(.45, .62, noise(uu * 2.2 + kk * 3.1, v * 2.2, seed + m.salt, 0))
+        const arc = smooth(.58, .7, noise(uu * 3.4 + kk * 3.1, v * 3.4, seed + m.salt, 0))
         const sheet = (kk + smooth(.82, 1, shell - kk)) / d.shells
-        const back = mix(mix(Math.sqrt(1 - q), 1 - q, .35), Math.sqrt(Math.max(0, 1 - sheet * sheet)), .28 * arc)
+        const back = mix(mix(Math.sqrt(1 - q), 1 - q, .35), Math.sqrt(Math.max(0, 1 - sheet * sheet)), .35 * arc)
         // Asymmetric profile: the summit sits back from the plucked face.
         let h = d.h * back * (1 - .18 * u)
         h *= 1 - smooth(d.pluck, d.pluck + 7 / d.ru, u + .04 * (noise(v * 4, 2, seed + m.salt + 1, 0) - .5))
