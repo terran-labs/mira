@@ -21,6 +21,7 @@ import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, sha
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
 import { flashSwitches } from '../core/flashSwitches'
+import { sunCascadesWithin } from '../core/textureBudget'
 import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
@@ -222,6 +223,8 @@ type N = any // TSL node
 const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 3: [4, 2048] }
 /** Mobile/tablet shadow cascade budgets: keep 2 crisp cascades at 512 px on Medium/High for 4x less shadow depth bandwidth. */
 const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
+/** The cascade tables, read by the texture budget test (#772, core/textureBudget.ts). */
+export const SUN_SHADOW_LEVELS = { desktop: QUALITY, mobile: MOBILE_QUALITY } as const
 /**
  * Loop-rolled 5-tap Vogel disk PCF filter, bit-identical to Three.js r187's PCFShadowFilter.
  * Uses a compile-time VOGEL_RADII table (eliminating 5x sqrt() per pixel per cascade) and
@@ -549,7 +552,9 @@ export function createEnvironment(
     const table = resolvedQualityProfile() === 'mobile' ? MOBILE_QUALITY : QUALITY
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
-    const cascades = flashSwitches.shadowCascades ?? levelCascades, size = flashSwitches.shadowMap ?? levelSize
+    // Within what the device grants per fragment shader (#772, core/textureBudget.ts): a device held
+    // to 16 draws Ultra with three cascades, as Cinematic, so the lit ground never exceeds its limit.
+    const cascades = flashSwitches.shadowCascades ?? sunCascadesWithin(levelCascades), size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow, active = true) => {
       const on = enabled && active
       shadow.autoUpdate = on
