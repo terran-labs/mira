@@ -1801,7 +1801,7 @@ class Layer {
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     const dryMargin = this.glacialStone ? SIERRA_SHINGLE_DRY : this.sierra && !this.spec.motes ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN
     // The lake's banks and headlands carry turf, sedge and rushes on slopes to about 50 degrees (#762).
-    if (y < sea + dryMargin || y > this.maxHeight || UP.y < (this.glacialSlope ? 0.6 : 0.84)) return false
+    if (y < sea + dryMargin || y > this.maxHeight || UP.y < (this.glacialSlope ? (this.spec.forestFloor === 'under' ? 0.5 : 0.6) : 0.84)) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -3137,6 +3137,9 @@ export class GroundCover implements System {
               const shape = roll < 0.75 * wetEdge ? 2 : roll < 0.75 * wetEdge + 0.35 * willowBank ? 3
                 : roll < 0.18 + 0.42 * floor.dry + 0.3 * shore.shoulder ? 1 : 0
               if (shape !== 2 && shore.gravel > 0.35) return 0
+              // Steep bank faces (normals 0.5 to 0.6, as at the water's edge from the shore views) carry
+              // only rushes and ferns, and only on the bank itself.
+              if (UP.y < 0.6 && (shore.bank < 0.3 || shape === 1 || shape === 3)) return 0
               plant.shape = shape
               const r = unit(hash, 2)
               const scale = shape === 1 || shape === 3 ? 0.95 + 0.35 * r : shape === 2 ? 0.95 + 0.4 * r : 0.95 + 0.45 * r * (0.6 + 0.4 * Math.max(edge, bank))
