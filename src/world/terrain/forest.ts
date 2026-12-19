@@ -34,6 +34,7 @@ import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
+
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
@@ -42,6 +43,9 @@ import {
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
+
+/** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
+export const SIERRA_BANK_WILLOW_HIDDEN = false
 
 /** Metres between plant candidates. */
 const SPACING = 9
@@ -289,6 +293,10 @@ export const forestPass: TerrainPass = {
     // Elevation zones (#762) from Alpine revision 1: trees by band, up to a tree limit that follows the terrain.
     // Earlier revisions keep their forest exactly, so saved worlds keep their collision.
     const zoned = sierra && alpineRevision(data.settings) >= 1
+    // #762: the bank willow (SPECIES.bush) is drawn as a few huge flat blades, the "low-poly
+    // houseplant" the owner rejected. New worlds plant none until the conifer worker's generated
+    // shrub redraws SPECIES.bush; then set SIERRA_BANK_WILLOW_HIDDEN to false. Revision 0 is unchanged.
+    const hideWillow = zoned && SIERRA_BANK_WILLOW_HIDDEN
     const top = zoned ? zoneTop(data) : L.summitHeight
     const zoneFloor = top * ZONE_BANDS.montane * 0.7
     // Trees thin out toward the tree line, well below the snow.
@@ -445,13 +453,14 @@ export const forestPass: TerrainPass = {
         let scale = 0.6 + unit(h2)
         if (site) {
           species = headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush
+          if (species === SPECIES.bush && hideWillow) continue
           scale = site.scale
           minNormal = 0.80
           respectVolcanic = site.tree || bank < 0.20
         } else if (sierra) {
           const stunted = y > 275 || Math.hypot(x + 41, z + 305) < 15
           const growth = 0.66 + 0.92 * unit(h2) ** 1.4
-          if (pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
+          if (!hideWillow && pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
             species = SPECIES.bush
             scale = growth * 0.82
           } else {
