@@ -78,7 +78,6 @@ const POSES = {
     valley: { from: [-357.36,117.24,-334.61], target: [233.93,15,-89.69], fov: 62 },
     alpine: { from: [-288.33,435.3,-482.05], target: [12.19,174.12,-181.53], fov: 62 },
     wallfoot: { from: [-86.97,26.65,-599.94], target: [-35.23,70.4,-621.37], fov: 70 },
-    meadow: { from: [21.52,4.05,17.36], target: [7.69,2.48,-3.42], fov: 60 },
   },
   373048: {
     lake: { from: [-1.41,4.41,-3.42], target: [159.94,177.24,-848.15], fov: 62 },
@@ -89,7 +88,6 @@ const POSES = {
     valley: { from: [-333.72,134.56,-311.8], target: [183.66,15,-97.5], fov: 62 },
     alpine: { from: [-204.81,292.93,-468.88], target: [-10.36,117.17,-177.87], fov: 62 },
     wallfoot: { from: [-173.69,27.46,-357.15], target: [-184.04,58.72,-395.79], fov: 70 },
-    meadow: { from: [23.18,4.05,15.52], target: [6.83,2.48,-3.97], fov: 60 },
   },
 }
 
@@ -415,29 +413,41 @@ function discoverPoses(names, hints = {}) {
     if (best) poses.wallfoot = best.pose; else notes.wallfoot = 'No level floor with a wall rising 40 to 60 m ahead'
   }
   if (names.includes('meadow')) {
-    // The deer family's ground, from window.__darkroomDeer (their positions at entry): stand
-    // 30 m from them on the side away from the lake, eye 1.6 m up, looking through them to the shore.
+    // The deer family walks a planned round (fauna.creatures.groups[0].stops on branches that have
+    // it). Frame the stop where they drink, from the land side; without a plan, frame where the
+    // deer stood at entry. The pad stays out of the line of sight.
+    const herd = window.mira.terrain.fauna?.creatures?.groups?.[0]
+    const stops = herd?.stops ?? []
     const deer = window.__darkroomDeer ?? []
-    if (deer.length) {
-      const cx = deer.reduce((t, d) => t + d[0], 0) / deer.length, cz = deer.reduce((t, d) => t + d[2], 0) / deer.length
-      const away = Math.atan2(cx - lakeC[0], -(cz - lakeC[1]))
-      const offPad = (ax, az, bx, bz) => { // pad at least 18 m from the segment a to b
+    let focus = null
+    if (stops.length) {
+      const drink = stops.filter(st => st.activity === 'drink')
+      const pick = (drink.length ? drink : stops).map(st => ({ st, d: Math.hypot(st.x - lakeC[0], st.z - lakeC[1]) })).sort((a, b) => a.d - b.d)[0].st
+      focus = { x: pick.x, z: pick.z, from: 'plan', activity: pick.activity }
+    } else if (deer.length) {
+      focus = { x: deer.reduce((t, d) => t + d[0], 0) / deer.length, z: deer.reduce((t, d) => t + d[2], 0) / deer.length, from: 'entry' }
+    }
+    if (focus) {
+      const { x: cx, z: cz } = focus
+      const offPad = (ax, az, bx, bz) => {
         const vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, ((pad.x - ax) * vx + (pad.z - az) * vz) / (vx * vx + vz * vz)))
         return Math.hypot(ax + vx * t - pad.x, az + vz * t - pad.z) > 18
       }
-      const toShore = Math.atan2(cx - lakeC[0], -(cz - lakeC[1]))
-      const s = shoreAt(toShore)
+      const away = Math.atan2(cx - lakeC[0], -(cz - lakeC[1]))
+      const s = shoreAt(away)
       const tgt = s ? [s.x, surface + 1.5, s.z] : [lakeC[0], surface + 1.5, lakeC[1]]
-      for (const off of [0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 0]) {
+      for (const off of [0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 0, 1.4, -1.4]) {
         const ex = cx + Math.sin(away + off) * 20, ez = cz - Math.cos(away + off) * 20
         if (!dry(ex, ez) || Math.hypot(ex - pad.x, ez - pad.z) < 22) continue
-        // The camera looks past the deer at the shore; keep the pad out of that line.
         if (!offPad(ex, ez, tgt[0], tgt[2])) continue
         const eye = [ex, h(ex, ez) + 1.6, ez]
-        if (clear(eye, [cx, h(cx, cz) + 1, cz])) { poses.meadow = { from: eye, target: [(cx + tgt[0]) / 2, (h(cx, cz) + tgt[1]) / 2 + 0.5, (cz + tgt[2]) / 2], fov: 60, deer: deer.length, deerCentre: [+cx.toFixed(1), +cz.toFixed(1)] }; break }
+        if (clear(eye, [cx, h(cx, cz) + 1, cz])) {
+          poses.meadow = { from: eye, target: [cx * 0.7 + tgt[0] * 0.3, h(cx, cz) + 1.2, cz * 0.7 + tgt[2] * 0.3], fov: 58, focus: [+cx.toFixed(1), +cz.toFixed(1)], focusFrom: focus.from, activity: focus.activity ?? null }
+          break
+        }
       }
-      if (!poses.meadow) notes.meadow = 'No dry clear eye 30 m behind the deer'
-    } else notes.meadow = 'No deer in the scene at entry'
+      if (!poses.meadow) notes.meadow = 'No dry clear eye 20 m behind the deer stop'
+    } else notes.meadow = 'No deer plan or deer in the scene at entry'
   }
   const round = p => ({ ...p, from: p.from.map(v => +v.toFixed(2)), target: p.target.map(v => +v.toFixed(2)) })
   return { poses: Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, round(p)])), notes, lake: lake ? { x: +lake.x.toFixed(1), z: +lake.z.toFixed(1), radius: +R.toFixed(1), surface } : null, pad: [pad.x, pad.z], treeTop }
@@ -510,6 +520,34 @@ async function enterWorld(page, origin, seed, gfx) {
 }
 
 /** Pin the camera exactly to a pose: run the chase camera's own update, then overwrite it. */
+/**
+ * Put the deer where the meadow frame needs them by moving the day clock the herd walks on (the
+ * sun is frozen separately, so the light does not change). A still lands mid-dwell at the framed
+ * stop; a clip starts two seconds before the doe steps off toward it. Branches without a plan
+ * are left as they are.
+ */
+async function stageHerd(page, pose, clip) {
+  return page.evaluate(async ({ focus, clip }) => {
+    const m = window.mira, herd = m.terrain.fauna?.creatures?.groups?.[0]
+    const legs = herd?.members?.[0]?.legs
+    if (!legs?.length || !focus) return 'no herd plan on this branch; deer as found'
+    const day = await import('/src/world/sky/dayCycle.ts')
+    const mod = (x, d) => ((x % d) + d) % d
+    // The leg that ends nearest the framed stop.
+    let i = 0, best = Infinity
+    legs.forEach((leg, k) => { const p = leg.path, n = p.n ?? p.x.length; const d = Math.hypot(p.x[n - 1] - focus[0], p.z[n - 1] - focus[1]); if (d < best) { best = d; i = k } })
+    const next = legs[(i + 1) % legs.length]
+    // Clip: the doe steps off two seconds in. Still: five seconds before she leaves the stop.
+    const at = clip ? legs[i].start - 2 : next.start - 5
+    const base = day.dayNow()
+    const shift = mod(at - (base + herd.phase), herd.cycle)
+    const real = () => performance.timeOrigin / 1000 + performance.now() / 1000
+    const offset = base - real() + shift
+    day.setDayClock(() => real() + offset)
+    return `leg ${i} of ${legs.length} ends ${best.toFixed(1)} m from the framed stop; clock moved ${shift.toFixed(0)} s (${clip ? 'doe steps off 2 s into the clip' : 'family at the stop'})`
+  }, { focus: pose.focus, clip })
+}
+
 async function pinCamera(page, pose) {
   await page.evaluate(({ from, target, fov }) => {
     const m = window.mira, camera = m.game.camera
@@ -596,6 +634,8 @@ async function capturePass(context, origin, seed, mode, views) {
   if (stale.length) log(`STALE seed=${seed} ${mode}: baked poses do not fit this landform, rediscovering: ${stale.join(', ')}`)
   const staleViews = new Set(stale.map(s => s.split(' ')[0]))
   if (staleViews.size) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => !staleViews.has(v)))
+  // The herd's home moves between branches, so meadow is always found on this world.
+  if (poses?.meadow && views.includes('meadow')) poses = Object.fromEntries(Object.entries(poses).filter(([v]) => v !== 'meadow'))
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
@@ -611,6 +651,7 @@ async function capturePass(context, origin, seed, mode, views) {
     if (!pose) { frames.push({ view, missing: true }); log(`MISS  ${file} no pose`); continue }
     const t = Date.now()
     try {
+      if (view === 'meadow') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
       if (opts.clip) await recordClip(page, seed, mode, view)
       else await snap(page, join(out, file))
