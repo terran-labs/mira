@@ -12,6 +12,7 @@ import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './c
 import { coniferMaterial } from './coniferMaterial'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from './coniferImpostor'
 import { alderShrub, alderTree, willowShrub } from './broadleafTree'
+import { krummholzMat } from './krummholz'
 
 const q = new URLSearchParams(location.search)
 const form = (q.get('form') ?? 'fir') as ConiferForm
@@ -60,22 +61,24 @@ async function main() {
     return
   }
 
-  const material = coniferMaterial(atlas)
+  const material = coniferMaterial(atlas, q.has('relief') ? Number(q.get('relief')) : undefined)
   // Bank plants share the lab: ?form=willow (1.65 m shrub) or ?form=alder (8 m tree).
   const shrub = (q.get('form') ?? '') as string
   const stems = Number(q.get('stems') ?? 1)
-  const spec = shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : coniferSpec(form, STEM[form], 6 / 1.15)
+  const spec = shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
   const t1 = performance.now()
-  const skeleton = shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
+  const skeleton = shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
   const hero = shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
     : shrub === 'alder' ? alderTree(seed, 'hero', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? alderShrub(seed, 7.4, 6 / 1.15)
-        : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'hero')
+        : shrub === 'krumMat' ? krummholzMat(seed, 'hero', { height: 2.4, lean: 0.65 }, 6 / 1.15)
+          : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'hero')
   const t2 = performance.now()
   const mid = shrub === 'willow' ? hero
     : shrub === 'alder' ? alderTree(seed, 'mid', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? hero
-        : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'mid')
+        : shrub === 'krumMat' ? krummholzMat(seed, 'mid', { height: 2.4, lean: 0.65 }, 6 / 1.15)
+          : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'mid')
   const t3 = performance.now()
   const tris = (g: THREE.BufferGeometry) => g.index!.count / 3
   const t4 = performance.now()
@@ -134,7 +137,11 @@ async function main() {
   let sunDir = light === 'back' ? sunFrom(0.35, -1, 0.42) : sunFrom(0.6, 1, 0.75)
   let shadowSpan = 30
 
-  if (view === 'shrub') {
+  if (view === 'bark') {
+    place(hero, 0, 0)
+    camera.position.set(0.4, 1.6, 2.6)
+    camera.lookAt(0, 2.2, 0)
+  } else if (view === 'shrub') {
     place(hero, 0, 0)
     place(hero, 3.2, -2.5, 1.3, 0.8)
     camera.position.set(0.5, 1.6, 5.5)

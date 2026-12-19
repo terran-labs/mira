@@ -17,6 +17,7 @@ import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { sprayOpacity } from './coniferMaterial'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { alderShrub, alderTree } from './broadleafTree'
+import { krummholzMat } from './krummholz'
 import { bakeImpostors, ditherThreshold, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
@@ -32,7 +33,7 @@ export const coniferMidReach = defineParam({
   default: 140, min: 30, max: 400, step: 5,
 })
 
-export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub'; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
+export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat'; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
 
 const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
 const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
@@ -53,6 +54,8 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
   { form: 'alder', stems: 3, seed: 10, stem: ALDER_STEM },
   { form: 'alderShrub', seed: 11, stem: ALDER_STEM },
+  // Treeline krummholz: a low wind-flagged mat with one leader on the collider's axis.
+  { form: 'krumMat', seed: 12, stem: KRUM_STEM },
 ]
 // The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
 // paddles. Add it back here once they read as pine.
@@ -60,8 +63,10 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
 export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder'
 
 /** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
-export function coniferVariant(kind: ConiferKind, scale: number, hash: number): number {
-  if (kind === 'krum') return 4
+export function coniferVariant(kind: ConiferKind, scale: number, hash: number, altitude = 0): number {
+  // Krummholz up the mountain is a mat; only the lake's islet trees (a few metres above the
+  // water) keep the small upright form.
+  if (kind === 'krum') return altitude > 30 ? 9 : 4
   // Small bank broadleaves are thickets; the rest single or clumped trunks, half and half.
   if (kind === 'alder') return scale < 0.5 ? 8 : 6 + ((hash >>> 3) & 1)
   if (scale < 0.5) return 3
@@ -85,6 +90,9 @@ export function coniferVariants(): Built[] {
     if (def.form === 'alder') {
       hero = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
       mid = alderTree(def.seed, 'mid', def.stem, limit, def.stems)
+    } else if (def.form === 'krumMat') {
+      hero = krummholzMat(def.seed, 'hero', def.stem, limit)
+      mid = krummholzMat(def.seed, 'mid', def.stem, limit)
     } else if (def.form === 'alderShrub') {
       // One level: a thicket has few cards, and its impostor takes over beyond.
       hero = mid = alderShrub(def.seed, 7.4, limit)
