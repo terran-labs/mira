@@ -68,12 +68,13 @@ export interface Buttress {
   depth: number
   height: number
   /** The same in local basin coordinates, for the height function. */
-  local: { foot: Pt; facing: Pt; ribAt: number; ribWidth: number; ribDepth: number; bow: number; towers: number[] }
+  local: { foot: Pt; facing: Pt; ribAt: number; ribWidth: number; ribDepth: number; bow: number; prowAt: number; lowFrac: number; shoulder: number }
 }
 
 /** Height of the buttress above its foot level at a local point, or -Infinity outside it. A
  * face leaning at grade 3.2 behind a short talus foot, a slightly bowed plan with one broad
- * rib, steep flanks, two or three broad crest towers and a back slope. */
+ * rib, steep flanks and a back slope. Its crest is one bold prow at the outer end, falling
+ * unevenly towards the view centre: a shoulder, then a steeper drop to a lower flank. */
 export function buttressHeight(b: Buttress, local: Pt): number {
   const l = b.local, nx = l.facing.x, nz = l.facing.z
   const dx = local.x - l.foot.x, dz = local.z - l.foot.z
@@ -89,9 +90,19 @@ export function buttressHeight(b: Buttress, local: Pt): number {
   if (t < -apron) face = 0
   else if (t < 0) { const u = 1 + t / apron; face = apronH * u * Math.sqrt(u) }
   else face = apronH + 3.2 * t
-  // Crest: broad towers (at least 50 m wide) on a top falling gently to the back.
-  let crest = b.height * (1 - .18 * clamp(t / b.depth))
-  for (const at of l.towers) crest += 30 * (1 - smooth(25, 60, Math.abs(along - at)))
+  // Crest: a prow plateau about 56 m across (wide enough for 16 m sampling) at the outer
+  // end, a steep drop off its outer side, and a two-slope descent across the rest.
+  const plateau = 28, low = Math.sign(-l.prowAt) || 1
+  const d = (along - l.prowAt) * low
+  let crest: number
+  if (d < -plateau) crest = b.height - 2.4 * (-d - plateau)
+  else if (d < plateau) crest = b.height
+  else {
+    const u = clamp((d - plateau) / Math.max(1, b.width - 2 * plateau))
+    const descent = u < l.shoulder ? .3 * u / l.shoulder : .3 + .7 * (u - l.shoulder) / (1 - l.shoulder)
+    crest = b.height * (1 - l.lowFrac * descent)
+  }
+  crest *= 1 - .18 * clamp(t / b.depth)
   const flank = crest - 1.7 * Math.max(0, Math.abs(along) - half)
   const back = crest - .9 * Math.max(0, t - b.depth)
   return Math.min(face, flank, back)
@@ -250,12 +261,13 @@ function placeButtress(r: (i: number) => number, insideAt: (l: Pt) => number,
       const sc = shapeCoords(foot), y = shape(sc.x, sc.z)
       if (y < 4 || y > 25) continue
       const facing = { x: -dir.x, z: -dir.z }
-      const width = 160 + 100 * r(330), depth = 120 + 80 * r(331), height = 120 + 100 * r(332)
-      const towers = [(r(333) - .5) * width * .5]
-      if (r(334) < .7) towers.push(towers[0] + (r(335) < .5 ? -1 : 1) * (70 + 50 * r(336)))
+      const width = 110 + 60 * r(330), depth = 120 + 80 * r(331), height = 150 + 90 * r(332)
+      // The prow stands at the end away from the view centre (larger |local x|), so the
+      // buttress frames one side and falls away towards the middle of the view.
+      const alongX = -facing.z, outer = Math.sign(alongX * dir.x) || 1
       const local = {
-        foot, facing, ribAt: (r(337) - .5) * width * .6, ribWidth: 60 + 50 * r(338), ribDepth: 12 + 14 * r(339),
-        bow: 1 / (900 + 1400 * r(340)), towers,
+        foot, facing, ribAt: (r(337) - .5) * width * .4, ribWidth: 50 + 40 * r(338), ribDepth: 12 + 14 * r(339),
+        bow: 1 / (900 + 1400 * r(340)), prowAt: outer * (width / 2 - 36), lowFrac: .4 + .15 * r(333), shoulder: .3 + .25 * r(334),
       }
       return { foot: { ...toWorld(foot), y }, facing: dirToWorld(facing), width, depth, height, local }
     }

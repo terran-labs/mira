@@ -559,7 +559,16 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
   // side and at its own distances, so two worlds never greet a player with the same view:
   // a great wall ahead with a flank; an open valley between two flanks with the backdrop
   // through it; a great dome ahead; or a horn standing far ahead over a low shoulder.
-  const sideSign = next() < .5 ? -1 : 1
+  let sideSign = next() < .5 ? -1 : 1
+  // With a far-shore buttress framing one side of the view, stand the dominant massif to the
+  // other side so the snow peaks rise clear behind it, and put the edge flank on the
+  // buttress's side. bearing(+tan) turns towards (-VIEW.z, VIEW.x).
+  const buttress = frame?.buttress
+  if (buttress) {
+    const foot = nominal(buttress.foot)
+    const across = image(foot.x - eye.x) * -VIEW.z + image(foot.z - eye.z) * VIEW.x
+    sideSign = across > 0 ? -1 : 1
+  }
   const opening = Math.floor(next() * 4)
   const dome = (at: Pt, toward: Pt, radius: number, h: number): Massif => ({
     x: at.x, z: at.z, reach: radius * 1.5 + 100, planes: [], top: 1e4, tilt: { x: 0, z: 0 }, relief: 0,
@@ -607,7 +616,7 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
     placed.push({ x: at.x, z: at.z, radius })
   }
   const front = 480 + 220 * next(), height = 450 + 250 * next()
-  const ahead = sideSign * .12 * next()
+  const ahead = buttress ? sideSign * (.09 + .1 * next()) : sideSign * .12 * next()
   if (opening === 0) put(ahead, front, 300 + 80 * next(), 'wall', height)
   else if (opening === 1) put(ahead, front, 300 + 60 * next(), 'dome', height * .85)
   else if (opening === 2) put(ahead, front, 260 + 60 * next(), 'horn', height - 120)
