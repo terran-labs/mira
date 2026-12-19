@@ -120,6 +120,49 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
     await arrivingTwin
   })
 
+  it.each([
+    { room: 'friends', reduced: false },
+    { room: 'p-abcdefghijklmnopqrstuv', reduced: true },
+  ])('selects Sierra when changing a joined $room to Alpine (reduced motion $reduced)', async ({ room, reduced }) => {
+    applyPlanet('desert', 4)
+    const prepare = vi.fn(async (_seed: number, _settings: TerrainSettings) => {})
+    const { shell, galaxy } = makeFlightShell([{ id: 'alpine', seed: 373048 }], prepare)
+    vi.stubGlobal('window', { miraNet: { room, canEditWorld: true, connected: true } })
+    vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
+    Object.assign(shell, {
+      started: true, invited: true, hasWorldToResume: true, menuVisible: true,
+      stopAttract: vi.fn(), lobbySolarHour: () => 10, onSwitchPublicWorld: () => false,
+    })
+    vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+    shell.tapWorld('alpine')
+    if (!reduced) {
+      expect(currentPlanet().id).toBe('desert')
+      expect(prepare).toHaveBeenCalledOnce()
+    }
+    await vi.runAllTimersAsync()
+    expect(currentPlanet().id).toBe('alpine')
+    expect(worldSeed.value).toBe(373048)
+    expect(currentTerrainSettings()).toMatchObject({ alpineAscent: 1, alpineRelief: 4 })
+    if (!reduced) expect(prepare).toHaveBeenCalledWith(worldSeed.value, currentTerrainSettings())
+  })
+
+  it('leaves a private world alone if locked during the flight or returning to classic Alpine', () => {
+    const net = { room: 'friends', connected: true, canEditWorld: true }
+    vi.stubGlobal('window', { miraNet: net })
+    const { shell } = makeFlightShell([{ id: 'alpine', seed: 373048 }])
+    Object.assign(shell, { started: true, say: vi.fn() })
+    applyPlanet('desert', 4)
+    expect(shell.isFreshAlpineSelection('alpine')).toBe(true)
+    net.canEditWorld = false
+    expect(shell.applyGalaxyWorld('alpine')).toBe(false)
+    expect(currentPlanet().id).toBe('desert')
+    net.canEditWorld = true
+    applyPlanet('alpine', 83)
+    shell.applyGalaxyWorld('alpine')
+    expect(worldSeed.value).toBe(83)
+    expect(currentTerrainSettings().alpineRelief).toBe(0)
+  })
+
   it('matches ProceduralTerrain.key(worldSeed, currentTerrainSettings) across all 10 planet recipes', () => {
     expect(PLANETS.length).toBeGreaterThanOrEqual(10)
     for (let idx = 0; idx < PLANETS.length; idx++) {

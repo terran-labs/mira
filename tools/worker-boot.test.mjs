@@ -87,8 +87,9 @@ test('workerd routes automatic overflow and exact invites through the room hands
       sockets.push(socket)
       return new Promise((resolve, reject) => {
         const deadline = setTimeout(() => reject(new Error(`No welcome for ${name}`)), 5000)
+        // Speak as the current client, which declares Alpine relief 4 (public Alpine refuses a hello without it).
         socket.on('open', () => socket.send(JSON.stringify({
-          type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, name, params: {},
+          type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true, name, params: {},
         })))
         socket.on('message', (data, binary) => {
           if (binary) return
