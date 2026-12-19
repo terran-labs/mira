@@ -7,7 +7,7 @@ import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { visitPose } from '../../src/world/creatures/visit'
 import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
-import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_SCALE_MAX, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
 
 // Two clients given the same room record must draw the same animal in the same place at every
@@ -34,6 +34,8 @@ it('plays one record as the same trip on two clients, at the same room times', (
   const sender = client(seed), receiver = client(seed)
   // The room refuses any animal not in the declared shape: a family that grew would never agree.
   expect(CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer]).toEqual(sender.plan.groups.map(g => g.members.length))
+  // The room's reach for a step aside assumes no larger animal: a bigger one's honest steps would be refused.
+  for (const herd of sender.plan.groups) for (const m of herd.members) expect(m.spec.scale).toBeLessThanOrEqual(CREATURE_SCALE_MAX)
   const sent: CreatureEvent[] = []
   setCreatureRoom({ active: () => true, speaksFor: id => id === 7, send: e => sent.push(e) })
   const fawn = 1, seat = { x: 0, z: 0, hx: 1, hz: 0 }

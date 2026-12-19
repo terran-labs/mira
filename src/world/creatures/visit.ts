@@ -13,7 +13,9 @@
  * person and is in no hurry to leave. Nothing here can make an animal run.
  */
 import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg } from './plan'
-import { CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT } from '../../../shared/creatureEvents'
+import {
+  ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
+} from '../../../shared/creatureEvents'
 import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from './pose'
 
 export interface CreatureVisit {
@@ -35,10 +37,9 @@ export interface CreatureVisit {
   gaze: boolean
 }
 
-/** How close a visiting animal comes to the person it is curious about, metres. */
-export const VISIT_KEEPS = 3.2
-/** The nearest and furthest a person may stand for an animal to come over. */
-export const VISIT_NEAR = 4.5, VISIT_FAR = 14
+// How close a visiting animal comes to the person it is curious about, and the nearest and
+// furthest a person may stand for it to come over: shared with the room, which checks them.
+export { VISIT_FAR, VISIT_KEEPS, VISIT_NEAR }
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const quarter = (v: number) => Math.round(v * 4) / 4
@@ -128,7 +129,7 @@ export function asideTarget(group: CreatureGroup, index: number, home: CreatureS
   const dx = home.x - vx, dz = home.z - vz
   const distance = Math.sqrt(dx * dx + dz * dz)
   if (!(distance > .5)) return
-  const walk = 1.4 + 1.8 * scale
+  const walk = ASIDE_WALK + ASIDE_WALK_PER_SCALE * scale
   return [quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk)]
 }
 

@@ -99,7 +99,7 @@ import {
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
-  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS,
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
   creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
@@ -2266,6 +2266,7 @@ export class Room {
     if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
     const now = this.now() / 1000
     if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return
+    if (!this.creatureWithin(e)) return
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
     if (now - this.cooledAt >= 1) {
       this.cooledAt = now
@@ -2283,6 +2284,24 @@ export class Room {
     this.creatures.set(key, { e, blocking: true })
     this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
     this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+  }
+
+  /**
+   * The person or bot a trip concerns is really there: reporting now, and standing or passing
+   * where a trip to this target could have started (CREATURE_TRIP_LIMITS reach). A visitor is
+   * waiting quietly, and a bot is never a visitor. So a client can claim only an animal it is
+   * beside, as an honest one does.
+   */
+  private creatureWithin(e: CreatureEvent): boolean {
+    const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
+    const st = actor?.lastState
+    if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
+    const limits = CREATURE_TRIP_LIMITS[e.kind]
+    const speed = Math.hypot(st.v[0], st.v[2])
+    if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
+    const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
+    const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
+    return gap <= limits.reach + speed * limits.reachSeconds
   }
 
   /** Trips still playing, for a newcomer's welcome. */

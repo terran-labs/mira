@@ -15,9 +15,10 @@
  *
  * On the wire it is a JSON tuple, like every rare message (shared/protocol.ts):
  *   [plan, group, member, kind, start, end, x, z, who]
- * plan, group and member are 0 to 255; kind is CREATURE_VISIT or CREATURE_ASIDE (1 to 255
- * accepted, so a newer kind passes an older room); start and end are room seconds; x and z are
- * the trip's target in whole quarter metres; who is the person or bot it concerns.
+ * plan, group and member name an animal in CREATURE_PLAN_SHAPES; kind is CREATURE_VISIT or
+ * CREATURE_ASIDE, and a room refuses any kind it has no CREATURE_TRIP_LIMITS for, so a newer
+ * kind needs a newer room; start and end are room seconds; x and z are the trip's target in
+ * whole quarter metres; who is the person or bot it concerns.
  *
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
@@ -55,21 +56,51 @@ export const CREATURE_TRIP_MAX = 60
  * standing still, so cannot also be the fast vehicle.
  */
 export const CREATURE_LIVE_PER_PERSON = 3
+// What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
+// terrain/sierraFauna) and the room that checks the person concerned is really there.
+/** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */
+export const VISIT_KEEPS = 3.2
+export const VISIT_NEAR = 4.5, VISIT_FAR = 14
+/** A visitor is waiting quietly: the room refuses a visit for a vehicle faster than this, m/s. */
+export const VISIT_STILL_SPEED = 3
+/** A vehicle within ASIDE_NEAR metres of a standing animal, at ASIDE_SPEED m/s or more, is made room for. */
+export const ASIDE_NEAR = 7, ASIDE_SPEED = 5
+/** A step aside walks ASIDE_WALK + ASIDE_WALK_PER_SCALE x the animal's scale metres. */
+export const ASIDE_WALK = 1.4, ASIDE_WALK_PER_SCALE = 1.8
+/** No animal with trips is larger than this (the Sierra buck is 1.01; tests hold it). */
+export const CREATURE_SCALE_MAX = 1.2
+/**
+ * Metres allowed for the room's copy of a position trailing the sender's own (states arrive 20
+ * times a second and the room accepts one up to 1.5 s old) and for an animal's body standing a
+ * little off its seat. Generous, since its only job is to refuse claims from across the map.
+ */
+const REACH_SLACK = 3
+
 /**
  * What each kind of trip may be, shared by the client that plans it and the room that checks it:
  *  - `least`: the fewest seconds it stands at the far end, so the shortest trip there can be;
  *  - `most`: the longest trip the room holds an animal for;
- *  - `cooldown`: seconds after it ends before the same person may claim that animal again.
+ *  - `cooldown`: seconds after it ends before the same person may claim that animal again;
+ *  - `reach`: the farthest its target can be from the person or vehicle concerned, metres, plus
+ *    `reachSeconds` times that vehicle's speed.
  * A visit's cool-down lets another player have the fawn; an aside's stops a client chaining
  * them to keep an animal, since the room cannot see the vehicle that passed. A refused step
  * aside still happens on the near player's own screen (world/creatures/events.ts), so the
  * animal never stands in a vehicle's path.
  */
-export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number }>> = {
-  [CREATURE_VISIT]: { least: 2.5, most: CREATURE_TRIP_MAX, cooldown: 45 },
+export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number; reach: number; reachSeconds: number }>> = {
+  // A visitor stands at most VISIT_FAR from the animal, which walks toward them and stops short:
+  // the target is within VISIT_FAR of where they stand.
+  [CREATURE_VISIT]: { least: 2.5, most: CREATURE_TRIP_MAX, cooldown: 45, reach: VISIT_FAR + REACH_SLACK, reachSeconds: 0 },
   // Honest steps aside measured 24.5 to 32.5 s (fawn, Sierra seed 373048, 160 of them: about
-  // 12.5 s each way at its walk, a 5 s stand and a turn), so 40 s leaves room and no more.
-  [CREATURE_ASIDE]: { least: 1, most: 40, cooldown: 30 },
+  // 12.5 s each way at its walk, a 5 s stand and a turn), so 40 s leaves room and no more. The
+  // vehicle is within ASIDE_NEAR of the animal, which walks its paces away from it; the vehicle
+  // may have gone on at its speed for the lead and the room's window.
+  [CREATURE_ASIDE]: {
+    least: 1, most: 40, cooldown: 30,
+    reach: ASIDE_NEAR + ASIDE_WALK + ASIDE_WALK_PER_SCALE * CREATURE_SCALE_MAX + REACH_SLACK,
+    reachSeconds: CREATURE_EVENT_LEAD + CREATURE_EVENT_WINDOW,
+  },
 }
 export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown
 

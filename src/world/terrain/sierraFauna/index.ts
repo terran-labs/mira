@@ -11,7 +11,7 @@ import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } fr
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../../creatures/events'
-import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
+import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
@@ -352,7 +352,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
       // further notice of it.
       if (!deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
-        if ((calm.get(person.id)?.speed ?? 0) < 5 || Math.hypot(person.x-pose.x,person.z-pose.z) > 7) continue
+        if ((calm.get(person.id)?.speed ?? 0) < ASIDE_SPEED || Math.hypot(person.x-pose.x,person.z-pose.z) > ASIDE_NEAR) continue
         if (agreeing && !agreeing.speaksFor(person.id)) continue
         deer.aside = shown+6
         const spare = creatureStanding(plan,0,index,shown,standing)-3

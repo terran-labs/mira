@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
+  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -61,7 +61,21 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 const now = () => clock / 1000
 const trip = (who: number, over: Partial<CreatureEvent> = {}): CreatureEvent =>
   ({ plan: 1, group: 0, member: 1, kind: CREATURE_VISIT, start: now() + 0.5, end: now() + 12, x: -40, z: 22, who, ...over })
-const propose = (peer: Peer, e: CreatureEvent) => send(peer, { type: 'creature', e: encodeCreatureEvent(e) })
+const offer = (peer: Peer, e: CreatureEvent) => send(peer, { type: 'creature', e: encodeCreatureEvent(e) })
+// Where each player stands and how fast it moves. The default trip's target, (-10, 5.5), is
+// 4.5 m from HERE: a patient visitor's distance.
+const HERE: [number, number, number] = [-10, 0, 10]
+const at = new Map<Peer, { p: [number, number, number]; v: [number, number, number] }>()
+function place(peer: Peer, p: [number, number, number], v: [number, number, number] = [0, 0, 0], id = 0, bot = false) {
+  if (!bot) at.set(peer, { p, v })
+  room.receive(peer, encodeState({ id, bot, t: now(), p, q: [0, 0, 0, 1], v, w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false } }))
+}
+/** A claim from a client reporting its vehicle as it goes, as a real one does twenty times a second. */
+const propose = (peer: Peer, e: CreatureEvent) => {
+  const here = at.get(peer) ?? { p: HERE, v: [0, 0, 0] as [number, number, number] }
+  place(peer, here.p, here.v)
+  offer(peer, e)
+}
 const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEvent(m.e))
 
 describe('creature records in the room', () => {
@@ -100,7 +114,7 @@ describe('creature records in the room', () => {
   it('accepts a host speaking for a bot it drives, and frees that animal when the bot goes', () => {
     const host = join('Host'), guest = join('Guest')
     const bot = BOT_ID_BASE + 2
-    room.receive(host.peer, encodeState({ id: bot, bot: true, t: now(), p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false } }))
+    place(host.peer, [0, 0, 0], [0, 0, 0], bot, true)
     propose(guest.peer, trip(bot))
     expect(heard(guest.peer)).toHaveLength(0)
     propose(host.peer, trip(bot, { kind: CREATURE_ASIDE }))
@@ -254,5 +268,53 @@ describe('creature records in the room', () => {
     for (let m = 0; m < shape[0]; m++) expect(longest[m], `animal ${m}`).toBeLessThanOrEqual(longestTrip + CREATURE_EVENT_LEAD + 0.5)
     // And the other player did get each animal, more than once.
     for (let m = 0; m < shape[0]; m++) expect(heard(other.peer).filter(e => e!.who === other.id && e!.member === m).length).toBeGreaterThan(1)
+  })
+
+  // A client must not claim an animal it is nowhere near: the room checks where it reports itself.
+  it('refuses a claim from a person far from its target, from one not reporting, and a visit from one on the move', () => {
+    const a = join('A'), b = join('B')
+    place(a.peer, [200, 0, 200])
+    propose(a.peer, trip(a.id))
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member: 2 }))
+    // B never reported a state, then reported one that has gone stale.
+    offer(b.peer, trip(b.id))
+    place(b.peer, HERE)
+    clock += 2000
+    offer(b.peer, trip(b.id))
+    // Beside the animal but driving: no visit.
+    place(b.peer, HERE, [VISIT_STILL_SPEED + 1, 0, 0])
+    offer(b.peer, trip(b.id))
+    expect(heard(a.peer)).toHaveLength(0)
+  })
+
+  it('accepts an honest claim at the edge of its range, a fast vehicle\'s farther on, and refuses one just past it', () => {
+    const a = join('A')
+    const visit = CREATURE_TRIP_LIMITS[CREATURE_VISIT].reach, aside = CREATURE_TRIP_LIMITS[CREATURE_ASIDE]
+    expect(visit).toBeGreaterThanOrEqual(VISIT_FAR)
+    // Targets due north of the player, in quarter metres.
+    const north = (metres: number) => ({ x: toQuarters(HERE[0]), z: toQuarters(HERE[2] + metres) })
+    place(a.peer, HERE)
+    propose(a.peer, trip(a.id, { ...north(visit + 0.5), member: 0 }))
+    propose(a.peer, trip(a.id, { ...north(visit - 0.5), member: 0 }))
+    const speed = 20
+    place(a.peer, HERE, [speed, 0, 0])
+    const far = aside.reach + speed * aside.reachSeconds
+    propose(a.peer, trip(a.id, { ...north(far + 0.5), kind: CREATURE_ASIDE, member: 1 }))
+    propose(a.peer, trip(a.id, { ...north(far - 0.5), kind: CREATURE_ASIDE, member: 1 }))
+    expect(heard(a.peer).map(e => [e!.member, e!.kind])).toEqual([[0, CREATURE_VISIT], [1, CREATURE_ASIDE]])
+  })
+
+  it('gives colluders across the map nothing, and an honest player by the fawn its visit within one trip', () => {
+    const a = join('A'), b = join('B'), c = join('C')
+    place(a.peer, [300, 0, -300]); place(b.peer, [-300, 0, 300])
+    for (let step = 0; step < 40 * 20; step++) {
+      clock += 25
+      const p = step % 2 ? a : b
+      propose(p.peer, trip(p.id, { member: step % 3, kind: step % 4 < 2 ? CREATURE_VISIT : CREATURE_ASIDE }))
+    }
+    expect(heard(c.peer)).toHaveLength(0)
+    const mine = trip(c.id)
+    propose(c.peer, mine)
+    expect(heard(c.peer)).toEqual([mine])
   })
 })
