@@ -12,3 +12,10 @@ let source: () => readonly WorldPerson[] = () => []
 export function setWorldPeople(list: () => readonly WorldPerson[]): void { source = list }
 
 export function worldPeople(): readonly WorldPerson[] { return source() }
+
+let vehicles: () => readonly WorldPerson[] = () => []
+
+/** Every vehicle in the world, whoever or whatever drives it: people's, and bots'. */
+export function setWorldVehicles(list: () => readonly WorldPerson[]): void { vehicles = list }
+
+export function worldVehicles(): readonly WorldPerson[] { return vehicles() }
