@@ -110,15 +110,17 @@ describe('rock bricks (#762)', () => {
   })
 
   it('meets its neighbours with no gap and no doubled triangle', () => {
-    // Two bricks side by side, every cube: inside the pair, an edge between two rock vertices
-    // belongs to exactly two triangles.
+    // Two bricks side by side, every cube, welded by position. Inside the pair no triangle may
+    // appear twice (a doubled seam) and no edge between two rock vertices may have one triangle
+    // (a crack). Surface nets can join four triangles at one edge where the surface pinches, so
+    // an edge's count is held to two or more and even, not to exactly two.
     const a = steepest.find(b => layout.bricks.some(o => o.bx === b.bx + 1 && o.bz === b.bz))!
     const pair = [a, layout.bricks.find(o => o.bx === a.bx + 1 && o.bz === a.bz)!]
     for (const voxel of [1, 2] as const) {
       const key = (x: number, y: number, z: number) => `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`
       const ids = new Map<string, number>(), rock: number[] = [], pos: number[][] = []
-      const edges = new Map<string, number>()
-      let yLo = Infinity, yHi = -Infinity
+      const edges = new Map<string, number>(), triangles = new Set<string>()
+      let yLo = Infinity, yHi = -Infinity, cubes = 0
       for (const b of pair) {
         const patch = brickPatch(data, b)
         const field = new BrickPatchField(patch)
@@ -126,6 +128,7 @@ describe('rock bricks (#762)', () => {
         yLo = Math.min(yLo, first * BRICK_SIZE); yHi = Math.max(yHi, (last + 1) * BRICK_SIZE)
         for (let s = first; s <= last; s++) {
           const m = buildBrick(patch, voxel, s, field)
+          if (m.stats.triangles) cubes++
           const local: number[] = []
           for (let v = 0; v < m.rock.length; v++) {
             const p = [m.positions[v * 3] + b.x0, m.positions[v * 3 + 1], m.positions[v * 3 + 2] + b.z0]
@@ -135,24 +138,28 @@ describe('rock bricks (#762)', () => {
             local.push(id)
           }
           for (let t = 0; t < m.indices.length; t += 3) {
+            const tri = [local[m.indices[t]], local[m.indices[t + 1]], local[m.indices[t + 2]]]
+            const tk = [...tri].sort((x, y) => x - y).join('|')
+            expect(triangles.has(tk), `${voxel} m triangle doubled at ${pos[tri[0]].map(v => v.toFixed(1))}`).toBe(false)
+            triangles.add(tk)
             for (let e = 0; e < 3; e++) {
-              const u = local[m.indices[t + e]], w = local[m.indices[t + (e + 1) % 3]]
+              const u = tri[e], w = tri[(e + 1) % 3]
               const ek = u < w ? `${u}|${w}` : `${w}|${u}`
               edges.set(ek, (edges.get(ek) ?? 0) + 1)
             }
           }
         }
       }
+      expect(cubes).toBeGreaterThan(4)
       const x0 = pair[0].x0, z0 = pair[0].z0
+      const inside = (p: number[]) => p[0] > x0 + 2 * voxel && p[0] < x0 + 2 * BRICK_SIZE - 2 * voxel
+        && p[2] > z0 + 2 * voxel && p[2] < z0 + BRICK_SIZE - 2 * voxel && p[1] > yLo + 2 * voxel && p[1] < yHi - 2 * voxel
       let inner = 0
       for (const [ek, count] of edges) {
         const [u, w] = ek.split('|').map(Number)
-        if (rock[u] <= 0 || rock[w] <= 0) continue
-        const inside = (p: number[]) => p[0] > x0 + 2 * voxel && p[0] < x0 + 2 * BRICK_SIZE - 2 * voxel
-          && p[2] > z0 + 2 * voxel && p[2] < z0 + BRICK_SIZE - 2 * voxel && p[1] > yLo + 2 * voxel && p[1] < yHi - 2 * voxel
-        if (!inside(pos[u]) || !inside(pos[w])) continue
+        if (rock[u] <= 0 || rock[w] <= 0 || !inside(pos[u]) || !inside(pos[w])) continue
         inner++
-        expect(count, `${voxel} m edge at ${pos[u].map(v => v.toFixed(1))}`).toBe(2)
+        expect(count >= 2 && count % 2 === 0, `${voxel} m edge used ${count} times at ${pos[u].map(v => v.toFixed(1))}`).toBe(true)
       }
       expect(inner).toBeGreaterThan(500)
     }

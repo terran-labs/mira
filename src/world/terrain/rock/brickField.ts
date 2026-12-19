@@ -289,8 +289,11 @@ export function buildBrick(patch: BrickPatch, voxel: BrickVoxel, slab: number, f
       const hLo = col.h < col.hs ? col.h : col.hs, hHi = col.h > col.hs ? col.h : col.hs
       if (col.w <= 0 || col.s * (y0 - hHi) > DISP_MAX + 2 * voxel || col.s * (hLo - (y0 + (ny - 1) * voxel)) > 2 * voxel) {
         for (let j = 0, fi = base; j < ny; j++, fi += nx) {
-          const y = y0 + j * voxel, b = col.s * (col.h - y), sm = col.s * (col.hs - y)
-          values[fi] = col.w > 0 && sm > b ? sm : b
+          // Exactly valueIn's early-out, so a lattice point two cubes share has one value.
+          const y = y0 + j * voxel, b = col.s * (col.h - y)
+          if (col.w <= 0) { values[fi] = b; continue }
+          const g = b + col.w * PROUD_MIN, sm = col.s * (col.hs - y)
+          values[fi] = g > sm ? g : sm
         }
         continue
       }
@@ -372,8 +375,9 @@ export function brickCarve(patch: BrickPatch, field = new BrickPatchField(patch)
           if (rel < floor) floor = rel
         }
       }
-      const delta = floor - CARVE_MARGIN
-      out[j * per + i] = delta < 0 ? delta : 0
+      // Rock never under the grid needs no carve (the proud field guarantees it on cliffs). Where
+      // a field dips under it (caves, S4), the grid goes CARVE_MARGIN below the lowest floor.
+      out[j * per + i] = floor < 0 ? floor - CARVE_MARGIN : 0
     }
   }
   return out
