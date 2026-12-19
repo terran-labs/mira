@@ -8,7 +8,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../../creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
-import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../../creatures/visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import {
@@ -104,6 +104,10 @@ interface Small extends Watcher, Shielded, SmallAnimal {
   shade: THREE.Mesh
   phase: number
   range: number
+  /** Curious hop or scurry over to a quiet nearby player and back. */
+  trip?: CreatureVisit
+  visitor?: number
+  settled?: number
 }
 // Names, kinds, sculpt seeds and body lengths for the small groups, in SIERRA_SMALL_GROUPS order.
 const SMALL = [
@@ -478,10 +482,33 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       let curiosity = pose.moving ? 0 : attention(deer,seconds,gentle,distance,13,phase)
       if (pose.moving) deer.quietSince = undefined
       let lookX = eye.x, lookZ = eye.z
-      if (visiting >= 0) {
+      let play = 0
+      if (visiting >= 0 && deer.trip) {
         const guest = people.find(person => person.id === deer.visitor)
         if (guest) { lookX = guest.x; lookZ = guest.z }
         curiosity = visiting
+        play = visitPlay(deer.trip, shown)
+      } else if (!pose.moving) {
+        // The doe watches warmly when her fawn is visiting a patient person, and any standing
+        // deer turns curiously toward a slow, gentle vehicle cruising quietly nearby.
+        const fawnTrip = index === 0 ? herd[1]?.trip : undefined
+        if (fawnTrip?.gaze) {
+          const guest = people.find(person => person.id === herd[1].visitor)
+          if (guest) { lookX = guest.x; lookZ = guest.z; curiosity = Math.max(curiosity, .72) }
+        } else {
+          let slowGuest: WorldPerson | undefined, bestSlow = 15
+          for (const person of people) {
+            const sp = calm.get(person.id)?.speed ?? 0
+            if (sp > 2.8) continue
+            const d = Math.hypot(person.x - pose.x, person.z - pose.z)
+            if (d > 2.8 && d < bestSlow) { bestSlow = d; slowGuest = person }
+          }
+          if (slowGuest) {
+            lookX = slowGuest.x; lookZ = slowGuest.z
+            const warmth = THREE.MathUtils.smoothstep(15 - bestSlow, 0, 10) * .55
+            curiosity = Math.max(curiosity, warmth)
+          }
+        }
       }
       const direction = Math.atan2(pose.z-lookZ,lookX-pose.x)-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
@@ -490,7 +517,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       deer.animate(shown%3600+phase,{
         feed: Math.max(pose.graze,pose.drink), alert: Math.max(.75*pose.look,curiosity),
         turn: curiosity > .02 ? toward : scan, rest: pose.rest,
-        pace: Math.min(1,pose.speed/cruise), stride: pose.stride,
+        pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
     }
     for (const animal of small) {
@@ -504,22 +531,74 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         continue
       }
       creaturePose(smallPlan,animal.group,animal.index,shown,land,pose)
+      // Curious cottontails (group 0) and chipmunk (group 1) hop or scurry closer to a quiet,
+      // patient player to sit up and inspect them, then return cleanly to their shared round.
+      let smallVisiting = -1
+      if (animal.trip) {
+        smallVisiting = visitPose(smallPlan.groups[animal.group], animal.trip, shown, land, pose)
+        if (shown >= animal.trip.end) animal.trip = undefined
+      } else if ((animal.group === 0 || animal.group === 1) && !pose.moving && pose.since > (animal.group === 1 ? .5 : 1.8) && shown > (animal.settled ?? 0)) {
+        const groupBusy = small.some(other => other.group === animal.group && other.trip)
+        const minSpare = animal.group === 0 ? 7.5 : 3.2
+        const margin = animal.group === 0 ? 2.2 : .5
+        const spare = groupBusy ? 0 : creatureStanding(smallPlan, animal.group, animal.index, shown, standing) - margin
+        if (spare > minSpare) {
+          const near = animal.group === 0 ? 2.6 : 1.8, far = animal.group === 0 ? 9.5 : 7.5
+          let guest: WorldPerson | undefined, best = far
+          for (const person of people) {
+            const info = calm.get(person.id)
+            if ((info?.speed ?? 0) > 1.5 || seconds - (info?.since ?? seconds) < 2.0) continue
+            const d = Math.hypot(person.x - standing.x, person.z - standing.z)
+            if (d > near && d < best) { best = d; guest = person }
+          }
+          if (guest) {
+            animal.trip = planVisit(
+              smallPlan.groups[animal.group], animal.index, standing, Math.ceil(shown * 2) / 2,
+              guest.x, guest.z, spare,
+              animal.group === 0
+                ? { near: 2.6, far: 9.5, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
+                : { near: 1.8, far: 7.5, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
+            )
+            animal.settled = animal.trip ? shown + spare : shown + 3
+            animal.visitor = guest.id
+          }
+        }
+      }
       const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { animal.quietSince = undefined; hideShield(animal); continue }
       syncShield(animal,pose.x,pose.y,pose.z,false,dt,seconds,vehicles,mobile || distance > 40*40)
-      // Like the deer, a small animal looks up at a quiet visitor only while it is standing.
-      const curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
+      // Like the deer, a small animal looks up at a quiet visitor or slow explorer while standing.
+      let curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
       if (pose.moving) animal.quietSince = undefined
-      const direction = Math.atan2(pose.z-eye.z,eye.x-pose.x)-pose.yaw
+      let lookX = eye.x, lookZ = eye.z
+      let play = 0
+      if (smallVisiting >= 0 && animal.trip) {
+        const guest = people.find(person => person.id === animal.visitor)
+        if (guest) { lookX = guest.x; lookZ = guest.z }
+        curiosity = smallVisiting
+        play = visitPlay(animal.trip, shown)
+      } else if (!pose.moving) {
+        let slowGuest: WorldPerson | undefined, bestSlow = 10
+        for (const person of people) {
+          if ((calm.get(person.id)?.speed ?? 0) > 2.8) continue
+          const d = Math.hypot(person.x - pose.x, person.z - pose.z)
+          if (d > 2.0 && d < bestSlow) { bestSlow = d; slowGuest = person }
+        }
+        if (slowGuest) {
+          lookX = slowGuest.x; lookZ = slowGuest.z
+          curiosity = Math.max(curiosity, THREE.MathUtils.smoothstep(10 - bestSlow, 0, 7) * .65)
+        }
+      }
+      const direction = Math.atan2(pose.z-lookZ,lookX-pose.x)-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       const look: SmallLook = {
         feed: Math.max(pose.graze,pose.drink),
         alert: Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),
         turn: curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase), rest: pose.rest,
-        pace: Math.min(1,pose.speed/cruise), stride: pose.stride,
+        pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       }
       animal.posture(pose,member,look)
       applyCreaturePose(animal.rig,member,pose)
