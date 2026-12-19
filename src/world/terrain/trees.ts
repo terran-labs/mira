@@ -54,13 +54,13 @@ function krumHalfYaw(hash: number, alpine: boolean): number {
 }
 
 /**
- * Needle atlas resolution, chosen once when the world is planted: desktop at High and above
- * paints it at 2048 square (finer needles at 6 m, about 1 s of load-time painting and 21 MB of
- * texture), everything else at 1024. A later quality change keeps the atlas it has.
+ * Needle atlas resolution. 1 (1024 square) everywhere: a 2048 atlas painted in a worker was
+ * measured at 6 m on 19 December 2026 and showed no visible gain for 22 MB against 5.5 MB
+ * (issue 762), so it is off. Return 2 to bring it back: the worker paints it and it is adopted
+ * behind the loading cover (paintConiferAtlas, adoptFinerAtlas).
  */
 function coniferAtlasRes(): 1 | 2 {
-  const profile = resolvedQualityProfile()
-  return profile !== 'mobile' && qualityBudget(profile).detail >= 0.9 ? 2 : 1
+  return 1
 }
 
 /** Patches per side of the world. */
