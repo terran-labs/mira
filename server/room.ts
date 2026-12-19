@@ -198,6 +198,11 @@ export interface RoomSnapshot {
 
 interface Player {
   alpineRelief4?: true
+  /**
+   * The highest terrain generation revision this client can build for its world's biome (hello.terrainRevision;
+   * 0 when absent). Only Alpine is versioned so far (terrain.alpineRevision, #762).
+   */
+  terrainRevision?: number
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
   populationKey?: string
@@ -379,6 +384,16 @@ const SHOVE_SPEED_MEMORY_MS = 500
  * defaults and the next player to join brings their world, as into an empty room.
  */
 export const IDLE_RESET_MS = 5 * 60_000
+/** The Alpine terrain revision (#762, shared/previewParams.ts alpineRevisionParam). */
+const REVISION_ID = 'terrain.alpineRevision'
+/** A non-negative integer revision, 0 for anything else. */
+function cleanRevision(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+/** The terrain revision a hello says its client can build (0 for clients from before the field). */
+export function terrainRevisionOf(msg: { terrainRevision?: unknown }): number {
+  return cleanRevision(msg.terrainRevision)
+}
 export const LEFT_RESET_MS = 15_000
 const ACTIVE_STATE_MS = 5000
 const JOIN_GRACE_MS = 10_000
@@ -1350,11 +1365,22 @@ export class Room {
       peer.close(4000, 'protocol')
       return
     }
+    // A world built at a later terrain revision than this client knows would give it different ground and
+    // scenery. A world this join creates afresh is stamped at the client's revision instead (stampRevision).
+    const clientRevision = terrainRevisionOf(msg)
+    const keepsStoredWorld = !(bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra))
+    if (keepsStoredWorld && clientRevision < this.storedRevision()) {
+      this.sendTo(peer, { type: 'error', message: 'protocol update required for this terrain revision' })
+      this.pending.delete(peer)
+      peer.close(4000, 'protocol')
+      return
+    }
     // Proved afresh on every hello, a rejoin included: a held place does not pass the role on.
     const role = this.roleFor(msg.creator)
     if (held) {
       const [key, player] = held
       player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
+      player.terrainRevision = clientRevision
       if (aid && !player.populationKey) player.populationKey = sha256Hex(`lobby-browser:${aid}`)
       player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
@@ -1427,6 +1453,8 @@ export class Room {
         const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
         for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
       }
+      // A world created by this join is stamped no later than the creating client can build.
+      if (!alpine) this.stampRevision(clientRevision)
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode
@@ -1459,6 +1487,7 @@ export class Room {
     }
     const player = this.newPlayer(info)
     player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
+    player.terrainRevision = clientRevision
     player.aid = aid
     if ((msg as { auto?: unknown }).auto === 1) player.automated = true
     player.shareLocation = msg.shareLocation !== false
@@ -1814,7 +1843,9 @@ export class Room {
     // Older sliders would clamp 4 to 3 and disagree with the saved room.
     const sierra = ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const writesSierra = id === 'terrain.alpineRelief' && next === sierra && this.values.get('terrain.kind') === KIND_ALPINE
-    const incompatible = (writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()
+    // Nobody may raise the terrain revision past what every player here can build.
+    const revisionTooHigh = id === REVISION_ID && Number(this.validateParam(id, raw) ?? 0) > this.lowestRevision()
+    const incompatible = ((writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()) || revisionTooHigh
     if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
@@ -2839,6 +2870,24 @@ export class Room {
 
   private alpinePublicSettings(): Record<string, unknown> {
     return Object.fromEntries([...Object.keys(ALPINE_SIERRA_SETTINGS), sunDayLength.def.id].map(id => [id, this.values.get(id)]))
+  }
+
+  /** The terrain revision this room's world was created at (0 when never stamped). */
+  private storedRevision(): number {
+    return cleanRevision(this.values.get(REVISION_ID))
+  }
+
+  /** The highest terrain revision every player here can build. */
+  private lowestRevision(): number {
+    let lowest = Infinity
+    for (const player of this.players.values()) lowest = Math.min(lowest, player.terrainRevision ?? 0)
+    return lowest === Infinity ? cleanRevision(ALPINE_SIERRA_SETTINGS[REVISION_ID]) : lowest
+  }
+
+  /** Lower a freshly created world's revision to what its creator can build (never raise it). */
+  private stampRevision(clientRevision: number): void {
+    const stored = this.storedRevision()
+    if (stored > clientRevision) this.storeParam(REVISION_ID, clientRevision)
   }
 
   private allPlayersSupportSierra(): boolean {
