@@ -46,7 +46,7 @@ import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
-import { cavernRoofAt } from './caves/cavernVolume'
+import { insetHoleCells, insetRoofAt } from './terrainInsets'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
@@ -172,8 +172,10 @@ export class ProceduralTerrain implements Terrain {
   private readonly unsubscribeSeaLevel: () => void
 
   private makeMeshes(deferCavity = false): TerrainMeshes {
-    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
+    // The Caverns system below draws every cavern's own ground, so the grid under it is hidden (#762).
+    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
     const field = new ClipmapField()
+    field.setInsetHoles(true)
     const look = createTerrainMaterial(field.nodes(), this.look.roadField)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
@@ -1104,18 +1106,10 @@ export class ProceduralTerrain implements Terrain {
     if (!caverns || caverns.length === 0) return ground
     const size = this.data.size
     const cx = wrapCoord(x, size), cz = wrapCoord(z, size)
-    if (!nearCavern(this.data, cx, cz, CAVERN_REACH)) return ground
-    for (const c of caverns) {
-      const dx = wrapDelta(cx, c.centreX, size), dz = wrapDelta(cz, c.centreZ, size)
-      const rMax = c.clearRadius + CAVERN_REACH
-      if (dx * dx + dz * dz > rMax * rMax) continue
-      const lx = c.centreX - dx, lz = c.centreZ - dz
-      toLocal(c, lx, lz, this.waveCaveLocal)
-      if (planDistance(c, this.waveCaveLocal.s, this.waveCaveLocal.t) >= CAVERN_REACH) continue
-      const roof = cavernRoofAt(this.data, c, lx, lz)
-      // Inside, the lens is metres under the roof's rock: only a lens at the surface takes it.
-      if (roof - ground > 1 && y > roof - 2) return roof
-    }
+    // The general inset roof query (terrainInsets.ts): inside, the lens is metres under the roof's
+    // rock, so only a lens at the surface takes it.
+    const roof = insetRoofAt(this.data, cx, cz)
+    if (roof === roof && roof - ground > 1 && y > roof - 2) return roof
     return ground
   }
 
