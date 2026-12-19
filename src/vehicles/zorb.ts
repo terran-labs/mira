@@ -218,6 +218,15 @@ export function onZorbPulse(listener: PulseListener): () => void {
 }
 
 /**
+ * Emit a standalone Zorb elastic pulse sound at `centre` (used by planetary wildlife shields
+ * so they share the exact same synthesized audio cue without owning a `ZorbBall`).
+ */
+export function emitZorbPulse(centre: THREE.Vector3): void {
+  pulseCentreScratch.copy(centre)
+  for (const listener of pulseListeners) listener(null as unknown as ZorbBall, pulseCentreScratch)
+}
+
+/**
  * Ball radius for a size setting and a vehicle clearance. Vehicle.js 225: the ORB's scale is
  * ramoSpheres * 15 + camOffset, and its sphere collider has radius .5. At the default size a
  * buggy (clearance 3) gets 5.25 m, matching the roughly 10 m ball in the legacy screenshots.
@@ -1265,7 +1274,7 @@ const SCROLL_RATE = 0.1 * Math.PI
 /** Noise frequency on the unit direction, about the feature size of the 4x tiled Plasma.png. */
 const PATTERN_SCALE = 3.2
 
-interface ShieldData {
+export interface ShieldData {
   tint: THREE.Color; alpha: number; contact: number; contactDir: THREE.Vector3
   /** Active Energy Grapple outer-shell contact intensity and outward unit direction (#515). */
   tether?: number
@@ -1623,6 +1632,16 @@ function releaseShared(): void {
   if (!shared || --shared.users > 0) return
   shared.shield.dispose(); shared.geometry.dispose()
   shared = null
+}
+
+/** Shared warmed Zorb shield material and unit sphere geometry, for planetary wildlife shields. */
+export function acquireZorbShieldShared(): { shield: THREE.MeshBasicNodeMaterial; geometry: THREE.SphereGeometry } {
+  return acquireShared()
+}
+
+/** Release a lease obtained from `acquireZorbShieldShared`. */
+export function releaseZorbShieldShared(): void {
+  releaseShared()
 }
 
 /** Real shield layout for local and remote Zorbs (shield + morph unified in one pipeline). Keep one
