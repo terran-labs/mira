@@ -21,7 +21,7 @@ import {
 } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopWeight0, currentSeaDetailSnapshot, detailHeight, detailOn,
-  gustBandsAt, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 import {
   waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
@@ -725,14 +725,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Toksvig roughness AA + gentle distance sheen floor.
       const baseR = float(0.05).add(foam.mul(0.6)).add(smoothstep(80, 900, dist).mul(0.04)).clamp(0.04, 1).toConst()
       const filtered = filteredRoughness(baseR, lost)
-      // The Sierra lake keeps a small sun reflection from above (alpineLakeLook maxRoughness, #762).
-      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(sierraLakeLook.maxRoughness), filtered) : filtered).toConst()
+      const lakeGust = sierra ? sierra.gustAt(p.xz).toVar() : float(0)
+      // The Sierra lake's roughness stays within what its ripples have, by the gust bands (alpineLakeLook, #762).
+      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(sierraLakeLook.roughnessCeiling(lakeGust)), filtered) : filtered).toConst()
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.
       const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
       const NdotV = max(upNormal.dot(viewDir), float(0.002)).toConst()
-      const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
       const lakeSlope = lakeRipple ? vec2(
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),

@@ -3,10 +3,11 @@
  * granite shading can read them instead of repeating the bands), where snow and glacial ice lie, and their colour.
  * Live client settings tune only how the ground looks; tree placement reads the fixed bands in elevationZones.ts.
  */
-import { Fn, If, float, max, min, mix, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, max, min, mix, mx_noise_float, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
+import { graniteLedge, graniteSheetJoint } from './sierraStone'
 
 const G = { group: 'Terrain' as const, scope: 'client' as const }
 /** Snow line on gentle ground, as a share of the summit (ground look only). */
@@ -24,6 +25,10 @@ export const zoneSnowAspect = defineParam({
 /** Glacial ice line, as a share of the summit. */
 export const zoneIceLine = defineParam({
   ...G, id: 'zones.iceLine', label: 'Glacial ice line (share of summit)', default: ZONE_BANDS.ice, min: 0.3, max: 1.2, step: 0.01,
+})
+/** Snow on the ledges of steep faces: 0 none, 1 every break in the rock above the snow line holds a band. */
+export const zoneLedgeSnow = defineParam({
+  ...G, id: 'zones.ledgeSnow', label: 'Snow on steep-face ledges', default: 0.75, min: 0, max: 1, step: 0.05,
 })
 /** Steepest slope (1 - normal.y) that still holds snow fully; above it snow thins to nothing. */
 export const zoneSnowHold = defineParam({
@@ -74,6 +79,7 @@ export function zoneWeights(p: GroundNode, normal: GroundNode, summit: GroundNod
 export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode,
   line: GroundNode, softness: GroundNode, aspect: GroundNode, iceLine: GroundNode, hold: GroundNode, scourAmount: GroundNode,
+  ledges: GroundNode = float(0.75), phase: GroundNode = vec3(0),
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -103,11 +109,37 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const held = float(1).sub(smoothstep(holdLimit.mul(0.7), holdLimit.add(0.12), slope)).toVar()
       // Soft drift edges broken by fine noise; full cover deep inside the band.
       const raw = band.mul(held).sub(scour.mul(0.85)).toVar()
-      const cover = smoothstep(0.12, 0.62, raw.add(float(fine).mul(0.09)).add(float(mid).mul(0.06))).toVar()
-      // Ice: high, nearly flat and cupped, under the snow's top.
-      const ice = smoothstep(float(iceLine).sub(0.03), float(iceLine).add(0.06), shifted)
-        .mul(float(1).sub(smoothstep(0.03, 0.14, slope))).mul(smoothstep(0.0, 0.35, hollow.add(float(broad).mul(0.15)).add(0.1)))
-        .mul(cover).toVar()
+      // Wind-shaped margins: drift lines stretched across the prevailing wind scallop the edge every ten to thirty
+      // metres (detail that holds at 500 m), and the edge itself is crisp, not a soft blob.
+      const windAlong = float(p.x).mul(ZONE_WIND[0]).add(float(p.z).mul(ZONE_WIND[1]))
+      const windAcross = float(p.z).mul(ZONE_WIND[0]).sub(float(p.x).mul(ZONE_WIND[1]))
+      const scallop = mx_noise_float(vec2(windAlong.mul(0.055), windAcross.mul(0.014)).add(vec2(float(broad).mul(0.8), 7.3))).toVar()
+      const edge = raw.add(scallop.mul(0.16)).add(float(fine).mul(0.05)).add(float(mid).mul(0.05))
+      const gentleCover = smoothstep(0.34, 0.44, edge).toVar()
+      // Ledges on steep faces: snow lies on the step just above each of the granite's sheet joints (the same joint
+      // field graniteFace draws as cracks), on faces too steep for full cover but short of sheer. Inside the snow
+      // band only, thinned by scour, and broken into lengths by noise so no band closes into a ring.
+      const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
+      const ledge = float(0).toVar()
+      If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
+        // Gullies: a thin line of snow lodged in each of the granite's fall-line sheet joints (graniteSheetJoint,
+        // the field graniteFace draws its cracks from), on the step just above the joint.
+        const joint = float(graniteSheetJoint(p, up, phase))
+        const gully = smoothstep(0.0, 0.03, joint).mul(float(1).sub(smoothstep(0.05, 0.11, joint))).mul(0.55)
+        // Ledges: a shelf of snow on the step at the top of each of the granite's ledge bands (graniteLedge: t runs
+        // from 0 at a band's foot to 1 at its lip, the lip a share of the band), the band the relief steps out.
+        const bands = vec4(graniteLedge(p, up, phase, broad))
+        const shelf = smoothstep(float(1).sub(bands.y.mul(1.4)), float(1).sub(bands.y.mul(0.75)), bands.x)
+          .mul(float(1).sub(smoothstep(float(1).sub(bands.y.mul(0.12)), 1, bands.x)))
+        ledge.assign(max(shelf, gully).mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
+          .mul(smoothstep(-0.35, 0.25, float(mid))))
+      })
+      const cover = max(gentleCover, ledge).toVar()
+      // Ice: high, shaded, concave ground under the snow's top: cirque floors and bowls (north faces and hollows
+      // reach it lower through `shifted`), nearly level, cupped by a positive cavity.
+      const ice = smoothstep(float(iceLine).sub(0.04), float(iceLine).add(0.05), shifted)
+        .mul(float(1).sub(smoothstep(0.05, 0.2, slope))).mul(smoothstep(0.02, 0.25, hollow.add(float(broad).mul(0.08))))
+        .mul(float(0.6).add(north.mul(0.4))).mul(cover).toVar()
       out.assign(vec4(cover as GroundNode, ice as GroundNode, scour.mul(band) as GroundNode, smoothstep(0.3, 1, raw) as GroundNode))
     })
     return out
@@ -121,7 +153,9 @@ export function zoneSnowColour(snow: GroundNode, normal: GroundNode, sunDir: Gro
     const lit = smoothstep(-0.15, 0.55, vec3(normal).dot(vec3(sunDir))).toVar()
     const sunSnow = mix(vec3(0.93, 0.94, 0.95), vec3(0.98, 0.98, 0.97), smoothstep(-0.4, 0.6, float(fine)))
     const shadeSnow = vec3(0.70, 0.79, 0.91)
-    const snowCol = mix(shadeSnow, sunSnow, lit).mul(float(1).sub(s.w.mul(0.05))).toVar()
+    // Sun cups: shallow hollows in sunlit snow, a faint dimple pattern up close.
+    const cups = smoothstep(0.2, 0.75, float(fine)).mul(lit).mul(0.07)
+    const snowCol = mix(shadeSnow, sunSnow, lit).mul(float(1).sub(s.w.mul(0.05))).mul(float(1).sub(cups)).toVar()
     const ice = mix(vec3(0.50, 0.68, 0.80), vec3(0.66, 0.80, 0.88), smoothstep(-0.5, 0.5, float(mid)))
     return mix(snowCol, ice, s.y)
   })()
@@ -144,7 +178,9 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
     const f = smoothstep(-0.6, 0.6, float(fine)).toVar()
     const valley = mix(vec3(0.075, 0.105, 0.055), vec3(0.11, 0.135, 0.07), m)
     const montane = mix(vec3(0.09, 0.115, 0.065), vec3(0.15, 0.16, 0.09), m)
-    const subalpine = mix(vec3(0.21, 0.20, 0.11), vec3(0.17, 0.14, 0.11), f)
+    // Subalpine parkland: dry grass, low heath (red-brown) and bare soil in a mosaic.
+    // Broad, low-contrast patches (the mid field, softly), so it never reads as stripes or blotches up close.
+    const subalpine = mix(mix(vec3(0.21, 0.20, 0.11), vec3(0.20, 0.15, 0.10), smoothstep(0.2, 0.9, m).mul(0.6)), vec3(0.24, 0.20, 0.14), smoothstep(0.45, 1.0, m.mul(0.7).add(f.mul(0.3))).mul(0.5))
     const talus = mix(vec3(0.24, 0.23, 0.21), vec3(0.34, 0.33, 0.30), m.mul(0.6).add(f.mul(0.4)))
     const col = mix(valley, montane, w.x).toVar()
     col.assign(mix(col, subalpine, w.y))
@@ -152,3 +188,22 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
     return col
   })()
 }
+
+/**
+ * Talus and scree (#762): broken rock on mid-steep slopes (about 25 to 40 degrees), strongest in hollows at the foot
+ * of walls and in the alpine and subalpine bands, so the grey-green between forest and rock breaks into readable
+ * bands. Returns vec4(colour, amount). Slope and position only, so it follows any landform.
+ */
+export function zoneTalus(weights: GroundNode, normal: GroundNode, cavity: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+  return Fn(() => {
+    const w = vec4(weights)
+    const slope = float(1).sub(vec3(normal).y)
+    const scree = smoothstep(0.12, 0.22, slope).mul(float(1).sub(smoothstep(0.42, 0.56, slope)))
+    const foot = float(0.55).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.45))
+    const amount = scree.mul(foot).mul(max(w.y.mul(0.55), w.z)).toVar()
+    const chips = smoothstep(-0.5, 0.6, float(fine))
+    const col = mix(vec3(0.22, 0.21, 0.19), vec3(0.38, 0.36, 0.33), chips.mul(0.7).add(smoothstep(-0.4, 0.5, float(mid)).mul(0.3)))
+    return vec4(col, amount)
+  })()
+}
+

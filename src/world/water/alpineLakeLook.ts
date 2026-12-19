@@ -4,6 +4,7 @@ import { curveInverseRadius } from '../curve'
 import { fogLayersOf } from '../weather/fog'
 import { airFogOf } from './underwater'
 import { liquidDaylightNode } from './daylight'
+import { gustBandsAtWind, seaWindDir } from './seaDetail'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL nodes
@@ -51,7 +52,9 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
 }
 
 export const sierraLakeLook = {
-  extinction: 0.49,
+  // #762: 0.49 left the submerged shelves so clear that the terrain's 4 m planes read through
+  // the water; absorption now takes over a little sooner while the margin stays clear.
+  extinction: 0.6,
   /**
    * The Sierra lake is drawn as a 'sea' surface, so it inherits the ocean's spill foam, roll lines
    * and wind caps. A calm mountain lake has none of those (#762, the owner's reference): keep only
@@ -59,13 +62,37 @@ export const sierraLakeLook = {
    */
   foamKeep: 0.12,
   /**
-   * Highest specular roughness on the lake. The water's roughness rises with distance (specular
-   * anti-aliasing), which on a calm lake seen from above spreads the sun into a white sheet over
-   * the whole basin (#762). Capped, the sun stays a small, bright reflection.
+   * Highest specular roughness on the lake, by the wind's gust bands (0 calm, 1 ruffled). Ripples
+   * too fine to resolve add slope variance with distance, but never more than the ripples have:
+   * a lake under a light breeze has a slope spread of about 0.1 to 0.2 (Cox and Munk), not the
+   * far sea's. Unbounded, the whole basin seen from above became one white sheet; a single low
+   * cap made it one blown disc (#762). Bounded by the gusts, calm slicks mirror the sun small and
+   * sharp while ruffled bands spread it into a broad, dimmer glitter, so it breaks into patches.
+   * At 0.24 a ruffled band under the sun still read as a white sheet from above; 0.16 keeps it glitter.
    */
-  maxRoughness: 0.14,
+  /**
+   * The sea's gust bands, curved and broken for the lake (#762). The sea's two straight sine bands
+   * drew a ruled edge across the sun's glitter on a lake 200 m across. Here their coordinates are
+   * warped by slow crossing sines (about 40 m of bend over 120 to 230 m), and a third slow field
+   * fades them in and out along their length. Sines, not noise: a few ALU on phones. The sea keeps
+   * gustBandsAt unchanged; only the Sierra lake's two call sites use this.
+   */
+  gustAt(xz: N): N {
+    const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y)).toVar()
+    const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y)).toVar()
+    const bendAlong = sin(across.mul(0.027).add(1.3)).mul(26).add(sin(along.mul(0.019).sub(across.mul(0.011)).add(4.1)).mul(17))
+    const bendAcross = sin(along.mul(0.031).add(across.mul(0.008)).add(2.2)).mul(22)
+    const bands = gustBandsAtWind(along.add(bendAlong), across.add(bendAcross))
+    const fade = sin(along.mul(0.016).add(across.mul(0.023)).add(0.7)).mul(0.5).add(0.5)
+    return bands.mul(mix(float(0.45), float(1), fade))
+  },
+  roughnessCeiling(gust: N): N {
+    return mix(float(0.07), float(0.16), smoothstep(0.15, 0.85, gust))
+  },
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
-    const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
+    // #762: the reference's reflections break into fine horizontal ripple streaks; at the
+    // earlier 0.48 to 1.16 they read as soft, slow swells.
+    const strength = mix(float(0.75), float(1.85), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
     const slope = normal.xz.sub(ripples.mul(normal.y)).mul(strength).toVar()
     return vec3(slope.x, normal.y, slope.y).normalize().toVar()

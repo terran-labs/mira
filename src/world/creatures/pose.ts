@@ -60,7 +60,7 @@ const mod = (x: number, d: number) => ((x % d) + d) % d
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 const ease = (t: number) => t * t * (3 - 2 * t)
 
-interface Seat { x: number; z: number; hx: number; hz: number }
+type Seat = { x: number; z: number; hx: number; hz: number }
 const seat: Seat = { x: 0, z: 0, hx: 1, hz: 0 }
 const from: Seat & { y: number } = { x: 0, z: 0, hx: 1, hz: 0, y: 0 }
 const to: Seat & { y: number } = { x: 0, z: 0, hx: 1, hz: 0, y: 0 }
@@ -68,6 +68,13 @@ const to: Seat & { y: number } = { x: 0, z: 0, hx: 1, hz: 0, y: 0 }
 function pathAt(path: CreaturePath, s: number, out: Seat): number {
   const f = Math.min(path.n - 1, Math.max(0, s / path.ds))
   const i = Math.min(path.n - 2, Math.floor(f)), t = f - i
+  if (t === 0 || t === 1) {
+    // Exactly on a sample: hand it back untouched, so a seat read here matches bit for bit
+    // wherever else it is read.
+    const k = i + t
+    out.x = path.x[k]; out.z = path.z[k]; out.hx = path.hx[k]; out.hz = path.hz[k]
+    return path.u[k]
+  }
   out.x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
   out.z = path.z[i] + (path.z[i + 1] - path.z[i]) * t
   const hx = path.hx[i] + (path.hx[i + 1] - path.hx[i]) * t
@@ -103,135 +110,142 @@ function place(at: Seat, member: CreatureMember, foot: number, out: Seat): void 
   out.hx = at.hx; out.hz = at.hz
 }
 
-/** Where footfall `k` of one foot lands on leg `index`. */
-function footfall(member: CreatureMember, index: number, foot: number, k: number, gait: GaitSpec, out: Seat): void {
-  const leg = member.legs[index], path = leg.path
-  const phase = gait.phases[foot]
+/** Where the feet stand before the first step of the leg being walked. */
+const origin: Seat = { x: 0, z: 0, hx: 1, hz: 0 }
+
+/** Where footfall `k` of one foot lands on a leg. */
+function footfall(member: CreatureMember, leg: CreatureLeg, foot: number, k: number, gait: GaitSpec, out: Seat): void {
+  const path = leg.path
   if (k < 0) {
-    // Before the first step the foot is where the last walk left it.
-    const before = member.legs[(index + member.legs.length - 1) % member.legs.length].path
-    pathAt(before, before.length, seat)
+    // Before the first step the foot is where the animal was standing.
+    seat.x = origin.x; seat.z = origin.z; seat.hx = origin.hx; seat.hz = origin.hz
   } else {
-    const u = k + phase + gait.duty * .5
+    const u = k + gait.phases[foot] + gait.duty * .5
     pathAt(path, u >= path.u[path.n - 1] ? path.length : distanceAt(path, u), seat)
   }
   place(seat, member, foot, out)
 }
 
 export type CreatureGround = (x: number, z: number) => number
+export interface CreatureSeat { x: number; z: number; hx: number; hz: number }
+
+/** The seat at the start or the end of a path. */
+export function pathSeat(path: CreaturePath, end: boolean, out: CreatureSeat): CreatureSeat {
+  pathAt(path, end ? path.length : 0, out)
+  return out
+}
+
+/** What the gait adds to the trunk this frame; pass it to `settlePose`. */
+const ride = { bob: 0, rock: 0 }
 
 /**
- * Fill `out` for one member at room time `t` (seconds). Returns the activity of the stop it is
- * at or heading for.
+ * Body and feet `into` seconds into walking one leg, having stood at `start` before it. Fills
+ * everything but the trunk's height and tilt; `settlePose` finishes it.
  */
-export function creaturePose(plan: CreaturePlan, group: number, index: number, t: number,
-  ground: CreatureGround, out: CreaturePose): CreatureActivity {
-  const herd: CreatureGroup = plan.groups[group], member = herd.members[index]
-  const species = member.spec.species, scale = member.spec.scale
-  const count = species.legs.length
-  out.graze = out.look = out.rest = out.drink = 0
-  out.pitch = out.roll = 0
-  let activity: CreatureActivity = 'graze'
+export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number, start: CreatureSeat,
+  ground: CreatureGround, out: CreaturePose): void {
+  const gait = leg.gait, path = leg.path
+  const species = member.spec.species, scale = member.spec.scale, count = species.legs.length
   let bob = 0, rock = 0
-
-  if (!member.legs.length) {
-    // A group with nowhere to walk still lives where it stands.
-    seat.x = member.x; seat.z = member.z; seat.hx = member.hx; seat.hz = member.hz
-    out.x = seat.x; out.z = seat.z; out.hx = seat.hx; out.hz = seat.hz
-    out.speed = 0; out.stride = 0; out.moving = false
-    const round = mod(t + (member.seed >>> 0) % 97, 26)
-    out.since = round; out.until = 26 - round
-    out.graze = ease(clamp01(Math.min(round - 1, 17 - round) / 1.6))
-    for (let i = 0; i < count; i++) {
-      const foot = out.feet[i]
-      place(seat, member, i, foot)
-      foot.y = ground(foot.x, foot.z); foot.stance = 1; foot.swing = 0; foot.lift = 0
-    }
+  origin.x = start.x; origin.z = start.z; origin.hx = start.hx; origin.hz = start.hz
+  const end = path.u[path.n - 1]
+  const stepOff = -(1 - gait.duty)
+  let u: number, s = 0, speed = 0
+  if (into < leg.pre) u = stepOff * (1 - into / leg.pre)
+  else if (into < leg.pre + leg.move) {
+    s = legDistance(leg, into - leg.pre)
+    speed = legSpeed(leg, into - leg.pre)
+    u = pathAt(path, s, seat)
   } else {
-    const clock = mod(t + herd.phase, herd.cycle)
-    let active = -1, arrived = 0, since = Infinity, until = Infinity, into = 0
-    for (let i = 0; i < member.legs.length; i++) {
-      const leg = member.legs[i]
-      const tau = mod(clock - leg.start, herd.cycle), whole = leg.pre + leg.move + leg.post
-      if (tau < whole) { active = i; into = tau }
-      const ago = mod(clock - leg.start - whole, herd.cycle), ahead = mod(leg.start - clock, herd.cycle)
-      if (ago < since) { since = ago; arrived = i }
-      if (ahead < until) until = ahead
-    }
-    if (active >= 0) {
-      const leg = member.legs[active], gait = leg.gait, path = leg.path
-      const end = path.u[path.n - 1]
-      const stepOff = -(1 - gait.duty)
-      let u: number, s = 0, speed = 0
-      if (into < leg.pre) u = stepOff * (1 - into / leg.pre)
-      else if (into < leg.pre + leg.move) {
-        s = legDistance(leg, into - leg.pre)
-        speed = legSpeed(leg, into - leg.pre)
-        u = pathAt(path, s, seat)
-      } else {
-        s = path.length
-        u = end + (1 - gait.duty * .5) * clamp01((into - leg.pre - leg.move) / leg.post)
-      }
-      pathAt(path, s, seat)
-      out.x = seat.x; out.z = seat.z; out.hx = seat.hx; out.hz = seat.hz
-      out.speed = speed; out.stride = u; out.moving = true
-      out.since = 0; out.until = 0
-      activity = herd.stops[leg.to].activity
-      const pace = clamp01(speed / leg.speed)
-      bob = gait.bob * scale * pace * Math.sin(2 * Math.PI * gait.bobRate * u)
-      rock = gait.rock * pace * Math.sin(2 * Math.PI * u)
-      const reach = .5 * gait.stride * scale
-      for (let i = 0; i < count; i++) {
-        const foot = out.feet[i]
-        const cycle = u - gait.phases[i], k = Math.floor(cycle), part = cycle - k
-        footfall(member, active, i, k, gait, from)
-        from.y = ground(from.x, from.z)
-        if (part < gait.duty) {
-          foot.x = from.x; foot.y = from.y; foot.z = from.z; foot.hx = from.hx; foot.hz = from.hz
-          foot.stance = 1; foot.swing = 0; foot.lift = 0
-          continue
-        }
-        footfall(member, active, i, k + 1, gait, to)
-        const step = Math.sqrt((to.x - from.x) ** 2 + (to.z - from.z) ** 2)
-        if (step < 1e-6) {
-          // A step onto the spot the foot already stands on is no step at all.
-          foot.x = from.x; foot.y = from.y; foot.z = from.z; foot.hx = from.hx; foot.hz = from.hz
-          foot.stance = 1; foot.swing = 0; foot.lift = 0
-          continue
-        }
-        to.y = ground(to.x, to.z)
-        const w = (part - gait.duty) / (1 - gait.duty), e = ease(w)
-        foot.x = from.x + (to.x - from.x) * e
-        foot.z = from.z + (to.z - from.z) * e
-        const hx = from.hx + (to.hx - from.hx) * e, hz = from.hz + (to.hz - from.hz) * e
-        const inv = 1 / Math.sqrt(hx * hx + hz * hz)
-        foot.hx = hx * inv; foot.hz = hz * inv
-        const lift = gait.lift * scale * Math.min(1, .25 + step / reach) * Math.sin(Math.PI * w)
-        // The body rides the straight line between footfalls; the foot itself clears the ground.
-        const line = from.y + (to.y - from.y) * e
-        foot.y = Math.max(line, ground(foot.x, foot.z)) + lift
-        foot.stance = 0; foot.swing = w; foot.lift = foot.y - line
-      }
-    } else {
-      // Standing at a stop on the feet it arrived on, easing round to face the way it leaves.
-      const leg = member.legs[arrived], next = member.legs[(arrived + 1) % member.legs.length]
-      pathAt(leg.path, leg.path.length, seat)
-      for (let i = 0; i < count; i++) {
-        const foot = out.feet[i]
-        place(seat, member, i, foot)
-        foot.y = ground(foot.x, foot.z); foot.stance = 1; foot.swing = 0; foot.lift = 0
-      }
-      const turn = ease(clamp01(since / (since + until)))
-      const hx = seat.hx + (next.path.hx[0] - seat.hx) * turn, hz = seat.hz + (next.path.hz[0] - seat.hz) * turn
-      const inv = 1 / Math.sqrt(hx * hx + hz * hz)
-      out.x = seat.x; out.z = seat.z; out.hx = hx * inv; out.hz = hz * inv
-      out.speed = 0; out.stride = 0; out.moving = false
-      out.since = since; out.until = until
-      activity = herd.stops[leg.to].activity
-      out[activity] = ease(clamp01(Math.min(since - .4, until - 1) / 1.6))
-    }
+    s = path.length
+    u = end + (1 - gait.duty * .5) * clamp01((into - leg.pre - leg.move) / leg.post)
   }
+  // A turn on the spot steps without travelling.
+  if (leg.still) speed = 0
+  const pace = clamp01(speed / leg.speed)
+  const bound = gait.bound
+  let surge = 0
+  if (bound) {
+    // Faster through the air than on the ground. The shift is zero-mean over a stride and
+    // scaled by pace, so it fades out as the animal pulls up and the feet never feel it.
+    const mid = bound.at + bound.span * .5
+    surge = bound.surge * gait.stride * scale * pace * Math.sin(2 * Math.PI * (u - mid)) / (2 * Math.PI)
+  }
+  pathAt(path, Math.min(path.length, Math.max(0, s + surge)), seat)
+  out.x = seat.x; out.z = seat.z; out.hx = seat.hx; out.hz = seat.hz
+  out.speed = speed; out.stride = u; out.moving = true
+  out.since = 0; out.until = 0
+  if (bound) {
+    // An arc through the air; nose up as it leaves, nose down as the fore feet reach.
+    const w = mod(u - bound.at, 1)
+    if (w < bound.span) {
+      const f = w / bound.span
+      bob = gait.bob * scale * pace * Math.sin(Math.PI * f)
+      rock = gait.rock * pace * Math.cos(Math.PI * f)
+    } else rock = -gait.rock * pace * Math.cos(Math.PI * (w - bound.span) / (1 - bound.span))
+  } else {
+    bob = gait.bob * scale * pace * Math.sin(2 * Math.PI * gait.bobRate * u)
+    rock = gait.rock * pace * Math.sin(2 * Math.PI * u)
+  }
+  const reach = .5 * gait.stride * scale
+  for (let i = 0; i < count; i++) {
+    const foot = out.feet[i]
+    const cycle = u - gait.phases[i], k = Math.floor(cycle), part = cycle - k
+    footfall(member, leg, i, k, gait, from)
+    from.y = ground(from.x, from.z)
+    if (part < gait.duty) {
+      foot.x = from.x; foot.y = from.y; foot.z = from.z; foot.hx = from.hx; foot.hz = from.hz
+      foot.stance = 1; foot.swing = 0; foot.lift = 0
+      continue
+    }
+    footfall(member, leg, i, k + 1, gait, to)
+    const step = Math.sqrt((to.x - from.x) ** 2 + (to.z - from.z) ** 2)
+    if (step < 1e-6) {
+      // A step onto the spot the foot already stands on is no step at all.
+      foot.x = from.x; foot.y = from.y; foot.z = from.z; foot.hx = from.hx; foot.hz = from.hz
+      foot.stance = 1; foot.swing = 0; foot.lift = 0
+      continue
+    }
+    to.y = ground(to.x, to.z)
+    const w = (part - gait.duty) / (1 - gait.duty), e = ease(w)
+    foot.x = from.x + (to.x - from.x) * e
+    foot.z = from.z + (to.z - from.z) * e
+    const hx = from.hx + (to.hx - from.hx) * e, hz = from.hz + (to.hz - from.hz) * e
+    const inv = 1 / Math.sqrt(hx * hx + hz * hz)
+    foot.hx = hx * inv; foot.hz = hz * inv
+    const lift = gait.lift * scale * Math.min(1, .25 + step / reach) * Math.sin(Math.PI * w)
+    // The body rides the straight line between footfalls; the foot itself clears the ground.
+    const line = from.y + (to.y - from.y) * e
+    foot.y = Math.max(line, ground(foot.x, foot.z)) + lift
+    foot.stance = 0; foot.swing = w; foot.lift = foot.y - line
+  }
+  ride.bob = bob; ride.rock = rock
+}
+
+/** Standing square on `at`. `settlePose` finishes it. */
+export function standPose(member: CreatureMember, at: CreatureSeat, ground: CreatureGround, out: CreaturePose): void {
+  const count = member.spec.species.legs.length
+  for (let i = 0; i < count; i++) {
+    const foot = out.feet[i]
+    place(at, member, i, foot)
+    foot.y = ground(foot.x, foot.z); foot.stance = 1; foot.swing = 0; foot.lift = 0
+  }
+  out.x = at.x; out.z = at.z; out.hx = at.hx; out.hz = at.hz
+  out.speed = 0; out.stride = 0; out.moving = false
+  ride.bob = 0; ride.rock = 0
+}
+
+/** Fit the trunk to the ground and the feet after `walkPose` or `standPose`. */
+export function settlePose(member: CreatureMember, ground: CreatureGround, out: CreaturePose): void {
+  const species = member.spec.species, scale = member.spec.scale, count = species.legs.length
+  const bob = ride.bob, rock = ride.rock
   out.yaw = Math.atan2(-out.hz, out.hx)
+  if (!count) {
+    // A swimmer has no feet: it rides the surface it was given as the ground.
+    out.pitch = rock; out.roll = 0
+    out.y = ground(out.x, out.z) + bob
+    return
+  }
 
   // The body follows the ground it stands over, sampled under its shoulders, haunches and
   // flanks. That is smooth in where the animal is, so the trunk never twitches with a footfall;
@@ -263,7 +277,81 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
     drop = Math.max(drop, hip.y - foot.y - leg.ankle * scale - Math.sqrt(Math.max(0, far * far - flat)))
   }
   out.y -= drop
+}
+
+const here: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0 }
+
+/**
+ * Fill `out` for one member at room time `t` (seconds). Returns the activity of the stop it is
+ * at or heading for.
+ */
+export function creaturePose(plan: CreaturePlan, group: number, index: number, t: number,
+  ground: CreatureGround, out: CreaturePose): CreatureActivity {
+  const herd: CreatureGroup = plan.groups[group], member = herd.members[index]
+  out.graze = out.look = out.rest = out.drink = 0
+  out.pitch = out.roll = 0
+  let activity: CreatureActivity = 'graze'
+
+  if (!member.legs.length) {
+    // A group with nowhere to walk still lives where it stands.
+    here.x = member.x; here.z = member.z; here.hx = member.hx; here.hz = member.hz
+    standPose(member, here, ground, out)
+    const round = mod(t + (member.seed >>> 0) % 97, 26)
+    out.since = round; out.until = 26 - round
+    out.graze = ease(clamp01(Math.min(round - 1, 17 - round) / 1.6))
+  } else {
+    const clock = mod(t + herd.phase, herd.cycle)
+    let active = -1, arrived = 0, since = Infinity, until = Infinity, into = 0
+    for (let i = 0; i < member.legs.length; i++) {
+      const leg = member.legs[i]
+      const tau = mod(clock - leg.start, herd.cycle), whole = leg.pre + leg.move + leg.post
+      if (tau < whole) { active = i; into = tau }
+      const ago = mod(clock - leg.start - whole, herd.cycle), ahead = mod(leg.start - clock, herd.cycle)
+      if (ago < since) { since = ago; arrived = i }
+      if (ahead < until) until = ahead
+    }
+    if (active >= 0) {
+      const leg = member.legs[active]
+      // It walks off the feet the last walk left it on.
+      pathSeat(member.legs[(active + member.legs.length - 1) % member.legs.length].path, true, here)
+      walkPose(member, leg, into, here, ground, out)
+      out.since = 0; out.until = 0
+      activity = herd.stops[leg.to].activity
+    } else {
+      // Standing at a stop on the feet it arrived on, easing round to face the way it leaves.
+      const leg = member.legs[arrived], next = member.legs[(arrived + 1) % member.legs.length]
+      standPose(member, pathSeat(leg.path, true, here), ground, out)
+      const turn = ease(clamp01(since / (since + until)))
+      const hx = here.hx + (next.path.hx[0] - here.hx) * turn, hz = here.hz + (next.path.hz[0] - here.hz) * turn
+      const inv = 1 / Math.sqrt(hx * hx + hz * hz)
+      out.hx = hx * inv; out.hz = hz * inv
+      out.since = since; out.until = until
+      activity = herd.stops[leg.to].activity
+      out[activity] = ease(clamp01(Math.min(since - .4, until - 1) / 1.6))
+    }
+  }
+  settlePose(member, ground, out)
   return activity
+}
+
+/**
+ * Where a member is standing at room time `t`: fills `out` with the seat its feet are on and
+ * returns the seconds until it next steps off, or -1 while it is walking.
+ */
+export function creatureStanding(plan: CreaturePlan, group: number, index: number, t: number, out: CreatureSeat): number {
+  const herd = plan.groups[group], member = herd.members[index]
+  if (!member.legs.length) return -1
+  const clock = mod(t + herd.phase, herd.cycle)
+  let arrived = 0, since = Infinity, until = Infinity
+  for (let i = 0; i < member.legs.length; i++) {
+    const leg = member.legs[i], whole = leg.pre + leg.move + leg.post
+    if (mod(clock - leg.start, herd.cycle) < whole) return -1
+    const ago = mod(clock - leg.start - whole, herd.cycle), ahead = mod(leg.start - clock, herd.cycle)
+    if (ago < since) { since = ago; arrived = i }
+    if (ahead < until) until = ahead
+  }
+  pathSeat(member.legs[arrived].path, true, out)
+  return until
 }
 
 /** The furthest a leg is asked to straighten, as a share of its bones. */

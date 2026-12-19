@@ -33,8 +33,10 @@ export const returnTime = defineParam({ ...P, id: 'lobby.returnTime', lobbyGroup
  * soft cool fill from the camera's side, as starlight and light reflected off the system would
  * give, plus a slightly wider terminator; the day side is unchanged. 0 is the earlier shading.
  * The owner asked again on 16 December 2026 (#747) to read the detail of a night side facing
- * the camera: 2 is the least that shows Mire's dark ground, with the fill lifting dark
- * albedo more than bright so Mire reads like Tropic.
+ * the camera, with the fill lifting dark albedo more than bright so Mire reads like Tropic. On
+ * 17 December 2026 the owner found the dark sides too bright: the default is now 1.5, the midpoint
+ * of the shading before (0.075 at 1) and after (0.225 x 2, times the dark lift) that change. The
+ * shader's fill is (0.025 + 0.15 x lift) per unit of this setting (Galaxy.ts).
  */
 /**
  * Portrait screens are narrow and tall: squeeze the drawn orbits along the screen's width so
@@ -51,7 +53,7 @@ export const selectFraming = defineParam({ ...P, id: 'lobby.select.framing', lob
 export const selectPitch = defineParam({ ...P, id: 'lobby.select.pitch', lobbyGroup: 'Camera', label: 'Selected world: view tilt above the plane (rad)', default: 0.16, min: 0.04, max: 0.6, step: 0.01 })
 export const selectZoom = defineParam({ ...P, id: 'lobby.select.zoom', lobbyGroup: 'Camera', label: 'Selected world: distance (share of the overview distance)', default: 1, min: 0.6, max: 1.4, step: 0.02 })
 export const selectYawMax = defineParam({ ...P, id: 'lobby.select.yawMax', lobbyGroup: 'Camera', label: 'Selected world: largest turn to clear a blocked world (rad)', default: 0.35, min: 0, max: 1, step: 0.05 })
-export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 2, min: 0, max: 3, step: 0.05 })
+export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 1.5, min: 0, max: 3, step: 0.05 })
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)

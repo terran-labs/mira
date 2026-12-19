@@ -102,13 +102,13 @@ function leg(ctx: Coat, root: THREE.Group, coat: THREE.Color, spec: LegSpec, faw
   const u = spec.upper, l = spec.lower, c = spec.cannon
   const muscle = new Sculpt(ctx,upper,front ? 'Shoulder muscle' : 'Haunch muscle')
   muscle.loft(front
-    ? [[.01,.10,0,.085*bulk,.05],[.012,.02,0,.118*bulk,.074*bulk],[.006,-u*.5,0,.098*bulk,.068*bulk],[0,-u,0,.066,.052],[0,-u-.03,0,.04,.036]]
+    ? [[.01,.10,0,.09*bulk,.06],[.012,.02,0,.125*bulk,.094*bulk],[.006,-u*.5,0,.106*bulk,.084*bulk],[0,-u,0,.074,.06],[0,-u-.03,0,.046,.04]]
     : [[.02,.11,0,.1*bulk,.055],[.02,.02,0,.15*bulk,.09*bulk],[.012,-u*.5,0,.125*bulk,.083*bulk],[0,-u,0,.078,.058],[0,-u-.035,0,.046,.04]],
     hide,{rings:12,steps:2,coat:.009,direction:1})
   muscle.finish(true)
   const shank = new Sculpt(ctx,lower,front ? 'Forearm coat' : 'Gaskin coat')
   shank.loft(front
-    ? [[0,.035,0,.05,.042],[0,-.02,0,.064,.05],[0,-l*.45,0,.046,.04],[0,-l*.85,0,.031,.03],[0,-l,0,.034,.032],[0,-l-.02,0,.022,.021]]
+    ? [[0,.035,0,.06,.05],[0,-.02,0,.076,.06],[0,-l*.45,0,.052,.045],[0,-l*.85,0,.031,.03],[0,-l,0,.034,.032],[0,-l-.02,0,.022,.021]]
     : [[0,.04,0,.058,.046],[0,-.02,0,.08,.058],[-.006,-l*.45,0,.058,.045],[-.004,-l*.85,0,.036,.032],[0,-l,0,.037,.033],[0,-l-.022,0,.024,.022]],
     shin,{rings:12,steps:2,coat:.008,direction:1})
   shank.finish(true)
