@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_REVISIT_COOLDOWN, CREATURE_ROOM_LIVE_MAX, CREATURE_TRIP_MAX,
+  CREATURE_ASIDE, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_REVISIT_COOLDOWN, CREATURE_ROOM_LIVE_MAX, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -173,5 +173,36 @@ describe('creature records in the room', () => {
     expect(old.peer.longest).toBeLessThanOrEqual(MAX_JSON_BYTES)
     expect(old.peer.all('welcome')[0]!.creatures).toBeUndefined()
     expect(join('New').peer.all('welcome')[0]!.creatures).toHaveLength(CREATURE_ROOM_LIVE_MAX)
+  })
+
+  // A trip of no real length never counts against anyone; a long aside could hold an animal.
+  it('refuses a trip shorter or longer than its kind allows, and a kind it does not know', () => {
+    const a = join('A')
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + 0.001 }))
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member: 2, end: now() + 0.5 + 0.9 }))
+    propose(a.peer, trip(a.id, { member: 3, end: now() + 0.5 + 2.4 }))
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member: 4, end: now() + 0.5 + 45 }))
+    propose(a.peer, trip(a.id, { kind: 3, member: 5 }))
+    expect(heard(a.peer)).toHaveLength(0)
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + 1 }))
+    propose(a.peer, trip(a.id, { member: 3, end: now() + 0.5 + 2.5 }))
+    expect(heard(a.peer)).toHaveLength(2)
+  })
+
+  // Chained steps aside would let one client keep an animal the room cannot see a vehicle near.
+  it('refuses the same person stepping the same animal aside again at once, but not anyone else', () => {
+    const a = join('A'), b = join('B')
+    const first = trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 })
+    propose(a.peer, first)
+    clock = (first.end + 0.1) * 1000
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 }))
+    expect(heard(b.peer)).toHaveLength(1)
+    const other = trip(b.id, { kind: CREATURE_ASIDE, end: now() + 6 })
+    propose(b.peer, other)
+    expect(heard(b.peer).at(-1)).toEqual(other)
+    clock = (Math.max(first.end + CREATURE_TRIP_LIMITS[CREATURE_ASIDE].cooldown, other.end) + 0.1) * 1000
+    const again = trip(a.id, { kind: CREATURE_ASIDE, end: now() + 6 })
+    propose(a.peer, again)
+    expect(heard(b.peer).at(-1)).toEqual(again)
   })
 })

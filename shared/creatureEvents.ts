@@ -48,11 +48,31 @@ export const CREATURE_LIVE_PER_PERSON = 3
 /** Live trips a room holds at once, whoever they concern: what bounds a newcomer's welcome. */
 export const CREATURE_ROOM_LIVE_MAX = 64
 /**
- * Seconds after a visit ends before the same person may have that animal visit them again, so
- * one patient player cannot keep the fawn while another waits. Anyone else may at once. Steps
- * aside are not held back: refusing one would leave an animal standing in a vehicle's path.
+ * What each kind of trip may be, shared by the client that plans it and the room that checks it:
+ *  - `least`: the fewest seconds it stands at the far end, so the shortest trip there can be;
+ *  - `most`: the longest trip the room holds an animal for;
+ *  - `cooldown`: seconds after it ends before the same person may claim that animal again.
+ * A visit's cool-down lets another player have the fawn; an aside's stops a client chaining
+ * them to keep an animal, since the room cannot see the vehicle that passed. A refused step
+ * aside still happens on the near player's own screen (world/creatures/events.ts), so the
+ * animal never stands in a vehicle's path.
  */
-export const CREATURE_REVISIT_COOLDOWN = 45
+export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number }>> = {
+  [CREATURE_VISIT]: { least: 2.5, most: CREATURE_TRIP_MAX, cooldown: 45 },
+  // Honest steps aside measured 24.5 to 32.5 s (fawn, Sierra seed 373048, 160 of them: about
+  // 12.5 s each way at its walk, a 5 s stand and a turn), so 40 s leaves room and no more.
+  [CREATURE_ASIDE]: { least: 1, most: 40, cooldown: 30 },
+}
+export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown
+/** Cool-downs the room keeps at once; while full it refuses new claims. */
+export const CREATURE_COOLDOWNS_MAX = 256
+
+/** A trip of a kind this build knows, and of a length that kind can be. */
+export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'>): boolean {
+  const limits = CREATURE_TRIP_LIMITS[e.kind]
+  const length = e.end - e.start
+  return Boolean(limits) && length >= limits.least && length <= limits.most
+}
 
 /** Plan keys the room accepts. */
 export const isCreaturePlan = (plan: number) => (Object.values(CREATURE_PLANS) as number[]).includes(plan)

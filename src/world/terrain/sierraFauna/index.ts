@@ -10,7 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../../cre
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../creatures/visit'
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { creatureRoom, creatureTrip, proposeCreatureTrip, takeCreatureEvent } from '../../creatures/events'
+import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../../creatures/events'
 import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -62,7 +62,7 @@ interface Watcher {
   visit?: number
   dive?: number
 }
-interface Deer extends Watcher {
+interface Deer extends Watcher, CreatureTripState {
   member: CreatureMember
   root: THREE.Group
   rig: CreatureRig
@@ -78,8 +78,6 @@ interface Deer extends Watcher {
   settled?: number
   /** The time before which it will not consider stepping aside again. */
   aside?: number
-  /** When its last trip ended: a room's record that began before then is not started midway. */
-  tripEnd?: number
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -322,13 +320,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       const { member, root, pose, phase } = deer
       const index = herd.indexOf(deer)
       creaturePose(plan,0,index,shown,land,pose)
-      if (!deer.trip) {
-        const agreed = takeCreatureEvent(CREATURE_PLANS.sierraDeer,0,index,shown)
-        if (agreed && agreed.start >= (deer.tripEnd ?? -Infinity)) {
-          deer.trip = creatureTrip(plan,agreed)
-          deer.visitor = agreed.kind === CREATURE_VISIT ? agreed.who : undefined
-        }
-      }
+      followCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,shown,deer)
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
       // looks, and comes back to its place before the family moves on.
       let visiting = -1
@@ -348,7 +340,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
           // and a few seconds before trying again when the ground would not allow one. In a room
           // the visit is proposed instead, and plays only once the room's record comes back.
           let planned: boolean
-          if (agreeing) planned = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,guest.x,guest.z,guest.id)
+          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,guest.x,guest.z,guest.id))
           else {
             deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
             deer.visitor = guest.id
@@ -365,7 +357,8 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         deer.aside = shown+6
         const spare = creatureStanding(plan,0,index,shown,standing)-3
         if (spare > 5) {
-          if (agreeing) proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,person.x,person.z,person.id)
+          // Played here even if the room refuses it, so the animal still makes room for this vehicle.
+          if (agreeing) deer.pending = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,person.x,person.z,person.id)
           else deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,person.x,person.z,spare)
         }
         deer.visitor = undefined

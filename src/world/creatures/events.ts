@@ -7,11 +7,13 @@
  * `proposeCreatureTrip` and adopts the record when it comes back (`takeCreatureEvent`,
  * `creatureTrip`); without one (offline, the lab, tests) it decides locally exactly as before.
  *
- * The sender does not play its own proposal until the room echoes it, so a refused record shows
- * nothing anywhere.
+ * The sender does not play its own proposal until the room echoes it, so a refused visit shows
+ * nothing anywhere. A refused step aside, or one the room has not answered by its start, still
+ * plays on the sender's own screen (`followCreatureTrip`), as it would with no room at all: the
+ * animal never stands in the path of the vehicle that is passing it.
  */
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_VISIT, creatureKey, toQuarters, type CreatureEvent,
+  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_VISIT, creatureKey, creatureTripFits, toQuarters, type CreatureEvent,
 } from '../../../shared/creatureEvents'
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
@@ -88,26 +90,59 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
 /**
  * Propose a trip for one animal: a visit toward a person at (x, z), or a step aside from a vehicle
  * at (x, z). It starts on the next half second after `now` plus the lead, so the room's echo
- * reaches every client before it begins. Builds the trip first and sends nothing it cannot build.
- * True when a record was sent.
+ * reaches every client before it begins. Returns the trip it planned, which it sends to the room
+ * when the trip is one the room accepts; nothing when it cannot plan one.
  */
 export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number,
-  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number): boolean {
+  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number): CreatureVisit | undefined {
   const target = room?.active() && room.speaksFor(who) ? room : undefined
-  if (!target) return false
+  if (!target) return
   const herd = plan.groups[group]
   const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
-  if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return false
+  if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
   // does; the record carries the target that planned, so every client builds exactly that trip.
   for (const share of kind === CREATURE_VISIT ? VISIT_SHARES : [1]) {
     const point = kind === CREATURE_VISIT ? visitTarget(herd, member, seat, x, z, share) : asideTarget(herd, member, seat, x, z)
-    if (!point) return false
+    if (!point) return
     const e = { plan: planKey, group, member, kind, start, x: toQuarters(point[0]), z: toQuarters(point[1]), who }
     const trip = buildTrip(plan, e)
     if (!trip) continue
-    target.send({ ...e, end: trip.end })
-    return true
+    if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
+    return trip
   }
-  return false
+}
+
+/** One animal's trips on this client, kept by the fauna that draws it. */
+export interface CreatureTripState {
+  /** The trip it is on, from the room or decided here. */
+  trip?: CreatureVisit
+  /** Whom it is visiting, to look at. */
+  visitor?: number
+  /** When its last trip ended: a record that began before then is not started midway. */
+  tripEnd?: number
+  /** A step aside this client proposed, played here if the room has not agreed one by its start. */
+  pending?: CreatureVisit
+}
+
+/**
+ * Each frame, for an animal on no trip: start the room's record for it if one has come, or else,
+ * once its start arrives, the step aside this client proposed and the room refused or has not
+ * answered. That fallback is unsynced, exactly as a client in a room without records decides,
+ * and is seen only by the player whose vehicle is passing.
+ */
+export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number, now: number,
+  state: CreatureTripState): void {
+  if (state.trip) return
+  const agreed = takeCreatureEvent(planKey, group, member, now)
+  if (agreed && agreed.start >= (state.tripEnd ?? -Infinity)) {
+    state.trip = creatureTrip(plan, agreed)
+    state.visitor = agreed.kind === CREATURE_VISIT ? agreed.who : undefined
+    if (state.trip) { state.pending = undefined; return }
+  }
+  const pending = state.pending
+  if (pending && now >= pending.start) {
+    state.pending = undefined
+    if (now < pending.end && pending.start >= (state.tripEnd ?? -Infinity)) { state.trip = pending; state.visitor = undefined }
+  }
 }

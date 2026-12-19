@@ -13,6 +13,7 @@
  * person and is in no hurry to leave. Nothing here can make an animal run.
  */
 import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg } from './plan'
+import { CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT } from '../../../shared/creatureEvents'
 import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from './pose'
 
 export interface CreatureVisit {
@@ -47,8 +48,8 @@ const quarter = (v: number) => Math.round(v * 4) / 4
  * and whether it looks at the person concerned. A room record names the kind and the target, and
  * every client rebuilds the trip from these (src/world/creatures/events.ts).
  */
-export const VISIT_TRIP = { rest: 7, least: 2.5, gaze: true } as const
-export const ASIDE_TRIP = { rest: 5, least: 1, gaze: false } as const
+export const VISIT_TRIP = { rest: 7, least: CREATURE_TRIP_LIMITS[CREATURE_VISIT].least, gaze: true } as const
+export const ASIDE_TRIP = { rest: 5, least: CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least, gaze: false } as const
 
 /**
  * Plan a walk for member `index` from the seat `home` to (tx, tz) and back, starting at room

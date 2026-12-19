@@ -6,8 +6,8 @@ import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/worl
 import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { visitPose } from '../../src/world/creatures/visit'
-import { creatureTrip, proposeCreatureTrip, setCreatureRoom } from '../../src/world/creatures/events'
-import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
+import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
 
 // Two clients given the same room record must draw the same animal in the same place at every
@@ -27,7 +27,7 @@ function client(seed: number) {
   return { plan, ground }
 }
 
-afterEach(() => setCreatureRoom(undefined))
+afterEach(() => { setCreatureRoom(undefined); resetCreatureEvents() })
 
 it('plays one record as the same trip on two clients, at the same room times', () => {
   const seed = 373048
@@ -37,15 +37,22 @@ it('plays one record as the same trip on two clients, at the same room times', (
   const fawn = 1, seat = { x: 0, z: 0, hx: 1, hz: 0 }
   const base = 1_800_000_000
   let visits = 0, asides = 0
-  for (let second = 0; second < sender.plan.groups[0].cycle && (visits < 2 || asides < 2); second += 7) {
+  for (let second = 0; second < sender.plan.groups[0].cycle && (visits < 4 || asides < 4); second += 7) {
     const now = base + second
     if (creatureStanding(sender.plan, 0, fawn, now, seat) < 14) continue
     for (let k = 0; k < 8; k++) {
       const a = k * Math.PI / 4, x = seat.x + 8 * Math.cos(a), z = seat.z + 8 * Math.sin(a)
       const kind = visits <= asides ? CREATURE_VISIT : CREATURE_ASIDE
       // Not for someone this client does not speak for.
-      expect(proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 8)).toBe(false)
-      if (!proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 7)) continue
+      expect(proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 8)).toBeUndefined()
+      const before = sent.length
+      const built = proposeCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, kind, now, x, z, 7)
+      if (!built) continue
+      // An honest trip is one the room accepts: no shorter or longer than its kind's limits.
+      const limits = CREATURE_TRIP_LIMITS[kind]
+      expect(built.end - built.start).toBeGreaterThanOrEqual(limits.least)
+      expect(built.end - built.start).toBeLessThanOrEqual(limits.most)
+      expect(sent.length).toBe(before + 1)
       // Through the wire, as the room relays it.
       const wire = JSON.parse(JSON.stringify(encodeCreatureEvent(sent.at(-1)!)))
       const record = decodeCreatureEvent(wire)!
@@ -60,6 +67,22 @@ it('plays one record as the same trip on two clients, at the same room times', (
         creaturePose(receiver.plan, 0, fawn, t, receiver.ground, q)
         expect(visitPose(sender.plan.groups[0], mine!, t, sender.ground, p)).toBe(visitPose(receiver.plan.groups[0], theirs!, t, receiver.ground, q))
         expect(q, `room time ${t}`).toEqual(p)
+      }
+      if (kind === CREATURE_ASIDE && !asides) {
+        // The room refuses or never answers: the near player still sees the animal make room,
+        // at the start it proposed, and nobody else is sent anything.
+        const refused: CreatureTripState = { pending: built }
+        followCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, record.start - 0.25, refused)
+        expect(refused.trip).toBeUndefined()
+        followCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, record.start, refused)
+        expect(refused.trip).toBe(built)
+        // The room agrees: the record is what plays, the same trip.
+        receiveCreatureEvent(record)
+        const agreed: CreatureTripState = { pending: built }
+        followCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, record.start - 0.25, agreed)
+        expect(agreed.trip).toEqual(built)
+        expect(agreed.pending).toBeUndefined()
+        resetCreatureEvents()
       }
       if (kind === CREATURE_VISIT) visits++; else asides++
       break
@@ -76,5 +99,5 @@ it('plays one record as the same trip on two clients, at the same room times', (
 
 it('sends nothing without a room', () => {
   // Offline the fauna decides locally and never reaches for a plan here.
-  expect(proposeCreatureTrip({ groups: [] } as never, CREATURE_PLANS.sierraDeer, 0, 1, CREATURE_VISIT, 1_800_000_000, 8, 0, 7)).toBe(false)
+  expect(proposeCreatureTrip({ groups: [] } as never, CREATURE_PLANS.sierraDeer, 0, 1, CREATURE_VISIT, 1_800_000_000, 8, 0, 7)).toBeUndefined()
 })
