@@ -16,7 +16,7 @@ import { defineParam } from '../../../../shared/params'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { sprayOpacity } from './coniferMaterial'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
-import { alderTree } from './broadleafTree'
+import { alderShrub, alderTree } from './broadleafTree'
 import { bakeImpostors, ditherThreshold, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
@@ -32,7 +32,7 @@ export const coniferMidReach = defineParam({
   default: 140, min: 30, max: 400, step: 5,
 })
 
-export interface ConiferVariantDef { form: ConiferForm | 'alder'; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
+export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub'; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
 
 const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
 const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
@@ -47,24 +47,26 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'fir', seed: 2, stem: FIR_STEM },
   { form: 'old', seed: 3, stem: FIR_STEM },
   { form: 'young', seed: 4, stem: YOUNG_STEM },
-  { form: 'pine', seed: 5, stem: PINE_STEM },
-  { form: 'pine', seed: 6, stem: PINE_STEM },
   { form: 'krum', seed: 7, stem: KRUM_STEM },
   { form: 'hemlock', seed: 8, stem: PINE_STEM },
-  { form: 'alder', seed: 9, stem: ALDER_STEM },
-  { form: 'alder', seed: 10, stem: ALDER_STEM },
+  // Bank broadleaves: a single alder, a clump of two or three trunks, and a thicket.
+  { form: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
+  { form: 'alder', stems: 3, seed: 10, stem: ALDER_STEM },
+  { form: 'alderShrub', seed: 11, stem: ALDER_STEM },
 ]
+// The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
+// paddles. Add it back here once they read as pine.
 
 export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder'
 
 /** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
 export function coniferVariant(kind: ConiferKind, scale: number, hash: number): number {
-  if (kind === 'krum') return 6
-  if (kind === 'alder') return 8 + ((hash >>> 3) & 1)
+  if (kind === 'krum') return 4
+  // Small bank broadleaves are thickets; the rest single or clumped trunks, half and half.
+  if (kind === 'alder') return scale < 0.5 ? 8 : 6 + ((hash >>> 3) & 1)
   if (scale < 0.5) return 3
-  // The hemlock slot draws as mountain hemlock. The pine variants stay grown (and baked)
-  // but unplanted until their tufts read as pine rather than paddles (issue 762).
-  if (kind === 'pine') return 7
+  // The hemlock slot draws as mountain hemlock (the pine is not grown, see CONIFER_VARIANTS).
+  if (kind === 'pine') return 5
   // Old growth only among the very largest, and not all of them.
   if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
   return (hash >>> 3) & 1
@@ -81,8 +83,11 @@ export function coniferVariants(): Built[] {
   built = CONIFER_VARIANTS.map(def => {
     let hero: THREE.BufferGeometry, mid: THREE.BufferGeometry
     if (def.form === 'alder') {
-      hero = alderTree(def.seed, 'hero', def.stem, limit)
-      mid = alderTree(def.seed, 'mid', def.stem, limit)
+      hero = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
+      mid = alderTree(def.seed, 'mid', def.stem, limit, def.stems)
+    } else if (def.form === 'alderShrub') {
+      // One level: a thicket has few cards, and its impostor takes over beyond.
+      hero = mid = alderShrub(def.seed, 7.4, limit)
     } else {
       const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
       hero = coniferGeometry(skeleton, 'hero')
