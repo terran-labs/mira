@@ -191,7 +191,7 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
         // spread by about six times, converge and pinch out.
         const warp = mx_noise_float(vec2(a.mul(0.015), y.mul(0.03)).add(311)).toVar()
         // About a third of a wall is blocky; the rest is massive rock with a few long cracks.
-        const blocky = smoothstep(0.12, 0.38, float(zone).add(warp.mul(0.15))).toVar()
+        const blocky = smoothstep(0.25, 0.5, float(zone).add(warp.mul(0.15))).toVar()
         // Sheeting rows, each zone tilted its own way.
         const rowF = y.add(a.mul(float(zone).mul(0.3))).div(6).add(warp.mul(1.6)).toVar()
         const row = rowF.floor().toVar()
@@ -221,34 +221,46 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
         const toEdgeU = min(select(showLeft, fu, float(1)), select(showRight, float(1).sub(fu), float(1)))
         const toEdgeV = min(select(showFoot, fv, float(1)), select(showTop, float(1).sub(fv), float(1)))
         // Every visible edge is a ramp at least two pixels wide and 25 cm in metres.
-        const bevelU = max(pxU.mul(2), float(0.25).div(width))
-        const bevelV = max(pxV.mul(2), float(0.04))
+        // At least four pixels: a metre of relief over fewer lights as a hard bright and dark
+        // stripe, and where rows crowd those stripes stack into a comb.
+        const bevelU = max(pxU.mul(4), float(0.4).div(width))
+        const bevelV = max(pxV.mul(4), float(0.07))
         const inside = smoothstep(0, bevelU, toEdgeU).mul(smoothstep(0, bevelV, toEdgeV)).toVar()
+        // Relief bevels to nothing at every cell edge, shown or not, so it is continuous: two
+        // blocks either side of a hidden edge never meet in a step with no groove to explain it.
+        const allU = min(fu, float(1).sub(fu)), allV = min(fv, float(1).sub(fv))
+        const level = smoothstep(0, bevelU, allU).mul(smoothstep(0, bevelV, allV))
         const lift = hash(cell.toUint()).sub(0.5).toVar()
         const tiltU = hash(cell.add(70000).toUint()).sub(0.5)
         const tiltV = hash(cell.add(80000).toUint()).sub(0.5)
         // Blocks stand proud only in blocky rock. Massive rock keeps one surface.
-        const face = lift.mul(2.0)
+        const face = lift.mul(1.0)
           .add(tiltU.mul(fu.sub(0.5)).mul(width).mul(0.06))
           .add(tiltV.mul(fv.sub(0.5)).mul(0.6))
           .mul(blocky.mul(blocky))
         // A few blocks have fallen away: a sharp recess with a dark back and an overhang above.
         const missing = hash(cell.add(33333).toUint()).lessThan(blocky.mul(0.08)).toVar()
-        const sharp = smoothstep(0, max(pxU.mul(2), float(0.08).div(width)), toEdgeU)
-          .mul(smoothstep(0, max(pxV.mul(2), float(0.015)), toEdgeV))
-        const relief = select(missing, sharp.mul(-1.8), face.mul(inside)).mul(shown)
-        // Shade: occlusion in every groove, a hard line under each visible sheeting lip, and
-        // the dark back and overhang shadow of a missing block.
-        const lip = select(showTop, float(1).sub(smoothstep(0, max(pxV.mul(2), float(0.06)), float(1).sub(fv))), float(0))
+        const sharp = smoothstep(0, max(pxU.mul(2), float(0.08).div(width)), allU)
+          .mul(smoothstep(0, max(pxV.mul(2), float(0.015)), allV))
+        // Relief only where a block spans at least about eight pixels.
+        const resolved = smoothstep(8, 14, float(1).div(max(pxU, pxV)))
+        const relief = select(missing, sharp.mul(-1.2), face.mul(level)).mul(shown).mul(resolved)
+        // The dark back and overhang shadow of a missing block.
         const hole = select(missing, sharp.mul(0.55).add(smoothstep(0.7, 0.95, fv).mul(sharp).mul(0.3)), float(0))
-        const shade = float(1).sub(inside).mul(0.6).max(lip).max(hole).mul(shown).toVar()
+        // No drawn edge lines: at a grazing view they knit into a dark cobweb. Edges read from
+        // the relief alone, lit by the sun; only a fallen block's hole is shaded.
+        const shade = hole.mul(shown).toVar()
         return vec4(fv, relief, shade, 0)
       }
-      const side = vec4(0).toVar(), front = vec4(0).toVar()
-      If(facingX.greaterThan(0), () => { side.assign(cells(at.z, per('z'))) })
-      If(facingX.lessThan(1), () => { front.assign(cells(at.x, per('x'))) })
-      out.assign(vec4(select(facingX.greaterThan(0.5), side.x, front.x),
-        mix(front.y, side.y, facingX), mix(front.z, side.z, facingX), near))
+      // One projection only: two block patterns overlaid near a diagonal bearing interfere
+      // into a comb. The blocks fade out approaching the 45 degree seam instead, so it draws no
+      // line, and the seam band pays one noise tap, not two.
+      const share = nx.div(max(nx.add(nz), 0.0001)).toVar()
+      const seam = smoothstep(0, 0.1, share.sub(0.5).abs()).toVar()
+      const picked = vec4(0).toVar()
+      If(share.greaterThan(0.5), () => { picked.assign(cells(at.z, per('z'))) })
+        .Else(() => { picked.assign(cells(at.x, per('x'))) })
+      out.assign(vec4(picked.x, picked.y.mul(seam), picked.z.mul(seam), near))
     })
     return out
   })()
@@ -388,7 +400,9 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
         const recess = block.z.mul(0.55)
         const plateTone = block.y.mul(0.04).clamp(-0.1, 0.1)
         // Crystal grain: feldspar pale, quartz grey, biotite dark, about 3 cm, gone by 20 m.
-        const grainOn = float(1).sub(smoothstep(0.01, 0.02, pixel))
+        // The grain is a 3D lattice, so its footprint is the largest along all three axes.
+        const grainPx = max(max(per('x'), per('y')), per('z'))
+        const grainOn = float(1).sub(smoothstep(0.01, 0.02, grainPx))
           .mul(float(1).sub(smoothstep(10, 18, cameraPosition.sub(p).length()))).toVar()
         const grainTone = vec3(1).toVar()
         If(grainOn.greaterThan(0.001), () => {
