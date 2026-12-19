@@ -16,7 +16,7 @@ const C = (hex: number) => new THREE.Color(hex)
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
 /** Fern frond count, leaflet pairs per frond, and their far counterparts. */
-export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 5 } as const
+export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 7 } as const
 
 /**
  * A fern: arching pinnate fronds from one crown. Each frond rises, arches out and droops at the
@@ -44,7 +44,8 @@ export function sierraFern(far = false): THREE.BufferGeometry {
     if (far) {
       // One broad tapered leaf per frond: two triangles, its width the leaflets' span.
       const a = on(0), m = on(0.5), t = on(1)
-      const w = 0.085
+      // As wide as the leaflets' span, so a far drift keeps its mass.
+      const w = 0.1
       const l = [m[0] - sx * w, m[1] - 0.02, m[2] - sz * w], r = [m[0] + sx * w, m[1] - 0.02, m[2] + sz * w]
       b.tri(a, r, l, [crown, leaf, leaf], [0, 0.5, 0.5], 1)
       b.tri(l, r, t, [leaf, leaf, tipCol], [0.5, 0.5, 1], 1)
