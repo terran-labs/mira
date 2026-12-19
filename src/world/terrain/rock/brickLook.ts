@@ -15,7 +15,7 @@
  * `mirrorTerrainMaterial` keeps the brick material in step with the clipmap's: every setter called
  * on the pair (sun, sea, look, roads, detail, lava banks...) reaches both.
  */
-import { Fn, If, float, mix, normalView, normalWorld, positionLocal, positionWorld, texture, vec2 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, float, mix, normalGeometry, positionLocal, positionWorld, texture, vec2, vec4 } from 'three/tsl'
 import type { ClipmapField } from '../clipmapField'
 import { AO_LEAST, CAVITY_UNPACK } from '../cavity'
 import { ROAD_DIST_CAP } from '../generate'
@@ -50,8 +50,12 @@ export function brickTerrainNodes(field: ClipmapField): ReturnType<ClipmapField[
     ao: aoCavity.x,
     cavity: aoCavity.y,
     road: float(ROAD_DIST_CAP),
-    normal: normalWorld as unknown as GroundNode,
-    viewNormal: normalView as unknown as GroundNode,
+    // The mesh's own geometric normal (bricks are placed, never rotated or scaled, so it is the
+    // world normal), and its view-space turn, as the clipmap passes its normal. Not normalWorld or
+    // normalView: those can be the material's shaded normal, which is built from this one, and the
+    // ground graph's slope then fed back into itself (a WGSL recursion on the f16 path, #762).
+    normal: normalGeometry as unknown as GroundNode,
+    viewNormal: cameraViewMatrix.mul(vec4(normalGeometry, 0)).xyz as unknown as GroundNode,
     hasMicro: () => false,
     onMicroEnable: () => () => {},
   } as unknown as ReturnType<ClipmapField['nodes']>
