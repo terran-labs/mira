@@ -283,6 +283,8 @@ class MeshOut {
 const WHITE = [1, 1, 1] as const
 /** Boughs rooted below this height (unit scale) keep only their outer sprays. */
 export const LOW_BOUGH = 2.2
+/** Foliage weight that marks the inner crown shell, whose edge-on faces always dissolve (coniferMaterial.ts). */
+export const SHELL_LEAF = 0.97
 
 /**
  * Build one level of a grown tree.
@@ -442,7 +444,6 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
   const turn = (flat: Vec, angle: number, fall: number) => norm(v3(
     flat.x * Math.cos(angle) - flat.z * Math.sin(angle), -fall, flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
   for (const b of tree.boughs) {
-    if (!hero && b.order === 1) continue
     const L = b.length
     const path = (s: number) => at(b, s)
     // Bough wood under the foliage: seen from beneath and between sprays up close.
@@ -504,7 +505,8 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       const c = axis(mid.y)
       // Half the arc between this bough and the next one round the stem at this radius.
       const gapHalf = Math.max(0.2, Math.hypot(mid.x - c.x, mid.z - c.z) * Math.PI / whorlCount) * (b.order ? 0.7 : 1)
-      const mainHalf = Math.max(cardLen * 0.32, 0.3, Math.min(gapHalf * (hero ? 0.55 : 0.95), cardLen * (hero ? 0.6 : 0.9)))
+      // Short top boughs still need broad sprays, or the spire reads as bare wood.
+      const mainHalf = Math.max(cardLen * 0.32, lerp(0.3, 0.5, smooth(0.45, 0.9, b.t)), Math.min(gapHalf * (hero ? 0.55 : 0.95), cardLen * (hero ? 0.6 : 0.9)))
       const fold = hero ? lerp(0.25, 0.55, random()) : 0.4
       sprayCard(path, s0, s1, s => mainHalf * (0.6 + 0.4 * Math.sin(Math.PI * clamp01((s - s0) / (s1 - s0) * 0.85 + 0.15))),
         (b.roll - 0.5) * 0.7 + (random() - 0.5) * 0.4, fold, hero ? 3 : 2, b.tone, outer)
@@ -512,21 +514,55 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       const flat = norm(v3(tangent.x, 0, tangent.z))
       // Side sprays reach into the gap between boughs and droop, so a bough is a deep
       // drooping mass from the side, not a flat plate seen edge on.
-      const sideCount = hero ? (cardLen > 0.6 ? 2 : 1) : (cardLen > 0.8 ? 1 : 0)
+      const sideCount = hero ? (cardLen > 0.6 ? 2 : 1) : (cardLen > 0.7 ? 2 : 1)
       for (let m = 0; m < sideCount; m++) {
         const hand = (m === 0 ? 1 : -1) * (k % 2 ? 1 : -1)
         const root = path(lerp(s0, s1, lerp(0.15, 0.5, random())))
         const angle = hand * lerp(0.75, 1.2, random())
-        const length = Math.max(cardLen * 0.55, Math.min(2.4, gapHalf * lerp(0.95, 1.25, random()))) * (hero ? 1 : 1.15)
-        branchlet(root, turn(flat, angle, lerp(0.25, 0.6, random())), length, lerp(0.15, 0.35, random()),
+        const length = Math.max(cardLen * 0.55, lerp(0.3, 0.75, smooth(0.45, 0.9, b.t)), Math.min(2.4, gapHalf * lerp(0.95, 1.25, random()))) * (hero ? 1 : 1.15)
+        // Mid sprays stay flatter: each bough reads as a tier from a distance, not a curtain.
+        branchlet(root, turn(flat, angle, hero ? lerp(0.25, 0.6, random()) : lerp(0.05, 0.25, random())), length, lerp(0.15, 0.35, random()),
           hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > 1.1 ? 3 : 2)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
-      if (!low && b.t < 0.75 && (k + b.order) % (hero ? 3 : 2) === 0 && cardLen > 0.35) {
+      if (hero && !low && b.t < 0.75 && (k + b.order) % 3 === 0 && cardLen > 0.35) {
         const root = path(lerp(s0, s1, 0.55))
         const length = Math.min(1.4, cardLen * lerp(0.7, 1.0, random())) * (hero ? 1 : 1.2)
         branchlet(root, turn(flat, (random() - 0.5) * 0.6, lerp(1.1, 1.9, random())), length, 0.1,
           lerp(1.2, 1.9, random()) * (random() < 0.5 ? -1 : 1), hero ? 0.32 : 0.42, b.tone * 0.8, 2)
+      }
+    }
+  }
+  // Core shell: a closed, slowly tapering cone of dense spray well inside the crown, so
+  // neither the trunk nor the sky shows through the middle of a tree from any distance.
+  // The sprays outside it carry the outline; this only fills the gaps between them.
+  if (spec.form !== 'pine') {
+    const sides = hero ? 10 : 8
+    const yTop = H * 0.76, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
+    const rings = Math.max(3, Math.round((yTop - yBottom) / (hero ? 1.4 : 2.2)))
+    const share = spec.form === 'krum' ? 0.4 : 0.42
+    const ringAt = (k: number) => {
+      const y = lerp(yBottom, yTop, k / rings)
+      // Closes towards the top instead of ending in a flat cut.
+      const close = 1 - smooth(0.7, 1, k / rings) * 0.85
+      return { y, r: Math.max(0.12, crownRadius(y) * share * close), c: axis(y) }
+    }
+    for (let k = 0; k < rings; k++) {
+      const a0 = ringAt(k), a1 = ringAt(k + 1)
+      for (let j = 0; j < sides; j++) {
+        const t0 = (j + (k % 2) * 0.5) / sides * Math.PI * 2, t1 = (j + 1 + (k % 2) * 0.5) / sides * Math.PI * 2
+        const corner = (ring: typeof a0, t: number) => v3(ring.c.x + Math.cos(t) * ring.r, ring.y, ring.c.z + Math.sin(t) * ring.r)
+        const quad = [corner(a0, t0), corner(a0, t1), corner(a1, t1), corner(a1, t0)]
+        // The dense middle of a spray tile at the spray's own scale (a tile is about a metre
+        // of spray by half a metre across), so the texture is not stretched into streaks.
+        const faceH = a1.y - a0.y, faceW = 2 * Math.PI * (a0.r + a1.r) / 2 / sides
+        const du = Math.min(0.6, faceH * 0.9), dv = Math.min(0.45, faceW * 0.9)
+        const u0 = 0.15 + (0.75 - du) * random(), v0 = 0.5 - dv / 2 + (random() - 0.5) * 0.06
+        // Height runs along the spray's length (u), round the crown across it (v).
+        const uvs: [number, number][] = [[u0, v0], [u0, v0 + dv], [u0 + du, v0 + dv], [u0 + du, v0]]
+        const ids = quad.map((p, m) => out.vertex(p, crownNormal(p), occlusion(p) * 0.92, tint,
+          sprayUV(spec.spray, uvs[m][0], uvs[m][1]), SHELL_LEAF))
+        out.quad(ids[0], ids[3], ids[2], ids[1])
       }
     }
   }
