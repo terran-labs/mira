@@ -1,27 +1,17 @@
 import { expect, it } from 'vitest'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { forestOccupancy } from '../../src/world/terrain/forest'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { VISIT_KEEPS, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
-import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
+import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/terrain/sierraFauna/species'
+import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 
 // A visit is a walk off the shared round and back. What a player would see as a bug: a hoof that
 // skates, a body that jumps when the visit begins or ends, an animal that walks into the person
 // or the lake, or one that does not end up exactly where the rest of the room expects it.
-it.each([1, 373048])('lets the fawn visit a patient person and return to its place, seed %i', seed => {
-  const terrain = generateTerrain(seed, {
-    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
-  })
-  const sampler = new HeightSampler(terrain)
-  const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const pad = SIERRA_PAD_KEEP_OUT, trees = forestOccupancy(terrain)
-  const plan = planCreatures({
-    seed, ground, water: 0,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r),
-  }, [SIERRA_DEER_FAMILY])
+// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
+it.each(SIERRA_WORLDS)('lets the fawn visit a patient person and return to its place, seed %i, revision %i', (seed, revision) => {
+  const { ground, frame, pad, trees, world } = sierraWorld(seed, revision)
+  const plan = planCreatures(world, [homeIn(frame, SIERRA_DEER_FAMILY)])
   const herd = plan.groups[0], fawn = 1, member = herd.members[fawn]
   const scale = member.spec.scale, legs = member.spec.species.legs
   const home = { x: 0, z: 0, hx: 1, hz: 0 }, hip = { x: 0, y: 0, z: 0 }
@@ -34,7 +24,7 @@ it.each([1, 373048])('lets the fawn visit a patient person and return to its pla
   let nearest = Infinity, looked = false
   for (let frame = 0; frame < frames; frame++) {
     const t = visit.start - 1 + frame * dt
-    const label = `seed ${seed}, visit at ${second} s toward ${k}${visit.gaze ? '' : ' (stepping aside)'}, frame ${frame}`
+    const label = `seed ${seed} revision ${revision}, visit at ${second} s toward ${k}${visit.gaze ? '' : ' (stepping aside)'}, frame ${frame}`
     creaturePose(plan, 0, fawn, t, ground, pose)
     const alert = visitPose(herd, visit, t, ground, pose)
     if (alert === 1) looked = true
