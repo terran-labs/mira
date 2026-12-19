@@ -3,7 +3,7 @@
  * granite shading can read them instead of repeating the bands), where snow and glacial ice lie, and their colour.
  * Live client settings tune only how the ground looks; tree placement reads the fixed bands in elevationZones.ts.
  */
-import { Fn, If, float, max, min, mix, mx_noise_float, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, float, floor, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
@@ -119,7 +119,7 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       // Ledges on steep faces: short, broken shelves of snow on the lips of the granite's ledge bands (graniteLedge),
       // wider where the lip is wider, on faces too steep for full cover but short of sheer. Inside the snow band only,
       // thinned by scour. The sheet joints carry no snow: their contours close into loops on rounded faces and read
-      // as chalk scribbles. A shelf narrower than about two pixels fades out instead of drawing a hairline.
+      // as chalk scribbles. A shelf under about five pixels tall fades out: thinner, the wandering lip reads as a scrawl.
       const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
       const ledge = float(0).toVar()
       If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
@@ -130,10 +130,10 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         // The shelf's width on screen: its height in metres (about 0.6 of the lip) over the pixel's world footprint,
         // which the caller measures in uniform control flow. No footprint given: treat every shelf as legible.
         const pixels = bands.y.mul(bands.w).mul(0.6).div(max(float(footprint), float(1e-4)))
-        const legible = smoothstep(1.2, 2.5, pixels)
+        const legible = smoothstep(3.5, 7, pixels)
         // Broken into lengths of a few tens of metres along each lip, a different pattern on each band.
         const run = mx_noise_float(vec2(float(p.x).add(p.z).mul(0.035), bands.z.mul(1.73)))
-        ledge.assign(shelf.mul(legible).mul(smoothstep(-0.25, 0.15, run)).mul(face).mul(band).mul(float(ledges))
+        ledge.assign(shelf.mul(legible).mul(smoothstep(0.05, 0.35, run)).mul(face).mul(band).mul(float(ledges))
           .mul(float(1).sub(scour.mul(0.7))).mul(smoothstep(-0.35, 0.25, float(mid))))
       })
       const cover = max(gentleCover, ledge).toVar()
@@ -191,6 +191,34 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
   })()
 }
 
+/** A cell's two random numbers, 0..1. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const cellHash = (g: any) => sin(vec2(g.dot(vec2(127.1, 311.7)), g.dot(vec2(269.5, 183.3)))).mul(43758.5453).fract()
+
+/**
+ * Broken stones (#762): jittered cells `size` metres across at `at`. Returns vec3(distance to the cell's own point,
+ * distance to the border with the next cell, both in metres, and the cell's random number). Nine cells, no texture.
+ */
+const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
+  const cellAt = vec2(at).div(size).toVar()
+  const cell = floor(cellAt).toVar()
+  const fr = cellAt.sub(cell).toVar()
+  const f1 = float(9).toVar(), f2 = float(9).toVar(), id = float(0).toVar()
+  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
+    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
+      const off = vec2(float(i), float(j))
+      const h = cellHash(cell.add(off)).toVar()
+      const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
+      const d2 = r.dot(r).toVar()
+      f2.assign(min(f2, max(f1, d2)))
+      id.assign(select(d2.lessThan(f1), h.x, id))
+      f1.assign(min(f1, d2))
+    })
+  })
+  const near: GroundNode = f1.sqrt().toVar()
+  return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
+}, { at: 'vec2', size: 'float', return: 'vec3' })
+
 /**
  * Talus and scree (#762): broken granite below the walls and on the bare ground of the alpine band, readable at
  * three distances without a texture:
@@ -201,7 +229,7 @@ export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: Gro
  * Returns vec4(colour, amount).
  */
 export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, normal: GroundNode, cavity: GroundNode,
-  mid: GroundNode, fine: GroundNode): GroundNode {
+  mid: GroundNode, fine: GroundNode, cells = true): GroundNode {
   return Fn(() => {
     const w = vec4(weights)
     const up = vec3(normal)
@@ -226,10 +254,16 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       const near = float(1).sub(smoothstep(30, 90, vec3(p).sub(vec3(eye)).length())).toVar()
       const gaps = float(1).toVar()
       If(near.greaterThan(0.001), () => {
-        // Stones about a metre across: crisp edges, a dark gap where two meet.
-        const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
-        const pebbles = mx_noise_float(xz.mul(3.1).add(vec2(1.9, 8.2)))
-        gaps.assign(mix(float(1), smoothstep(-0.18, -0.06, stones).mul(smoothstep(-0.5, -0.2, pebbles).mul(0.35).add(0.65)), near))
+        if (cells) {
+          // Broken stones about a metre across (nine cells): a dark joint where two meet, each its own tone.
+          const c = vec3(stoneCells(xz, float(0.95)))
+          const joint = smoothstep(0.03, 0.11, c.y)
+          gaps.assign(mix(float(1), joint.mul(c.z.mul(0.45).add(0.7)), near))
+        } else {
+          // Lean tiers: one noise tap, softer.
+          const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
+          gaps.assign(mix(float(1), smoothstep(-0.18, -0.06, stones).mul(0.35).add(0.65), near))
+        }
       })
       const tone = smoothstep(-0.45, 0.45, streak.mul(0.6).add(blocks.mul(0.4)))
       col.assign(mix(vec3(0.2, 0.2, 0.19), vec3(0.5, 0.49, 0.46), tone).mul(mix(float(0.3), float(1), gaps)))

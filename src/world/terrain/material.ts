@@ -2679,7 +2679,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               // From the montane band up only: the valley floor, its strand and banks keep the land colour.
               out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
               // Talus and scree below the walls, and the stony fell-field of the alpine band.
-              const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine))
+              const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile))
               out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
             })
             const zs = vec4(zoneSnowCover)
