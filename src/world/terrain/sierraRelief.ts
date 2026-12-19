@@ -300,9 +300,10 @@ function planeHeight(p: Plane, t: number, along: number): number {
   if (t < -p.apron) return 0
   if (t < 0) { const u = 1 + t / p.apron; return apronH * u * Math.sqrt(u) }
   if (p.kind === Face.Scree) return apronH + t * p.grade
-  let h = apronH + t * p.grade
+  const grade = p.grade * (.7 + .6 * noise(along / 170 + 31, p.salt * .37, p.salt, 0))
+  let h = apronH + t * grade
   // A ledge at height L of width W: min(f(t), max(L, f(t - W))).
-  for (const ledge of p.ledges) h = Math.min(h, Math.max(ledge.at, apronH + (t - ledge.width) * p.grade))
+  for (const ledge of p.ledges) h = Math.min(h, Math.max(ledge.at, apronH + (t - ledge.width) * grade))
   return h
 }
 
@@ -341,7 +342,7 @@ export function makeGlacialLandform(seed: number) {
       nx: n.x, nz: n.z, d, kind,
       apron: kind === Face.Ramp ? 0 : 45 + 85 * next(),
       grade: kind === Face.Ramp ? .2 + .06 * next() : kind === Face.Scree ? 2.2 + .9 * next() : 5 + 4 * next(),
-      ledges: [], bow: 1 / (1600 + 2600 * next()), wander: 10 + 22 * next(), salt: 7800 + salt,
+      ledges: [], bow: 1 / (1600 + 2600 * next()), wander: 10 + 22 * next(), salt: (seed + 7800 + salt) | 0,
     }
     if (kind === Face.Ramp) plane.bench = { height: 60 + 60 * next(), width: 30 + 40 * next(), grade: 5 + 3 * next() }
     if (kind === Face.Stepped) {
@@ -365,7 +366,11 @@ export function makeGlacialLandform(seed: number) {
 
   // The central peak stands well back from the lake. Long ridgelines fall from it to the
   // valley at driving grades: their tops are the roads to the crest.
-  const away = unit(next() - .5, next() - .5)
+  // Players arrive looking north across the lake (the darkroom's lake pose looks along VIEW).
+  // Keep the central peak out of that cone; the view gets its own composed massifs below.
+  const VIEW = unit(156.9, -865.9)
+  let away = unit(next() - .5, next() - .5)
+  for (let k = 0; k < 8 && away.x * VIEW.x + away.z * VIEW.z > .25; k++) away = unit(next() - .5, next() - .5)
   const cd = 820 + 160 * next()
   const central = { x: lake.x + away.x * cd, z: lake.z + away.z * cd / .72 }
   {
@@ -403,8 +408,84 @@ export function makeGlacialLandform(seed: number) {
     }
   }
 
-  // Lesser massifs: blocks with sheer faces and notched crests, horns, and domes.
+  // The view from the arrival shelf: a great wall ahead, a nearer massif or dome to one side
+  // and, through the gap between them, a far horn. Bearings are set by their tangents.
   const placed: { x: number; z: number; radius: number }[] = [{ x: central.x, z: central.z, radius: 260 }]
+  const eye = { x: 1.7, z: -4.2 }
+  const bearing = (tan: number) => unit(VIEW.x - VIEW.z * tan, VIEW.z + VIEW.x * tan)
+  const facing = (to: Pt) => {
+    // The joint normal (either sign) closest to facing the given direction.
+    let best = JOINTS[0], score = -2
+    for (const j of JOINTS) for (const n of [j, { x: -j.x, z: -j.z }]) {
+      const d = n.x * to.x + n.z * to.z
+      if (d > score) { score = d; best = n }
+    }
+    return best
+  }
+  {
+    const sideSign = next() < .5 ? -1 : 1
+    const aDir = bearing(sideSign * (.05 + .25 * next()))
+    const aDist = 860 + 220 * next(), aRadius = 270 + 80 * next()
+    const a = { x: eye.x + aDir.x * aDist, z: eye.z + aDir.z * aDist }
+    const front = facing({ x: -aDir.x, z: -aDir.z })
+    const side = { x: -front.z, z: front.x }
+    const top = 430 + 140 * next()
+    const planes = [
+      makePlane(front, aRadius * .75, next() < .6 ? Face.Sheer : Face.Stepped),
+      makePlane({ x: -front.x, z: -front.z }, aRadius, Face.Scree),
+      makePlane(side, aRadius * (1 + .2 * next()), next() < .5 ? Face.Sheer : Face.Stepped),
+      makePlane({ x: -side.x, z: -side.z }, aRadius * (1 + .2 * next()), next() < .5 ? Face.Scree : Face.Stepped),
+    ]
+    massifs.push({
+      x: a.x, z: a.z, reach: aRadius * 1.6 + 140, planes, top, fall: .15 + .3 * next(),
+      ridge: [{ x: -side.x * aRadius * .5, z: -side.z * aRadius * .5 }, { x: side.x * aRadius * .5, z: side.z * aRadius * .5 }],
+      notch: 16 + 26 * next(), notchSalt: 7290, skirt: { height: 50 + 40 * next(), reach: aRadius },
+      corner: 0, shoulder: { height: 0, width: 1 },
+    })
+    placed.push({ x: a.x, z: a.z, radius: aRadius })
+    // The flank: a dome with its plucked face to the lake, or a buttressed block.
+    const bDir = bearing(-sideSign * (.75 + .45 * next()))
+    const bDist = 600 + 220 * next(), bRadius = 220 + 80 * next()
+    const b = { x: eye.x + bDir.x * bDist, z: eye.z + bDir.z * bDist }
+    if (next() < .5) {
+      massifs.push({
+        x: b.x, z: b.z, reach: bRadius * 1.4, planes: [], top: 1e4, fall: 0, ridge: [{ x: 0, z: 0 }, { x: 0, z: 0 }], notch: 0, notchSalt: 0,
+        skirt: { height: 0, reach: 1 }, corner: 0, shoulder: { height: 0, width: 1 },
+        dome: { ux: -bDir.x, uz: -bDir.z, ru: bRadius, rv: bRadius * (.8 + .2 * next()), h: 300 + 90 * next(), shells: 3 + Math.floor(next() * 2), pluck: .35 + .2 * next() },
+      })
+    } else {
+      const bFront = facing({ x: -bDir.x, z: -bDir.z }), bSide = { x: -bFront.z, z: bFront.x }
+      massifs.push({
+        x: b.x, z: b.z, reach: bRadius * 1.6 + 140, top: 330 + 120 * next(), fall: .3 + .4 * next(),
+        planes: [
+          makePlane(bFront, bRadius * .8, Face.Stepped), makePlane({ x: -bFront.x, z: -bFront.z }, bRadius, Face.Scree),
+          makePlane(bSide, bRadius, Face.Sheer), makePlane({ x: -bSide.x, z: -bSide.z }, bRadius, Face.Scree),
+        ],
+        ridge: [{ x: -bSide.x * bRadius * .4, z: -bSide.z * bRadius * .4 }, { x: bSide.x * bRadius * .4, z: bSide.z * bRadius * .4 }],
+        notch: 10 + 20 * next(), notchSalt: 7291, skirt: { height: 40 + 40 * next(), reach: bRadius }, corner: 0, shoulder: { height: 0, width: 1 },
+      })
+    }
+    placed.push({ x: b.x, z: b.z, radius: bRadius })
+    // The far horn stands in the gap, well behind both.
+    const hDir = bearing(-sideSign * (.3 + .2 * next()))
+    const hDist = 1500 + 300 * next()
+    const hx = eye.x + hDir.x * hDist, hz = eye.z + hDir.z * hDist
+    const hornTop = 420 + 120 * next()
+    massifs.push({
+      x: hx, z: hz, reach: 420, planes: footprint(facing({ x: -hDir.x, z: -hDir.z }), 170, 140, .7),
+      top: hornTop, fall: 1.2, ridge: [{ x: 0, z: 0 }, { x: 0, z: 0 }],
+      horn: { x: 0, z: 0, h: hornTop + 220 + 140 * next(), faces: hornFaces() },
+      notch: 0, notchSalt: 7292, skirt: { height: 60, reach: 260 }, corner: 0, shoulder: { height: 0, width: 1 },
+    })
+    placed.push({ x: hx, z: hz, radius: 200 })
+  }
+  // Keep the sky open over the view between the wall ahead and the flank.
+  const inView = (x: number, z: number, radius: number) => {
+    const dx = image(x - eye.x), dz = image(z - eye.z), d = norm2(dx, dz)
+    if (d > 1400) return false
+    const ahead = (dx * VIEW.x + dz * VIEW.z) / d
+    return ahead > .55 - radius / Math.max(d, 1) * .5
+  }
   let closeWall = false
   for (let tries = 0; tries < 400 && placed.length < 13; tries++) {
     const x = (next() * 2 - 1) * NOMINAL_HALF, z = (next() * 2 - 1) * NOMINAL_HALF
@@ -414,6 +495,7 @@ export function makeGlacialLandform(seed: number) {
     const close = lakeGap < 430
     if (lakeGap < 270 || (close && closeWall)) continue
     if (placed.some(p => norm2(image(x - p.x), image(z - p.z)) < p.radius + radius + 70 + 140 * r(900 + tries))) continue
+    if (inView(x, z, radius)) continue
     const armHit = massifs.some(m => m.slope && segmentDistance(image(x - m.x), image(z - m.z), m.ridge[0], m.ridge[1]) < radius + 140)
     if (armHit) continue
     if (close) closeWall = true
