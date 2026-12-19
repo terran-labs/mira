@@ -25,6 +25,14 @@ export const zoneSnowAspect = defineParam({
 export const zoneIceLine = defineParam({
   ...G, id: 'zones.iceLine', label: 'Glacial ice line (share of summit)', default: ZONE_BANDS.ice, min: 0.3, max: 1.2, step: 0.01,
 })
+/** Snow on the ledges of steep faces: 0 none, 1 every break in the rock above the snow line holds a band. */
+export const zoneLedgeSnow = defineParam({
+  ...G, id: 'zones.ledgeSnow', label: 'Snow on steep-face ledges', default: 0.75, min: 0, max: 1, step: 0.05,
+})
+/** Height between ledge bands on steep faces, metres. */
+export const zoneLedgeSpacing = defineParam({
+  ...G, id: 'zones.ledgeSpacing', label: 'Ledge spacing on steep faces (m)', default: 7, min: 2, max: 30, step: 0.5,
+})
 /** Steepest slope (1 - normal.y) that still holds snow fully; above it snow thins to nothing. */
 export const zoneSnowHold = defineParam({
   ...G, id: 'zones.snowHold', label: 'Steepest slope that holds snow (1 - up)', default: 0.45, min: 0.05, max: 0.7, step: 0.01,
@@ -74,6 +82,7 @@ export function zoneWeights(p: GroundNode, normal: GroundNode, summit: GroundNod
 export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode,
   line: GroundNode, softness: GroundNode, aspect: GroundNode, iceLine: GroundNode, hold: GroundNode, scourAmount: GroundNode,
+  ledges: GroundNode = float(0.75), ledgeSpacing: GroundNode = float(7),
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -103,7 +112,15 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const held = float(1).sub(smoothstep(holdLimit.mul(0.7), holdLimit.add(0.12), slope)).toVar()
       // Soft drift edges broken by fine noise; full cover deep inside the band.
       const raw = band.mul(held).sub(scour.mul(0.85)).toVar()
-      const cover = smoothstep(0.12, 0.62, raw.add(float(fine).mul(0.09)).add(float(mid).mul(0.06))).toVar()
+      const gentleCover = smoothstep(0.12, 0.62, raw.add(float(fine).mul(0.09)).add(float(mid).mul(0.06))).toVar()
+      // Ledges on steep faces: thin bands of snow every few metres of height along the rock's breaks, broken by noise,
+      // on faces too steep for full cover but short of sheer. Only inside the snow band, thinned by scour.
+      const strata = float(p.y).div(float(ledgeSpacing)).add(float(broad).mul(0.9)).add(float(mid).mul(0.45)).fract().toVar()
+      const stripe = smoothstep(0.0, 0.07, strata).mul(float(1).sub(smoothstep(0.16, 0.34, strata)))
+      const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope)))
+      const ledge = stripe.mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
+        .mul(smoothstep(-0.25, 0.35, float(fine).add(float(mid).mul(0.5)))).toVar()
+      const cover = max(gentleCover, ledge).toVar()
       // Ice: high, nearly flat and cupped, under the snow's top.
       const ice = smoothstep(float(iceLine).sub(0.03), float(iceLine).add(0.06), shifted)
         .mul(float(1).sub(smoothstep(0.03, 0.14, slope))).mul(smoothstep(0.0, 0.35, hollow.add(float(broad).mul(0.15)).add(0.1)))
