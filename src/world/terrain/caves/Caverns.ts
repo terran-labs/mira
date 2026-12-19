@@ -167,17 +167,20 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
 
 /**
  * A mesh as a clipmap inset (clipmapField.ts): its positions, and `insetFrame` = its geometric
- * normal and the share of the atlas's volcanic, cavity and road to take (1 where the vertex lies at
- * or below the carved ground the atlas holds, 0 where it stands a metre or more over the carved pit,
- * whose values describe the pit, not this surface). Positions are metres from (wx, 0, wz).
+ * normal and the share of the atlas's volcanic, cavity and road to take (1 within 1.5 m of the carved
+ * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
+ * surface). Positions are metres from (wx, 0, wz).
  */
 function insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
   sampler: HeightSampler, wx: number, wz: number): THREE.BufferGeometry {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
+    // Only over the pit itself: the carve also sinks a broad ring round it by up to 1.2 m
+    // (cavernLayout.ts RING_DEPTH), where the atlas still describes this surface well enough; taking
+    // nothing there drew the whole ring pale (a smooth dome round the first shelter, #762).
     const over = positions[i * 3 + 1] - sampler.heightAt(wx + positions[i * 3], wz + positions[i * 3 + 2])
-    const t = Math.min(1, Math.max(0, over))
+    const t = Math.min(1, Math.max(0, (over - 1.5) / 1.5))
     frame[i * 4] = normals[i * 3]; frame[i * 4 + 1] = normals[i * 3 + 1]; frame[i * 4 + 2] = normals[i * 3 + 2]
     frame[i * 4 + 3] = 1 - t * t * (3 - 2 * t)
   }
