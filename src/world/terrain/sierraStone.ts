@@ -19,32 +19,39 @@ function jointGroup(joint: GroundNode, salt: number) {
   const foot = hash(row.mul(8).add(strip).add(salt * 31).toUint()).toVar()
   const head = hash(next.mul(8).add(strip).add(salt * 31).toUint()).toVar()
   const t = height.fract().toVar()
-  const drift = mix(foot, head, t).toVar()
+  const drift = mix(foot, head, smoothstep(0, 1, t)).toVar()
   const reach = smoothstep(0.13, 0.63, drift).toVar()
-  const edge = phase.fract().sub(0.5).sub(block.sub(0.5).mul(0.38))
+  const u = phase.fract().toVar()
+  const edge = u.sub(0.5).sub(block.sub(0.5).mul(0.38))
     .sub(drift.sub(0.5).mul(0.24)).toVar()
-  const pixel = float(joint.z).add(float(joint.w).mul(0.24)).toVar()
+  // Easing the shared drift increases its maximum projected slope to 0.36.
+  const pixel = float(joint.z).add(float(joint.w).mul(0.36)).toVar()
   const core = jointInk(edge.abs(), pixel, block.mul(0.012).add(0.010)).mul(reach)
 
-  // The joint bounds the raised slab. Its ramp eases into the parent face
-  // well inside the strip. The oblique scarp ends within that same slab.
-  const below = t.sub(block.mul(0.21).add(0.28)).add(edge.mul(block.sub(0.5).mul(0.96))).toVar()
-  const ledgePixel = float(joint.w).add(pixel.mul(0.48)).toVar()
-  const faceFilter = float(1).sub(smoothstep(0.13, 0.39, max(pixel, ledgePixel))).toVar()
-  const slab = smoothstep(-0.015, 0.065, edge)
-    .mul(float(1).sub(smoothstep(0.10, block.mul(0.042).add(0.139), edge)))
-    .mul(reach).mul(faceFilter).toVar()
-  // A recessed face under the scarp and a brighter upper face share an edge.
-  // Keep a broad colour cue when the narrow opening is smaller than a pixel.
-  const fall = smoothstep(-0.14, -0.062, below)
-    .mul(float(1).sub(smoothstep(-0.034, 0.012, below)))
-  const plane = smoothstep(-0.012, 0.083, below)
-    .mul(float(1).sub(smoothstep(0.19, 0.36, below)))
-  const shadow = max(core.mul(0.33), slab.mul(fall).mul(0.36))
-  const tone = slab.mul(plane.mul(0.21).sub(fall.mul(0.12)))
+  // Broad opposed planes occupy both sides of the offset hinge. Ease to the
+  // native face at strip boundaries, with no repeated dark grid at the joins.
+  const margin = min(u, float(1).sub(u))
+  const face = smoothstep(0.012, 0.115, margin)
+    .mul(float(1).sub(smoothstep(0.23, 0.58, pixel))).toVar()
+  const hinge = smoothstep(-0.095, 0.125, edge).sub(0.5)
+  const tilt = mix(block, drift, 0.52).sub(0.5).toVar()
+  const tone = face.mul(hinge.mul(tilt.mul(0.50).add(0.068)).add(tilt.mul(0.075)))
+  const plane = face.mul(edge.mul(tilt.mul(9).add(0.70)).sub(edge.abs().mul(1.15)))
+
+  // An oblique scarp cuts a short recess across the hinge. Taper it before
+  // the row ends even when its strike puts the recess near a row boundary.
+  const below = t.sub(block.mul(0.24).add(0.33)).add(edge.mul(block.sub(0.5).mul(0.92))).toVar()
+  const ledgePixel = float(joint.w).add(pixel.mul(0.46))
+  const rowFade = smoothstep(0.02, 0.13, t).mul(float(1).sub(smoothstep(0.79, 0.97, t)))
+  const recess = smoothstep(-0.12, -0.051, below)
+    .mul(float(1).sub(smoothstep(-0.025, 0.026, below)))
+    .mul(float(1).sub(smoothstep(0.053, block.mul(0.11).add(0.16), edge.abs())))
+    .mul(face).mul(reach).mul(rowFade)
+    .mul(float(1).sub(smoothstep(0.10, 0.34, ledgePixel))).toVar()
+  const shadow = max(core.mul(0.23), recess.mul(0.37))
   // Metres of shading relief. This only bends the lighting normal.
-  const relief = slab.mul(plane.mul(1.35).sub(fall.mul(0.72))).sub(core.mul(0.16))
-  return vec3(shadow, tone, relief)
+  const relief = plane.sub(recess.mul(1.38)).sub(core.mul(0.13))
+  return vec3(shadow, tone.sub(recess.mul(0.09)), relief)
 }
 
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
