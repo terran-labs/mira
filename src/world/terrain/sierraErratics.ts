@@ -312,11 +312,13 @@ export function createSierraErraticMaterial(options: { shore?: boolean } = {}): 
   })().toVar()
   const quartz = nodeSmoothstep(0.57, 0.79, grain).mul(near)
   const cleavage = nodeSmoothstep(0.71, 0.91, fastNoise3(p.mul(vec3(2.0, 6.3, 2.05))).mul(0.5).add(0.5))
+  // Shore granite: mid grey with broad warm and cool patches, as the reference's lakeside boulders.
   const tone = options.shore
-    ? mix(color(0x8b8d8f), color(0xa49a8b), fastNoise3(p.mul(0.23)).mul(0.5).add(0.5))
+    ? mix(color(0x76787a), color(0x8a8377), fastNoise3(p.mul(0.23)).mul(0.5).add(0.5))
     : color(0x9b9a8e)
-  const dry = mix(options.shore ? color(0x5c5a55) : color(0x55544d), tone, patches).mul(float(1).sub(cleavage.mul(0.39)))
-  const feldspar = mix(dry, color(0xd3cbb6), quartz.mul(0.21))
+  const dry = mix(options.shore ? color(0x4a4844) : color(0x55544d), tone, patches).mul(float(1).sub(cleavage.mul(0.39)))
+  // Fewer bright crystals on the shore stones: at 0.21 they read as white speckle.
+  const feldspar = mix(dry, color(0xd3cbb6), quartz.mul(options.shore ? 0.07 : 0.21))
   const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(options.shore ? 0.12 : 0.56)
   const wet = float(1).sub(nodeSmoothstep(0.11, 0.61, p.y.add(patches.sub(0.5).mul(0.24))))
   const surface = mix(feldspar, color(0x77795d), lichen).mul(float(1).sub(wet.mul(0.36)))

@@ -134,7 +134,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     if (boulders.length >= SIERRA_SHORE_BOULDER_CAP) return
     const sx = s * lerp(1.0, 1.32, unit(bits, 3))
     const sz = s * lerp(0.78, 1.0, unit(bits, 13))
-    const sy = s * lerp(0.56, 0.82, unit(bits, 23))
+    // Tall enough to stand proud: about two thirds as high as it is wide once seated.
+    const sy = s * lerp(0.8, 1.1, unit(bits, 23))
     const radius = SHORE_STONE_REACH * Math.max(sx, sz)
     if (!siteClear(x, z, radius)) return
     if (forest.overlaps(x, z, radius, 0.9)) return
