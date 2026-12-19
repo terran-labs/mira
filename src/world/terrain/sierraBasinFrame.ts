@@ -52,6 +52,47 @@ export interface SierraBasinFrame {
   shapeCoords(local: Pt): Pt
   /** Seeded lake stretch, along and across the axis (1 at revision 0). */
   readonly stretch: { along: number; across: number }
+  /** A sheer granite buttress on the far or side shore, facing the pad, inside the opening
+   * view (revision 1 only, null at 0). foot: world centre of the face's foot and its ground
+   * height; facing: world unit vector from the face toward the pad; width along the face,
+   * depth behind it and height above the foot, metres. A home for a lakeside rock shelter. */
+  readonly buttress: Buttress | null
+}
+
+export interface Buttress {
+  foot: Pt & { y: number }
+  facing: Pt
+  width: number
+  depth: number
+  height: number
+  /** The same in local basin coordinates, for the height function. */
+  local: { foot: Pt; facing: Pt; ribAt: number; ribWidth: number; ribDepth: number; bow: number; towers: number[] }
+}
+
+/** Height of the buttress above its foot level at a local point, or -Infinity outside it. A
+ * face leaning at grade 3.2 behind a short talus foot, a slightly bowed plan with one broad
+ * rib, steep flanks, two or three broad crest towers and a back slope. */
+export function buttressHeight(b: Buttress, local: Pt): number {
+  const l = b.local, nx = l.facing.x, nz = l.facing.z
+  const dx = local.x - l.foot.x, dz = local.z - l.foot.z
+  const along = -dx * nz + dz * nx
+  const half = b.width / 2
+  if (Math.abs(along) > half + 260 || dx * nx + dz * nz > 80) return -Infinity
+  // Distance behind the face; the face bows out and carries one broad rib.
+  const rib = l.ribDepth * (1 - smooth(l.ribWidth * .25, l.ribWidth * .5, Math.abs(along - l.ribAt)))
+  const t = -(dx * nx + dz * nz) + l.bow * along * along - rib
+  if (t > b.depth + 260) return -Infinity
+  const apron = 26, apronH = .42 * apron
+  let face: number
+  if (t < -apron) face = 0
+  else if (t < 0) { const u = 1 + t / apron; face = apronH * u * Math.sqrt(u) }
+  else face = apronH + 3.2 * t
+  // Crest: broad towers (at least 50 m wide) on a top falling gently to the back.
+  let crest = b.height * (1 - .18 * clamp(t / b.depth))
+  for (const at of l.towers) crest += 30 * (1 - smooth(25, 60, Math.abs(along - at)))
+  const flank = crest - 1.7 * Math.max(0, Math.abs(along) - half)
+  const back = crest - .9 * Math.max(0, t - b.depth)
+  return Math.min(face, flank, back)
 }
 
 // Local layout shared with the basin pass and today's coordinates.
@@ -181,5 +222,41 @@ function buildFrame(seed: number, seeded: boolean, glacial: boolean, size: numbe
     outlet: { ...toWorld(outletLocal), flowX: inflow.x, flowZ: inflow.z },
     nearShore: { ...eye, y: EYE_LOCAL.y },
     view: { eye, dirX: view.x, dirZ: view.z },
+    buttress: seeded ? placeButtress(r, insideAt, shape, wet, shapeCoords, toWorld, dirToWorld) : null,
   }
+}
+
+/** Seeded search for the buttress foot: 8 to 24 degrees off the view centre (the pad faces
+ * the lake centre, local -z), 200 to 340 m from the pad, at least 35 m inland. */
+function placeButtress(r: (i: number) => number, insideAt: (l: Pt) => number,
+  shape: (x: number, z: number) => number, wet: { inside: number }, shapeCoords: (l: Pt) => Pt,
+  toWorld: (l: Pt) => Pt, dirToWorld: (l: Pt) => Pt): Buttress | null {
+  const side = r(300) < .5 ? -1 : 1
+  const tans = [.14, .2, .25, .3, .33, .36, .4, .42, .45], dists = [300, 260, 330, 230, 340, 200, 280, 310]
+  const candidates: { tan: number; dist: number; key: number }[] = []
+  tans.forEach((tan, i) => dists.forEach((dist, j) => candidates.push({ tan, dist, key: r(310 + i * 7 + j) })))
+  candidates.sort((a, b) => a.key - b.key)
+  for (const c of candidates) {
+    for (const sgn of [side, -side]) {
+      const l = Math.sqrt(1 + c.tan * c.tan), dir = { x: sgn * c.tan / l, z: -1 / l }
+      const foot = { x: PAD_LOCAL.x + dir.x * c.dist, z: PAD_LOCAL.z + dir.z * c.dist }
+      if (insideAt(foot) > -35) continue
+      // Dry ground in front of the face, so the foot can be reached along the shore.
+      const front = (m: number) => ({ x: foot.x - dir.x * m, z: foot.z - dir.z * m })
+      if (insideAt(front(20)) > -8 || insideAt(front(40)) > -2) continue
+      // The ground under the foot, from the lake shape alone: 4 to 25 m above the water.
+      const sc = shapeCoords(foot), y = shape(sc.x, sc.z)
+      if (y < 4 || y > 25) continue
+      const facing = { x: -dir.x, z: -dir.z }
+      const width = 160 + 100 * r(330), depth = 120 + 80 * r(331), height = 120 + 100 * r(332)
+      const towers = [(r(333) - .5) * width * .5]
+      if (r(334) < .7) towers.push(towers[0] + (r(335) < .5 ? -1 : 1) * (70 + 50 * r(336)))
+      const local = {
+        foot, facing, ribAt: (r(337) - .5) * width * .6, ribWidth: 60 + 50 * r(338), ribDepth: 12 + 14 * r(339),
+        bow: 1 / (900 + 1400 * r(340)), towers,
+      }
+      return { foot: { ...toWorld(foot), y }, facing: dirToWorld(facing), width, depth, height, local }
+    }
+  }
+  return null
 }
