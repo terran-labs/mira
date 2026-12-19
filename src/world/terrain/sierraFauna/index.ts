@@ -158,8 +158,9 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   clear?: (x: number, z: number, radius: number) => boolean): {
   update(seconds: number): void
   dispose(): void
-  /** The shared plan the walking animals follow, for tools and the lab. */
+  /** The shared plans the deer and the small animals follow, for tools and the lab. */
   creatures: CreaturePlan
+  smallCreatures: CreaturePlan
 } {
   const { scene, camera } = game
   const land = ground
@@ -375,5 +376,5 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     group.clear()
   }
   update(0)
-  return { update, dispose, creatures: plan }
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan }
 }
