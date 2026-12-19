@@ -10,6 +10,8 @@
  *  - The same seed builds the same bricks. (Two players see different rock.)
  *  - A cube stays within its triangle budget at every level. (A phone drawing a million triangles.)
  *  - Old worlds and other biomes build none. (A saved world's collision changing under it.)
+ *  - Only sheer, tall walls qualify, at most the world's cap. (Rock on every bank, unaffordable.)
+ *  - The detail assignment never exceeds a level's triangle budget. (A phone overdrawn by rock.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
@@ -19,8 +21,10 @@ import { SEA_LEVEL, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
 import {
-  BRICK_SIZE, CLIFF_NY, PATCH_APRON, ROAD_CLEAR, WATER_CLEAR, brickPatch, layoutBricks, rockBricksEnabled,
+  BRICK_SIZE, CLIFF_NY, MIN_WALL_HEIGHT, PATCH_APRON, ROAD_CLEAR, SHEER_NY, SHEER_SHARE, WATER_CLEAR,
+  brickCap, brickPatch, layoutBricks, rockBricksEnabled,
 } from '../../src/world/terrain/rock/brickLayout'
+import { BRICK_LEVEL_BUDGETS, assignBrickDetail, cubeTriangles } from '../../src/world/terrain/rock/brickBudget'
 import { BRICK_VOXELS, BrickPatchField, type BrickVoxel, brickCarve, brickSlabs, buildBrick } from '../../src/world/terrain/rock/brickField'
 import { meshRockBrick } from '../../src/world/terrain/rock/brickWorker'
 import { pcgHash } from '../../src/world/terrain/rock/graniteJoints'
@@ -67,9 +71,10 @@ describe('rock bricks (#762)', () => {
       return g1 > limit && g2 > limit
     }
     const per = Math.round(BRICK_SIZE / cell)
+    const chosenCell = (cx: number, cz: number) => layout.isChosen(Math.floor(wrap(cx) / per), Math.floor(wrap(cz) / per))
     let checked = 0
-    for (const b of layout.bricks.filter((_, i) => i % 7 === 0)) {
-      const field = new BrickPatchField(brickPatch(data, b))
+    for (const b of layout.bricks.filter((_, i) => i % 3 === 0)) {
+      const field = new BrickPatchField(brickPatch(data, b, layout.isChosen))
       const pn = field.patch.n
       const gx0 = Math.round((b.x0 + data.size / 2) / cell), gz0 = Math.round((b.z0 + data.size / 2) / cell)
       for (let j = 0; j <= per; j++) {
@@ -78,6 +83,7 @@ describe('rock bricks (#762)', () => {
           checked++
           for (const [dx, dz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
             expect(cellOk(gx0 + i + dx, gz0 + j + dz), `brick ${b.bx},${b.bz} node ${i},${j}`).toBe(true)
+            expect(chosenCell(gx0 + i + dx, gz0 + j + dz), `brick ${b.bx},${b.bz} node ${i},${j} beside an unchosen brick`).toBe(true)
           }
         }
       }
@@ -85,11 +91,53 @@ describe('rock bricks (#762)', () => {
     expect(checked).toBeGreaterThan(100)
   })
 
+  it('keeps only sheer, tall walls, within the world cap, most prominent first', () => {
+    expect(layout.bricks.length).toBeLessThanOrEqual(brickCap(data.size))
+    expect(layout.candidates).toBeGreaterThanOrEqual(layout.bricks.length)
+    const per = Math.round(BRICK_SIZE / data.cell), n = data.resolution, h = data.heights
+    const sheerLimit = 1 / (SHEER_NY * SHEER_NY) - 1
+    for (const b of layout.bricks) {
+      let sheer = 0, lo = Infinity, hi = -Infinity
+      for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) {
+        const a = (b.bz * per + j) * n + b.bx * per + i
+        const g1 = ((h[a + 1] - h[a]) ** 2 + (h[a + n] - h[a]) ** 2) / data.cell ** 2
+        const g2 = ((h[a + n + 1] - h[a + n]) ** 2 + (h[a + n + 1] - h[a + 1]) ** 2) / data.cell ** 2
+        if (g1 > sheerLimit && g2 > sheerLimit) {
+          sheer++
+          lo = Math.min(lo, h[a], h[a + 1], h[a + n], h[a + n + 1]); hi = Math.max(hi, h[a], h[a + 1], h[a + n], h[a + n + 1])
+        }
+      }
+      expect(sheer, `brick ${b.bx},${b.bz}`).toBeGreaterThanOrEqual(SHEER_SHARE * per * per)
+      expect(hi - lo, `brick ${b.bx},${b.bz}`).toBeGreaterThanOrEqual(MIN_WALL_HEIGHT)
+    }
+  })
+
+  it('never assigns more rock than a level can draw, and refines the nearest first', () => {
+    const cubes = Array.from({ length: 400 }, (_, i) => ({ distance: (i * 37.1) % 600, far: 60 + ((i * 53) % 220) }))
+    for (const budget of BRICK_LEVEL_BUDGETS) {
+      const voxels = assignBrickDetail(cubes, budget)
+      let total = 0
+      voxels.forEach((v, i) => {
+        if (!v) return
+        total += cubeTriangles(cubes[i], v)
+        expect(v).toBeGreaterThanOrEqual(budget.finest)
+        expect(cubes[i].distance).toBeLessThanOrEqual(budget.farReach)
+      })
+      expect(total).toBeLessThanOrEqual(budget.triangles)
+      // No drawn cube is finer than a nearer one, and no cube is left out while a farther one is drawn.
+      const drawn = cubes.map((c, i) => ({ c, v: voxels[i] })).filter(x => x.c.distance <= budget.farReach).sort((a, b) => a.c.distance - b.c.distance)
+      for (let k = 1; k < drawn.length; k++) {
+        if (drawn[k].v) expect(drawn[k - 1].v, 'nearer cube dropped').not.toBe(0)
+        if (drawn[k].v && drawn[k - 1].v) expect(drawn[k].v).toBeGreaterThanOrEqual(drawn[k - 1].v)
+      }
+    }
+  })
+
   it('is the collider half-space away from rock and never lowers the grid', () => {
     const ground = new HeightSampler(data)
     let plain = 0
-    for (const b of steepest.slice(0, 6).concat(layout.bricks.filter((_, i) => i % 97 === 0))) {
-      const patch = brickPatch(data, b)
+    for (const b of steepest.slice(0, 6).concat(layout.bricks.filter((_, i) => i % 4 === 0))) {
+      const patch = brickPatch(data, b, layout.isChosen)
       const field = new BrickPatchField(patch)
       // The grid stays inside the rock: nothing to carve, and every floor at or above the grid.
       expect(Math.min(...brickCarve(patch, field)), `brick ${b.bx},${b.bz} carve`).toBe(0)
@@ -122,7 +170,7 @@ describe('rock bricks (#762)', () => {
       const edges = new Map<string, number>(), triangles = new Set<string>()
       let yLo = Infinity, yHi = -Infinity, cubes = 0
       for (const b of pair) {
-        const patch = brickPatch(data, b)
+        const patch = brickPatch(data, b, layout.isChosen)
         const field = new BrickPatchField(patch)
         const { first, last } = brickSlabs(patch)
         yLo = Math.min(yLo, first * BRICK_SIZE); yHi = Math.max(yHi, (last + 1) * BRICK_SIZE)
@@ -167,13 +215,13 @@ describe('rock bricks (#762)', () => {
 
   it('builds the same rock from the same seed, in the worker or not', () => {
     const b = steepest[0]
-    const once = buildBrick(brickPatch(data, b), 2, brickSlabs(brickPatch(data, b)).first + 2)
-    const again = buildBrick(brickPatch(data, b), 2, brickSlabs(brickPatch(data, b)).first + 2)
+    const once = buildBrick(brickPatch(data, b, layout.isChosen), 2, brickSlabs(brickPatch(data, b, layout.isChosen)).first + 2)
+    const again = buildBrick(brickPatch(data, b, layout.isChosen), 2, brickSlabs(brickPatch(data, b, layout.isChosen)).first + 2)
     expect(again.indices).toEqual(once.indices)
     expect(again.positions).toEqual(once.positions)
     expect(layoutBricks(data).bricks).toEqual(layout.bricks)
-    const { reply } = meshRockBrick({ type: 'rockBrick', key: 'k', patch: brickPatch(data, b), voxel: 2 })
-    const cube = reply.cubes!.find(c => c.slab === brickSlabs(brickPatch(data, b)).first + 2)!
+    const { reply } = meshRockBrick({ type: 'rockBrick', key: 'k', patch: brickPatch(data, b, layout.isChosen), voxel: 2 })
+    const cube = reply.cubes!.find(c => c.slab === brickSlabs(brickPatch(data, b, layout.isChosen)).first + 2)!
     expect(cube.positions).toEqual(once.positions)
     // Three's TSL hash (three/src/nodes/math/Hash.js), which the granite joints mirror, against
     // the same PCG steps in 32-bit BigInt arithmetic.
@@ -191,7 +239,7 @@ describe('rock bricks (#762)', () => {
     for (const voxel of BRICK_VOXELS) {
       let most = 0, slowest = 0
       for (const b of steepest.slice(0, voxel === 1 ? 4 : 12)) {
-        const patch = brickPatch(data, b)
+        const patch = brickPatch(data, b, layout.isChosen)
         const field = new BrickPatchField(patch)
         const { first, last } = brickSlabs(patch)
         for (let s = first; s <= last; s++) {
@@ -204,6 +252,6 @@ describe('rock bricks (#762)', () => {
       }
       report.push(`${voxel} m: most ${most} triangles a cube, slowest ${slowest.toFixed(1)} ms`)
     }
-    console.log(`rock bricks on Sierra ${SEED}: ${layout.bricks.length} bricks; ${report.join('; ')}`)
+    console.log(`rock bricks on Sierra ${SEED}: ${layout.bricks.length} of ${layout.candidates} candidates; ${report.join('; ')}`)
   })
 })

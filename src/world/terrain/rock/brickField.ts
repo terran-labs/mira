@@ -95,7 +95,7 @@ export class BrickPatchField {
     const { n, cell, heights } = patch
     this.invCell = 1 / cell
     this.invTile = 1 / patch.size
-    this.weights = nodeWeights(cliffCells(heights, patch.roadDist, n, cell), n, cell)
+    this.weights = nodeWeights(cliffCells(heights, patch.roadDist, n, cell, patch.chosen), n, cell)
     // Node gradients by central differences (one-sided on the patch's edge), bilinear between.
     this.gx = new Float32Array(n * n)
     this.gz = new Float32Array(n * n)

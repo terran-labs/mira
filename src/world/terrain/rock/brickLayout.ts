@@ -12,6 +12,12 @@
  * touches a non-cliff cell weighs exactly 0, so the field inside a non-cliff cell is exactly the
  * height grid's half-space.
  *
+ * Not every steep cell gets one. A brick qualifies only where the cliff is sheer (SHEER_NY) over
+ * a real share of it and rises at least MIN_WALL_HEIGHT within it, and a world keeps at most
+ * `brickCap(size)` of them, ranked by prominence near where players go: tall sheer walls close to
+ * the launch pad and the valley floor first. Rock tapers to nothing at the edge of a brick that was
+ * not chosen, so a wall's bricks end cleanly where the cap ends them.
+ *
  * Enabled only on Sierra worlds stamped with Alpine revision 1 or later: bricks change collision,
  * so a saved world keeps the ground its players stand on.
  *
@@ -21,6 +27,7 @@ import type { TerrainData } from '../generate'
 import { SEA_LEVEL } from '../generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import { isSierra } from '../sierraBasin'
+import { alpineRevision } from '../settings'
 
 /** Side of a brick in metres. Divides every tile size (1, 2 and 4 km) and every voxel size. */
 export const BRICK_SIZE = 32
@@ -34,15 +41,25 @@ export const WATER_CLEAR = 3
 export const TAPER = 10
 /** Grid cells of context a brick patch carries round its brick (weight search, gradient, lattice pad). */
 export const PATCH_APRON = 6
+/** Sheer: a face normal's y below this, about 60 degrees. A brick needs SHEER_SHARE of its cells sheer. */
+export const SHEER_NY = 0.5
+export const SHEER_SHARE = 0.25
+/** A brick's sheer cells must rise at least this far within it, metres: a wall, not a bank. */
+export const MIN_WALL_HEIGHT = 40
+/** Prominence halves at this distance, metres, from where players go (the pads and the valley floor). */
+export const PROMINENCE_REACH = 300
+/** Valley floor: a cell at least this flat (a face normal's y) and below this height over the sea. */
+export const FLOOR_NY = 0.9
+export const FLOOR_HEIGHT = 80
 
-/**
- * True on worlds that build rock bricks: Sierra, stamped at creation with Alpine revision 1 or
- * later. TODO(#762): use `alpineRevision(settings)` from settings.ts once feature/762-elevation
- * lands; this reads the same world setting.
- */
+/** Most bricks a world keeps: 96 on a 2 km tile, by area, at most 192. */
+export function brickCap(size: number): number {
+  return Math.min(192, Math.round(96 * (size / 2048) ** 2))
+}
+
+/** True on worlds that build rock bricks: Sierra, stamped at creation with Alpine revision 1 or later. */
 export function rockBricksEnabled(data: Pick<TerrainData, 'settings'>): boolean {
-  const revision = Number((data.settings as { alpineRevision?: number }).alpineRevision ?? 0)
-  return isSierra(data) && revision >= 1
+  return isSierra(data) && alpineRevision(data.settings) >= 1
 }
 
 /**
@@ -59,10 +76,17 @@ export interface BrickPlacement {
   /** Lowest and highest grid height over the brick and one cell round it, metres. */
   yMin: number
   yMax: number
+  /** Rise of its sheer cells, metres. */
+  wall: number
+  /** Ranking score: wall height times sheer share, fading with distance from where players go. */
+  prominence: number
 }
 
 export interface BrickLayout {
+  /** Chosen bricks, in a fixed order (z rows, then x). */
   bricks: BrickPlacement[]
+  /** Bricks that qualified before the cap. */
+  candidates: number
   /** Milliseconds spent laying them out. */
   ms: number
 }
@@ -86,6 +110,11 @@ export interface BrickPatch {
   /** The brick this patch serves: its world origin. */
   brickX0: number
   brickZ0: number
+  /**
+   * Which of the 3 x 3 bricks round it (row major in z, the brick itself at 4) were chosen. Cells
+   * in a brick that was not chosen take no part, so rock tapers out at its edge.
+   */
+  chosen: Uint8Array
 }
 
 /** Read a periodic grid at node (ix, iz) of any image of the tile. */
@@ -97,13 +126,19 @@ function wrapIndex(i: number, period: number): number {
  * Whether each cell of an `n` x `n` node window is cliff that bricks may move: steep, clear of
  * roads and dry. Cells are (n - 1) x (n - 1), row major in z.
  */
-export function cliffCells(heights: Float32Array, roadDist: Float32Array, n: number, cell: number): Uint8Array {
+export function cliffCells(heights: Float32Array, roadDist: Float32Array, n: number, cell: number, patchChosen?: Uint8Array): Uint8Array {
   const m = n - 1
   const out = new Uint8Array(m * m)
+  const per = Math.round(BRICK_SIZE / cell)
   // Steeper than CLIFF_NY: 1 / (1 + |grad|^2) < CLIFF_NY^2.
   const limit = 1 / (CLIFF_NY * CLIFF_NY) - 1
   for (let iz = 0; iz < m; iz++) {
     for (let ix = 0; ix < m; ix++) {
+      if (patchChosen) {
+        // Patch cell (ix, iz) lies in brick (bx, bz) of the 3 x 3 round the patch's own brick.
+        const bx = Math.floor((ix - PATCH_APRON) / per) + 1, bz = Math.floor((iz - PATCH_APRON) / per) + 1
+        if (bx < 0 || bx > 2 || bz < 0 || bz > 2 || !patchChosen[bz * 3 + bx]) continue
+      }
       const a = iz * n + ix, b = a + 1, c = a + n, d = c + 1
       const h00 = heights[a], h10 = heights[b], h01 = heights[c], h11 = heights[d]
       const low = Math.min(h00, h10, h01, h11)
@@ -150,8 +185,12 @@ export function nodeWeights(cliff: Uint8Array, n: number, cell: number): Float32
   return out
 }
 
-/** Copy the grid round one brick into a patch: brick plus PATCH_APRON cells each side, wrapped. */
-export function brickPatch(data: TerrainData, brick: Pick<BrickPlacement, 'x0' | 'z0'>): BrickPatch {
+/**
+ * Copy the grid round one brick into a patch: brick plus PATCH_APRON cells each side, wrapped.
+ * `chosen` says which bricks were chosen (layout's `isChosen`); every brick when absent.
+ */
+export function brickPatch(data: TerrainData, brick: Pick<BrickPlacement, 'x0' | 'z0'>,
+  chosen: (bx: number, bz: number) => boolean = () => true): BrickPatch {
   const cell = data.cell, half = data.size / 2, period = data.resolution - 1
   const perBrick = Math.round(BRICK_SIZE / cell)
   const n = perBrick + 1 + 2 * PATCH_APRON
@@ -167,55 +206,107 @@ export function brickPatch(data: TerrainData, brick: Pick<BrickPlacement, 'x0' |
       roadDist[j * n + i] = data.roadDist[gz * row + gx]
     }
   }
+  const count = Math.round(data.size / BRICK_SIZE)
+  const bx = Math.round((brick.x0 + half) / BRICK_SIZE), bz = Math.round((brick.z0 + half) / BRICK_SIZE)
+  const mask = new Uint8Array(9)
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) mask[(j + 1) * 3 + i + 1] = chosen(wrapIndex(bx + i, count), wrapIndex(bz + j, count)) ? 1 : 0
+  }
   return {
     seed: data.seed, size: data.size, cell, n,
     x0: brick.x0 - PATCH_APRON * cell, z0: brick.z0 - PATCH_APRON * cell,
-    heights, roadDist, brickX0: brick.x0, brickZ0: brick.z0,
+    heights, roadDist, brickX0: brick.x0, brickZ0: brick.z0, chosen: mask,
   }
 }
 
 /**
- * Every brick on the world that holds cliff the bricks may move, in a fixed order (z rows, then
- * x). Empty where rock bricks are not enabled.
+ * The world's bricks: those that qualify (sheer share and wall height), ranked by prominence and
+ * cut to `brickCap`, then any whose rock tapers away to nothing next to unchosen neighbours
+ * dropped. Empty where rock bricks are not enabled.
  */
-export function layoutBricks(data: TerrainData): BrickLayout {
+export function layoutBricks(data: TerrainData): BrickLayout & { isChosen(bx: number, bz: number): boolean } {
   const start = performance.now()
-  if (!rockBricksEnabled(data)) return { bricks: [], ms: performance.now() - start }
+  const none = { bricks: [], candidates: 0, ms: 0, isChosen: () => false }
+  if (!rockBricksEnabled(data)) return { ...none, ms: performance.now() - start }
   const cell = data.cell, half = data.size / 2, row = data.resolution
   const period = row - 1
-  const cliff = cliffCells(data.heights, data.roadDist, row, cell)
   const m = row - 1
-  const perBrick = Math.round(BRICK_SIZE / cell)
+  const cliff = cliffCells(data.heights, data.roadDist, row, cell)
+  const per = Math.round(BRICK_SIZE / cell)
   const count = Math.round(data.size / BRICK_SIZE)
-  const bricks: BrickPlacement[] = []
+  const sheerLimit = 1 / (SHEER_NY * SHEER_NY) - 1, floorLimit = 1 / (FLOOR_NY * FLOOR_NY) - 1
+  const h = data.heights
+  // Per brick: sheer cells and their rise, and whether it holds valley floor players drive on.
+  const floorBrick = new Uint8Array(count * count)
+  const found: BrickPlacement[] = []
   for (let bz = 0; bz < count; bz++) {
     for (let bx = 0; bx < count; bx++) {
-      let cliffCount = 0
-      for (let j = 0; j < perBrick; j++) {
-        for (let i = 0; i < perBrick; i++) cliffCount += cliff[(bz * perBrick + j) * m + bx * perBrick + i]
-      }
-      if (cliffCount === 0) continue
-      // A brick whose cliff cells are all within the taper of ordinary ground has no rock of its
-      // own: every node would weigh 0. Test it on the patch the builder will use.
-      const x0 = -half + bx * BRICK_SIZE, z0 = -half + bz * BRICK_SIZE
-      const patch = brickPatch(data, { x0, z0 })
-      const weights = nodeWeights(cliffCells(patch.heights, patch.roadDist, patch.n, cell), patch.n, cell)
-      let any = false
-      for (let j = PATCH_APRON; j <= PATCH_APRON + perBrick && !any; j++) {
-        for (let i = PATCH_APRON; i <= PATCH_APRON + perBrick; i++) if (weights[j * patch.n + i] > 0) { any = true; break }
-      }
-      if (!any) continue
-      let yMin = Infinity, yMax = -Infinity
-      for (let j = -1; j <= perBrick + 1; j++) {
-        const gz = wrapIndex(bz * perBrick + j, period)
-        for (let i = -1; i <= perBrick + 1; i++) {
-          const h = data.heights[gz * row + wrapIndex(bx * perBrick + i, period)]
-          if (h < yMin) yMin = h
-          if (h > yMax) yMax = h
+      let sheer = 0, cliffCount = 0, lo = Infinity, hi = -Infinity, floorCells = 0
+      for (let j = 0; j < per; j++) {
+        for (let i = 0; i < per; i++) {
+          const cz = bz * per + j, cx = bx * per + i
+          const a = cz * row + cx, b = a + 1, c = a + row, d = c + 1
+          const g1 = ((h[b] - h[a]) ** 2 + (h[c] - h[a]) ** 2) / (cell * cell)
+          const g2 = ((h[d] - h[c]) ** 2 + (h[d] - h[b]) ** 2) / (cell * cell)
+          if (g1 < floorLimit && g2 < floorLimit && h[a] > SEA_LEVEL && h[a] < SEA_LEVEL + FLOOR_HEIGHT) floorCells++
+          if (!cliff[cz * m + cx]) continue
+          cliffCount++
+          if (g1 > sheerLimit && g2 > sheerLimit) {
+            sheer++
+            lo = Math.min(lo, h[a], h[b], h[c], h[d])
+            hi = Math.max(hi, h[a], h[b], h[c], h[d])
+          }
         }
       }
-      bricks.push({ bx, bz, x0, z0, cliffCells: cliffCount, yMin, yMax })
+      if (floorCells >= per) floorBrick[bz * count + bx] = 1
+      if (sheer < SHEER_SHARE * per * per || hi - lo < MIN_WALL_HEIGHT) continue
+      found.push({ bx, bz, x0: -half + bx * BRICK_SIZE, z0: -half + bz * BRICK_SIZE, cliffCells: cliffCount, yMin: 0, yMax: 0, wall: hi - lo, prominence: (hi - lo) * sheer / (per * per) })
     }
   }
-  return { bricks, ms: performance.now() - start }
+  // Distance, in metres over the brick lattice, from where players go: the pads and the floor.
+  const dist = new Float32Array(count * count).fill(Infinity)
+  const queue: number[] = []
+  const seed = (k: number) => { if (dist[k] !== 0) { dist[k] = 0; queue.push(k) } }
+  for (let k = 0; k < floorBrick.length; k++) if (floorBrick[k]) seed(k)
+  for (const pad of data.layout.spawns ?? []) {
+    seed(wrapIndex(Math.floor((pad.z + half) / BRICK_SIZE), count) * count + wrapIndex(Math.floor((pad.x + half) / BRICK_SIZE), count))
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const k = queue[q], bx = k % count, bz = (k - bx) / count
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nk = wrapIndex(bz + dz, count) * count + wrapIndex(bx + dx, count)
+      if (dist[nk] > dist[k] + BRICK_SIZE) { dist[nk] = dist[k] + BRICK_SIZE; queue.push(nk) }
+    }
+  }
+  for (const b of found) {
+    const d = dist[b.bz * count + b.bx]
+    b.prominence /= 1 + (Number.isFinite(d) ? d / PROMINENCE_REACH : 1e3) ** 2
+  }
+  // The cap, by prominence; ties go to the lower index so the choice is the same everywhere.
+  const ranked = [...found].sort((a, b) => b.prominence - a.prominence || (a.bz * count + a.bx) - (b.bz * count + b.bx))
+  const chosen = new Uint8Array(count * count)
+  for (const b of ranked.slice(0, brickCap(data.size))) chosen[b.bz * count + b.bx] = 1
+  const isChosen = (bx: number, bz: number) => chosen[wrapIndex(bz, count) * count + wrapIndex(bx, count)] === 1
+  const bricks: BrickPlacement[] = []
+  for (const b of found) {
+    if (!chosen[b.bz * count + b.bx]) continue
+    const patch = brickPatch(data, b, isChosen)
+    const weights = nodeWeights(cliffCells(patch.heights, patch.roadDist, patch.n, cell, patch.chosen), patch.n, cell)
+    let any = false
+    for (let j = PATCH_APRON; j <= PATCH_APRON + per && !any; j++) {
+      for (let i = PATCH_APRON; i <= PATCH_APRON + per; i++) if (weights[j * patch.n + i] > 0) { any = true; break }
+    }
+    if (!any) continue
+    let yMin = Infinity, yMax = -Infinity
+    for (let j = -1; j <= per + 1; j++) {
+      const gz = wrapIndex(b.bz * per + j, period)
+      for (let i = -1; i <= per + 1; i++) {
+        const v = h[gz * row + wrapIndex(b.bx * per + i, period)]
+        if (v < yMin) yMin = v
+        if (v > yMax) yMax = v
+      }
+    }
+    bricks.push({ ...b, yMin, yMax })
+  }
+  return { bricks, candidates: found.length, ms: performance.now() - start, isChosen }
 }
