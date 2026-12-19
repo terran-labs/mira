@@ -48,7 +48,7 @@ import { pathToFileURL } from 'node:url'
 const REFERENCE = '/tmp/mira762-reference.jpg'
 const DESKTOP = { width: 1440, height: 900, gfx: 3 } // High, the desktop first-visit level
 const PHONE = { width: 390, height: 844, gfx: 2 } // Medium, the phone first-visit level
-const PHONE_VIEWS = ['lake', 'fir', 'bank', 'shore', 'flank', 'relief']
+const PHONE_VIEWS = ['lake', 'fir', 'bank', 'shore', 'flank', 'relief', 'krummholz', 'krummholzlee', 'pad']
 const LOCAL_HOUR = 10 // mid-morning where the camera stands
 
 /** Every view, in sheet order, with what it is for. */
@@ -70,13 +70,21 @@ const VIEWS = {
   relief: 'Tallest relief from 400 to 1000 m',
   talus: 'Scree slope at the foot of a wall, eye level',
   bank: 'Along a turfed bank at the waterline',
+  pad: 'Behind the vehicle on the pad, spawn heading',
+  krummholz: 'Krummholz cushions across the wind',
+  krummholzlee: 'Krummholz cushions from downwind',
 }
 
 /**
  * Poses are retired: see POSES below.
  */
 /** Where to search for a view on a seed, when a builder names a spot. */
-const HINTS = {} // the old wallfoot hint belonged to the landform before the 19 December reshape
+// Named spots per seed. krummholz: pure cushion spots from the conifer builder's census of
+// revision 1 worlds on 19 December 2026 (at least six krummholz within 30 m, no fir or hemlock).
+const HINTS = {
+  373048: { krummholz: [990.1, -278.5], krummholzlee: [990.1, -278.5] },
+  1: { krummholz: [-774.7, -809.0], krummholzlee: [-774.7, -809.0] },
+}
 
 // Retired 19 December 2026: the land, the trees and the herd change from branch to branch and
 // night to night, so every view is found on each run from the world itself. Discovery is
@@ -101,6 +109,8 @@ function parseArgs(argv) {
     else if (a === '--require-revision') o.requireRevision = Number(next())
     else if (a === '--debug-deer') o.debugDeer = true
     else if (a === '--planet') o.planet = next()
+    else if (a === '--at') { const [view, xz] = next().split('='); const [x, z] = xz.split(',').map(Number); (o.at ??= {})[view] = [x, z] }
+    else if (a === '--probe') { o.probe = next().split(',').map(Number) }
     else if (a === '--move') o.move = next()
     else if (a === '--move-speed') o.moveSpeed = Number(next())
     else if (a === '--param') { const [id, ...rest] = next().split('='); (o.params ??= []).push([id, rest.join('=')]) }
@@ -405,7 +415,7 @@ function discoverPoses(names, hints = {}) {
   }
   if (names.includes('shore')) {
     // Lens a hand above the water just off the bank, looking along it.
-    for (const a0 of [0.6, 2.2, 3.8, 5.4]) {
+    for (const a0 of [0.6, 2.2, 3.8, 5.4, 1.4, 3.0, 4.6, 6.0, 0.2, 1.8, 2.6, 3.4, 4.2, 5.0, 5.8, 1.0]) {
       const s1 = shoreAt(a0), s2 = shoreAt(a0 + 0.45)
       if (!s1 || !s2) continue
       const inward = 2.5, ex = s1.x - Math.sin(a0) * inward, ez = s1.z + Math.cos(a0) * inward
@@ -414,6 +424,10 @@ function discoverPoses(names, hints = {}) {
       const eye = [ex, lv + 0.45, ez]
       const dir = [s2.x - s1.x, s2.z - s1.z], len = Math.hypot(...dir)
       const tgt = [ex + dir[0] / len * 60, lv + 1.5, ez + dir[1] / len * 60]
+      // Not under the bank: no ground above the lens within 6 m to either side or ahead.
+      let under = false
+      for (let k = 0; k < 12 && !under; k++) for (const r of [2, 4, 6]) { const a = k * Math.PI / 6; if (h(ex + Math.sin(a) * r, ez - Math.cos(a) * r) > eye[1] + 0.2 && Math.abs(((a - Math.atan2(dir[0], -dir[1]) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 1.6) under = true }
+      if (under || !nearOpen(eye, tgt)) continue
       poses.shore = { from: eye, target: tgt, fov: 66 }; break
     }
     if (!poses.shore) notes.shore = 'No wet lens point beside a bank'
@@ -582,6 +596,56 @@ function discoverPoses(names, hints = {}) {
     if (arrivals.length) poses.arrival = { ...arrivals[0], alternatives: arrivals.slice(1) }
     if (!poses.arrival) notes.arrival = herd ? `No stop of ${legsN} can be watched side-on from 10 to 13 m with open crowns and ground` : 'No herd plan on this branch'
   }
+  if (names.includes('pad')) {
+    // Third person behind the player's vehicle where a player enters (materializationPoint, as
+    // main.ts does, else spawnPoint(0)), looking along the heading the game gives it; reports how
+    // far that heading, the frame's pad direction and spawnPoint(0)'s heading point from the lake.
+    const sp = terrain.materializationPoint?.() ?? terrain.spawnPoint(0), sp0 = terrain.spawnPoint(0), fwd = [-Math.sin(sp.heading), -Math.cos(sp.heading)]
+    const px = sp.position.x, pz = sp.position.z, gy = h(px, pz)
+    const eye = [px - fwd[0] * 9, Math.max(h(px - fwd[0] * 9, pz - fwd[1] * 9), gy) + 3.2, pz - fwd[1] * 9]
+    const tx = px + fwd[0] * 30, tz = pz + fwd[1] * 30
+    const angle = (ax, az) => { const lx = lakeC[0] - px, lz = lakeC[1] - pz; return Math.round(Math.acos((ax * lx + az * lz) / (Math.hypot(ax, az) * Math.hypot(lx, lz))) * 180 / Math.PI) }
+    const fp = basin?.pad
+    poses.pad = { from: eye, target: [tx, h(tx, tz) + 1.2, tz], fov: 62, showPlayer: true, spawn: [+px.toFixed(1), +gy.toFixed(1), +pz.toFixed(1)], heading: +sp.heading.toFixed(3),
+      lakeOffHeadingDeg: angle(fwd[0], fwd[1]), framePad: fp ? [+fp.x.toFixed(1), +fp.z.toFixed(1)] : null, lakeOffFramePadDirDeg: fp ? angle(fp.dirX, fp.dirZ) : null,
+      spawnFromFramePadM: fp ? +Math.hypot(fp.x - px, fp.z - pz).toFixed(1) : null, spawnPoint0Heading: +sp0.heading.toFixed(3), lakeOffSpawnPoint0Deg: angle(-Math.sin(sp0.heading), -Math.cos(sp0.heading)) }
+  }
+  for (const kview of ['krummholz', 'krummholzlee']) {
+    if (!names.includes(kview)) continue
+    // Krummholz cushions: a named spot (the conifer census, or --at), else the densest 25 m
+    // gathering of krummholz (species 9). The wind blows toward (-0.8, 0.6) (ZONE_WIND), so the
+    // cushions stream that way. krummholz stands 10 to 15 m off across the wind (both sides tried),
+    // showing the flagging; krummholzlee stands downwind looking upwind at the dense lee side.
+    // Eye 1.6 m, open ground, clear line, no near ground in front.
+    const krum = trees.filter(t => t[4] === 9)
+    const named = hints[kview] ?? hints.krummholz
+    let c = named ? { x: named[0], z: named[1], from: 'named' } : null
+    if (!c) for (const t of krum) { const n = krum.filter(o => Math.hypot(o[0] - t[0], o[2] - t[2]) < 25).length; if (!c || n > c.n) c = { x: t[0], z: t[2], n, from: 'densest' } }
+    if (c) c.n = krum.filter(t => Math.hypot(t[0] - c.x, t[2] - c.z) < 30).length
+    // A named spot from another build may hold no cushions on this one: fall back to the densest.
+    if (c?.from === 'named' && c.n < 3) {
+      const missed = c; c = null
+      for (const t of krum) { const n = krum.filter(o => Math.hypot(o[0] - t[0], o[2] - t[2]) < 30).length; if (!c || n > c.n) c = { x: t[0], z: t[2], n, from: `densest (named spot ${missed.x}, ${missed.z} has ${missed.n} here)` } }
+    }
+    if (c) {
+      const wind = [-0.8, 0.6]
+      const bearings = kview === 'krummholz'
+        ? [[0.6, 0.8], [-0.6, -0.8]] // across the wind, either side
+        : [[-0.8, 0.6]] // downwind of the spot, looking back upwind
+      search:
+      for (const [bx, bz] of bearings) for (const r of [12, 10, 14, 15]) for (const swing of [0, 0.2, -0.2, 0.4, -0.4]) {
+        const ca = Math.cos(swing), sa = Math.sin(swing), dx = bx * ca - bz * sa, dz = bx * sa + bz * ca
+        const ex = c.x + dx * r, ez = c.z + dz * r
+        if (!dry(ex, ez) || !openEye(ex, ez, 0.5)) continue
+        const eye = [ex, h(ex, ez) + 1.6, ez], tgt = [c.x, h(c.x, c.z) + 0.8, c.z]
+        if (!clear(eye, tgt) || !nearOpen(eye, tgt)) continue
+        poses[kview] = { from: eye, target: tgt, fov: 55, cluster: [+c.x.toFixed(1), +c.z.toFixed(1)], krummholzWithin30: c.n, chosen: c.from, distance: r,
+          side: kview === 'krummholz' ? 'across the wind' : 'downwind, looking upwind', wind }
+        break search
+      }
+    }
+    if (!poses[kview]) notes[kview] = krum.length ? 'No open eye 10 to 15 m from the krummholz spot' : 'No krummholz (species 9) on this world'
+  }
   if (names.includes('talus')) {
     // Scree: stand at eye level (1.7 m) on gentle open ground at or above 0.33 of zoneTop, facing
     // upslope at a cone 15 to 60 m out where most of the ground is 25 to 60 degrees steep
@@ -710,7 +774,8 @@ function discoverPoses(names, hints = {}) {
           const a = k * Math.PI / 4, x = t[0] + Math.sin(a) * r, z = t[2] - Math.cos(a) * r, y = h(x, z)
           if (!dry(x, z) || !(y >= lo && y <= hi) || !openEye(x, z, 1)) continue
           const [gx, gz] = grad(x, z), up = Math.atan2(gx, -gz) // bearing that climbs
-          const ahead = pool.filter(o => { const dx = o[0] - x, dz = o[2] - z, d = Math.hypot(dx, dz); if (d < 10 || d > 60) return false; const b = Math.atan2(dx, -dz); return Math.abs(((b - up + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.61 })
+          const far = pass === 'limit' ? 35 : 60
+          const ahead = pool.filter(o => { const dx = o[0] - x, dz = o[2] - z, d = Math.hypot(dx, dz); if (d < 10 || d > far) return false; const b = Math.atan2(dx, -dz); return Math.abs(((b - up + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.61 })
           if (ahead.length < 3 || (best && ahead.length <= best.count)) continue
           const eye = [x, y + 1.7, z]
           const cx = ahead.reduce((s2, o) => s2 + o[0], 0) / ahead.length, cz = ahead.reduce((s2, o) => s2 + o[2], 0) / ahead.length
@@ -898,7 +963,7 @@ async function enterWorld(page, origin, seed, gfx) {
         const d = m.terrain.data
         if (!mod.seededBasin || mod.seededBasin(d)) {
           const f = mod.sierraBasinFrame({ seed: d.seed, settings: d.settings, size: d.size })
-          window.__darkroomBasin = { eye: f.nearShore, dir: [f.view.dirX, f.view.dirZ], centre: f.lake.centre, radius: f.lake.radius }
+          window.__darkroomBasin = { eye: f.nearShore, dir: [f.view.dirX, f.view.dirZ], centre: f.lake.centre, radius: f.lake.radius, pad: { x: f.pad.x, z: f.pad.z, dirX: f.pad.dirX, dirZ: f.pad.dirZ } }
         }
       } catch (e) { window.__darkroomBasin = { error: String(e.message ?? e) } }
     }
@@ -1147,16 +1212,16 @@ async function startTracking(page, pose) {
 }
 
 async function pinCamera(page, pose) {
-  await page.evaluate(({ from, target, fov }) => {
+  await page.evaluate(({ from, target, fov, showPlayer }) => {
     const m = window.mira, camera = m.game.camera
     const pin = window.__darkroomPin ??= { update: m.camera.update, frames: 0 }
     pin.frames = 0
-    m.player.object.visible = false
+    m.player.object.visible = Boolean(showPlayer)
     m.camera.update = function (...args) {
       pin.update.apply(this, args)
       camera.position.set(...from); camera.up.set(0, 1, 0); camera.lookAt(...target)
       camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld()
-      m.player.object.visible = false
+      m.player.object.visible = Boolean(showPlayer)
       for (const bot of window.__darkroomBots?.vehicles ?? []) if (bot.object) bot.object.visible = false
       pin.frames++
     }
@@ -1199,6 +1264,42 @@ async function bricksLine(page) {
     const d = s.drawn ?? {}
     return ` bricks settled=${s.settled} pending=${s.pending} drawn=1:${d[1] ?? d['1'] ?? 0}/2:${d[2] ?? d['2'] ?? 0}/4:${d[4] ?? d['4'] ?? 0} tris=${s.triangles} fails=${s.workerFailures}`
   })
+}
+
+/**
+ * --probe x,y: what ground sits at that point of the frame (fractions from the top left)? Traces
+ * from the camera through the point to the ground, and reports the spot, its height above the
+ * nearest water, its slope, and the wet shore band's value there (surfaceLook shoreWetness at
+ * ground noise -1, 0 and 1) with the terrain.wetShores setting.
+ */
+async function probeLine(page, at) {
+  return page.evaluate(async ([fx, fy]) => {
+    const m = window.mira, cam = m.game.camera, t = m.terrain, V = cam.position.constructor
+    const dir = new V(fx * 2 - 1, 1 - fy * 2, 0.5).unproject(cam).sub(cam.position).normalize()
+    let hit = null
+    for (let d = 0.5; d < 400; d += 0.25) {
+      const x = cam.position.x + dir.x * d, y = cam.position.y + dir.y * d, z = cam.position.z + dir.z * d
+      const ground = t.heightAt(x, z), body = t.liquidBodyAt(x, z), lv = body && !body.frozen ? t.liquidLevelAt(x, z) : -Infinity
+      if (Number.isFinite(lv) && y <= lv) { hit = { x, y: lv, z, on: 'water' }; break }
+      if (y <= ground) { hit = { x, y: ground, z, on: 'ground' }; break }
+    }
+    if (!hit) return `probe (${fx}, ${fy}): sky`
+    let level = null
+    for (let r = 0; r <= 40 && level === null; r += 2) for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8, x = hit.x + Math.sin(a) * r, z = hit.z - Math.cos(a) * r, b = t.liquidBodyAt(x, z)
+      if (b && !b.frozen) { level = t.liquidLevelAt(x, z); break }
+    }
+    const gx = (t.heightAt(hit.x + 1, hit.z) - t.heightAt(hit.x - 1, hit.z)) / 2, gz = (t.heightAt(hit.x, hit.z + 1) - t.heightAt(hit.x, hit.z - 1)) / 2
+    const ny = 1 / Math.sqrt(1 + gx * gx + gz * gz)
+    const above = level === null ? null : hit.y - level
+    let wet = 'n/a'
+    try {
+      const look = await import('/src/world/terrain/surfaceLook.ts')
+      if (above !== null && look.shoreWetness) wet = [-1, 0, 1].map(n => look.shoreWetness(above, n).toFixed(2)).join('/')
+    } catch {}
+    const setting = m.params.get('terrain.wetShores')?.value
+    return `probe (${fx}, ${fy}): ${hit.on} at ${[hit.x, hit.y, hit.z].map(v => v.toFixed(1)).join(', ')}, ${cam.position.distanceTo(new V(hit.x, hit.y, hit.z)).toFixed(1)} m away, ${above === null ? 'no water within 40 m' : (above >= 0 ? '+' : '') + above.toFixed(2) + ' m above the water'}, slope ${(Math.acos(ny) * 180 / Math.PI).toFixed(0)} deg, wet band (noise -1/0/1) ${wet}, terrain.wetShores=${setting}`
+  }, at)
 }
 
 async function snap(page, path, type = 'png') {
@@ -1262,7 +1363,7 @@ async function capturePass(context, origin, seed, mode, views) {
   const missing = views.filter(v => !poses?.[v])
   let discovered = null
   if (opts.discover || missing.length) {
-    discovered = await page.evaluate(`(${discoverPoses})(${JSON.stringify(opts.discover ? views : missing)}, ${JSON.stringify(HINTS[seed] ?? {})})`)
+    discovered = await page.evaluate(`(${discoverPoses})(${JSON.stringify(opts.discover ? views : missing)}, ${JSON.stringify({ ...(HINTS[seed] ?? {}), ...(opts.at ?? {}) })})`)
     poses = { ...(opts.discover ? {} : poses), ...discovered.poses }
     await writeFile(join(out, `poses-${seed}.json`), JSON.stringify(discovered, null, 2) + '\n')
     for (const [v, why] of Object.entries(discovered.notes)) log(`NOPOSE seed=${seed} ${v}: ${why}`)
@@ -1286,6 +1387,7 @@ async function capturePass(context, origin, seed, mode, views) {
           if (k === pose.alternatives.length) log(`CHOOSE seed=${seed} ${mode} arrival: no candidate shows every deer; keeping the first`)
         }
       }
+      if (view === 'pad') await page.evaluate(() => { const m = window.mira, sp = m.terrain.materializationPoint?.() ?? m.terrain.spawnPoint(0); const p = sp.position.clone(); p.y += 0.8; m.player.teleport?.(p, sp.heading) })
       if (view === 'meadow' || view === 'arrival') log(`HERD  seed=${seed} ${mode} ${await stageHerd(page, pose, Boolean(opts.clip))}`)
       await pinCamera(page, pose)
       if (pose.track) log(`TRACK seed=${seed} ${mode} ${await startTracking(page, pose)}`)
@@ -1299,6 +1401,7 @@ async function capturePass(context, origin, seed, mode, views) {
       else await snap(page, join(out, file))
       frames.push({ view, file, pose })
       if (!opts.clip) log(`FRAME ${join(out, file)} ${stamp}${await bricksLine(page)} ${((Date.now() - t) / 1000).toFixed(1)}s`)
+      if (opts.probe && !opts.clip) log(`PROBE ${file} ${await probeLine(page, opts.probe)}`)
     } catch (e) {
       frames.push({ view, missing: true, error: e.message }); log(`FAIL  ${file} ${e.message.split('\n')[0]}`)
     }
