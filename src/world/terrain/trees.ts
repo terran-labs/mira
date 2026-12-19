@@ -35,7 +35,7 @@ import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive, sierraHe
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
-import { ConiferForest, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -840,7 +840,7 @@ export class Trees implements System {
       midMaterial.name = 'Conifer sprays (mid)'
       this.coniferMaterials = [material, midMaterial]
     }
-    this.conifers = new ConiferForest(planted, data.size, ...this.coniferMaterials)
+    this.conifers = new ConiferForest(planted, data.size, ...this.coniferMaterials, !!coniferDeepCrowns.value)
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)

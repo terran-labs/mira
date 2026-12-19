@@ -24,11 +24,10 @@ import {
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
 // A burrow is refused, not lowered, where its approach fails the rule (#705, #720).
 import { approachDrivable } from './mouthApproach'
+import { insetCarveTooNearRoad } from '../terrainInsets'
 
 /** Minimum road polyline clearance for hillside burrows and cavern branches (m). */
 export const BURROW_ROAD_CLEARANCE = 24
-/** Minimum grid `roadDist` preserved on every carved heightfield cell (`> 20` invariant in caves.test.ts). */
-const MIN_CARVED_ROAD_DIST = 23
 /** Maximum drivable approach grade entering a hillside burrow mouth (`tan(24 deg) ~= 0.445`). */
 export const MAX_BURROW_ENTRY_GRADE = 0.44
 /** Minimum radial separation between two burrow entrances on the same world (m). */
@@ -181,7 +180,7 @@ function verifyCarveCellsSafe(
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
       if (planDistance(c, local.s, local.t) >= CAVERN_REACH) continue
-      if (data.roadDist[row + ix] < MIN_CARVED_ROAD_DIST) return false
+      if (insetCarveTooNearRoad(data, row + ix)) return false
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
       if (ldx * ldx + ldz * ldz <= minLakeSq) return false
     }
