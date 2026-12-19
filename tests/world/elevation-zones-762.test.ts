@@ -1,0 +1,51 @@
+/**
+ * Elevation zones (#762, src/world/terrain/elevationZones.ts): what must stay true whatever the bands are tuned to.
+ * The reference height is the real high ground and ignores a single spike; zones run in order from valley to snow;
+ * nothing grows above the tree limit; and a world's revision changes scenery only, never its ground.
+ */
+import { expect, it } from 'vitest'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { ZONE_BANDS, treeElevation, zoneOf, zoneTop, zoneTreeDensity } from '../../src/world/terrain/elevationZones'
+import { sierraZoneTree, sierraZoneTreeCeiling } from '../../src/world/terrain/sierraForest'
+
+it('measures zones against the high ground, not a single spike', () => {
+  const heights = new Float32Array(10_000)
+  for (let i = 0; i < heights.length; i++) heights[i] = (i / heights.length) * 600
+  const top = zoneTop({ heights, layout: { summitHeight: 300 } })
+  expect(top).toBeGreaterThan(580)
+  const spiked = Float32Array.from(heights); spiked[17] = 5000
+  expect(zoneTop({ heights: spiked, layout: { summitHeight: 300 } })).toBeCloseTo(top, 0)
+  // Never below the layout's own summit.
+  expect(zoneTop({ heights: new Float32Array(16), layout: { summitHeight: 300 } })).toBe(300)
+})
+
+it('runs the zones in order from valley to snow, and grows nothing at or above rock', () => {
+  const order = ['valley', 'montane', 'subalpine', 'treeLimit', 'rock', 'snow']
+  let last = 0
+  for (let e = 0; e <= 1.2; e += 0.01) {
+    const zone = zoneOf(e).zone, index = order.indexOf(zone)
+    expect(index).toBeGreaterThanOrEqual(last)
+    last = index
+    if (zone === 'rock' || zone === 'snow') {
+      expect(zoneTreeDensity(zoneOf(e), 1)).toBe(0)
+      expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, 0.5, 1)).toBeNull()
+    }
+  }
+  expect(last).toBe(order.length - 1)
+  // A shaded north face reads higher; a sheltered hollow lower.
+  expect(treeElevation(200, 500, 1, 0, 0)).toBeGreaterThan(treeElevation(200, 500, 0, 0, 0))
+  expect(treeElevation(200, 500, 0, 1, 0)).toBeLessThan(treeElevation(200, 500, 0, 0, 0))
+  expect(ZONE_BANDS.treeLimit).toBeLessThan(ZONE_BANDS.snow)
+})
+
+it('changes scenery only with the revision: the same ground, and no zoned tree above the tree ceiling', () => {
+  const base = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 0.7 }
+  const old = generateTerrain(373048, { ...base, alpineRevision: 0 })
+  const zoned = generateTerrain(373048, { ...base, alpineRevision: 1 })
+  expect(zoned.heights).toEqual(old.heights)
+  expect(zoned.trees.length).toBeGreaterThan(0)
+  const ceiling = sierraZoneTreeCeiling(zoneTop(zoned))
+  for (let i = 0; i < zoned.trees.length; i += TREE_STRIDE) expect(zoned.trees[i + 1]).toBeLessThanOrEqual(ceiling)
+})
