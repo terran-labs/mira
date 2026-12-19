@@ -172,13 +172,14 @@ export function sierraLitter(far = false): THREE.BufferGeometry {
  * blades. Read from standing height it has volume and a lit top, not a flat carpet. Three
  * triangles a blade; the far shape is a third of the blades at one triangle each.
  */
-export const MEADOW_CLUMP = { blades: 22, farBlades: 7 } as const
+export const MEADOW_CLUMP = { blades: 22, farBlades: 11 } as const
 export function sierraMeadowClump(far = false): THREE.BufferGeometry {
   const b = new Builder(0.05)
   const root = C(0x121a0b), body = C(0x3a5822), tip = C(0xaac270), straw = C(0xc6b27a), dark = C(0x24361a)
   const blades = far ? MEADOW_CLUMP.farBlades : MEADOW_CLUMP.blades
   for (let i = 0; i < blades; i++) {
-    const k = far ? i * 3 + 1 : i
+    // The far clump keeps every other blade, so mid-range grass keeps its mass at one triangle a blade.
+    const k = far ? i * 2 : i
     const a = (k / MEADOW_CLUMP.blades) * Math.PI * 2 + 2.4 * r01(k + 1, 37)
     const ox = Math.cos(a), oz = Math.sin(a)
     // Inner blades stand tall; outer ones are shorter and arch further out.
@@ -251,13 +252,13 @@ export function sierraRush(far = false): THREE.BufferGeometry {
  * some fifteen metres of the camera so the soil between the taller clumps is grass, not dirt.
  * One thin triangle a blade; the far shape keeps a third of them, a little wider.
  */
-export const SWARD = { blades: 26, farBlades: 9 } as const
+export const SWARD = { blades: 26, farBlades: 14 } as const
 export function sierraSward(far = false): THREE.BufferGeometry {
   const b = new Builder(0.03)
   const root = C(0x1a2410), body = C(0x3c5a24), tip = C(0x93b060), straw = C(0xb4a46e)
   const blades = far ? SWARD.farBlades : SWARD.blades
   for (let i = 0; i < blades; i++) {
-    const k = far ? i * 3 : i
+    const k = far ? i * 2 : i
     // Spread over a disc with a denser heart, so neighbouring mats knit together.
     const a = 2.39996 * k
     const r = 0.36 * Math.sqrt((k + 0.5) / SWARD.blades)
@@ -266,7 +267,7 @@ export function sierraSward(far = false): THREE.BufferGeometry {
     const lean = 0.25 + 0.35 * r01(k + 2, 31)
     const d = a + 1.1 * (r01(k + 3, 71) - 0.5)
     const ox = Math.cos(d), oz = Math.sin(d)
-    const w = far ? 0.014 : 0.006
+    const w = far ? 0.012 : 0.006
     const wx = -oz * w, wz = ox * w
     const top = r01(k + 4, 43) < 0.15 ? straw : body.clone().lerp(tip, 0.5 + 0.5 * r01(k + 5, 29))
     b.tri([cx - wx, -0.015, cz - wz], [cx + wx, -0.015, cz + wz], [cx + ox * h * lean, h, cz + oz * h * lean],

@@ -31,6 +31,9 @@ it('runs the zones in order from valley to snow, grows only krummholz past the t
     if (e >= ZONE_BANDS.krummholz) {
       expect(zoneTreeDensity(zoneOf(e), 1)).toBe(0)
       expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, 0.5, 1)).toBeNull()
+    } else if (zone === 'treeLimit') {
+      // At the tree limit only krummholz: upright trees there are the wrong picture (owner direction, #762).
+      for (const pick of [0, 0.5, 0.99]) expect(sierraZoneTree({ point: zoneOf(e), shelter: 1, slope: 0 }, pick, 1)?.kind).toBe('krum')
     } else if (zone === 'rock' || zone === 'snow') {
       // Sparse, sheltered mats only: never denser than the band below the limit.
       expect(zoneTreeDensity(zoneOf(e), 1)).toBeLessThanOrEqual(zoneTreeDensity(zoneOf(ZONE_BANDS.treeLimit - 0.001), 1))

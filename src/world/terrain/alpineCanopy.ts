@@ -6,6 +6,7 @@ import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { sierraLaunchClear } from './sierraForest'
+import { sierraBasinFrame } from './sierraBasinFrame'
 
 export const ALPINE_CANOPY_SPACING = 7
 /** Maximum crown radius including the renderer's horizontal variation. */
@@ -49,7 +50,8 @@ export function alpineCanopyClear(data: TerrainData, x: number, z: number, radiu
   }
 
   if (sierra) {
-    if (!sierraLaunchClear(x, z, radius)) return false
+    // The launch strip in the world's basin frame (#762): the identity at revision 0, memoised per world.
+    if (!sierraLaunchClear(x, z, radius, sierraBasinFrame(data))) return false
   } else {
     // Keep the raised turnout and its downhill approach open across the full feathered apron.
     const dz = z - alpineTurnout.z

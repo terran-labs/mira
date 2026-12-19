@@ -552,6 +552,29 @@ function sierraLakeBank(p: GroundNode, gravel: GroundNode, meadow: GroundNode, b
     return mix(banked, vec3(gravel).mul(0.88), cove)
   })()
 }
+/**
+ * The meadow and forest floor (#762, the lake lane). Dark olive near the grass blades' bodies
+ * (#3a4a28 to #46552f) so the gaps between plants read as turf; the close-grain pale patches
+ * turn into brown duff and needle litter (#4a3f2c to #5a4c34) rather than beige soil.
+ */
+function sierraMeadowFloor(mottled: GroundNode, pale: GroundNode, dark: GroundNode, soilTone: GroundNode, warmLight: GroundNode): GroundNode {
+  const turf = mix(color(0x3a4a28), color(0x46552f), mottled)
+  const duff = mix(color(0x4a3f2c), color(0x5a4c34), float(warmLight).mul(0.5))
+  return mix(turf, duff, float(pale).mul(2.6).clamp(0, 0.85))
+    .mul(float(1).add(soilTone).sub(float(dark).mul(0.48)))
+}
+
+/**
+ * Grassy slopes keep their turf (#762, the lake lane). The talus blend put grey scree on every
+ * slope over about grade 0.3, so the hillside above the turfed bank read as a pale grey slope.
+ * Below the rock and alpine bands, slopes up to about grade 0.55 stay meadow; steeper ground,
+ * bare rock and the alpine band keep the scree and granite exactly as before.
+ */
+function sierraTurfedSlope(hillside: GroundNode, meadow: GroundNode, slope: GroundNode, rock: GroundNode, alpine: GroundNode): GroundNode {
+  const grassy = float(1).sub(smoothstep(0.12, 0.2, slope))
+    .mul(float(1).sub(float(rock).clamp(0, 1))).mul(float(1).sub(float(alpine).clamp(0, 1)))
+  return mix(hillside, meadow, grassy)
+}
 // ---- end of the lake lane's block ----
 
 /** Dry meadow, granular moraine gravel and shadowed granite under windblown snow. */
@@ -582,9 +605,11 @@ export function sierraLandColour(
     .clamp(-0.52, 0.52)
   const soilTone = leanSoil.mul(0.15).add(litterBed.mul(0.12)).clamp(-0.14, 0.14)
   const warmLight = float(sunward ?? 0)
+  // #762 lake lane (meadow and forest floor, owned by the lake worker): the ground between the
+  // grass is dark olive close to the blades' bodies, so gaps no longer read as bare soil; the pale
+  // close-grain patches become brown duff and litter instead of beige.
   const meadow = granitic
-    ? mix(mix(color(0x50583d), color(0x5a6046), mottled), color(0x86795d), pale.mul(warmLight.mul(0.31).add(0.66)))
-      .mul(float(1).add(soilTone).sub(dark.mul(0.48)))
+    ? sierraMeadowFloor(mottled, pale, dark, soilTone, warmLight)
     : mix(color(0x273d1e), color(0x838347), mottled).mul(float(0.79).add(chips.mul(0.39)).add(grit.mul(0.57)))
   // #762: granite reflects about 0.25 to 0.35 of light. The earlier 0.55 bleached under a
   // morning sun on the walls that face it, and a beige cast read as sand up close.
@@ -610,7 +635,9 @@ export function sierraLandColour(
   const talus = smoothstep(0.055, 0.25, slope).mul(float(1).sub(smoothstep(0.30, 0.53, slope)))
     .mul(granitic ? max(float(0.46), hollow.mul(0.68)) : chips)
   const scree = mix(color(0x776f61), dryGranite, granitic ? float(0.48) : float(0.39).add(chips.mul(0.44)))
-  const hillside = mix(mix(meadow, dryGranite, rock), scree, talus.mul(0.58))
+  const screeHill = mix(mix(meadow, dryGranite, rock), scree, talus.mul(0.58))
+  // #762 lake lane: turf, not grey scree, on the grassy slopes above the lake bank.
+  const hillside = granitic ? sierraTurfedSlope(screeHill, meadow, slope, rock, alpine) : screeHill
   // The glacial basin has a physical water surface at world y=0.
   const bank = float(1).sub(granitic ? smoothstep(0.08, 2.75, y.add(float(mid).mul(0.53)))
     : smoothstep(0.25, 2.45, y.add(float(mid).mul(1.9))))
