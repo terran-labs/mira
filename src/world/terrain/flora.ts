@@ -26,6 +26,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
+import { sierraFern, sierraLitter, sierraShrub } from './sierraUndergrowth'
 import { seaLevel } from '../seaLevel'
 
 // ---------------------------------------------------------------------------------------
@@ -101,7 +102,12 @@ export interface LayerSpec {
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
-  forestFloor?: 'low' | 'stone' | 'sprig'
+  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter'
+  /**
+   * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
+   * level's `cover.undergrowth` row as well as its flowers row.
+   */
+  undergrowth?: boolean
   /**
    * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
    * One pass over the ground plants them all, where a layer each would walk it once per kind.
@@ -1404,6 +1410,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
   const treeLine40 = treeLine * 0.4
   const treeLine130 = treeLine * 1.3
   const cushionMaxRoll = wild ? 0.68 : 0.38
+  const fern = shore ? { geometry: sierraFern(), far: sierraFern(true) } : null
   return [
     {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
@@ -1506,6 +1513,19 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
         setTint(out, LUPINS[own], 0.2, h)
       },
     },
+    // The glacial lake's undergrowth (#762): ferns and low shrubs along grove edges and banks,
+    // litter under the firs. Placement is the glacial cover's own (groundcover.ts); `grow` here
+    // is never called for them.
+    ...(shore ? [{
+      geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true,
+      n: 64, spacing: 1.6, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }], share: 0.6,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.62,
+      grow() {},
+    }, {
+      n: 64, spacing: 1.6, geometry: sierraLitter(), far: sierraLitter(true), forestFloor: 'litter' as const, undergrowth: true,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
+      grow() {},
+    }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
       n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),

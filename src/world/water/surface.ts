@@ -1637,7 +1637,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     })
     // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
     if (glacialGravel) {
-      If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1)) })
+      If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(sierraLakeLook.foamKeep)) })
     }
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
@@ -1922,6 +1922,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
         const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
         out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
       }
+      if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(out.min(sierraLakeLook.maxRoughness)) })
     })
     return out
   })()
