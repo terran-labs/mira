@@ -253,18 +253,23 @@ export function sierraZoneStand(base: number, site: SierraZoneSite, x: number, z
 /** The kinds of tree a zone grows. Adding a species is one entry; the forest pass maps names to SPECIES. */
 export type SierraTreeKind = 'fir' | 'hemlock' | 'krum'
 
+type ZoneKinds = readonly (readonly [SierraTreeKind, number])[]
+
 /**
  * Per zone: the share of each kind (in order, summing to 1), the scale range from the band's foot to its top, and
  * the least upward normal a root may stand on (steeper ground is refused). High trees cling to steeper ledges.
+ * A row with `top` blends its shares smoothly toward those across the top third of its band (same kinds, same order),
+ * so the mix changes with height rather than in a step at a band's edge.
  */
-export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: readonly (readonly [SierraTreeKind, number])[]; scale: readonly [number, number]; minUp: number }>>> = {
+export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: ZoneKinds; top?: ZoneKinds; scale: readonly [number, number]; minUp: number }>>> = {
   // Tall old growth on the valley floor.
   valley: { kinds: [['fir', 0.55], ['hemlock', 0.45]], scale: [1.26, 1.1], minUp: 0.8 },
   montane: { kinds: [['fir', 0.6], ['hemlock', 0.4]], scale: [1.08, 0.94], minUp: 0.8 },
-  // Parkland: smaller trees, hemlock and the first krummholz, on ground a little steeper.
-  subalpine: { kinds: [['hemlock', 0.45], ['fir', 0.25], ['krum', 0.3]], scale: [0.86, 0.7], minUp: 0.72 },
+  // Parkland: smaller trees, hemlock and the first krummholz, on ground a little steeper; krummholz takes over
+  // through the band's top third, so upright trees thin out before the limit (owner direction via #762, 19 December).
+  subalpine: { kinds: [['hemlock', 0.45], ['fir', 0.25], ['krum', 0.3]], top: [['hemlock', 0.25], ['fir', 0.1], ['krum', 0.65]], scale: [0.86, 0.7], minUp: 0.72 },
   // At the limit: stunted krummholz in shelter, on ledges between steep rock.
-  treeLimit: { kinds: [['krum', 0.85], ['hemlock', 0.15]], scale: [0.74, 0.58], minUp: 0.62 },
+  treeLimit: { kinds: [['krum', 1]], scale: [0.74, 0.58], minUp: 0.62 },
   // Past the limit: low krummholz mats on gentle sheltered ground, between the rock and into the lowest snow.
   rock: { kinds: [['krum', 1]], scale: [0.6, 0.48], minUp: 0.74 },
   snow: { kinds: [['krum', 1]], scale: [0.48, 0.4], minUp: 0.8 },
@@ -274,8 +279,15 @@ export const SIERRA_ZONE_TREES: Readonly<Partial<Record<Zone, { kinds: readonly 
 export function sierraZoneTree(site: SierraZoneSite, pick: number, growth: number): { kind: SierraTreeKind; scale: number; minUp: number } | null {
   const row = SIERRA_ZONE_TREES[site.point.zone]
   if (!row || (site.point.zone === 'snow' && site.point.elevation >= ZONE_BANDS.krummholz)) return null
+  // Across the top third of the band, blend toward the row's top shares (smoothstep, no step at any height).
+  const u = row.top ? Math.min(1, Math.max(0, (site.point.within - 2 / 3) * 3)) : 0
+  const t = u * u * (3 - 2 * u)
   let acc = 0, kind = row.kinds[row.kinds.length - 1][0]
-  for (const [k, share] of row.kinds) { acc += share; if (pick < acc) { kind = k; break } }
+  for (let i = 0; i < row.kinds.length; i++) {
+    const [k, share] = row.kinds[i]
+    acc += row.top ? share + (row.top[i][1] - share) * t : share
+    if (pick < acc) { kind = k; break }
+  }
   const scale = growth * (row.scale[0] + (row.scale[1] - row.scale[0]) * site.point.within)
   return { kind, scale, minUp: row.minUp }
 }

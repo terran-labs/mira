@@ -34,6 +34,17 @@ export const zoneLedgeSnow = defineParam({
 export const zoneSnowHold = defineParam({
   ...G, id: 'zones.snowHold', label: 'Steepest slope that holds snow (1 - up)', default: 0.45, min: 0.05, max: 0.7, step: 0.01,
 })
+/**
+ * Zoned mountain snow on or off (a field switch, read live): 1 the zoned snow and ice, 0 the earlier shelf snow and
+ * no zoned snow computed at all. Same default on every channel.
+ */
+export const zoneSnowOn = defineParam({
+  ...G, id: 'zones.snow', label: 'Zoned mountain snow (0: earlier shelf snow)', default: 1, min: 0, max: 1, step: 1,
+})
+/** Talus and scree strength: 0 off (its branch skipped entirely), 1 full. */
+export const zoneTalusAmount = defineParam({
+  ...G, id: 'zones.talus', label: 'Talus and scree below the walls', default: 1, min: 0, max: 1, step: 0.05,
+})
 /** Wind scour on exposed ridges and windward faces: 0 none, 1 bare granite on every crest. */
 export const zoneWindScour = defineParam({
   ...G, id: 'zones.windScour', label: 'Wind scour on ridges', default: 0.75, min: 0, max: 1, step: 0.05,
