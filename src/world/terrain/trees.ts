@@ -36,7 +36,7 @@ import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
 import { ConiferForest, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
-import { coniferAtlas } from './conifers/coniferAtlas'
+import { coniferAtlas, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 
@@ -51,6 +51,16 @@ const KRUM_WIND_HALF_YAW = -Math.atan2(ZONE_WIND[1], ZONE_WIND[0]) / 2
 function krumHalfYaw(hash: number, alpine: boolean): number {
   const jitter = ((hash & 255) / 255 - 0.5) * 0.48
   return (alpine ? KRUM_WIND_HALF_YAW : -0.33) + jitter
+}
+
+/**
+ * Needle atlas resolution, chosen once when the world is planted: desktop at High and above
+ * paints it at 2048 square (finer needles at 6 m, about 1 s of load-time painting and 21 MB of
+ * texture), everything else at 1024. A later quality change keeps the atlas it has.
+ */
+function coniferAtlasRes(): 1 | 2 {
+  const profile = resolvedQualityProfile()
+  return profile !== 'mobile' && qualityBudget(profile).detail >= 0.9 ? 2 : 1
 }
 
 /** Patches per side of the world. */
@@ -527,7 +537,9 @@ export class Trees implements System {
   private drawDistance = 1600
   /** Alpine conifers drawn per tree with hero, mid and impostor levels (issue 762). */
   private conifers?: ConiferForest
-  private coniferAtlasTexture?: THREE.Texture
+  private coniferAtlasTexture?: THREE.DataTexture
+  private atlasWorker?: Worker
+  private finerAtlas?: AtlasLevels
   private coniferMaterials?: [THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial]
   private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
@@ -813,7 +825,7 @@ export class Trees implements System {
         girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20, trees[base + 1]),
       })
     }
-    this.coniferAtlasTexture ??= coniferAtlas()
+    this.coniferAtlasTexture ??= this.paintConiferAtlas()
     const prepare = (material: THREE.MeshStandardNodeMaterial) => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
@@ -837,7 +849,7 @@ export class Trees implements System {
   /** The leafy bank shrub's material: the conifer sprays with the springs' bending. */
   private shrubMaterialFor(): THREE.MeshStandardNodeMaterial {
     if (!this.shrubMaterial) {
-      this.coniferAtlasTexture ??= coniferAtlas()
+      this.coniferAtlasTexture ??= this.paintConiferAtlas()
       const material = coniferMaterial(this.coniferAtlasTexture)
       material.name = 'Bank shrub leaves'
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
@@ -848,6 +860,42 @@ export class Trees implements System {
       this.shrubMaterial = material
     }
     return this.shrubMaterial
+  }
+
+  /**
+   * The 1024 atlas now, on this thread (about 0.2 s), and where the level asks for it the
+   * 2048 atlas in a worker (about a second), adopted at the next covered draw. If it is not
+   * ready before play, the session keeps 1024: nothing is uploaded in view.
+   */
+  private paintConiferAtlas(): THREE.DataTexture {
+    const texture = coniferAtlas(1)
+    if (coniferAtlasRes() === 2 && typeof Worker !== 'undefined') {
+      try {
+        const worker = new Worker(new URL('./conifers/coniferAtlasWorker.ts', import.meta.url), { type: 'module' })
+        this.atlasWorker = worker
+        worker.onmessage = (event: MessageEvent<{ levels: AtlasLevels }>) => {
+          if (this.atlasWorker !== worker) return
+          this.finerAtlas = event.data.levels
+          worker.terminate()
+          this.atlasWorker = undefined
+        }
+        worker.onerror = () => { worker.terminate(); if (this.atlasWorker === worker) this.atlasWorker = undefined }
+        worker.postMessage({ res: 2 })
+      } catch {
+        this.atlasWorker = undefined
+      }
+    }
+    return texture
+  }
+
+  /** Behind the cover only: swap in the finer paint and rebake the impostors from it. */
+  private adoptFinerAtlas(): void {
+    const levels = this.finerAtlas
+    if (!levels || !this.coniferAtlasTexture) return
+    this.finerAtlas = undefined
+    replaceAtlasLevels(this.coniferAtlasTexture as THREE.DataTexture, levels)
+    this.conifers?.unbake()
+    console.info(`[conifers] adopted the ${levels[0].width} px needle atlas painted in a worker`)
   }
 
   /** Bake the far conifers once the renderer exists, behind the cover. */
@@ -869,6 +917,7 @@ export class Trees implements System {
 
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
   prepareCoveredDraw(): void {
+    this.adoptFinerAtlas()
     this.bakeConifers()
     for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
     this.cullDirty = true
@@ -1248,5 +1297,6 @@ export class Trees implements System {
     for (const material of this.coniferMaterials ?? []) material.dispose()
     this.shrubMaterial?.dispose()
     this.coniferAtlasTexture?.dispose()
+    this.atlasWorker?.terminate()
   }
 }
