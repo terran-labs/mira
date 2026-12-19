@@ -38,8 +38,8 @@ it('pre-activates ahead of a fast oncoming vehicle and deflects it with a bounde
   expect(stepCreatureShield(state, deer, colliding, 10.3, 1, out)).toBe(true)
   expect(out.comical).toBe(true)
   expect(out.vehicleId).toBe(1)
-  expect(out.vx).toBeLessThan(-10)
-  expect(out.vy).toBeGreaterThanOrEqual(5)
+  expect(out.vx).toBeLessThan(-8)
+  expect(out.vy).toBeGreaterThanOrEqual(4.5)
   expect(Math.abs(out.wy)).toBeGreaterThanOrEqual(1.4)
   expect(Math.hypot(out.vx, out.vz)).toBeLessThanOrEqual(SHIELD_MAX_OUT_SPEED + 1e-6)
   expect(out.vy).toBeLessThanOrEqual(SHIELD_MAX_UP_SPEED + 1e-6)
@@ -122,8 +122,8 @@ it('deflects a fast vehicle and shimmers on laser hits in Alpine fauna without m
 
     expect(bounces.length).toBeGreaterThanOrEqual(1)
     expect(bounces[0].id).toBe(42)
-    expect(bounces[0].vx).toBeGreaterThan(10)
-    expect(bounces[0].vy).toBeGreaterThan(5)
+    expect(bounces[0].vx).toBeGreaterThan(8)
+    expect(bounces[0].vy).toBeGreaterThan(4.5)
     const shieldMesh = scene.getObjectByName('creature-zorb-shield')
     expect(shieldMesh?.visible).toBe(true)
 

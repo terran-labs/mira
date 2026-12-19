@@ -39,9 +39,9 @@ export const SHIELD_HOLD_LASER = 1.35
 export const SHIELD_HOLD_WARN = 0.45
 
 /** Maximum horizontal and vertical rebound speeds (m/s) and angular spin (rad/s) for invariant safety. */
-export const SHIELD_MAX_OUT_SPEED = 28
-export const SHIELD_MAX_UP_SPEED = 12.5
-export const SHIELD_MAX_SPIN = 4.5
+export const SHIELD_MAX_OUT_SPEED = 20
+export const SHIELD_MAX_UP_SPEED = 9.5
+export const SHIELD_MAX_SPIN = 4.2
 
 export interface ShieldActor {
   /** World centre of the protective sphere (typically mid-torso above the animal's feet). */
@@ -217,8 +217,8 @@ export function stepCreatureShield(
           const tx = vx - vn * nx
           const tz = vz - vn * nz
           const posClosing = Math.max(0, closing)
-          const outSpeed = clamp(Math.max(11.5, posClosing * 1.45 + 5.5) * scale, 7.5, SHIELD_MAX_OUT_SPEED)
-          const upSpeed = clamp((6.2 + 0.22 * posClosing) * Math.sqrt(scale), 4.0, SHIELD_MAX_UP_SPEED)
+          const outSpeed = clamp(Math.max(9.0, posClosing * 1.05 + 4.0) * scale, 6.5, SHIELD_MAX_OUT_SPEED)
+          const upSpeed = clamp((5.4 + 0.16 * posClosing) * Math.sqrt(scale), 3.8, SHIELD_MAX_UP_SPEED)
           let outVx = nx * outSpeed + tx * 0.65
           let outVz = nz * outSpeed + tz * 0.65
           const hMag = Math.hypot(outVx, outVz)
