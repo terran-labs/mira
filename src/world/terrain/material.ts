@@ -2920,7 +2920,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // the sun's highlight on bare rock. Reuses the 11 m noise; no new taps.
     const granite = curAscentGranite
     const withAscentIce = (r: GroundNode) => biomeGranitic && granite
-      ? mix(withIce(r), float(0.46), smoothstep(0.3, 0.62, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.85))
+      ? mix(withIce(r), float(0.66), smoothstep(0.45, 0.72, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.6))
       : withIce(r)
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
