@@ -5,24 +5,26 @@
  * lava world sampled 17, its pipeline failed validation and the player saw no ground at all. A
  * failure here means some ground variant would vanish on some device.
  *
- * Two parts, because an offline shader build cannot see every texture a running renderer binds:
+ * Every ground variant (the clipmap ring and the chunked mesh, every biome look with lava banks,
+ * roads and ground-cover shade on, every level on desktop and phone) is built in the real lit scene
+ * (createEnvironment: the sun's cascades as compiled for the grant, cloud shadows, the sky light).
+ * The offline build cannot see what only a live renderer binds, so LIVE_ONLY_TEXTURES (derived in
+ * core/textureBudget.ts from a live bind group layout of the same variant) is added to it. Then:
  *
- *  - The ground's own textures. Every ground variant (the clipmap ring and the chunked mesh, every
- *    biome look with lava banks, roads and ground-cover shade on, each level on desktop and phone) is
- *    built in the real lit scene (createEnvironment), beside a plain lit surface; what the ground
- *    binds beyond the plain surface is its own, and must stay within GROUND_OWN_TEXTURES. Adding a
- *    ground texture fails here until the budget is measured again.
- *  - The cascades. The variant compiles exactly the cascades the budget allows for what the device
- *    granted, and with the measured textures beside them that fits the grant, asked or held to 16.
+ *  - beside its cascades, no variant needs more than GROUND_TEXTURES_BESIDE_CASCADES, so a new
+ *    texture anywhere fails here until the budget is measured again;
+ *  - with the cascades it compiled, every variant fits each grant (16, what Game asks for, and an
+ *    adapter's maximum), so a sun that ignores the budget fails here too;
+ *  - the budget never leaves a level whose single cascade still would not fit.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { texture } from 'three/tsl'
 import { params } from '../../shared/params'
 import '../../src/world/terrain/settings'
-import { PRESET_IDS, presetCell, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { presetCell, presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import {
-  BASELINE_SAMPLED_TEXTURES, GROUND_OWN_TEXTURES, GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, MAX_SUN_CASCADES,
+  BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, MAX_SUN_CASCADES,
   grantedSampledTextures, noteGrantedSampledTextures, sampledTexturesToRequest, sunCascadesWithin,
 } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
@@ -66,14 +68,12 @@ const LOOKS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 function groundVariants(prof: 1 | 2, level: QualityLevel) {
   params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
-  for (const id of PRESET_IDS) { const v = presetCell(id, level); if (v !== undefined) params.set(id, v) }
+  // presetFor resolves a level's default cells; presetCell leaves them undefined, which kept the last level's value.
+  for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
-  const out: { tag: string; own: number; depth: number }[] = []
+  const out: { tag: string; beside: number; depth: number }[] = []
   try {
-    const plainGeo = new T.PlaneGeometry(4, 4, 2, 2)
-    const plain = fragmentTextures(new T.Mesh(plainGeo, new T.MeshStandardNodeMaterial()), scene, camera).length
-    plainGeo.dispose()
     for (const look of LOOKS) for (const kind of ['clipmap', 'mesh'] as const) {
       const field = new ClipmapField(); field.setMicroGain(level >= 4 ? 1 : 0)
       const ground = kind === 'clipmap' ? createTerrainMaterial(field.nodes()) : createTerrainMaterial()
@@ -86,7 +86,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
       geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
       geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
       const t = fragmentTextures(new T.Mesh(geo, ground.material), scene, camera)
-      out.push({ tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} look ${look} ${kind}`, own: t.length - plain, depth: t.filter(x => x.startsWith('texture_depth')).length })
+      out.push({ tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} look ${look} ${kind}`, beside: t.filter(x => !x.startsWith('texture_depth')).length, depth: t.filter(x => x.startsWith('texture_depth')).length })
       ground.dispose(); geo.dispose()
     }
   } finally { env.dispose?.() }
@@ -101,7 +101,7 @@ describe('ground sampled textures (#772)', () => {
     expect(sampledTexturesToRequest(BASELINE_SAMPLED_TEXTURES)).toBeUndefined()
     expect(sampledTexturesToRequest(undefined)).toBeUndefined()
     expect(sampledTexturesToRequest(48, true)).toBeUndefined()
-    expect(GROUND_OWN_TEXTURES).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+    expect(LIVE_ONLY_TEXTURES).toBeLessThan(GROUND_TEXTURES_BESIDE_CASCADES)
     const most = Math.max(...Object.values(SUN_SHADOW_LEVELS).flatMap(t => Object.values(t).map(([c]) => c)))
     expect(MAX_SUN_CASCADES).toBe(most)
   })
@@ -114,21 +114,23 @@ describe('ground sampled textures (#772)', () => {
     expect(grantedSampledTextures()).toBe(BASELINE_SAMPLED_TEXTURES)
   })
 
-  it('fits every ground variant on every level within what the device grants, asked or held to 16', () => {
-    for (const limit of [GROUND_SAMPLED_TEXTURES, BASELINE_SAMPLED_TEXTURES]) {
+  it('fits every ground variant on every level within what the device grants: 16, asked for, or more', () => {
+    for (const limit of [BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, 48]) {
       grant(limit)
-      // Held to 16, only the levels with three or more cascades can be affected; the rest are proved at the asked limit.
-      const levels: QualityLevel[] = limit === BASELINE_SAMPLED_TEXTURES ? [4, 5] : [1, 2, 3, 4, 5]
-      for (const prof of [2, 1] as const) for (const level of levels) {
-        const shadowQuality = Number(presetCell('gfx.shadowQuality', level, prof === 2 ? 'desktop' : 'mobile'))
-        const levelCascades = shadowQuality > 0 ? SUN_SHADOW_LEVELS[prof === 2 ? 'desktop' : 'mobile'][shadowQuality][0] : 0
-        // What the device is asked for or held to, with the cascades the budget allows: it fits.
-        if (shadowQuality > 0) expect(GROUND_TEXTURES_BESIDE_CASCADES + sunCascadesWithin(levelCascades, limit), `${prof} level ${level} with ${limit}`).toBeLessThanOrEqual(limit)
+      for (const prof of [2, 1] as const) for (const level of [1, 2, 3, 4, 5] as QualityLevel[]) {
+        const profile = prof === 2 ? 'desktop' : 'mobile'
+        const shadowQuality = Number(presetCell('gfx.shadowQuality', level, profile) ?? 0)
+        if (shadowQuality > 0) {
+          // The floor of one cascade never ships as a ground that cannot be drawn.
+          const levelCascades = SUN_SHADOW_LEVELS[profile][shadowQuality][0]
+          expect(GROUND_TEXTURES_BESIDE_CASCADES + sunCascadesWithin(levelCascades, limit), `${profile} level ${level}: budget within ${limit}`).toBeLessThanOrEqual(limit)
+        }
         for (const v of groundVariants(prof, level)) {
-          expect(v.own, `${v.tag}: the ground's own textures`).toBeLessThanOrEqual(GROUND_OWN_TEXTURES)
-          if (shadowQuality > 0) expect(v.depth, `${v.tag}: compiled cascades with ${limit}`).toBe(sunCascadesWithin(levelCascades, limit))
+          const beside = v.beside + LIVE_ONLY_TEXTURES
+          expect(beside, `${v.tag}: textures beside the cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+          expect(beside + v.depth, `${v.tag}: with its ${v.depth} cascades, granted ${limit}`).toBeLessThanOrEqual(limit)
         }
       }
     }
-  }, 120_000) // About 15 s on a quiet machine: one real lit-scene shader build per variant (14 level and profile pairs, 10 looks, 2 ground kinds).
+  }, 180_000) // About 20 s on a quiet machine: one real lit-scene shader build per variant (3 grants, 10 level and profile pairs, 10 looks, 2 ground kinds).
 })
