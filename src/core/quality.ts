@@ -285,6 +285,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],
   'cover.reach': [0, 0.45, 0.6, 0.8, 1, 1],
   'cover.detail': [0, 12, 18, 24, 24, 40],
+  // Alpine conifers (issue 762): full-detail trees nearest the camera, mesh trees out to the
+  // mid reach, baked impostors beyond (src/world/terrain/conifers/coniferForest.ts).
+  'trees.coniferHeroReach': [0, 16, 22, 28, 32, 40],
+  'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
+  'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
@@ -371,6 +376,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
+  // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
+  'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
+  'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
+  'trees.coniferMidReach': [40, 50, 60, 75, 90, 110],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],

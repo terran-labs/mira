@@ -163,6 +163,8 @@ export interface ImpostorUniforms {
   band: { value: number }
   /** World size for the wrap, 0 for none. */
   worldSize: { value: number }
+  /** Trees further than this are not drawn. */
+  far: { value: number }
 }
 
 /**
@@ -194,6 +196,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const near = uniform(uniforms.near.value).onRenderUpdate(() => uniforms.near.value)
   const band = uniform(uniforms.band.value).onRenderUpdate(() => uniforms.band.value)
   const worldSize = uniform(uniforms.worldSize.value).onRenderUpdate(() => uniforms.worldSize.value)
+  const far = uniform(uniforms.far.value).onRenderUpdate(() => uniforms.far.value)
   // Variant table as constants: radius, centre height and block per variant index.
   const table = atlas.variants
   const pick = (f: (v: ImpostorVariant) => number) => {
@@ -240,7 +243,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const atlasXY = vec2(col, row).mul(n).add(cell).add(corner.mul(0.5).add(0.5)).div(vec2(atlas.cols * n, atlas.rows * n))
     // Render target rows run top down when sampled.
     atlasUV.assign(vec2(atlasXY.x, atlasXY.y.oneMinus()))
-    fade.assign(clamp(dist.sub(near).div(band), 0, 1))
+    // Beyond the draw distance the quad collapses to nothing (fade below every dither threshold).
+    fade.assign(dist.greaterThan(far).select(float(-1), clamp(dist.sub(near).div(band), 0, 1)))
     yawV.assign(yaw)
     tint.assign(form.w)
     // Texels per pixel, for keeping the outline as full in small mips as at full size.

@@ -71,7 +71,7 @@ async function main() {
   const atlasI = bakeImpostors(renderer, [hero], atlas, Number(q.get('frame') ?? 96))
   const bakeMs = performance.now() - t4
   const impostors = impostorGeometry(256)
-  const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 } }))
+  const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 1e9 } }))
   impostorMesh.frustumCulled = false
   const impostorAt = (x: number, z: number, yaw = 0, s = 1) => {
     const k = impostors.instanceCount++

@@ -177,7 +177,7 @@ export function growConifer(spec: ConiferSpec, seed: number): Skeleton {
     const spacing = lerp(spec.spacing[0], spec.spacing[1], smooth(0, 0.5, 1 - t)) * lerp(0.85, 1.15, random())
     // Smaller interwhorl boughs fill the crown between whorls (Abies and Picea grow them).
     if (spec.form !== 'pine' && t < 0.9) {
-      for (let j = 0; j < 2; j++) {
+      for (let j = 0; j < (t < 0.6 ? 2 : 1); j++) {
         const az = az0 + Math.PI / n + j * Math.PI + (random() - 0.5)
         grow(y - spacing * 0.5, az, reachAt * lerp(0.5, 0.72, random()), t, 1)
       }
@@ -456,7 +456,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
       continue
     }
     const n = Math.max(1, Math.round(L / segLen))
-    const inner = spec.form === 'pine' ? 0.35 : 0.06
+    const inner = 0.06
     const span = (1 - inner) / n
     for (let k = 0; k < n; k++) {
       // Overlap neighbours so the bough has no gaps along its length.
@@ -486,7 +486,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel): BufferGeom
           hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, 2)
       }
       // Hanging curtain under the bough in the lower crown (the fir's skirt of pendulous shoots).
-      if (b.t < 0.75 && (hero || k % 2 === 0) && cardLen > 0.35) {
+      if (b.t < 0.75 && (k + b.order) % 2 === 0 && cardLen > 0.35) {
         const root = path(lerp(s0, s1, 0.55))
         const length = Math.min(1.4, cardLen * lerp(0.7, 1.0, random())) * (hero ? 1 : 1.2)
         branchlet(root, turn(flat, (random() - 0.5) * 0.6, lerp(1.1, 1.9, random())), length, 0.1,
