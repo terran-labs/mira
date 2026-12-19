@@ -2,7 +2,7 @@
  * Draws the Alpine lake's shore granite (issue 762): rounded boulders, stones in the shallows
  * and cobble aprons planted by sierraShoreStoneLayout.ts.
  *
- * Two smooth welded shapes, instanced per 64 m block of ground: a boulder (fine within 60 m of
+ * Two smooth welded shapes, instanced per 96 m block of ground: a boulder (fine within 60 m of
  * the block, coarse to the draw distance) and a cobble (fine within 28 m, coarse to 90 m,
  * nothing beyond). Discrete levels of detail, switched per block; nothing is built in play.
  * Which stones draw is a uniform: each carries a rank and draws while it is at or under
@@ -24,7 +24,7 @@ import type { SierraShoreStone } from './sierraShoreStoneLayout'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-export const SHORE_BLOCK = 64
+export const SHORE_BLOCK = 96
 export const SHORE_BOULDER_NEAR = 60
 export const SHORE_COBBLE_NEAR = 28
 export const SHORE_COBBLE_FAR = 90

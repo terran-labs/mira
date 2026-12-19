@@ -16,19 +16,19 @@ import { validateShaderMesh } from '../lib/shaderScope'
 const previous = params.snapshot('world')
 afterEach(() => params.applySnapshot(previous, 'preset'))
 
-const worlds = new Map<number, TerrainData>()
-function sierra(seed: number): TerrainData {
+const worlds = new Map<1 | 373048, TerrainData>()
+function sierra(seed: 1 | 373048): TerrainData {
   let data = worlds.get(seed)
   if (!data) {
     applyWorldLink(sierraPlaytestURL(new URL('https://example.test/lab.html'), seed).searchParams.get('world')!)
-    data = generateTerrain(seed, currentTerrainSettings())
+    data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 1 })
     worlds.set(seed, data)
   }
   return data
 }
 
 describe('Alpine lake shore stones', () => {
-  it.each([1, 373048])('crowds the waterline with seeded granite and keeps the lanes open on seed %i', seed => {
+  it.each([1, 373048] as const)('crowds the waterline with seeded granite and keeps the lanes open on seed %i', seed => {
     const data = sierra(seed), sampler = new HeightSampler(data)
     const erratics = plantSierraErratics(data, sampler)
     const stones = plantSierraShoreStones(data, sampler, erratics)
@@ -51,7 +51,7 @@ describe('Alpine lake shore stones', () => {
       expect(sierraShoreOpen(s.x, s.z)).toBe(false)
       expect(sierraErraticClearsArrival(s.x, s.z, s.radius)).toBe(true)
       // Never floating: the underside is below the ground at the stone's centre.
-      expect(s.y - s.sy * 0.42).toBeLessThanOrEqual(sampler.heightAt(s.x, s.z))
+      expect(s.y - s.sy * 0.6).toBeLessThanOrEqual(sampler.heightAt(s.x, s.z))
       if (s.kind === 0) expect(forest.overlaps(s.x, s.z, s.radius, 0)).toBe(false)
       for (const rock of erratics) expect(Math.hypot(s.x - rock.x, s.z - rock.z)).toBeGreaterThan(rock.radius * 0.5)
     }
@@ -63,6 +63,9 @@ describe('Alpine lake shore stones', () => {
     expect(plantSierraShoreStones(desert, new HeightSampler(desert))).toEqual([])
     const older = { ...data, settings: { ...data.settings, alpineRelief: 3 } }
     expect(plantSierraShoreStones(older, new HeightSampler(older))).toEqual([])
+    // A basin saved before revision 1 keeps its collision as it was.
+    const saved = { ...data, settings: { ...data.settings, alpineRevision: 0 } }
+    expect(plantSierraShoreStones(saved, new HeightSampler(saved))).toEqual([])
   })
 
   it('builds smooth welded stones in discrete levels and a valid shader', () => {

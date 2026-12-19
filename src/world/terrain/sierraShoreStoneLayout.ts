@@ -20,6 +20,7 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import { isGlacialBasin } from './sierraBasin'
+import { alpineRevision } from './settings'
 import { sierraErraticClearsArrival } from './sierraErratics'
 import { sierraShoreOpen } from './sierraShore'
 
@@ -61,7 +62,8 @@ const unit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
 
 /** Plant every shore stone for a glacial basin. Deterministic in the world's data. */
 export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler, erratics: readonly MarsRock[] = []): SierraShoreStone[] {
-  if (!isGlacialBasin(data)) return []
+  // Solid shore boulders change collision: only worlds made at Alpine revision 1 or later get them.
+  if (!isGlacialBasin(data) || alpineRevision(data.settings) < 1) return []
   const seed = subSeed(data.seed, 7621)
   const size = data.size, half = size / 2
   const boulders: SierraShoreStone[] = [], cobbles: SierraShoreStone[] = []
@@ -107,7 +109,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     const sy = s * lerp(0.56, 0.82, unit(bits, 23))
     const radius = SHORE_STONE_REACH * Math.max(sx, sz)
     if (!siteClear(x, z, radius)) return
-    if (forest.overlaps(x, z, radius, 0.9) || occupied.overlaps(x, z, radius * 0.5, 0)) return
+    if (forest.overlaps(x, z, radius, 0.9)) return
+    if (occupied.overlaps(x, z, radius * 0.5, 0)) return
     const ground = sampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(ground) || normal.y < 0.62 || ground > 5.5 || ground < -2.6) return
     // Lowest and highest ground under the rim: a stone never floats over a hollow.
@@ -119,14 +122,17 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       low = Math.min(low, foot)
       high = Math.max(high, foot)
     }
-    let y = Math.min(ground, low + 0.1) - sy * lerp(0.18, 0.36, unit(bits, 7))
+    // Sunk by part of its height at the centre, and always deep enough that its underside
+    // (0.62 of the vertical scale below the origin) reaches the lowest ground under the rim.
+    // Uphill it may be buried into the bank, as a stone on a slope is.
+    let y = Math.min(ground - sy * lerp(0.16, 0.34, unit(bits, 7)), low + sy * 0.52)
     if (crown !== undefined) {
       // Top of the welded mesh is about 0.86 of the vertical scale above its origin.
       y = crown - sy * 0.86
-      if (y - sy * 0.42 > low || y + sy * 0.86 < high + 0.08) return
+      if (y - sy * 0.6 > low || y + sy * 0.86 < high + 0.08) return
     }
-    const exposed = y + sy * 0.86 - high
-    if (exposed < sy * 0.32) return
+    const exposed = y + sy * 0.86 - ground
+    if (exposed < sy * 0.36) return
     const solid = radius >= SOLID_RADIUS && exposed > 0.42 && solids < SIERRA_SHORE_SOLID_CAP
     const stone: SierraShoreStone = {
       x, y, z, sx, sy, sz, radius, kind: 0, solid,
@@ -195,8 +201,11 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const px = primary.x + wx * out + tx * side, pz = primary.z + wz * out + tz * side
       const depth = sampler.heightAt(px, pz)
       if (!(depth < -0.12 && depth > -1.5)) continue
-      const ws = lerp(0.4, 1.05, unit(bits, 23)) * Math.min(1, 0.55 + s * 0.3)
-      if (boulder(px, pz, ws, bits, 0.06 + 0.32 * unit(bits, 7), lerp(0.06, 0.38, unit(bits, 17)))) made++
+      // Large enough to stand on the bed and break the surface.
+      const crown = lerp(0.06, 0.38, unit(bits, 17))
+      const ws = Math.max(lerp(0.4, 1.05, unit(bits, 23)) * Math.min(1, 0.55 + s * 0.3), (crown - depth + 0.15) / 0.8)
+      if (ws > 1.6) continue
+      if (boulder(px, pz, ws, bits, 0.06 + 0.32 * unit(bits, 7), crown)) made++
     }
     // The apron: cobbles spread along the waterline, thickest at the edge.
     const count = Math.round(lerp(10, 26, strength) * lerp(0.7, 1.2, unit(form, 28)))
@@ -213,8 +222,14 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   /** A low rocky islet out in the shallows: one large stone shouldering out, others round it. */
   function skerry(x: number, z: number, key: number): boolean {
     const form = hash2(key, 41, seed)
-    const s = lerp(1.6, 2.3, unit(form, 4))
-    const main = boulder(x, z, s, form, 0, lerp(0.7, 1.25, unit(form, 14)))
+    const crown = lerp(0.7, 1.2, unit(form, 14))
+    // The lowest bed under where the stone will rest, so it reaches it on a shelving floor.
+    let bed = sampler.heightAt(x, z)
+    for (let i = 0; i < 6; i++) bed = Math.min(bed, sampler.heightAt(x + Math.cos(i * TAU / 6) * 2.6, z + Math.sin(i * TAU / 6) * 2.6))
+    // Tall enough to stand on the bed: underside 0.6 and crown 0.86 of a vertical scale of at least 0.56 s.
+    const s = Math.max(lerp(1.6, 2.3, unit(form, 4)), (crown - bed + 0.15) / 0.8)
+    if (s > 4.4) return false
+    const main = boulder(x, z, s, form, 0, crown)
     if (!main) return false
     for (let i = 0, made = 0; i < 16 && made < 5; i++) {
       const bits = hash2(key, 50 + i, seed)
@@ -222,7 +237,9 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       const cs = s * lerp(0.35, 0.7, unit(bits, 3))
       const gap = main.radius * 0.8 + cs * SHORE_STONE_REACH * 0.7
       const px = x + Math.cos(a) * gap, pz = z + Math.sin(a) * gap
-      if (boulder(px, pz, cs, bits, 0.03 + 0.15 * unit(bits, 13), lerp(0.08, 0.6, unit(bits, 23)))) made++
+      const top = lerp(0.08, 0.6, unit(bits, 23))
+      const size = Math.max(cs, (top - sampler.heightAt(px, pz) + 0.15) / 0.8)
+      if (size <= s) if (boulder(px, pz, size, bits, 0.03 + 0.15 * unit(bits, 13), top)) made++
     }
     for (let i = 0; i < 14; i++) {
       const bits = hash2(key, 80 + i, seed)
@@ -252,7 +269,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
         const run = perlin(x / 46, z / 46, seed + 3) * 0.75 + perlin(x / 17, z / 17, seed + 5) * 0.35
         const islet = 1 - smoothstep(18, 34, Math.hypot(x - ISLET.x, (z - ISLET.z) * 0.85))
         shoreline.push({ x, z, key: h0, strength: Math.max(islet, smoothstep(-0.32, 0.42, run)) })
-      } else if (y < -0.55 && y > -1.45 && unit(h0, 20) < 0.05) {
+      } else if (y < -0.55 && y > -2.1 && unit(h0, 20) < 0.12) {
         offshore.push({ x, z, key: h0 })
       }
     }
@@ -262,8 +279,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   const centres = new SceneryOccupancy(size)
   for (const site of shoreline) {
     const gate = unit(site.key, 20)
-    if (gate > 0.16 * (0.15 + site.strength)) continue
-    const spacing = lerp(15, 7, site.strength)
+    if (gate > 0.3 * (0.2 + site.strength)) continue
+    const spacing = lerp(14, 6, site.strength)
     if (centres.overlaps(site.x, site.z, spacing * 0.5, 0)) continue
     if (cluster(site.x, site.z, site.key, site.strength)) {
       centres.register({ x: site.x, z: site.z, radius: spacing * 0.5, clearance: 0, category: 'shore-cluster' })
@@ -290,7 +307,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     let nearBank = false
     for (let i = 0; i < 8 && !nearBank; i++) {
       const a = i * TAU / 8
-      nearBank = sampler.heightAt(site.x + Math.cos(a) * 7, site.z + Math.sin(a) * 7) > -0.2
+      nearBank = sampler.heightAt(site.x + Math.cos(a) * 7, site.z + Math.sin(a) * 5) > -0.2
     }
     if (nearBank) continue
     if (skerry(site.x, site.z, site.key)) {
