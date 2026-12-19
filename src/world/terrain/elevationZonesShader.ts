@@ -27,7 +27,7 @@ export const zoneIceLine = defineParam({
 })
 /** Steepest slope (1 - normal.y) that still holds snow fully; above it snow thins to nothing. */
 export const zoneSnowHold = defineParam({
-  ...G, id: 'zones.snowHold', label: 'Steepest slope that holds snow (1 - up)', default: 0.24, min: 0.05, max: 0.6, step: 0.01,
+  ...G, id: 'zones.snowHold', label: 'Steepest slope that holds snow (1 - up)', default: 0.34, min: 0.05, max: 0.6, step: 0.01,
 })
 /** Wind scour on exposed ridges and windward faces: 0 none, 1 bare granite on every crest. */
 export const zoneWindScour = defineParam({
@@ -124,5 +124,31 @@ export function zoneSnowColour(snow: GroundNode, normal: GroundNode, sunDir: Gro
     const snowCol = mix(shadeSnow, sunSnow, lit).mul(float(1).sub(s.w.mul(0.05))).toVar()
     const ice = mix(vec3(0.50, 0.68, 0.80), vec3(0.66, 0.80, 0.88), smoothstep(-0.5, 0.5, float(mid)))
     return mix(snowCol, ice, s.y)
+  })()
+}
+
+/** How strongly the band colours lie over gentle ground (0 leaves the land colour as it is). */
+export const zoneTint = defineParam({
+  ...G, id: 'zones.tint', label: 'Mountain band colours on gentle ground', default: 0.8, min: 0, max: 1, step: 0.05,
+})
+
+/**
+ * The colour of gentle ground by band, from zoneWeights: shaded forest floor in the valley and montane forest,
+ * dry parkland grass and heather in the subalpine, grey-brown talus and lichen above the tree limit. Broken by the
+ * mid and fine noise so a band is a mosaic, never a flat stripe. Rock faces and snow are other layers.
+ */
+export function zoneGroundColour(weights: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+  return Fn(() => {
+    const w = vec4(weights)
+    const m = smoothstep(-0.5, 0.5, float(mid)).toVar()
+    const f = smoothstep(-0.6, 0.6, float(fine)).toVar()
+    const valley = mix(vec3(0.075, 0.105, 0.055), vec3(0.11, 0.135, 0.07), m)
+    const montane = mix(vec3(0.09, 0.115, 0.065), vec3(0.15, 0.16, 0.09), m)
+    const subalpine = mix(vec3(0.21, 0.20, 0.11), vec3(0.17, 0.14, 0.11), f)
+    const talus = mix(vec3(0.24, 0.23, 0.21), vec3(0.34, 0.33, 0.30), m.mul(0.6).add(f.mul(0.4)))
+    const col = mix(valley, montane, w.x).toVar()
+    col.assign(mix(col, subalpine, w.y))
+    col.assign(mix(col, talus, w.z))
+    return col
   })()
 }

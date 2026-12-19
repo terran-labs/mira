@@ -29,7 +29,7 @@ import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
-import { zoneIceLine, zoneSnow, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
+import { zoneGroundColour, zoneIceLine, zoneSnow, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -982,6 +982,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const zIce = uniform(zoneIceLine.value).setGroup(renderGroup).onRenderUpdate(() => zoneIceLine.value)
   const zHold = uniform(zoneSnowHold.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowHold.value)
   const zScour = uniform(zoneWindScour.value).setGroup(renderGroup).onRenderUpdate(() => zoneWindScour.value)
+  const zTintU = uniform(zoneTint.value).setGroup(renderGroup).onRenderUpdate(() => zoneTint.value)
   const alpine = uniform(0)
   const granite = uniform(0).setGroup(renderGroup).onRenderUpdate(() => alpineGranite.value)
   const valleyPilot = uniform(0)
@@ -2660,6 +2661,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
           if (zoneSnowCover) {
+            // Band colours on gentle ground (#762): forest floor, parkland, talus. Rock faces (stone exposure) and
+            // steep ground keep the land colour; snow lies over all of it below.
+            const gentle = float(1).sub(smoothstep(0.16, 0.42, float(1).sub(vec3(surfaceNormal).y)))
+            const bare = ascentStone ? float(1).sub(vec4(ascentStone).w) : float(1)
+            const tintAmount = gentle.mul(bare).mul(natural).mul(zTintU).mul(zOn).toVar()
+            If(tintAmount.greaterThan(0.002), () => {
+              const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
+              const band = zoneGroundColour(weights, mid, fine)
+              // From the montane band up only: the valley floor, its strand and banks keep the land colour.
+              out.assign(mix(out, band, tintAmount.mul(vec4(weights).x)))
+            })
             const zs = vec4(zoneSnowCover)
             If(zs.x.greaterThan(0.001), () => {
               out.assign(mix(out, zoneSnowColour(zs, surfaceNormal, sunDir, mid, fine), zs.x.mul(natural).mul(zOn)))
