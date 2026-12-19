@@ -149,7 +149,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5          |
  * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy × 0.999 (canopyCover.ts; 0 off the Sierra forest) |
- * | A  | octahedral normal nx + 1024·nz (to 2^20), smooth 2^20, micro 2^21, hole 2^22 | none |
+ * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
  * second channel carries the baked occlusion and cavity; the shader is told by ClipmapField.cavity.
