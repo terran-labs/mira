@@ -1,38 +1,34 @@
 import { expect, it } from 'vitest'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { forestOccupancy } from '../../src/world/terrain/forest'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
-import { SIERRA_SMALL_GROUPS, lookout, sitUp, swimHome, swimmingBeaverGroup } from '../../src/world/terrain/sierraFauna/speciesSmall'
-
-const WATER = 0
+import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { sierraCover } from '../../src/world/terrain/sierraFauna/cover'
+import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 
 // What a player would see as a bug in Alpine's small animals (#762): one that stands on its
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
 // animal in the lake or on the arrival pad, or two players seeing it in different places.
 // Small feet step fast, so the clock is sampled finely enough to see every swing.
-it.each([1, 373048])('moves the cottontails, chipmunk and bank beaver over Sierra seed %i on planted paws', seed => {
-  const terrain = generateTerrain(seed, {
-    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
-  })
-  const sampler = new HeightSampler(terrain)
-  const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const pad = SIERRA_PAD_KEEP_OUT
-  const trees = forestOccupancy(terrain)
-  const world = {
-    seed, ground, water: WATER,
-    clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && !trees.overlaps(x, z, r),
+// Every seed at revision 0 and 1; at revision 1 trees are left out (sierraWorlds.ts).
+it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
+  const { ground, frame, pad, trees, world, sampler } = sierraWorld(seed, revision)
+  const groups = smallGroupsIn(frame)
+  const plan = planCreatures(world, groups)
+  const late = planCreatures(world, groups)
+  // Favouring short grass never costs a group its round, and two players still agree on it.
+  const cover = sierraCover(sampler)
+  expect(cover, 'a Sierra meadow to read').toBeDefined()
+  const covered = planCreatures({ ...world, cover }, groups)
+  expect(planCreatures({ ...world, cover }, groups), 'the same covered plan twice').toEqual(covered)
+  for (const [g, group] of covered.groups.entries()) {
+    expect(group.stops.length, `group ${groups[g].id} keeps a round in cover, seed ${seed} revision ${revision}`).toBeGreaterThanOrEqual(3)
+    for (const member of group.members) expect(member.legs.length).toBeGreaterThan(0)
   }
-  const plan = planCreatures(world, SIERRA_SMALL_GROUPS)
-  const late = planCreatures(world, SIERRA_SMALL_GROUPS)
   const start = 1_800_000_000, dt = 1 / 120
   const hip = { x: 0, y: 0, z: 0 }
   for (const [g, group] of plan.groups.entries()) {
-    const spec = SIERRA_SMALL_GROUPS[g]
-    expect(group.stops.length, `group ${spec.id} has somewhere to go, seed ${seed}`).toBeGreaterThanOrEqual(3)
+    const spec = groups[g]
+    expect(group.stops.length, `group ${spec.id} has somewhere to go, seed ${seed} revision ${revision}`).toBeGreaterThanOrEqual(3)
     if (spec.drinks) expect(group.stops.some(stop => stop.activity === 'drink'), `group ${spec.id} reaches the water's edge`).toBe(true)
     const frames = Math.ceil(group.cycle / dt) + 60
     for (const [m, member] of group.members.entries()) {
@@ -47,13 +43,13 @@ it.each([1, 373048])('moves the cottontails, chipmunk and bank beaver over Sierr
       let x0 = 0, z0 = 0
       for (let frame = 0; frame < frames; frame++) {
         const t = start + frame * dt
-        const label = `group ${spec.id} member ${m}, seed ${seed}, frame ${frame}`
+        const label = `group ${spec.id} member ${m}, seed ${seed} revision ${revision}, frame ${frame}`
         const activity = creaturePose(plan, g, m, t, ground, pose)
         expect(CREATURE_ACTIVITIES).toContain(activity)
         if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.roll)) throw Error(`Non-finite body, ${label}`)
         if (!(ground(pose.x, pose.z) > WATER)) throw Error(`Body over water, ${label}`)
         if (Math.hypot(pose.x - pad.x, pose.z - pad.z) < pad.radius) throw Error(`On the arrival pad, ${label}`)
-        if (trees.overlaps(pose.x, pose.z, .5 * species.radius * scale)) throw Error(`Inside a tree, ${label}`)
+        if (trees?.overlaps(pose.x, pose.z, .5 * species.radius * scale)) throw Error(`Inside a tree, ${label}`)
         if (!pose.moving) stood = true
         if (!frame) { x0 = pose.x; z0 = pose.z }
         farthest = Math.max(farthest, Math.hypot(pose.x - x0, pose.z - z0))
@@ -120,14 +116,10 @@ it.each([1, 373048])('moves the cottontails, chipmunk and bank beaver over Sierr
 
 // The swimming beaver: always on open water, never up the bank, never a jump, and the same
 // for every player. It may dive out of sight when crowded, but where it is comes from the clock.
-it.each([1, 373048])('swims the beaver round its lake loop on Sierra seed %i', seed => {
-  const terrain = generateTerrain(seed, {
-    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
-  })
-  const sampler = new HeightSampler(terrain)
-  const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const lane = swimHome(ground)
-  expect(lane, `a lane on seed ${seed}`).toBeDefined()
+it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
+  const { ground, frame } = sierraWorld(seed, revision)
+  const lane = swimHome(ground, frame)
+  expect(lane, `a lane on seed ${seed} revision ${revision}`).toBeDefined()
   if (!lane) return
   const spec = swimmingBeaverGroup(lane)
   const plan = planCreatures({ seed, ground, water: WATER }, [spec])
@@ -140,7 +132,7 @@ it.each([1, 373048])('swims the beaver round its lake loop on Sierra seed %i', s
   const again = newCreaturePose(0)
   let walked = 0, stood = false
   for (let frame = 0; frame < frames; frame++) {
-    const t = start + frame * dt, label = `seed ${seed}, frame ${frame}`
+    const t = start + frame * dt, label = `seed ${seed} revision ${revision}, frame ${frame}`
     creaturePose(plan, 0, 0, t, surface, pose)
     if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw)) throw Error(`Non-finite swimmer, ${label}`)
     if (Math.abs(pose.y - WATER) > .05) throw Error(`Swimmer left the surface by ${pose.y - WATER} m, ${label}`)
