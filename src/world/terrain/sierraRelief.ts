@@ -268,6 +268,8 @@ interface Massif {
 }
 interface Chain {
   pts: Pt[]; cum: number[]; closed: boolean
+  /** Per segment: start x, z, wrapped delta x, z, squared length. */
+  segs: Float64Array
   crest: (s: number) => number
   teeth: (s: number) => number
   /** 0 on a rough flank, 1 across a pass where the saddle is drivable. */
@@ -317,11 +319,15 @@ function planeHeight(p: Plane, t: number, along: number): number {
 /** Closest point on a chain: distance, arc length and which side. */
 function onChain(c: Chain, x: number, z: number) {
   let best = Infinity, s = 0, side = 1
-  const n = c.pts.length, segments = c.closed ? n : n - 1
+  const g = c.segs, segments = g.length / 5
   for (let i = 0; i < segments; i++) {
-    const a = c.pts[i], b = c.pts[(i + 1) % n]
-    const qx = image(x - a.x), qz = image(z - a.z)
-    const dx = image(b.x - a.x), dz = image(b.z - a.z), den = dx * dx + dz * dz
+    const o = i * 5
+    const qx = image(x - g[o]), qz = image(z - g[o + 1])
+    const dx = g[o + 2], dz = g[o + 3], den = g[o + 4]
+    // Even the nearer end of this segment is farther than the best so far.
+    const ex0 = Math.abs(qx) - Math.abs(dx), ez0 = Math.abs(qz) - Math.abs(dz)
+    if (ex0 > 0 && ex0 * ex0 > best) continue
+    if (ez0 > 0 && ez0 * ez0 > best) continue
     const t = den > 0 ? clamp((qx * dx + qz * dz) / den) : 0
     const ex = qx - dx * t, ez = qz - dz * t, d2 = ex * ex + ez * ez
     if (d2 < best) {
@@ -563,8 +569,13 @@ export function makeGlacialLandform(seed: number) {
       const a = random(i, 1, seed + peakSalt)
       return a * a * serration * 1.1 * Math.sqrt(tooth) * (1 - passOf(s))
     }
+    const segs = new Float64Array(segments * 5)
+    for (let i = 0; i < segments; i++) {
+      const a = pts[i], b = pts[(i + 1) % n], dx = image(b.x - a.x), dz = image(b.z - a.z)
+      segs.set([a.x, a.z, dx, dz, dx * dx + dz * dz], i * 5)
+    }
     chains.push({
-      pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
+      segs, pts, cum, closed, crest, teeth, pass: passOf, flank: 1.05 + .5 * next(), crestWidth: ridgeline ? 14 + 10 * next() : 6 + 10 * next(),
       foot: { height: 60 + 40 * next(), reach: 260 + 140 * next() }, sheerSide: next() < .5 ? -1 : 1, salt: peakSalt,
       along: (s, wavelength, row, extra) => {
         const p = closed ? Math.max(1, Math.round(length / wavelength)) : 0
