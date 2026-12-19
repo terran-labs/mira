@@ -44,8 +44,8 @@ import {
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
 
-/** #762: new Alpine worlds plant no bank willow until its generated replacement exists. */
-export const SIERRA_BANK_WILLOW_HIDDEN = true
+/** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
+export const SIERRA_BANK_WILLOW_HIDDEN = false
 
 /** Metres between plant candidates. */
 const SPACING = 9
