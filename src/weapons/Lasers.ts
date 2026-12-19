@@ -34,6 +34,7 @@ import { isWhaleSharkCollider } from '../world/water/whaleSharks/bodies'
 import { thunderFlareHeight, thunderFuseAir, thunderFuseAirHeight, thunderFuseArm, thunderFuseGround, thunderSkipAngle, thunderSkipBounce, thunderSkipGravity, thunderSkipKeep, thunderSkipPush, thunderSkips, thunderLife as thunderLifeParam } from './thunderParams'
 import { QUENCH_LENGTH, burstKept, thunderLife, fireworkSeed, fuseArmed, fuseRadius, fuseSenses, nearestOnSegment, skipOff, submergedAt, surfacedAt, type ThunderCause, type V3 } from './thunderRules'
 import { thunderBlastRadius } from './blastParams'
+import { DISTURBANCE_LASER, emitDisturbance } from '../world/disturbance'
 
 export interface LaserHooks {
   /** Body of a player's (or bot's) vehicle, local or remote, if it exists here. */
@@ -950,6 +951,7 @@ export class Lasers implements System {
     if (this.impacted.has(key)) return
     this.impacted.add(key)
     if (this.impacted.size > 256) this.impacted.delete(this.impacted.values().next().value as string)
+    emitDisturbance(at.x, at.y, at.z, 1.5, shooter, DISTURBANCE_LASER)
     const n = normal ?? new THREE.Vector3(0, 1, 0)
     this.fx.impact(at, n, dir ?? n.clone().negate(), onVehicle, red ? RED_IMPACT : TAG_IMPACT, red)
     // A shock ring: Thunder's the size of its push; Plasma Tag's small and quick, which is what
@@ -1088,6 +1090,7 @@ export class Lasers implements System {
     if (this.impacted.has(key)) return
     this.impacted.add(key)
     if (this.impacted.size > 256) this.impacted.delete(this.impacted.values().next().value as string)
+    emitDisturbance(at.x, at.y, at.z, 1.5, shooter, DISTURBANCE_LASER)
     const rgb = red ? RED_HALO_RGB : HALO_RGB
     const k = red ? RED_PUFF : 1
     const glow = waterPuffGlow.value * this.dimNow()

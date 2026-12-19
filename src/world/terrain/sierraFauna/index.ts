@@ -15,6 +15,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { DISTURBANCE_LASER, onDisturbance } from '../../disturbance'
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 export { sierraCover } from './cover'
@@ -145,6 +146,8 @@ interface Actor extends Watcher {
   swimmer?: boolean
   resume?: number
   crowdedSince?: number
+  /** Until when it stays under because shots have been landing beside it. */
+  shotUntil?: number
 }
 
 /**
@@ -303,6 +306,21 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
+  // The swimming beaver is the one animal that can simply leave, so it is the one that listens
+  // (owner, 17 December 2026: "If I shoot a beaver with a laser, it should simply dive and
+  // disappear. Not afraid of me, just disappointed."). Everything on land ignores shots
+  // completely. It stays under for SHOT_GONE seconds after the last shot beside it: long
+  // enough that shooting to watch it pop back up is no game, short enough that someone who
+  // arrives peacefully after another player's shots waits well under half a minute.
+  const SHOT_GONE = 18, SHOT_NEAR = 3
+  const unhear = onDisturbance((x,_y,z,radius,_source,kind) => {
+    if (kind !== DISTURBANCE_LASER) return
+    for (const actor of actors) {
+      if (!actor.swimmer || !actor.root.visible) continue
+      const p = actor.root.position
+      if ((x-p.x)**2+(z-p.z)**2 < (SHOT_NEAR+radius)**2) actor.shotUntil = last+SHOT_GONE
+    }
+  })
   function update(seconds: number) {
     const dt = seconds-last
     last = seconds
@@ -461,8 +479,15 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
           actor.crowdedSince ??= seconds
           if (seconds-actor.crowdedSince > .75) actor.dive ??= seconds
         } else actor.crowdedSince = undefined
+        // A shot landed beside it: it goes under as calmly as it does when crowded, and stays
+        // under while the shots keep coming.
+        if (actor.shotUntil != null) {
+          if (seconds < actor.shotUntil) actor.dive ??= seconds
+          else actor.shotUntil = undefined
+        }
         if (actor.dive != null) {
-          if (distance < radius*radius) actor.resume = undefined
+          if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
+          else if (actor.shotUntil != null) actor.resume = undefined
           else actor.resume ??= Math.max(actor.dive+12,seconds+3)
           // Not afraid, just disappointed: it sinks out of sight over a few calm seconds and
           // surfaces as slowly wherever its round has carried it.
@@ -483,6 +508,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     group.removeFromParent()
     if (warming) game.remove(warmUp)
     batch.dispose()
+    unhear()
     if (ripple) unregisterAcrossWater(ripple)
     for (const deer of herd) {
       unregisterAcrossWater(deer.shade)
