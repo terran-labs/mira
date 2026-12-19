@@ -3314,7 +3314,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Where snow truly lies (#762, elevationZones.ts): the zoned line by aspect, shelter and wind, held on gentle
         // ground and ledges, scoured off crests, with glacial ice in high bowls. Replaces the shelf snow.
         // A world made before zones (zOn 0) keeps the earlier shelf snow exactly.
-        const zoned = zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge, uGlacialPhases)
+        const zoned = zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge, uGlacialPhases,
+          worldFootprintSq.sqrt())
         const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
         curZoneSnow = zoned
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zOn), bareGround).toVar() }

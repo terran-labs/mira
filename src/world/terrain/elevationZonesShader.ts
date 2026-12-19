@@ -7,7 +7,7 @@ import { Fn, If, float, max, min, mix, mx_noise_float, smoothstep, vec2, vec3, v
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
-import { graniteLedge, graniteSheetJoint } from './sierraStone'
+import { graniteLedge } from './sierraStone'
 
 const G = { group: 'Terrain' as const, scope: 'client' as const }
 /** Snow line on gentle ground, as a share of the summit (ground look only). */
@@ -79,7 +79,7 @@ export function zoneWeights(p: GroundNode, normal: GroundNode, summit: GroundNod
 export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, cavity: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode,
   line: GroundNode, softness: GroundNode, aspect: GroundNode, iceLine: GroundNode, hold: GroundNode, scourAmount: GroundNode,
-  ledges: GroundNode = float(0.75), phase: GroundNode = vec3(0),
+  ledges: GroundNode = float(0.75), phase: GroundNode = vec3(0), footprint: GroundNode = float(0),
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -116,23 +116,25 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const scallop = mx_noise_float(vec2(windAlong.mul(0.055), windAcross.mul(0.014)).add(vec2(float(broad).mul(0.8), 7.3))).toVar()
       const edge = raw.add(scallop.mul(0.16)).add(float(fine).mul(0.05)).add(float(mid).mul(0.05))
       const gentleCover = smoothstep(0.34, 0.44, edge).toVar()
-      // Ledges on steep faces: snow lies on the step just above each of the granite's sheet joints (the same joint
-      // field graniteFace draws as cracks), on faces too steep for full cover but short of sheer. Inside the snow
-      // band only, thinned by scour, and broken into lengths by noise so no band closes into a ring.
+      // Ledges on steep faces: short, broken shelves of snow on the lips of the granite's ledge bands (graniteLedge),
+      // wider where the lip is wider, on faces too steep for full cover but short of sheer. Inside the snow band only,
+      // thinned by scour. The sheet joints carry no snow: their contours close into loops on rounded faces and read
+      // as chalk scribbles. A shelf narrower than about two pixels fades out instead of drawing a hairline.
       const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
       const ledge = float(0).toVar()
       If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
-        // Gullies: a thin line of snow lodged in each of the granite's fall-line sheet joints (graniteSheetJoint,
-        // the field graniteFace draws its cracks from), on the step just above the joint.
-        const joint = float(graniteSheetJoint(p, up, phase))
-        const gully = smoothstep(0.0, 0.03, joint).mul(float(1).sub(smoothstep(0.05, 0.11, joint))).mul(0.55)
-        // Ledges: a shelf of snow on the step at the top of each of the granite's ledge bands (graniteLedge: t runs
-        // from 0 at a band's foot to 1 at its lip, the lip a share of the band), the band the relief steps out.
+        // graniteLedge: t runs from 0 at a band's foot to 1 at its lip, the lip a share of the band.
         const bands = vec4(graniteLedge(p, up, phase, broad))
         const shelf = smoothstep(float(1).sub(bands.y.mul(1.4)), float(1).sub(bands.y.mul(0.75)), bands.x)
           .mul(float(1).sub(smoothstep(float(1).sub(bands.y.mul(0.12)), 1, bands.x)))
-        ledge.assign(max(shelf, gully).mul(face).mul(band).mul(float(ledges)).mul(float(1).sub(scour.mul(0.7)))
-          .mul(smoothstep(-0.35, 0.25, float(mid))))
+        // The shelf's width on screen: its height in metres (about 0.6 of the lip) over the pixel's world footprint,
+        // which the caller measures in uniform control flow. No footprint given: treat every shelf as legible.
+        const pixels = bands.y.mul(bands.w).mul(0.6).div(max(float(footprint), float(1e-4)))
+        const legible = smoothstep(1.2, 2.5, pixels)
+        // Broken into lengths of a few tens of metres along each lip, a different pattern on each band.
+        const run = mx_noise_float(vec2(float(p.x).add(p.z).mul(0.035), bands.z.mul(1.73)))
+        ledge.assign(shelf.mul(legible).mul(smoothstep(-0.25, 0.15, run)).mul(face).mul(band).mul(float(ledges))
+          .mul(float(1).sub(scour.mul(0.7))).mul(smoothstep(-0.35, 0.25, float(mid))))
       })
       const cover = max(gentleCover, ledge).toVar()
       // Ice: high, shaded, concave ground under the snow's top: cirque floors and bowls (north faces and hollows
