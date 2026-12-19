@@ -259,7 +259,7 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
  * Returns vec4(colour, amount).
  */
 export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, normal: GroundNode, cavity: GroundNode,
-  mid: GroundNode, fine: GroundNode, cells = true, scour: GroundNode = float(0)): GroundNode {
+  mid: GroundNode, fine: GroundNode, cells = true, scour: GroundNode = float(0), footprint: GroundNode = float(0)): GroundNode {
   return Fn(() => {
     const w = vec4(weights)
     const up = vec3(normal)
@@ -279,9 +279,17 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       const along = xz.dot(down)
       const across = xz.dot(vec2(down.y.negate(), down.x))
       const steep = smoothstep(0.08, 0.2, slope).toVar()
-      // Streaks down the fall line on scree; plain patches on the flat fell-field.
-      const streak = mx_noise_float(vec2(across.mul(0.12), along.mul(mix(float(0.12), float(0.018), steep))).add(vec2(3.1, 9.7)))
-      const blocks = mx_noise_float(xz.mul(0.32).add(vec2(float(mid).mul(0.6), 1.7))).toVar()
+      // Each pattern fades out before it is small enough on screen to alias (the pixel's world footprint, measured by
+      // the caller in uniform control flow): at a few hundred metres fine streaks became horizontal moire on a cone.
+      const px = max(float(footprint), float(1e-4)).toVar()
+      const seen = (size: number) => float(1).sub(smoothstep(size * 0.15, size * 0.35, px))
+      // Streaks down the fall line on scree: broad fans about 40 m apart that hold at a distance, finer runs about 8 m
+      // apart close up; plain patches on the flat fell-field.
+      const stretch = mix(float(1), float(0.15), steep)
+      const fans = mx_noise_float(vec2(across.mul(0.025), along.mul(stretch.mul(0.025))).add(vec2(7.7, 1.3)))
+      const runs = mx_noise_float(vec2(across.mul(0.12), along.mul(stretch.mul(0.12))).add(vec2(3.1, 9.7))).mul(seen(8))
+      const streak = fans.mul(0.55).add(runs.mul(0.45))
+      const blocks = mx_noise_float(xz.mul(0.32).add(vec2(float(mid).mul(0.6), 1.7))).mul(seen(3)).toVar()
       const near = float(1).sub(smoothstep(30, 90, vec3(p).sub(vec3(eye)).length())).toVar()
       const gaps = float(1).toVar()
       If(near.greaterThan(0.001), () => {
