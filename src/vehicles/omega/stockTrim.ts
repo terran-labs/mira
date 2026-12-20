@@ -621,7 +621,8 @@ export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false)
   const parts = new StockParts()
   fixedRoof(parts, spec)
   if (hybrid) {
-    for (const side of [-1, 1]) fixedGlassAndLinks(parts, spec, side)
+    // The mounted hybrid already has control arms that follow each wheel hub.
+    for (const side of [-1, 1]) cargoSail(parts, spec, side)
   } else {
     runningGear(parts, spec)
   }
