@@ -108,9 +108,13 @@ export function zoneTop(data: { heights: ArrayLike<number> & object; layout: { s
   let top = TOPS.get(data.heights)
   if (top === undefined) {
     const h = data.heights
-    const land: number[] = []
-    for (let i = 0; i < h.length; i++) if (h[i] > 0 && Number.isFinite(h[i])) land.push(h[i])
-    land.sort((a, b) => a - b)
+    // A typed array's numeric sort, not a comparator on a boxed array: the same percentile,
+    // several times faster on a 263k-sample world (#762 startup).
+    let count = 0
+    for (let i = 0; i < h.length; i++) if (h[i] > 0 && Number.isFinite(h[i])) count++
+    const land = new Float64Array(count)
+    for (let i = 0, k = 0; i < h.length; i++) if (h[i] > 0 && Number.isFinite(h[i])) land[k++] = h[i]
+    land.sort()
     const high = land.length ? land[Math.min(land.length - 1, Math.floor(land.length * ZONE_TOP_PERCENTILE))] : 0
     const summit = Number.isFinite(data.layout.summitHeight) ? data.layout.summitHeight : 0
     top = Math.max(summit, high)

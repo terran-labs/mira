@@ -1,0 +1,240 @@
+/**
+ * Far terrain as static, error-bounded meshes (#762): RTIN chunks of the height grid.
+ *
+ * The clipmap's rings sample the 4 m grid every 8 to 64 m far out and shift as the camera moves,
+ * so on sheer walls a far silhouette was off by tens of metres and changed as a player drove
+ * (measured on Sierra 373048 and 1: worst 58 m at 8 m spacing, 171 m at 64 m). An RTIN (right
+ * triangulated irregular network, after Evans, Kirkpatrick and Townsend, as in Mapbox's Martini)
+ * keeps every point of the grid within a chosen vertical error and puts its triangles where the
+ * ground needs them: a sheer wall keeps 4 m triangles, a lake shore takes 256 m ones. The mesh
+ * does not depend on the camera, so a silhouette cannot change as the player moves; a chunk only
+ * switches between levels, each within its bound, at a distance where that bound is a pixel or two.
+ *
+ * The tile is cut into CHUNK_CELLS-cell squares (256 m at 4 m cells); each is meshed on its own at
+ * every level in RTIN_LEVELS. Neighbouring chunks can refine their shared edge differently, so each
+ * hangs a skirt below its border. Vertices carry the grid's own normal (as the atlas packs it) in
+ * `insetFrame` with the atlas's full share, so drawn through the clipmap's material as an inset
+ * (clipmapField.ts) a chunk is lit and coloured exactly as the clipmap would light the same ground.
+ *
+ * Pure TypeScript: no three.js. Runs in a test or a worker.
+ */
+import type { TerrainData } from '../generate'
+
+/** Cells a chunk side: a power of two. 64 cells is 256 m at 4 m cells. */
+export const CHUNK_CELLS = 64
+/** Vertical error bounds of the levels, metres, coarse to fine. */
+export const RTIN_LEVELS: readonly number[] = [8, 4, 2, 1]
+/** `insetFrame.w` for every vertex: the atlas's full share (clipmapField.ts packs share + 2 * ao code). */
+const FULL_SHARE = 1 + 2 * 255
+
+export interface RtinLevel {
+  bound: number
+  /** Metres from the chunk's corner (x0, 0, z0), xyz. */
+  positions: Float32Array
+  /** Normal xyz and the atlas share (clipmapField.ts `insetFrame`). */
+  frame: Float32Array
+  indices: Uint16Array
+  triangles: number
+}
+
+export interface RtinChunk {
+  ci: number
+  cj: number
+  /** World position of the chunk's corner at minimum x and z, inside the tile. */
+  x0: number
+  z0: number
+  yMin: number
+  yMax: number
+  levels: RtinLevel[]
+}
+
+export interface RtinBuild {
+  chunks: RtinChunk[]
+  ms: number
+  /** Bytes of vertex and index data over every level of every chunk. */
+  bytes: number
+}
+
+/**
+ * Mesh every chunk of the tile at every level. `levels` lets a profile keep only the bounds it can
+ * use (a phone has no use for the finest).
+ */
+export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution' | 'cell' | 'size'>, levels: readonly number[] = RTIN_LEVELS,
+  /** Cells an inset draws itself ((resolution - 1)^2, terrainInsets.ts insetHoleCells), or null. */
+  holes: Uint8Array | null = null): RtinBuild {
+  const t0 = performance.now()
+  const row = data.resolution, period = row - 1, cell = data.cell, half = data.size / 2
+  const h = data.heights
+  const at = (i: number, j: number) => h[(((j % period) + period) % period) * row + (((i % period) + period) % period)]
+  const per = Math.max(1, Math.round(period / CHUNK_CELLS))
+  const cells = period / per
+  const size = cells + 1
+  // The triangle hierarchy of one chunk (shared by all: it depends on size alone).
+  const numSmallest = (size - 1) * (size - 1) * 2
+  const numTri = numSmallest * 2 - 2
+  const coords = new Uint16Array(numTri * 4)
+  for (let i = 0; i < numTri; i++) {
+    let id = i + 2, ax = 0, ay = 0, bx = 0, by = 0, cx = 0, cy = 0
+    if (id & 1) { bx = by = cx = size - 1 } else { ax = ay = cy = size - 1 }
+    while ((id >>= 1) > 1) {
+      const mx = (ax + bx) >> 1, my = (ay + by) >> 1
+      if (id & 1) { bx = ax; by = ay; ax = cx; ay = cy } else { ax = bx; ay = by; bx = cx; by = cy }
+      cx = mx; cy = my
+    }
+    coords[i * 4] = ax; coords[i * 4 + 1] = ay; coords[i * 4 + 2] = bx; coords[i * 4 + 3] = by
+  }
+  // Holes (#762): cells a terrain inset (a cave mouth, the shelter) draws itself. A chunk is meshed
+  // at the grid's own cells round them and leaves exactly those cells out, so the inset's surface is
+  // the only one there: nothing doubles it or shows through it, at any level.
+  const holeSum = new Int32Array(size * size)
+  let chunkHoles = false
+  const holesIn = (x0: number, y0: number, x1: number, y1: number) =>
+    holeSum[y1 * size + x1] - holeSum[y0 * size + x1] - holeSum[y1 * size + x0] + holeSum[y0 * size + x0] > 0
+  const local = new Float32Array(size * size)
+  const errors = new Float32Array(size * size)
+  const index = new Int32Array(size * size)
+  const chunks: RtinChunk[] = []
+  let bytes = 0
+  for (let cj = 0; cj < per; cj++) {
+    for (let ci = 0; ci < per; ci++) {
+      const gi0 = ci * cells, gj0 = cj * cells
+      let yMin = Infinity, yMax = -Infinity
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const v = at(gi0 + x, gj0 + y)
+        local[y * size + x] = v
+        if (v < yMin) yMin = v
+        if (v > yMax) yMax = v
+      }
+      // Summed hole cells over the chunk: holeSum at node (x, y) counts the cells left of and above it.
+      chunkHoles = false
+      if (holes) {
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+          let v = 0
+          if (x > 0 && y > 0) {
+            const gi = (gi0 + x - 1) % period, gj = (gj0 + y - 1) % period
+            v = holes[gj * period + gi] + holeSum[y * size + x - 1] + holeSum[(y - 1) * size + x] - holeSum[(y - 1) * size + x - 1]
+          }
+          holeSum[y * size + x] = v
+        }
+        chunkHoles = holeSum[size * size - 1] > 0
+      }
+      // The error pass: Martini's hierarchy, with each triangle's exact error (the largest vertical
+      // distance of any grid node inside it from its plane) put on its hypotenuse's midpoint, which
+      // the two triangles of a diamond share, so they split together and the mesh stays conforming;
+      // then raised to the children's. Martini's own midpoint error is not a bound on sheer walls
+      // (measured 8.5 to 12 m at an 8 m level on Sierra), this is.
+      errors.fill(0)
+      for (let i = numTri - 1; i >= 0; i--) {
+        const ax = coords[i * 4], ay = coords[i * 4 + 1], bx = coords[i * 4 + 2], by = coords[i * 4 + 3]
+        const mx = (ax + bx) >> 1, my = (ay + by) >> 1
+        const cx = mx + my - ay, cy = my + ax - mx
+        const mid = my * size + mx
+        // A triangle over a hole cell is refined to the grid's own cells, whatever the bound.
+        const e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
+          ? Infinity : triangleError(local, size, ax, ay, bx, by, cx, cy)
+        if (e > errors[mid]) errors[mid] = e
+        if (i < numSmallest) continue
+        const lc = ((ay + cy) >> 1) * size + ((ax + cx) >> 1), rc = ((by + cy) >> 1) * size + ((bx + cx) >> 1)
+        errors[mid] = Math.max(errors[mid], errors[lc], errors[rc])
+      }
+      const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, levels: [] }
+      for (const bound of levels) {
+        const level = meshChunk(local, errors, index, size, bound, cell, (x, y) => normalAt(at, gi0 + x, gj0 + y, cell),
+          chunkHoles ? (x, y) => holesIn(x, y, x + 1, y + 1) : null)
+        bytes += level.positions.byteLength + level.frame.byteLength + level.indices.byteLength
+        chunk.levels.push(level)
+      }
+      chunks.push(chunk)
+    }
+  }
+  return { chunks, ms: performance.now() - t0, bytes }
+}
+
+/**
+ * The largest vertical distance of any grid node inside triangle (a, b, c) (grid coordinates, a right
+ * isosceles triangle of the hierarchy) from the triangle's plane.
+ */
+function triangleError(local: Float32Array, size: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  const ha = local[ay * size + ax], hb = local[by * size + bx], hc = local[cy * size + cx]
+  const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+  if (det === 0) return 0
+  const inv = 1 / det
+  let worst = 0
+  const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy)
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) * inv
+      const l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) * inv
+      const l3 = 1 - l1 - l2
+      if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue
+      const e = Math.abs(local[y * size + x] - (l1 * ha + l2 * hb + l3 * hc))
+      if (e > worst) worst = e
+    }
+  }
+  return worst
+}
+
+/** The grid's normal at a node, as the atlas packs it (central differences over the wrapped grid). */
+function normalAt(at: (i: number, j: number) => number, i: number, j: number, cell: number): [number, number, number] {
+  const nx = at(i - 1, j) - at(i + 1, j), nz = at(i, j - 1) - at(i, j + 1), ny = 2 * cell
+  const l = Math.hypot(nx, ny, nz)
+  return [nx / l, ny / l, nz / l]
+}
+
+/** One chunk at one bound: Martini's refinement, then a skirt under every border edge. */
+function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array, size: number, bound: number, cell: number,
+  normal: (x: number, y: number) => [number, number, number],
+  /** Whether the cell at (x, y) (its least corner) is a hole, or null when the chunk has none. */
+  hole: ((x: number, y: number) => boolean) | null): RtinLevel {
+  index.fill(-1)
+  const verts: number[] = []
+  const tris: number[] = []
+  const vertex = (x: number, y: number) => {
+    const k = y * size + x
+    if (index[k] < 0) { index[k] = verts.length / 2; verts.push(x, y) }
+    return index[k]
+  }
+  const refine = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => {
+    const mx = (ax + bx) >> 1, my = (ay + by) >> 1
+    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && errors[my * size + mx] > bound) {
+      refine(cx, cy, ax, ay, mx, my)
+      refine(bx, by, cx, cy, mx, my)
+    } else if (!(hole && Math.abs(ax - cx) + Math.abs(ay - cy) === 1 && hole(Math.min(ax, bx, cx), Math.min(ay, by, cy)))) {
+      // A smallest triangle (half a cell) in a hole cell is the inset's: left out.
+      tris.push(vertex(ax, ay), vertex(bx, by), vertex(cx, cy))
+    }
+  }
+  const m = size - 1
+  refine(0, 0, m, m, m, 0)
+  refine(m, m, 0, 0, 0, m)
+  // Border edges: on the chunk's edge (both ends on the same border line).
+  const border: [number, number][] = []
+  for (let t = 0; t < tris.length; t += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = tris[t + e], b = tris[t + (e + 1) % 3]
+      const ax = verts[a * 2], ay = verts[a * 2 + 1], bx = verts[b * 2], by = verts[b * 2 + 1]
+      if ((ax === bx && (ax === 0 || ax === m)) || (ay === by && (ay === 0 || ay === m))) border.push([a, b])
+    }
+  }
+  const baseCount = verts.length / 2
+  const total = baseCount + border.length * 2
+  const positions = new Float32Array(total * 3), frame = new Float32Array(total * 4)
+  for (let v = 0; v < baseCount; v++) {
+    const x = verts[v * 2], y = verts[v * 2 + 1], n = normal(x, y)
+    positions[v * 3] = x * cell; positions[v * 3 + 1] = local[y * size + x]; positions[v * 3 + 2] = y * cell
+    frame[v * 4] = n[0]; frame[v * 4 + 1] = n[1]; frame[v * 4 + 2] = n[2]; frame[v * 4 + 3] = FULL_SHARE
+  }
+  const depth = bound * 2 + 2
+  const out = tris.slice()
+  let s = baseCount
+  for (const [a, b] of border) {
+    // Two new vertices under the edge's ends; the skirt faces both ways (two triangles each side).
+    for (const [src, dst] of [[a, s], [b, s + 1]]) {
+      positions[dst * 3] = positions[src * 3]; positions[dst * 3 + 1] = positions[src * 3 + 1] - depth; positions[dst * 3 + 2] = positions[src * 3 + 2]
+      for (let k = 0; k < 4; k++) frame[dst * 4 + k] = frame[src * 4 + k]
+    }
+    out.push(a, b, s + 1, a, s + 1, s, a, s + 1, b, a, s, s + 1)
+    s += 2
+  }
+  return { bound, positions, frame, indices: new Uint16Array(out), triangles: out.length / 3 }
+}

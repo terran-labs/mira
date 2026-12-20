@@ -29,8 +29,10 @@ export interface SierraBasinFrame {
   toLocal(world: Pt): Pt
   /** A world direction for a local direction (no offset). */
   dirToWorld(local: Pt): Pt
-  /** Arrival pad, world. dir is the heading a vehicle spawns facing. radius is the flat
-   * shelf; keepOut is the clear radius for plants and animals. */
+  /** Arrival pad, world. dir is the pad's back direction, a unit vector from the lake toward
+   * the pad (local +z); a vehicle spawns facing the lake centre instead (spawn.ts
+   * sierraEntryHeading). radius is the flat shelf; keepOut is the clear radius for plants and
+   * animals. */
   readonly pad: Pt & { dirX: number; dirZ: number; radius: number; keepOut: number }
   /** Lake, world: centre, the y = 0 waterline as a closed counter-clockwise polygon of 64
    * points, and the greatest distance from the centre to the waterline. */
@@ -52,6 +54,58 @@ export interface SierraBasinFrame {
   shapeCoords(local: Pt): Pt
   /** Seeded lake stretch, along and across the axis (1 at revision 0). */
   readonly stretch: { along: number; across: number }
+  /** A sheer granite buttress on the far or side shore, facing the pad, inside the opening
+   * view (revision 1 only, null at 0). foot: world centre of the face's foot and its ground
+   * height; facing: world unit vector from the face toward the pad; width along the face,
+   * depth behind it and height above the foot, metres. A home for a lakeside rock shelter. */
+  readonly buttress: Buttress | null
+}
+
+export interface Buttress {
+  foot: Pt & { y: number }
+  facing: Pt
+  width: number
+  depth: number
+  height: number
+  /** The same in local basin coordinates, for the height function. */
+  local: { foot: Pt; facing: Pt; ribAt: number; ribWidth: number; ribDepth: number; bow: number; prowAt: number; lowFrac: number; shoulder: number }
+}
+
+/** Height of the buttress above its foot level at a local point, or -Infinity outside it. A
+ * face leaning at grade 3.2 behind a short talus foot, a slightly bowed plan with one broad
+ * rib, steep flanks and a back slope. Its crest is one bold prow at the outer end, falling
+ * unevenly towards the view centre: a shoulder, then a steeper drop to a lower flank. */
+export function buttressHeight(b: Buttress, local: Pt): number {
+  const l = b.local, nx = l.facing.x, nz = l.facing.z
+  const dx = local.x - l.foot.x, dz = local.z - l.foot.z
+  const along = -dx * nz + dz * nx
+  const half = b.width / 2
+  if (Math.abs(along) > half + 260 || dx * nx + dz * nz > 80) return -Infinity
+  // Distance behind the face; the face bows out and carries one broad rib.
+  const rib = l.ribDepth * (1 - smooth(l.ribWidth * .25, l.ribWidth * .5, Math.abs(along - l.ribAt)))
+  const t = -(dx * nx + dz * nz) + l.bow * along * along - rib
+  if (t > b.depth + 260) return -Infinity
+  const apron = 26, apronH = .42 * apron
+  let face: number
+  if (t < -apron) face = 0
+  else if (t < 0) { const u = 1 + t / apron; face = apronH * u * Math.sqrt(u) }
+  else face = apronH + 3.2 * t
+  // Crest: a prow plateau about 56 m across (wide enough for 16 m sampling) at the outer
+  // end, a steep drop off its outer side, and a two-slope descent across the rest.
+  const plateau = 28, low = Math.sign(-l.prowAt) || 1
+  const d = (along - l.prowAt) * low
+  let crest: number
+  if (d < -plateau) crest = b.height - 2.4 * (-d - plateau)
+  else if (d < plateau) crest = b.height
+  else {
+    const u = clamp((d - plateau) / Math.max(1, b.width - 2 * plateau))
+    const descent = u < l.shoulder ? .3 * u / l.shoulder : .3 + .7 * (u - l.shoulder) / (1 - l.shoulder)
+    crest = b.height * (1 - l.lowFrac * descent)
+  }
+  crest *= 1 - .18 * clamp(t / b.depth)
+  const flank = crest - 1.7 * Math.max(0, Math.abs(along) - half)
+  const back = crest - .9 * Math.max(0, t - b.depth)
+  return Math.min(face, flank, back)
 }
 
 // Local layout shared with the basin pass and today's coordinates.
@@ -181,5 +235,42 @@ function buildFrame(seed: number, seeded: boolean, glacial: boolean, size: numbe
     outlet: { ...toWorld(outletLocal), flowX: inflow.x, flowZ: inflow.z },
     nearShore: { ...eye, y: EYE_LOCAL.y },
     view: { eye, dirX: view.x, dirZ: view.z },
+    buttress: seeded ? placeButtress(r, insideAt, shape, wet, shapeCoords, toWorld, dirToWorld) : null,
   }
+}
+
+/** Seeded search for the buttress foot: 8 to 24 degrees off the view centre (the pad faces
+ * the lake centre, local -z), 200 to 340 m from the pad, at least 35 m inland. */
+function placeButtress(r: (i: number) => number, insideAt: (l: Pt) => number,
+  shape: (x: number, z: number) => number, wet: { inside: number }, shapeCoords: (l: Pt) => Pt,
+  toWorld: (l: Pt) => Pt, dirToWorld: (l: Pt) => Pt): Buttress | null {
+  const side = r(300) < .5 ? -1 : 1
+  const tans = [.14, .2, .25, .3, .33, .36, .4, .42, .45], dists = [300, 260, 330, 230, 340, 200, 280, 310]
+  const candidates: { tan: number; dist: number; key: number }[] = []
+  tans.forEach((tan, i) => dists.forEach((dist, j) => candidates.push({ tan, dist, key: r(310 + i * 7 + j) })))
+  candidates.sort((a, b) => a.key - b.key)
+  for (const c of candidates) {
+    for (const sgn of [side, -side]) {
+      const l = Math.sqrt(1 + c.tan * c.tan), dir = { x: sgn * c.tan / l, z: -1 / l }
+      const foot = { x: PAD_LOCAL.x + dir.x * c.dist, z: PAD_LOCAL.z + dir.z * c.dist }
+      if (insideAt(foot) > -35) continue
+      // Dry ground in front of the face, so the foot can be reached along the shore.
+      const front = (m: number) => ({ x: foot.x - dir.x * m, z: foot.z - dir.z * m })
+      if (insideAt(front(20)) > -8 || insideAt(front(40)) > -2) continue
+      // The ground under the foot, from the lake shape alone: 4 to 25 m above the water.
+      const sc = shapeCoords(foot), y = shape(sc.x, sc.z)
+      if (y < 4 || y > 25) continue
+      const facing = { x: -dir.x, z: -dir.z }
+      const width = 110 + 60 * r(330), depth = 120 + 80 * r(331), height = 150 + 90 * r(332)
+      // The prow stands at the end away from the view centre (larger |local x|), so the
+      // buttress frames one side and falls away towards the middle of the view.
+      const alongX = -facing.z, outer = Math.sign(alongX * dir.x) || 1
+      const local = {
+        foot, facing, ribAt: (r(337) - .5) * width * .4, ribWidth: 50 + 40 * r(338), ribDepth: 12 + 14 * r(339),
+        bow: 1 / (900 + 1400 * r(340)), prowAt: outer * (width / 2 - 36), lowFrac: .4 + .15 * r(333), shoulder: .3 + .25 * r(334),
+      }
+      return { foot: { ...toWorld(foot), y }, facing: dirToWorld(facing), width, depth, height, local }
+    }
+  }
+  return null
 }

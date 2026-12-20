@@ -192,6 +192,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.lodRadius': [32, 32, 48, 64, 80, 96],
   'terrain.lodMaxStep': [0, 0, 64, 32, 16, 16],
   'terrain.lodBias': [D, D, D, D, D, D],
+  // Far terrain (#762, src/world/terrain/rtin/): the finest error level kept, metres, and the
+  // most a chunk's shape may be off on screen, pixels.
+  'terrain.rtinFinest': [2, 2, 1, 1, 1, 1],
+  'terrain.rtinPixels': [D, D, D, D, D, D],
   'terrain.autoDetail': [D, D, D, D, D, D],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0.65, 1],
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
@@ -312,6 +316,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'cover.undergrowth': [0, 0, 1, 1, 1, 1],
   // Where cover starts to thin with distance on the glacial Alpine lake (#762), as a share of reach.
   'cover.lakeThin': [0.5, 0.5, 0.62, 0.7, 0.72, 0.72],
+  // Subalpine and tree-limit turf, cushions and willow on the Alpine lake world (#762), on top of
+  // the undergrowth row.
+  'cover.tundra': [0, 0, 1, 1, 1, 1],
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
@@ -350,6 +357,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
+  // Phones keep 8 and 4 m far terrain to Medium and add 2 m from High, at 3 px (the Alpine lead,
+  // 19 December 2026): with culling about 15 far draws at Medium.
+  'terrain.rtinFinest': [4, 4, 4, 2, 2, 2],
+  'terrain.rtinPixels': [3, 3, 3, 3, 3, 3],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
@@ -401,12 +412,14 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
   'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
   'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
-  'trees.coniferMidReach': [40, 50, 60, 75, 90, 110],
+  // Medium 50 m (was 60). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026).
+  'trees.coniferMidReach': [40, 50, 50, 75, 90, 110],
   // Phones keep the hero conifer at its earlier triangle count.
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
-  'cover.undergrowth': [0, 0, 0.5, 0.7, 0.85, 1],
+  'cover.undergrowth': [0, 0, 0.42, 0.7, 0.85, 1],
   'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],
+  'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.

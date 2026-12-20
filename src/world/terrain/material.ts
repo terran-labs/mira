@@ -12,9 +12,9 @@ import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
-  uniform, vec2, vec3, vec4, wgslFn,
+  uniform, vec2, vec3, vec4, viewportSize, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -28,7 +28,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { graniteFace, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
+import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
@@ -1624,9 +1624,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const f1 = float(9).toVar()
     const f2 = float(9).toVar()
     const id = float(0).toVar()
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-      Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
-        const off = vec2(float(i), float(j))
+    // Distinct WGSL loop names (#762): ({ i: j }) renames only the JS binding, so two loops both named `i` shadowed
+    // each other and the 3x3 search visited only the diagonal; the road's stones were never true cells.
+    const namedLoop = Loop as unknown as (range: object, body: (v: Record<string, GroundNode>) => void) => void
+    const span = (name: string) => ({ start: -1, end: 2, type: 'int', condition: '<', name })
+    namedLoop(span('cj'), ({ cj }) => {
+      namedLoop(span('ci'), ({ ci }) => {
+        const off = vec2(float(ci), float(cj))
         const h = hash2(cell.add(off)).toVar()
         const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
         const d2 = r.dot(r).toVar()
@@ -1993,6 +1997,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
   const worldFoot = worldFootprintSq.sqrt().toVar()
+  // A pixel's footprint that stays smooth across the mesh's triangles (#762): the camera's
+  // distance times one pixel's angle, over how squarely the ground meets the view. worldFoot
+  // comes from the position's screen derivatives, which change plane at every triangle edge;
+  // a shader that fades by it at a grazing view prints the 4 m mesh as a faint grid.
+  const smoothFootprint = () => camDist
+    .mul(float(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(viewportSize.y)))
+    .div(max(cameraPosition.sub(p).normalize().dot(surfaceNormal).abs(), 0.12))
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   // A stretched grain in the ground plane. Use the same transform for its
   // position and derivatives so grazing pixels filter across the short axis.
@@ -2055,6 +2066,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
   const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
   let leanMobile = wantLeanMobile()
+  // Close granite grain (#762) is compiled from High up, on desktop and phone alike; phones at
+  // Medium and below keep the lighter ground shader.
+  const wantGraniteGrain = () => Math.round(qualityLevel.value) >= 3
+  let graniteGrainOn = wantGraniteGrain()
   let curCloseGrain: GroundNode = makeCloseGrain(!leanMobile)
 
   /**
@@ -2188,6 +2203,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curAscentGranite: GroundNode | null = null
   // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
   let curGraniteFace: GroundNode | null = null
+  // Close granite grain (#762): vec4(height slope across, up, albedo change, drawn), or null where compiled out.
+  let curGraniteGrain: GroundNode | null = null
   /** Zoned snow on Sierra granite (#762): vec4(cover, ice, scour, drift) from elevationZones.zoneSnow, or null. */
   let curZoneSnow: GroundNode | null = null
   let biomeRouteLook = false
@@ -2667,7 +2684,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(natural.greaterThan(0.002), () => {
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
-            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face)
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face,
+            granitic ? clipmap?.canopy : undefined, zTop, zOn)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
           if (zoneSnowCover) {
             // Band colours on gentle ground (#762): forest floor, parkland, talus. Rock faces (stone exposure) and
@@ -2676,7 +2694,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
             const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
             // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
-            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural)
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.2)) : float(1)).mul(natural)
               .mul(zTintU.mul(0.5).add(0.5)).mul(zTalusU).mul(zOn).toVar()
             If(max(zoneAmount, talusAmount).greaterThan(0.002), () => {
               const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
@@ -2925,16 +2943,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const withGlacial = (r: GroundNode) => glacial
       ? mix(mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice), float(0.2), glacial.facet)
       : r
-    const withAscentIce = (r: GroundNode) => biomeAscent
+    const withIce = (r: GroundNode) => biomeAscent
       ? mix(r, float(0.34), base.ascentIce.mul(curSnow).mul(float(1).sub(paved)))
       : r
+    // Bare Sierra granite is matte (#762), with small glacier-polished patches that break up
+    // the sun's highlight. Reuses the 11 m noise; no new taps.
+    const granite = curAscentGranite
+    const withAscentIce = (r: GroundNode) => biomeGranitic && granite
+      ? mix(max(withIce(r), mix(withIce(r), float(0.93), vec4(granite).w)), float(0.7),
+          smoothstep(0.55, 0.75, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.5))
+      : withIce(r)
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
+    // #762 lake lane: on the Sierra lake's natural bank the full sheen read as plastic up close (phone
+    // lake frames, 23 to 29 degree banks). There it is at most half strength and gone on banks steeper
+    // than about 25 degrees, so the band reads as damp soil and stone (about 0.55 at its wettest).
+    const sheenWet = biomeGranitic
+      ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
+      : shoreWet
     const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: shoreWet })
+        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: sheenWet })
       }
-      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
+      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), sheenWet)
     })()
     if (!rich) {
       const plain = withTrack
@@ -3215,6 +3246,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
+    // Close granite grain (#762): the analytic gradient of a smooth height on the face's own axes
+    // leans the normal against it; no screen derivatives. Scaled by the cliff relief setting.
+    if (curGraniteGrain && ascentStone) {
+      const gr = vec4(curGraniteGrain)
+      const nW = vec3(surfaceNormal).normalize().toVar()
+      const sx = nW.x.mul(nW.x), sz = nW.z.mul(nW.z)
+      // The grain's across axis: z for faces looking along x, x otherwise (graniteGrain).
+      const toZ = select(sx.div(max(sx.add(sz), 0.0001)).greaterThan(0.5), float(1), float(0))
+      const acrossDir = vec3(float(1).sub(toZ), 0, toZ)
+      const lean = acrossDir.mul(gr.x).add(vec3(0, 1, 0).mul(gr.y))
+        .mul(vec4(ascentStone).w).mul(uCliffRelief.div(0.35)).toVar()
+      const tangent = lean.sub(nW.mul(nW.dot(lean)))
+      out.assign(out.sub(cameraViewMatrix.mul(vec4(tangent, 0)).xyz).normalize())
+    }
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
@@ -3256,11 +3301,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
+    | (graniteGrainOn ? 8388608 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
     curAscentGranite,
     curGraniteFace,
+    curGraniteGrain,
     curRoadPad,
     curVein,
     curSnowShadowAmt,
@@ -3287,6 +3334,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curCloseGrain = saved.curCloseGrain
       curAscentGranite = saved.curAscentGranite
       curGraniteFace = saved.curGraniteFace
+      curGraniteGrain = saved.curGraniteGrain
       curRoadPad = saved.curRoadPad
       curVein = saved.curVein
       curSnowShadowAmt = saved.curSnowShadowAmt
@@ -3345,8 +3393,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : biomeAscent
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
+      curGraniteGrain = biomeGranitic && graniteGrainOn
+        ? graniteGrain(p, surfaceNormal, uGlacialPhases, pDx, pDy).toVar()
+        : null
       curGraniteFace = biomeGranitic
-        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, worldFoot, richGranite).toVar()
+        ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine, pDx, pDy,
+          // #762: the close block layer still aliases into a comb on faces turning away from the view.
+          // Off on every tier until it is rebuilt to hold at any angle; it also saves 12 KB of WGSL.
+          false, curGraniteGrain).toVar()
         : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
@@ -3384,11 +3438,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMaterialSettings = params.onChange((id) => {
     if (id === qualityLevel.def.id || id === qualityProfile.def.id) {
       const nextLean = wantLeanMobile()
+      const nextGrain = wantGraniteGrain()
       // One-way latch on qualityLevel drops (#408): Mobile Cinematic (4) -> High (3) keeps
       // the compiled shader instead of stalling mid-drive; stepping up (<= 3 -> 4/5) or
-      // switching qualityProfile updates cleanly.
-      if (id === qualityProfile.def.id ? nextLean !== leanMobile : (!nextLean && leanMobile)) {
-        leanMobile = nextLean
+      // switching qualityProfile updates cleanly. Granite grain latches the same way.
+      const profile = id === qualityProfile.def.id
+      const leanMoves = profile ? nextLean !== leanMobile : (!nextLean && leanMobile)
+      const grainMoves = profile ? nextGrain !== graniteGrainOn : (nextGrain && !graniteGrainOn)
+      if (leanMoves || grainMoves) {
+        if (leanMoves) leanMobile = nextLean
+        if (grainMoves) graniteGrainOn = nextGrain
         rebuild()
       }
       return
@@ -3565,6 +3624,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       uKalraithObs.value = nextKalraith ? 1 : 0
       const nextBadlands = Math.round(look) === LOOK_BADLANDS
       const nextLeanMobile = wantLeanMobile()
+      const nextGraniteGrain = wantGraniteGrain()
       const nextTrack = track.value > 0.5
       const nextAccent = Boolean(c.accent)
       const nextVolcanicBands = uVolcanicAccentBands.value > 0
@@ -3573,7 +3633,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
         || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
         || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
-        || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking
+        || nextMars !== biomeMars || nextLeanMobile !== leanMobile || nextGraniteGrain !== graniteGrainOn || includeDecking !== prevDecking
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
         || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
@@ -3594,6 +3654,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeBadlands = nextBadlands
         biomeGlacial = nextGlacial
         leanMobile = nextLeanMobile
+        graniteGrainOn = nextGraniteGrain
         biomeTrack = nextTrack
         biomeAccent = nextAccent
         biomeVolcanicBands = nextVolcanicBands

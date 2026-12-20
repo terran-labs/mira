@@ -2,7 +2,7 @@ import type { TerrainData } from './generate'
 import { isSierra } from './sierraBasin'
 import { hash2, perlin, pperlin, smoothstep } from './noise'
 import { treeElevation, zoneOf, zoneTreeDensity, ZONE_BANDS, ZONE_SHELTER, type Zone, type ZonePoint } from './elevationZones'
-import type { Pt, SierraBasinFrame } from './sierraBasinFrame'
+import { buttressHeight, type Pt, type SierraBasinFrame } from './sierraBasinFrame'
 
 /** The arrival pad in basin coordinates. A world's own pad: sierraPad(frame). */
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }
@@ -32,6 +32,24 @@ export function sierraWorldPoint(x: number, z: number, frame?: SierraBasinFrame)
   const t = Math.min(1, Math.max(0, (-lz - 40) / 80)), beyond = t * t * (3 - 2 * t)
   const lx = x / (1 + (1 / frame.stretch.across - 1) * beyond)
   return frame.toWorld({ x: lx, z: lz })
+}
+
+/**
+ * Keep trees off the buttress (#762, frame.buttress, revision 1 only): nothing stands on its face, prow crest or flank
+ * tops, where it rises more than 8 m above its foot within its footprint. The prow's top is a narrow, nearly level
+ * crest above a sheer face, so a slope test alone lets a stray conifer perch there. Without a buttress (revision 0,
+ * or none placed) every point is clear.
+ */
+export function sierraButtressClear(x: number, z: number, crown: number, frame?: SierraBasinFrame): boolean {
+  const b = seededFrame(frame) ? frame.buttress : null
+  if (!b) return true
+  const local = frame!.toLocal({ x, z })
+  const l = b.local, dx = local.x - l.foot.x, dz = local.z - l.foot.z
+  const along = -dx * l.facing.z + dz * l.facing.x
+  const behind = -(dx * l.facing.x + dz * l.facing.z)
+  const margin = 25 + crown
+  if (Math.abs(along) > b.width / 2 + margin || behind > b.depth + margin) return true
+  return !(buttressHeight(b, local) > 8)
 }
 
 /** The world's arrival pad and its clear radius. */
@@ -357,7 +375,9 @@ export function sierraIsletGroveSites(heightAt: (x: number, z: number) => number
 /** The ground round a candidate tree: its zone, how sheltered it is (0 exposed .. 1 hollow) and its slope. */
 export interface SierraZoneSite { point: ZonePoint; shelter: number; slope: number }
 
-const RING = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+// Four ring taps for zone shelter (#762 startup: eight cost most of the survey), on the diagonals so a valley running
+// along either world axis still reads as a hollow.
+const RING = [[D, D], [-D, D], [-D, -D], [D, -D]] as const
 
 /**
  * Survey the ground round a candidate: slope and how much it faces north (shade) from heights 6 m out, shelter from

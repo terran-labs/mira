@@ -312,22 +312,39 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
     }
     if (active >= 0) {
       const leg = member.legs[active]
-      // It walks off the feet the last walk left it on.
-      pathSeat(member.legs[(active + member.legs.length - 1) % member.legs.length].path, true, here)
+      // It walks off the feet the last walk left it on, or the feet it turned round on.
+      if (leg.turn) pathSeat(leg.path, false, here)
+      else pathSeat(member.legs[(active + member.legs.length - 1) % member.legs.length].path, true, here)
       walkPose(member, leg, into, here, ground, out)
       out.since = 0; out.until = 0
       activity = herd.stops[leg.to].activity
     } else {
       // Standing at a stop on the feet it arrived on, easing round to face the way it leaves.
       const leg = member.legs[arrived], next = member.legs[(arrived + 1) % member.legs.length]
-      standPose(member, pathSeat(leg.path, true, here), ground, out)
-      const turn = ease(clamp01(since / (since + until)))
-      const hx = here.hx + (next.path.hx[0] - here.hx) * turn, hz = here.hz + (next.path.hz[0] - here.hz) * turn
-      const inv = 1 / Math.sqrt(hx * hx + hz * hz)
-      out.hx = hx * inv; out.hz = hz * inv
-      out.since = since; out.until = until
       activity = herd.stops[leg.to].activity
-      out[activity] = ease(clamp01(Math.min(since - .4, until - 1) / 1.6))
+      const about = next.turn
+      const turning = about ? mod(clock - about.start, herd.cycle) : Infinity
+      if (about && turning < about.pre + about.move + about.post) {
+        // Coming about on the spot, stepping round, before it leaves.
+        walkPose(member, about, turning, pathSeat(leg.path, true, here), ground, out)
+        out.since = since; out.until = 0
+      } else if (about && until < mod(about.start - clock, herd.cycle)) {
+        // Turned, and waiting the last moment before it steps off.
+        standPose(member, pathSeat(next.path, false, here), ground, out)
+        out.since = since; out.until = until
+      } else {
+        standPose(member, pathSeat(leg.path, true, here), ground, out)
+        if (about) until = mod(about.start - clock, herd.cycle)
+        else {
+          // With no turn to make, the body eases the last degree or two onto the way out.
+          const turn = ease(clamp01(since / (since + until)))
+          const hx = here.hx + (next.path.hx[0] - here.hx) * turn, hz = here.hz + (next.path.hz[0] - here.hz) * turn
+          const inv = 1 / Math.sqrt(hx * hx + hz * hz)
+          out.hx = hx * inv; out.hz = hz * inv
+        }
+        out.since = since; out.until = until
+        out[activity] = ease(clamp01(Math.min(since - .4, until - 1) / 1.6))
+      }
     }
   }
   settlePose(member, ground, out)
@@ -349,6 +366,13 @@ export function creatureStanding(plan: CreaturePlan, group: number, index: numbe
     const ago = mod(clock - leg.start - whole, herd.cycle), ahead = mod(leg.start - clock, herd.cycle)
     if (ago < since) { since = ago; arrived = i }
     if (ahead < until) until = ahead
+  }
+  // An animal that turns round before it leaves is standing only until the turn begins.
+  const about = member.legs[(arrived + 1) % member.legs.length].turn
+  if (about) {
+    const turning = mod(clock - about.start, herd.cycle)
+    if (turning < about.pre + about.move + about.post || until < mod(about.start - clock, herd.cycle)) return -1
+    until = mod(about.start - clock, herd.cycle)
   }
   pathSeat(member.legs[arrived].path, true, out)
   return until

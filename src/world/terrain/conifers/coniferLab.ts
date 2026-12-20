@@ -49,6 +49,40 @@ async function main() {
   const atlas = coniferAtlas(Number(q.get('res') ?? 1))
   const atlasMs = performance.now() - t0
 
+  // ?pipelines=before|after|phone: what the conifer materials cost to compile. 'before' is the
+  // earlier arrangement (hero and mid on separate materials, bark bump on shrubs too);
+  // 'after' one faded material; 'phone' the same without the bark bump.
+  const mode = q.get('pipelines')
+  if (mode) {
+    const { CONIFER_VARIANTS: defs, coniferVariants } = await import('./coniferForest')
+    const variant = coniferVariants()[0]
+    const willow = willowShrub(1, 1.65, 1.9)
+    const hero = mode === 'before' ? coniferMaterial(atlas, { relief: 4 }) : coniferMaterial(atlas, { relief: mode === 'phone' ? 0 : 4, fade: true })
+    const mid = mode === 'before' ? coniferMaterial(atlas, { relief: 4, fade: true }) : hero
+    const shrub = coniferMaterial(atlas, { relief: mode === 'before' ? 4 : 0 })
+    const meshes = [new THREE.Mesh(variant.detail ?? variant.base, hero), new THREE.Mesh(variant.base, mid), new THREE.Mesh(willow, shrub)]
+    meshes.forEach((m, i) => { m.position.x = i * 12 - 12; m.castShadow = m.receiveShadow = true; scene.add(m) })
+    const sun = new THREE.DirectionalLight(0xffffff, 3)
+    sun.castShadow = true
+    sun.position.set(30, 60, 20)
+    scene.add(sun, new THREE.HemisphereLight(0xbcd6f2, 0x4a4a36, 0.9))
+    const cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 500)
+    cam.position.set(0, 8, 40)
+    cam.lookAt(0, 8, 0)
+    await renderer.renderAsync(scene, cam)
+    const pipelines = (renderer as unknown as { _pipelines: { caches: Map<unknown, unknown>; programs: { vertex: Map<string, unknown>; fragment: Map<string, unknown> } } })._pipelines
+    const wgsl: Record<string, { vertex: number; fragment: number }> = {}
+    for (const [name, m] of [['hero', meshes[0]], ['mid', meshes[1]], ['shrub', meshes[2]]] as const) {
+      const shader = await renderer.debug.getShaderAsync(scene, cam, m)
+      wgsl[name] = { vertex: shader.vertexShader?.length ?? 0, fragment: shader.fragmentShader?.length ?? 0 }
+    }
+    ;(window as unknown as { __conifer: unknown }).__conifer = {
+      mode, variants: defs.length, materials: new Set([hero, mid, shrub]).size, pipelines: pipelines.caches.size,
+      vertexPrograms: pipelines.programs.vertex.size, fragmentPrograms: pipelines.programs.fragment.size, wgsl,
+    }
+    return
+  }
+
   if (atlasView) {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 1), new THREE.MeshBasicNodeMaterial({ map: atlas, transparent: true }))
     scene.background = new THREE.Color(0xd8d8d8)
@@ -77,7 +111,7 @@ async function main() {
   const mid = shrub === 'willow' ? hero
     : shrub === 'alder' ? alderTree(seed, 'mid', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? hero
-        : shrub === 'krumMat' ? krummholzMat(seed, 'mid', { height: 2.4, lean: 0.65 }, 6 / 1.15)
+        : shrub === 'krumMat' ? krummholzMat(seed, 'base', { height: 2.4, lean: 0.65 }, 6 / 1.15)
           : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'mid')
   const t3 = performance.now()
   const tris = (g: THREE.BufferGeometry) => g.index!.count / 3
@@ -88,7 +122,7 @@ async function main() {
   let allBakeMs = -1
   if (q.has('bakeAll')) {
     const { coniferVariants } = await import('./coniferForest')
-    const heroes = coniferVariants().map(v => v.hero)
+    const heroes = coniferVariants().map(v => v.base)
     const t5 = performance.now()
     bakeImpostors(renderer, heroes, atlas, Number(q.get('frame') ?? 96)).dispose()
     allBakeMs = performance.now() - t5
@@ -118,7 +152,19 @@ async function main() {
   sun.shadow.normalBias = 0.05
 
   const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 5000)
+  // ?split=1: near trees as the base crown plus the detail layer, as the game now draws them.
+  const split = q.has('split') && 'boughs' in skeleton && (skeleton as { boughs: unknown[] }).boughs.length > 0
+  const detail = split ? coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'detail') : null
   const place = (geometry: THREE.BufferGeometry, x: number, z: number, yaw = 0, s = 1) => {
+    if (detail && geometry === hero) {
+      const extra = new THREE.Mesh(detail, material)
+      extra.position.set(x, -0.4 * s, z)
+      extra.rotation.y = yaw
+      extra.scale.setScalar(s)
+      extra.castShadow = extra.receiveShadow = true
+      scene.add(extra)
+      geometry = mid
+    }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.position.set(x, -0.4 * s, z)
     mesh.rotation.y = yaw
@@ -213,7 +259,13 @@ async function main() {
   })
   await renderer.renderAsync(scene, camera)
   await renderer.renderAsync(scene, camera)
+  let impostorWGSL: { vertex: number; fragment: number } | null = null
+  if (impostors.instanceCount) {
+    const shader = await renderer.debug.getShaderAsync(scene, camera, impostorMesh)
+    impostorWGSL = { vertex: shader.vertexShader?.length ?? 0, fragment: shader.fragmentShader?.length ?? 0 }
+  }
   ;(window as unknown as { __conifer: unknown }).__conifer = {
+    impostorWGSL,
     form, seed, view, light, heroTriangles: tris(hero), midTriangles: tris(mid),
     boughs: skeleton.boughs.length, bakeMs: Math.round(bakeMs), allBakeMs: Math.round(allBakeMs), atlasMs: Math.round(atlasMs), heroMs: Math.round(t2 - t1), midMs: Math.round(t3 - t2),
   }

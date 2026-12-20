@@ -356,7 +356,7 @@ export class Caverns implements System {
     const ground = meshGround
       ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
       : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
-    if (meshGround) ground.userData.clipmapInset = true
+    if (meshGround) ground.userData.clipmapInset = 1
     const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO, submerged), this.caveRock.material)
     if (meshGround) {
       // The rock's outer faces (the hill's skin, mean skin over a half) wear the ground; the rest,
@@ -365,7 +365,7 @@ export class Caverns implements System {
       if (outer) {
         const child = new THREE.Mesh(outer, meshGround)
         child.name = `cavern-outer-rock-${voxel}m`
-        child.userData.clipmapInset = true
+        child.userData.clipmapInset = 1
         child.castShadow = true
         child.receiveShadow = receiveShadow
         freezeMatrix(child)

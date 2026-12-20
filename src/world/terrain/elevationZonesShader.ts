@@ -3,7 +3,7 @@
  * granite shading can read them instead of repeating the bands), where snow and glacial ice lie, and their colour.
  * Live client settings tune only how the ground looks; tree placement reads the fixed bands in elevationZones.ts.
  */
-import { Fn, If, Loop, float, floor, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, float, floor, max, min, mix, mx_noise_float, select, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
@@ -196,8 +196,11 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     // Alpine tundra (#762, palette agreed with the lake lane's tundra cover): sedge turf in olive and straw with rust
     // and russet heath, in drifts of tens of metres (the mid field) set by aspect and moisture. Hollows and shaded
     // north faces hold water and stay olive; sunny, exposed and wind-scoured ground dries to straw. Linear colours.
-    const olive = vec3(0.07, 0.09, 0.04), straw = vec3(0.18, 0.15, 0.08)
-    const rust = vec3(0.12, 0.07, 0.04), russet = vec3(0.1, 0.055, 0.035)
+    // Lifted about 1.5x and moved from brown toward olive (green about equal to red) on 19 December: the gaps between
+    // the lake lane's turf patches rendered as dark brown soil (#312b17); the target as rendered is a straw-olive
+    // mosaic around #4e4a26, dry sedge #57522b to green sedge #444a26.
+    const olive = vec3(0.1, 0.13, 0.055), straw = vec3(0.23, 0.22, 0.105)
+    const rust = vec3(0.15, 0.1, 0.05), russet = vec3(0.13, 0.085, 0.05)
     const sunny = max(float(0), up.z), shaded = max(float(0), up.z.negate())
     const wet = smoothstep(0.0, 0.25, float(cavity)).mul(0.6).add(shaded.mul(0.35))
     const dry = sunny.mul(0.45).add(smoothstep(0.0, -0.25, float(cavity)).mul(0.35)).add(float(scour).mul(0.5))
@@ -205,7 +208,7 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     const turf = mix(olive, straw, smoothstep(0.15, 0.85, drift)).toVar()
     // Heath patches: rust where sunny, russet where shaded, broken by the fine field.
     const heath = mix(russet, rust, smoothstep(0.0, 0.6, sunny.add(f.mul(0.3))))
-    turf.assign(mix(turf, heath, smoothstep(0.55, 0.85, m.mul(0.45).add(f.mul(0.35)).add(sunny.mul(0.2))).mul(0.7)))
+    turf.assign(mix(turf, heath, smoothstep(0.55, 0.85, m.mul(0.45).add(f.mul(0.35)).add(sunny.mul(0.2))).mul(0.45)))
     // Subalpine: the same turf, a shade wetter.
     const subalpine = mix(turf, olive, float(0.15))
     // Above the tree limit: thinner turf drying toward straw and rust, lichen-crusted fell-field with gravel only on
@@ -234,9 +237,13 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
   const cell = floor(cellAt).toVar()
   const fr = cellAt.sub(cell).toVar()
   const f1 = float(9).toVar(), f2 = float(9).toVar(), id = float(0).toVar()
-  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
-      const off = vec2(float(i), float(j))
+  // Each loop needs its own WGSL variable name: destructuring ({ i: j }) only renames the JS binding, and two loops both
+  // named `i` shadow each other, so only the three diagonal neighbours were ever visited.
+  const namedLoop = Loop as unknown as (range: object, body: (v: Record<string, GroundNode>) => void) => void
+  const span = (name: string) => ({ start: -1, end: 2, type: 'int', condition: '<', name })
+  namedLoop(span('sj'), ({ sj }) => {
+    namedLoop(span('si'), ({ si }) => {
+      const off = vec2(float(si), float(sj))
       const h = cellHash(cell.add(off)).toVar()
       const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
       const d2 = r.dot(r).toVar()
@@ -266,10 +273,11 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     const slope = float(1).sub(up.y)
     // Mid-steep ground, about 25 to 50 degrees, below the walls; and the bare gentle fell-field of the alpine band.
     const scree = smoothstep(0.1, 0.2, slope).mul(float(1).sub(smoothstep(0.36, 0.5, slope)))
-    const foot = float(0.75).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.25))
+    // Full strength on mid-steep ground, a little more in hollows at a wall's foot.
+    const foot = float(1).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.2))
     // Stony fell-field on gentle ground only where wind scours it bare, and toward the top of the band (w.w, snow).
     const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(max(float(scour), w.w)).mul(0.95)
-    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.85), w.z)), fell).toVar()
+    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.9), w.z)), fell).min(1).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
       const xz = vec2(float(vec3(p).x), float(vec3(p).z)).toVar()
@@ -285,25 +293,49 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       const nx = float(up.x).mul(up.x), nz = float(up.z).mul(up.z)
       const facingX = smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))).toVar()
       const height = float(vec3(p).y)
-      const stretch = mix(float(1), float(0.15), steep).toVar()
-      const onFace = (freq: number, offset: number) => mix(
-        mx_noise_float(vec2(xz.x.mul(freq), height.mul(stretch.mul(freq))).add(vec2(offset, 1.3))),
-        mx_noise_float(vec2(xz.y.mul(freq), height.mul(stretch.mul(freq))).add(vec2(offset, 4.9))), facingX)
-      // Broad fans about 40 m apart that hold at a distance; finer runs about 8 m apart close up.
-      const fans = onFace(0.025, 7.7)
-      const runs = float(0).toVar()
-      const runsSeen = seen(8).toVar()
-      If(runsSeen.greaterThan(0.001), () => { runs.assign(onFace(0.12, 3.1).mul(runsSeen)) })
-      const streak = fans.mul(0.55).add(runs.mul(0.45))
+      // Rock-fall streaks: pale bands of fresh debris running straight down the face, each its own tone along its
+      // length, parted by thin dark runnels; a gentle warp keeps them from reading as ruled lines. `width` metres apart.
+      const stripes = (across: GroundNode, width: number, salt: number) => {
+        const warp = mx_noise_float(vec2(float(across).mul(0.6 / width), height.mul(0.15 / width)).add(vec2(salt, 2.3))).mul(0.9)
+        const u = float(across).div(width).add(warp).toVar()
+        const lane = u.floor()
+        const side = u.fract().sub(0.5).abs().mul(2)
+        // Each lane's own tone, changing slowly down its length so streaks start and stop.
+        const tone = mx_noise_float(vec2(lane.mul(1.37).add(salt), height.mul(0.6 / width)))
+        const runnel = smoothstep(0.7, 0.95, side)
+        return vec2(tone, runnel)
+      }
+      const onFace = (width: number, salt: number) => {
+        const a = vec2(stripes(xz.x, width, salt)), b = vec2(stripes(xz.y, width, salt + 5.1))
+        return mix(a, b, facingX)
+      }
+      // Broad fans about 30 m apart that hold at a distance; finer streaks about 6 m apart close up. On gentle
+      // fell-field the streaks fade: only live scree is combed by falling rock.
+      const fans = vec2(onFace(30, 7.7)).mul(seen(30)).toVar()
+      const runs = vec2(0, 0).toVar()
+      const runsSeen = seen(6).toVar()
+      // The finer streak scale only on rich tiers: lean phones keep the broad fans (both projections, no seams).
+      if (cells) If(runsSeen.greaterThan(0.001), () => { runs.assign(vec2(onFace(6, 3.1)).mul(runsSeen)) })
+      const streak = fans.x.mul(0.5).add(runs.x.mul(0.5)).mul(steep)
+      const runnels = max(fans.y.mul(0.6), runs.y).mul(steep).toVar()
       const blocks = mx_noise_float(xz.mul(0.32).add(vec2(float(mid).mul(0.6), 1.7))).mul(seen(3)).toVar()
-      const near = float(1).sub(smoothstep(30, 90, vec3(p).sub(vec3(eye)).length())).toVar()
+      // Stones while a metre covers several pixels (to about 100 m on a desktop at fov 50), whatever the distance.
+      // Blocks while two metres cover several pixels (about 150 m on a desktop at fov 50), whatever the distance.
+      const near = seen(2).mul(float(1).sub(smoothstep(160, 220, vec3(p).sub(vec3(eye)).length()))).toVar()
       const gaps = float(1).toVar()
       If(near.greaterThan(0.001), () => {
         if (cells) {
-          // Broken stones about a metre across (nine cells): a dark joint where two meet, each its own tone.
-          const c = vec3(stoneCells(xz, float(0.95)))
-          const joint = smoothstep(0.03, 0.11, c.y)
-          gaps.assign(mix(float(1), joint.mul(c.z.mul(0.45).add(0.7)), near))
+          // Packed angular blocks: each cell one block, its face a flat facet of its own brightness (as a tilted face
+          // catches more or less sun), crevices of varying width, and a few darker cells of gravel fill. Never a
+          // radial gradient inside a block: that reads as a dimple, not a stone.
+          const c = vec3(stoneCells(xz, float(2.1)))
+          // Crevices broken along their length (a noise gate) and only half as dark, so the cell net never draws as
+          // continuous paving lines; the blocks read by their own facet brightness. Relief per block would need the
+          // normal; colour alone is kept subtle.
+          const breakup = smoothstep(-0.2, 0.35, mx_noise_float(xz.mul(0.9).add(vec2(11.3, 2.9))))
+          const crevice = mix(float(1), smoothstep(c.z.mul(0.1).add(0.05), c.z.mul(0.15).add(0.22), c.y), breakup)
+          const facet = mix(float(0.62), c.z.mul(0.5).add(0.72), step(0.2, c.z))
+          gaps.assign(mix(float(1), crevice.mul(0.45).add(0.55).mul(facet), near))
         } else {
           // Lean tiers: one noise tap, softer.
           const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
@@ -313,7 +345,9 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       const tone = smoothstep(-0.45, 0.45, streak.mul(0.6).add(blocks.mul(0.4)))
       // Darker on the fell-field (gentle ground) than on fresh scree below the walls, so it never reads as sand.
       const fresh = mix(float(0.55), float(1), steep)
-      col.assign(mix(vec3(0.15, 0.15, 0.13), vec3(0.5, 0.49, 0.46).mul(fresh), tone).mul(mix(float(0.3), float(1), gaps)))
+      col.assign(mix(vec3(0.14, 0.14, 0.12), vec3(0.58, 0.56, 0.52).mul(fresh), tone).mul(mix(float(0.22), float(1), gaps)))
+      // Runnels: the dark grooves between streaks, where finer debris and water run.
+      col.assign(col.mul(float(1).sub(runnels.mul(0.45))))
       // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
       col.assign(mix(col, vec3(0.34, 0.33, 0.24), smoothstep(0.35, 0.8, blocks).mul(float(1).sub(steep)).mul(0.35)))
     })
