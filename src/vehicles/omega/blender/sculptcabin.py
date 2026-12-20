@@ -247,16 +247,16 @@ def dashboard():
             [at(u, depth - 0.25 * rise, v + rise) for u, v in corners(w, h, bevel)]
             for depth, w, h, bevel, rise in [
                 (0.211, width + 0.025, height * 0.52, 0.012, -0.035),
-                (0.085, width + 0.041, height + 0.005, 0.014, -0.016),
-                (0.015, width + 0.052, height + 0.060, 0.015, 0),
-                (-0.011, width + 0.045, height + 0.036, 0.010, 0),
-                (0.013, width + 0.026, height + 0.014, 0.006, 0),
+                (0.085, width + 0.032, height + 0.005, 0.014, -0.016),
+                (0.015, width + 0.035, height + 0.036, 0.013, 0),
+                (-0.011, width + 0.030, height + 0.026, 0.008, 0),
+                (0.013, width + 0.022, height + 0.012, 0.005, 0),
             ]
         ])
         pocket(f"dash__gloss__{kind}_bezel", at, [
-            (0.016, width + 0.034, height + 0.024, 0.006),
-            (-0.004, width + 0.032, height + 0.024, 0.006),
-            (-0.007, width + 0.009, height + 0.008, 0.002),
+            (0.016, width + 0.025, height + 0.019, 0.005),
+            (-0.004, width + 0.022, height + 0.017, 0.004),
+            (-0.007, width + 0.007, height + 0.007, 0.002),
             (0.005, width + 0.004, height + 0.004, 0.001),
         ])
         for i in range(5):
@@ -269,6 +269,13 @@ def dashboard():
         if kind == "centre":
             box("dash__matte__centre_display", (0, 0.001, 0), (width, 0.004, height),
                 basis=at)
+            # Dark gloss face over the matte backing, leaving a narrow matte
+            # border between this polished edge and the surrounding bezel.
+            loft("dash__gloss__centre_glass", [
+                [at(u, depth, v) for u, v in corners(w, h, 0.004)]
+                for depth, w, h in [(0.0, width - 0.010, height - 0.010),
+                                    (-0.005, width - 0.014, height - 0.014)]
+            ])
     # Keep screen unique to the live driver face. Exporter preserves UV0.
     mesh("dash__screen__driver", [
         (-0.573, 0.468, 0.389), (-0.327, 0.468, 0.389),
@@ -301,17 +308,27 @@ def dashboard():
         ])
     for label, side in SIDES:
         x = side * 0.785
+
         def vent(u, d, v):
-            return (x + u + side * 0.30 * d, 0.574 + d, 0.341 + v)
+            # The driver sees the rim ahead of the shelf and its inset slate
+            # throat at an angle. Keep the outboard edge inside the glass.
+            return (x + u + side * (0.30 * d + 0.12 * v), 0.558 + d - side * 0.32 * u, 0.341 + v)
 
         pocket(f"dash__bronze__vent_surround_{label}", vent, [
-            (0.127, 0.104, 0.218, 0.011), (0, 0.102, 0.211, 0.011),
-            (-0.010, 0.071, 0.175, 0.007), (0.035, 0.063, 0.162, 0.006),
+            (0.127, 0.104, 0.218, 0.011), (0, 0.106, 0.213, 0.011),
+            (-0.014, 0.074, 0.179, 0.007), (0.035, 0.064, 0.163, 0.006),
         ])
-        box(f"dash__matte__vent_back_{label}", (0, 0.033, 0), (0.065, 0.008, 0.166), basis=vent)
+        pocket(f"dash__trimlight__vent_throat_{label}", vent, [
+            (0.029, 0.068, 0.170, 0.008), (-0.009, 0.069, 0.171, 0.007),
+            (0.022, 0.051, 0.150, 0.005),
+        ])
+        box(f"dash__matte__vent_back_{label}", (0, 0.022, 0), (0.050, 0.006, 0.148), basis=vent)
         for i in range(3):
-            box(f"dash__cabin__vent_vane_{label}_{i}", ((i - 1) * 0.018, 0.008, 0),
-                (0.008, 0.028, 0.145), basis=vent)
+            def vane(u, d, v):
+                return vent(u + side * 0.25 * (d - 0.008), d, v)
+
+            box(f"dash__cabin__vent_vane_{label}_{i}", ((i - 1) * 0.016, 0.008, 0),
+                (0.007, 0.028, 0.140), basis=vane)
 
 
 def console():
