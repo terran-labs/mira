@@ -49,7 +49,7 @@ function buildWithFog(
 }
 
 describe('compile-time mobile water shader tier (#445, #151)', () => {
-  it('activates for sea, river, and still on mobile profile, unifies sea+river WGSL/GLSL into one native pipeline, and stays <= 48 KB', () => {
+  it('activates for sea, river, and still on mobile profile, unifies sea+river WGSL/GLSL into one native pipeline, and stays <= 50 KB', () => {
     const ground = { size: 200, heightAt: () => -20 }
     const geo = apronGeometry(ground, 100)
     const stillGeo = new THREE.PlaneGeometry(20, 20)
@@ -143,13 +143,14 @@ describe('compile-time mobile water shader tier (#445, #151)', () => {
       expect(mobileSeaGlsl.vertex).toBe(mobileRiverGlsl.vertex)
       expect(mobileSeaGlsl.fragment).toBe(mobileRiverGlsl.fragment)
 
-      // Mobile water FS WGSL with scene fog must stay compact (<= 48 KB and < 40% of desktop).
+      // Mobile water FS WGSL with scene fog must stay compact (<= 50 KB and < 40% of desktop). Raised from 48 KB for #785: the
+      // underside's Snell's window (ripples, Fresnel, dispersion) costs about 1.3 KB in f16; the base was 47.8 KB.
       console.log(
         `[mobile-water-tier] FS WGSL bytes (with Underwater+weatherFog): desktop-f16=${desktopF16.fragment.length} B, mobile-sea-f16=${mobileSeaF16.fragment.length} B, mobile-river-f16=${mobileRiverF16.fragment.length} B, mobile-still-f16=${mobileStillF16.fragment.length} B, mobile-sea-f32=${mobileSeaF32.fragment.length} B`,
       )
-      expect(mobileSeaF16.fragment.length).toBeLessThanOrEqual(48_000)
-      expect(mobileRiverF16.fragment.length).toBeLessThanOrEqual(48_000)
-      expect(mobileStillF16.fragment.length).toBeLessThanOrEqual(48_000)
+      expect(mobileSeaF16.fragment.length).toBeLessThanOrEqual(50_000)
+      expect(mobileRiverF16.fragment.length).toBeLessThanOrEqual(50_000)
+      expect(mobileStillF16.fragment.length).toBeLessThanOrEqual(50_000)
       expect(mobileSeaF16.fragment.length).toBeLessThan(desktopF16.fragment.length * 0.4)
     } finally {
       geo.dispose()
