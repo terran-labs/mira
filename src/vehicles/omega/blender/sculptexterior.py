@@ -690,47 +690,67 @@ def tailgate():
 
 
 def spare():
-    # The painted dish rolls away from its crown into a dark radial shoulder.
-    # The lower shelf and camera recess are cut directly into the dish.
-    radius = .429
-    cols = (-1, -.95, -.83, -.64, -.45, -.12, 0,
-            .12, .45, .64, .83, .95, 1)
+    # Keep the cover's full radius on the dark wrap and carry that wrap
+    # across the rear face to the edge of the smaller painted pressing.
+    radius = .389
+    cols = (-1, -.94, -.80, -.65, -.44, -.23, -.083, 0,
+            .083, .23, .44, .65, .80, .94, 1)
+    # Each station gives height, rear depth, lower-dish relief and the
+    # face role above it. The shelf descends sharply into the lower dish.
     rows = (
-        (-.994, -.311, 0), (-.957, -.326, 0), (-.882, -.334, 0),
-        (-.793, -.339, 0), (-.694, -.342, .004), (-.507, -.345, .021),
-        (-.352, -.347, .047), (-.219, -.349, .070), (-.128, -.350, .077),
-        (-.071, -.350, .056), (-.032, -.350, .026), (.025, SPARE_REAR_DEPTH, 0),
-        (.216, SPARE_REAR_DEPTH, 0), (.331, -.348, 0), (.445, -.344, 0),
-        (.666, -.340, 0), (.793, -.336, 0), (.926, -.326, 0), (.994, -.311, 0),
+        (-.994, -.322, 0, "matte"), (-.957, -.328, 0, "matte"), (-.882, -.334, 0, "matte"),
+        (-.800, -.339, 0, "paint"), (-.720, -.344, .006, "paint"), (-.600, -.348, .016, "paint"),
+        (-.460, -.350, .048, "paint"), (-.320, -.350, .069, "paint"), (-.205, -.350, .086, "paint"),
+        (-.120, -.350, .088, "paint"), (-.060, -.348, .050, "paint"), (.025, SPARE_REAR_DEPTH, 0, "paint"),
+        (.095, SPARE_REAR_DEPTH, 0, "paint"), (.260, SPARE_REAR_DEPTH, 0, "paint"), (.420, -.348, 0, "paint"),
+        (.645, -.341, 0, "matte"), (.793, -.336, 0, "matte"), (.926, -.329, 0, "matte"), (.994, -.322, 0, "matte"),
     )
     solid = Solid()
     rings = []
-    for height, depth, scoop in rows:
+    for height, depth, scoop, _ in rows:
         span = radius * sqrt(1 - height ** 2)
+        # The crescent edges broaden at the center without a separate wedge.
+        rise = {-.800: .078, -.720: .032, .645: -.069}.get(height, 0)
         points = []
         for u in cols:
-            fade = clamp((.95 - abs(u)) / .40)
+            fade = clamp((.92 - abs(u)) / .43)
             shelf = fade * fade * (3 - 2 * fade)
-            roll = .022 * u * u * (1 - height * height)
+            roll = .014 * u * u * (1 - height * height)
+            taper = clamp((.66 - abs(u)) / .43)
+            centre = taper * taper * (3 - 2 * taper)
             points.append((span * u, GATE + depth + roll + scoop * shelf,
-                           SPARE_HEIGHT + radius * height))
+                           SPARE_HEIGHT + radius * height + rise * centre))
         rings.append(solid.loop(points))
 
-    camera_row = 10
     centre_col = len(cols) // 2
+    finger_row, shelf_row = 8, 10
     for i, (a, b) in enumerate(zip(rings, rings[1:])):
         for j in range(len(cols) - 1):
-            if i == camera_row and j in (centre_col - 1, centre_col):
+            if i == finger_row and centre_col - 2 <= j < centre_col + 2:
                 continue
-            solid.face((a[j], b[j], b[j + 1], a[j + 1]), "paint", smooth=True)
-    a, b = rings[camera_row:camera_row + 2]
-    camera_pocket(solid, a[centre_col - 1:centre_col + 2]
-                  + b[centre_col - 1:centre_col + 2][::-1])
+            if i == shelf_row and centre_col - 1 <= j < centre_col + 1:
+                continue
+            role = rows[i][3]
+            if i == shelf_row and max(abs(cols[j]), abs(cols[j + 1])) <= .65:
+                role = "matte"
+            solid.face((a[j], b[j], b[j + 1], a[j + 1]), role, smooth=True)
+            if i == shelf_row and max(abs(cols[j]), abs(cols[j + 1])) <= .80:
+                solid.crease(b[j], b[j + 1])
+
+    for row, half_cols, sections, floor in (
+        (finger_row, 2, ((.92, .95, .004, "paint"), (.74, .80, .036, "matte")), "matte"),
+        (shelf_row, 1, ((.88, .93, .003, "matte"), (.60, .71, .022, "matte"),
+                        (.44, .56, .024, "matte")), "gloss"),
+    ):
+        a, b = rings[row:row + 2]
+        cut = slice(centre_col - half_cols, centre_col + half_cols + 1)
+        spare_pocket(solid, a[cut] + b[cut][::-1], sections, floor)
+
     perimeter = ([r[0] for r in rings] + rings[-1][1:]
                  + [r[-1] for r in reversed(rings[:-1])]
                  + list(reversed(rings[0][1:-1])))
     shoulders = [perimeter]
-    for r, depth in ((.440, -.298), (.447, -.278), (.447, -.168),
+    for r, depth in ((.430, -.338), (.440, -.320), (.447, -.278), (.447, -.168),
                      (.440, -.086), (.406, -.045), (.361, -.014)):
         band = []
         for station, i in enumerate(perimeter):
@@ -743,7 +763,7 @@ def spare():
             band.append((x * scale, GATE + depth, SPARE_HEIGHT + dz * scale))
         shoulders.append(solid.loop(band))
     for i, (a, b) in enumerate(zip(shoulders, shoulders[1:])):
-        solid.band(a, b, "gloss" if i == 0 else "matte", smooth=True)
+        solid.band(a, b, "gloss" if i == 1 else "matte", smooth=True)
     for a, b in zip(perimeter, perimeter[1:] + perimeter[:1]):
         solid.crease(a, b)
     solid.face(reversed(shoulders[-1]), "matte")
@@ -757,21 +777,18 @@ def spare():
     ], ("matte", "gloss"))
 
 
-def camera_pocket(solid, opening):
+def spare_pocket(solid, opening, sections, floor):
     outline = [solid.points[i] for i in opening]
     mid = tuple(sum(point[axis] for point in outline) / len(outline) for axis in range(3))
     previous = opening
-    for width, height, depth, role in (
-        (.88, .91, .003, "paint"), (.55, .74, .025, "matte"),
-        (.40, .57, .027, "matte"),
-    ):
+    for width, height, depth, role in sections:
         loop = solid.loop([
             (mix(mid[0], x, width), mix(mid[1], y, height) + depth, mix(mid[2], z, height))
             for x, y, z in outline
         ])
         solid.band(previous, loop, role, smooth=role == "paint")
         previous = loop
-    solid.face(previous, "gloss")
+    solid.face(previous, floor)
 
 
 def rear_bumper(size, trace):
