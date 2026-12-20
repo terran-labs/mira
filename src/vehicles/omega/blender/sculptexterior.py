@@ -43,7 +43,8 @@ REAR_OPEN = (
 # Build-specific apertures use the same sill and hood hardpoints as Standard.
 # Tracks adds more space at the inner ends for the steering and rocking belt.
 TRACKS_FRONT = (
-    (.688, ROCKER), (.726, -.235), (.843, -.048), (.963, .147),
+    # The rear end of the front belt rises into this heel at full rock.
+    (.610, ROCKER), (.655, -.235), (.811, -.048), (.963, .147),
     (1.055, .226), (1.152, .242), (1.982, .242),
     (2.134, .194), (2.274, .101), (2.397, -.008),
 )
@@ -569,8 +570,6 @@ def rocker(size, traces, side, name):
 
 
 def front_bumper(size):
-    # Stop each cheek at the existing steering envelope. The rear wall of the
-    # front fog recess lies behind the stock hardware's lens and bezel.
     if size.tracks:
         half = ((.840, 2.335), (.680, 2.405), (.550, 2.460))
     elif size.radius > .60:
@@ -578,25 +577,51 @@ def front_bumper(size):
     else:
         half = ((1.035, 2.095), (1.006, 2.175), (.939, 2.264),
                 (.840, 2.335), (.680, 2.405), (.550, 2.460))
+
+    # Bump hubs in the mounted rig. The tyre's fore support at height h is
+    # bounded by sqrt(radius² + half_width² - h²) over every steer angle.
+    # A tangent to that arc also bounds the faces spanning adjacent heights.
+    if not size.tracks:
+        bump = -.570 if size.radius > .60 else -.450 if size.stretch else -.420
+        half_width = max(size.half_width, .260) if size.radius > .60 else size.half_width
+        tangent_height = .18
+        tangent = sqrt(size.radius**2 + half_width**2 - tangent_height**2)
+
     path = [(-x, y) for x, y in half] + [(0, FRONT_BUMPER_FACE_Y)] + list(reversed(half))
     rings = []
     for x, y in path:
         cheek = clamp((abs(x) - .56) / .48)
         fold = clamp((.28 - abs(abs(x) - .78)) / .20)
-        rings.append([(x * scale, y + depth - setback * fold, z + rise * cheek)
-                      for scale, depth, setback, z, rise in (
-                          (.924, -.095, .000, .000, .004),
-                          (.995, -.009, .000, -.006, .002),
-                          (1.00, .002, .000, -.024, .001),
-                          (1.00, .002, .000, -.062, .000),
-                          (.988, -.011, .020, -.077, .000),
-                          (.986, -.022, .021, -.177, .003),
-                          (.995, FRONT_BUMPER_FACE[1][1], .000, FRONT_BUMPER_FACE[1][0], .012),
-                          (.973, FRONT_BUMPER_FACE[0][1], .000, FRONT_BUMPER_FACE[0][0], .083),
-                          (.938, -.052, .000, -.446, .126),
-                          (.890, -.115, .000, -.491, .122),
-                          (.851, -.153, .000, -.443, .121),
-                      )])
+        ring = []
+        for scale, depth, setback, z, rise in (
+            (.924, -.095, .000, .000, .004),
+            (.995, -.009, .000, -.006, .002),
+            (1.00, .002, .000, -.024, .001),
+            (1.00, .002, .000, -.062, .000),
+            (.988, -.011, .020, -.077, .000),
+            (.986, -.022, .021, -.177, .003),
+            (.995, FRONT_BUMPER_FACE[1][1], .000, FRONT_BUMPER_FACE[1][0], .012),
+            (.973, FRONT_BUMPER_FACE[0][1], .000, FRONT_BUMPER_FACE[0][0], .083),
+            (.938, -.052, .000, -.446, .126),
+            (.890, -.115, .000, -.491, .122),
+            (.851, -.153, .000, -.443, .121),
+        ):
+            lateral = x * scale
+            fore = y + depth - setback * fold
+            height = z + rise * cheek
+            if size.tracks and abs(x) > .550:
+                # At fore f, the inner edge of the yawed belt is
+                # hub_x - half_width / cos(yaw) - (f - axle) * tan(yaw).
+                # Rock about the axle leaves that belt-width plane intact.
+                cos_yaw, tan_yaw = .965926, .267949  # 15 degrees
+                inside = .970 - .195 / cos_yaw - (fore - FRONT_AXLE) * tan_yaw - .010
+                relief = profile(((-.165, 1), (-.100, 0)), height)
+                lateral = mix(lateral, max(-inside, min(lateral, inside)), relief)
+            elif not size.tracks and abs(x) > .550:
+                bound = FRONT_AXLE + tangent - (height - bump - tangent_height) * tangent_height / tangent
+                fore += max(0, bound + .010 - fore) * clamp((abs(x) - .550) / .130)
+            ring.append((lateral, fore, height))
+        rings.append(ring)
     sweep("body", "front_step_and_fog_cheeks", rings,
           ("matte", "gloss", "accent", "gloss", "matte", "gloss",
            "accent", "accent", "matte", "matte", "matte"))
