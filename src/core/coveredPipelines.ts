@@ -44,7 +44,7 @@ interface CoveredBackend {
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
   draw(object: RenderObject, ...args: unknown[]): void
 }
-const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise|Cloud temporal|Froxel)/
+const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise|Cloud temporal|Froxel|ride-hull-fallback)/
 
 function isPostQuad(object: RenderObject): boolean {
   if (!object.object?.isQuadMesh) return false

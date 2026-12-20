@@ -105,6 +105,7 @@ import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { type Grade, type Look, gradeFor, lookForScene } from './looks'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
+import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import * as P from './params'
 
 type N = any // TSL node
@@ -693,6 +694,8 @@ export class PostChain {
     aoActive: uniform(1),
     /** 1 while contact shadows are active above low sun; 0 skips the march and the 4-tap opaque lookup. */
     contactActive: uniform(1),
+    /** 1 while Ultra SSGI/AO applies to scenePass; 0 skips background GI/AO bleed during Ride hull isolation (#782). */
+    giActive: uniform(1),
     motionNear: uniform(14),
     motionMax: uniform(0.04),
   }
@@ -935,7 +938,8 @@ export class PostChain {
         this.clearGraphs()
       }
       renderer.render(scene, camera)
-      if (!this.covered) this.rideOverlay.renderFallback(renderer, scene, camera)
+      if (this.covered) this.rideOverlay.warmFallback(renderer)
+      else this.rideOverlay.renderFallback(renderer, scene, camera)
       return
     }
     const profile = resolvedQualityProfile()
@@ -1082,6 +1086,7 @@ export class PostChain {
     const contactStrength = P.postContact.value * fade * sunUp
     u.aoActive.value = b.aoNode && aoStrength > 0.001 ? 1 : 0
     u.contactActive.value = b.sssNode && contactStrength > 0.001 ? 1 : 0
+    u.giActive.value = b.giNode ? 1 : 0
     this.prePassWanted = Boolean(
       (b.aoNode && aoStrength > 0.001)
       || (b.sssNode && contactStrength > 0.001)
@@ -1201,7 +1206,6 @@ export class PostChain {
     }
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
-    else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
     try {
       const lowQuality = level !== undefined && level < 2
@@ -1517,6 +1521,7 @@ export class PostChain {
       try {
         this.setGraphEffectsActive(false)
         renderer.render(scene, camera)
+        this.rideOverlay.warmFallback(renderer)
         this.coveredDraws++
         this.warmGraph = null
       } finally {
@@ -2083,9 +2088,15 @@ export class PostChain {
       )
       disposables.push(giNode, filter, filtered)
       giFilteredRef = filtered
-      const giSample = filtered.sample(screenUV).toVar()
-      const occlusion: N = aoOn ? giSample.a : float(1)
-      scenePass.contextNode = sceneGIContext(occlusion, giSample.rgb)
+      const giEval = Fn(() => {
+        const out = vec4(0, 0, 0, 1).toVar()
+        If(u.giActive.greaterThan(0.5), () => {
+          const s = filtered.sample(screenUV).toVar()
+          out.assign(vec4(s.rgb, aoOn ? s.a : float(1)))
+        })
+        return out
+      })().toVar()
+      scenePass.contextNode = sceneGIContext(giEval.a, giEval.rgb)
       if (light) {
         sssNode = contactShadow(prePass!.getTextureNode('depth'), normals, camera, light, { temporal: !!temporalNode, covered: () => this.covered, debug: debug >= 4 ? debug - 3 : 0 })
         sssNode.resolutionScale = aoScale
@@ -3395,7 +3406,54 @@ export class PostChain {
     }
     const updateRideLayer = rideLayer.updateBefore.bind(rideLayer)
     rideLayer.updateBefore = frame => {
-      if (ride.active.value > 0.5) return updateRideLayer(frame)
+      const liveRide = !this.covered && !this.warmPreset && rideOverlayState.active
+      if (liveRide) {
+        if (rideLayer.width !== null || rideLayer.height !== null) {
+          rideLayer.width = null
+          rideLayer.height = null
+          rideLayer.textureNeedsUpdate = true
+        }
+        const prevAo = this.u.aoActive.value
+        const prevContact = this.u.contactActive.value
+        const prevGi = this.u.giActive.value
+        const prevAoTex = this.sharedAoTexNode.value
+        const prevContactTex = this.sharedContactTexNode.value
+        let drewHull = false
+        try {
+          // Gate screen-space AO/contact/GI off via uniforms while rendering the isolated hull
+          // with scenePass's exact RenderContext/MRT/contextNode so every hull mesh hits
+          // scenePass's compiled WebGPU pipeline with zero background-terrain bleed (#782).
+          this.u.aoActive.value = 0
+          this.u.contactActive.value = 0
+          this.u.giActive.value = 0
+          this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
+          this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
+          drewHull = this.rideOverlay.renderHull(renderer, scene, camera, scenePass as never)
+        } finally {
+          this.u.aoActive.value = prevAo
+          this.u.contactActive.value = prevContact
+          this.u.giActive.value = prevGi
+          this.sharedAoTexNode.value = prevAoTex
+          this.sharedContactTexNode.value = prevContactTex
+        }
+        if (drewHull) return updateRideLayer(frame)
+        return undefined
+      }
+      ride.active.value = 0
+      if (this.covered || this.warmPreset) {
+        this.rideOverlay.syncDummy(renderer)
+        // Warm rideLayer asynchronously during CoveredPipelines at 1x1 with active = 0
+        // (early-out in fragment shader -> ~0 fill cost and 0 idle full-res VRAM, #782).
+        if (rideLayer.width !== 1 || rideLayer.height !== 1) {
+          rideLayer.width = 1
+          rideLayer.height = 1
+        }
+        if (rideLayer.renderTarget && (rideLayer.renderTarget.width !== 1 || rideLayer.renderTarget.height !== 1)) {
+          rideLayer.renderTarget.setSize(1, 1)
+        }
+        rideLayer.textureNeedsUpdate = true
+        return updateRideLayer(frame)
+      }
       return undefined
     }
     disposables.push(rideLayer)
