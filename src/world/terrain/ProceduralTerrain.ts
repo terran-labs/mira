@@ -90,6 +90,7 @@ import { isGlacialBasin, isSierra } from './sierraBasin'
 import { createSierraFauna, sierraCover } from './sierraFauna'
 import { sierraBasinFrame } from './sierraBasinFrame'
 import { forestOccupancy } from './forest'
+import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -236,18 +237,24 @@ export class ProceduralTerrain implements Terrain {
 
   private refreshFauna(): void {
     this.fauna?.dispose()
-    this.fauna = isSierra(this.data)
-      ? createSierraFauna(
-        this.game,
-        (x, z) => this.sampler.heightAt(x, z),
-        (x, z) => this.liquidHeightAt(x, z),
-        isGlacialBasin(this.data),
-        (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
-          && !this.marsRocks.obstacles().some(o => Math.hypot(o.x - x, o.z - z) < o.radius + r),
-        sierraBasinFrame(this.data),
-        sierraCover(this.sampler),
-      )
-      : undefined
+    if (!isSierra(this.data)) {
+      this.fauna = undefined
+      return
+    }
+    const forest = forestOccupancy(this.data)
+    const rocks = new SceneryOccupancy(this.data.size)
+    for (const o of this.marsRocks.obstacles()) {
+      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
+    }
+    this.fauna = createSierraFauna(
+      this.game,
+      (x, z) => this.sampler.heightAt(x, z),
+      (x, z) => this.liquidHeightAt(x, z),
+      isGlacialBasin(this.data),
+      (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      sierraBasinFrame(this.data),
+      sierraCover(this.sampler),
+    )
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics

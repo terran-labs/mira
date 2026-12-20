@@ -35,31 +35,52 @@ interface Animal {
 const IDENTITY = new THREE.Matrix4()
 
 function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
-  const positions: number[] = [], normals: number[] = [], colors: number[] = [], uvs: number[] = []
-  const bones: number[] = [], weights: number[] = [], indices: number[] = []
-  parts.forEach((part, bone) => {
+  let totalVerts = 0, totalIndices = 0
+  for (let bone = 0; bone < parts.length; bone++) {
+    const part = parts[bone]
     // Beyond close range a wet eye is a dark dot: it rides in the coat's mesh and the animal
     // is one draw.
     const geometry = (level ? !glossy : part.glossy === glossy) ? part.levels[level] : undefined
-    if (!geometry) return
-    const base = positions.length / 3, count = geometry.attributes.position.count
-    positions.push(...geometry.attributes.position.array as Float32Array)
-    normals.push(...geometry.attributes.normal.array as Float32Array)
-    colors.push(...geometry.attributes.color.array as Float32Array)
-    uvs.push(...geometry.attributes.uv.array as Float32Array)
-    for (let i = 0; i < count; i++) { bones.push(bone, 0, 0, 0); weights.push(1, 0, 0, 0) }
+    if (!geometry) continue
+    totalVerts += geometry.attributes.position.count
+    totalIndices += geometry.index!.count
+  }
+  if (!totalIndices) return
+  const positions = new Float32Array(totalVerts * 3)
+  const normals = new Float32Array(totalVerts * 3)
+  const colors = new Float32Array(totalVerts * 3)
+  const uvs = new Float32Array(totalVerts * 2)
+  const bones = new Uint16Array(totalVerts * 4)
+  const weights = new Float32Array(totalVerts * 4)
+  const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices)
+  let vBase = 0, iOff = 0
+  for (let bone = 0; bone < parts.length; bone++) {
+    const part = parts[bone]
+    const geometry = (level ? !glossy : part.glossy === glossy) ? part.levels[level] : undefined
+    if (!geometry) continue
+    const count = geometry.attributes.position.count
+    const v3 = vBase * 3, v2 = vBase * 2, v4 = vBase * 4
+    positions.set(geometry.attributes.position.array as Float32Array, v3)
+    normals.set(geometry.attributes.normal.array as Float32Array, v3)
+    colors.set(geometry.attributes.color.array as Float32Array, v3)
+    uvs.set(geometry.attributes.uv.array as Float32Array, v2)
+    for (let i = 0; i < count; i++) {
+      const k = v4 + i * 4
+      bones[k] = bone
+      weights[k] = 1
+    }
     const index = geometry.index!.array
-    for (let i = 0; i < index.length; i++) indices.push(base + index[i])
-  })
-  if (!indices.length) return
+    for (let i = 0; i < index.length; i++) indices[iOff++] = vBase + index[i]
+    vBase += count
+  }
   const merged = new THREE.BufferGeometry()
-  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-  merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-  merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  merged.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(bones, 4))
-  merged.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
-  merged.setIndex(indices)
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  merged.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4))
+  merged.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
+  merged.setIndex(new THREE.BufferAttribute(indices, 1))
   return merged
 }
 

@@ -283,8 +283,9 @@ function clearanceAt(g: Grid, x: number, z: number): number {
   return k < 0 ? 0 : g.clearance[k]
 }
 
-const NEIGHBOURS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
-  [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2]] as const
+const NDX = [1, -1, 0, 0, 1, 1, -1, -1]
+const NDZ = [0, 0, 1, -1, 1, -1, 1, -1]
+const NW = [1, 1, 1, 1, SQRT2, SQRT2, SQRT2, SQRT2]
 
 /**
  * Cheapest walk from `from` to every cell that keeps `need` metres of clearance. Cost prefers
@@ -316,13 +317,14 @@ function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Ar
     done[top] = 1
     if (top === to) break
     const tx = top % g.n, tz = (top - tx) / g.n
-    for (const [dx, dz, w] of NEIGHBOURS) {
-      const x = tx + dx, z = tz + dz
+    const baseCost = cost[top]
+    for (let ni = 0; ni < 8; ni++) {
+      const x = tx + NDX[ni], z = tz + NDZ[ni]
       if (x < 0 || z < 0 || x >= g.n || z >= g.n) continue
       const k = z * g.n + x
       if (done[k] || g.clearance[k] < need) continue
       const crowd = Math.max(0, comfort - g.clearance[k]) / comfort
-      const next = cost[top] + w * g.cell * (1 + 2.5 * crowd)
+      const next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
       if (next < cost[k]) {
         cost[k] = next; prev[k] = top
         let i = heap.push(k) - 1
