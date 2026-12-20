@@ -3,9 +3,9 @@
  * metres at unit scale in the body frame: +X forward, +Y up from the ground, +Z right. Legs
  * are listed fore right, fore left, hind right, hind left.
  */
-import type { GroupSpec, SpeciesSpec } from '../../creatures/plan'
-import { sierraBasinFrame, type SierraBasinFrame } from '../sierraBasinFrame'
-import { defaultTerrainSettings } from '../settings'
+import type { GroupSpec, SpeciesSpec } from '../plan'
+import { sierraBasinFrame, type SierraBasinFrame } from '../../terrain/sierraBasinFrame'
+import { defaultTerrainSettings } from '../../terrain/settings'
 
 /**
  * What the fauna reads from the basin frame (sierraBasinFrame.ts). Every home below is a

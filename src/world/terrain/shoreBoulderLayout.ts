@@ -1,13 +1,13 @@
 /**
- * Granite along the Alpine lake's waterline (issue 762).
+ * Core biome-driven shoreline boulder & cobble placement (`DEFAULT_SHORE_BOULDER_RECIPES`, #762).
  *
- * The reference shore is crowded: rounded granite boulders in clusters at the water's edge,
- * stones half out of the shallows, cobble aprons where the bank meets the water, and a few
- * low rocky islets standing out in the lake. This plants them from the visible heights, so
- * every seed's basin gets its own runs and gaps. The lake surface is the sea datum (y = 0).
+ * Plants grounded boulders in clusters at a wet shoreline, wading stones in the shallows,
+ * cobble aprons where the bank meets the water, and low rocky islets. Any wet-shore biome
+ * (Alpine lake, Archipelago lagoons, Desert oasis, Swamp) registers a `ShoreBoulderRecipe`
+ * without adding biome conditionals to the renderer.
  *
- * Stones are ranked: solid boulders always draw, other boulders and the shallows next, and
- * cobbles thin first when `terrain.sierraShoreStones` (a PRESET_TABLE row) lowers the share.
+ * Stones are ranked: solid boulders always draw (rank 0), other boulders and shallows next,
+ * and cobbles thin first when the quality preset's shore-boulder share lowers.
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
@@ -19,20 +19,19 @@ import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
-import { isGlacialBasin } from './sierraBasin'
-import { sierraBasinFrame } from './sierraBasinFrame'
-import { alpineRevision } from './settings'
-import { sierraErraticClearsArrival } from './sierraErratics'
+import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { recordSierraShoreStoneContacts } from './sierraFootprints'
-import { sierraBasinPoint } from './sierraForest'
+import { sierraBasinPoint, sierraPad, sierraWildlifeClear } from './sierraForest'
 import { sierraShoreOpen } from './sierraShore'
+import { hasGlacialShoreBoulders } from './worldTraits'
 
 /** 0: a boulder (rounded granite, fine and coarse meshes); 1: a cobble (small, drawn nearer). */
-export type ShoreStoneKind = 0 | 1
-/** A boulder's form (SierraShoreStones.ts): 0 loaf, 1 slab, 2 block, 3 split. Cobbles are 0. */
+export type ShoreBoulderKind = 0 | 1
+export type ShoreStoneKind = ShoreBoulderKind
+/** A boulder's form (ShoreBoulders.ts): 0 loaf, 1 slab, 2 block, 3 split. Cobbles are 0. */
 export type ShoreForm = 0 | 1 | 2 | 3
 
-export interface SierraShoreStone {
+export interface ShoreBoulder {
   x: number
   y: number
   z: number
@@ -44,7 +43,7 @@ export interface SierraShoreStone {
   sz: number
   /** Horizontal footprint radius in metres. */
   radius: number
-  kind: ShoreStoneKind
+  kind: ShoreBoulderKind
   form: ShoreForm
   /** Large stones carry a collider and a bot obstacle. Always drawn (rank 0). */
   solid: boolean
@@ -52,9 +51,15 @@ export interface SierraShoreStone {
   rank: number
 }
 
-export const SIERRA_SHORE_BOULDER_CAP = 340
-export const SIERRA_SHORE_COBBLE_CAP = 2600
-export const SIERRA_SHORE_SOLID_CAP = 160
+export interface ShoreBoulderRecipe {
+  readonly id: string
+  matches(data: Pick<TerrainData, 'settings'>): boolean
+  plant(data: TerrainData, sampler: HeightSampler, existingRocks?: readonly MarsRock[]): ShoreBoulder[]
+}
+
+export const SHORE_BOULDER_CAP = 340
+export const SHORE_COBBLE_CAP = 2600
+export const SHORE_SOLID_CAP = 160
 /** The rim of the boulder mesh in units of its scale (see buildShoreStoneGeometry). */
 export const SHORE_STONE_REACH = 1.12
 /** Solid stones are at least this wide, so a buggy meets what it sees. */
@@ -62,16 +67,30 @@ const SOLID_RADIUS = 0.95
 const SCAN_STEP = 2
 const X_REACH = 170, Z_MIN = -396, Z_MAX = 14
 const ISLET = { x: -41, z: -305 }
+const ARRIVAL_CLEARANCE = 2.5
+const ARRIVAL_LAUNCH_AXIS = [{ x: 0, z: 24 }, { x: 0, z: -126 }]
 const TAU = Math.PI * 2
 const GOLDEN_ANGLE = 2.39996323
 // Ten bits of the hash from `shift`, rotated so shifts above 22 wrap round to the low bits
 // instead of running out (a plain shift of 27 left five bits, so its values never passed 0.03).
 const unit = (hash: number, shift: number) => (((hash >>> shift) | (hash << (32 - shift))) & 1023) / 1023
 
-/** Plant every shore stone for a glacial basin. Deterministic in the world's data. */
-export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler, erratics: readonly MarsRock[] = []): SierraShoreStone[] {
+/**
+ * True when `(x, z, radius)` clears the arrival pad, fallback wildlife lanes, and the open
+ * launch sightline from the pad into the lake. Shared by shore boulders and glacial erratics.
+ */
+export function arrivalLaneClears(x: number, z: number, radius: number, frame?: SierraBasinFrame): boolean {
+  const pad = sierraPad(frame)
+  if (Math.hypot(x - pad.x, z - pad.z) < pad.radius + ARRIVAL_CLEARANCE + radius) return false
+  if (!sierraWildlifeClear(x, z, radius, frame)) return false
+  const b = sierraBasinPoint(x, z, frame)
+  return distanceToPolylineCapped(ARRIVAL_LAUNCH_AXIS, false, b.x, b.z, radius + 7) >= radius + 7
+}
+
+/** Plant shore boulders & cobbles for Alpine's glacial freshwater lake (revision >= 1). */
+export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampler, erratics: readonly MarsRock[] = []): ShoreBoulder[] {
   // Solid shore boulders change collision: only worlds made at Alpine revision 1 or later get them.
-  if (!isGlacialBasin(data) || alpineRevision(data.settings) < 1) return []
+  if (!hasGlacialShoreBoulders(data)) return []
   const seed = subSeed(data.seed, 7621)
   const size = data.size, half = size / 2
   // The basin frame (#762): on a seeded world the lake, its islets and the pad move and turn by
@@ -99,7 +118,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   const scan = seeded
     ? { x0: frame.lake.centre.x - reach, x1: frame.lake.centre.x + reach, z0: frame.lake.centre.z - reach, z1: frame.lake.centre.z + reach }
     : { x0: -X_REACH, x1: X_REACH, z0: Z_MIN, z1: Z_MAX }
-  const boulders: SierraShoreStone[] = [], cobbles: SierraShoreStone[] = []
+  const boulders: ShoreBoulder[] = [], cobbles: ShoreBoulder[] = []
   const forest = forestOccupancy(data)
   const structures = structuralOccupancy(data)
   const occupied = new SceneryOccupancy(size)
@@ -111,7 +130,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   /** Everything a stone of this reach must stay out of, whatever its size. */
   function siteClear(x: number, z: number, radius: number): boolean {
     if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return false
-    if (sierraShoreOpen(x, z, frame) || !sierraErraticClearsArrival(x, z, radius, frame)) return false
+    if (sierraShoreOpen(x, z, frame) || !arrivalLaneClears(x, z, radius, frame)) return false
     if (structures.overlaps(x, z, radius, 1.5)) return false
     for (const road of data.roads) {
       const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 2.5
@@ -152,9 +171,9 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     { x: [0.88, 1.12], z: [0.76, 0.98], y: [0.98, 1.28], tilt: 0.20 },
     { x: [1.04, 1.30], z: [0.84, 1.06], y: [0.82, 1.05], tilt: 0.26 },
   ] as const
-  function boulder(x: number, z: number, s: number, bits: number, rank: number, options: BoulderOptions = {}): SierraShoreStone | undefined {
+  function boulder(x: number, z: number, s: number, bits: number, rank: number, options: BoulderOptions = {}): ShoreBoulder | undefined {
     const { crown, minGround = -2.6, minNormal = 0.55, forestClear = 0.9 } = options
-    if (boulders.length >= SIERRA_SHORE_BOULDER_CAP) return
+    if (boulders.length >= SHORE_BOULDER_CAP) return
     const pick = unit(bits, 29)
     const form: ShoreForm = pick < 0.36 ? 0 : pick < 0.58 ? 1 : pick < 0.80 ? 2 : 3
     const shape = FORM_SHAPE[form]
@@ -193,8 +212,8 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
     // A stone large enough to need a collider is left out once the colliders are spent, rather
     // than drawn as one a vehicle would pass through.
     const solid = radius >= SOLID_RADIUS && exposed > 0.42
-    if (solid && solids >= SIERRA_SHORE_SOLID_CAP) return
-    const stone: SierraShoreStone = {
+    if (solid && solids >= SHORE_SOLID_CAP) return
+    const stone: ShoreBoulder = {
       x, y, z, sx, sy, sz, radius, kind: 0, form, solid,
       yaw: unit(bits, 0) * TAU, pitch: (unit(bits, 9) - 0.5) * shape.tilt, roll: (unit(bits, 19) - 0.5) * shape.tilt * 0.85,
       rank: solid ? 0 : rank,
@@ -208,7 +227,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
 
   /** A small stone lying in the apron. Cobbles may touch each other but not sit inside a boulder. */
   function cobble(x: number, z: number, s: number, bits: number, rank: number): void {
-    if (cobbles.length >= SIERRA_SHORE_COBBLE_CAP) return
+    if (cobbles.length >= SHORE_COBBLE_CAP) return
     const radius = s * 1.1
     if (!siteClear(x, z, radius) || occupied.overlaps(x, z, radius * 0.3, 0)) return
     const ground = sampler.heightAt(x, z)
@@ -245,7 +264,7 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
       : tier === 'big'
       ? lerp(1.28, 1.82, unit(form, 4))
       : lerp(1.02, 1.56, unit(form, 4))
-    let primary: SierraShoreStone | undefined
+    let primary: ShoreBoulder | undefined
     const forestClear = tier === 'hero' ? 0.25 : 0.65
     for (let i = 0; i < 8 && !primary; i++) {
       const along = (unit(form, 14) - 0.5) * 2.2 + Math.cos(i * GOLDEN_ANGLE) * i * 0.65
@@ -454,4 +473,27 @@ export function plantSierraShoreStones(data: TerrainData, sampler: HeightSampler
   const result = [...boulders, ...cobbles]
   recordSierraShoreStoneContacts(data, result)
   return result
+}
+
+/** Alpine freshwater lake shoreline boulder & cobble recipe. */
+export const ALPINE_SHORE_BOULDER_RECIPE: ShoreBoulderRecipe = {
+  id: 'alpine-lake-granite',
+  matches: (data) => hasGlacialShoreBoulders(data),
+  plant: plantAlpineShoreBoulders,
+}
+
+/** Registered wet-shoreline boulder recipes; future wet biomes append here. */
+export const DEFAULT_SHORE_BOULDER_RECIPES: readonly ShoreBoulderRecipe[] = [ALPINE_SHORE_BOULDER_RECIPE]
+
+/** Plant shoreline boulders & cobbles for the active biome recipe (or `[]` when none matches). */
+export function plantShoreBoulders(
+  data: TerrainData,
+  sampler: HeightSampler,
+  existingRocks: readonly MarsRock[] = [],
+  recipes: readonly ShoreBoulderRecipe[] = DEFAULT_SHORE_BOULDER_RECIPES,
+): ShoreBoulder[] {
+  for (let i = 0; i < recipes.length; i++) {
+    if (recipes[i].matches(data)) return recipes[i].plant(data, sampler, existingRocks)
+  }
+  return []
 }

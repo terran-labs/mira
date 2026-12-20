@@ -186,7 +186,7 @@ export interface CavernPlacement {
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
   /**
-   * A shallow rock shelter (#762, sierraShelter.ts): its roof reaches only a few metres past the
+   * A shallow rock shelter (#762, cliffShelter.ts): its roof reaches only a few metres past the
    * portal, so its rock darkens over that depth rather than a cavern's 16 m, and further.
    */
   shelter?: true

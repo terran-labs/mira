@@ -1,14 +1,14 @@
 /**
- * Where a Sierra world's lakeside rock shelter goes (#762, the first Alpine overhang).
+ * Core sheer-face cliff rock shelter cavern archetype (#762).
  *
- * The shelter is a shallow overhang cut into the foot of a granite wall: a dark recess under a lip
- * that reads from across the lake. It sits where a player looks and can drive to:
+ * A shallow overhang cut into the foot of a sheer rock wall: a dark recess under a lip
+ * that reads from across a valley or lake. Biome-agnostic placement rules:
  *
  *  - on a sheer face (steeper than SHEER_SLOPE) SHELTER_NEAR to SHELTER_FAR metres from the pad,
  *    its mouth facing the pad within FACING_DEGREES;
  *  - with a dry, drivable foot in front (above the lake by FLOOR_ABOVE_LAKE, reachable at the
  *    caves' approach grade, mouthApproach.ts) and a wall rising WALL_RISE metres behind the mouth;
- *  - clear of the pad, every road, every animal home and the lake;
+ *  - clear of the pad, every road, every animal home and open water;
  *  - in plain sight from the opening view's eye and from the pad, with no ground in between.
  *
  * Among the sites that qualify it prefers one in the opening view, then the taller wall, then the
@@ -19,9 +19,8 @@
 import type { TerrainData, TerrainPass } from '../generate'
 import { HeightSampler } from '../sampler'
 import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../sierraBasinFrame'
-import { homeIn } from '../sierraFauna/species'
-import { SIERRA_DEER_FAMILY } from '../sierraFauna/species'
-import { SIERRA_SMALL_GROUPS } from '../sierraFauna/speciesSmall'
+import { homeIn, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
 import { reachableFloor, reachableMouthFloor } from './mouthApproach'
 import { subSeed } from '../noise'
 import { carveCavern } from './cavernLayout'
@@ -110,7 +109,7 @@ function clearSight(s: HeightSampler, ax: number, ay: number, az: number, bx: nu
 export interface ShelterSurveyOptions { near?: number; far?: number; sheer?: number; rise?: number; rank?: 'nearest' | 'sheerest' }
 
 /** Survey a Sierra world for its shelter site. Returns the best site (or null) and the tallies. */
-export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, opts: ShelterSurveyOptions = {}): ShelterSurvey {
+export function surveyCliffShelter(data: TerrainData, frame: SierraBasinFrame, opts: ShelterSurveyOptions = {}): ShelterSurvey {
   const NEAR = opts.near ?? SHELTER_NEAR, FAR = opts.far ?? SHELTER_FAR
   const SHEER = opts.sheer ?? SHEER_SLOPE, RISE = opts.rise ?? WALL_RISE
   const s = new HeightSampler(data)
@@ -331,17 +330,17 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
 }
 
 /**
- * The shelter pass: on Sierra worlds made with the seeded basin (revision 1 and later) and caves
- * on, survey for a site and carve the shelter into it, before the forest is planted so no tree
- * stands in it. Revision 0 worlds are never touched: every saved world keeps its ground.
+ * Core cliff-shelter pass: on mountainous worlds with a seeded basin (revision 1 and later) and
+ * caves on, survey for a sheer-face site and carve the overhang before the forest is planted so
+ * no tree stands in it. Revision 0 worlds are never touched: every saved world keeps its ground.
  */
-export const sierraShelterPass: TerrainPass = {
-  name: 'sierraShelter',
+export const cliffShelterPass: TerrainPass = {
+  name: 'cliffShelter',
   run(data: TerrainData): void {
     if (!seededBasin(data) || !data.settings.caves) return
     // The basin's buttress first (built to be the shelter's wall), else the best surveyed wall.
     const frame = sierraBasinFrame(data)
-    const site = buttressShelterSite(data, frame) ?? surveySierraShelter(data, frame).site
+    const site = buttressShelterSite(data, frame) ?? surveyCliffShelter(data, frame).site
     if (!site) return
     const c = shelterPlacement(data, site)
     if (!c) return

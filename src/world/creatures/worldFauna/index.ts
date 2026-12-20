@@ -6,26 +6,31 @@ import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
-import { planCreatures, type CreatureMember, type CreaturePlan } from '../../creatures/plan'
-import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../../creatures/pose'
-import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../../creatures/visit'
+import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
+import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../../creatures/events'
+import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
+import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
-} from '../../creatures/shield'
-import { CreatureShieldVisual } from '../../creatures/shieldVisual'
+} from '../shield'
+import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import type { TerrainData } from '../../terrain/generate'
+import type { HeightSampler } from '../../terrain/sampler'
+import { sierraBasinFrame } from '../../terrain/sierraBasinFrame'
+import { hasAlpineFaunaHabitat, hasGlacialBasin } from '../../terrain/worldTraits'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, padKeepOut, type FaunaFrame } from './species'
-export { sierraCover } from './cover'
+import { worldFaunaCover } from './cover'
+export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 
@@ -170,6 +175,28 @@ interface Actor extends Watcher, Shielded {
   shotUntil?: number
 }
 
+export interface WorldFaunaHandle {
+  update(seconds: number): void
+  dispose(): void
+  /** The shared plans the deer and the small animals follow, for tools and the lab. */
+  creatures: CreaturePlan
+  smallCreatures: CreaturePlan
+}
+
+export interface WorldFaunaContext {
+  data: TerrainData
+  game: Game
+  sampler: HeightSampler
+  liquidHeightAt: Ground
+  clear?: (x: number, z: number, radius: number) => boolean
+}
+
+export interface WorldFaunaRecipe {
+  readonly id: string
+  matches(data: Pick<TerrainData, 'settings'>): boolean
+  create(ctx: WorldFaunaContext): WorldFaunaHandle
+}
+
 /**
  * Local scenery only. No bodies, interaction targets, or separate animation loop.
  * `clear` is false where a trunk or a solid rock fills the disc; it is asked once, while the
@@ -179,15 +206,9 @@ interface Actor extends Watcher, Shielded {
  * `cover` is the meadow's plant cover, 0 bare to 1 dense (cover.ts); the small animals favour
  * stops in short grass when it is given. Both are asked only while planning.
  */
-export function createSierraFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
+export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number): {
-  update(seconds: number): void
-  dispose(): void
-  /** The shared plans the deer and the small animals follow, for tools and the lab. */
-  creatures: CreaturePlan
-  smallCreatures: CreaturePlan
-} {
+  cover?: (x: number, z: number) => number): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -735,4 +756,46 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   update(0)
   return { update, dispose, creatures: plan, smallCreatures: smallPlan }
+}
+
+/** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
+export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
+  id: 'alpine-valley-fauna',
+  matches: (data) => hasAlpineFaunaHabitat(data),
+  create(ctx) {
+    return createAlpineFauna(
+      ctx.game,
+      (x, z) => ctx.sampler.heightAt(x, z),
+      ctx.liquidHeightAt,
+      hasGlacialBasin(ctx.data),
+      ctx.clear,
+      sierraBasinFrame(ctx.data),
+      worldFaunaCover(ctx.sampler),
+    )
+  },
+}
+
+/** Registered biome fauna recipes; future planets register their own species sets here. */
+export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE]
+
+/** True when any registered biome fauna recipe matches this world's terrain settings. */
+export function hasWorldFaunaRecipe(
+  data: Pick<TerrainData, 'settings'>,
+  recipes: readonly WorldFaunaRecipe[] = DEFAULT_FAUNA_RECIPES,
+): boolean {
+  for (let i = 0; i < recipes.length; i++) {
+    if (recipes[i].matches(data)) return true
+  }
+  return false
+}
+
+/** Instantiate the active biome's deterministic world fauna, or undefined when none matches. */
+export function createWorldFauna(
+  ctx: WorldFaunaContext,
+  recipes: readonly WorldFaunaRecipe[] = DEFAULT_FAUNA_RECIPES,
+): WorldFaunaHandle | undefined {
+  for (let i = 0; i < recipes.length; i++) {
+    if (recipes[i].matches(ctx.data)) return recipes[i].create(ctx)
+  }
+  return undefined
 }

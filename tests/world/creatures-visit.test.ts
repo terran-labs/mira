@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { VISIT_KEEPS, planStepAside, planVisit, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
-import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/terrain/sierraFauna/species'
+import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_WORLDS, sierraWorld } from './sierraWorlds'
 
 // A visit is a walk off the shared round and back. What a player would see as a bug: a hoof that

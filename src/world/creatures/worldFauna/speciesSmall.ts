@@ -11,8 +11,8 @@
  * Nothing here reacts to a player except the quiet-visit glance in index.ts. There is no
  * flee, flinch or fear behaviour (owner, 18 December 2026).
  */
-import type { CreatureMember, GroupSpec, LegSpec, SpeciesSpec } from '../../creatures/plan'
-import type { CreaturePose } from '../../creatures/pose'
+import type { CreatureMember, GroupSpec, LegSpec, SpeciesSpec } from '../plan'
+import type { CreaturePose } from '../pose'
 import { homeIn, type FaunaFrame } from './species'
 
 const pair = (fore: Omit<LegSpec, 'hipZ' | 'footZ'>, hind: Omit<LegSpec, 'hipZ' | 'footZ'>,

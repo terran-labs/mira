@@ -1,5 +1,5 @@
 /**
- * Spherical full-planet 3D instanced granite outcroppings (#762, TerrainOutcroppings.ts + SierraOutcroppings.ts).
+ * Spherical full-planet 3D instanced granite outcroppings (#762, TerrainOutcroppings.ts + outcropRecipes.ts).
  *
  * Invariants:
  *  - Revision 0 Alpine worlds plant 0 outcroppings and keep heights/trees bit-for-bit identical.
@@ -29,13 +29,13 @@ import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
-import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/terrain/sierraFauna/species'
-import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
 import {
-  OUTCROP_ARCHETYPES, OUTCROP_SKIRT_LOCAL_Y, SIERRA_OUTCROP_RECIPE, SierraOutcroppings,
-  buildOutcropGeometry, createOutcropMaterial, plantSierraOutcroppings,
+  ALPINE_OUTCROP_RECIPE, DEFAULT_OUTCROP_RECIPES, OUTCROP_ARCHETYPES, OUTCROP_SKIRT_LOCAL_Y,
+  buildOutcropGeometry, createOutcropMaterial, plantAlpineOutcroppings,
   type OutcropArchetype,
-} from '../../src/world/terrain/SierraOutcroppings'
+} from '../../src/world/terrain/outcropRecipes'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
 import { currentTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
@@ -93,7 +93,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       const s = alpineSettings(seed, 0)
       const data = generateTerrain(seed, s)
       const sampler = new HeightSampler(data)
-      expect(plantSierraOutcroppings(data, sampler)).toEqual([])
+      expect(plantAlpineOutcroppings(data, sampler)).toEqual([])
       expect(terrainChecksum(data)).toBe(terrainChecksum(generateTerrain(seed, s)))
     }
   })
@@ -107,10 +107,10 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
     const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
     let materialBuilt = false
     const spyRecipe = {
-      ...SIERRA_OUTCROP_RECIPE,
+      ...ALPINE_OUTCROP_RECIPE,
       createMaterial() {
         materialBuilt = true
-        return SIERRA_OUTCROP_RECIPE.createMaterial()
+        return ALPINE_OUTCROP_RECIPE.createMaterial()
       },
     }
     const sys = new TerrainOutcroppings(scene, fakeWorld, sampler, camera, [spyRecipe], true)
@@ -130,8 +130,8 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       const data = generateTerrain(seed, s)
       const sampler = new HeightSampler(data)
       const frame = sierraBasinFrame(data)
-      const items = plantSierraOutcroppings(data, sampler)
-      const again = plantSierraOutcroppings(data, sampler)
+      const items = plantAlpineOutcroppings(data, sampler)
+      const again = plantAlpineOutcroppings(data, sampler)
       expect(items).toEqual(again)
       expect(items.length).toBeGreaterThanOrEqual(110)
       expect(items.length).toBeLessThanOrEqual(180)
@@ -210,7 +210,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(58, 390 / 844, 0.2, 2400)
     const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
-    const system = new SierraOutcroppings(scene, fakeWorld, sampler, camera, true)
+    const system = new TerrainOutcroppings(scene, fakeWorld, sampler, camera, DEFAULT_OUTCROP_RECIPES, true)
     try {
       expect(system.active).toBe(true)
       expect(system.material?.name).toBe('Sierra granite outcroppings')

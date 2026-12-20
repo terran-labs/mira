@@ -26,7 +26,7 @@ import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, p
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
 import { isSierra, sierraBasinPass } from './sierraBasin'
-import { sierraShelterPass } from './caves/sierraShelter'
+import { cliffShelterPass } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
@@ -1525,9 +1525,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   // Sierra's enclosed lake is the exposed water plane. The island's crater,
   // spillways and radial roads would cut through its cliffs and lakebed.
-  // The Sierra's lakeside shelter (caves/sierraShelter.ts) is carved before the forest is planted;
+  // The lakeside cliff shelter (caves/cliffShelter.ts) is carved before the forest is planted;
   // it does nothing below revision 1, so saved worlds keep their ground.
-  const passes = options.passes ?? (isSierra(data) ? [sierraBasinPass, sierraShelterPass, forestPass] : defaultPasses())
+  const passes = options.passes ?? (isSierra(data) ? [sierraBasinPass, cliffShelterPass, forestPass] : defaultPasses())
   for (const pass of passes) {
     t = now()
     pass.run(data)

@@ -321,7 +321,7 @@ export const forestPass: TerrainPass = {
     const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
     const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
     const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
-    // The lakeside shelter (#762, caves/sierraShelter.ts) stays in sight from the opening view: no tall
+    // The lakeside shelter (#762, caves/cliffShelter.ts) stays in sight from the opening view: no tall
     // tree stands in a corridor from the view's eye to its mouth, 4 m either side at the eye widening to
     // the mouth's half width and 4 m at the mouth. Revision 1 worlds with a shelter only.
     const shelter = zoned && frame ? data.caverns?.find(c => c.shelter) : undefined

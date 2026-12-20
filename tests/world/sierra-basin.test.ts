@@ -8,7 +8,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraBasinPoint, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraWorldPoint } from '../../src/world/terrain/sierraForest'
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
-import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
+import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { buildBedTexture } from '../../src/world/water/bed'
 import { createCanopyBed } from '../../src/world/water/canopyBed'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -19,8 +19,8 @@ import { alpineAscentActive, alpineValleyActive } from '../../src/world/terrain/
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
 import { buildSpaceCrabColonies } from '../../src/world/terrain/SpaceCrabs'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
-import { swimHome } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { swimHome } from '../../src/world/creatures/worldFauna/speciesSmall'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
@@ -171,7 +171,7 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   expect(buildSunkenLayout(data, 0)).toEqual([])
   expect(buildSpaceCrabColonies(data, 0, 1).seeds).toEqual([])
   const sampler = new HeightSampler(data)
-  const boulders = plantSierraErratics(data, sampler)
+  const boulders = plantGlacialErratics(data, sampler)
   expect(boulders.length).toBeGreaterThan(0)
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
@@ -222,7 +222,7 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   // the seeded basin may stand well away from.
   camera.position.set(frame.nearShore.x,frame.nearShore.y,frame.nearShore.z)
   // The animals are placed through the same frame as the lake they live by.
-  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true,undefined,frame)
+  const animals=createAlpineFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true,undefined,frame)
   try {
     for (const seconds of [0,0.5,2,5]) animals.update(seconds)
     expect(scene.getObjectByName('Mule deer buck')?.position.y).toBeGreaterThan(0)
