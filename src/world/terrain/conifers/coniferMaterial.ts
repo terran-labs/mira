@@ -24,7 +24,14 @@ export const BARK_RELIEF = 4
  * against a mesh reach of at least 60 m wherever heroes are drawn), so hero and mid share this
  * one material and its one pipeline, its one shadow pipeline included.
  */
-export const CONIFER_FADE = { near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12) }
+export const CONIFER_FADE = {
+  near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12),
+  /**
+   * The main camera's position and where mesh shadows end. In the shadow pass
+   * `cameraPosition` is the light's camera, so the shadow dissolve measures from this.
+   */
+  eye: uniform(new THREE.Vector3()), shadowFar: uniform(1e9), shadowBand: uniform(12),
+}
 /** 1 while drawing a forest's detail layer (per object, no pipeline of its own). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
@@ -63,6 +70,11 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
     material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
+    // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
+    // in the shadow map so the ground's shadow thins out instead of switching off a tree.
+    const fromEye = length(positionWorld.sub(CONIFER_FADE.eye))
+    const shadowOut = fromEye.sub(CONIFER_FADE.shadowFar.sub(CONIFER_FADE.shadowBand)).div(CONIFER_FADE.shadowBand).clamp()
+    material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
   } else {
     material.opacityNode = coverage
   }
@@ -77,17 +89,14 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
 export function sprayOpacity(atlas: THREE.Texture): Node<'float'> {
   const face = normalize(cross(dFdx(positionView), dFdy(positionView)))
   const facing = face.dot(normalize(positionView)).abs()
-  // Only near: from eye level most of a fir's flat sprays are side on, and dissolving them
-  // at 40 m leaves the crown see-through. Past 16 m a card seen edge on stays.
-  // The inner shell (foliage weight SHELL_LEAF) always dissolves where it turns edge on,
-  // or its outline reads as dark streaks up the crown.
+  // One gentle curve at every distance: a spray seen along its plane is a line, which reads
+  // as a stick near and as a streak up the spire far, so only the most grazing cards go.
+  // A curve that changed with distance (stronger near) made a card change as the player
+  // drove towards it. The inner shell (foliage weight SHELL_LEAF) dissolves more strongly
+  // wherever it turns edge on, or its outline reads as dark streaks up the crown.
   const leaf = attribute('leaf', 'float')
   const shell = leaf.lessThan(0.985).select(float(1), float(0))
-  const far = smoothstep(8, 16, positionView.length()).mul(float(1).sub(shell))
-  // Far away only the most grazing cards go: a spray seen exactly along its plane is a
-  // line at any distance (they converge on the spire as streaks), but a gentler fade
-  // would empty the crown from eye level.
-  const edge = mix(smoothstep(0.06, 0.32, facing).mul(mix(float(1), smoothstep(0.25, 0.55, facing), shell)), smoothstep(0.02, 0.12, facing), far)
+  const edge = smoothstep(0.04, 0.2, facing).mul(mix(float(1), smoothstep(0.25, 0.55, facing), shell))
   // Foliage right at the camera dissolves in the impostor hand-over's dither: gone inside
   // 1 m, solid beyond 2.5 m, so a camera among the boughs sees past them, not a green wall.
   const near = smoothstep(1, 2.5, positionView.length())

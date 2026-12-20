@@ -111,7 +111,7 @@ async function main() {
   const mid = shrub === 'willow' ? hero
     : shrub === 'alder' ? alderTree(seed, 'mid', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? hero
-        : shrub === 'krumMat' ? krummholzMat(seed, 'mid', { height: 2.4, lean: 0.65 }, 6 / 1.15)
+        : shrub === 'krumMat' ? krummholzMat(seed, 'base', { height: 2.4, lean: 0.65 }, 6 / 1.15)
           : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'mid')
   const t3 = performance.now()
   const tris = (g: THREE.BufferGeometry) => g.index!.count / 3

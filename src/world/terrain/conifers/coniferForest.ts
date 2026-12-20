@@ -97,13 +97,16 @@ export function coniferVariants(deep = true): Built[] {
   if (cached) return cached
   const limit = 6 / 1.15
   const made = CONIFER_VARIANTS.map(def => {
-    // Alders, thickets and krummholz mats are cheap and their near and far meshes are not
-    // additive, so they draw their full mesh at every mesh distance: nothing to pop.
+    // Alders and thickets are cheap and their near and far meshes are not additive, so they
+    // draw their full mesh at every mesh distance: nothing to pop. Krummholz mats split into
+    // an additive base and detail like the firs (a dense band of full mats cost 34k
+    // triangles on phone Medium).
     let base: THREE.BufferGeometry, detail: THREE.BufferGeometry | null = null
     if (def.form === 'alder') {
       base = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
     } else if (def.form === 'krumMat') {
-      base = krummholzMat(def.seed, 'hero', def.stem, limit)
+      base = krummholzMat(def.seed, 'base', def.stem, limit)
+      detail = krummholzMat(def.seed, 'detail', def.stem, limit)
     } else if (def.form === 'alderShrub') {
       base = alderShrub(def.seed, 7.4, limit)
     } else {
@@ -130,6 +133,9 @@ let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshSta
 const CELL = 32
 /** Detail fade band, metres, and how far the near radius may move per update. */
 const DETAIL_BAND = 12
+/** Longest stretch over which mesh shadows dissolve at the shadow reach, and its share of the reach. */
+const SHADOW_BAND = 16, SHADOW_BAND_SHARE = 0.3
+
 const DETAIL_RATE = 0.5
 /** How far past the hero-count'th tree the detail reach extends, as a share of the hero reach. */
 const DETAIL_BAND_SHARE = 0.35
@@ -314,6 +320,13 @@ export class ConiferForest {
     CONIFER_FADE.near.value = this.impostor ? midReach : 1e9
     CONIFER_FADE.band.value = view.band
     const reach = midReach + view.band
+    // Shadows dissolve by fragment distance over the last stretch of the shadow reach; a
+    // tree casts while any of it can reach inside it (see the caster test below).
+    // Past the mesh reach there is nothing to cast, so shadows end there at the latest.
+    const shadowReach = Math.min(view.shadowReach, reach)
+    CONIFER_FADE.eye.value.copy(cam)
+    CONIFER_FADE.shadowFar.value = view.shadows ? shadowReach : 1e9
+    CONIFER_FADE.shadowBand.value = Math.max(4, Math.min(SHADOW_BAND, shadowReach * SHADOW_BAND_SHARE))
     const span = Math.ceil(reach / CELL)
     const cx = Math.floor((cam.x + half) / CELL), cz = Math.floor((cam.z + half) / CELL)
     const order = this.order
@@ -373,7 +386,9 @@ export class ConiferForest {
     for (const i of order) {
       const o = i * STRIDE
       const variant = d[o + 7], dist = this.dist[i]
-      const shadow = view.shadows && dist < view.shadowReach
+      // The shader fades shadows by fragment distance, so a tree whose centre is past the
+      // reach still casts from its near side until all of it is past.
+      const shadow = view.shadows && dist - this.variants[variant].radius * Math.max(d[o + 4], d[o + 5]) < shadowReach
       const mesh = shadow ? this.midShadow[variant] : this.mid[variant]
       if (shadow) stats.midShadow++; else stats.mid++
       let list = this.wanted.get(mesh)
