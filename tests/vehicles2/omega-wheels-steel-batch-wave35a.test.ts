@@ -43,13 +43,7 @@ describe('Wave 35A OmegaWheels steel DynamicMeshBatch deduplication (#151)', () 
     const detachShowroom = applySharedPlainShowroom(omega.object, { metallicPaint: true })
     try {
       const badInstanced: string[] = []
-      const dynamicBatches: DynamicMeshBatch[] = []
       omega.object.traverse(o => {
-        if (!(o instanceof THREE.Mesh)) return
-        if (o instanceof DynamicMeshBatch) {
-          dynamicBatches.push(o)
-          return
-        }
         if (!(o instanceof THREE.InstancedMesh)) return
         const mats = Array.isArray(o.material) ? o.material : [o.material]
         for (const m of mats) {
@@ -60,15 +54,32 @@ describe('Wave 35A OmegaWheels steel DynamicMeshBatch deduplication (#151)', () 
         }
       })
       expect(badInstanced).toEqual([])
-      // Active gear steel + hidden covered-warm spare steel + linkage steel + linkage shocks.
-      expect(dynamicBatches.length).toBeGreaterThanOrEqual(4)
 
       // Steel hub on OmegaWheels must share the exact pooled MeshStandardNodeMaterial and emit
       // byte-identical WGSL to a plain non-instanced showroom Mesh on Omega.
       const wheelSteel = omega.gear.meshes[1]
       expect(wheelSteel).toBeInstanceOf(DynamicMeshBatch)
       expect(wheelSteel instanceof THREE.InstancedMesh).toBe(false)
+      expect(wheelSteel.parent).toBe(omega.gear.object)
+      expect(wheelSteel.visible).toBe(true)
       expect(validateShaderMesh(wheelSteel)).toEqual([])
+
+      const spare = omega.object.getObjectByName('omega-offroad')!
+      expect(spare.visible).toBe(false)
+      omega.drawCoveredGear(() => {
+        expect(spare.visible).toBe(true)
+        const steelDraws: THREE.Mesh[] = []
+        spare.traverseVisible(o => {
+          if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) steelDraws.push(o)
+        })
+        expect(steelDraws).toHaveLength(1)
+        const [spareSteel] = steelDraws
+        expect(spareSteel).toBeInstanceOf(DynamicMeshBatch)
+        expect(spareSteel).not.toBe(wheelSteel)
+        expect(spareSteel.geometry).not.toBe(wheelSteel.geometry)
+        expect(spareSteel.geometry.getAttribute('position').count).toBeGreaterThan(0)
+      })
+      expect(spare.visible).toBe(false)
 
       let peerPlain: THREE.Mesh | null = null
       omega.object.traverse(o => {

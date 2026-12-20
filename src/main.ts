@@ -61,7 +61,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
-import { BOT_ID_BASE, isBotId } from '../shared/protocol'
+import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -70,7 +70,7 @@ import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
-import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } from './ui/VehicleChoice'
+import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
@@ -327,18 +327,13 @@ async function main(): Promise<void> {
     game.setPostChain(flashSwitches.post === 'off' ? null : post)
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
-    const preferences = readVehicleChoice()
-    const choice = saved ? {
-      ...preferences, vehicleKind: saved.kind, bodyColor: saved.colors.body,
-      accentColor: saved.colors.accent, trimColor: saved.colors.trim,
-    } : preferences
-    if (saved) saveVehicleChoice(choice)
-    const kind = resolveInitialVehicleKind(query.get('vehicle'), choice.vehicleKind)
+    // An explicit vehicle wins, then a matching resume or the saved vehicle preference.
+    const choice = readVehicleChoice()
+    const kind = resolveInitialVehicleKind(query.get('vehicle'), saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
-    const tint = saved ? { body: choice.bodyColor, accent: choice.accentColor, trim: saved.colors.trim } : tintFor(choice as VehicleChoice, kind)
+    const tint = tintFor(choice, player.kind)
     player.setColors?.(tint.body, tint.accent, tint.trim)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
@@ -659,9 +654,11 @@ async function main(): Promise<void> {
     lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
     const player = slot.current
+    const pendingResume = entry?.automatic ? saved : null
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
     // that holds the player is riskier than a reload this close to the demo, so reload.
-    if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
+    // A pending automatic resume may still match once the room resolves its world.
+    if (!query.has('vehicle') && !pendingResume && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
       const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
       if (proposeAlpineCreation) {
@@ -711,7 +708,8 @@ async function main(): Promise<void> {
     }
     const name = shell.playerName
     player.name = name
-    player.setColors?.(shell.bodyColor, shell.accentColor, shell.trimColor)
+    const tint = shell.entryTint()
+    player.setColors?.(tint.body, tint.accent, tint.trim)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
     let notifyVoice: (() => void) | undefined
@@ -736,7 +734,7 @@ async function main(): Promise<void> {
       onBanishes: list => shell.setBanishes(list.map(b => ({ id: b.ref, name: b.name, until: b.seconds === null ? null : Date.now() + b.seconds * 1000 })), ref => connection.unbanish(ref)),
       onBanishRefused: () => shell.showRoomNotice('The banish list is full. Lift a permanent banish to add another.', []),
       kind: player.kind,
-      colors: { body: shell.bodyColor, accent: shell.accentColor, trim: shell.trimColor },
+      colors: tint,
       name,
       room: target.room,
       proposeAlpineCreation,
@@ -865,9 +863,12 @@ async function main(): Promise<void> {
     Object.assign(window, { miraChat: { net: connection, panel: chat, banter } })
     // Remote players and bots are audible, positioned in space.
     audio.setVehicles(() => connection.audibleVehicles())
+    const sessionSnapshot = pendingResume && pendingResume.colors.trim === undefined
+      ? { ...pendingResume, colors: { ...pendingResume.colors, trim: DEFAULT_TRIM } }
+      : pendingResume
     sessionResume = game.add(new ResumeSession({
       game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
-      saved: entry?.automatic ? saved : null, network: connection,
+      saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
@@ -881,7 +882,10 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) return
+    if (first && sessionResume?.restoreOnEntry(true)) {
+      shell.entryTint(saved?.colors)
+      return
+    }
     sessionResume?.retire()
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }

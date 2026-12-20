@@ -28,6 +28,7 @@ import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
 import { bakeGlbNode, outerRadius } from './omegaGlb'
+import { OmegaTrackBatches } from './omegaTrackBatches'
 import {
   TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodAnim, type TrackPodHandle,
@@ -185,6 +186,7 @@ export class OmegaWheels {
   /** Shared track pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
+  private trackBatches: OmegaTrackBatches | null = null
   private static readonly X = new T.Vector3(1, 0, 0)
   private static readonly ONE = new T.Vector3(1, 1, 1)
 
@@ -341,6 +343,7 @@ export class OmegaWheels {
       pod.root.rotation.y = steer
       pod.scaleNode.scale.set(pod.baseWidthScale * width, pod.baseRadiusScale * size, pod.baseRadiusScale * size)
       updateTrackPodAnim(pod, spin, run, POD_RADIUS)
+      this.trackBatches?.set(i, pod)
       return
     }
     // Turned half round about +Y, the same roll needs the opposite turn about the wheel's own axle.
@@ -397,10 +400,17 @@ export class OmegaWheels {
         owned: this.ownedPodGeos,
       })
       this.glbPods.push(pod)
-      this.object.add(pod.root)
+    }
+    const template = this.glbPods[0]
+    if (podScene.userData.compactTrackHardware === true && template?.belts.length === 1 && template.sprocket?.children.length) {
+      this.trackBatches = new OmegaTrackBatches(template, this.count)
+      this.object.add(...this.trackBatches.meshes)
+    } else {
+      for (const pod of this.glbPods) this.object.add(pod.root)
     }
     for (const pod of this.glbPods) for (const belt of pod.belts) treadPoints(belt.geometry)
     for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1, 0)
+    this.commit()
   }
 
   /**
@@ -448,6 +458,7 @@ export class OmegaWheels {
 
   /** Send this frame's placements to the renderer. */
   commit(): void {
+    this.trackBatches?.commit()
     for (const mesh of this.meshes) {
       if (mesh instanceof DynamicMeshBatch) mesh.commit()
       else mesh.instanceMatrix.needsUpdate = true
@@ -461,6 +472,12 @@ export class OmegaWheels {
       const mult = mesh instanceof T.InstancedMesh ? mesh.count : 1
       n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mult
     }
+    if (this.trackBatches) {
+      for (const mesh of this.trackBatches.meshes) {
+        n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mesh.count
+      }
+      return n
+    }
     for (const pod of this.glbPods) {
       pod.root.traverse(o => {
         if (o instanceof T.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3
@@ -471,6 +488,8 @@ export class OmegaWheels {
 
   dispose(): { geometries: number; materials: number } {
     for (const mesh of this.meshes) if (mesh instanceof T.InstancedMesh) mesh.dispose()
+    this.trackBatches?.dispose()
+    this.trackBatches = null
     // Body materials belong to OmegaBody. Each pod corner retained its own geometry reference.
     for (const pod of this.glbPods) pod.root.removeFromParent()
     for (const geo of this.ownedPodGeos) releaseVehicleGeometry(geo)

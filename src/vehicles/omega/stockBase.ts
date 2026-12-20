@@ -1,17 +1,23 @@
 import { Group, type Object3D } from 'three/webgpu'
-import { buildStockBody } from './stockBody'
+import { buildHybridBody, buildStockBody } from './stockBody'
 import { buildStockHardware } from './stockHardware'
 import { buildOmegaDistant, buildStockMovingParts } from './stockMovingParts'
 import { stockSpec } from './stockShell'
+import { omegaGlbNodes } from './omegaGlb'
 
 let shared: Group | undefined
 let standard: Group | undefined
+let moving: Group[] | undefined
+
+function omegaMovingParts(): Group[] {
+  return moving ??= buildStockMovingParts()
+}
 
 /** Other configurations use the cabin, moving parts and road wheel without building the Standard shell. */
 function omegaSharedBase(): Group {
   if (!shared) {
     const scene = new Group()
-    scene.add(...buildStockHardware(), ...buildStockMovingParts())
+    scene.add(...buildStockHardware(), ...omegaMovingParts().map(node => node.clone()))
     shared = scene
   }
   return shared
@@ -19,7 +25,7 @@ function omegaSharedBase(): Group {
 
 /** The road wheel every non-Behemoth build mounts, from the shared moving parts, without building a shell. */
 export function omegaRoadWheel(): Object3D | undefined {
-  return omegaSharedBase().getObjectByName('omega-wheel')
+  return omegaMovingParts().find(node => node.name === 'omega-wheel')
 }
 
 export function stockOmegaBase(): Group {
@@ -31,8 +37,62 @@ export function stockOmegaBase(): Group {
   return standard
 }
 
-/** Standard loads only the stock generator. Request variant code before constructing its shared cabin. */
-export async function loadOmegaShape(build: number): Promise<[Group, Group | null]> {
+type Shape = [Group, Group | null]
+const builds = ['standard', 'behemoth', 'tracks', 'leviathan'] as const
+const hybridShapes = new Map<number, Promise<Shape>>()
+// An unexported source checkout has no URL modules and uses the stock generator.
+const assetUrls: Record<string, () => Promise<string>> = typeof window === 'undefined' ? {} : import.meta.glob<string>('./meshes/omega-*.glb', {
+  query: '?url&no-inline',
+  import: 'default',
+})
+
+async function hybridShape(build: number, baseUrl: string, variantUrl: string): Promise<Shape> {
+  const sculpt = await import('./omegaAsset').then(module => module.loadOmegaAsset(baseUrl, variantUrl))
+  const base = new Group()
+  base.name = 'omega-hybrid-source'
+  const [front, rear] = buildStockHardware(true, build === 2)
+  if (!front || !rear) throw new Error('Omega hybrid is missing retained hardware')
+  rear.add(...sculpt.rear.children.slice())
+  sculpt.cabin.name = 'omega-cabin-detail-source'
+  sculpt.dash.name = 'omega-dashboard-fascia'
+  sculpt.tub.name = 'omega-cabin-tub'
+  sculpt.steering.name = 'omega-steering'
+  const movingParts = omegaMovingParts()
+    .filter(node => node.name !== sculpt.steering.name)
+    .map(node => node.clone())
+  base.add(front, rear, sculpt.cabin, sculpt.dash, sculpt.tub, sculpt.steering, ...movingParts)
+
+  let delta: Group | null = null
+  if (build === 1 || build === 2 || build === 3) {
+    delta = (await import('./omegaVariant')).omegaHybridVariant(build, sculpt.body)
+  } else {
+    base.add(buildHybridBody(stockSpec, sculpt.body), ...buildOmegaDistant(stockSpec))
+  }
+  omegaGlbNodes(base, delta)
+  return [base, delta]
+}
+
+/** Resolve the whole shape before mounting. A later truck can retry a failed request. */
+export async function loadOmegaShape(build: number): Promise<Shape> {
+  const baseUrl = assetUrls['./meshes/omega-base.glb']
+  const variantUrl = assetUrls[`./meshes/omega-${builds[build]}.glb`]
+  if (baseUrl && variantUrl && typeof window !== 'undefined') {
+    let pending = hybridShapes.get(build)
+    if (!pending) {
+      pending = Promise.all([baseUrl(), variantUrl()])
+        .then(([base, variant]) => hybridShape(build, base, variant))
+        .catch(err => {
+          hybridShapes.delete(build)
+          throw err
+        })
+      hybridShapes.set(build, pending)
+    }
+    try {
+      return await pending
+    } catch (err) {
+      console.warn('Omega hybrid asset failed; keeping the generated shape', err)
+    }
+  }
   if (build === 1 || build === 2 || build === 3) {
     const variant = import('./omegaVariant')
     const base = omegaSharedBase()

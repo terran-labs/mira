@@ -322,6 +322,8 @@ export class Omega extends Vehicle {
   /** Forward speed, m/s, and how hard the body is being pushed along itself, for the driver's sway. */
   private forwardSpeed = 0
   private accel = 0
+  /** Applied wheel propulsion as a share of the drivetrain's nominal launch force. */
+  private instrumentDrive = 0
   private bump = 0
   private sentRoof = NaN
   private detachShowroom: ((reason?: 'remount') => void) | undefined
@@ -457,7 +459,7 @@ export class Omega extends Vehicle {
       : Promise.all([
         import('./stockBase').then(module => module.loadOmegaShape(build.id)),
         build.gear === 'tracks'
-          ? loadTrackPod().catch(err => {
+          ? loadTrackPod('compact').catch(err => {
             console.warn('Shared track pod could not be built; keeping fallback pod', err)
             return null
           })
@@ -480,7 +482,7 @@ export class Omega extends Vehicle {
     const nonEmissive = (m: THREE.MeshStandardMaterial) =>
       !Reflect.has(m, 'emissiveNode') && !m.emissiveMap && m.emissive.r === 0 && m.emissive.g === 0 && m.emissive.b === 0
     if (this.linkage) {
-      const parts: THREE.Mesh[] = [this.linkage.steel, this.linkage.shocks]
+      const parts: THREE.Mesh[] = []
       for (const spare of this.spares) if (spare.gear !== 'tracks') parts.push(...spare.meshes)
       for (const mesh of parts) {
         const source = mesh.material
@@ -676,6 +678,7 @@ export class Omega extends Vehicle {
     this.landedThisStep = false
     if (this.zorbed) {
       // In the ball the wheels hang and nothing is driven.
+      this.instrumentDrive = 0
       this.handbrake = false
       this.creep = false
       this.airReach = 0
@@ -804,6 +807,8 @@ export class Omega extends Vehicle {
     const creepBaseTarget = this.creep
       ? Math.sign(throttle || rawThrottle) * omegaCreepSpeed.value * Math.min(1, Math.abs(throttle || rawThrottle))
       : 0
+    const driveDirection = Math.sign(this.creep ? creepBaseTarget : throttle)
+    let appliedDrive = 0
     DOWN.set(-r01, -r11, -r21)
 
     let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
@@ -984,6 +989,11 @@ export class Omega extends Vehicle {
         }
       }
       pushed += along
+      // Count traction in the commanded direction, after the grip limit. Service braking,
+      // holding, coasting and motor counter-torque do not contribute to the DRIVE gauge.
+      if (this.creep || (!hold && vF * driveDirection >= -0.5)) {
+        appliedDrive += Math.max(0, along * driveDirection)
+      }
 
       // The spring pushes at the contact; the tyre's force acts part of the way up to the centre of mass (chassis reliefArm).
       const sx = NORMAL.x * support, sy = NORMAL.y * support, sz = NORMAL.z * support
@@ -998,6 +1008,7 @@ export class Omega extends Vehicle {
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -vy)
     this.accel = pushed / m
+    this.instrumentDrive = appliedDrive / (m * G0 * MOTOR.pull)
     this.bump = bump
     const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y + OMEGA.groundY
     const roofGrounded = grounded === 0 && r11 < 0.25 && (
@@ -1286,6 +1297,10 @@ export class Omega extends Vehicle {
     this.wheelAlpha = alpha
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
+    if (this.craft.instrumentsVisible) {
+      const velocity = this.body.linvel()
+      this.craft.updateInstruments(Math.hypot(velocity.x, velocity.y, velocity.z), this.instrumentDrive)
+    }
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
     const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
@@ -1311,6 +1326,7 @@ export class Omega extends Vehicle {
     this.windS.fill(0); this.windF.fill(0)
     this.steer.fill(0); this.lastSteer.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
+    this.instrumentDrive = 0
     this.tyre = this.build.tyre * omegaTireScale.value
     this.lift = this.build.lift + omegaSuspensionLift.value
   }

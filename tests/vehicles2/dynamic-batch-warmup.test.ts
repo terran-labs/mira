@@ -43,11 +43,17 @@ it.each(['Buggy', 'Omega'])('warms %s dynamic batches without cloning their cons
       owner.add(linkage.object, wheels.object)
       detach = applySharedPlainShowroom(owner, { metallicPaint: true })
     }
-    const batch = linkage?.steel ?? buggy?.object.getObjectByName('Suspension arms')
+    const batch = linkage?.mesh ?? buggy?.object.getObjectByName('Suspension arms')
     const tyre = wheels?.meshes.find(mesh => mesh instanceof T.InstancedMesh)
       ?? buggy?.object.getObjectByName('Smooth tyres and chrome rings')
-    if (!(batch instanceof DynamicMeshBatch) || !(tyre instanceof T.InstancedMesh)) {
+    if (!(batch instanceof T.Mesh) || !(tyre instanceof T.InstancedMesh)) {
       throw new Error('Expected a dynamic suspension batch and instanced tyres')
+    }
+    if (buggy) expect(batch).toBeInstanceOf(DynamicMeshBatch)
+    if (linkage) {
+      expect(batch.constructor).toBe(T.Mesh)
+      expect(showroomSourcesOf(batch)).toHaveLength(2)
+      expect((batch.geometry.getAttribute('position') as T.BufferAttribute).usage).toBe(T.StreamDrawUsage)
     }
     const geometry = batch.geometry
     geometry.addEventListener('dispose', buffersDisposed)

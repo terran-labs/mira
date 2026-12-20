@@ -1,8 +1,11 @@
 import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
-import { ROOF_BAY_Z } from './omegaGlb'
+import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
 import { FRONT_ROOF_BAR_TIPS, glassX } from './stockTrim'
+import { TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_TARGET_LENGTH } from '../trackPod'
+import { OMEGA_BUILDS } from './omegaChassis'
+import { POD_RADIUS } from './omegaWheels'
 
 const tau = Math.PI * 2
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -77,8 +80,8 @@ function buildGlass() {
   const backPoints: Point[] = [], backFaces: number[][] = []
   for (const v of [0, 0.5, 1]) {
     for (const u of [-1, -0.5, 0, 0.5, 1]) {
-      const crown = 0.014 * (1 - u * u) * (4 * v * (1 - v))
-      backPoints.push([0.7 * u, mix(-2.305, -2.138, v) - crown, mix(0.525, 0.84, v)])
+      const crown = REAR_GLASS_CROWN * (1 - u * u) * (4 * v * (1 - v))
+      backPoints.push([0.7 * u, -mix(REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Z, v) - crown, mix(REAR_GLASS_FOOT_Y, REAR_GLASS_HEADER_Y, v)])
     }
   }
   for (let row = 0; row < 2; row++) for (let column = 0; column < 4; column++) {
@@ -143,7 +146,7 @@ function spin(
   parts: StockParts,
   role: string,
   profile: number[][],
-  count: number,
+  segments: number | readonly number[],
   angle = 0,
   offset = 0,
   reverse = false
@@ -153,6 +156,7 @@ function spin(
     rings: number[][] = []
   for (let i = 0; i < profile.length; i++) {
     const [r, x] = profile[i]
+    const count = typeof segments === 'number' ? segments : segments[i]
     if (i && r === profile[0][0] && x === profile[0][1]) {
       rings.push(rings[0])
       continue
@@ -172,12 +176,30 @@ function spin(
     )
   }
   // The profile with an inward radial normal is the rim barrel, visible inside the tire.
-  for (let i = 1; i < rings.length; i++)
+  for (let i = 1; i < rings.length; i++) {
+    const a = rings[i - 1], b = rings[i]
+    if (a.length !== b.length) {
+      // The barrel keeps the full bead ring at each end and halves its
+      // resolution inside. Fan each pair into its recessed neighbour.
+      const aIsDense = a.length > b.length
+      const dense = aIsDense ? a : b
+      const sparse = aIsDense ? b : a
+      const flip = aIsDense ? reverse : !reverse
+      for (let j = 0; j < sparse.length; j++) {
+        const k = (j + 1) % sparse.length
+        const first = dense[j * 2], mid = dense[j * 2 + 1], last = dense[k * 2]
+        for (const face of [[first, mid, sparse[j]], [mid, sparse[k], sparse[j]], [mid, last, sparse[k]]])
+          faces.push(flip ? face.reverse() : face)
+      }
+      continue
+    }
+    const count = a.length
     for (let j = 0; j < count; j++) {
       const k = (j + 1) % count
-      const q = [...new Set([rings[i - 1][j], rings[i - 1][k], rings[i][k], rings[i][j]])]
+      const q = [...new Set([a[j], a[k], b[k], b[j]])]
       if (q.length >= 3) faces.push(reverse ? q.reverse() : q)
     }
+  }
   parts.surface(role, points, faces, (0.6 * 180) / Math.PI)
 }
 export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: StockParts) => void) {
@@ -201,7 +223,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       [rim + 0.025, w * 0.94],
       [rim, w * 0.8]
     ],
-    32
+    24
   )
   addShoulders?.(p)
   spin(
@@ -209,12 +231,10 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     'wheel',
     [
       [rim, w * 0.8],
-      [rim - 0.02, w * 0.7],
       [rim - 0.03, face + 0.05],
-      [rim - 0.012, face + 0.012],
       [rim, face]
     ],
-    24,
+    [24, 12, 24],
     0,
     0,
     true
@@ -224,12 +244,10 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     'matte',
     [
       [rim - 0.03, face + 0.05],
-      [rim * 0.55, face + 0.115],
       [0.095, face + 0.1],
-      [0.085, face + 0.055],
       [0, face + 0.055]
     ],
-    24
+    12
   )
   const inner = rim - 0.028,
     outer = rim + 0.022,
@@ -238,13 +256,12 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     p,
     'gloss',
     [
-      [inner - 0.004, face + 0.02],
       [inner, proud],
       [outer, proud],
       [outer + 0.005, face + 0.006],
-      [inner - 0.004, face + 0.02]
+      [inner, proud]
     ],
-    24
+    12
   )
   for (let k = 0; k < 12; k++)
     spin(
@@ -252,11 +269,10 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       'wheel',
       [
         [0, proud - 0.007],
-        [0.0075, proud - 0.007],
         [0.009, proud - 0.001],
         [0, proud - 0.001]
       ],
-      5,
+      4,
       (k * tau) / 12,
       (inner + outer) / 2
     )
@@ -284,11 +300,10 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       'gloss',
       [
         [0, face + 0.03],
-        [0.011, face + 0.03],
         [0.013, face + 0.055],
         [0, face + 0.055]
       ],
-      6,
+      4,
       ((k + 0.5) * tau) / 6,
       0.07
     )
@@ -298,12 +313,11 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     'gloss',
     [
       [0, face + 0.028],
-      [0.04, face + 0.028],
-      [0.048, face + 0.04],
+      [0.046, face + 0.028],
       [0.048, face + 0.055],
       [0, face + 0.055]
     ],
-    16
+    8
   )
   return group('omega-wheel', p)
 }
@@ -400,16 +414,30 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
       })
     )
     const vertices = sections.flat()
-    const near = vertices.push(spare ? [x, y - half, z] : [x - half, y, z]) - 1
-    const far = vertices.push(spare ? [x, y + half, z] : [x + half, y, z]) - 1
     const faces: number[][] = []
     for (let j = 0; j < sides; j++) {
       const k = (j + 1) % sides
-      faces.push([j, k, k + sides, j + sides], [k, j, near], [j + sides, k + sides, far])
+      faces.push([j, k, k + sides, j + sides])
     }
+    faces.push(sections[0].map((_, i) => sides - 1 - i), sections[1].map((_, i) => sides + i))
     p.surface(spare ? 'gloss' : 'tyre', vertices, faces, 0)
   }
-  for (const y of spec.axles) for (const x of [-spec.hubX, spec.hubX]) wheel(false, x, y, spec.restHub)
+  if (spec.build === 2) {
+    const length = TRACK_POD_TARGET_LENGTH / 2
+    const hubY = stockSpec.restHub - TRACK_POD_LIFT
+    const outline = [
+      [-length, -0.31], [-length * 0.79, -POD_RADIUS], [length * 0.86, -POD_RADIUS],
+      [length, -0.26], [0.04, 0.22], [-0.18, 0.16]
+    ]
+    for (const axle of spec.axles) for (const side of [-1, 1]) {
+      const x = side * (stockSpec.hubX + OMEGA_BUILDS[2].outset)
+      p.rings('tyre', [-TRACK_POD_HALF_WIDTH, TRACK_POD_HALF_WIDTH].map(offset =>
+        outline.map(([along, height]): Point => [x + offset, axle + along, hubY + height])
+      ), 0)
+    }
+  } else {
+    for (const y of spec.axles) for (const x of [-spec.hubX, spec.hubX]) wheel(false, x, y, spec.restHub)
+  }
   wheel(true, 0, -2.55 - spec.stretch, 0.285)
   // Retain the screen surround, transverse bridge and rear spine in silhouette.
   const roofMember = (size: Point, centre: Point) => {
@@ -468,7 +496,7 @@ function beltHeight(y: number): number {
   return y < -1.05 ? mix(0.465, 0.53, t * t * (3 - 2 * t)) : 0.465
 }
 export function buildOmegaDistant(spec: OmegaShapeSpec): T.Group[] {
-  return [distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec), distant('omega-lod2', 4, 6, spec, true)]
+  return [distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec), distant('omega-lod2', 3, 6, spec, true)]
 }
 export function buildStockMovingParts(): T.Group[] {
   return [...buildGlass(), frontRoofBar(), steering(), buildOmegaWheel()]
