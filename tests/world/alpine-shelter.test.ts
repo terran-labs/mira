@@ -21,6 +21,7 @@ import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/species
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { buildAccessGrid, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { wrapDelta } from '../../shared/wrap'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
@@ -110,7 +111,17 @@ describe('the Alpine lakeside shelter (#762)', () => {
       expect(v.collider.indices.length).toBeGreaterThan(0)
       report.push(`${voxel} m: rock ${v.rock.indices.length / 3}, ground ${v.ground.indices.length / 3}, collider ${v.collider.indices.length / 3} triangles, ${v.ms.toFixed(0)} ms`)
     }
+    require('node:fs').mkdirSync('/tmp/mira762-shelter', { recursive: true })
     require('node:fs').writeFileSync('/tmp/mira762-shelter/volume.txt', `shelter at (${shelter.x.toFixed(0)}, ${shelter.z.toFixed(0)}) mouth ${(shelter.tunnelHalf * 2).toFixed(0)} x ${shelter.tunnelHeight.toFixed(0)} m, depth ${shelter.length.toFixed(0)} m, portal ${shelter.portal} m\n${report.join('\n')}\n`)
+  })
+
+  it('covers the rounded back cap of a wide shelter in sky access so the back wall stays shaded (#762)', () => {
+    const grid = buildAccessGrid(data, shelter)
+    const backS = shelter.length + shelter.tunnelHalf * 0.85
+    const bx = shelter.x + shelter.dirX * backS
+    const bz = shelter.z + shelter.dirZ * backS
+    const access = skyAccessAt([grid], bx, shelter.y + shelter.tunnelHeight * 0.4, bz, 12, 0.03)
+    expect(access).toBeLessThan(0.35)
   })
 })
 

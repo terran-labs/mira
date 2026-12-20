@@ -188,9 +188,11 @@ interface BranchExtent { startS: number; startT: number; dirS: number; dirT: num
 /** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
+  // A chamberless wide shelter's rounded back cap extends tunnelHalf past c.length (matching cavernVolume.ts).
+  const capReach = c.through || hasChamber(c) ? 0 : Math.max(0, c.tunnelHalf)
   let tHalf = c.tunnelHalf * 1.25 + Math.abs(c.bend)
   if (hasChamber(c)) tHalf = Math.max(tHalf, Math.abs(centreline(c, chamberCentreS(c))) + c.chamberWide)
-  let sMin = -c.apron - 2, sMax = endS + 4, tMin = -tHalf, tMax = tHalf
+  let sMin = -c.apron - 2, sMax = endS + capReach + ROCK_MARGIN, tMin = -tHalf, tMax = tHalf
   // Side galleries and their dead-end pockets (#705 phase 4, c.branches): straight bores from
   // (startS, startT) along (dirS, dirT). planDistance already counts them as passage, so the flood
   // reaches a pocket only by walking the branch from the bore, and it ends up darker than the bore.

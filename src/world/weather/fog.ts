@@ -629,6 +629,8 @@ export interface FogLayerValues {
   hazeColor: N
   hazeFactor: N
   skyHorizonColor: N
+  /** Sunlit open-air horizon radiance before endpoint cave sky-access darkening, for distant valley mist. */
+  openSkyHorizonColor: N
   dist: N
   veilLimit: N
   bankColor: N
@@ -1279,10 +1281,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const hasAir = (sun ? hasH.or(aerialOn) : hasH).or(valleyMistU.x.greaterThan(1e-6)).toVar() as N
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
+    const openSkyHorizonCol = vec3(0).toVar() as N
     if (scatter) If(hasAir, () => {
       dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
       if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
       const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : (color as N)).toVar() as N
+      openSkyHorizonCol.assign(rawSkyCol)
       const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
       const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
       skyHorizonCol.assign(baseCol)
@@ -1318,7 +1322,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     }
     if (!banks) {
-      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilLimit, bankColor: fCol, bankFactor: float(0), hasBanks: false }
+      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, openSkyHorizonColor: openSkyHorizonCol, dist: distL, veilLimit, bankColor: fCol, bankFactor: float(0), hasBanks: false }
     }
     const tB = float(1).toVar() as N
     const tb = (at && pointBankDepth ? pointBankDepth((at.world as N).xz, y, distL) : evalBankDepth!(distL)).toVar() as N
@@ -1327,7 +1331,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const bCol = bankColorIsUniform
       ? bankColor
       : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
-    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilLimit, bankColor: bCol, bankFactor: bFac, hasBanks: true }
+    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, openSkyHorizonColor: openSkyHorizonCol, dist: distL, veilLimit, bankColor: bCol, bankFactor: bFac, hasBanks: true }
   }
 
   const evalInScope = (): FogLayerValues => evalAt()
@@ -1423,8 +1427,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           const mist = min(float(1).sub(exp(tauMist.negate())), valleyMistU.y).toVar() as N
           transmit.mulAssign(float(1).sub(mist))
           if (scatter) {
-            const lum = dot(L.skyHorizonColor, vec3(0.2126, 0.7152, 0.0722))
-            const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.skyHorizonColor, float(0.32)).mul(0.76)
+            // Distant valley mist (> 118 m) lies in sunlit open air across the lake, not inside a far cave mouth.
+            const lum = dot(L.openSkyHorizonColor, vec3(0.2126, 0.7152, 0.0722))
+            const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.openSkyHorizonColor, float(0.32)).mul(0.76)
             inscatter.assign(mix(inscatter, mistCol, mist))
           }
         })
