@@ -2690,7 +2690,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
             const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
             // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
-            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.45)) : float(1)).mul(natural)
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.2)) : float(1)).mul(natural)
               .mul(zTintU.mul(0.5).add(0.5)).mul(zTalusU).mul(zOn).toVar()
             If(max(zoneAmount, talusAmount).greaterThan(0.002), () => {
               const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)

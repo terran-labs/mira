@@ -54,6 +54,8 @@ export interface SmallLook {
   /** How fast it is going against its cruise, 0 to 1, and strides taken. */
   pace: number
   stride: number
+  /** Playful curiosity while greeting a patient visitor (binky hop, head tilt, tail wag), 0 to 1. */
+  play?: number
 }
 
 /** A small animal built to be driven by `creatures/rig.ts`. */
@@ -177,16 +179,25 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     // In tall grass a rabbit is seen when it sits up, so it does so of its own accord too.
     lookout: true,
     // Up on the haunches to look about, fore paws off the ground.
-    posture: (pose, member, look) => sitUp(pose,member,.85*look.alert,look.alert,[.13,.15]),
+    posture: (pose, member, look) => {
+      const upright = Math.max(look.alert, look.play ?? 0)
+      sitUp(pose,member,.85*upright,upright,[.13,.15])
+    },
     animate(t, look) {
       const { feed, alert, turn, rest, pace } = look
-      const sniff = Math.sin(t*20)*(.5+.5*Math.sin(t*2.7))*(1-.6*pace)
-      noseMesh.position.y = .0016*sniff
+      const play = (look.play ?? 0)*(1-pace)
+      const sniff = Math.sin(t*(20 + 8*play))*(.5+.5*Math.sin(t*2.7))*(1-.6*pace)
+      noseMesh.position.y = .0016*sniff*(1 + .4*play)
+      // Playful rabbit binky: a joyful little vertical hop and happy wiggle in place during a visit.
+      const binky = play > .01 ? play * Math.max(0, Math.sin(t*2.9))**6 : 0
+      torso.position.y = -hipHeight + .065*binky
+      torso.rotation.y = .22*binky*Math.sin(t*8.5)
       const dip = feed*(1-alert)
       head.rotation.y = .22*Math.sin(t*.71)*(1-alert)*(1-pace)*(1-dip) + .82*turn*alert
+      head.rotation.x = .18*play*Math.sin(t*2.6)
       head.rotation.z = ((kit ? -.12 : .035) - .28*Math.max(0, Math.sin(t*.59))**8)*(1-alert)*(1-dip)*(1-pace)
         + .032*Math.sin(t*3.7) + .24*alert - (.55 + .06*Math.sin(t*9))*dip - .25*rest - .1*pace
-      for (const move of ears) move(t,alert,pace)
+      for (const move of ears) move(t,Math.max(alert,play),pace)
     },
   }
 }
@@ -327,17 +338,20 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
     rig,
     // Bolt upright to nibble or look, paws up at the mouth.
     posture(pose, member, look) {
-      const sit = Math.max(look.feed,look.alert)*(1-look.rest)
+      const sit = Math.max(look.feed,look.alert,look.play ?? 0)*(1-look.rest)
       sitUp(pose,member,1.2*sit,sit,[.075,.06])
     },
     animate(t, look) {
       const { feed, alert, turn, pace } = look
+      const play = (look.play ?? 0)*(1-pace)
       const nibble = feed*(1-alert)*smooth(Math.sin(t*.97),-.3,.5)
-      face.rotation.z = -.12*(1-pace) - nibble*(.48 + .053*Math.sin(t*24)) + alert*.24
+      face.rotation.z = -.12*(1-pace) - nibble*(.48 + .053*Math.sin(t*24)) + alert*.24 + .08*play*Math.sin(t*6.5)
       face.rotation.y = .45*Math.sin(t*1.3)*(1-nibble)*(1-alert)*(1-pace) + turn*alert
-      // Streamed out behind at a run, flicking at every stop.
+      face.rotation.x = .2*play*Math.sin(t*3.4)
+      // Streamed out behind at a run, flicking at every stop and wagging playfully at a visitor.
       const flick = Math.max(0,Math.sin(t*2.1))**15*(1-pace)
       tail.rotation.z = -.55*pace + .1*pace*Math.sin(2*Math.PI*look.stride)
+      tail.rotation.y = .52*play*Math.sin(t*9.2)
       tail.rotation.x = .16*Math.sin(.82*t)*(1-pace) + .53*flick - .62*alert*(1-pace)
     },
   }
@@ -404,6 +418,7 @@ export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[
       const { feed, alert, turn, rest, pace } = look
       const dip = feed*(1-alert)
       head.rotation.y = .12*Math.sin(t*.86)*(1-alert)*(1-dip) + .63*turn*alert + .2*rest*Math.sin(t*2.3)
+      head.rotation.x = .16*alert*(1-pace)*Math.sin(t*1.9)
       head.rotation.z = -.07 + .045*Math.sin(t*1.72) + .02*Math.sin(t*4) + .26*alert
         - (.42 + .05*Math.sin(t*7))*dip + .18*rest*Math.sin(t*3.1)
       // The paddle sways with the waddle and drags: angled down by the body's rise so its

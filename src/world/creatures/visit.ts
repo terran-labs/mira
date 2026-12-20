@@ -39,6 +39,15 @@ export const VISIT_KEEPS = 3.2
 /** The nearest and furthest a person may stand for an animal to come over. */
 export const VISIT_NEAR = 4.5, VISIT_FAR = 14
 
+export interface VisitOptions {
+  near?: number
+  far?: number
+  keeps?: number
+  maxWalk?: number
+  rest?: number
+  least?: number
+}
+
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const quarter = (v: number) => Math.round(v * 4) / 4
 
@@ -73,20 +82,40 @@ function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start
  * them and stands looking.
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
-  px: number, pz: number, spare: number): CreatureVisit | undefined {
+  px: number, pz: number, spare: number, opts?: VisitOptions): CreatureVisit | undefined {
   const spec = group.members[index].spec, scale = spec.scale
   const dx = px - home.x, dz = pz - home.z
   const distance = Math.sqrt(dx * dx + dz * dz)
-  if (distance < VISIT_NEAR || distance > VISIT_FAR) return
-  const walk = Math.min(distance - VISIT_KEEPS, 2.2 + 2.2 * scale)
+  const near = opts?.near ?? VISIT_NEAR, far = opts?.far ?? VISIT_FAR
+  const keeps = opts?.keeps ?? VISIT_KEEPS
+  if (distance < near || distance > far) return
+  const maxWalk = opts?.maxWalk ?? (2.2 + 2.2 * scale)
+  const rest = opts?.rest ?? 7, least = opts?.least ?? 2.5
+  const walk = Math.min(distance - keeps, maxWalk)
   // As far as it would like to come, or less where the ground between them will not let it.
   for (const share of [1, .7, .45]) {
     const reach = walk * share
-    if (reach < 1.2 * spec.species.radius * scale + .4) return
+    if (reach < 1.2 * spec.species.radius * scale + .35) return
     // Quantised, so two clients that see the person a hand's breadth apart still agree.
-    const trip = planTrip(group, index, home, start, quarter(home.x + dx / distance * reach), quarter(home.z + dz / distance * reach), 7, 2.5, spare, true)
+    const trip = planTrip(group, index, home, start, quarter(home.x + dx / distance * reach), quarter(home.z + dz / distance * reach), rest, least, spare, true)
     if (trip) return trip
   }
+}
+
+/**
+ * Playful greeting intensity (0 to 1) during the middle of a curious visit's hold, once the
+ * animal has arrived beside a patient player and before it turns home. Always 0 for step-asides.
+ */
+export function visitPlay(visit: CreatureVisit, t: number): number {
+  if (!visit.gaze) return 0
+  const holdStart = visit.start + span(visit.out)
+  const into = t - holdStart
+  if (into <= 0 || into >= visit.hold) return 0
+  const edge = Math.min(1.0, visit.hold * 0.35)
+  const rampIn = Math.min(1, into / edge)
+  const rampOut = Math.min(1, (visit.hold - into) / edge)
+  const s = Math.min(rampIn, rampOut)
+  return s * s * (3 - 2 * s)
 }
 
 /**

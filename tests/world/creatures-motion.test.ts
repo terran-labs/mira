@@ -64,7 +64,7 @@ it.each(SIERRA_WORLDS)('walks the deer family over Sierra seed %i, revision %i, 
         if (Math.abs(pose.y - old.y) > .03 + 1.5 * moved) throw Error(`Body height jumped ${pose.y - old.y} over ${moved} m at ${pose.x.toFixed(2)},${pose.z.toFixed(2)} pitch ${pose.pitch.toFixed(2)} ground ${ground(pose.x, pose.z).toFixed(2)} was ${ground(old.x, old.z).toFixed(2)}, hooves ${pose.feet.map(f => `${f.y.toFixed(2)}${f.stance ? 's' : 'a'}`)} was ${old.feet.map(f => `${f.y.toFixed(2)}${f.stance ? 's' : 'a'}`)}, ${label}`)
         let turn = Math.abs(pose.yaw - old.yaw)
         if (turn > Math.PI) turn = 2 * Math.PI - turn
-        if (turn > .2) throw Error(`Body snapped round, ${label}`)
+        if (turn > .2) throw Error(`Body snapped round by ${turn} (${pose.moving ? 'moving' : 'standing'} at ${pose.speed.toFixed(2)} m/s, ${pose.since.toFixed(1)} s since arriving, ${pose.until.toFixed(1)} s until leaving; before: ${old.moving ? 'moving' : 'standing'} at ${old.speed.toFixed(2)}), ${label}`)
       }
       for (const [i, foot] of pose.feet.entries()) {
         const leg = legs[i], prior = old.feet[i]

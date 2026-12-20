@@ -39,7 +39,7 @@ import { ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraButtressClear, sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
@@ -382,6 +382,8 @@ export const forestPass: TerrainPass = {
         // Give the island's dry core to the two surveyed tree slots.
         if (glacial && !site && sierraIsletFootprint(x, z, frame)) continue
         const siteCrown = site ? (site.tree ? ALPINE_CROWN_RADIUS : SIERRA_WILLOW_RADIUS) * site.scale : 0
+        // Nothing perches on the lakeside buttress's face or prow crest (revision 1; frame.buttress is null at 0).
+        if (glacial && !sierraButtressClear(x, z, Math.max(siteCrown, 4), frame)) continue
         if (site && !sierraShorePlantClear(x, z, siteCrown, frame)) continue
         // The glacial valley continues through the wrap, beyond the old island radius.
         if (!glacial && x * x + z * z > reachSq) continue
