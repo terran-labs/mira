@@ -326,6 +326,8 @@ export const STRATA_THIN = 0.40, STRATA_SOLID = 0.68
  * starts to dim it.
  */
 export const SUN_TAPS = 16, SUN_PROBE = 0.012
+/** Where the sun probe's two texels are read (#792): the disc as seen through cloud, and as the depth alone sees it. */
+export const SUN_PROBE_SEEN_U = 0.25, SUN_PROBE_DEPTH_U = 0.75
 /** Maximum filter reach relative to screen height (8 pixels at 900p). */
 const FOCUS_RADIUS = 8 / 900
 /** Bilinear pair for the adjacent 4 and 1 lobes of a binomial filter. */
@@ -2977,8 +2979,9 @@ export class PostChain {
           .mul(sunProbeCloudOpen(dome, strataDome ? STRATA_THIN : CLOUD_THIN, strataDome ? STRATA_SOLID : CLOUD_SOLID))
       }
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
-      // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
-      // sunflower points over the disc via a TSL Loop (#151, #445).
+      // in-air HDR sun light (gba), once a frame in a 2x1 pass: reads full-res depth at SUN_TAPS
+      // sunflower points over the disc via a TSL Loop (#151, #445). The second texel is the disc as
+      // the depth alone sees it, terrain and objects over it but not cloud, for the glare (#792).
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
         const invAspect = u.invAspect
@@ -2988,27 +2991,39 @@ export class PostChain {
           const a = fi.mul(2.39996323).toVar()
           sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(cos(a).mul(r)), sin(a).mul(r)))).level(float(0)).r, 0.99995, 20000))
         })
-        const seenVal: N = sum.mul(1 / SUN_TAPS).mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
-        if (!flareOn) return vec4(seenVal, 0, 0, 1)
-        const stepU = invAspect.mul(SUN_PROBE * 0.5)
-        const stepV = float(SUN_PROBE * 0.5)
-        const rawSun = max(
-          max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
-          max(
-            max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
-            color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
-          ),
-        )
-        // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
-        // into this 1x1 pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
-        const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
-        const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
-        return vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b)
+        const depthSeen = sum.mul(1 / SUN_TAPS).toVar()
+        const out = vec4(depthSeen, 0, 0, 1).toVar()
+        If(screenCoordinate.x.lessThan(1), () => {
+          const seenVal: N = depthSeen.mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
+          if (!flareOn) {
+            out.assign(vec4(seenVal, 0, 0, 1))
+            return
+          }
+          const stepU = invAspect.mul(SUN_PROBE * 0.5)
+          const stepV = float(SUN_PROBE * 0.5)
+          const rawSun = max(
+            max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
+            max(
+              max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
+              color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
+            ),
+          )
+          // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
+          // into this probe pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
+          const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
+          const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
+          out.assign(vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b))
+        })
+        return out
       })
-      const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
+      const sunSeenTex: N = rtt(sunSeen(), 2, 1, { type: THREE.HalfFloatType, depthBuffer: false })
       disposables.push(sunSeenTex)
       sunSeenRef = sunSeenTex
-      const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
+      const sunProbe = sunSeenTex.sample(vec2(SUN_PROBE_SEEN_U, 0.5))
+      // The disc as the depth sees it, for the glare (#792): cloud already takes the sun's glow away where
+      // it covers it (the dome's own subtraction, the volume's transmittance), so a glare that also answered
+      // to cloud took it twice and dug a dark well round a sun hidden in solid cloud.
+      const sunDepthSeen = sunSeenTex.sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).r
 
       let maskTex: N = null
       let raysTex: N = null
@@ -3154,7 +3169,7 @@ export class PostChain {
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const at = ctx.p
-              const glareRaw = u.glare.mul(float(1).sub(seenSun)).mul(inAir).toVar()
+              const glareRaw = u.glare.mul(float(1).sub(sunDepthSeen)).mul(inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
               let cosSun: N = null
               let reworkInCone: N = null
@@ -3606,8 +3621,8 @@ export class PostChain {
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
-    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
-    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
+    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
+    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
     // In flatMode, composeFlatGlass outputs `out` bit-identically when bounds are empty.
     // Reuse its pipeline so we skip compiling a duplicate ~170 KB PostChain composite shader.
     const reuseFlat = Boolean(glass?.flatMode && !debug)
