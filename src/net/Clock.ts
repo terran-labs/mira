@@ -1,3 +1,5 @@
+import { captureRoomSeconds, capturing } from '../core/clock'
+
 /**
  * Estimate of the server's clock, in seconds, from ping/pong round trips.
  * Keeps the offset from the lowest round trip seen recently: that sample has the least
@@ -18,19 +20,26 @@ export class ServerClock {
 
   constructor(private readonly localNow: () => number = () => performance.now()) {}
 
-  /** Server seconds now. */
+  /**
+   * Server seconds now. During a capture (core/clock.ts), the capture's own room seconds: a fixed
+   * epoch plus capture time, so the day, the wind and the sea run on the capture's timeline and
+   * agree between runs, and no sync landing mid-shot can step them.
+   */
   now(): number {
+    if (capturing()) return captureRoomSeconds()
     return (this.localNow() + this.offset) * 0.001
   }
 
   /** A first, rough sync from a message that carries the server time but no round trip. */
   seed(serverTime: number): void {
-    if (this.synced) return
+    if (this.synced || capturing()) return
     this.offset = serverTime * 1000 - this.localNow()
   }
 
   /** `sentAt` is the local ms the ping left; `serverTime` is the server's seconds in the pong. */
   pong(sentAt: number, serverTime: number): void {
+    // A capture's local clock is not wall time: a round trip measured on it would be nonsense.
+    if (capturing()) return
     const now = this.localNow()
     const rtt = now - sentAt
     if (rtt < 0 || rtt > 10000) return
