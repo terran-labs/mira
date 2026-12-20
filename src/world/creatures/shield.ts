@@ -1,0 +1,329 @@
+/**
+ * Automatic planetary defensive force field for wildlife without a fast natural escape
+ * (deer, cottontails, chipmunk, bank beaver, and any swimming animal caught on the surface
+ * before its dive completes). Contrast beach space crabs (`SpaceCrabs.ts`), which burrow in
+ * under a fifth of a second and therefore never need a field.
+ *
+ * Pure physics and state logic: no renderer or Rapier imports, zero per-frame allocations in
+ * the hot path, and strictly bounded finite outputs so nothing can ever produce a non-finite
+ * vehicle velocity or fling a player violently across the map.
+ *
+ * Owner playtest tuning (19 December 2026):
+ * - Invisible at rest and during approach: zero early pop-up, zero telegraphing, and zero
+ *   deflection until a vehicle's physical bounds or a weapon hit actually contact the tight
+ *   Zorb shell wrapping just outside the animal's silhouette.
+ * - Smooth, danger-proportional active repulsion: slow touches produce only a soft elastic
+ *   cushion nudge; faster impacts and weapon hits scale up smoothly into a firmer, bouncy
+ *   deflection that keeps the animal safe without violent flinging.
+ * - Rapid fade back to completely invisible immediately after the impact-localized pulse.
+ */
+import type { WorldPerson } from '../people'
+
+/** Horizontal speed (m/s) above which an impact is classified as an active bouncy repulsion. */
+export const SHIELD_FAST_SPEED = 4.0
+/** Fallback horizontal clearance radius (m) matching a standard buggy's physical half-extents. */
+export const SHIELD_DEFAULT_VEHICLE_RADIUS = 1.5
+/** Minimum seconds between consecutive deflections of the same vehicle across adjacent animals. */
+export const SHIELD_BOUNCE_COOLDOWN = 0.35
+/** Brief peak pulse hold (s) before rapid fade back to completely invisible. */
+export const SHIELD_HOLD_BOUNCE = 0.22
+export const SHIELD_HOLD_LASER = 0.20
+
+/** Moderated maximum rebound speeds (m/s) and playful spin (rad/s) for clean, non-violent bounce. */
+export const SHIELD_MAX_OUT_SPEED = 12.5
+export const SHIELD_MAX_UP_SPEED = 4.8
+export const SHIELD_MAX_SPIN = 2.2
+
+export interface ShieldActor {
+  /** World centre of the tight protective shell (mid-torso of the animal). */
+  x: number
+  y: number
+  z: number
+  /** Tight horizontal contact radius (m), just beyond the animal's physical silhouette. */
+  radius: number
+  /**
+   * True when the animal is currently protected by its own natural defensive state
+   * (for example, a burrowed crab or a swimming beaver already safely underwater).
+   * When true, the planetary force field stands down.
+   */
+  naturalEscape: boolean
+}
+
+export interface ShieldBounce {
+  vehicleId: number
+  vx: number
+  vy: number
+  vz: number
+  wx: number
+  wy: number
+  wz: number
+  /** Outward unit direction in world space where the physical impact landed. */
+  hitX: number
+  hitY: number
+  hitZ: number
+  /** Visual and audio pulse intensity, scaled smoothly with incoming speed / danger (0.35 to 1.25). */
+  strength: number
+  /** True for an active bouncy deflection at speed, false for a gentle low-speed cushion touch. */
+  comical: boolean
+}
+
+export interface CreatureShieldState {
+  /** World seconds until which the brief impact pulse holds before rapid fade-out. */
+  activeUntil: number
+  /** World seconds of the most recent physical contact or laser hit. */
+  impactTime: number
+  /** World-space outward unit direction of the most recent physical contact or laser hit. */
+  impactX: number
+  impactY: number
+  impactZ: number
+  /** Intensity of the most recent impact pulse (0 to 1.3). */
+  impactStrength: number
+  /** Incremented on every new physical contact or laser hit so visuals fire one crisp pulse. */
+  pulseSeq: number
+  /** True when the most recent pulse should emit the elastic Zorb pulse sound. */
+  pulseSound: boolean
+  /** Last bounce timestamp per vehicle id, enforcing SHIELD_BOUNCE_COOLDOWN. */
+  readonly cooldowns: Map<number, number>
+}
+
+export function createCreatureShieldState(): CreatureShieldState {
+  return {
+    activeUntil: -Infinity,
+    impactTime: -Infinity,
+    impactX: 0,
+    impactY: 1,
+    impactZ: 0,
+    impactStrength: 0,
+    pulseSeq: 0,
+    pulseSound: false,
+    cooldowns: new Map(),
+  }
+}
+
+export function createShieldBounce(): ShieldBounce {
+  return {
+    vehicleId: 0,
+    vx: 0, vy: 0, vz: 0,
+    wx: 0, wy: 0, wz: 0,
+    hitX: 0, hitY: 1, hitZ: 0,
+    strength: 0,
+    comical: false,
+  }
+}
+
+const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > hi ? hi : v
+
+/**
+ * Check all nearby vehicles against one animal's tight physical Zorb shell.
+ *
+ * Strictly physical contact only: zero pre-activation and zero bounce while a vehicle is
+ * outside `actor.radius + vehicleRadius`. When physical contact occurs, scales repulsion
+ * smoothly with incoming closing speed (kinetic danger) and writes the bounded rebound into `out`.
+ */
+export function stepCreatureShield(
+  state: CreatureShieldState,
+  actor: ShieldActor,
+  vehicles: readonly WorldPerson[],
+  now: number,
+  bounceScale: number,
+  out: ShieldBounce,
+  fallbackSpeed?: (id: number) => number,
+  sharedCooldowns?: Map<number, number>,
+): boolean {
+  if (actor.naturalEscape || !Number.isFinite(now)) return false
+  const scale = Number.isFinite(bounceScale) ? clamp(bounceScale, 0.4, 2.0) : 1.0
+  const cooldowns = sharedCooldowns ?? state.cooldowns
+
+  for (let i = 0; i < vehicles.length; i++) {
+    const v = vehicles[i]
+    if (!Number.isFinite(v.x + v.y + v.z)) continue
+    const dy = v.y - actor.y
+    if (Math.abs(dy) > actor.radius + 1.8) continue
+
+    const dx = v.x - actor.x
+    const dz = v.z - actor.z
+    const distSq = dx * dx + dz * dz
+    const vRad = Number.isFinite(v.radius) && (v.radius as number) > 0.4
+      ? (v.radius as number)
+      : SHIELD_DEFAULT_VEHICLE_RADIUS
+    const contactReach = actor.radius + vRad
+
+    // Strict physical contact only: never activate or rebound before touching the tight shell.
+    if (distSq > contactReach * contactReach) continue
+
+    const hasVel = Number.isFinite(v.vx) && Number.isFinite(v.vz)
+    const vx = hasVel ? (v.vx as number) : 0
+    const vy = Number.isFinite(v.vy) ? (v.vy as number) : 0
+    const vz = hasVel ? (v.vz as number) : 0
+    const velSpeed = Math.hypot(vx, vz)
+    const speed = hasVel ? velSpeed : (fallbackSpeed?.(v.id) ?? 0)
+
+    const dist = Math.sqrt(distSq)
+    // Outward unit horizontal normal from animal toward vehicle.
+    let nx: number, nz: number
+    if (dist > 1e-3) {
+      nx = dx / dist
+      nz = dz / dist
+    } else if (velSpeed > 1e-3) {
+      nx = -vx / velSpeed
+      nz = -vz / velSpeed
+    } else {
+      nx = 1
+      nz = 0
+    }
+    const closing = hasVel ? -(nx * vx + nz * vz) : speed
+
+    // Only repel if moving into the shell or already physically overlapping inside the core.
+    const innerOverlap = actor.radius + vRad * 0.72
+    if (closing <= 0.08 && dist > innerOverlap) continue
+
+    const last = cooldowns.get(v.id) ?? -Infinity
+    if (now - last < SHIELD_BOUNCE_COOLDOWN) continue
+    cooldowns.set(v.id, now)
+
+    const posClosing = Math.max(0, closing)
+    // Danger scales smoothly from 0 (gentle touch) to 1 (high-speed ram >= 14 m/s).
+    const danger = clamp(posClosing / 14, 0, 1)
+    const active = posClosing >= SHIELD_FAST_SPEED || speed >= SHIELD_FAST_SPEED
+
+    // Preserve tangential glide so glancing brushes slide off the curved shell smoothly.
+    const vn = vx * nx + vz * nz
+    const tx = vx - vn * nx
+    const tz = vz - vn * nz
+
+    const outSpeed = clamp((2.4 + posClosing * 0.68) * scale, 2.0, SHIELD_MAX_OUT_SPEED)
+    const upSpeed = clamp((0.45 + posClosing * 0.25) * Math.sqrt(scale), 0.35, SHIELD_MAX_UP_SPEED)
+    let outVx = nx * outSpeed + tx * 0.78
+    let outVz = nz * outSpeed + tz * 0.78
+    const hMag = Math.hypot(outVx, outVz)
+    if (hMag > SHIELD_MAX_OUT_SPEED) {
+      const k = SHIELD_MAX_OUT_SPEED / hMag
+      outVx *= k
+      outVz *= k
+    }
+    const outVy = clamp(Math.max(vy, upSpeed), 0, SHIELD_MAX_UP_SPEED)
+
+    // Subtle, moderated playful spin proportional to danger; zero spin on gentle slow touches.
+    const cross = dx * vz - dz * vx
+    const sideSign = cross >= 0 ? 1 : -1
+    const wy = active ? sideSign * clamp(danger * 1.65 * scale, 0.25, SHIELD_MAX_SPIN) : 0
+    const pitchKick = active ? clamp(danger * 0.8 * scale, 0, 1.1) : 0
+    const wx = -nz * pitchKick
+    const wz = nx * pitchKick
+
+    const ny = clamp(dy / Math.max(0.6, actor.radius + 0.5), -0.35, 0.5)
+    const inv = 1 / Math.hypot(nx, ny, nz)
+    const hitX = nx * inv, hitY = ny * inv, hitZ = nz * inv
+    const strength = clamp(0.42 + danger * 0.83, 0.42, 1.25)
+
+    out.vehicleId = v.id
+    out.vx = outVx; out.vy = outVy; out.vz = outVz
+    out.wx = wx; out.wy = wy; out.wz = wz
+    out.hitX = hitX; out.hitY = hitY; out.hitZ = hitZ
+    out.strength = strength
+    out.comical = active
+
+    state.activeUntil = Math.max(state.activeUntil, now + SHIELD_HOLD_BOUNCE)
+    state.impactTime = now
+    state.impactX = hitX; state.impactY = hitY; state.impactZ = hitZ
+    state.impactStrength = strength
+    state.pulseSeq++
+    state.pulseSound = true
+    return true
+  }
+
+  return false
+}
+
+/**
+ * Absorb an intentional weapon shot landing on a protected animal's tight shell.
+ * Fires a crisp, localized Zorb energy pulse at the exact impact spot and fades rapidly.
+ */
+export function absorbCreatureShieldLaser(
+  state: CreatureShieldState,
+  actor: ShieldActor,
+  shotX: number,
+  shotY: number,
+  shotZ: number,
+  shotRadius: number,
+  now: number,
+): boolean {
+  if (actor.naturalEscape || !Number.isFinite(shotX + shotY + shotZ + shotRadius + now)) return false
+  const dx = shotX - actor.x
+  const dy = shotY - actor.y
+  const dz = shotZ - actor.z
+  const reach = actor.radius + Math.max(0, shotRadius) * 0.55 + 0.25
+  if (dx * dx + dy * dy + dz * dz > reach * reach) return false
+
+  const len = Math.hypot(dx, dy, dz)
+  const hitX = len > 1e-3 ? dx / len : 0
+  const hitY = len > 1e-3 ? dy / len : 1
+  const hitZ = len > 1e-3 ? dz / len : 0
+
+  state.activeUntil = Math.max(state.activeUntil, now + SHIELD_HOLD_LASER)
+  state.impactTime = now
+  state.impactX = hitX
+  state.impactY = hitY
+  state.impactZ = hitZ
+  state.impactStrength = 1.05
+  state.pulseSeq++
+  state.pulseSound = true
+  return true
+}
+
+/** Minimum seconds between consecutive in-flight laser bolt pulses on the same animal. */
+const SHIELD_SHOT_COOLDOWN = 0.14
+
+/**
+ * Intercept a live in-flight weapon bolt whose last-frame segment intersects the animal's tight
+ * protective shell, lighting up the exact entry spot facing the shooter.
+ */
+export function absorbCreatureShieldShot(
+  state: CreatureShieldState,
+  actor: ShieldActor,
+  x: number, y: number, z: number,
+  vx: number, vy: number, vz: number,
+  dt: number,
+  now: number,
+): boolean {
+  if (actor.naturalEscape || !Number.isFinite(x + y + z + vx + vy + vz + dt + now)) return false
+  if (now - state.impactTime < SHIELD_SHOT_COOLDOWN) return false
+  const step = dt > 0 ? Math.min(dt, 0.05) : 1 / 60
+  const sx = vx * step, sy = vy * step, sz = vz * step
+  const p0x = x - sx, p0y = y - sy, p0z = z - sz
+  const lenSq = sx * sx + sy * sy + sz * sz
+  let t = 1
+  if (lenSq > 1e-6) {
+    t = clamp(((actor.x - p0x) * sx + (actor.y - p0y) * sy + (actor.z - p0z) * sz) / lenSq, 0, 1)
+  }
+  const cx = p0x + sx * t - actor.x
+  const cy = p0y + sy * t - actor.y
+  const cz = p0z + sz * t - actor.z
+  const reach = actor.radius + 0.35
+  const dSq = cx * cx + cy * cy + cz * cz
+  if (dSq > reach * reach) return false
+
+  // Point the luminous impact spot at the entry point on the tight shell facing the shooter.
+  let ex = cx, ey = cy, ez = cz
+  const vLen = Math.hypot(vx, vy, vz)
+  if (vLen > 1e-3) {
+    const back = Math.sqrt(Math.max(0, reach * reach - dSq))
+    ex -= (vx / vLen) * back
+    ey -= (vy / vLen) * back
+    ez -= (vz / vLen) * back
+  }
+  const eLen = Math.hypot(ex, ey, ez)
+  const hitX = eLen > 1e-3 ? ex / eLen : 0
+  const hitY = eLen > 1e-3 ? ey / eLen : 1
+  const hitZ = eLen > 1e-3 ? ez / eLen : 0
+
+  state.activeUntil = Math.max(state.activeUntil, now + SHIELD_HOLD_LASER)
+  state.impactTime = now
+  state.impactX = hitX
+  state.impactY = hitY
+  state.impactZ = hitZ
+  state.impactStrength = 1.12
+  state.pulseSeq++
+  state.pulseSound = true
+  return true
+}

@@ -21,6 +21,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
+import { shadeAt } from './seamShift'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
 
@@ -629,6 +630,8 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
  * With `bankOn` at 0 it returns what it was given and reads nothing.
  */
 export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N): { colour: N; roughness: N; light: N } {
+  // The crust's noise and plates are read where the seam shift puts them (seamShift.ts, #784).
+  const pN = shadeAt(p)
   // Share one guarded bankSample + away/above calculation across both scorch/sinter colour and emissive light.
   // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside the active look's maxBankReach.
   const bankHit = Fn(() => {
@@ -659,8 +662,8 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       const scorchT = away.mul(groundLookA.y).toVar()
       If(scorchT.lessThan(1.3), () => {
         const fade = bankFade
-        const n1 = mx_noise_float(vec3(p.x.mul(0.31), p.y.mul(0.2), p.z.mul(0.31)))
-        const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
+        const n1 = mx_noise_float(vec3(pN.x.mul(0.31), p.y.mul(0.2), pN.z.mul(0.31)))
+        const n2 = mx_noise_float(vec3(pN.x.mul(1.3), p.y.mul(0.9), pN.z.mul(1.3)).add(17.3)).toVar()
         const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
         const scorchAt = scorchT.add(ragged).toVar()
         const charH = float(0).toVar()
@@ -730,11 +733,11 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
         // Cooling cracks: the seams between plates of crust a hand or two across, lit only in the
         // stretches still parting, so most of the contact is dark. Check parting first to skip 9-tap Voronoi crackle.
-        const partN = mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)).toVar()
+        const partN = mx_noise_float(vec3(pN.x.mul(0.6), p.y.mul(0.4), pN.z.mul(0.6)).add(7.9)).toVar()
         If(partN.greaterThan(0.1), () => {
           const parting = float(1).toVar()
           If(partN.lessThan(0.5), () => { parting.assign(hermite(partN, 0.1, 2.5)) })
-          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35))).toVar()
+          const seam = crackle(pN.xz.mul(2.1).add(vec2(mx_noise_float(vec3(pN.x.mul(0.9), 3.1, pN.z.mul(0.9))), mx_noise_float(vec3(pN.x.mul(0.9), 8.7, pN.z.mul(0.9)))).mul(0.35))).toVar()
           // Skip fissure Hermite, pulse sin(), and distance Hermite outside hairline cracks (seam >= 0.05).
           If(seam.lessThan(0.05), () => {
             const fissure = invHermite(seam, 0.012, 1 / 0.038).mul(parting).mul(shares.y).mul(shares.y)

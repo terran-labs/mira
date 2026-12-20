@@ -24,7 +24,7 @@ function peer() {
 
 function hello(name: string, resume?: string): string {
   return JSON.stringify({
-    type: 'hello', v: PROTOCOL_VERSION, name, resume, sparseWorld: true, modes: 2, alpineRelief4: true,
+    type: 'hello', v: PROTOCOL_VERSION, name, resume, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: 1,
     params: { 'world.seed': 1, 'world.nameSeed': 2, 'terrain.look': 0 },
   })
 }
@@ -419,3 +419,61 @@ describe('player-created public worlds', () => {
     expect((await lookup()).status).toBe(404)
   })
 })
+
+// #762: the terrain revision travels with the room's world as relief does. A world is stamped at creation no
+// later than its creator can build, kept while anyone is there, and a client below it is sent to update.
+describe('terrain revision capability (#762)', () => {
+  const REVISION = 'terrain.alpineRevision'
+  const current = ALPINE_SIERRA_SETTINGS[REVISION]
+  const older = () => {
+    const { terrainRevision: _revision, ...rest } = JSON.parse(hello('Older client'))
+    return rest
+  }
+
+  it('stamps a fresh public Alpine room at the current revision for a current client', () => {
+    expect(current).toBeGreaterThanOrEqual(1)
+    const room = new Room('public-alpine'), visitor = peer()
+    room.connect(visitor)
+    room.receive(visitor, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined }))
+    expect(room.snapshot().params[REVISION]).toBe(current)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(4)
+  })
+
+  it('stamps a fresh room no later than an older creating client can build', () => {
+    const room = new Room('public-alpine'), visitor = peer()
+    room.connect(visitor)
+    room.receive(visitor, JSON.stringify({ ...older(), params: undefined }))
+    expect(visitor.sent.some(message => message.type === 'welcome')).toBe(true)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(4)
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+  })
+
+  it('refuses an older client from a room stamped at a later revision, with the update close', () => {
+    const room = new Room('public-alpine'), driver = peer(), guest = peer()
+    room.connect(driver); room.receive(driver, hello('Driver'))
+    expect(room.snapshot().params[REVISION]).toBe(current)
+    room.connect(guest); room.receive(guest, JSON.stringify(older()))
+    expect(guest.sent).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('protocol') }))
+    expect(guest.closed).toEqual([4000])
+    expect(guest.sent.some(message => message.type === 'welcome')).toBe(false)
+  })
+
+  it('keeps a revision 0 room at 0 while anyone is there, and a forgotten room starts fresh at the current revision', () => {
+    const room = new Room('public-alpine'), first = peer(), later = peer()
+    room.connect(first); room.receive(first, JSON.stringify({ ...older(), params: undefined }))
+    room.connect(later); room.receive(later, hello('Current client'))
+    expect(later.sent.some(message => message.type === 'welcome')).toBe(true)
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    // Raising it under the older player is refused and snapped back.
+    room.receive(later, JSON.stringify({ type: 'param', id: REVISION, value: current }))
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    // An idle reset keeps the terrain, revision included, under anyone parked there.
+    room.receive(later, JSON.stringify({ type: 'reset' }))
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    // Empty, the room's storage is forgotten (worker.ts drop): the next first arrival creates afresh.
+    const fresh = new Room('public-alpine'), arrival = peer()
+    fresh.connect(arrival); fresh.receive(arrival, hello('Next visitor'))
+    expect(fresh.snapshot().params[REVISION]).toBe(current)
+  })
+})
+

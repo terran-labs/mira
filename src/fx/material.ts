@@ -539,6 +539,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // from above, back faces curving past the horizon are discarded via cameraInLavaNode.
   const material = new MeshBasicNodeMaterial({ side: DoubleSide })
   material.name = 'lava-surface'
+  material.userData.noAlpineMist = true
   lavaSurfaceMaterials.add(material)
   if (unified) {
     const grid = clipmapNodes()

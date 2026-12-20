@@ -37,6 +37,8 @@ import type { HeightSampler } from './sampler'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { isGlacialBasin } from './sierraBasin'
 import { buildSierraErraticGeometry, createSierraErraticMaterial, plantSierraErratics } from './sierraErratics'
+import { SierraShoreStones } from './SierraShoreStones'
+import { plantSierraShoreStones } from './sierraShoreStoneLayout'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -218,6 +220,8 @@ export class MarsRocks implements System {
     material: THREE.MeshStandardNodeMaterial
   }
   private blocks: RockBlock[] = []
+  /** The Alpine lake's shore granite (issue 762), built on the first glacial basin. */
+  shoreStones?: SierraShoreStones
   private colliders: PlacedRockCollider[] = []
   private solidSpecs: SolidRockSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -354,6 +358,7 @@ export class MarsRocks implements System {
     const far = Math.min(effectiveSubsystemCeiling(ROCK_FAR), Math.max(ROCK_NEAR + 20, distance))
     this.drawDistSq = far * far
     this.lastCamX = NaN
+    this.shoreStones?.setDrawDistance(far)
   }
 
   rebuild(): void {
@@ -371,6 +376,22 @@ export class MarsRocks implements System {
 
     const rocks = sierra ? plantSierraErratics(data, this.sampler) : plantMarsRocks(data, this.sampler)
     this.planted = rocks.length
+    if (sierra) {
+      const stones = plantSierraShoreStones(data, this.sampler, rocks)
+      if (stones.length) {
+        if (!this.shoreStones) {
+          this.shoreStones = new SierraShoreStones(this.group)
+          this.shoreStones.setDrawDistance(Math.sqrt(this.drawDistSq))
+        }
+        this.shoreStones.rebuild(stones, data.size)
+        for (const stone of stones) {
+          if (!stone.solid) continue
+          this.addSolidCollider({ ...stone, variant: 0, footMinY: stone.y }, this.shoreStones.colliderShape(stone.form))
+          this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius + 0.3, topY: stone.y + stone.sy * 0.9 })
+          this.solidPlanted++
+        }
+      }
+    }
     if (!rocks.length) return
     if (sierra) {
       this.erratics = {
@@ -665,6 +686,7 @@ export class MarsRocks implements System {
 
   /** One mesh of each archetype/detail for covered warmup so zero late GPU builds occur in play. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.shoreStones) yield* this.shoreStones.precompileMeshes()
     const first = this.blocks[0]
     if (!first) return
     for (const m of first.fine) yield m
@@ -676,9 +698,10 @@ export class MarsRocks implements System {
   }
 
   update(): void {
-    if (!this.blocks.length) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
+    this.shoreStones?.update(camX, camZ)
+    if (!this.blocks.length) return
     if (camX === this.lastCamX && camZ === this.lastCamZ) return
     this.lastCamX = camX
     this.lastCamZ = camZ
@@ -746,6 +769,7 @@ export class MarsRocks implements System {
       for (const m of b.coarse) m.dispose()
     }
     this.blocks = []
+    this.shoreStones?.clear()
     if (this.erratics) {
       for (const geometry of this.erratics.fine) geometry.dispose()
       for (const geometry of this.erratics.coarse) geometry.dispose()
@@ -759,6 +783,7 @@ export class MarsRocks implements System {
   dispose(): void {
     this.unsubscribe()
     this.clear()
+    this.shoreStones?.dispose()
     for (const g of this.fineGeos) g.dispose()
     for (const g of this.coarseGeos) g.dispose()
     this.material.dispose()

@@ -387,6 +387,7 @@ const BUGGY_ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
 const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
 const BUGGY_FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
+const BAJA_BUMP_REBOUND = 0.55
 /** Reusable Baja hydraulic shock options scratch passed into progressiveSuspensionLoad (#688). */
 const BAJA_SHOCK_OPTS: BajaShockOptions = {
   vN: 0,
@@ -394,7 +395,7 @@ const BAJA_SHOCK_OPTS: BajaShockOptions = {
   dt: 1 / 60,
   gravity: 9.81,
   blowOffSpeed: 2.5,
-  bumpRebound: 0.55,
+  bumpRebound: BAJA_BUMP_REBOUND,
   loadMax: 6.0,
 }
 const INV_DEG = 1 / DEG
@@ -688,6 +689,8 @@ export class MiraBuggy extends Vehicle {
   readonly hitDistance: number[]
   readonly hitCompress: number[]
   private readonly suspForce: number[]
+  /** Per-wheel dwell time (s) held in the bump stop under phantom non-extending rebound (#776). */
+  private readonly stuckBumpTime: Float32Array
   /** Mount velocity in wheel space, Unity components (z forward). */
   readonly hitVelocity: THREE.Vector3[]
   /** Steering yaw per wheel, radians about our +Y. */
@@ -784,6 +787,7 @@ export class MiraBuggy extends Vehicle {
     this.waterWheels = createWaterWheels(this.wheels.length)
     this.hitCompress = this.wheels.map(() => 0)
     this.suspForce = this.wheels.map(() => 0)
+    this.stuckBumpTime = new Float32Array(this.wheelCount)
     this.hitVelocity = this.wheels.map(() => new THREE.Vector3())
     this.steer = this.wheels.map(() => 0)
     this.lastSteer = this.wheels.map(() => 0)
@@ -1131,6 +1135,7 @@ export class MiraBuggy extends Vehicle {
       this.stuckSteps = 0
       this.wheelsGrounded = 0
       this.hitDistance.fill(-1)
+      this.stuckBumpTime.fill(0)
       this.sliding.fill(false)
       this.steerFront = smoothWheelSteer(this.steerFront, 0, dt)
       this.steerRear = smoothWheelSteer(this.steerRear, 0, dt)
@@ -1561,6 +1566,7 @@ export class MiraBuggy extends Vehicle {
       }
       if (toi < 0 || !hitCollider) {
         this.hitDistance[i] = -1
+        this.stuckBumpTime[i] = 0
         eff.grounded = false
         eff.slip = 0
         this.windX[i] = this.windZ[i] = 0
@@ -1582,12 +1588,27 @@ export class MiraBuggy extends Vehicle {
 
       const pv = this.mountVelocity(i, ub.velocityAtPoint(worldOrigin, this.v3))
       const hitVel = this.hitVelocity[i]
-      // Asymmetric rebound valving (`reboundVal > 1`) only belongs to an extending shock. At high
-      // speed with nose-down pitch, forward velocity leaks `+speed * sin(pitch)` into `hitVel.y`;
-      // zero that false positive velocity while travelling mostly forward (`|hitVel.x| < |hitVel.z|`)
-      // and actively plunging into the bump stop (`toi < prevToi && pv.y < -0.5`) so rebound +
-      // bump-rebound damping never cancels the bump stop right before skid contact (#691).
+      // Sustained bump-stop phantom-rebound bleed (#776). On a nose-down chassis moving forward,
+      // forward speed leaks `+speed * sin(pitch)` into `hitVel.y`. When a wheel stays pinned in
+      // the bump stop without actually extending (`extRate < 0.5 * hitVel.y`), Baja's asymmetric
+      // rebound (`2.4x`) plus bump-stop bleed (`2.925x`) creates negative effective stiffness and
+      // self-locks the chassis onto its skid plate for seconds. Dwell-gating (`0.10..0.24 s`) keeps
+      // transient bumps, whoops, drops, and cornering roll swings untouched while guaranteeing
+      // smooth recovery from any sustained bottom-out tuck.
       const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
+      const inBump = toi - this.tyreExtra < bumpStart - 0.02
+      const extRate = prevToi >= 0 && dt > 0 ? (toi - prevToi) / dt : (pv.x * hitNormalX + pv.y * hitNormalY + pv.z * hitNormalZ)
+      const fastStraight = Math.abs(vl.z) > 14 && Math.abs(vl.x) <= Math.abs(vl.z) * 0.22
+      if (nextGen && inBump && fastStraight && hitVel.y > 0.3 && extRate < hitVel.y * 0.5) {
+        this.stuckBumpTime[i] = Math.min(0.4, this.stuckBumpTime[i] + dt)
+      } else {
+        this.stuckBumpTime[i] = Math.max(0, this.stuckBumpTime[i] - dt * 4)
+      }
+      const stuckBlend = this.stuckBumpTime[i] > 0.10 ? Math.min(1, (this.stuckBumpTime[i] - 0.10) / 0.14) : 0
+      const realReboundShare = stuckBlend > 0 && hitVel.y > 1e-4
+        ? 1 - stuckBlend * (1 - (extRate > 0 ? Math.min(1, extRate / hitVel.y) : 0))
+        : 1
+      // Keep the #691 plunge guard when actively compressing into the bump stop with false positive hitVel.y.
       if (
         nextGen && reboundVal > 1 && ub.r11 > 0.7 && prevToi >= 0 && toi < prevToi &&
         pv.y < -0.5 && hitVel.y > 0 && Math.abs(hitVel.x) < Math.abs(hitVel.z) && toi - this.tyreExtra < bumpStart
@@ -1610,7 +1631,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -1938,7 +1959,7 @@ export class MiraBuggy extends Vehicle {
    * so a hard hit is absorbed before the body strikes the ground and bounces off it. The damper
    * is also firmer on rebound than on compression (buggy.rebound). Next-gen never pulls: a wheel cannot hold the body down to the ground.
    */
-  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number): number {
+  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number, realReboundShare = 1): number {
     const wings = this.areWingsOpen
     const isBuggy = this.chassis === BUGGY_CHASSIS
     // Scale spring stiffness by (4 / wheelCount) and shock damping by (tyreMass / (MASS / 4)) so
@@ -1962,7 +1983,9 @@ export class MiraBuggy extends Vehicle {
         BAJA_SHOCK_OPTS.share = this.tyreMass
         BAJA_SHOCK_OPTS.dt = dt
         BAJA_SHOCK_OPTS.gravity = Math.max(1, -this.ub.world.gravity.y)
-        return progressiveSuspensionLoad(spring, damper, reboundScale, x, effBump * springBase, bumpDamp, BAJA_SHOCK_OPTS)
+        BAJA_SHOCK_OPTS.bumpRebound = BAJA_BUMP_REBOUND * realReboundShare
+        const effRebound = 1 + (reboundScale - 1) * realReboundShare
+        return progressiveSuspensionLoad(spring, damper, effRebound, x, effBump * springBase, bumpDamp, BAJA_SHOCK_OPTS)
       }
       if (damper < 0) damper *= reboundScale
       if (x > 0) {
@@ -1997,11 +2020,12 @@ export class MiraBuggy extends Vehicle {
     handbrakeGrip: number,
     creepCurvature: number,
     serviceBrakeMoving: boolean,
+    realReboundShare = 1,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
     // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
-    const load = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump)
+    const load = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare)
     this.suspForce[i] = load
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
@@ -2504,6 +2528,7 @@ export class MiraBuggy extends Vehicle {
       this.hitDistance[i] = -1
       this.hitCompress[i] = 0
       this.hitVelocity[i].set(0, 0, 0)
+      this.stuckBumpTime[i] = 0
     }
   }
 

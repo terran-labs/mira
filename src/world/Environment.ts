@@ -1,7 +1,7 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
-import { lightTwilightReadability } from '../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -527,13 +527,12 @@ export function createEnvironment(
   const unskipSkyPrePass = registerNormalsOnlyPrePassSkip(scene, sky)
   const reflections = new SkyEnvironmentMap(scene, game.renderer, sky)
 
-  // Whether the land's shadow is in the light graph (issue 357). It goes in the first time
-  // light.landShadow is on and stays: Low turns the setting off and Medium turns it on again, and
-  // making the sun's shadow node and the sky light anew at every crossing rebuilt every lit
-  // material (on WebGL 2 past the settings veil, 6 December 2026). Off, its strength is a uniform
-  // at 0 (terrainShade.ts published.amount) and the light is exactly as without it. A page that
-  // never has it on, production today, keeps the shipped graph.
-  let landEverOn = false
+  // Whether the land's shadow is in the light graph (issue 357). Keep it in the graph from
+  // startup whenever land shadows are enabled by default (#680, default 1 on beta and production):
+  // off (e.g. Mobile Medium), `landShadeHere` skips the texture fetch behind a uniform guard
+  // (`landAmount > 0.001 || landSky > 0.001`), so moving between Medium and High never rebuilds
+  // the Sun CSM + HemisphereLight or recompiles ~65 scene pipelines behind the veil (#762).
+  let landEverOn = Number(landShadow.def.default) > 0
   const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
   let cloudsEverOn = false
   const cloudsInGraph = () => (cloudsEverOn ||= Number(weatherCloudShadows.value) > 0)
@@ -1606,6 +1605,14 @@ export function createEnvironment(
       natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
       natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
       natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      // Shade's sky light keeps only part of the sky's colour (sky.fillSaturation, #762).
+      const fillSat = skyFillSaturation.value
+      if (fillSat < 1) {
+        const lum = luminance(natHemiScratch), keep = Math.max(0, fillSat), lean = 1 - keep
+        natHemiScratch[0] = lum * (1 + 0.04 * lean) + (natHemiScratch[0] - lum) * keep
+        natHemiScratch[1] = lum + (natHemiScratch[1] - lum) * keep
+        natHemiScratch[2] = lum * (1 - 0.06 * lean) + (natHemiScratch[2] - lum) * keep
+      }
       const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
       starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
       hemi.color.setRGB(

@@ -463,7 +463,9 @@ export function buildSeabedLifeLayout(
                 yaw: unit(hash2(cx, cz, seed + 113)) * Math.PI * 2,
                 scaleXZ: 0.65 + 0.9 * unit(hash2(cx, cz, seed + 127)),
                 scaleY: 0.5 + 0.55 * unit(hash2(cx, cz, seed + 139)),
-                shade: 0.74 + 0.36 * unit(hash2(cx, cz, seed + 151)),
+                // #762: in the glacial lake the sea's pale cobbles read as white blobs a few metres
+                // under clear water. Wet granite there is darker, close to the bed's own stones.
+                shade: (freshWater ? 0.42 : 1) * (0.74 + 0.36 * unit(hash2(cx, cz, seed + 151))),
               })
             }
           }
