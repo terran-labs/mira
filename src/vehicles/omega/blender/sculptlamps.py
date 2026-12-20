@@ -130,7 +130,7 @@ def _housing(face):
         x, y, z = _surface(u, z, depth)
         return (x + max(0.004 if height == 0.84 else 0, fit) * flank, y, z)
 
-    def grid(left, right, bottom, top, radius, depth):
+    def grid(left, right, bottom, top, radius, depth, lens=False):
         rows = [[] for _ in heights]
         for t in columns:
             u = _mix(left, right, t)
@@ -139,21 +139,25 @@ def _housing(face):
             low = bottom + rounding
             high = top + _hermite(BROW, u) - rounding
             for row, height in zip(rows, heights):
-                row.append(station(u, _mix(low, high, height), depth, height, high))
+                # The opaque smoked face bows into the recess. Keep its rim,
+                # side return and D-post seat on their existing datums.
+                dish = 0.006 * sin(pi * t) * sin(pi * height) if lens else 0
+                row.append(station(u, _mix(low, high, height), depth - dish, height, high))
         return rows
 
     def boundary(rows):
         middle = rows[1:-1]
         return rows[0] + [r[-1] for r in middle] + rows[-1][::-1] + [r[0] for r in middle[::-1]]
 
-    grids = [grid(*rim) for rim in rims]
+    grids = [grid(*rim, lens=i == len(rims) - 1) for i, rim in enumerate(rims)]
     loops = [boundary(rows) for rows in grids]
     face("matte", loops[0][::-1])
+    # The lower return is a separate dark wall beneath the polished wrap.
     for role, a, b in zip(("matte", "gloss", "gloss", "matte"), loops, loops[1:]):
         _band(face, role, a, b)
     for low, high in zip(grids[-1], grids[-1][1:]):
         for i in range(len(columns) - 1):
-            face("gloss", (low[i], low[i + 1], high[i + 1], high[i]))
+            face("gloss", (low[i], low[i + 1], high[i + 1], high[i]), smooth=True)
 
 
 # Height stations for the two waisted edges of the light guide. Each row is
@@ -182,7 +186,9 @@ def _guide_loop(inset, depth):
 
 def _inlay(face, role, outline, base, top):
     outer = [_surface(u, z, base) for u, z in outline]
-    inner = [_surface(u, z, top) for u, z in outline]
+    middle_u = sum(u for u, _ in outline) / len(outline)
+    middle_z = sum(z for _, z in outline) / len(outline)
+    inner = [_surface(_mix(middle_u, u, 0.81), _mix(middle_z, z, 0.97), top) for u, z in outline]
     face(role, outer[::-1])
     _band(face, role, outer, inner)
     face(role, inner)
@@ -192,16 +198,37 @@ def _rect(left, right, bottom, top):
     return ((left, bottom), (right, bottom), (right, top), (left, top))
 
 
+def _blade(face, foot, shoulder, ridge, tilt):
+    """A canted silver ridge in a dark, bevelled reflector body."""
+    base = [_surface(u, z, -0.008) for u, z in _rect(*foot)]
+    bevel = [_surface(u, z, 0.010) for u, z in _rect(*shoulder)]
+    cap = [
+        _surface(u, z, 0.016 + tilt * (1 if i in (1, 2) else -1))
+        for i, (u, z) in enumerate(_rect(*ridge))
+    ]
+    face("gloss", base[::-1])
+    _band(face, "gloss", base, bevel)
+    _band(face, "gloss", bevel, cap)
+    face("silver", cap)
+
+
 def _optics(face):
-    # Low ruby returns give the wafer-thin emitter a dark red body.
+    # The broader optical core is recessed between a polished outside wall
+    # and a dark ruby inner facet. In the waist the two sides stay separate.
     rings = [_guide_loop(inset, depth) for inset, depth in (
-        (0, 0.001), (0.002, 0.011), (0.0085, 0.014), (0.015, 0.011), (0.017, 0.001),
+        (0, 0.013), (0.004, 0.009), (0.017, 0.011), (0.021, 0.016), (0.027, -0.008),
     )]
-    for role, a, b in zip(("ruby", "tailguide", "ruby", "ruby", "ruby"), rings, rings[1:] + rings[:1]):
+    for role, a, b in zip(("ruby", "tailguide", "ruby", "gloss", "matte"), rings, rings[1:] + rings[:1]):
         _band(face, role, a, b)
 
-    _inlay(face, "silver", _rect(0.800, 0.808, 0.155, 0.378), 0.001, 0.009)
-    _inlay(face, "silver", _rect(0.777, 0.831, 0.117, 0.128), 0.001, 0.008)
+    _blade(face,
+           (0.790, 0.817, 0.151, 0.387),
+           (0.794, 0.815, 0.156, 0.382),
+           (0.800, 0.810, 0.164, 0.376), 0.002)
+    _blade(face,
+           (0.774, 0.834, 0.118, 0.143),
+           (0.778, 0.831, 0.121, 0.140),
+           (0.782, 0.827, 0.126, 0.136), -0.001)
 
     # A separate side retroreflector follows the corner without brake emission.
     u = SIDE_START - 0.035
@@ -210,16 +237,18 @@ def _optics(face):
         (u + 0.030, 0.161), (u + 0.030, 0.348),
         (u + 0.026, 0.357), (u + 0.004, 0.369), (u, 0.363),
     )
-    _inlay(face, "ruby", side, -0.002, 0.012)
+    _inlay(face, "ruby", side, -0.003, 0.014)
 
-    # Tooling ribs in the black strips above and below the guide.
-    for z in (0.069, 0.078, 0.449, 0.459, 0.469):
+    # Three wider tooling ribs leave the triangles for the blade bevels.
+    for z in (0.071, 0.449, 0.461):
         left, right = (0.755, 0.857) if z > 0.46 else (0.748, 0.861)
-        profile = ((z, 0.001), (z + 0.002, 0.006), (z + 0.004, 0.001))
+        profile = ((z, -0.003), (z + 0.002, 0.007), (z + 0.005, -0.003))
         a = [_surface(left, h, d) for h, d in profile]
         b = [_surface(right, h, d) for h, d in profile]
         face("matte", a)
-        _band(face, "matte", b, a)
+        face("gloss", (b[0], b[1], a[1], a[0]))
+        face("matte", (b[1], b[2], a[2], a[1]))
+        face("matte", (b[2], b[0], a[0], a[2]))
         face("matte", b[::-1])
 
 
@@ -230,10 +259,10 @@ def build(build_id: str):
 
     parts = {role: [] for role in ROLES}
     for side in (-1, 1):
-        def face(role, points):
+        def face(role, points, smooth=False):
             if side < 0:
                 points = tuple((-x, y, z) for x, y, z in reversed(points))
-            parts[role].append(points)
+            parts[role].append((points, smooth))
 
         _housing(face)
         _optics(face)
@@ -243,9 +272,9 @@ def build(build_id: str):
         indices = {}
         vertices = []
         polygons = []
-        for face in faces:
+        for points, _ in faces:
             polygon = []
-            for point in face:
+            for point in points:
                 if point not in indices:
                     indices[point] = len(vertices)
                     vertices.append(point)
@@ -253,6 +282,8 @@ def build(build_id: str):
             polygons.append(polygon)
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(vertices, [], polygons)
+        for polygon, (_, smooth) in zip(mesh.polygons, faces):
+            polygon.use_smooth = smooth
         mesh.update()
         material = bpy.data.materials.get(role)
         if material is None:
