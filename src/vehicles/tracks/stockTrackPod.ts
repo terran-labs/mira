@@ -87,21 +87,26 @@ function buildBelt() {
   return { belt: part.build(), phase }
 }
 
-let source: Group | undefined
+const sources = new Map<'full' | 'compact', Group>()
+let beltSource: ReturnType<typeof buildBelt> | undefined
 
 /** The source stays in wheel coordinates for both trucks. The mount owns each moving corner. */
-export function stockTrackPod(): Group {
+export function stockTrackPod(detail: 'full' | 'compact' = 'full'): Group {
+  let source = sources.get(detail)
   if (!source) {
-    const { belt, phase } = buildBelt()
-    const [carrier, metal, wheel, struts] = buildPodHardware(phase)
+    const { belt, phase } = beltSource ??= buildBelt()
+    // The variants share exactly the same belt attributes and UV seam.
+    const [carrier, metal, wheel, struts] = buildPodHardware(phase, detail === 'compact')
     const sprocket = new Object3D()
     sprocket.name = 'Track_Sprocket'
     sprocket.add(wheel)
     const root = new Object3D()
     root.name = 'WheelRoot'
-    root.add(belt, carrier, metal, sprocket, struts)
+    root.add(belt.clone(), carrier, metal, sprocket, struts)
     source = new Group().add(root)
     source.name = 'Scene'
+    source.userData.compactTrackHardware = detail === 'compact'
+    sources.set(detail, source)
   }
   return source
 }

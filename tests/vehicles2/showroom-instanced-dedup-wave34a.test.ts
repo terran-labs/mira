@@ -65,16 +65,19 @@ describe('Wave 34A showroom InstancedMesh deduplication (#151)', () => {
         expect((mesh as Partial<THREE.InstancedMesh>).isInstancedMesh, `${name} isInstancedMesh falsy`).toBeFalsy()
       }
 
-      // 2. Omega linkage steel and shocks are plain DynamicMeshBatch Meshes (NOT InstancedMesh).
+      // 2. Both Omega linkage surfaces use one plain draw on the mounted assembly.
       expect(omega.linkage).not.toBeNull()
-      for (const mesh of [omega.linkage!.steel, omega.linkage!.shocks]) {
-        expect(mesh).toBeInstanceOf(THREE.Mesh)
-        expect(mesh).toBeInstanceOf(DynamicMeshBatch)
-        expect(mesh instanceof THREE.InstancedMesh).toBe(false)
-        expect((mesh as unknown as Partial<THREE.InstancedMesh>).isInstancedMesh).toBeFalsy()
-        expect(mesh.castShadow).toBe(false)
-        expect(mesh.receiveShadow).toBe(true)
-      }
+      const linkage = omega.linkage!
+      expect(omega.object.getObjectByName('omega-linkage:packed')).toBe(linkage.mesh)
+      expect(linkage.object.children).toEqual([linkage.mesh])
+      expect(linkage.mesh).toBeInstanceOf(THREE.Mesh)
+      expect(linkage.mesh).not.toBeInstanceOf(THREE.InstancedMesh)
+      expect(linkage.mesh.castShadow).toBe(false)
+      expect(linkage.mesh.receiveShadow).toBe(true)
+      expect(Array.isArray(linkage.mesh.material)).toBe(false)
+      expect(linkage.mesh.geometry.groups).toEqual([])
+      expect(linkage.mesh.geometry.drawRange.start).toBe(0)
+      expect(linkage.mesh.geometry.drawRange.count).toBeGreaterThanOrEqual(linkage.mesh.geometry.index!.count)
 
       // 3. Zero InstancedMeshes on Buggy or Omega use merged16|p or merged16|m showroom shaders.
       const badInstanced: string[] = []
@@ -124,17 +127,10 @@ describe('Wave 34A showroom InstancedMesh deduplication (#151)', () => {
     }
   })
 
-  it('updates 4-wheel and 6-wheel OmegaLinkage in 1 plain Mesh each with unit inverse-transpose normals and clean disposal', () => {
+  it('moves both packed linkage surfaces on four and six wheels with finite unit normals and clean disposal', () => {
     for (const wheels of [4, 6] as const) {
       const linkage = new OmegaLinkage(wheels)
       try {
-        expect(linkage.object.children).toHaveLength(2)
-        expect(linkage.steel).toBeInstanceOf(THREE.Mesh)
-        expect(linkage.shocks).toBeInstanceOf(THREE.Mesh)
-        expect(linkage.steel instanceof THREE.InstancedMesh).toBe(false)
-        expect(linkage.shocks instanceof THREE.InstancedMesh).toBe(false)
-        expect(linkage.triangles).toBeGreaterThan(0)
-
         for (let i = 0; i < wheels; i++) {
           const side = i % 2 === 0 ? -1 : 1
           const axle = Math.floor(i / 2)
@@ -143,21 +139,22 @@ describe('Wave 34A showroom InstancedMesh deduplication (#151)', () => {
         }
         linkage.commit()
 
-        checkFiniteAndUnitNormals(linkage.steel)
-        checkFiniteAndUnitNormals(linkage.shocks)
-
-        // Verify degenerate zero-length collapse stays finite with unit normals.
-        linkage.steel.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0), true)
-        checkFiniteAndUnitNormals(linkage.steel)
-
-        // Verify disposal disposes both dynamic geometries cleanly.
-        let steelGeoDisposed = false
-        let shocksGeoDisposed = false
-        linkage.steel.geometry.addEventListener('dispose', () => { steelGeoDisposed = true })
-        linkage.shocks.geometry.addEventListener('dispose', () => { shocksGeoDisposed = true })
+        const { position, surfaceId } = linkage.mesh.geometry.attributes
+        const before = position.array.slice()
+        linkage.set(wheels - 1, 1, { x: 1.05, y: 0.2, z: -1.6 + (wheels / 2 - 1) * 1.6, restY: -0.2 })
+        linkage.commit()
+        const moved = new Set<number>()
+        const index = linkage.mesh.geometry.index!
+        for (let i = 0; i < index.count; i++) {
+          const v = index.getX(i)
+          if (position.getY(v) !== before[v * 3 + 1]) moved.add(surfaceId.getX(v))
+        }
+        expect(moved).toEqual(new Set([0, 1]))
+        checkFiniteAndUnitNormals(linkage.mesh)
+        let disposed = false
+        linkage.mesh.geometry.addEventListener('dispose', () => { disposed = true })
         linkage.dispose()
-        expect(steelGeoDisposed).toBe(true)
-        expect(shocksGeoDisposed).toBe(true)
+        expect(disposed).toBe(true)
       } finally {
         linkage.dispose()
       }

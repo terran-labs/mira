@@ -449,10 +449,8 @@ describe('Omega sculpted meshes mounted', () => {
 
       // 2. Linkage and interior steering wheel do not cast exterior shadows.
       expect(truck.linkage).not.toBeNull()
-      expect(truck.linkage!.steel.castShadow).toBe(false)
-      expect(truck.linkage!.steel.receiveShadow).toBe(true)
-      expect(truck.linkage!.shocks.castShadow).toBe(false)
-      expect(truck.linkage!.shocks.receiveShadow).toBe(true)
+      expect(truck.linkage!.mesh.castShadow).toBe(false)
+      expect(truck.linkage!.mesh.receiveShadow).toBe(true)
       const parts = truck.craft.sculptedParts!
       parts.steer.traverse(o => {
         if (o instanceof THREE.Mesh) expect(o.castShadow).toBe(false)

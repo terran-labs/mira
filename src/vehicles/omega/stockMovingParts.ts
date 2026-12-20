@@ -3,6 +3,9 @@ import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
 import { FRONT_ROOF_BAR_TIPS, glassX } from './stockTrim'
+import { TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_TARGET_LENGTH } from '../trackPod'
+import { OMEGA_BUILDS } from './omegaChassis'
+import { POD_RADIUS } from './omegaWheels'
 
 const tau = Math.PI * 2
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -201,7 +204,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       [rim + 0.025, w * 0.94],
       [rim, w * 0.8]
     ],
-    32
+    24
   )
   addShoulders?.(p)
   spin(
@@ -214,7 +217,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       [rim - 0.012, face + 0.012],
       [rim, face]
     ],
-    24,
+    16,
     0,
     0,
     true
@@ -229,7 +232,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       [0.085, face + 0.055],
       [0, face + 0.055]
     ],
-    24
+    16
   )
   const inner = rim - 0.028,
     outer = rim + 0.022,
@@ -244,7 +247,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       [outer + 0.005, face + 0.006],
       [inner - 0.004, face + 0.02]
     ],
-    24
+    16
   )
   for (let k = 0; k < 12; k++)
     spin(
@@ -256,7 +259,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
         [0.009, proud - 0.001],
         [0, proud - 0.001]
       ],
-      5,
+      4,
       (k * tau) / 12,
       (inner + outer) / 2
     )
@@ -288,7 +291,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
         [0.013, face + 0.055],
         [0, face + 0.055]
       ],
-      6,
+      4,
       ((k + 0.5) * tau) / 6,
       0.07
     )
@@ -303,7 +306,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       [0.048, face + 0.055],
       [0, face + 0.055]
     ],
-    16
+    12
   )
   return group('omega-wheel', p)
 }
@@ -400,16 +403,30 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
       })
     )
     const vertices = sections.flat()
-    const near = vertices.push(spare ? [x, y - half, z] : [x - half, y, z]) - 1
-    const far = vertices.push(spare ? [x, y + half, z] : [x + half, y, z]) - 1
     const faces: number[][] = []
     for (let j = 0; j < sides; j++) {
       const k = (j + 1) % sides
-      faces.push([j, k, k + sides, j + sides], [k, j, near], [j + sides, k + sides, far])
+      faces.push([j, k, k + sides, j + sides])
     }
+    faces.push(sections[0].map((_, i) => sides - 1 - i), sections[1].map((_, i) => sides + i))
     p.surface(spare ? 'gloss' : 'tyre', vertices, faces, 0)
   }
-  for (const y of spec.axles) for (const x of [-spec.hubX, spec.hubX]) wheel(false, x, y, spec.restHub)
+  if (spec.build === 2) {
+    const length = TRACK_POD_TARGET_LENGTH / 2
+    const hubY = stockSpec.restHub - TRACK_POD_LIFT
+    const outline = [
+      [-length, -0.31], [-length * 0.79, -POD_RADIUS], [length * 0.86, -POD_RADIUS],
+      [length, -0.26], [0.04, 0.22], [-0.18, 0.16]
+    ]
+    for (const axle of spec.axles) for (const side of [-1, 1]) {
+      const x = side * (stockSpec.hubX + OMEGA_BUILDS[2].outset)
+      p.rings('tyre', [-TRACK_POD_HALF_WIDTH, TRACK_POD_HALF_WIDTH].map(offset =>
+        outline.map(([along, height]): Point => [x + offset, axle + along, hubY + height])
+      ), 0)
+    }
+  } else {
+    for (const y of spec.axles) for (const x of [-spec.hubX, spec.hubX]) wheel(false, x, y, spec.restHub)
+  }
   wheel(true, 0, -2.55 - spec.stretch, 0.285)
   // Retain the screen surround, transverse bridge and rear spine in silhouette.
   const roofMember = (size: Point, centre: Point) => {
@@ -468,7 +485,7 @@ function beltHeight(y: number): number {
   return y < -1.05 ? mix(0.465, 0.53, t * t * (3 - 2 * t)) : 0.465
 }
 export function buildOmegaDistant(spec: OmegaShapeSpec): T.Group[] {
-  return [distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec), distant('omega-lod2', 4, 6, spec, true)]
+  return [distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec), distant('omega-lod2', 3, 6, spec, true)]
 }
 export function buildStockMovingParts(): T.Group[] {
   return [...buildGlass(), frontRoofBar(), steering(), buildOmegaWheel()]

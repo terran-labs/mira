@@ -459,7 +459,7 @@ export class Omega extends Vehicle {
       : Promise.all([
         import('./stockBase').then(module => module.loadOmegaShape(build.id)),
         build.gear === 'tracks'
-          ? loadTrackPod().catch(err => {
+          ? loadTrackPod('compact').catch(err => {
             console.warn('Shared track pod could not be built; keeping fallback pod', err)
             return null
           })
@@ -482,7 +482,7 @@ export class Omega extends Vehicle {
     const nonEmissive = (m: THREE.MeshStandardMaterial) =>
       !Reflect.has(m, 'emissiveNode') && !m.emissiveMap && m.emissive.r === 0 && m.emissive.g === 0 && m.emissive.b === 0
     if (this.linkage) {
-      const parts: THREE.Mesh[] = [this.linkage.steel, this.linkage.shocks]
+      const parts: THREE.Mesh[] = []
       for (const spare of this.spares) if (spare.gear !== 'tracks') parts.push(...spare.meshes)
       for (const mesh of parts) {
         const source = mesh.material
