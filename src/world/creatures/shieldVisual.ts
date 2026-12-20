@@ -20,7 +20,7 @@ import type { CreatureShieldState } from './shield'
 /** Consistent luminous Zorb cyan energy tint. */
 const PLANETARY_TINT = 0x4ef2da
 /** Rapid exponential fade rates so the shield vanishes cleanly right after repelling. */
-const ALPHA_DECAY = 8.2
+const ALPHA_DECAY = 9.0
 const RING_SWEEP_S = 0.42
 const SWELL_DECAY = 9.0
 
@@ -87,8 +87,8 @@ export class CreatureShieldVisual implements ShieldData {
 
     if (hasNewPulse) {
       this.lastPulseSeq = state.pulseSeq
-      const s = Math.min(1.3, Math.max(0.3, state.impactStrength))
-      this.alpha = Math.max(this.alpha, 0.72 * s)
+      const s = Math.min(1.3, Math.max(0.35, state.impactStrength))
+      this.alpha = Math.max(this.alpha, 1.15 * s)
       this.tether = 1.0
       this.swell = Math.min(0.08, 0.055 * s)
       this.pulseAge = 0

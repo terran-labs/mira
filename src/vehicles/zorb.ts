@@ -1558,8 +1558,8 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             const td = dot(dir, tetherDir).toVar()
             const m = clamp(td.sub(0.22).mul(1.5), 0, 1).toVar()
             mask.assign(m.mul(m))
-            const rd = td.add(tether).mul(20).toVar()
-            tetherPatch.assign(mask.mul(0.85).add(exp(rd.mul(rd).negate()).mul(1.35)))
+            const rd = td.add(tether).mul(18).toVar()
+            tetherPatch.assign(m.mul(1.45).add(exp(rd.mul(rd).negate()).mul(2.3)))
           }).ElseIf(tether.greaterThan(0.001), () => {
             const td = dot(dir, tetherDir).toVar()
             If(td.greaterThan(0.91), () => {
@@ -1576,7 +1576,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           const rimGlow = ramp.mul(ramp).mul(0.28).mul(luminous)
           If(isCheap.greaterThan(0.5), () => {
             // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-            out.assign(vec3(0, ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(mask).mul(alpha), wHalf))
+            out.assign(vec3(tetherPatch.mul(0.35), ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.75)).mul(mask).mul(alpha), wHalf))
           }).Else(() => {
             // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
             // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
@@ -1588,8 +1588,8 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             const ridge = b2.mul(b2).mul(base).toVar()
             const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
             // Where the ball meets the ground, a grapple tether, or a wildlife shield impact, the ridges brighten into an energy field.
-            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
-            out.assign(vec3(0, marble.mul(ramp).add(rimGlow).add(totalPatch).mul(mask).mul(alpha), wHalf))
+            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(1.0).add(0.65)))
+            out.assign(vec3(tetherPatch.mul(0.35), marble.mul(ramp).add(rimGlow).add(totalPatch).mul(mask).mul(alpha), wHalf))
           })
         })
       })
