@@ -118,7 +118,7 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
       // A narrow irregular cone, blunt at the top, its tiers separated by gaps.
       profile: t => (1 - t) ** 0.6 * (0.8 + 0.2 * Math.sin(Math.PI * Math.min(1, t * 2.2))),
       pitch: t => lerp(-0.05, 0.45, t), droop: 0.3, lift: 0.55,
-      stem, sway: 0.7, spray: 'young', bark: 'pine', fullness: 0.66, flag: 0, deadLimbs: true, tint: [1.14, 1.07, 0.76], ragged: 0.45,
+      stem, sway: 0.7, spray: 'young', bark: 'pine', fullness: 0.6, flag: 0, deadLimbs: true, tint: [1.14, 1.07, 0.76], ragged: 0.45,
     }
     case 'krum': return {
       form, height: CONIFER_HEIGHT.krum, radius: 4.6, limit, crownBase: 0.02, spacing: [0.3, 0.45], boughs: [5, 7],

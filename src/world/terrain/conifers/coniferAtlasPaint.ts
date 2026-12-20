@@ -380,7 +380,8 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
   // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
   drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
-  drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
+  // Muted orange-brown plates: the Sierra pine's long bare trunk carries this tile in plain view.
+  drawBark(c, BARK.pine, 7625, srgb(0xa07a5c), srgb(0x3a2619), 5)
   // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
   drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
   drawLeafSpray(c, SPRAY.alder, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })

@@ -79,7 +79,7 @@ export function riparianTree(kind: RiparianKind, seed: number, limit: number): B
 function aspen(seed: number, limit: number): BufferGeometry {
   const random = rng(seed * 7919 + 101)
   const out = new MeshOut()
-  const top = 15.5, crownBase = top * 0.4
+  const top = 15.5, crownBase = top * 0.3
   const whole: Crown = { center: v3(0, (crownBase + top) / 2, 0), radius: v3(3.0, (top - crownBase) / 2 + 0.4, 3.0) }
   // A slender, slightly sinuous stem: pale and bare to half its height.
   const sway = () => (random() - 0.5) * 0.35
@@ -87,11 +87,11 @@ function aspen(seed: number, limit: number): BufferGeometry {
   trunk(out, stem, [0.56, 0.46, 0.36, 0.25, 0.14, 0.04], 'aspen', 7, 0.95)
   // Small lobes up the upper stem, alternating sides, so the crown is narrow and broken.
   const lobes: Crown[] = []
-  const n = 8
+  const n = 9
   for (let i = 0; i < n; i++) {
     const y = lerp(crownBase + 1.2, top - 1.2, i / (n - 1)) + (random() - 0.5) * 0.6
     const a = i * 2.4 + random(), d = lerp(0.4, 1.1, random()) * (1 - 0.4 * i / n)
-    const r = lerp(1.8, 2.5, random()) * (1 - 0.3 * i / n)
+    const r = lerp(2.0, 2.7, random()) * (1 - 0.35 * i / n)
     const c = add(along(stem, y), v3(Math.cos(a) * d, 0, Math.sin(a) * d))
     lobes.push({ center: c, radius: v3(r, r * lerp(0.7, 0.9, random()), r) })
   }
