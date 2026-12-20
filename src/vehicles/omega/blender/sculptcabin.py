@@ -116,7 +116,7 @@ def tub_liner(build_id):
     }[build_id]
 
     def ring(half, back, front, z, front_half, rear_half, shoulder=None,
-             front_shoulder=None, front_notch=None):
+             front_shoulder=None, front_notch=None, notch_extent=(0.770, 0.779)):
         # Right side from tail to nose. Match its stations on the other side.
         lower = z if shoulder is None else shoulder
         tail_half = rear_half if end is None else half
@@ -132,10 +132,9 @@ def tub_liner(build_id):
             front_half, front_z = (front_half, z) if front_shoulder is None else front_shoulder
             side.extend([(half, 0.57, z), (front_half, 0.65, front_z)])
             notch_half = front_half if front_notch is None else front_notch
-            # Carry the deeper relief behind the tread and recover the
-            # original pedal-side width before its aft edge at y=0.7815.
-            side.extend([(notch_half, 0.750, front_z), (notch_half, 0.770, front_z),
-                         (front_half, 0.779, front_z)])
+            notch_end, recovery = notch_extent
+            side.extend([(notch_half, 0.750, front_z), (notch_half, notch_end, front_z),
+                         (front_half, recovery, front_z)])
         else:
             front_z = z
         side.append((front_half, front, front_z))
@@ -150,23 +149,34 @@ def tub_liner(build_id):
     outer_side = [ring(*outer, recess)]
     inner_side = [ring(*inner, recess - 0.027)]
     if tracks:
-        # The low bevel clears the nominal rocked pod. Flare above it before
-        # the pedal's lower edge, then keep the notch behind the pedal to
-        # clear the higher bump contact through both skins.
-        outer_side.append(ring(*outer, recess, front_shoulder=(0.538, -0.400)))
-        inner_side.append(ring(*inner, recess - 0.027, front_shoulder=(0.524, -0.398)))
-        outer_side.append(ring(*outer, recess, front_shoulder=(0.568, -0.372), front_notch=0.532))
-        inner_side.append(ring(*inner, recess - 0.027, front_shoulder=(0.557, -0.372), front_notch=0.518))
+        # Recover the wall before the aft tread (y=0.7815) at the lower lip.
+        # The raked pad sits farther forward higher up, so the notch can
+        # follow the belt toward the nose and narrow across the top.
+        for rings, floor, rear_half, low, shelf, above_pad, notch in [
+            (outer_side, outer, recess, (0.538, -0.400), 0.560, 0.544, 0.532),
+            (inner_side, inner, recess - 0.027, (0.524, -0.398), 0.554, 0.534, 0.518),
+        ]:
+            rings.append(ring(*floor, rear_half, front_shoulder=low))
+            for height, width, notch_extent in [
+                (-0.372, shelf, (0.770, 0.779)),
+                (-0.354, shelf, (0.773, 0.780)),
+                (-0.305, shelf, (0.785, 0.795)),
+                (-0.295, above_pad, (0.785, 0.795)),
+            ]:
+                rings.append(ring(*floor, rear_half, front_shoulder=(width, height),
+                                  front_notch=notch, notch_extent=notch_extent))
     has_shoulder = build_id in ("standard", "tracks")
     if has_shoulder:
         # Hold the lower width through the deeper inward swing at mid-height,
         # then flare to the sill. The forward floor vertices are shared.
         outer_side.append(ring(*outer, recess, shoulder=-0.230,
-                               front_shoulder=(0.568, -0.150) if tracks else None,
-                               front_notch=0.532 if tracks else None))
+                               front_shoulder=(0.544, -0.150) if tracks else None,
+                               front_notch=0.532 if tracks else None,
+                               notch_extent=(0.785, 0.795) if tracks else (0.770, 0.779)))
         inner_side.append(ring(*inner, recess - 0.027, shoulder=-0.225,
-                               front_shoulder=(0.557, -0.150) if tracks else None,
-                               front_notch=0.518 if tracks else None))
+                               front_shoulder=(0.534, -0.150) if tracks else None,
+                               front_notch=0.518 if tracks else None,
+                               notch_extent=(0.785, 0.795) if tracks else (0.770, 0.779)))
     loft("tub__cabin__liner", [
         *outer_side,
         ring(0.790, rear, 1.07, 0.439, 0.790, 0.790),
