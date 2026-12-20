@@ -81,17 +81,27 @@ export function buttressHeight(b: Buttress, local: Pt): number {
   const along = -dx * nz + dz * nx
   const half = b.width / 2
   if (Math.abs(along) > half + 260 || dx * nx + dz * nz > 80) return -Infinity
-  // Distance behind the face; the face bows out and carries one broad rib.
+  // Distance behind the face; the face bows out and carries a primary broad rib plus
+  // secondary upper vertical dihedral ribs (kept off the shelter foot so the carved mouth stays clean).
   const rib = l.ribDepth * (1 - smooth(l.ribWidth * .25, l.ribWidth * .5, Math.abs(along - l.ribAt)))
-  const t = -(dx * nx + dz * nz) + l.bow * along * along - rib
-  if (t > b.depth + 260) return -Infinity
+  const baseT = -(dx * nx + dz * nz) + l.bow * along * along - rib
+  if (baseT > b.depth + 260) return -Infinity
+  // Upper dihedral vertical ribs & recessed chimneys kick in above the shelter's lower apron.
+  const ribPhase = along / 26
+  const ribFrac = ribPhase - Math.floor(ribPhase)
+  const dihedral = 1 - 2 * Math.abs(ribFrac - .5)
+  const upperRib = (dihedral * dihedral - .42) * 9.5 * smooth(12, 34, baseT)
+  const t = baseT - upperRib
   const apron = 26, apronH = .42 * apron
   let face: number
   if (t < -apron) face = 0
   else if (t < 0) { const u = 1 + t / apron; face = apronH * u * Math.sqrt(u) }
   else face = apronH + 3.2 * t
+  // One horizontal exfoliation bench on the upper face for angular Yosemite shelf structure.
+  const benchAt = b.height * .54
+  face = Math.min(face, Math.max(benchAt, apronH + 3.2 * (t - 10)))
   // Crest: a prow plateau about 56 m across (wide enough for 16 m sampling) at the outer
-  // end, a steep drop off its outer side, and a two-slope descent across the rest.
+  // end, a steep drop off its outer side, and a stepped crenellated descent across the rest.
   const plateau = 28, low = Math.sign(-l.prowAt) || 1
   const d = (along - l.prowAt) * low
   let crest: number
@@ -100,7 +110,9 @@ export function buttressHeight(b: Buttress, local: Pt): number {
   else {
     const u = clamp((d - plateau) / Math.max(1, b.width - 2 * plateau))
     const descent = u < l.shoulder ? .3 * u / l.shoulder : .3 + .7 * (u - l.shoulder) / (1 - l.shoulder)
-    crest = b.height * (1 - l.lowFrac * descent)
+    // Stepped angular granite crown notches along the buttress skyline.
+    const notch = Math.sin(u * Math.PI * 5.0) * .042 + Math.cos(u * Math.PI * 9.0) * .022
+    crest = b.height * (1 - l.lowFrac * descent + notch * smooth(.08, .25, u) * (1 - smooth(.82, 1, u)))
   }
   crest *= 1 - .18 * clamp(t / b.depth)
   const flank = crest - 1.7 * Math.max(0, Math.abs(along) - half)

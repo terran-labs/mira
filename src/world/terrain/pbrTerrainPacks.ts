@@ -719,3 +719,93 @@ export function pbrShoreBoulderSurface(p: GroundNode, normal: GroundNode, stoneA
 
   return { colour, normalDelta: normRough.xyz, roughness: normRough.w }
 }
+
+/**
+ * Triplanar KTX2 PBR shading for monumental 3D Yosemite granite outcroppings (`SierraOutcroppings.ts`, #762).
+ * Reuses the shared 1-binding 8-layer Alpine KTX2 array (Layers 0/1 albedo + 4/5 normal/roughness + subtle
+ * Layer 3 lichen/soil hint) with `#784` seam-shifted UVs and zero extra downloads or VRAM.
+ * Matches `pbrAlpineTerrainSurface` cliff tones so 3D spurs, monoliths and hillside shelves knit seamlessly
+ * into the surrounding granite walls while carrying base contact AO and snow/ice on flat upper ledges.
+ */
+export function pbrOutcropSurface(
+  p: GroundNode,
+  normal: GroundNode,
+  outcropAo: GroundNode,
+  snowLine: GroundNode,
+  zoneTopU: GroundNode,
+): {
+  colour: GroundNode
+  normalDelta: GroundNode
+  roughness: GroundNode
+} {
+  const packNode = runtimeFor('alpine').node
+  const colour = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const dist = cameraPosition.distance(p).toVar()
+    const closeFade = float(1).sub(smoothstep(45, 220, dist))
+
+    // Dual-scale granite cliff + weathered boulder sampling so 15–50 m crags read crisply from 600 m down to 6 m.
+    const pMacro = vec3(pS).mul(0.024)
+    const pMed = vec3(pS).mul(0.095)
+    const cliffMacro = triAlbedoFn(packNode, pMacro, w, int(LAYER_CLIFF_ALBEDO)).toVar()
+    const boulderMed = triAlbedoFn(packNode, pMed, w, int(LAYER_BOULDER_ALBEDO)).toVar()
+    const macroLuma = luma(cliffMacro).toVar()
+    const medLuma = luma(boulderMed).toVar()
+
+    const combinedRaw = mix(cliffMacro, boulderMed, float(0.38).add(closeFade.mul(0.22))).toVar()
+    const graniteBase = toGranite(combinedRaw).mul(vec3(1.06, 1.04, 1.00)).toVar()
+    const fracture = smoothstep(0.14, 0.44, macroLuma.mul(0.55).add(medLuma.mul(0.45)))
+    const freshFace = smoothstep(0.36, 0.72, medLuma.mul(0.65).add(macroLuma.mul(0.35)))
+    const crownLift = smoothstep(0.32, 0.88, up.y).mul(0.08)
+
+    const cliffTone = graniteBase
+      .mul(mix(vec3(0.42, 0.44, 0.48), vec3(1.42, 1.39, 1.35), fracture))
+      .mul(float(1).add(crownLift))
+      .add(vec3(0.032, 0.030, 0.027).mul(freshFace))
+
+    // Subtle olive-grey mountain lichen on lower-elevation sheltered ledges below the snowline.
+    const belowSnow = float(1).sub(smoothstep(float(snowLine).sub(50), float(snowLine).add(25), float(p.y)))
+    const turfHint = sampleAlbedo2D(packNode, vec2(pS.x, pS.z).mul(0.22), int(LAYER_TURF_ALBEDO))
+    const lichen = smoothstep(0.20, 0.72, up.y).mul(smoothstep(0.20, 0.46, medLuma)).mul(belowSnow).mul(0.15)
+    const dryStone = mix(cliffTone, turfHint.mul(vec3(0.46, 0.58, 0.36)), lichen)
+
+    // Strong grounded base contact AO + subtle soil/talus creep right at the buried root below snowline.
+    const seam = smoothstep(0.0, 1.0, float(outcropAo).add(medLuma.sub(0.25).mul(0.14)))
+    const underShade = float(0.64).add(float(0.36).mul(smoothstep(-0.35, 0.45, up.y)))
+    const aoFactor = float(0.34).add(seam.mul(underShade).mul(0.66))
+    const footSoil = float(1).sub(smoothstep(0.02, 0.24, float(outcropAo))).mul(belowSnow).mul(0.36)
+    const grounded = mix(dryStone, color(0x3a382d), footSoil).mul(aoFactor)
+
+    // Crisp alpine snow / frost resting on flat upward benches and tabular monolith tops above snowline.
+    const lee = up.x.mul(0.49).sub(up.z.mul(0.87))
+    const drift = float(p.y).sub(float(snowLine)).div(max(float(120), float(zoneTopU)))
+      .add(lee.mul(0.035))
+      .add(macroLuma.sub(0.26).mul(0.18))
+    const snowMask = smoothstep(-0.045, 0.045, drift).mul(smoothstep(0.54, 0.84, up.y))
+    const snowTone = mix(color(0xc5cdd4), color(0xf5f3ea), smoothstep(0.12, 0.42, macroLuma))
+    return mix(grounded, snowTone, snowMask)
+  })()
+
+  const normRough = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const dist = cameraPosition.distance(p).toVar()
+    const normalFade = float(1).sub(smoothstep(450, 1050, dist))
+    const closeFade = float(1).sub(smoothstep(45, 220, dist))
+
+    const nMacro = triNormalRoughFn(packNode, vec3(pS).mul(0.024), up, w, int(LAYER_CLIFF_NORM)).toVar()
+    const nMed = triNormalRoughFn(packNode, vec3(pS).mul(0.095), up, w, int(LAYER_BOULDER_NORM)).toVar()
+    const normalDelta = nMacro.xyz.mul(1.05).add(nMed.xyz.mul(float(0.65).add(closeFade.mul(0.35)))).mul(normalFade)
+
+    const drift = float(p.y).sub(float(snowLine)).div(max(float(120), float(zoneTopU)))
+    const snowMask = smoothstep(-0.045, 0.045, drift).mul(smoothstep(0.54, 0.84, up.y))
+    const baseRough = mix(nMacro.w, nMed.w, 0.48).clamp(0.74, 0.96)
+    const roughness = max(float(0.56), baseRough.sub(snowMask.mul(0.14)))
+    return vec4(normalDelta, roughness)
+  })()
+
+  return { colour, normalDelta: normRough.xyz, roughness: normRough.w }
+}

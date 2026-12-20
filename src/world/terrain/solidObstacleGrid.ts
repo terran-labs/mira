@@ -159,13 +159,17 @@ export class SolidObstacleGrid {
 export function buildSolidObstacleGrid(
   data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'size' | 'seed'>,
   springs: boolean,
-  extraObstacles?: readonly TerrainStaticObstacle[],
+  ...extraObstacleLists: readonly (readonly TerrainStaticObstacle[] | undefined)[]
 ): SolidObstacleGrid {
   const trees = data.trees
   const slots = data.treeOriginalSlots
   const seed = data.seed
   const treeCount = Math.floor(trees.length / TREE_STRIDE)
-  const extraCap = extraObstacles ? extraObstacles.length : 0
+  let extraCap = 0
+  for (let l = 0; l < extraObstacleLists.length; l++) {
+    const list = extraObstacleLists[l]
+    if (list) extraCap += list.length
+  }
   const maxCap = treeCount + extraCap
   const xs = new Float32Array(maxCap)
   const zs = new Float32Array(maxCap)
@@ -185,7 +189,9 @@ export function buildSolidObstacleGrid(
     n++
   }
 
-  if (extraObstacles) {
+  for (let l = 0; l < extraObstacleLists.length; l++) {
+    const extraObstacles = extraObstacleLists[l]
+    if (!extraObstacles) continue
     for (let i = 0; i < extraObstacles.length; i++) {
       const o = extraObstacles[i]
       if (o.airOnly || o.radius <= 0) continue
