@@ -175,21 +175,36 @@ html .mira-shell.exploration-ui.is-playing .exit-confirm strong {
   text-shadow: 0 1px 10px color-mix(in srgb, var(--world-sea, #58ecd8) 25%, transparent);
 }
 html .mira-shell.exploration-ui.is-playing .exit-confirm-actions {
-  gap: 12px;
-  margin-top: 10px;
+  gap: 14px;
+  margin-top: 12px;
 }
+/* Outrank glass.css's 30 px .panel-action rule so Leave World and Eject buttons stay comfortably large (#786). */
+html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]),
 html .mira-shell.exploration-ui.is-playing .exit-confirm button {
-  padding: 10px 24px;
-  border-color: color-mix(in srgb, var(--world-air, rgb(255 255 255)) 32%, rgb(255 255 255 / .24));
+  height: auto;
+  min-height: 54px;
+  min-width: 128px;
+  padding: 14px 28px;
+  border-radius: 14px;
+  font: 500 15px/1.25 system-ui, sans-serif;
+  letter-spacing: .04em;
+  white-space: nowrap;
   transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
 }
+html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]):not(.is-danger),
+html .mira-shell.exploration-ui.is-playing .exit-confirm button:not(.is-danger) {
+  border-color: color-mix(in srgb, var(--world-air, rgb(255 255 255)) 32%, rgb(255 255 255 / .24));
+}
+html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action.exit-leave:not([hidden]),
 html .mira-shell.exploration-ui.is-playing .exit-confirm button.exit-leave {
+  font-weight: 600;
   background: linear-gradient(135deg,
     color-mix(in srgb, var(--world-land, #8fb4c8) 24%, rgb(255 255 255 / .06)),
     color-mix(in srgb, var(--world-sea, #58ecd8) 20%, rgb(255 255 255 / .04)));
   border-color: color-mix(in srgb, var(--world-sea, #58ecd8) 58%, rgb(255 255 255 / .36));
 }
-html .mira-shell.exploration-ui.is-playing .exit-confirm button:hover {
+html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]):not(.is-danger):hover,
+html .mira-shell.exploration-ui.is-playing .exit-confirm button:not(.is-danger):hover {
   border-color: color-mix(in srgb, var(--world-land, #8fb4c8) 65%, white);
   box-shadow: 0 0 14px color-mix(in srgb, var(--world-sea, #58ecd8) 24%, transparent);
 }
@@ -213,6 +228,14 @@ html .mira-shell.exploration-ui.is-playing .report-body {
   gap: 12px;
   padding: 20px 28px 26px;
 }
+html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .report-sheet button.panel-action:not([hidden]) {
+  height: auto;
+  min-height: 50px;
+  padding: 12px 22px;
+  border-radius: 14px;
+  font: 500 14.5px/1.25 system-ui, sans-serif;
+  letter-spacing: .04em;
+}
 
 /* Search Mira opened in play (#lobby-spotlight) */
 html .mira-shell.exploration-ui.is-playing #lobby-spotlight[open] {
@@ -233,6 +256,15 @@ html .mira-shell.exploration-ui.is-playing .in-play-about {
   html .mira-shell.exploration-ui.is-playing .exit-confirm-card {
     min-width: min(320px, 100%);
     padding: 28px 26px 26px;
+  }
+  html .mira-shell.exploration-ui.is-playing .exit-confirm-actions {
+    gap: 12px;
+  }
+  html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]),
+  html .mira-shell.exploration-ui.is-playing .exit-confirm button {
+    min-height: 54px;
+    min-width: 112px;
+    padding: 14px 22px;
   }
   html .mira-shell.exploration-ui.is-playing dialog:is(.play-help-dialog, .color-palette-dialog, .creator-portal).modal-card {
     padding: 24px 22px 26px;
