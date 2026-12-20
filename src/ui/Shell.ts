@@ -5265,7 +5265,7 @@ export class Shell implements System {
       section?.append(cfgPicker)
     }
     const tintControls = createTintControls({
-      initial: this.tintTransition?.current ?? tintFor(this.choice),
+      initial: this.tintTransition ? this.currentColors() : tintFor(this.choice),
       onColor: (key, value) => this.setTint(key, value),
       onRandomize: () => this.randomizeTint(),
       onOpenPalette: () => this.openColorPalette(),
