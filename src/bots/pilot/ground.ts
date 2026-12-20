@@ -98,6 +98,15 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
       }
       // Told mid manoeuvre that there is nothing safe behind: stop backing up at once.
       if (goal.noReverse) reverseTime = 0
+      else if (goal.reverse && reverseTime <= 0) {
+        // Immediate short reverse requested by Mind (e.g. nosed against a trunk or boxed in ahead),
+        // braking briefly first if still rolling forward.
+        const v0 = pose ? pose.linvel : vehicle.body.linvel()
+        const flat0 = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
+        const fwdSpd0 = (v0.x * fwdX + v0.z * fwdZ) / flat0
+        reverseTime = 0.75
+        brakeTime = fwdSpd0 > 0.8 ? 0.16 : 0
+      }
       if (reverseTime > 0) {
         reverseTime -= dt
         steer = approach(steer, clamp(-error * INV_FULL_LOCK), 3 * dt); throttle = 0

@@ -84,6 +84,7 @@ import { MarsRocks } from './MarsRocks'
 import { SierraOutcroppings } from './SierraOutcroppings'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
+import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
 import { coniferDeepCrowns } from './conifers/coniferForest'
 
@@ -299,6 +300,11 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
   private staticObstacleOutcroppings = false
+  private solidObstacleGrid: SolidObstacleGrid | null = null
+  private solidObstacleGridVer = -1
+  private solidObstacleGridSprings = false
+  private solidObstacleGridRocks = false
+  private solidObstacleGridOutcroppings = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
   private landmarksArches = false
@@ -1850,6 +1856,36 @@ export class ProceduralTerrain implements Terrain {
     this.staticObstacleMarsRocks = marsRocksOn
     this.staticObstacleOutcroppings = outcroppingsOn
     return obs
+  }
+
+  forEachSolidObstacleNear(
+    x: number,
+    z: number,
+    queryRadius: number,
+    visit: (ox: number, oz: number, radius: number) => void,
+  ): void {
+    const springs = Boolean(scenerySpringPhysics.value)
+    const rocksOn = this.marsRocks.active
+    const outcroppingsOn = this.sierraOutcroppings.active
+    if (
+      !this.solidObstacleGrid
+      || this.solidObstacleGridVer !== this.version
+      || this.solidObstacleGridSprings !== springs
+      || this.solidObstacleGridRocks !== rocksOn
+      || this.solidObstacleGridOutcroppings !== outcroppingsOn
+    ) {
+      this.solidObstacleGrid = buildSolidObstacleGrid(
+        this.data,
+        springs,
+        rocksOn ? this.marsRocks.obstacles() : undefined,
+        outcroppingsOn ? this.sierraOutcroppings.obstacles() : undefined,
+      )
+      this.solidObstacleGridVer = this.version
+      this.solidObstacleGridSprings = springs
+      this.solidObstacleGridRocks = rocksOn
+      this.solidObstacleGridOutcroppings = outcroppingsOn
+    }
+    this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)
   }
 
   /**

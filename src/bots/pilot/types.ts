@@ -83,6 +83,11 @@ export interface DriveGoal {
    * would reverse out of trouble must find another way: the mind can see behind, it cannot.
    */
   noReverse?: boolean
+  /**
+   * Ask a ground pilot to back away immediately (for example, nosed against a tree trunk or
+   * boxed in ahead) instead of waiting for the 1.5 s progress check. Ignored when `noReverse` is set.
+   */
+  reverse?: boolean
   /** Ask for the vehicle's special mode (buggy wings, jet forward flight) where the pilot supports it. */
   special?: boolean
   /** Aircraft only: hold winged forward flight through turns and passes (requires stopWithin undefined). */
