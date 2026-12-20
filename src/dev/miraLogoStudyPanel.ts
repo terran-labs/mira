@@ -31,8 +31,8 @@ const toSine = (degrees: number) => Math.sin(degrees * Math.PI / 180)
 /** Starting points for the owner's flat hand-framed Tropic view (#747, 16 December 2026). */
 const FRAMING_PRESETS: Record<string, Record<string, number>> = {
   // Each preset sets both dissolve edges, so none inherits the last one's lower edge.
-  'Owner target': { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.14, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.35, 'lobby.logo.planeFadeTop': 7, 'lobby.logo.planeFade': 0.05 },
-  Gentle: { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.22, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.25, 'lobby.logo.planeFadeTop': 6, 'lobby.logo.planeFade': 0.05 },
+  'Owner target': { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.14, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.35, 'lobby.logo.planeFadeTop': 7, 'lobby.logo.planeFade': 0.12 },
+  Gentle: { 'lobby.select.framing': 1, 'lobby.select.pitch': 0.22, 'lobby.select.zoom': 1, 'lobby.select.yawMax': 0.25, 'lobby.logo.planeFadeTop': 6, 'lobby.logo.planeFade': 0.12 },
   // Before ended the dissolve 1.4 degrees above the plane; the nearest the control reaches is its least span under it.
   Before: { 'lobby.select.framing': 0, 'lobby.logo.planeFadeTop': 19, 'lobby.logo.planeFade': 0.01 },
 }
