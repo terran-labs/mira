@@ -39,7 +39,7 @@ import { cutCockpit } from './vehicleCutout'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
-import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
+import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
 
@@ -446,9 +446,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
-  const lakeLook = alpineAscentLake ? alpineLakeLook : null
-  const sierra = canopyBed ? sierraLakeLook : null
-  const extinction = lakeLook ? negInvClarity1.mul((sierra ?? lakeLook).extinction) : negInvClarity1
+  const clearLook = alpineAscentLake ? clearLakeOptics : null
+  const calm = canopyBed ? calmLakeOptics : null
+  const extinction = clearLook ? negInvClarity1.mul((calm ?? clearLook).extinction) : negInvClarity1
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
@@ -490,7 +490,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const sz = float(0).toVar()
     const crest = float(0).toVar()
     const lost = float(0).toVar()
-    const lakeRipple = sierra ? vec3(0).toVar() : null
+    const lakeRipple = calm ? vec3(0).toVar() : null
 
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
     If(anySwell.greaterThan(0.0001), () => {
@@ -585,12 +585,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
           const r = lakeRipple ? slot.toConst() : slot
           cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
-          if (lakeRipple && rippleAmplitude && sierra) {
+          if (lakeRipple && rippleAmplitude && calm) {
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
             If(frontFacing.and(i.greaterThanEqual(longEnd - 2)), () => {
               const resolvedSlope = slope.mul(keep).toConst()
-              const shortFootprint: THREE.Node<'float'> = sierra.rippleFootprint(cg.x.mul(0.5), invFootprint)
+              const shortFootprint: THREE.Node<'float'> = calm.rippleFootprint(cg.x.mul(0.5), invFootprint)
               const shortKeep = shortFootprint.mul(keep)
                 .mul(sharedNoise.mul(0.22).add(0.76).clamp(0.5, 1)).toConst()
               If(resolvedSlope.greaterThan(0.001).and(shortKeep.greaterThan(0.001)), () => {
@@ -706,7 +706,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
       if (glacialGravel) {
-        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(sierraLakeLook.foamKeep)) })
+        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(calmLakeOptics.foamKeep)) })
       }
 
       // Water body lagoon-to-deep palette.
@@ -727,9 +727,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Toksvig roughness AA + gentle distance sheen floor.
       const baseR = float(0.05).add(foam.mul(0.6)).add(smoothstep(80, 900, dist).mul(0.04)).clamp(0.04, 1).toConst()
       const filtered = filteredRoughness(baseR, lost)
-      const lakeGust = sierra ? sierra.gustAt(p.xz).toVar() : float(0)
-      // The Sierra lake's roughness stays within what its ripples have, by the gust bands (alpineLakeLook, #762).
-      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(sierraLakeLook.roughnessCeiling(lakeGust)), filtered) : filtered).toConst()
+      const lakeGust = calm ? calm.gustAt(p.xz).toVar() : float(0)
+      // The Sierra lake's roughness stays within what its ripples have, by the gust bands (calmOptics.ts, #762).
+      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(calmLakeOptics.roughnessCeiling(lakeGust)), filtered) : filtered).toConst()
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.
       const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
 
@@ -739,7 +739,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
       ) : zeroVec2
-      const lakeNormal = sierra ? sierra.reflectionNormal(upNormal, depth, lakeGust, lakeSlope) : upNormal
+      const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope) : upNormal
       const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough)).toConst()
@@ -754,8 +754,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         ambientSky.assign(vec3(0.28, 0.34, 0.42).mul(day))
       })
 
-      if (sierra && glacialGravel) {
-        const land = sierra.landscape(p, rawReflect, xz => {
+      if (calm && glacialGravel) {
+        const land = calm.landscape(p, rawReflect, xz => {
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
@@ -765,15 +765,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const f1 = float(1).sub(NdotV).toConst()
       const f2 = f1.mul(f1).toConst()
       const f90 = max(float(1).sub(reflectionRough), float(0.04))
-      const fresnel = (sierra
-        ? sierra.fresnel(lakeNormal.dot(viewDir), depth, f90)
+      const fresnel = (calm
+        ? calm.fresnel(lakeNormal.dot(viewDir), depth, f90)
         : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
-      const lakeBody = sierra ? sierra.body(aboveCol, depth, foam) : aboveCol
-      const bodyWithGravel = sierra && glacialGravel ? sierra.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
-        : lakeLook ? lakeLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
+      const lakeBody = calm ? calm.body(aboveCol, depth, foam) : aboveCol
+      const bodyWithGravel = calm && glacialGravel ? calm.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
+        : clearLook ? clearLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = smoothstep(0, 0.08, sunDir.y)
       // Add only resolved fine slopes to the existing swell normal. As with the cube
@@ -819,10 +819,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         sunSpec = sp
       }
 
-        const glint = sierra ? sunSpec.mul(sierra.glint(depth, lakeGust)) : lakeLook ? sunSpec.mul(lakeLook.glint) : sunSpec
+        const glint = calm ? sunSpec.mul(calm.glint(depth, lakeGust)) : clearLook ? sunSpec.mul(clearLook.glint) : sunSpec
         const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint)
         const foamOp = foam.mul(0.9).toConst()
-        const opticalGrazing = lakeLook ? lakeLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
+        const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
         out.assign(vec4(rgb, alpha))

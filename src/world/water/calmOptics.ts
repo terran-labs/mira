@@ -52,12 +52,20 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
   return mix(matrix, mineral.mul(grit.mul(gritShare).add(1)), detail)
 }
 
-export const sierraLakeLook = {
+/**
+ * Calm-water optics (#762): what a sheltered lake, cove or lagoon does that the open sea's swell
+ * hides. Gust bands that bend instead of ruling the glitter, a roughness ceiling bounded by the
+ * ripples it actually has, sharper reflection slopes, the shore landscape traced in reflection
+ * from the bed and canopy height map (canopyBed.ts), a near-dielectric Fresnel, a slight green
+ * lift in the body and the bed's gravel through clear shallows. Core water: any surface built as a
+ * calm lake uses it (surface.ts, mobileSea.ts); `glacial` picks the basin's granite gravel.
+ */
+export const calmLakeOptics = {
   // #762: 0.49 left the submerged shelves so clear that the terrain's 4 m planes read through
   // the water; absorption now takes over a little sooner while the margin stays clear.
   extinction: 0.6,
   /**
-   * The Sierra lake is drawn as a 'sea' surface, so it inherits the ocean's spill foam, roll lines
+   * A calm lake is drawn as a 'sea' surface, so it inherits the ocean's spill foam, roll lines
    * and wind caps. A calm mountain lake has none of those (#762, the owner's reference): keep only
    * a faint trace, enough for a lap at a sandy edge, and none of the pale curves and blotches.
    */
@@ -76,7 +84,7 @@ export const sierraLakeLook = {
    * drew a ruled edge across the sun's glitter on a lake 200 m across. Here their coordinates are
    * warped by slow crossing sines (about 40 m of bend over 120 to 230 m), and a third slow field
    * fades them in and out along their length. Sines, not noise: a few ALU on phones. The sea keeps
-   * gustBandsAt unchanged; only the Sierra lake's two call sites use this.
+   * gustBandsAt unchanged; only calm lake surfaces use this.
    */
   gustAt(xz: N): N {
     const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y)).toVar()
@@ -266,8 +274,8 @@ export const sierraLakeLook = {
   },
 }
 
-/** Optical terms used by the authored lake's material. */
-export const alpineLakeLook = {
+/** Optical terms of clear still water: a longer clear path, a brighter glint and the bed's gravel. */
+export const clearLakeOptics = {
   // Clearer water retains more of the existing bed along the same optical path.
   extinction: 0.67,
   glint: 1.18,

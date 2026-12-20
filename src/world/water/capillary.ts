@@ -1,0 +1,53 @@
+/**
+ * Capillary wind ripples (#762, the owner's reference frame): the fine, crisp wavelets a breeze
+ * raises on calm water, about 0.18, 0.45 and 1.1 m from crest to crest. They are what break a
+ * lake's reflection into hundreds of thin horizontal slivers; without them calm water reads as
+ * glossy swells. Three octaves of sines, each a little off the wind (so their crests cross, as
+ * a breeze's do), its phase bent by slow sines so no crest runs straight. Foreshortening at a low
+ * sight line stretches them along the view into the slivers. Each octave fades out before one
+ * pixel spans a quarter of its wavelength, so far water never shimmers.
+ *
+ * Calm water gets them whole; rivers some; the open sea less as its wind rises, keeping its swell.
+ * A few ALU a pixel, desktop water only (surface.ts); phones draw mobileSea.ts.
+ */
+import { cos, float, sin, smoothstep, vec2 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+export const waterCapillary = defineParam<number>({
+  id: 'water.capillary', label: 'Capillary wind ripples', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
+/** Wavelength (m), slope amplitude and turn off the wind (radians) of each octave. */
+export const CAPILLARY_OCTAVES: readonly { wavelength: number; slope: number; turn: number }[] = [
+  { wavelength: 0.18, slope: 0.05, turn: 0.32 },
+  { wavelength: 0.45, slope: 0.065, turn: -0.41 },
+  { wavelength: 1.1, slope: 0.075, turn: 0.14 },
+]
+
+/**
+ * The capillary slope (d height / dx, d height / dz) at world `xz`, for a wind toward `wind`
+ * (unit, xz), at `time` seconds, on a pixel `footprint` metres across, scaled by `calm` (0 none,
+ * 1 a calm lake's whole set) and `gain` (water.capillary).
+ */
+export function capillarySlope(xz: N, wind: N, time: N, footprint: N, calm: N, gain: N): N {
+  const out = vec2(0).toVar()
+  for (const { wavelength, slope, turn } of CAPILLARY_OCTAVES) {
+    const c = Math.cos(turn), s = Math.sin(turn)
+    const dir = vec2(wind.x.mul(c).sub(wind.y.mul(s)), wind.x.mul(s).add(wind.y.mul(c))).toVar()
+    const k = (2 * Math.PI) / wavelength
+    // Deep-water dispersion with surface tension: capillaries run a little faster than gravity waves.
+    const omega = Math.sqrt(9.81 * k + (0.074 / 1000) * k * k * k)
+    const along = xz.x.mul(dir.x).add(xz.y.mul(dir.y))
+    const across = xz.y.mul(dir.x).sub(xz.x.mul(dir.y))
+    const bend = sin(across.mul(k * 0.13).add(along.mul(k * 0.021))).mul(2.3)
+      .add(sin(across.mul(k * 0.047).sub(along.mul(k * 0.011)).add(1.7)).mul(3.1))
+    const phase = along.mul(k).add(bend).sub(float(time).mul(omega))
+    const resolved = float(1).sub(smoothstep(0.12, 0.25, footprint.mul(1 / wavelength)))
+    out.addAssign(dir.mul(cos(phase).mul(slope).mul(resolved)))
+  }
+  return out.mul(calm).mul(gain)
+}
