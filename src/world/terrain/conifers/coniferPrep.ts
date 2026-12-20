@@ -21,9 +21,11 @@ export function prefetchConiferPrep(deep: boolean): Promise<void> {
   let worker: Worker
   try {
     worker = new Worker(new URL('./coniferPrepWorker.ts', import.meta.url), { type: 'module' })
-  } catch {
+  } catch (error) {
+    console.warn('[conifers] prep worker could not start; trees grow on the main thread.', error)
     return Promise.resolve()
   }
+  console.info(`[conifers] prep worker started (${deep ? 'layered' : 'plain'} crowns)`)
   const current: NonNullable<typeof job> = { deep, done: Promise.resolve() }
   const started = performance.now()
   current.done = new Promise<void>(resolve => {
