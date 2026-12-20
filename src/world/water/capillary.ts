@@ -33,8 +33,8 @@ export const CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
   { wavelength: 0.45, slope: 0.1, turn: -0.24 },
   { wavelength: 1.1, slope: 0.11, turn: 0.08 },
 ]
-/** The phone's share (mobileSea.ts): the longest octave alone, within its shader budget. */
-export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [CAPILLARY_OCTAVES[2]]
+/** The phone's share (mobileSea.ts): the 0.45 m octave alone (the 1.1 m one drew ruled bands toward the horizon). */
+export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [CAPILLARY_OCTAVES[1]]
 
 /**
  * The capillary slope (d height / dx, d height / dz) at world `xz`, for a wind toward `wind`
