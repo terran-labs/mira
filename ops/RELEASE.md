@@ -66,10 +66,11 @@ No rebuild between beta and production: the bytes the owner approved are the byt
   share card on beta.mira.cc, an Updates notice that never sends testers to production). Nothing
   in the frozen copy is edited for beta. `--staging` (a check-only deploy) still marks its copy
   "[staging]" with a robots file; a beta never does.
-- **The owner plays on beta.mira.cc.** Every beta deploy resets occupied beta rooms: tell the
-  Foreman before one goes out, so the owner is not dropped mid-test. Automated checks use their
-  own room names; a check that fills the public room (the full-room look) runs on a local Worker
-  only, never on beta.mira.cc.
+- **Never hold back a beta deploy for active players.** Owner standing order (20 December 2026):
+  never hold back a public beta deploy to `beta.mira.cc` because a player is in it. Keep
+  active-player caution for production (`mira.cc`) deploys only. Automated checks still use
+  private room names; a check that fills the public room (the full-room look) runs on a local
+  Worker only, never on `beta.mira.cc`.
 - **The fingerprint.** A beta records a sha256 over everything its frozen copy would deploy: each
   file under dist/, both wrangler configs, and the Worker script wrangler bundles from the copy's
   own server code (which takes in the dependencies and bundler too, since a frozen copy links the
