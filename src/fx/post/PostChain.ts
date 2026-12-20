@@ -2741,9 +2741,9 @@ export class PostChain {
         const gather = (count: number, split: boolean) => {
           const invSamples = 1 / (count * count)
           const invCount = 1 / count
-          Loop(count, ({ i: yi }) => {
+          Loop({ start: 0, end: count, type: 'int', condition: '<', name: 'yi' } as never, ({ yi }: N) => {
             const oy = float(yi).add(0.5).mul(invCount).sub(0.5).toVar()
-            Loop(count, ({ i: xi }) => {
+            Loop({ start: 0, end: count, type: 'int', condition: '<', name: 'xi' } as never, ({ xi }: N) => {
               const offset = vec2(float(xi).add(0.5).mul(invCount).sub(0.5), oy)
               const at = p.add(footprint.mul(offset))
               // At the waterline, classify the texel before interpolating any sky colour.

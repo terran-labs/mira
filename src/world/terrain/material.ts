@@ -1601,8 +1601,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const f1 = float(9).toVar()
     const f2 = float(9).toVar()
     const id = float(0).toVar()
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-      Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
+    Loop(
+      { start: -1, end: 2, type: 'int', condition: '<' },
+      { start: -1, end: 2, type: 'int', condition: '<' },
+      ({ i, j }) => {
         const off = vec2(float(i), float(j))
         const h = hash2(cell.add(off)).toVar()
         const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
@@ -1610,8 +1612,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         f2.assign(min(f2, max(f1, d2)))
         id.assign(select(d2.lessThan(f1), h.x, id))
         f1.assign(min(f1, d2))
-      })
-    })
+      },
+    )
     const near: GroundNode = f1.sqrt().toVar()
     return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
   }, { at: 'vec2', size: 'float', return: 'vec3' })
