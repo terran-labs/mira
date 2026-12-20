@@ -16,7 +16,8 @@ for(const device of ['iPhone 14','iPad Pro 11 landscape']) {
   page.on('pageerror',e=>errors.push(e.message))
   await page.goto(`${serverUrl('selection-controls')}?room=selection-controls-${Date.now()}`)
   await page.locator('.boot-veil').waitFor({state:'hidden',timeout:120000})
-  await page.waitForFunction(()=>window.mira?.game.tick>25)
+  // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+  await page.waitForFunction(()=>window.mira?.shell?.galaxy?.live,null,{timeout:120000})
   const selectField=async(locator,value)=>{
    await locator.tap();await page.keyboard.press('Meta+A');await page.keyboard.type(value)
    assert.equal(await locator.inputValue(),value)

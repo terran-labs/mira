@@ -30,7 +30,8 @@ try {
     }
     const context = await browser.newContext(view), page = await context.newPage()
     await page.goto(`${base}?room=bang-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
     await page.waitForTimeout(5000)
     const times = [0.4, 0.9, 1.15, 1.35, 1.7, 2.2, 3.0, 4.0, 5.0, 6.0, 7.0, 7.8, 8.6, 9.2]

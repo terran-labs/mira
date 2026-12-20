@@ -27,7 +27,8 @@ try {
     // (with motion), never already over. Read on that frame, not after a clock.
     const atBoot = await (await waitForState(page, 'the first frame after loading', () => document.documentElement.dataset.boot === 'done' && window.mira?.shell?.galaxy && { opening: !!mira.shell.galaxy.opening }, undefined, 120)).jsonValue()
     assert.equal(atBoot.opening, !reduced, reduced ? 'reduced motion: no opening' : 'the opening plays as loading ends')
-    await waitForState(page, 'the game to run', () => window.mira?.game?.tick > 25, undefined, 120)
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await waitForState(page, 'the galaxy to run', () => window.mira?.shell?.galaxy?.live, undefined, 120)
     await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
     // 1. A world clicked while the opening plays: it goes there, and the controls are not left held back.
     if (!reduced) {

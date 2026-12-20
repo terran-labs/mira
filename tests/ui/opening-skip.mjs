@@ -15,7 +15,8 @@ import { chromium, webkit } from 'playwright-core'
 import assert from 'node:assert/strict'
 
 const base = (process.env.MIRA_URL ?? 'http://127.0.0.1:5258/').replace(/\/+$/, '') + '/'
-const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.documentElement.dataset.boot === 'done' && window.mira.shell.galaxy, null, { timeout: 120000 })
+// Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+const ready = page => page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done' && window.mira.shell.galaxy, null, { timeout: 120000 })
 /** The lobby as the player sees it: is the opening running, and is anything still held back? */
 const lobby = page => page.evaluate(() => {
   const g = window.mira.shell.galaxy

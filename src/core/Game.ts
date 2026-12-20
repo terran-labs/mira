@@ -780,9 +780,14 @@ export class Game {
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused || !this.lobbyUpdateSystems.length) return
+    if (this.paused) return
     const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
     if (!deferLobby) return
+    // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
+    // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
+    if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
+    if (this.canvas) this.setCanvasHidden(true)
+    if (!this.lobbyUpdateSystems.length) return
     const now = performance.now()
     const elapsed = this.lastLobbyTick > 0 ? now - this.lastLobbyTick : 66
     if (elapsed < 66) return

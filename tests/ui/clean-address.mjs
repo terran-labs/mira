@@ -25,7 +25,9 @@ try {
     }
   })
   const addresses = () => page.evaluate(() => window.__addresses)
-  const booted = () => page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell, null, { timeout: 120000 })
+  // Booted into the lobby (no world simulation before entry, 3a858055b: the galaxy's renderer runs)
+  // or into a world in play (its simulation runs) (#745).
+  const booted = () => page.waitForFunction(() => window.mira?.shell && (window.mira.shell.playing ? window.mira.game.tick > 10 : window.mira.shell.galaxy?.live), null, { timeout: 120000 })
   const enter = async () => {
     await page.evaluate(() => mira.shell.play())
     await page.waitForFunction(() => mira.shell.playing && window.miraNet?.connected, null, { timeout: 120000 })

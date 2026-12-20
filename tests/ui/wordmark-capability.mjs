@@ -28,7 +28,8 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 }), page = await context.newPage()
     if (init) await page.addInitScript(init)
     await page.goto(`${base}?room=cap-${name}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
     await page.keyboard.press('Shift')
     await waitForState(page, 'the name to stand in the scene', () => !!mira.shell.galaxy.wordmarkScreenBox(), undefined, 60)
@@ -49,7 +50,8 @@ try {
     const context = await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }), page = await context.newPage()
     const cdp = await context.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
     await page.goto(`${base}?room=cap-land-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.documentElement.dataset.boot === 'done', null, { timeout: 180000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 180000 })
     await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
     for (const t of [2.4, 5.2, 7.6, 8.8]) {
       await page.evaluate(t => { const g = mira.shell.galaxy; g.replayOpening(mira.params.get('lobby.intro').value); g.openingAt = t; g.wake = 2 }, t)
