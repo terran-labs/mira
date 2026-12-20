@@ -16,7 +16,7 @@ import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
-import { ResumeSession, RESUME_KEY, resumesHere } from './core/resume'
+import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
@@ -61,7 +61,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
-import { BOT_ID_BASE, isBotId } from '../shared/protocol'
+import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -333,7 +333,7 @@ async function main(): Promise<void> {
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
-    const tint = saved && resumesHere(saved, saved.room, player.kind) ? saved.colors : tintFor(choice, player.kind)
+    const tint = tintFor(choice, player.kind)
     player.setColors?.(tint.body, tint.accent, tint.trim)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
@@ -708,8 +708,7 @@ async function main(): Promise<void> {
     }
     const name = shell.playerName
     player.name = name
-    const resumeTint = resumesHere(pendingResume, target.room, player.kind) ? pendingResume.colors : undefined
-    const tint = shell.entryTint(resumeTint)
+    const tint = shell.entryTint()
     player.setColors?.(tint.body, tint.accent, tint.trim)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
@@ -864,9 +863,12 @@ async function main(): Promise<void> {
     Object.assign(window, { miraChat: { net: connection, panel: chat, banter } })
     // Remote players and bots are audible, positioned in space.
     audio.setVehicles(() => connection.audibleVehicles())
+    const sessionSnapshot = pendingResume && pendingResume.colors.trim === undefined
+      ? { ...pendingResume, colors: { ...pendingResume.colors, trim: DEFAULT_TRIM } }
+      : pendingResume
     sessionResume = game.add(new ResumeSession({
       game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
-      saved: entry?.automatic ? saved : null, network: connection,
+      saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
@@ -880,7 +882,10 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) return
+    if (first && sessionResume?.restoreOnEntry(true)) {
+      shell.entryTint(saved?.colors)
+      return
+    }
     sessionResume?.retire()
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_TRIM } from '../../shared/protocol'
 import type { VehicleKind } from '../../src/vehicles'
 import { TintTransition } from '../../src/vehicles/tints'
@@ -13,7 +13,7 @@ const resume = { body: '#6a4335', accent: '#317161', trim: '#191d30' }
 function entry(activeVehicleKind: VehicleKind, choice = sanitizeVehicleChoice(null)) {
   const tintTransition = new TintTransition(buggy)
   const shell: Shell = Object.assign(Object.create(Shell.prototype), {
-    activeVehicleKind, choice, tintTransition, started: true,
+    activeVehicleKind, choice, tintTransition, started: true, shownColors: { ...buggy },
   })
   return { shell, choice, tintTransition }
 }
@@ -33,10 +33,36 @@ describe('entry tint', () => {
     const choice = sanitizeVehicleChoice({ vehicleTints: { omega: custom } })
     const { shell } = entry('omega', choice)
     expect(shell.entryTint()).toEqual(custom)
+    expect(shell['currentColors']()).toEqual(custom)
     expect(shell.entryTint(resume)).toEqual(resume)
+    expect(shell['currentColors']()).toEqual(resume)
     expect([shell.bodyColor, shell.accentColor, shell.trimColor]).toEqual([resume.body, resume.accent, resume.trim])
     expect(choice.vehicleTints?.omega).toEqual(custom)
     expect(shell.entryTint()).toEqual(custom)
+  })
+
+  it('uses default trim for legacy resume swatches rather than leaving the preference trim visible', () => {
+    const { shell } = entry('omega', sanitizeVehicleChoice({ vehicleTints: { omega: custom } }))
+    shell.entryTint()
+    shell.entryTint({ body: resume.body, accent: resume.accent })
+    expect(shell['currentColors']()).toEqual({ body: resume.body, accent: resume.accent, trim: DEFAULT_TRIM })
+  })
+
+  it('reapplies custom trim when a cross-kind swap copies body and accent but leaves default trim', () => {
+    const { shell } = entry('buggy-syn3h', sanitizeVehicleChoice({ trimColor: custom.trim }))
+    shell.entryTint()
+    const next = { kind: 'jet', config: 0, colors: { ...buggy } }
+    const onTint = vi.fn()
+    Object.assign(shell, {
+      vehicleSwap: () => next, onTint, audio: { cue: vi.fn() },
+    })
+
+    shell['switchVehicle']('jet', 0)
+
+    expect(onTint.mock.calls).toEqual([
+      [buggy.body, buggy.accent, false, custom.trim],
+      [buggy.body, buggy.accent, true, custom.trim],
+    ])
   })
 
   it.each(['buggy', 'buggy-syn3h', 'buggy-classic', 'jet'] as const)(

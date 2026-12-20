@@ -1722,8 +1722,8 @@ export class Shell implements System {
           if (!sameKind) this.resumedTint = null
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
           const own = this.resumedTint ?? tintFor(this.choice, kind)
-          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim ||
-              (sameKind && next.colors.trim !== own.trim)) {
+          const nextTrim = next.colors?.trim ?? own.trim
+          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim || nextTrim !== own.trim) {
             clearTimeout(this.tintTimer)
             this.tintTransition.jump({ body: own.body, accent: own.accent })
             this.onTint?.(own.body, own.accent, false, own.trim)
