@@ -6,10 +6,24 @@ import {
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround } from './lampDarkGround'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
+import { RIDE_HULL_LAYER } from './rideOverlayState'
 
 /** Forward optics on the player's existing spots. No extra light, shadow map or render pass. */
 export class HeadlightSpot extends T.SpotLight {
   readonly waterRange = new T.Vector3(1, 0, 1) // range multiplier, source water level, wet source gain
+  constructor(
+    color?: T.ColorRepresentation,
+    intensity?: number,
+    distance?: number,
+    angle?: number,
+    penumbra?: number,
+    decay?: number,
+  ) {
+    super(color, intensity, distance, angle, penumbra, decay)
+    // Keep the isolated Ride hull overlay's lightsNode identical to scenePass so opaque hulls
+    // reuse scenePass's compiled WebGPU PBR pipelines with zero recompiles (#782).
+    this.layers.enable(RIDE_HULL_LAYER)
+  }
 }
 
 const extinction = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterSight.extinction)
