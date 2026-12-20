@@ -1,4 +1,4 @@
-"""Build the four geometry-only Omega assets.
+"""Build the shared Omega geometry and four variant assets.
 
 Run with Blender background and factory startup, passing the path to gltfpack
 1.3 after Blender's -- separator. Use --output-dir to stage assets elsewhere.
@@ -7,7 +7,7 @@ Run with Blender background and factory startup, passing the path to gltfpack
 import argparse
 import importlib
 import json
-from math import isfinite
+from math import isclose, isfinite
 from pathlib import Path
 import re
 import shutil
@@ -28,11 +28,51 @@ ROLES = set(
 )
 NODE = re.compile(r"(body|rear|cabin|tub|dash|steering)__([a-z]+)__(?!_)[a-zA-Z0-9_]+")
 ANCHOR = re.compile(r"anchor__([a-zA-Z][a-zA-Z0-9_]*)")
+SIDES = ("Left", "Right")
+REAR_SHIFT_MARKERS = {
+    "towHitchLocal", "cameraRearBodyBound", "rearGlassFoot", "rearGlassHeader",
+    "tailLampLeft", "tailLampRight",
+}
+REQUIRED_ANCHORS = REAR_SHIFT_MARKERS | {
+    "ridePosition", "weaponMuzzle", "noseLocal", "noseBumperSurface", "cameraFrontBodyBound",
+    "cameraRoofReference", "cameraCabinFrontReference", "cameraCabinRearReference",
+    "cockpitWaterCentre", "cockpitWaterMin", "cockpitWaterMax", "cockpitWaterRadius",
+    "rearGlassTrack",
+} | {f"{lamp}{side}" for lamp in ("headLamp", "headLens", "fogLamp") for side in SIDES}
 SCREEN = "dash__screen__driver"
 LIMIT = 250 * 1024
 TOTAL_LIMIT = round(1.2 * 1024 * 1024)
 MESHOPT = "EXT_meshopt_compression"
 QUANTIZED = "KHR_mesh_quantization"
+
+
+def validate_variant_anchors(build_id, anchors):
+    missing = REQUIRED_ANCHORS - anchors.keys()
+    axles = ("Front", "Rear", "Third") if build_id == "leviathan" else ("Front", "Rear")
+    expected_hubs = {f"hub{axle}{side}" for axle in axles for side in SIDES}
+    hubs = {name for name in anchors if name.startswith("hub")}
+    problems = []
+    if missing:
+        problems.append(f"missing required markers: {', '.join(sorted(missing))}")
+    if expected_hubs - hubs:
+        problems.append(f"missing wheel hubs: {', '.join(sorted(expected_hubs - hubs))}")
+    if hubs - expected_hubs:
+        problems.append(f"unexpected wheel hubs: {', '.join(sorted(hubs - expected_hubs))}")
+    if problems:
+        raise ValueError(f"{build_id} anchor export: " + "; ".join(problems))
+
+
+def validate_rear_anchor_shift(anchors):
+    standard = anchors["standard"]
+    for build_id, points in anchors.items():
+        expected = 1.30 if build_id == "leviathan" else 0.0
+        for name in sorted(REAR_SHIFT_MARKERS):
+            actual = points[name][2] - standard[name][2]
+            if not isclose(actual, expected, rel_tol=0, abs_tol=1e-5):
+                raise ValueError(
+                    f"{build_id} anchor export: {name} has Z shift {actual:.6f} m "
+                    f"from Standard, expected {expected:.2f} m"
+                )
 
 
 def sculpt(build_id, parts, raw_path):
@@ -68,6 +108,9 @@ def sculpt(build_id, parts, raw_path):
         previous = objects
     if "sculptlamps" in parts and SCREEN not in names:
         raise ValueError(f"{build_id}: missing driver screen")
+    if "sculptexterior" in parts:
+        # Every variant provides its own full, final-frame markers.
+        validate_variant_anchors(build_id, anchors)
 
     bpy.ops.object.select_all(action="DESELECT")
     for obj in selected:
@@ -183,6 +226,7 @@ def main():
         total = sum(asset.stat().st_size for asset in assets)
         if total > TOTAL_LIMIT:
             raise ValueError(f"Omega assets total {total} B, over the {TOTAL_LIMIT} B fleet limit")
+        validate_rear_anchor_shift(anchors)
         anchor_file = staging / "anchors.json"
         anchor_file.write_text(json.dumps({
             "schemaVersion": 1,
