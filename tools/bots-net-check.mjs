@@ -15,8 +15,31 @@
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { spawn } from 'node:child_process'
-import { chromium } from 'playwright-core'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
+/**
+ * True when a bot hill-hold target `{ x, z, radius }` lies inside a King of the Hill zone
+ * `{ x, z, inner, outer }`. Mirrors `hillHold` in `src/net/bots.ts`: disc zones (`inner <= 1`)
+ * are held inside the outer disc (`d + radius <= outer + eps`), while ring zones (`inner > 1`)
+ * must also stay outside the inner hole (`d - radius >= inner - eps`).
+ */
+export function isHoldInsideHillZone(hold, zone, eps = 0.01) {
+  if (!hold || !zone) return false
+  const { x, z, radius } = hold
+  const { x: zx, z: zz, inner, outer } = zone
+  if (
+    !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) ||
+    !Number.isFinite(zx) || !Number.isFinite(zz) || !Number.isFinite(inner) || !Number.isFinite(outer)
+  ) return false
+  if (radius < 0 || inner < 0 || outer < 0 || inner > outer) return false
+  const d = Math.hypot(x - zx, z - zz)
+  if (inner <= 1) return d + radius <= outer + eps
+  return d - radius >= inner - eps && d + radius <= outer + eps
+}
+
+async function main() {
+const { chromium } = await import('playwright-core')
 const base = process.env.BOTS_TEST_URL ?? 'http://localhost:5183/'
 const proxyPort = process.env.BOTS_PROXY_PORT ?? '8794'
 const roomPort = process.env.BOTS_ROOM_PORT ?? '8791'
@@ -112,9 +135,16 @@ try {
     if (!m?.zone || !z) return { match: m ? { mode: m.mode, zone: m.zone ?? null } : null, zone: z }
     const d = Math.hypot(m.zone.x - z.x, m.zone.z - z.z)
     const ground = t.heightAt(m.zone.x, m.zone.z), liquid = t.liquidHeightAt?.(m.zone.x, m.zone.z) ?? -Infinity
-    return { match: { mode: m.mode, zone: m.zone }, ring: [z.inner, z.outer], holdDistanceFromCentre: +d.toFixed(1), insideRing: d - m.zone.radius >= z.inner - 0.01 && d + m.zone.radius <= z.outer + 0.01, dry: ground > liquid }
+    return {
+      match: { mode: m.mode, zone: m.zone },
+      zone: { x: z.x, z: z.z, inner: z.inner, outer: z.outer },
+      ring: [z.inner, z.outer],
+      holdDistanceFromCentre: +d.toFixed(1),
+      dry: ground > liquid,
+    }
   })
-  check('3. hill: the host\'s bots are told to hold a dry point on the ring', hill.match?.mode === 'hill' && hill.insideRing && hill.dry, hill)
+  const insideRing = isHoldInsideHillZone(hill.match?.zone, hill.zone)
+  check('3. hill: the host\'s bots are told to hold a dry point on the ring', hill.match?.mode === 'hill' && insideRing && hill.dry, { ...hill, insideRing })
   await a.evaluate(() => window.mira.params.set('game.mode', 0))
   await a.waitForFunction(() => window.mira.bots.match?.mode === 'tag', null, { timeout: 10000 }).catch(() => {})
   check('3. back to tag when the mode changes back', (await matchOf(a))?.mode === 'tag', await matchOf(a))
@@ -141,3 +171,8 @@ try {
 const ok = results.length >= 8 && results.every(Boolean)
 console.log(ok ? 'BOTS NET CHECK OK, screenshot /tmp/syn3h-bots-fleet.png' : 'BOTS NET CHECK FAILED')
 process.exit(ok ? 0 : 1)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await main()
+}
