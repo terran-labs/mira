@@ -16,6 +16,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { CHUNK_CELLS, RTIN_LEVELS, buildRtinChunks } from '../../src/world/terrain/rtin/rtinMesh'
+import { imageRange } from '../../src/world/terrain/rtin/RtinTerrain'
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
@@ -72,6 +73,24 @@ describe('far terrain RTIN chunks (#762)', () => {
       expect(again.chunks[5].levels[1].indices).toEqual(build.chunks[5].levels[1].indices)
     })
   }
+
+  it('draws a chunk image over every point of the camera\'s half-tile square, across the wrap', () => {
+    // The tile's chunk grid along one axis; any eye; every point of [eye - size/2, eye + size/2]
+    // lies in some drawn image, and no two images of one chunk are drawn at the same place.
+    const size = 2048, span = 256, starts = Array.from({ length: size / span }, (_, i) => -size / 2 + i * span)
+    for (let t = 0; t < 400; t++) {
+      const eye = (t * 37.31) % (3 * size) - 1.5 * size
+      const drawn: [number, number][] = []
+      for (const x0 of starts) {
+        const [k0, k1] = imageRange(x0, span, size, eye)
+        expect(k1 - k0 + 1).toBeLessThanOrEqual(2)
+        for (let k = k0; k <= k1; k++) drawn.push([x0 + k * size, x0 + k * size + span])
+      }
+      for (let x = eye - size / 2; x <= eye + size / 2; x += 3.7) {
+        expect(drawn.some(([a, b]) => x >= a && x <= b), `eye ${eye.toFixed(1)}: ${x.toFixed(1)} uncovered`).toBe(true)
+      }
+    }
+  })
 
   it('leaves out exactly the cells an inset draws itself, at every level (caves never doubled)', () => {
     const data = world('alpine', 1)
