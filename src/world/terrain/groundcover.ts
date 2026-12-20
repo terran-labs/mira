@@ -3141,6 +3141,8 @@ export class GroundCover implements System {
     // The waterline drifts reach six metres up the bank where the level affords the undergrowth
     // (cover.undergrowth 0.7 and up), four on phone Medium.
     const edgeRise = coverUndergrowth.value >= 0.7 ? 1.8 : 1.3
+    // The waterline grid is 0.6 m; below High it keeps the 0.8 m grid's density, (0.6 / 0.8) squared.
+    const edgeDensity = coverUndergrowth.value >= 0.7 ? 1 : 0.5625
     // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
     // grass gathers into continuous patches with bare soil only between some of them.
     const swardPeriod = Math.max(1, Math.round(data.size / 6))
@@ -3203,7 +3205,7 @@ export class GroundCover implements System {
               const heart = 0.7 + 0.3 * smoothstep(0.05, 0.3, lane)
               // Masses at the water thinning up the bank, about six metres inland at most.
               const inland = 1 - 0.7 * smoothstep(0.9, edgeRise, rise)
-              const chance = Math.min(0.95, 0.97 * drift * heart * inland * underAmount * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
+              const chance = Math.min(0.95, 0.97 * drift * heart * inland * underAmount * edgeDensity * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
               if (unit(hash, 22) >= chance) return 0
               // Sedge right at the water and on gravel; ferns massing just above it.
               // Gravel above 0.75 carries sedge only.
@@ -3214,7 +3216,8 @@ export class GroundCover implements System {
               const scale = sedge ? 1.1 + 0.4 * r : 1.35 + 0.4 * r
               if (!sierraDryFootprint(this.heightAtBound, x, z, (sedge ? 0.15 : 0.3) * scale, sea + 0.12, frame)) return 0
               plant.scale = scale
-              setTint(plant, sedge ? 0xeeeedc : floor.dry > 0.5 ? 0xf0ecca : 0xe2f2d6, 0.16, hash)
+              // Deep green ferns at the water, as in the reference, not pale against the grass.
+              setTint(plant, sedge ? 0xd8dcc0 : floor.dry > 0.5 ? 0x9aa878 : 0x84a070, 0.14, hash)
               return 0
             }
             if (spec.forestFloor === 'bankSward') {
