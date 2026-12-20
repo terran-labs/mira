@@ -32,7 +32,7 @@ import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { trimTint } from '../skins/trimTint'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
-export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
+export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff160f } as const
 
 /** The body's size, metres: length, width and height of the 4x4, how much longer the 6x6 is, and the ground under the origin. */
 export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: -0.95, wheelRadius: 0.47, wheelWidth: 0.34, track: 0.93 } as const
@@ -65,15 +65,14 @@ export interface OmegaLodWheels { radius: number; width: number; hubX: number; h
 export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaLodWheels }
 /**
  * Headlamp, tail lamp, and roof clearance marker light (#537).
- * HEAD_DRL (~13.5) clears the HDR bloom threshold in daylight; TAIL_IDLE (8.5) and AMBER_MARKER
- * (6.5) cast tasteful ruby/amber halos at dusk, night, and dark underwater depths through the
- * chroma-aware soft knee; TAIL_BRAKE (18.0) flares noticeably brighter and wider when braking.
+ * The headlamp DRL clears the HDR bloom threshold in daylight. The tail guide
+ * runs dimmer so braking still leaves the dark recess and pale blade visible.
  */
 export const OMEGA_LAMP_EMISSIVE = {
   headDrl: 13.5,
   headGlow: 16.5,
-  tailIdle: 8.5,
-  tailBrake: 18.0,
+  tailIdle: 3.2,
+  tailBrake: 7.2,
   amberMarker: 6.5,
 } as const
 const HEAD_DRL = OMEGA_LAMP_EMISSIVE.headDrl
@@ -418,12 +417,16 @@ export class OmegaBody {
       const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
       const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER }); amber.name = 'amber'
+      // The red returns and reflectors only catch scene light. The perimeter
+      // uses the separate tail material driven by setLights.
+      const ruby = craftMaterial('trim', 0x580b15, { roughness: 0.25, metalness: 0.12 }); ruby.name = 'ruby'
+      const tailblade = craftMaterial('trim', 0xb5ae9c, { roughness: 0.36 }); tailblade.name = 'tailblade'
       // A door mirror's face: bright, reflective metal.
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, lodTyre: this.lodTyre, wheel,
-        trimlight, bronze, screen, mirror,
+        trimlight, bronze, screen, mirror, ruby, tailblade,
       }
       this.applyTrim()
     }

@@ -23,7 +23,7 @@ export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 /** Source material names mapped by OmegaBody. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
-  'trimlight', 'bronze', 'screen', 'mirror',
+  'trimlight', 'bronze', 'screen', 'mirror', 'ruby', 'tailblade',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
