@@ -14,6 +14,7 @@ import {
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { PALETTE_SLOTS } from '../../src/vehicles/skins/palette'
+import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { harness } from './harness'
 
@@ -426,6 +427,63 @@ describe('Omega sculpted meshes mounted', () => {
       expect(opaqueLod2).toBeGreaterThan(0)
     } finally {
       truck.dispose()
+    }
+  })
+
+  it.each(BUILDS)('%s: dressed distant roofs move and restore in one draw across cached mounts', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const h = harness()
+    const first = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
+    const second = new Omega(h.game, h.terrain, new THREE.Vector3(6, 2, 0), 0, id)
+    let undressFirst: (() => void) | undefined, undressSecond: (() => void) | undefined
+    const draws = (truck: Omega, level: number) => {
+      const lod = truck.craft.object.getObjectByName(`${truck.craft.object.name}-lod${level}`)!
+      const meshes: THREE.Mesh[] = []
+      lod.traverseVisible(o => { if (o instanceof THREE.Mesh && shown(o)) meshes.push(o) })
+      return meshes
+    }
+    try {
+      first.mountSculpted(base, undefined, delta)
+      undressFirst = applySharedPlainShowroom(first.object, { metallicPaint: true })
+      // Dress the first truck before the second mount exercises the stripped cache.
+      second.mountSculpted(base, undefined, delta)
+      undressSecond = applySharedPlainShowroom(second.object, { metallicPaint: true })
+      for (const level of [1, 2] as const) {
+        first.craft.setLevel(level)
+        second.craft.setLevel(level)
+        const [a, b] = [first, second].map(truck => {
+          const visible = draws(truck, level)
+          expect(visible).toHaveLength(1)
+          return visible[0]
+        })
+        expect(a.geometry).toBe(b.geometry)
+        expect(a.geometry.getAttribute('uv')).toBeUndefined()
+        const home = Array.from(a.geometry.attributes.position.array)
+        const homeNormals = Array.from(a.geometry.attributes.normal.array)
+        first.craft.setRoofOpen(0.45)
+        const partial = Array.from(a.geometry.attributes.position.array)
+        expect(partial.some((value, i) => i % 3 === 2 && value - home[i] > 0.5)).toBe(true)
+        expect(Array.from(b.geometry.attributes.position.array)).toEqual(home)
+        first.craft.setRoofOpen(1)
+        const open = Array.from(a.geometry.attributes.position.array)
+        expect(open.some((value, i) => i % 3 === 2 && value - partial[i] > 0.5)).toBe(true)
+        expect(draws(first, level)).toEqual([a])
+        second.craft.setRoofOpen(1)
+        expect(Array.from(b.geometry.attributes.position.array)).toEqual(open)
+        expect(b.geometry).not.toBe(a.geometry)
+        first.craft.setRoofOpen(0)
+        expect(Array.from(a.geometry.attributes.position.array)).toEqual(home)
+        expect(Array.from(a.geometry.attributes.normal.array)).toEqual(homeNormals)
+        expect(Array.from(b.geometry.attributes.position.array)).toEqual(open)
+        second.craft.setRoofOpen(0)
+        expect(Array.from(b.geometry.attributes.position.array)).toEqual(home)
+      }
+    } finally {
+      undressSecond?.()
+      undressFirst?.()
+      second.dispose()
+      first.dispose()
+      h.world.free()
     }
   })
 

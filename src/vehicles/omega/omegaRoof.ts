@@ -116,30 +116,47 @@ export class OmegaRoof {
 
 /** Keep the generated distant roof in the shell's existing packed draw. */
 export function distantRoofMotion(root: T.Group, is6x6: boolean): (open: number) => void {
-  let apply: ((open: number) => void)[] | undefined
+  // Capture before showroom discards the untextured UVs. A later truck can
+  // mount the same packed geometry after its markers have been stripped.
+  const apply = collectDistantRoofMotion(root, is6x6)
   return open => {
-    if (!apply && open === 0) return
-    apply ??= collectDistantRoofMotion(root, is6x6)
     for (const change of apply) change(open)
   }
+}
+
+interface DistantRoofVertex {
+  index: number
+  y: number
+  z: number
+  ny: number
+  nz: number
+}
+
+const distantRoofBays = new WeakMap<T.BufferGeometry, DistantRoofVertex[][]>()
+
+function distantRoofVertices(geometry: T.BufferGeometry): DistantRoofVertex[][] {
+  let bays = distantRoofBays.get(geometry)
+  if (bays) return bays
+  bays = [[], []]
+  const { uv, position, normal } = geometry.attributes
+  if (uv && position && normal) for (let index = 0; index < uv.count; index++) {
+    const marker = uv.getX(index)
+    if (marker !== 2 && marker !== 3) continue
+    bays[marker - 2].push({
+      index, y: position.getY(index), z: position.getZ(index), ny: normal.getY(index), nz: normal.getZ(index),
+    })
+  }
+  distantRoofBays.set(geometry, bays)
+  return bays
 }
 
 function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
   const apply: ((open: number) => void)[] = []
   root.traverse(o => {
     if (!(o instanceof T.Mesh)) return
-    const { uv, position, normal } = o.geometry.attributes
-    if (!uv || !position || !normal) return
-    const bays = ROOF_BAY_Z.map((z, bay) => {
-      const y = omegaRoofCrown(z, is6x6) - 0.016
-      const vertices: { index: number; y: number; z: number; ny: number; nz: number }[] = []
-      for (let index = 0; index < uv.count; index++) {
-        if (uv.getX(index) !== bay + 2) continue
-        vertices.push({ index, y: position.getY(index) - y, z: position.getZ(index) - z, ny: normal.getY(index), nz: normal.getZ(index) })
-      }
-      return { y, z, vertices }
-    })
-    if (bays.every(bay => !bay.vertices.length)) return
+    const bays = distantRoofVertices(o.geometry)
+    if (bays.every(vertices => !vertices.length)) return
+    const pivots = ROOF_BAY_Z.map(z => ({ y: omegaRoofCrown(z, is6x6) - 0.016, z }))
     let owned = false, previous = 0
     const pose = { dy: 0, dz: 0, tilt: 0 }
     apply.push(open => {
@@ -152,14 +169,16 @@ function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
         owned = true
       }
       const { position, normal } = o.geometry.attributes
-      for (const [index, bay] of bays.entries()) {
+      for (const [index, vertices] of bays.entries()) {
+        const pivot = pivots[index]
         omegaRoofPanelPose(index * 2, open, is6x6, pose)
         const c = Math.cos(pose.tilt), s = Math.sin(pose.tilt)
-        for (const v of bay.vertices) {
-          position.setY(v.index, bay.y + pose.dy + c * v.y - s * v.z)
-          position.setZ(v.index, bay.z + pose.dz + s * v.y + c * v.z)
-          normal.setY(v.index, c * v.ny - s * v.nz)
-          normal.setZ(v.index, s * v.ny + c * v.nz)
+        for (const v of vertices) {
+          const y = v.y - pivot.y, z = v.z - pivot.z
+          position.setY(v.index, open === 0 ? v.y : pivot.y + pose.dy + c * y - s * z)
+          position.setZ(v.index, open === 0 ? v.z : pivot.z + pose.dz + s * y + c * z)
+          normal.setY(v.index, open === 0 ? v.ny : c * v.ny - s * v.nz)
+          normal.setZ(v.index, open === 0 ? v.nz : s * v.ny + c * v.nz)
         }
       }
       position.needsUpdate = true
