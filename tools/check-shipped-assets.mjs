@@ -4,7 +4,9 @@
 // images are shaders, vectors or generated at run time. The only bitmaps allowed are the
 // ones platforms demand (install icons and the social share card) and the Welcome guide's
 // curated pictures, which load only once the player opens it (ABOUT_PICTURES below).
-// Vehicle models are generated in the game and lab. Authored GLBs stay outside the build.
+// Vehicle models for sci-fi craft are generated in the game and lab; sculpted Option C (#783)
+// vehicle geometry GLBs are permitted only under hashed assets/vehicles/ when texture-free and
+// EXT_meshopt_compression-encoded. Uncompressed authoring controls stay in tools/models/.
 //
 //   node tools/check-shipped-assets.mjs            # checks dist/ (the built site)
 //   node tools/check-shipped-assets.mjs public     # checks the static source folder
@@ -17,8 +19,62 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const GLB = /\.glb$/i
+/**
+ * Option C (#783): content-hashed, Vite-emitted, build-generated vehicle geometry GLBs.
+ * Must live under assets/vehicles/<slug>.<hash>.glb so stray, unhashed, or public/ models fail.
+ */
+export const VEHICLE_GLB = /^assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/
 export const AUDIO = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff?|wma|mid|midi|weba)$/i
 export const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr|dds|basis)$/i
+
+const GLB_MAGIC = 0x46546c67 // "glTF"
+const GLB_JSON_CHUNK = 0x4e4f534a // "JSON"
+
+/**
+ * Inspect a GLB binary's JSON chunk for Option C (#783) compliance:
+ *   - valid GLB v2 header and JSON chunk
+ *   - geometry-only: zero embedded `images` or `textures` (and no external buffer URIs)
+ *   - compressed with `EXT_meshopt_compression` (and never `KHR_draco_mesh_compression`)
+ * Returns an array of human-readable problem strings (empty when valid).
+ */
+export function inspectVehicleGlb(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 20) return ['truncated or invalid GLB header']
+  if (buf.readUInt32LE(0) !== GLB_MAGIC) return ['invalid GLB magic header']
+  const version = buf.readUInt32LE(4)
+  if (version !== 2) return [`unsupported GLB version ${version} (expected 2)`]
+  const totalLen = buf.readUInt32LE(8)
+  if (totalLen < 20 || totalLen > buf.length) return ['GLB declared length exceeds buffer']
+  const chunkLen = buf.readUInt32LE(12)
+  const chunkType = buf.readUInt32LE(16)
+  if (chunkType !== GLB_JSON_CHUNK || 20 + chunkLen > buf.length) return ['missing or truncated GLB JSON chunk']
+
+  let gltf
+  try {
+    gltf = JSON.parse(buf.subarray(20, 20 + chunkLen).toString('utf8'))
+  } catch {
+    return ['malformed GLB JSON chunk']
+  }
+  if (!gltf || typeof gltf !== 'object' || Array.isArray(gltf)) return ['GLB JSON root is not an object']
+
+  const problems = []
+  if (Array.isArray(gltf.images) && gltf.images.length > 0) {
+    problems.push(`contains ${gltf.images.length} embedded image(s); vehicle GLBs must be texture-free`)
+  }
+  if (Array.isArray(gltf.textures) && gltf.textures.length > 0) {
+    problems.push(`contains ${gltf.textures.length} texture(s); vehicle GLBs must be texture-free`)
+  }
+  if (Array.isArray(gltf.buffers) && gltf.buffers.some((b) => b && typeof b.uri === 'string' && b.uri.length > 0)) {
+    problems.push('references external or data-URI buffers')
+  }
+  const exts = Array.isArray(gltf.extensionsUsed) ? gltf.extensionsUsed : []
+  if (exts.includes('KHR_draco_mesh_compression')) {
+    problems.push('uses forbidden KHR_draco_mesh_compression (use EXT_meshopt_compression)')
+  }
+  if (!exts.includes('EXT_meshopt_compression')) {
+    problems.push('missing required EXT_meshopt_compression extension')
+  }
+  return problems
+}
 /** Bitmaps a platform requires. Paths are relative to the checked folder. */
 // Only the active mira3 install icon set (BRAND_SET in src/ui/brand/LogoMark.ts).
 // Legacy unprefixed/mira-/mira2- sets and static mira3-share.png were purged in #476
@@ -83,7 +139,17 @@ export function findForbidden(dir, allow = []) {
     // each passed this check. They are what a judge is promised, so they are not re-judged.
     if (name.startsWith('v/')) continue
     if (GLB.test(name)) {
-      models.push({ path: name, bytes: statSync(path).size })
+      if (VEHICLE_GLB.test(name)) {
+        const buf = readFileSync(path)
+        const problems = inspectVehicleGlb(buf)
+        if (problems.length === 0) continue
+        if (allow.includes(name)) waived.push({ path: name, bytes: buf.length })
+        else models.push({ path: name, bytes: buf.length, reason: problems.join('; ') })
+        continue
+      }
+      const item = { path: name, bytes: statSync(path).size }
+      if (allow.includes(name)) waived.push(item)
+      else models.push(item)
       continue
     }
     const kind = AUDIO.test(name) ? audio : IMAGE.test(name) ? images : null
@@ -105,7 +171,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   let found
   try { found = findForbidden(dir, allow) } catch (error) { console.error(`check-shipped-assets: cannot read ${dir}: ${error.message}`); process.exit(2) }
-  const line = (f) => `  ${f.path} (${f.bytes.toLocaleString('en-US')} bytes)`
+  const line = (f) => `  ${f.path} (${f.bytes.toLocaleString('en-US')} bytes${f.reason ? `: ${f.reason}` : ''})`
   for (const f of found.waived) console.log(`waived by --allow:${line(f)}`)
   if (found.audio.length) console.error(`Shipped audio files are not allowed. Synthesise the sound instead:\n${found.audio.map(line).join('\n')}`)
   if (found.images.length) console.error(`Shipped bitmaps are not allowed unless a platform requires them. Generate them instead:\n${found.images.map(line).join('\n')}`)
@@ -113,5 +179,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const card = shareCardProblems(dir)
   if (card.length) console.error(`The share card is wrong:\n${card.map((p) => `  ${p}`).join('\n')}`)
   if (found.audio.length || found.images.length || found.models.length || card.length) process.exit(1)
-  console.log(`check-shipped-assets: ${dir} ships no GLBs, audio files or unrequired bitmaps${existsSync(join(dir, 'index.html')) ? ', and its share card is built and the declared size' : ''}`)
+  console.log(`check-shipped-assets: ${dir} ships no forbidden GLBs, audio files or unrequired bitmaps${existsSync(join(dir, 'index.html')) ? ', and its share card is built and the declared size' : ''}`)
 }
