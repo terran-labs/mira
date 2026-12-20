@@ -709,8 +709,9 @@ def spare():
     rings = []
     for height, depth, scoop, _ in rows:
         span = radius * sqrt(1 - height ** 2)
-        # The crescent edges broaden at the center without a separate wedge.
-        rise = {-.800: .078, -.720: .032, .645: -.069}.get(height, 0)
+        # Broaden the crescents toward the center while keeping each rise
+        # change smaller than the spacing to the next row.
+        rise = {-.800: .038, -.720: .022, .645: -.069}.get(height, 0)
         points = []
         for u in cols:
             fade = clamp((.92 - abs(u)) / .43)
