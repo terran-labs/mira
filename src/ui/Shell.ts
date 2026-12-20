@@ -5559,6 +5559,10 @@ export class Shell implements System {
     this.accessories.update(this.drivenVehicle, now)
     this.updateContextHelp(dt, now)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
+    const airLift = this.drivenVehicle?.kind === 'cyber'
+      && 'thrusterAirborne' in this.drivenVehicle
+      && Boolean((this.drivenVehicle as { thrusterAirborne?: boolean }).thrusterAirborne)
+    this.touch.setAirLiftReady(airLift)
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       if (!focus && this.inspector.open) this.inspector.update()
