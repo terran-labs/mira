@@ -78,13 +78,20 @@ export class AccessoryControls {
     this.count()
   }
 
-  /** The column above stacks on the number of rows showing (hud-column.css, --acc-rows). */
+  /** The column above stacks on the number of rows showing (hud-column.css, --acc-rows), and
+   *  locked-cursor contextual help clears any live-gauge rows that remain visible (--acc-focus-rows). */
   private count(): void {
-    let shown = 0
-    for (let i = 0; i < this.rows.length; i++) if (this.rows[i].visible) shown++
+    let shown = 0, gauges = 0
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i]
+      if (!row.visible) continue
+      shown++
+      if (row.level >= 0) gauges++
+    }
     const text = String(shown)
     this.element.dataset.count = text
     this.element.parentElement?.style.setProperty('--acc-rows', text)
+    this.element.parentElement?.style.setProperty('--acc-focus-rows', String(gauges))
   }
 
   /** Show the column at full strength for a moment: after a change, or while pointed at. */
@@ -109,8 +116,12 @@ export class AccessoryControls {
       const level = s.level ?? -1
       if (level !== row.level) {
         // The gauge ring (hud-column.css .has-gauge): shown only for a row that reports a level.
-        if ((level >= 0) !== (row.level >= 0)) row.button.classList.toggle('has-gauge', level >= 0)
-        if (level >= 0) row.button.style.setProperty('--acc-level', String(level))
+        const hasGauge = level >= 0
+        if (hasGauge !== (row.level >= 0)) {
+          row.button.classList.toggle('has-gauge', hasGauge)
+          recount = true
+        }
+        if (hasGauge) row.button.style.setProperty('--acc-level', String(level))
         row.level = level
       }
       // Wings move for about a second: a coarse step keeps the writes to a few.

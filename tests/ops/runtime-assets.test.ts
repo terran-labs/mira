@@ -50,6 +50,13 @@ describe('allowlist', () => {
     expect(allowed({ kind: 'model', path: '/models/jet.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/textures/jet.bin' })).toBeNull()
   })
+  it('allows hashed Option C vehicle GLBs under /assets/vehicles/ while rejecting legacy or unhashed models', () => {
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-base.a1b2c3d4.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-delta-6x6.C9SGhNfu.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-base.glb' })).toBeNull()
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-unhashed.glb' })).toBeNull()
+    expect(allowed({ kind: 'model', path: '/assets/omega-base.a1b2c3d4.glb' })).toBeNull()
+  })
   it('lets the browser fetch an icon from the link tag, but not game code', () => {
     expect(allowed({ kind: 'image', type: 'other', path: '/brand/mira3-install1-apple-touch-icon.png' })).toBeTruthy()
     expect(allowed({ kind: 'image', type: 'image', path: '/brand/mira3-install1-apple-touch-icon.png' })).toBeNull()
@@ -77,16 +84,20 @@ describe('violations', () => {
     ]
     expect(violations(records).map((r: { kind: string }) => r.kind)).toEqual(['audio', 'image', 'video', 'font', 'model', 'font'])
   })
-  it('accepts WebAssembly only as the physics engine fetched from its own file', () => {
+  it('accepts WebAssembly as Rapier from its own file or the tiny inline meshopt decoder kernel', () => {
     const fine = [
       { kind: 'wasm', path: '/assets/rapier_wasm3d_bg-C6GCbKVJ.wasm' },
       { kind: 'wasm', path: '/assets/rapier_wasm3d_bg-C6GCbKVJ.wasm', source: 'stream' },
       { kind: 'wasm', path: '', source: 'module' },
+      // Tiny meshopt_decoder.module.js inline kernel (8,475 B base / 12,273 B SIMD; zero .wasm file shipped).
+      { kind: 'wasm', path: '', source: 'buffer', bytes: 8475 },
+      { kind: 'wasm', path: '', source: 'buffer', bytes: 12273 },
     ]
     expect(violations(fine)).toEqual([])
     const bad = [
-      // Bytes compiled from a buffer were held in the page: a binary inlined in a script.
+      // Large binaries compiled from a buffer (Rapier 3 MB, Draco 285 KB) remain forbidden.
       { kind: 'wasm', path: '', source: 'buffer', bytes: 3082103 },
+      { kind: 'wasm', path: '', source: 'buffer', bytes: 285747 },
       { kind: 'wasm', path: '/assets/other-abc.wasm' },
       { kind: 'wasm', path: '/rapier_wasm3d_bg.wasm', source: 'stream' },
     ]

@@ -109,6 +109,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
+  // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
+  material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,

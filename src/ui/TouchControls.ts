@@ -2,6 +2,7 @@ import type { VehicleKind } from '../vehicles'
 import type { Input } from '../core/Input'
 import type { GearControls, GearRack } from '../weapons/Gear'
 import { params } from '../../shared/params'
+import { CAMERA_MODE, normalizeCameraMode } from '../core/cameraModes'
 import './touch-stick.css'
 import { persistHandedness, touchCameraGestures, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
 import { CameraGestures } from './cameraGestures'
@@ -129,8 +130,11 @@ const gearButtonLabels: Partial<Record<string, GearButtonLabel>> = {
 
 /** How long the reticle and the camera aim outlast the lift, ms: a release shot still goes where it pointed. */
 export const TAG_FADE_MS = 150
-/** Pinch adjusts chase and orbit distance or cockpit magnification. */
-const zoomableCamera = (): boolean => { const mode = Math.round(Number(params.get('camera.mode')?.value ?? 0)); return mode === 0 || mode === 1 || mode === 2 }
+/** Pinch adjusts orbit distance or cockpit magnification. */
+const zoomableCamera = (): boolean => {
+  const mode = normalizeCameraMode(Number(params.get('camera.mode')?.value ?? 0))
+  return mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride
+}
 export class TouchControls {
   readonly element = document.createElement('div')
   private readonly abort = new AbortController()
@@ -519,9 +523,11 @@ export class TouchControls {
     }
   }
 
+  private get isCyberThrusters(): boolean { return this.kind === 'cyber' && this.config === 0 }
+
   private syncThrust(): void {
     const val = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown'))
-    if (this.kind === 'omega') {
+    if (this.kind === 'omega' || this.isCyberThrusters) {
       this.input.external.z = 0
       this.input.external.w = val
     } else {
@@ -530,9 +536,11 @@ export class TouchControls {
     }
   }
   private config = 0
+  private airLiftReady = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
+    this.airLiftReady = false
     this.syncModeButtons()
   }
 
@@ -548,13 +556,14 @@ export class TouchControls {
   private syncModeButtons(): void {
     const kind = this.kind
     const isOmega = kind === 'omega'
-    const hasTrim = kind === 'jet' || isOmega || this.hoverSubEnabled
+    const isCyberRoll = this.isCyberThrusters
+    const hasTrim = kind === 'jet' || isOmega || isCyberRoll || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !this.hoverSubActive
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberRoll && !this.hoverSubActive
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -570,12 +579,26 @@ export class TouchControls {
       } else if (isOmega) {
         label.textContent = up ? 'CRAB R' : 'CRAB L'
         btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
+      } else if (isCyberRoll) {
+        label.textContent = up ? 'ROLL R' : 'ROLL L'
+        btn.setAttribute('aria-label', up ? 'Air barrel roll right' : 'Air barrel roll left')
       } else {
         label.textContent = up ? 'THR +' : 'THR −'
         btn.removeAttribute('aria-label')
       }
     }
     this.labelSpecial()
+    this.syncBrakesLabel()
+  }
+  /** Morph BRAKE to LIFT while Cyber Standard is airborne so touch matches Shift belly VTOL lift (#778). */
+  private syncBrakesLabel(): void {
+    const button = this.brakesButton
+    if (!button) return
+    const label = button.querySelector('.glass-press-label') ?? button
+    const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
+    label.textContent = airLift ? 'LIFT' : 'BRAKE'
+    if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    else button.removeAttribute('aria-label')
   }
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
   private labelSpecial(): void {
@@ -595,7 +618,7 @@ export class TouchControls {
       label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
-      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas thrusters')
+      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas boost or vertical pop')
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
@@ -659,6 +682,7 @@ export class TouchControls {
       this.lastZorbPressed = zorbOn
       pressed(this.zorbButton, zorbOn)
       this.labelSpecial()
+      this.syncBrakesLabel()
     }
   }
   private flipReady = false
@@ -673,6 +697,12 @@ export class TouchControls {
     this.flipReady = ready
     if (this.flipButton) this.flipButton.hidden = !ready
     if (this.brakesButton) this.brakesButton.hidden = ready
+  }
+  /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
+  setAirLiftReady(ready: boolean): void {
+    if (ready === this.airLiftReady || !this.available) return
+    this.airLiftReady = ready
+    this.syncBrakesLabel()
   }
   /** Pulse one button, to go with a hint that names it. Null clears it. */
   highlight(action: string | null): void {

@@ -44,7 +44,7 @@ import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
-import { airAtFragment, fogLayersOf, fogSource, scaleSourceFog, type FogLayerValues } from '../weather/fog'
+import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
@@ -556,7 +556,9 @@ export class Underwater {
             : mediumHere(blend).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
-            result.assign(weather?.airAt ? fogSource(source, airAtFragment(weather, mat), mat) : air)
+            result.assign(weather?.airAt
+              ? fogSource(source, materialAir(weather, mat, !waterSurfaceMaterials.has(mat) && !lavaSurfaceMaterials.has(mat)), mat)
+              : air)
           })
           If(wet.greaterThan(0), () => {
             const distance = max(positionView.dot(positionView), 1e-10).sqrt().toVar()

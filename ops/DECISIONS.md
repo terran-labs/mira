@@ -2,6 +2,89 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Saturday 19 December (19:40 PST): Option C Hybrid vehicle mesh pipeline approved (`#783`)
+
+**Decided** by the owner (`opt_c_hybrid` on `#783`): approve Option C (Hybrid: pre-generated compressed geometry for sculpted automotive vehicles paired with procedural TSL shaders and dynamic rigs) while keeping sci-fi craft, materials, tires, wetness, lava glow, audio, and all non-vehicle assets procedural.
+
+**Why.** Auditing live `beta-3467` Omega against the 35 owner car-wash photos showed that porting Blender Python into runtime TypeScript (`stockShell.ts`, `stockHardware.ts`, `stockGeometry.ts`) delivered the worst of both worlds: stacked beveled boxes for seats, console, mirrors, and a 20-triangle cabin tub; flat 2D extruded H-tail stickers fighting quarter-panel bleed-through; ~43,455 mounted LOD0 triangles (already over the 35,000-triangle ceiling); and 2.06 s of cold CPU generation time on Apple Silicon (`stockOmegaBase()` 1,493 ms + `attachGlb()` 571 ms, slower on mobile cores). By contrast, authoring sculpted exterior, interior, and recessed 3D optical housings in checked-in Blender Python and exporting 14-bit quantized + `EXT_meshopt_compression` geometry-only GLBs hits ~90 to 130 KiB gzip (~140 to 200 KiB raw) lazy-loaded per vehicle with < 2 ms decode via Three's `meshopt_decoder.module.js` (28.6 KiB raw / 7.6 KiB gzip JS module embedding an 8.5 KiB base / 12.3 KiB SIMD WebAssembly kernel inline, with zero separate `.wasm` file or request and zero bytes downloaded for players not spawning that vehicle), while keeping 100% of Mira's procedural TSL paints, clearcoat, flakes, tires, wetness, lava glow, and suspension linkages intact.
+
+**What it changes.** Adds a narrow exception in `AGENTS.md`, `src/vehicles/AGENTS.md`, and `src/vehicles/PATTERN.md` (Rule 8) for in-house build-generated, texture-free, quantized + `EXT_meshopt_compression` vehicle GLBs (`<= 250 KiB` raw per file, `<= 1.2 MiB` total vehicle GLBs, zero embedded `images` or `textures`, reproducible from checked-in Blender Python scripts). Updates `vite.config.ts` and `vite.lab.config.ts` to emit Vite `?url` imported vehicle GLBs to content-hashed `assets/vehicles/<name>.<hash>.glb`, updates `tools/build-size-check.mjs`, `tools/check-shipped-assets.mjs`, and `tools/runtime-assets-check.mjs` to enforce path, size, texture-free, and meshopt-compression invariants, and adds `src/vehicles/skins/meshoptGlb.ts` for shared lazy decoding. All bans on bitmaps, videos, recorded audio, Draco WASM, `public/` models, and third-party meshes stay intact.
+
+## Saturday 19 December (17:05 PST): pin Coordinator / Factory Foreman two-mode discipline at the top of root AGENTS.md
+
+**Decided** by the owner after observing the Factory Coordinator repeatedly lose its foreman operating model following profile switches and compactions.
+
+**Why.** In the pre-overhaul 50 KB `AGENTS.md`, the foreman section sat past line 427 and was silently truncated away; in the initial slimmed rewrite, it had been moved out into non-injected `ops/PROTOCOL.md`. Keeping the two-mode model (Mode 1 Fast Triage vs Mode 2 Orchestrator & Factory Manager, plus the hard prohibition on running heavy jobs, multi-file edits, `schedule()` timers, or polling shells in the coordinator thread) inside the first 3 KiB of root `AGENTS.md` ensures it is always injected at top priority on every turn.
+
+**What it changes.** Added `## Coordinator / Factory Foreman mode` within the first 3,072 bytes of root `AGENTS.md`, aligned `ops/PROTOCOL.md` Section 1 to the same two-mode definition, and added a blocking `< 3,072`-byte placement check in `tests/core/agents-docs-hygiene.test.ts` so future cleanups can never bury or evict it.
+
+## Saturday 19 December: procedural-first reaffirmed for all assets, and streamlined agent instructions
+
+**Decided** by the owner (`#762`, and 15:48 PST): default to procedural in-game generation across all asset classes for the immediate future, while continuing to run honest head-to-head comparisons whenever new asset classes or superior pre-generated techniques emerge so the rule evolves with the tech. On the same afternoon, after noticing the Alpine conifer experiment cited by name in `AGENTS.md`, the owner directed an overhaul of all agent instruction files so `AGENTS.md` stays lean, evergreen, and non-truncated without historical war stories or experiment anecdotes.
+
+**Why.** In the blind Alpine conifer comparison (6 m, 40 m, and 400 m under matched lighting), the generated fir (0 bytes downloaded, 9,590 hero and 3,214 mid triangles, painted needle and bark atlas, baked hemi-octahedral impostors) beat the pre-made spruce (8.2 MB, 41,432 triangles) on visual quality, distant silhouettes, load speed, and wire efficiency. Keeping experiment write-ups and chronological incident diaries in `AGENTS.md` had bloated the root file past 50 KB, causing agent harnesses to truncate more than half of the active rules.
+
+**What it changes.** Active engineering rules stay crisp and evergreen in `AGENTS.md`, detailed operational playbooks live in `ops/PROTOCOL.md`, `ops/RELEASE.md`, and domain docs/skills, and chronological owner decisions, quotes, and experiment rationale live here in `ops/DECISIONS.md`.
+
+## Thursday 17 December: tell the development story on GitHub
+
+**Decided** by the owner after reading `#542` (setting [the four original space bases](https://github.com/terran-labs/mira/issues/542#issuecomment-7605034622) and [the ramp cross section](https://github.com/terran-labs/mira/issues/552#issuecomment-7602967199) as the writing and illustration bar). Supersedes the earlier 10-11 December per-milestone comment cadence (`#612`, when the owner opened an issue to find a three-hour-old fix with no comments or screenshots).
+
+**What it changes.** Every issue holds the full narrative history starting with the owner's exact words and original media; every PR stands on its own; one named editor per change posts meaningful discoveries, design shifts, decisions, and matched visual/measured evidence while leaving routine tool/queue chatter in journals and CI. Full rubric lives in `ops/PROTOCOL.md`.
+
+## Tuesday 15 December: distance fog parity, water sort enforcement, and the creature standard
+
+**Decided** by the owner across three reviews:
+- **Distance fog and occlusion (`#743`):** the same air lies between the camera and every world surface or effect at the same point on a sight line (`src/world/weather/atmosphere.ts`). Lite and full graphs and LODs must preserve the same fog response; occlusion comes from scene depth and geometry, never thicker fog.
+- **Water transparency draw order (`#736`):** tightened the 3 December water rule after seabed vent bubbles drew crisp on top of the sea on `v26.12.1510`: "These bubbles are showing through the [water]. Fix this, and ensure that all future transparent objects integrate with the water correctly on the first try." Every transparent world mesh declares its relation to water via `registerAcrossWater`, `attachWaterHalf`, or `userData.waterSortExempt` (`tests/water/transparent-water-sort-736.test.ts` and dev console warnings enforce it).
+- **Creature and character standard (`#707`):** reviewing the first beach crabs on `v26.12.1505`: "Our art style is whimsical, photorealistic, performant on low-end hardware and artistic as we possibly can given these constraints." "Our mantas are the gold standard. They're absolutely gorgeous. These crabs do not currently live up to that standard." Documented in `docs/ART-STYLE.md` section 4 and `.claude/skills/mira-art-style/SKILL.md`.
+
+## Sunday 13 December: beta and production share identical feature defaults (`#680`)
+
+**Decided** by the owner: "Do we have any difference in features enabled on beta versus production? We shouldn't. If I approve something for promotion to production after previewing on beta, I should see the same thing in production."
+
+**What it changes.** Supersedes the 4 December `betaDefault` preview mechanism. Never gate features behind `betaDefault` or channel-specific defaults; `beta.mira.cc` itself is the staging gate. Enforced by `tests/core/channel-parity-680.test.ts`. Only host, SEO, and build-channel identification may differ by hostname.
+
+## Friday 11 December: unshipped-work tracking, machine sizing, filming preroll, and film priority
+
+**Decided** by the owner across four threads:
+- **Nothing built is left unshipped in silence (`#586`):** after the minimap North Pole marker sat built and tested on a branch for a day untracked ("Have other items been lost and never shipped? Who's keeping track of those?"), git and GitHub issues became the sole record. Every unmerged branch must carry its issue number and sit in one of five explicit states, swept via `node tools/unshipped-report.mjs` (`ops/PROTOCOL.md`).
+- **Size the work to the machine:** after eight concurrent builders drove the 12-core M2 Mac load average to 20-60 for six hours (film captures dropped from ~22 fps to 1.4-4 fps, frame cost swung from 30 ms to 312 ms, tests hit 60 s timeouts): "Are we learning here that you were running too many tasks in parallel and the overall delivery was massively slowed because of the contention on the machine?" Heavy-job builders are capped at 3, load is checked via `uptime` and `tools/heavy.sh status`, and releases/measurements run on a quiet machine (`ops/PROTOCOL.md`).
+- **Filming principle:** "when you're taking shots of vehicles, the vehicles look like they're organically present in the scene and not like they were dropped in, throttle ramped up, etc. on the starting frame" and vehicles must be "driving naturally at the first frame of each shot." Every captured shot prerolls before frame 1 and verifies steady motion or settled rest from the trace before review.
+- **Weekly video priority lane (2:25pm Pacific):** "the film renders are authorized for priority when they need it," strictly per owner request from either the coordinator or weekly video thread (`MIRA_HEAVY_PRIORITY=1`, never default, release jobs still outrank it).
+
+## Thursday 10 December: fleet-wide tire standard, Option A Hybrid (`#451`)
+
+**Decided** by the owner: wheeled vehicles use a smooth tire carcass plus the unified procedural `tyre` TSL shader with zero 3D crown lug stacking (`tyreBumpScale = 1.0`), adding macro 3D outer-shoulder buttress lugs strictly on heavy off-road tires and dropping all lugs on LOD1/LOD2. Enforced by `tests/vehicles2/fleet-tire-standard.test.ts` and documented in `src/vehicles/PATTERN.md` Rule 10 and `docs/ART-STYLE.md`.
+
+## Wednesday 9 December: generic vehicle liquid FX and weekly executive progress update
+
+**Decided** by the owner:
+- **Generic liquid interactions (`#498`):** never gate splashes, spray, wakes, ripples, wet sheen, or liquid audio on vehicle kind names or fixed wheel count; derive them from `Vehicle.getWaterWheels`, collider bounds, mass, beam, wet footprint, and `liquidAir` (`tests/water/vehicle-water-fx.test.ts`).
+- **Weekly executive progress update:** runs Wednesdays at 8:00 AM PST for the exact 7-day window in a 450-500 word executive format for CTOx peers, with an audited scorecard counted from local sources and no Verification Gaps section (`ops/PROTOCOL.md`).
+
+## Tuesday 8 December: build size gate, zero reference meshes, anchor sync, and player-facing notes
+
+**Decided** by the owner:
+- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip, `<= 250 KiB` per non-share-card image).
+- **Zero third-party reference meshes in git:** keep downloaded `.glb`/`.fbx`/`.blend` files strictly in `/tmp/` and never commit or cite them.
+- **Vehicle anchor sync (`#474`, `#475`):** geometry/silhouette/ride-height/cabin changes must update cameras, `noseLocal`, `towHitchLocal`, weapon/thruster ports, lamps, hubs, and cockpit cutouts in the same change (`src/vehicles/PATTERN.md` Rule 9).
+- **Edited player release notes:** after a day's Updates heading listed dozens of technical bullets ("Focus on how it impacts the player's experience, not just a boring list of technical changes. Make it engaging, snarky, and worth reading"), every release day carries an edited `release-notes/days/YYYY-MM-DD.md` summary (1-3 plain paragraphs, Terran Labs/Freed voice, no technical jargon or banned words; `release-notes/README.md`).
+
+## Friday 4 December: living documents, performance standards, shared card UX, and beta previews
+
+**Decided** by the owner:
+- **Living documents:** standards whose numbers evolve (`docs/PERFORMANCE-STANDARDS.md`, `docs/ART-STYLE.md`) are tracked in `docs/living-docs.json`, updated in the same change, synced via `node tools/living-docs.mjs sync`, and state only settled facts (never presenting proposals as rules alongside open questions).
+- **Performance standards & discrete LODs:** `docs/PERFORMANCE-STANDARDS.md` and `.claude/skills/mira-performance/SKILL.md` govern budgets; levels of detail are discrete per object by proximity and graphics level, never one mesh thinned by graphics level.
+- **Shared card, modal, and overlay UX:** all modals/sheets/overlays use the global smoked-glass chrome (`card-chrome.css`, `theme-halo.css`, `glass.css`), `button.card-close` with `CARD_CLOSE`, domain icon reuse, and hide the right rail while open.
+- **Beta preview defaults (superseded 13 December by `#680`):** originally directed preview features to default on via `betaDefault`; replaced on 13 December by strict beta/production parity.
+
+## Thursday 3 December (tightened 6 December): art style guide and foreman coordinator model
+
+**Decided** by the owner:
+- **Art style direction:** `docs/ART-STYLE.md` and `.claude/skills/mira-art-style/SKILL.md` govern all visual craft; major lava, fire/smoke FX, cockpit, and morph reworks require 3 visual previews (`publish_preview` with `variantSet`) before merge.
+- **Foreman coordinator triage:** the coordinator stays unblocked as a factory floor foreman, triaging owner messages immediately, delegating deep dives/heavy runs to parallel workers across isolated worktrees, avoiding `schedule()` waits that stall Vorteo's owner queue, and surfacing decisions via global Question Cards (`ops/PROTOCOL.md`).
+
 ## Monday 30 November: panel scroll header rules hide at top and fade in on scroll
 
 **Decided** by the owner, in their words: "Anywhere we have vertically scrolling contents inside of panels and we're showing these gradient-style lines to delineate between the fixed title and the scrolling contents, you need to hide the line when the contents are at the top, and you need to smoothly, rapidly fade the line in as the contents are scrolled down. Ensure this pattern is applied consistently everywhere and is described in our agent's UX instructions to be applied consistently for future systems as well."
@@ -9,6 +92,12 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 **Why.** At `scrollTop = 0`, nothing is scrolling under the fixed header, so an always-visible divider line creates unnecessary visual separation; revealing the `--rule` hairline only once contents begin moving under the title gives clear depth when scrolling while keeping resting panels clean.
 
 **What it changes.** Shared CSS in `src/ui/card-chrome.css` renders header divider hairlines via `::after` controlled by `--scroll-rule-opacity` (`0` at `scrollTop <= 0.5 px`, fading in linearly over `16 px` of scroll with a `120 ms ease-out` opacity transition, instant under reduced motion), driven centrally by `mountScrollBoundaryFades` (`src/ui/scrollBoundaryFade.ts`). Applied across all in-game sidebar cards, Lobby Settings, Report a bug, and any future panels carrying `data-scroll-header-rule`, and documented in `AGENTS.md`.
+
+## Friday 27 November: GitHub issues are the backlog, and physics needs a real browser drive
+
+**Decided** from the owner's standing directions for factory handover and after a water rework passed every unit test yet sank in the game.
+
+**What it changes.** GitHub issues are the sole backlog (`ops/BACKLOG.md` and `ops/LANES.md` are history only). Every physics change requires one real drive in a browser against `main` before it is reported as working.
 
 ## Wednesday 25 November: beta first, production on the owner's approval
 
@@ -53,6 +142,18 @@ turn it on and off. The set on 23 November: ?webgl=1, ?gfx=N, ?diag=1, ?blank=1,
 ?frameCanary=1, ?frameProbe=1, ?canvasBackdrop=1, ?presentHold=1, ?canvasAlpha=opaque, ?presentLate=1, ?frameCap=30, ?shadowUpdate=once|2, ?shadowCascades=1, ?shadowMap=512|1024|2048, ?shadowColor=0, ?shadowFilter=hard, ?shadowFade=0.
 They are also rows in Performance, Diagnostics, Field switches (src/core/fieldSwitches.ts).
 The rule is in AGENTS.md.
+
+## Wednesday 18 November: nothing but physics moves a player for where they drove
+
+**Decided** by the owner after `v26.11.1802` automatically uprighted his buggy in a lava pool: "This is a non-violent game. There is no death... It's about exploration." (Follows the 17 November rescue rework approving in-fiction physics help via grapple and bot tow cords.)
+
+**What it changes.** The game never moves, resets, or respawns a player's vehicle because of where they drove. Lava and water act by physics only, `Vehicle.uprightRescue` never fires in or over liquid, reloads resume saved poses in liquid, and broken-state safety nets log as bugs (`src/core/rescueLog.ts`). Enforced by `tests/vehicles2/no-reset.test.ts`.
+
+## Monday 16 November: test what must stay true, report what is tuned
+
+**Decided** by the owner after a night in which checking the checks took longer than shipping the game.
+
+**What it changes.** A test earns its place only if its failure means a player hits a bug. Invariants block releases and stay green; tuning does not block and handling is reported (`npx tsx tools/handling-report.ts`); validation scales with risk; tests run directly through `tools/heavy.sh` with no bespoke wrappers.
 
 ## Monday 16 November: code under PolyForm, creative work under CC BY-NC-SA 4.0
 
@@ -541,20 +642,3 @@ fails on any model request. This supersedes, from the release that ships veh/gen
 the entries above that kept the hovercraft and tank in model-based form for the candidate,
 that named the vehicle models as the one dated exception, and that kept the live models for
 the noon release.
-
-
-## Friday 11 December, about 2:25pm Pacific: weekly video renders may take the priority lane
-
-**Decided** by the owner, in the coordinator thread: "the film renders are authorized for
-priority when they need it."
-
-He then set the limit: "You should of course only allow priority for film renders when I
-specifically request it, but I should be able to request it from that thread or this thread and
-you should trust that thread."
-
-**What it changes.** A weekly video render may run through `tools/heavy.sh` with
-`MIRA_HEAVY_PRIORITY=1`, the lane until now kept for release-path jobs, only when the owner
-has asked for priority for that render. He may ask in the coordinator thread or in the weekly
-video thread, and the coordinator takes the weekly video coordinator's word that he asked. It
-is per request, never the film lane's default, and it does not cover drafts, tool demos or
-browser captures. A release's own job still outranks it.

@@ -42,7 +42,7 @@ import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
-import { camMode, ChaseCamera } from './core/ChaseCamera'
+import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -95,6 +95,7 @@ import { takeUfoVisit } from './world/ufo/motion/opalVisitSwitch'
 import { phoneHome } from './world/ufo/phoneHome'
 
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
+import { airVolumeStats } from './world/weather/airVolume'
 
 async function main(): Promise<void> {
   initializeFrozenResources(location.href)
@@ -615,7 +616,7 @@ async function main(): Promise<void> {
       const next = swapper.swap(kind, config, pose, {
         wasHeld,
         isHeld: vehicle => materialize.isHeld(vehicle),
-        permitted: () => Math.round(camMode.value) !== 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+        permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
       if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       return next
@@ -1035,7 +1036,7 @@ async function main(): Promise<void> {
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
   const captureLimits = { apply: applyCaptureLimits, restore: restoreCaptureLimits, state: captureLimitsState, preset4k: CAPTURE_4K_PRESET }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, captureLimits, whaleSharks: whaleSharks.sharks } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

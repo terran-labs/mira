@@ -1097,6 +1097,10 @@ export class CyberSkin implements BuggySkin {
       // The rear bells alone push forward.
       plume.setLevels(active * 1.1, active * 1.45, 0, 0, 0.9, 0.5)
       plume.setVector(0, 0, 0)
+    } else if (this.lastThrustMode === 'both') {
+      // Both rear bells and belly VTOL nozzles fire together for diagonal vector thrust.
+      plume.setLevels(active * 1.1, active * 1.45, active * 1.25, active * 1.5, 0.9, 0.95)
+      plume.setVector(-steerY * 0.25, -steerX * 0.25, 0)
     } else if (this.lastThrustMode === 'attitude') {
       // Short puffs from the belly nozzles.
       plume.setLevels(0, 0, active * 0.55, active * 0.75, 0.5, 0.55)

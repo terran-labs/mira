@@ -136,7 +136,7 @@ export const FLIP: Accessory = {
  */
 export const COLD_GAS: Accessory = {
   id: 'thrusters', name: 'Thrusters', cap: 'Space', code: 'Space',
-  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air Space lifts, W / S pitch, Q / E roll, A / D yaw. The ring is the tank, refilling when nothing fires.',
+  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air: Space nose boost, Shift belly lift, W / S pitch, A / D yaw, Q / E roll. The ring is the tank, refilling when nothing fires.',
   read(vehicle, input, out) {
     const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
     const tank = Math.max(0, Math.min(1, vehicle.thrusterFuel ?? 1))

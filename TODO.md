@@ -1,7 +1,7 @@
 # To do
 
 Work deliberately left out of the MVP, with enough context to pick it up later. The
-weekend push is tracked in `ops/BACKLOG.md`; this file is for what comes after.
+weekend push is archived in `ops/archive/BACKLOG.md`; active work lives in GitHub issues.
 
 ## Classic buggy
 

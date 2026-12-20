@@ -34,6 +34,7 @@ import { CaveFindsObject, createCaveFindMaterial, planCaveFinds } from './caveFi
 import { createGrottoEasterEggMesh, grottoEasterEggPlacement } from './grottoEasterEggs'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
+import { isSierra } from '../sierraBasin'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
@@ -154,6 +155,66 @@ function rockGeometry(v: CavernVolume, useCavityAO: boolean, submerged = false):
   })
 }
 
+/** Dispose a child mesh's geometry (the outer rock of a level). */
+function disposeChild(o: THREE.Object3D): void {
+  if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose()
+}
+
+/** A level's outer rock mesh, if it has one. */
+function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
+  for (const c of rock.children) if ((c as THREE.Mesh).isMesh) yield c as THREE.Mesh
+}
+
+/**
+ * A mesh as a clipmap inset (clipmapField.ts): its positions, and `insetFrame` = its geometric
+ * normal and the share of the atlas's volcanic, cavity and road to take (1 within 1.5 m of the carved
+ * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
+ * surface). Positions are metres from (wx, 0, wz).
+ */
+function insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array): THREE.BufferGeometry {
+  const count = positions.length / 3
+  const frame = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    // Only over the pit itself: the carve also sinks a broad ring round it by up to 1.2 m
+    // (cavernLayout.ts RING_DEPTH), where the atlas still describes this surface well enough; taking
+    // nothing there drew the whole ring pale (a smooth dome round the first shelter, #762).
+    const over = positions[i * 3 + 1] - sampler.heightAt(wx + positions[i * 3], wz + positions[i * 3 + 2])
+    const t = Math.min(1, Math.max(0, (over - 1.5) / 1.5))
+    frame[i * 4] = normals[i * 3]; frame[i * 4 + 1] = normals[i * 3 + 1]; frame[i * 4 + 2] = normals[i * 3 + 2]
+    // w = share of the atlas + 2 * the vertex's own pre-carve occlusion in 255ths (clipmapField.ts).
+    const own = ao ? Math.round(Math.min(1, Math.max(0, ao[i])) * 255) : 255
+    frame[i * 4 + 3] = (1 - t * t * (3 - 2 * t)) + 2 * own
+  }
+  const g = new THREE.BufferGeometry()
+  g.name = name
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  g.setAttribute('insetFrame', new THREE.BufferAttribute(frame, 4))
+  g.setIndex(new THREE.BufferAttribute(indices instanceof Uint32Array ? indices : new Uint32Array(indices), 1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
+/**
+ * Move the rock's outer triangles (mean skin over a half, not facing down) out of `rockGeo` into an inset geometry,
+ * for the ground's material. Returns null when there are none.
+ */
+function splitOuterRock(v: CavernVolume, rockGeo: THREE.BufferGeometry, sampler: HeightSampler, wx: number, wz: number): THREE.BufferGeometry | null {
+  const idx = v.rock.indices, skin = v.rock.skin
+  const inner: number[] = [], outer: number[] = []
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2]
+    // Faces that look down (a lip's underside) stay cave rock: in shadow, never lit as open ground.
+    const ny = (v.rock.normals[a * 3 + 1] + v.rock.normals[b * 3 + 1] + v.rock.normals[c * 3 + 1]) / 3
+    const list = (skin[a] + skin[b] + skin[c]) / 3 > 0.5 && ny > -0.15 ? outer : inner
+    list.push(a, b, c)
+  }
+  if (!outer.length) return null
+  rockGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(inner), 1))
+  return insetGeometry('cavern-outer-rock', v.rock.positions, v.rock.normals, outer, sampler, wx, wz, v.rock.ao)
+}
+
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
@@ -189,12 +250,26 @@ export class Caverns implements System {
     private readonly lazyNear: boolean = Boolean(camera),
     /** Defer non-nearest cavern far volumes from synchronous boot into warmCpuDuringBatch() (#151). */
     private readonly deferFar: boolean = false,
+    /**
+     * The clipmap's own ground material, or null. On Sierra worlds a cavern's hill surface and the
+     * outer faces of its rock wear it as insets (clipmapField.ts, `clipmapInset`): the granite, snow
+     * and fog round a cave mouth are the slope's own, from the one terrain pipeline, with nothing
+     * more to compile (#762). Other worlds keep the shipped look.
+     */
+    private readonly groundMaterial: () => THREE.Material | null = () => null,
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
+  }
+
+  /** The terrain made its materials anew (a clipmap rebuild): every mesh wearing the ground takes the new one. */
+  refreshGroundMaterial(): void {
+    const material = this.groundMaterial()
+    if (!material) return
+    this.group.traverse(o => { if (o.userData.clipmapInset) (o as THREE.Mesh).material = material })
   }
 
   setDrawDistance(metres: number): void {
@@ -209,6 +284,7 @@ export class Caverns implements System {
         this.group.remove(entry.near.ground, entry.near.rock)
         entry.near.ground.geometry.dispose()
         entry.near.rock.geometry.dispose()
+        entry.near.rock.children.forEach(disposeChild)
         retire(entry.near.ground, entry.near.rock)
       }
       if (entry.crystals) {
@@ -231,6 +307,7 @@ export class Caverns implements System {
       this.group.remove(entry.far.ground, entry.far.rock)
       entry.far.ground.geometry.dispose()
       entry.far.rock.geometry.dispose()
+      entry.far.rock.children.forEach(disposeChild)
       retire(entry.far.ground, entry.far.rock)
       if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
@@ -275,8 +352,26 @@ export class Caverns implements System {
     const useCaveRock = terrainClipmap.value > 0 && !outletPilot
     const useCavityAO = terrainCavityAO.value > 0.5
     const receiveShadow = !isMobile
-    const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
+    const meshGround = isSierra(this.sampler.data) && !outletPilot ? this.groundMaterial() : null
+    const ground = meshGround
+      ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
+      : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
+    if (meshGround) ground.userData.clipmapInset = 1
     const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO, submerged), this.caveRock.material)
+    if (meshGround) {
+      // The rock's outer faces (the hill's skin, mean skin over a half) wear the ground; the rest,
+      // inside the lip, stays cave rock. One child mesh, so the level's visibility carries it.
+      const outer = splitOuterRock(volume, rock.geometry, this.sampler, wx, wz)
+      if (outer) {
+        const child = new THREE.Mesh(outer, meshGround)
+        child.name = `cavern-outer-rock-${voxel}m`
+        child.userData.clipmapInset = 1
+        child.castShadow = true
+        child.receiveShadow = receiveShadow
+        freezeMatrix(child)
+        rock.add(child)
+      }
+    }
     for (const mesh of [ground, rock]) {
       mesh.castShadow = true
       mesh.receiveShadow = receiveShadow
@@ -297,6 +392,7 @@ export class Caverns implements System {
       this.group.remove(entry.near.ground, entry.near.rock)
       entry.near.ground.geometry.dispose()
       entry.near.rock.geometry.dispose()
+      entry.near.rock.children.forEach(disposeChild)
       retire(entry.near.ground, entry.near.rock)
       entry.near = null
     }
@@ -829,9 +925,10 @@ export class Caverns implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     for (const entry of this.entries) {
-      if (entry.near) { yield entry.near.ground; yield entry.near.rock }
+      if (entry.near) { yield entry.near.ground; yield entry.near.rock; yield* outerOf(entry.near.rock) }
       yield entry.far.ground
       yield entry.far.rock
+      yield* outerOf(entry.far.rock)
     }
     // The cave finds' one pipeline, compiled under cover before any cave's near detail builds (#724).
     if (this.entries.some(e => e.placement.hasCrystals)) yield this.findWarmMesh()
