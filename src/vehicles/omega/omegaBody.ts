@@ -455,7 +455,11 @@ export class OmegaBody {
     const low = name.toLowerCase()
     if (name === 'CyberTrack' || low.includes('belt') || low.includes('track')) return this.trackBeltMat
     if (name === 'CyberRotor' || low.includes('rotor') || low.includes('sprocket') || low.includes('steel') || low.includes('pin') || low.includes('clevis')) return this.glbMaterial('silver') ?? this.steel
-    if (name === 'CyberAccent' || low.includes('accent') || low.includes('strut')) return this.glbMaterial('accent') ?? this.hook
+    if (name === 'CyberAccent' || low.includes('accent') || low.includes('strut')) {
+      return this.near.some(part => part.userData.omegaHybrid)
+        ? this.glbMaterial('matte')!
+        : this.glbMaterial('accent') ?? this.hook
+    }
     return this.glbMaterial('wheel') ?? this.trim
   }
 
@@ -476,12 +480,18 @@ export class OmegaBody {
   attachGlb(baseScene: T.Object3D, deltaScene?: T.Object3D | null): void {
     if (this.glb) return
     const nodes = omegaGlbNodes(baseScene, deltaScene)
+    const hybrid = baseScene.name === 'omega-hybrid-source'
     const rearShiftZ = this.is6x6 ? OMEGA_6X6_REAR_SHIFT_Z : 0
     const gloss = this.glbMaterial('gloss')!
     const map = (name: string) => this.glbMaterial(name) ?? gloss
     // Static tailgate spare tyre uses lodTyre so Omega's merged body reuses pooled merged16|p while
     // rolling wheels keep full procedural tyre bump via glbMaterial('tyre') (#151).
-    const bodyMap = (name: string) => name === 'tyre' ? this.lodTyre : map(name)
+    const bodyMap = (name: string) => {
+      if (name === 'tyre') return this.lodTyre
+      if (hybrid && name === 'receiver-lip') return this.hook
+      if (hybrid && name === 'accent') return this.glbMaterial('matte')!
+      return map(name)
+    }
     const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber, this.palette!.tailguide])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => {
       if (o instanceof T.Mesh) {
@@ -641,7 +651,7 @@ export class OmegaBody {
     const steer = new T.Group(); steer.name = 'omega-steering'; steer.position.set(...STEERING_PIVOT); steer.add(steerParts)
 
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
-    close.userData.omegaHybrid = baseScene.name === 'omega-hybrid-source'
+    close.userData.omegaHybrid = hybrid
     close.add(body, drop, roof, steer)
     if (frontRoofBar) close.add(frontRoofBar)
     const { closedGlass, movingGlass } = createOmegaGlassBatches(
@@ -663,10 +673,9 @@ export class OmegaBody {
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
 
-    const lodMap = (name: string) => name === 'tyre' ? this.lodTyre : map(name)
     const distant = (node: T.Object3D, level: 1 | 2) => {
       const part = stockDraws(baseScene, node, `lod${level}`, this.palette!, () => {
-        const group = bakeGlbNode(node, lodMap, 'omega-lod')
+        const group = bakeGlbNode(node, bodyMap, 'omega-lod')
         shade(group, level === 1)
         mergeStatic(group, true)
         return group

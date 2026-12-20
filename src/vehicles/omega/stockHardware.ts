@@ -547,7 +547,7 @@ function buildStockRear(hybrid: boolean) {
     rearTread(p, rear)
     rearCornerSteps(p, rear)
   }
-  rearReceiver(p, rear)
+  rearReceiver(p, rear, hybrid)
   p.box('gloss', [0.03, 0.06, 0.06], [0.32, rear + 0.01, -0.36], 0.008)
   if (!hybrid) p.box('silver', [1.02, 0.05, 0.12], [0, rear + 0.05, -0.44], 0.018, [0.35, 0, 0])
   for (const k of [-1, 0, 1]) p.box('tail', [0.085, 0.035, 0.022], [k * 0.2, spoiler + 0.04, stockCrown(spoiler + 0.04) - 0.004], 0.006)
@@ -854,7 +854,7 @@ function rearTread(p: StockParts, rear: number) {
 
 /** Hollow the receiver on its existing tow axis. Keep the cup ahead of the lip
  * and entirely behind the central bumper face at `rear`. */
-function rearReceiver(p: StockParts, rear: number) {
+function rearReceiver(p: StockParts, rear: number, hybrid: boolean) {
   const sections = [
     [0.064, 0.058, 0.008, 0.026], [0.057, 0.054, 0.006, -0.032],
     [0.051, 0.049, 0.005, -0.045], [0.034, 0.033, 0.003, -0.045],
@@ -865,7 +865,8 @@ function rearReceiver(p: StockParts, rear: number) {
     [w - cut, h], [-w + cut, h], [-w, h - cut], [-w, -h + cut],
   ].map(([x, z]): Point => [x, rear + y, -0.34 + z]))
   const faces: number[][] = [], roles: string[] = []
-  for (const [row, role] of ['matte', 'gloss', 'gloss', 'silver', 'matte'].entries()) {
+  // Give the lip its own source name so a hybrid can keep older cladding matte.
+  for (const [row, role] of ['matte', 'gloss', hybrid ? 'receiver-lip' : 'gloss', 'silver', 'matte'].entries()) {
     for (let i = 0; i < 8; i++) {
       const a = row * 8 + i, b = row * 8 + (i + 1) % 8
       faces.push([a, b, b + 8, a + 8])
