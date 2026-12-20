@@ -12,7 +12,7 @@ import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4, viewportSize, wgslFn,
 } from 'three/tsl'
@@ -28,7 +28,7 @@ import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
-import { graniteFace, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
+import { graniteFace, graniteFacets, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './sierraStone'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
@@ -2062,6 +2062,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
   const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
   let leanMobile = wantLeanMobile()
+  // Close granite facets (#762) are compiled for every desktop level and for phones from High up.
+  // Off until the facet Voronoi is debugged: its first build drew axis-aligned squares (#762).
+  // Meant for every desktop level and phones from High up:
+  // !(resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 2)
+  const wantFacetRock = () => false
+  let facetRock = wantFacetRock()
   let curCloseGrain: GroundNode = makeCloseGrain(!leanMobile)
 
   /**
@@ -2195,6 +2201,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curAscentGranite: GroundNode | null = null
   // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
   let curGraniteFace: GroundNode | null = null
+  // Close granite facets (#762): vec4(tilt across, tilt up, tone, drawn), or null where compiled out.
+  let curGraniteFacets: GroundNode | null = null
   /** Zoned snow on Sierra granite (#762): vec4(cover, ice, scour, drift) from elevationZones.zoneSnow, or null. */
   let curZoneSnow: GroundNode | null = null
   let biomeRouteLook = false
@@ -3236,6 +3244,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
+    // Close granite facets (#762): an analytic tilt along the face's own axes, no screen
+    // derivatives, faded by footprint in graniteFacets. Scaled by the cliff relief setting.
+    if (curGraniteFacets && ascentStone) {
+      const fc = vec4(curGraniteFacets)
+      const nW = vec3(surfaceNormal).normalize().toVar()
+      const sx = nW.x.mul(nW.x), sz = nW.z.mul(nW.z)
+      const toZ = smoothstep(0.36, 0.64, sx.div(max(sx.add(sz), 0.0001)))
+      const acrossDir = vec3(float(1).sub(toZ), 0, toZ).normalize()
+      const tilt = acrossDir.mul(fc.x).add(vec3(0, 1, 0).mul(fc.y))
+        .mul(vec4(ascentStone).w).mul(uCliffRelief.mul(2.5)).toVar()
+      const tangent = tilt.sub(nW.mul(nW.dot(tilt)))
+      out.assign(out.add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz).normalize())
+    }
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
@@ -3277,11 +3298,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
+    | (facetRock ? 8388608 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
     curAscentGranite,
     curGraniteFace,
+    curGraniteFacets,
     curRoadPad,
     curVein,
     curSnowShadowAmt,
@@ -3308,6 +3331,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curCloseGrain = saved.curCloseGrain
       curAscentGranite = saved.curAscentGranite
       curGraniteFace = saved.curGraniteFace
+      curGraniteFacets = saved.curGraniteFacets
       curRoadPad = saved.curRoadPad
       curVein = saved.curVein
       curSnowShadowAmt = saved.curSnowShadowAmt
@@ -3366,11 +3390,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : biomeAscent
           ? ascentGranite(p, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
           : null
+      curGraniteFacets = biomeGranitic && facetRock
+        ? graniteFacets(p, surfaceNormal, uGlacialPhases, pDx, pDy).toVar()
+        : null
       curGraniteFace = biomeGranitic
         ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine, pDx, pDy,
           // #762: the close block layer still aliases into a comb on faces turning away from the view.
           // Off on every tier until it is rebuilt to hold at any angle; it also saves 12 KB of WGSL.
-          false).toVar()
+          false, curGraniteFacets).toVar()
         : null
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
@@ -3408,11 +3435,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMaterialSettings = params.onChange((id) => {
     if (id === qualityLevel.def.id || id === qualityProfile.def.id) {
       const nextLean = wantLeanMobile()
+      const nextFacet = wantFacetRock()
       // One-way latch on qualityLevel drops (#408): Mobile Cinematic (4) -> High (3) keeps
       // the compiled shader instead of stalling mid-drive; stepping up (<= 3 -> 4/5) or
-      // switching qualityProfile updates cleanly.
-      if (id === qualityProfile.def.id ? nextLean !== leanMobile : (!nextLean && leanMobile)) {
-        leanMobile = nextLean
+      // switching qualityProfile updates cleanly. Granite facets latch the same way.
+      const profile = id === qualityProfile.def.id
+      const leanMoves = profile ? nextLean !== leanMobile : (!nextLean && leanMobile)
+      const facetMoves = profile ? nextFacet !== facetRock : (nextFacet && !facetRock)
+      if (leanMoves || facetMoves) {
+        if (leanMoves) leanMobile = nextLean
+        if (facetMoves) facetRock = nextFacet
         rebuild()
       }
       return
@@ -3589,6 +3621,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       uKalraithObs.value = nextKalraith ? 1 : 0
       const nextBadlands = Math.round(look) === LOOK_BADLANDS
       const nextLeanMobile = wantLeanMobile()
+      const nextFacetRock = wantFacetRock()
       const nextTrack = track.value > 0.5
       const nextAccent = Boolean(c.accent)
       const nextVolcanicBands = uVolcanicAccentBands.value > 0
@@ -3597,7 +3630,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
         || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
         || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
-        || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking
+        || nextMars !== biomeMars || nextLeanMobile !== leanMobile || nextFacetRock !== facetRock || includeDecking !== prevDecking
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
         || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
@@ -3618,6 +3651,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeBadlands = nextBadlands
         biomeGlacial = nextGlacial
         leanMobile = nextLeanMobile
+        facetRock = nextFacetRock
         biomeTrack = nextTrack
         biomeAccent = nextAccent
         biomeVolcanicBands = nextVolcanicBands
