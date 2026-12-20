@@ -16,9 +16,9 @@
  * The tree is built in unit-scale metres with its stem foot at the origin, the same
  * frame the instanced renderer and the collision capsules use (trees.ts `stems`).
  */
-import { BufferGeometry, Float32BufferAttribute } from 'three/webgpu'
+import type { BufferGeometry } from 'three/webgpu'
 import { rng } from '../noise'
-import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
+import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlasPaint'
 
 export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old' | 'hemlock' | 'sierraPine'
 export type ConiferLevel = 'hero' | 'mid' | 'detail'
@@ -294,19 +294,35 @@ export class MeshOut {
   tri(a: number, b: number, c: number) { this.index.push(a, b, c) }
   quad(a: number, b: number, c: number, d: number) { this.index.push(a, b, c, a, c, d) }
 
+  /** The mesh as plain typed arrays: what a worker transfers. */
+  raw(): RawMesh {
+    const n = this.position.length / 3
+    return {
+      position: new Float32Array(this.position), normal: new Float32Array(this.normal), color: new Float32Array(this.color),
+      uv: new Float32Array(this.uv), leaf: new Float32Array(this.leaf),
+      index: n > 65535 ? new Uint32Array(this.index) : new Uint16Array(this.index),
+    }
+  }
+
+  /** The mesh through the registered factory (rawGeometry.ts on the main thread, plain arrays in the prep worker). */
   build(): BufferGeometry {
-    const g = new BufferGeometry()
-    g.setAttribute('position', new Float32BufferAttribute(this.position, 3))
-    g.setAttribute('normal', new Float32BufferAttribute(this.normal, 3))
-    g.setAttribute('color', new Float32BufferAttribute(this.color, 3))
-    g.setAttribute('uv', new Float32BufferAttribute(this.uv, 2))
-    g.setAttribute('leaf', new Float32BufferAttribute(this.leaf, 1))
-    g.setIndex(this.index)
-    g.computeBoundingBox()
-    g.computeBoundingSphere()
-    return g
+    if (!meshFactory) throw new Error('conifers: no mesh factory registered (import ./rawGeometry first)')
+    return meshFactory(this.raw())
   }
 }
+
+/** A grown mesh as typed arrays, free of three.js so a worker can build and transfer it. */
+export interface RawMesh {
+  position: Float32Array; normal: Float32Array; color: Float32Array; uv: Float32Array; leaf: Float32Array
+  index: Uint16Array | Uint32Array
+}
+
+let meshFactory: ((raw: RawMesh) => BufferGeometry) | null = null
+/**
+ * How MeshOut.build() turns arrays into a mesh. The generators stay free of three.js at run time,
+ * so the tree prep worker (coniferPrepWorker.ts) can run them without its own copy of three.
+ */
+export function setMeshFactory(factory: (raw: RawMesh) => BufferGeometry): void { meshFactory = factory }
 
 export const WHITE = [1, 1, 1] as const
 /** Exponent on foliage vertex occlusion below 1: inside a crown 0.5 becomes 0.39, 0.38 becomes 0.27. */

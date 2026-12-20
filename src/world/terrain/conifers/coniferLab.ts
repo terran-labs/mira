@@ -14,6 +14,7 @@ import { bakeImpostors, impostorGeometry, impostorMaterial } from './coniferImpo
 import { alderShrub, alderTree, willowShrub } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree } from './riparianTree'
+import './rawGeometry'
 
 const q = new URLSearchParams(location.search)
 const form = (q.get('form') ?? 'fir') as ConiferForm
@@ -132,7 +133,7 @@ async function main() {
     allBakeMs = performance.now() - t5
   }
   const impostors = impostorGeometry(256)
-  const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 1e9 } }))
+  const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 1e9 } }, q.get('views') === '2' ? 2 : 3))
   impostorMesh.frustumCulled = false
   const impostorAt = (x: number, z: number, yaw = 0, s = 1) => {
     const k = impostors.instanceCount++

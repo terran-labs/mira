@@ -214,7 +214,12 @@ const octDecode = (Fn as any)(([e]: [any]) => {
   return normalize(vec3(x, y, z))
 })
 
-export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms): THREE.MeshStandardNodeMaterial {
+/**
+ * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
+ * heaviest of those three, renormalised: four texture reads instead of six, for phones;
+ * trees.coniferImpostorViews in the quality table).
+ */
+export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
   material.name = 'Conifer impostors'
@@ -238,8 +243,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // image turns smoothly as you pass instead of snapping every 22 degrees.
   const uvA = varyingProperty('vec2', 'vImpostorUVA')
   const uvB = varyingProperty('vec2', 'vImpostorUVB')
-  const uvC = varyingProperty('vec2', 'vImpostorUVC')
-  const weights = varyingProperty('vec3', 'vImpostorWeights')
+  const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
+  const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
   const fade = varyingProperty('float', 'vImpostorFade')
   const yawV = varyingProperty('float', 'vImpostorYaw')
   const level = varyingProperty('float', 'vImpostorLevel')
@@ -287,10 +292,21 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       // Render target rows run top down when sampled.
       return vec2(xy.x, xy.y.oneMinus())
     }
-    uvA.assign(frameUV(cellA))
-    uvB.assign(frameUV(cellB))
-    uvC.assign(frameUV(cellC))
-    weights.assign(vec3(wA, wB, wC))
+    if (views === 3) {
+      uvA.assign(frameUV(cellA))
+      uvB.assign(frameUV(cellB))
+      uvC!.assign(frameUV(cellC))
+      weights.assign(vec3(wA, wB, wC))
+    } else {
+      // Two views: drop the lightest of the three and share its weight out between the others.
+      const dropA = wA.lessThan(wB).and(wA.lessThan(wC)), dropB = wB.lessThanEqual(wA).and(wB.lessThan(wC))
+      const first = dropA.select(cellB, cellA), second = dropA.or(dropB).select(cellC, cellB)
+      const w1 = dropA.select(wB, wA), w2 = dropA.or(dropB).select(wC, wB)
+      const total = w1.add(w2).max(1e-4)
+      uvA.assign(frameUV(first))
+      uvB.assign(frameUV(second))
+      weights.assign(vec2(w1.div(total), w2.div(total)))
+    }
     // Beyond the draw distance the quad collapses to nothing (fade below every dither threshold).
     fade.assign(dist.greaterThan(far).select(float(-1), clamp(dist.sub(near).div(band), 0, 1)))
     yawV.assign(yaw)
@@ -305,7 +321,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   })()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const blend = (map: THREE.Texture): any => texture(map, uvA).mul(weights.x).add(texture(map, uvB).mul(weights.y)).add(texture(map, uvC).mul(weights.z))
+  const blend = (map: THREE.Texture): any => {
+    const two = texture(map, uvA).mul(weights.x).add(texture(map, uvB).mul(weights.y))
+    return uvC ? two.add(texture(map, uvC).mul((weights as any).z)) : two
+  }
   const colorTex = blend(atlas.color)
   const normalTex = blend(atlas.normal)
   // The meshes' instance tint, warm-shifted as coniferForest.ts sets it.

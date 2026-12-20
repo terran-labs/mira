@@ -19,7 +19,7 @@
  */
 import type { BufferGeometry } from 'three/webgpu'
 import { rng } from '../noise'
-import { barkUV, type BarkTile, type SprayTile } from './coniferAtlas'
+import { barkUV, type BarkTile, type SprayTile } from './coniferAtlasPaint'
 import { MeshOut, WHITE, add, lerp, norm, sub, v3, len, type Vec } from './coniferTree'
 import { clampRadius, leafCard, limb, shell, type Crown } from './broadleafTree'
 

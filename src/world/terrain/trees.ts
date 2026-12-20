@@ -36,8 +36,11 @@ import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
-import { ConiferForest, coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, riparianShare, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
-import { coniferAtlas, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
+import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
+import { riparianKindFor } from './conifers/riparianPlanting'
+export { riparianKindFor } from './conifers/riparianPlanting'
+import { ConiferForest, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 
@@ -684,7 +687,13 @@ export class Trees implements System {
       ;(buckets[slot] ??= []).push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
-    if (conifers.length) this.plantConifers(conifers)
+    // While the tree prep worker is still painting and growing (coniferPrep.ts), the forest waits
+    // for it: the covered entry or the first update plants it. Otherwise plant now, as before.
+    this.deferredConifers = undefined
+    if (conifers.length) {
+      if (conifersPrepPending(!!coniferDeepCrowns.value)) this.deferredConifers = conifers
+      else this.plantConifers(conifers)
+    }
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const p = new THREE.Vector3()
@@ -812,6 +821,7 @@ export class Trees implements System {
 
   /** Hand Alpine conifers to the per-tree forest with the planting's own pose, scale and tint. */
   private plantConifers(slots: readonly number[]): void {
+    const started = performance.now()
     const data = this.sampler.data, trees = data.trees
     const planted: PlantedConifer[] = []
     const sierra = sierraForestActive(data)
@@ -850,6 +860,11 @@ export class Trees implements System {
       this.coniferMaterial = material
     }
     this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
+    // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
+    const prep = conifersPrepTiming
+    console.info(`[conifers] planted ${planted.length} in ${Math.round(performance.now() - started)} ms on the main thread; `
+      + `atlas ${prep.fromWorker.atlas ? 'from' : 'not from'} the worker, variants ${prep.fromWorker.variants ? 'from' : 'not from'} it`
+      + (prep.paintMs !== undefined ? ` (worker paint ${Math.round(prep.paintMs)} ms, grow ${Math.round(prep.growMs ?? 0)} ms)` : ''))
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
@@ -878,7 +893,15 @@ export class Trees implements System {
    * ready before play, the session keeps 1024: nothing is uploaded in view.
    */
   private paintConiferAtlas(): THREE.DataTexture {
-    const texture = coniferAtlas(1)
+    // Painted in the tree prep worker while the terrain generated, when it got there (coniferPrep.ts).
+    // While it is still working, a one-texel stand-in: settleConiferAtlas fills in the real levels
+    // before anything is drawn with it (a texture's image may change freely before its first upload).
+    const prepared = takePreparedAtlas()
+    if (!prepared && conifersPrepPending(!!coniferDeepCrowns.value)) {
+      this.atlasAwaitingPrep = true
+      return coniferAtlas(1, [{ data: new Uint8Array([60, 90, 60, 0]), width: 1, height: 1 }])
+    }
+    const texture = coniferAtlas(1, prepared ?? undefined)
     if (coniferAtlasRes() === 2 && typeof Worker !== 'undefined') {
       try {
         const worker = new Worker(new URL('./conifers/coniferAtlasWorker.ts', import.meta.url), { type: 'module' })
@@ -919,7 +942,7 @@ export class Trees implements System {
       usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
-    })
+    }, coniferImpostorViews.value <= 2 ? 2 : 3)
     // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
     console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
     this.cullDirty = true
@@ -927,6 +950,8 @@ export class Trees implements System {
 
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
   prepareCoveredDraw(): void {
+    // The forest must exist before the covered draw: plant it now, worker or not.
+    this.plantDeferredConifers(true)
     this.adoptFinerAtlas()
     this.bakeConifers()
     for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
@@ -1046,7 +1071,33 @@ export class Trees implements System {
     }
   }
 
+  /** Conifer slots waiting for the tree prep worker (rebuild). */
+  private deferredConifers?: number[]
+
+  /** The atlas is a stand-in until the prep worker answers (paintConiferAtlas). */
+  private atlasAwaitingPrep = false
+
+  /** Put the real needle atlas into the stand-in: the worker's levels if they came, painted here if not. */
+  private settleConiferAtlas(): void {
+    if (!this.atlasAwaitingPrep || !this.coniferAtlasTexture) return
+    this.atlasAwaitingPrep = false
+    replaceAtlasLevels(this.coniferAtlasTexture as THREE.DataTexture, takePreparedAtlas() ?? coniferAtlasLevels(1))
+  }
+
+  /** Plant the forest held for the prep worker: with its result if it came, on this thread if not. */
+  private plantDeferredConifers(force: boolean): void {
+    if (!force && conifersPrepPending(!!coniferDeepCrowns.value)) return
+    this.settleConiferAtlas()
+    const slots = this.deferredConifers
+    if (!slots) return
+    this.deferredConifers = undefined
+    this.plantConifers(slots)
+    this.cullDirty = true
+  }
+
   update(): void {
+    // Planted as soon as the worker has answered (or failed, or passed its deadline).
+    this.plantDeferredConifers(false)
     const patches = this.patches
     const nPatches = patches.length
     if (nPatches === 0) return
@@ -1269,6 +1320,7 @@ export class Trees implements System {
     this.patches = []
     this.conifers?.dispose()
     this.conifers = undefined
+    this.deferredConifers = undefined
     this.canopyView = undefined
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
@@ -1311,33 +1363,3 @@ export class Trees implements System {
   }
 }
 
-/**
- * Riparian broadleaves (issue 762, Track 1): on the lake's banks some conifers, and the larger islet
- * alders, draw as aspen, cottonwood or a willow leaning over the water. Drawing only: the tree keeps
- * its slot, position, scale and collider, so saves and physics are unchanged. `h` is the planting's
- * per-tree hash (plantConifers). Returns null where the tree keeps its own kind.
- */
-export function riparianKindFor(kind: ConiferKind, scale: number, h: number, x: number, y: number, z: number,
-  frame: SierraBasinFrame | undefined, ground: { heightAt(x: number, z: number): number }): { kind: ConiferKind; yaw?: number } | null {
-  if (kind === 'krum' || (kind === 'alder' && scale < 0.7)) return null
-  const bank = Math.min(1, 1.4 * sierraBankCover(x, y, z, frame))
-  const roll = ((h >>> 4) & 1023) / 1024
-  if (!(bank > 0 && roll < bank * riparianShare.value)) return null
-  const pick = ((h >>> 14) & 255) / 255
-  // Willows at the water's lip, leaning downhill over it; aspens and cottonwoods behind.
-  const downhill = y < 6 && pick < 0.45 ? willowLean(ground, x, z) : null
-  if (downhill) return { kind: 'willow', yaw: Math.atan2(-downhill.z, downhill.x) }
-  return { kind: pick < 0.72 ? 'aspen' : 'cottonwood' }
-}
-
-/**
- * The ground's downhill direction under a bank tree, for a willow to lean along (Track 1), or null
- * where the bank is too flat to say which way the water lies.
- */
-function willowLean(sampler: { heightAt(x: number, z: number): number }, x: number, z: number): { x: number; z: number } | null {
-  const d = 3
-  const gx = sampler.heightAt(x + d, z) - sampler.heightAt(x - d, z)
-  const gz = sampler.heightAt(x, z + d) - sampler.heightAt(x, z - d)
-  const g = Math.hypot(gx, gz)
-  return g < 0.3 ? null : { x: -gx / g, z: -gz / g }
-}

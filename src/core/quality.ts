@@ -308,6 +308,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
   'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
   'trees.coniferDeepCrowns': [true, true, true, true, true, true],
+  'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
@@ -416,6 +417,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'trees.coniferMidReach': [40, 50, 50, 75, 90, 110],
   // Phones keep the hero conifer at its earlier triangle count.
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
+  // Two baked views per distant conifer pixel on phones: four texture reads instead of six
+  // (Pixel 11 Pro run 3, Medium GPU over budget).
+  'trees.coniferImpostorViews': [2, 2, 2, 2, 2, 2],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
   'cover.undergrowth': [0, 0, 0.42, 0.7, 0.85, 1],
   'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],

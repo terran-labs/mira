@@ -1,0 +1,95 @@
+/**
+ * The grown tree variants (issue 762): the table, which variant draws a planted tree, and how each
+ * is grown. Free of three.js at run time (geometry is built through MeshOut's registered factory),
+ * so the tree prep worker (coniferPrepWorker.ts) can grow them off the main thread.
+ */
+import type { BufferGeometry } from 'three/webgpu'
+import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
+import { alderShrub, alderTree } from './broadleafTree'
+import { krummholzMat } from './krummholz'
+import { riparianTree, type RiparianKind } from './riparianTree'
+
+export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
+
+const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
+const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
+const KRUM_STEM = { height: 2.4, radius: 0.35, tip: 0.2, lean: 0.65 }
+const YOUNG_STEM = { height: 4.2, radius: 0.36, tip: 0.24, lean: 0.05 }
+/** SPECIES.broadleaf's collider stem (sceneryCatalog.ts). */
+const ALDER_STEM = { height: 3.4, radius: 0.45, tip: 0.3, lean: 0 }
+
+/**
+ * Grown variants. Fixed seeds: every world shares them, so their impostors bake once a session.
+ * At most 12, so the impostor atlas packs 4 by 3 blocks (bakeImpostors): a 13th variant widens it
+ * to 5 columns, about 10 MB more on desktop and 6 MB on phones, and a third more bake time.
+ */
+export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
+  { form: 'fir', seed: 1, stem: FIR_STEM },
+  { form: 'fir', seed: 2, stem: FIR_STEM },
+  { form: 'old', seed: 3, stem: FIR_STEM },
+  { form: 'young', seed: 4, stem: YOUNG_STEM },
+  { form: 'hemlock', seed: 8, stem: PINE_STEM },
+  // Bank broadleaves: a small alder and a thicket.
+  { form: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
+  { form: 'alderShrub', seed: 11, stem: ALDER_STEM },
+  // Treeline krummholz: a low wind-flagged mat with one leader on the collider's axis.
+  { form: 'krumMat', seed: 12, stem: KRUM_STEM },
+  // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): an aspen, a
+  // cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
+  { form: 'aspen', seed: 13, stem: FIR_STEM },
+  { form: 'cottonwood', seed: 15, stem: FIR_STEM },
+  { form: 'willow', seed: 16, stem: FIR_STEM },
+  // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
+  { form: 'sierraPine', seed: 17, stem: FIR_STEM },
+]
+/** Index of each variant in CONIFER_VARIANTS. */
+const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11 } as const
+// The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
+// paddles. Add it back here once they read as pine.
+
+export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder' | RiparianKind
+
+/** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
+export function coniferVariant(kind: ConiferKind, scale: number, hash: number, altitude = 0): number {
+  // Krummholz up the mountain is a mat; the few on the lake's islets, a few metres above the
+  // water, draw as small young firs.
+  if (kind === 'krum') return altitude > 30 ? V.krumMat : V.young
+  // Small bank broadleaves are thickets, the rest small alders.
+  if (kind === 'alder') return scale < 0.5 ? V.alderShrub : V.alder
+  if (kind === 'aspen') return V.aspen
+  if (kind === 'cottonwood') return V.cottonwood
+  if (kind === 'willow') return V.willow
+  if (scale < 0.5) return V.young
+  // The hemlock slot draws as mountain hemlock or, for half of them, a ragged Sierra pine.
+  if (kind === 'pine') return (hash >>> 6) & 1 ? V.sierraPine : V.hemlock
+  // Old growth only among the very largest, and not all of them.
+  if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return V.old
+  // One tall fir in four draws as a Sierra pine, breaking up the run of cones (Track 1).
+  if (scale > 1.05 && ((hash >>> 7) & 3) === 0) return V.sierraPine
+  return (hash >>> 3) & 1 ? V.fir2 : V.fir
+}
+
+/** One variant's base and detail meshes, grown. */
+export function growVariant(def: ConiferVariantDef, deep: boolean): { base: BufferGeometry; detail: BufferGeometry | null } {
+  const limit = 6 / 1.15
+  // Alders and thickets are cheap and their near and far meshes are not additive, so they
+  // draw their full mesh at every mesh distance: nothing to pop. Krummholz mats split into
+  // an additive base and detail like the firs (a dense band of full mats cost 34k
+  // triangles on phone Medium).
+  let base: BufferGeometry, detail: BufferGeometry | null = null
+  if (def.form === 'alder') {
+    base = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
+  } else if (def.form === 'krumMat') {
+    base = krummholzMat(def.seed, 'base', def.stem, limit)
+    detail = krummholzMat(def.seed, 'detail', def.stem, limit)
+  } else if (def.form === 'aspen' || def.form === 'cottonwood' || def.form === 'willow') {
+    base = riparianTree(def.form, def.seed, limit)
+  } else if (def.form === 'alderShrub') {
+    base = alderShrub(def.seed, 7.4, limit)
+  } else {
+    const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
+    base = coniferGeometry(skeleton, 'mid')
+    detail = coniferGeometry(skeleton, 'detail', deep)
+  }
+  return { base, detail }
+}

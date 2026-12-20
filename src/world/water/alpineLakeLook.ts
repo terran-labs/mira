@@ -140,6 +140,7 @@ export const sierraLakeLook = {
       const through = float(1).toVar()
       const range = float(0).toVar()
       const woods = float(0).toVar()
+      const bright = float(0).toVar()
       const height = float(0).toVar()
       for (const [i, legacyDepth] of depths.entries()) {
         const shift = shoreDepths[i] - legacyDepth
@@ -151,6 +152,8 @@ export const sierraLakeLook = {
         const d = (i === refineStep ? mix(fixed, bankProbe.x, bankProbe.y.mul(refine)) : fixed).toVar()
         const point = p.xz.add(ray.xz.mul(d))
         const pair = vec2(sample(point)).toVar()
+        // Crown height is the magnitude; a negative one is a riparian broadleaf (sierraCanopyBed.ts).
+        const crownTop = pair.y.abs()
         const h = pair.x.sub(p.y).toVar()
         if (i < refineStep) If(refine.greaterThan(0), () => {
           if (i > 0) If(bankProbe.y.equal(0).and(previous.y.lessThan(0)).and(h.greaterThan(0)), () => {
@@ -172,12 +175,13 @@ export const sierraLakeLook = {
         const bankFeather = i === refineStep ? mix(float(shoreFeather), d.mul(0.012).add(0.8), bankProbe.y.mul(refine)) : float(shoreFeather)
         const feather = mix(float(1.2 + legacyDepth * 0.022), bankFeather, shore).toVar()
         const land = smoothstep(feather.negate(), feather, clearance).mul(dry).toVar()
-        const crown = smoothstep(0.28, 3.3, pair.y)
-          .mul(smoothstep(feather.negate(), feather, clearance.add(pair.y)))
+        const crown = smoothstep(0.28, 3.3, crownTop)
+          .mul(smoothstep(feather.negate(), feather, clearance.add(crownTop)))
           .mul(dry).mul(0.90).toVar()
         const hit = crown.add(land.mul(float(1).sub(crown))).toVar()
         const seen = through.mul(hit).toVar()
         woods.addAssign(through.mul(crown))
+        bright.addAssign(through.mul(crown).mul(pair.y.lessThan(0).select(float(1), float(0))))
         range.addAssign(seen.mul(d))
         height.addAssign(seen.mul(h.max(0)))
         through.mulAssign(float(1).sub(hit))
@@ -193,7 +197,9 @@ export const sierraLakeLook = {
       const granite = mix(color(0x7a7b74), color(0xb8b4a8), mottle)
       const rock = smoothstep(6, 95, altitude).toVar()
       const stone = mix(bankTone, granite, rock)
-      const foliage = mix(color(0x3c5439), color(0x708058), mottle.mul(float(1).sub(shore.mul(0.25))))
+      const darkFoliage = mix(color(0x3c5439), color(0x708058), mottle.mul(float(1).sub(shore.mul(0.25))))
+      // Aspen, cottonwood and willow crowns on the bank reflect sunlit yellow-green.
+      const foliage = mix(darkFoliage, mix(color(0x6d8e3a), color(0xa3bb5a), mottle), bright.div(woods.max(1e-3)).clamp(0, 1))
       const albedo = mix(stone, foliage, woods.mul(invCover).clamp(0, 1))
       const slopeNormal = vec3(ray.x.negate().mul(rock), mix(float(0.95), float(0.49), rock), ray.z.negate().mul(rock)).normalize()
       const direct = light.mul(slopeNormal.dot(sun).max(0).mul(1 / Math.PI))
