@@ -44,7 +44,9 @@ export const TROPICAL_SCATTER: UnderwaterScatter = { shallow: [.045, .76, .66], 
  * A cold freshwater lake's (#762, the owner: "our current alpine lake water feels more like
  * turquoise beach water"): clear dark emerald to slate-teal, never glowing beach turquoise.
  */
-export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.022, .14, .12], middle: [.01, .06, .085], abyss: [.004, .028, .055] }
+// The first values (shallow .022/.14/.12) read near black above the bed at 1.8 m; half as much again
+// keeps the hue and reads as clear water.
+export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.033, .21, .18], middle: [.015, .09, .12], abyss: [.006, .04, .08] }
 /** A cold freshwater lake's own water colours, linear (UnderwaterSettings shallow and deep). */
 export const GLACIAL_WATER: { shallow: readonly [number, number, number]; deep: readonly [number, number, number] } = {
   shallow: [.022, .14, .12], deep: [.004, .028, .055],
