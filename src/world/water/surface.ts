@@ -50,6 +50,7 @@ import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from 
 import { refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
+import { bedLight, waterCaustics } from './caustics'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -1996,6 +1997,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(opticalDistance))) })
     return out
   })
+  const causticGain = uniform(waterCaustics.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCaustics.value))
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, extinction, opticalGrazing),
     absorb: distance => absorbExtra(distance),
@@ -2003,6 +2005,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
     coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity).mul(riverFade).mul(inAirSurface),
+    // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
+    bedLight: (point, bedDepth) => bedLight(point, bedDepth, seaNoiseTime, sunDir.y, liquidDaylightNode,
+      smoothstep(0.005, 0.06, slopeSq.sqrt()), causticGain),
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom

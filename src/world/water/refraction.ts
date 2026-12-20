@@ -144,6 +144,11 @@ interface SurfaceOptics {
    * the shore fade on that path can increase the surface coverage for a grazing view.
    */
   coverageAt?: (distance: N) => N
+  /**
+   * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
+   * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
+   */
+  bedLight?: (point: N, depth: N) => N
 }
 
 /** Composite over the existing scene copy, after the material's lighting and fog. */
@@ -270,7 +275,8 @@ export function refractThrough(
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
                   const ray = cameraWorldMatrix.mul(vec4(sampleView.div(sampleDist.max(1e-6)), 0)).xyz
                   const airAtObject = airTo(fogNode, flatFromDrawn(point), sampleDist, ray)
-                  const incoming = airUndo(seen, airAtObject).mul(optics.absorb(distance))
+                  const lit = optics.bedLight ? optics.bedLight(point, depth) : float(1)
+                  const incoming = airUndo(seen, airAtObject).mul(optics.absorb(distance)).mul(lit)
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
                 })
               })
