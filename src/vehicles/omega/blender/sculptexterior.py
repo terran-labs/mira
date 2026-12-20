@@ -10,10 +10,17 @@ from math import hypot, sqrt
 import bmesh
 import bpy
 
+from omega_anchors import emit_anchors
+
 
 REAR = -2.495
 GATE = -2.390
 SPARE_HEIGHT = 0.285
+SPARE_REAR_DEPTH = -.350
+FRONT_BUMPER_FACE_Y = 2.460
+# Section through the bumper face at its centre, from below the fog strip
+# through the lower break. Shared by the grapple-height surface reference.
+FRONT_BUMPER_FACE = ((-.310, -.013), (-.196, .004))
 ROCKER = -0.378
 FRONT_AXLE = 1.600
 REAR_AXLE = -1.694
@@ -529,7 +536,7 @@ def front_bumper(size):
     else:
         half = ((1.035, 2.095), (1.006, 2.175), (.939, 2.264),
                 (.840, 2.335), (.680, 2.405), (.550, 2.460))
-    path = [(-x, y) for x, y in half] + [(0, 2.460)] + list(reversed(half))
+    path = [(-x, y) for x, y in half] + [(0, FRONT_BUMPER_FACE_Y)] + list(reversed(half))
     rings = []
     for x, y in path:
         cheek = clamp((abs(x) - .56) / .48)
@@ -542,8 +549,8 @@ def front_bumper(size):
                           (1.00, .002, .000, -.062, .000),
                           (.988, -.011, .020, -.077, .000),
                           (.986, -.022, .021, -.177, .003),
-                          (.995, .004, .000, -.196, .012),
-                          (.973, -.013, .000, -.310, .083),
+                          (.995, FRONT_BUMPER_FACE[1][1], .000, FRONT_BUMPER_FACE[1][0], .012),
+                          (.973, FRONT_BUMPER_FACE[0][1], .000, FRONT_BUMPER_FACE[0][0], .083),
                           (.938, -.052, .000, -.446, .126),
                           (.890, -.115, .000, -.491, .122),
                           (.851, -.153, .000, -.443, .121),
@@ -604,8 +611,8 @@ def spare():
         (-.507, -.348, .030, "paint"),
         (-.352, -.348, .060, "paint"),
         (-.219, -.349, .090, "paint"),
-        (-.128, -.350, .108, "paint"),
-        (-.071, -.350, .087, "matte"),
+        (-.128, SPARE_REAR_DEPTH, .108, "paint"),
+        (-.071, SPARE_REAR_DEPTH, .087, "matte"),
         (-.040, -.349, .020, "paint"),
         (-.010, -.349, .000, "paint"),
         (.216, -.349, 0, "paint"),
@@ -813,3 +820,9 @@ def build(build_id: str):
     spare()
     rear_bumper(size, traces[1])
     batch_roles([obj for obj in scene.objects if obj not in existing])
+    emit_anchors(
+        build_id,
+        stretch=size.stretch,
+        bumper_face_y=FRONT_BUMPER_FACE_Y + profile(FRONT_BUMPER_FACE, -.26),
+        spare_rear_y=GATE + SPARE_REAR_DEPTH,
+    )
