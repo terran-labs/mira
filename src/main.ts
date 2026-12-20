@@ -42,7 +42,7 @@ import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
-import { camMode, ChaseCamera } from './core/ChaseCamera'
+import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -614,7 +614,7 @@ async function main(): Promise<void> {
       const next = swapper.swap(kind, config, pose, {
         wasHeld,
         isHeld: vehicle => materialize.isHeld(vehicle),
-        permitted: () => Math.round(camMode.value) !== 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+        permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
       if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       return next

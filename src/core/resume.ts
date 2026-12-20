@@ -7,6 +7,7 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
 import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
+import { normalizeCameraMode } from './cameraModes'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
@@ -74,7 +75,7 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   }
   params.set('world.seed', saved.seed, 'preset')
   if (saved.wasHost) params.set('sun.timeOfDay', saved.timeOfDay, 'preset')
-  params.set('camera.mode', saved.cameraMode)
+  params.set('camera.mode', normalizeCameraMode(saved.cameraMode))
   return saved
 }
 /** The seed an address names, by ?seed= or inside ?world=recipe.seed, or null if none. */
@@ -175,7 +176,7 @@ export class ResumeSession implements System {
       o.player.wingsOpen = s.wingsOpen
       o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
       o.network?.setProfile?.({ colors: s.colors })
-      params.set('camera.mode', s.cameraMode)
+      params.set('camera.mode', normalizeCameraMode(s.cameraMode))
       ;(o.toast ?? resumedToast)('Resumed where you left off')
       this.restored = true
     }
@@ -209,7 +210,7 @@ export class ResumeSession implements System {
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special,
-      cameraMode: Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0), timeOfDay: currentHour(),
+      cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }
     try { (o.storage ?? sessionStorage).setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
     longFrames.end('session.autosave', start)

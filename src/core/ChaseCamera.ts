@@ -7,6 +7,26 @@ import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { CameraDirector } from './CameraDirector'
+import {
+  CAMERA_MODE,
+  CAMERA_MODE_ALIASES,
+  CAMERA_MODE_CHOICES,
+  CAMERA_MODE_CYCLE,
+  cameraModeName,
+  nextCameraMode,
+  normalizeCameraMode,
+  type CameraMode,
+} from './cameraModes'
+export {
+  CAMERA_MODE,
+  CAMERA_MODE_ALIASES,
+  CAMERA_MODE_CHOICES,
+  CAMERA_MODE_CYCLE,
+  cameraModeName,
+  nextCameraMode,
+  normalizeCameraMode,
+  type CameraMode,
+}
 import { curveOffset, curveRadius, curveParam } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 
@@ -70,10 +90,23 @@ export const camMaxArmLift = number('maxArmLift', 'Max obstacle camera lift (m)'
 export const camRoofMargin = number('roofMargin', 'Aim reticle roof margin (m)', 0.38, 0.1, 1.2, 0.02)
 /** Multi-ray lateral whisker stability (0..1) around thin columns and railings (#554). */
 export const camPillarStability = number('pillarStability', 'Thin column whisker stability', 0.75, 0, 1, 0.05)
-export const camMode = number('mode', '0 chase 1 ride 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
-const toggleRide = () => params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1)
+export const camMode = defineParam<number>({
+  id: 'camera.mode',
+  label: '0 orbit 1 ride 3 stationary 4 roam',
+  group: 'Camera',
+  scope: 'client',
+  default: CAMERA_MODE.orbit,
+  min: 0,
+  max: 4,
+  step: 1,
+  choices: CAMERA_MODE_CYCLE,
+  aliases: CAMERA_MODE_ALIASES,
+})
+/** In Orbit mode, gently recenter behind travel direction while driving after camera.autoDelay (#777). */
+export const camAutoFollow = boolean('autoFollow', 'Auto-follow while driving', true)
+const toggleRide = () => params.set(camMode.def.id, normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? CAMERA_MODE.orbit : CAMERA_MODE.ride)
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
-export const camFov = number('fov', 'Chase FOV', 80, 40, 110, 1)
+export const camFov = number('fov', 'Orbit FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
 export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Ride zoom dial', group: 'Camera', scope: 'client', default: true })
 const referenceTangent = Math.tan(35 * Math.PI / 180)
@@ -89,7 +122,7 @@ export const camFovSmoothing = number('fovSmoothing', 'FOV smoothing', 7, 0.1, 2
 // 0.5 in the original. On steep ground half a metre at one point under the lens still lets
 // the corners of the view dip into the hillside.
 export const camClearance = number('clearance', 'Terrain clearance', 1.2, 0.1, 3)
-export const camAutoDelay = number('autoDelay', 'Resume chase after look', 3, 0, 10)
+export const camAutoDelay = number('autoDelay', 'Resume auto-follow after look', 3, 0, 10)
 // 1 in the original: the view pitched with every bump the car took. A camera operator
 // follows the slope of the hill, not the suspension.
 export const camPitchDamping = number('pitchDamping', 'Travel pitch response', 0.45, 0, 1)
@@ -935,23 +968,23 @@ export class ChaseCamera implements System {
       if (event.code === 'KeyC' && !event.repeat) {
         // Release old driving keys before entering roam, then capture its controls below.
         for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
-        const nextMode = (Math.round(camMode.value) + 1) % 5
+        const nextMode = nextCameraMode(camMode.value)
         params.set(camMode.def.id, nextMode); event.preventDefault()
-        if (this.director.active) this.yieldDirector(nextMode !== 1)
+        if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
       }
       if (event.code === 'KeyF' && !event.ctrlKey && !event.metaKey && !event.altKey) { this.scopeHeld = true; if (this.director.active) this.yieldDirector(false) }
       if (event.code === 'Equal' || event.code === 'Minus') {
         if (this.director.active) this.yieldDirector(true)
         params.set(camDistance.def.id, camDistance.value + (event.code === 'Minus' ? 1 : -1) * 2 * camZoomSpeed.value)
       }
-      if (Math.round(camMode.value) === 4 && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
+      if (normalizeCameraMode(camMode.value) === CAMERA_MODE.roam && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyF') this.scopeHeld = false }) as EventListener)
     listen(window, 'blur', () => { this.keys.clear(); this.scopeHeld = false; this.dragging = false })
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
       if (event.button === 2) {
         toggleRide(); event.preventDefault()
-        if (this.director.active) this.yieldDirector(Math.round(camMode.value) !== 1)
+        if (this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
       }
       const unlockedDaydreamDrag = event.button === 0 && event.pointerType !== 'touch' && this.director.active && document.pointerLockElement !== game.canvas && !this.game.input.suspended
       if (event.button === 1 || (event.button === 0 && event.altKey) || unlockedDaydreamDrag) {
@@ -975,11 +1008,11 @@ export class ChaseCamera implements System {
     listen(window, 'mira:toggleRide', () => {
       if (this.game.input.suspended) return
       toggleRide()
-      if (this.director.active) this.yieldDirector(Math.round(camMode.value) !== 1)
+      if (this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
     })
     listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
     const unlistenCamMode = params.onChange(id => {
-      if (id === camMode.def.id && this.director.active) this.yieldDirector(Math.round(camMode.value) !== 1)
+      if (id === camMode.def.id && this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
     })
     this.unbind.push(unlistenCamMode)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
@@ -990,11 +1023,11 @@ export class ChaseCamera implements System {
     }) as EventListener, { passive: false })
   }
 
-  /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; chase resumes after camera.autoDelay. */
+  /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || !Number.isFinite(dx) || !Number.isFinite(dy)) return
     if (this.director.active) this.yieldDirector(true)
-    const sensitivity = camSensitivity.value * (Math.round(camMode.value) === 1 ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
+    const sensitivity = camSensitivity.value * (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
     this.yaw -= dx * sensitivity; this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
     this.lastManual = this.elapsed
   }
@@ -1026,8 +1059,8 @@ export class ChaseCamera implements System {
       this.shownRoll = 0
       this.turn[0] = this.turn[1] = 0
       this.lastManual = this.elapsed
-      const mode = Math.round(camMode.value)
-      if (mode === 1 || this.scopeHeld) {
+      const mode = normalizeCameraMode(camMode.value)
+      if (mode === CAMERA_MODE.ride || this.scopeHeld) {
         // Leaving cockpit/scope to frame a paused photo reveals the vehicle cleanly.
         this.restoreVisibility()
         this.distance = clamp(camDistance.value, near, far)
@@ -1217,8 +1250,8 @@ export class ChaseCamera implements System {
    */
   zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
     if (this.director.active) this.yieldDirector(true)
-    const mode = Math.round(camMode.value)
-    const param = this.scopeHeld ? camScope : mode === 1 ? camRideFov : mode === 4 ? camRoamSpeed : camDistance
+    const mode = normalizeCameraMode(camMode.value)
+    const param = this.scopeHeld ? camScope : mode === CAMERA_MODE.ride ? camRideFov : mode === CAMERA_MODE.roam ? camRoamSpeed : camDistance
     if (param === camRideFov) {
       const octaves = -cameraWheelNotches(deltaY, deltaMode) / 8
       params.set(param.def.id, opticalFov(opticalZoom(param.value) * 2 ** octaves))
@@ -1285,14 +1318,14 @@ export class ChaseCamera implements System {
 
   private direct(dt: number): void {
     const vehicle = this.vehicle
-    const mode = Math.round(camMode.value)
-    const scenicChase = mode === 0 && !this.scopeHeld
-    // Never let CameraDirector override non-chase modes (Cockpit, Orbit, Stationary, Roam) or Scope.
-    if (this.director.active && !scenicChase) {
-      if (this.directed) this.yieldDirector(mode !== 1)
+    const mode = normalizeCameraMode(camMode.value)
+    const scenicOrbit = mode === CAMERA_MODE.orbit && !this.scopeHeld
+    // Never let CameraDirector override non-orbit modes (Ride, Stationary, Roam) or Scope.
+    if (this.director.active && !scenicOrbit) {
+      if (this.directed) this.yieldDirector(mode !== CAMERA_MODE.ride)
       return
     }
-    // Respect manual scenic orbit/zoom hold before gently resuming director shots in Chase mode.
+    // Respect manual scenic orbit/zoom hold before gently resuming director shots in Orbit mode.
     if (this.director.active && this.elapsed < this.directorHoldUntil) return
     // A pose set from outside (the descent into a world, the lobby's tour) outranks the
     // director: it takes none of those frames and starts no shot under them.
@@ -1430,7 +1463,7 @@ export class ChaseCamera implements System {
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(dt)
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
-      Math.round(camMode.value) < 3 && !this.game.input.suspended && !this.game.input.typing
+      normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !this.game.input.suspended && !this.game.input.typing
     if (!drivingView) this.lastMouseLook = -Infinity
     camera.userData.mouseLookActive = drivingView && this.elapsed - this.lastMouseLook < MOUSE_LOOK_CONTROL_SECONDS
     // Read the blend again: following can end one (a new shot) or begin one (the director
@@ -1503,12 +1536,12 @@ export class ChaseCamera implements System {
     if (reset) { this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0 }
     else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     this.previousTarget = target; this.previousPosition.copy(target.position)
-    const speed = this.velocity.length(), mode = Math.round(camMode.value), first = mode === 1 || this.scopeHeld
+    const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
     camera.userData.firstPerson = first
     const subLava = Boolean(vehicle?.subLavaCamera)
     // A vehicle leaving the water (or lava for Omega, #477): how much of a breach it is in, for the pitch and the lens below.
     let breach = 0
-    if (!first && mode !== 4 && waterUnderwater.value && this.terrain.liquidHeightAt) {
+    if (!first && mode !== CAMERA_MODE.roam && waterUnderwater.value && this.terrain.liquidHeightAt) {
       const p = target.position
       const lKind = this.terrain.liquidKindAt?.(p.x, p.z)
       if (!this.terrain.liquidKindAt || lKind === 'water' || (subLava && lKind === 'lava')) breach = breachShare(p.y, this.velocity.y, this.terrain.liquidHeightAt(p.x, p.z))
@@ -1553,10 +1586,11 @@ export class ChaseCamera implements System {
       this.pivot.y = this.pivotY + distance * camHeight.value
     }
 
-    // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s.
-    // In Chase mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
-    const autoDelay = this.director.active && mode === 0 && !first ? Math.max(camAutoDelay.value, DAYDREAM_ORBIT_HOLD_SECONDS) : camAutoDelay.value
-    if ((mode === 0 || first) && this.elapsed - this.lastManual > autoDelay && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
+    // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s when auto-follow is enabled.
+    // In Orbit mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
+    const autoFollow = first || (mode === CAMERA_MODE.orbit && camAutoFollow.value)
+    const autoDelay = this.director.active && mode === CAMERA_MODE.orbit && !first ? Math.max(camAutoDelay.value, DAYDREAM_ORBIT_HOLD_SECONDS) : camAutoDelay.value
+    if (autoFollow && this.elapsed - this.lastManual > autoDelay && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
       const tq = target.quaternion
       const fwdX = -2 * (tq.x * tq.z + tq.w * tq.y), fwdY = -2 * (tq.y * tq.z - tq.w * tq.x), fwdZ = -(1 - 2 * (tq.x * tq.x + tq.y * tq.y))
       if (first || flight) this.direction.set(fwdX, fwdY, fwdZ)
@@ -1613,7 +1647,7 @@ export class ChaseCamera implements System {
       const time = 1.35 / (first ? camRideRotation.value : camAutoRotation.value)
       this.yaw = this.damp(this.yaw, wantedYaw, this.turn, 0, time, dt, true)
       this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * (2 - breach), dt, false), -Math.PI * 0.49, Math.PI * 0.49)
-    } else if ((mode === 0 || first) && this.elapsed - this.lastManual > autoDelay) {
+    } else if (autoFollow && this.elapsed - this.lastManual > autoDelay) {
       // Bleed off remaining spring velocity smoothly when slowing below 1 m/s so the view settles without snapping.
       if (this.turn[0] !== 0 || this.turn[1] !== 0) {
         const decay = Math.exp(-dt * 4.5)
@@ -1656,7 +1690,7 @@ export class ChaseCamera implements System {
     if (!first) {
       // Silhouette-aware reticle clearance (#516): keep the center aim reticle cleanly above the
       // vehicle roof or Zorb core from every horizontal and vertical orbit angle.
-      if (this.aimClear > 0 && mode !== 3 && mode !== 4) {
+      if (this.aimClear > 0 && mode !== CAMERA_MODE.stationary && mode !== CAMERA_MODE.roam) {
         const lift = Math.max(distance * camHeight.value, this.aimClear)
         const up = this.camUpScratch.set(0, 1, 0).applyQuaternion(this.rotation)
         this.pivot.set(target.position.x + up.x * lift, this.pivotY + up.y * lift, target.position.z + up.z * lift)
@@ -1665,7 +1699,7 @@ export class ChaseCamera implements System {
       }
     }
     const previousLensX = this.desired.x, previousLensZ = this.desired.z
-    if (mode === 4 && !first) {
+    if (mode === CAMERA_MODE.roam && !first) {
       const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
       const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
       const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
@@ -1682,20 +1716,20 @@ export class ChaseCamera implements System {
         const oz = nearestImage(this.desired.z, target.position.z, size) - this.desired.z
         if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz }
       }
-    } else if (mode === 3 && !first && !reset) this.desired.copy(camera.position)
+    } else if (mode === CAMERA_MODE.stationary && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
-    const armRadius = rigidCurve.value && (first || mode === 0 || mode === 2)
+    const armRadius = rigidCurve.value && (first || mode === CAMERA_MODE.orbit)
       ? curveRadius(this.terrain.size, curveParam.value) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
-    // At tight chase zoom most of the arm is inside the buggy's footprint.
+    // At tight orbit zoom most of the arm is inside the buggy's footprint.
     // Skip that ground and keep the full clearance margin at the lens.
-    const close = mode === 0 && !first && (vehicle?.kind === 'buggy' || vehicle?.kind === 'buggy-syn3h')
+    const close = mode === CAMERA_MODE.orbit && !first && (vehicle?.kind === 'buggy' || vehicle?.kind === 'buggy-syn3h')
       ? 1 - THREE.MathUtils.smoothstep(this.distance, 3.5, 6.25) : 0
     const from = 0.2 + 0.4 * close
     const horizon = 0.35 - 0.23 * close
     const steadySq = this.steady.lengthSq()
-    if (mode !== 4 && !first) {
+    if (mode !== CAMERA_MODE.roam && !first) {
       // Rise over what is in the way. Up quickly, because the ground will not wait; back
       // down slowly, so cresting a hill does not make the view bob.
       // Look where the arm will be in a third of a second as well as where it is: the lift
@@ -1713,7 +1747,7 @@ export class ChaseCamera implements System {
       }
       // The lens can swing sideways while the car barely moves. Anticipate the
       // clearance ring along the lens path as well as the arm along the car path.
-      if (!reset && dt > 0 && mode === 0) {
+      if (!reset && dt > 0 && mode === CAMERA_MODE.orbit) {
         const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
         // Limit extrapolation to one arm length on abrupt changes of view or zoom.
         const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
@@ -1753,8 +1787,8 @@ export class ChaseCamera implements System {
         camera.position.y = ground + Math.min(0.5, clearance)
       }
     } else {
-      camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 ? 0 : from, this.constrained, subLava))
-      if (mode !== 4) {
+      camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava))
+      if (mode !== CAMERA_MODE.roam) {
         // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516, #554).
         const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
         if (unified) {
@@ -1777,7 +1811,7 @@ export class ChaseCamera implements System {
         }
       }
     }
-    if (mode !== 4 && !first) {
+    if (mode !== CAMERA_MODE.roam && !first) {
       // If the arm still has to shorten (a cliff face behind the car), pull in quickly and
       // let out slowly, so the distance never snaps and never flutters. For a 3D solid wall or
       // cavern ceiling hit, clamp inward immediately so the lens never clips outside the rock;
@@ -1837,7 +1871,7 @@ export class ChaseCamera implements System {
         const liftAdd = (1 - close) * appliedLift
         this.lift = Math.min(10, this.lift + liftAdd)
         camera.position.y += appliedLift
-        if (worldClipped && mode !== 4) {
+        if (worldClipped && mode !== CAMERA_MODE.roam) {
           const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
           if (clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, probeRadius, this.worldClipOut, vehicle?.body)) {
             camera.position.copy(this.worldClipOut)
@@ -1847,7 +1881,7 @@ export class ChaseCamera implements System {
     }
     // A vehicle in the air over water (or lava for Omega) takes its lens out of the liquid with it (breachLensLift).
     let breachDeltaY = 0
-    if (!first && mode !== 4 && waterUnderwater.value && this.terrain.liquidHeightAt) {
+    if (!first && mode !== CAMERA_MODE.roam && waterUnderwater.value && this.terrain.liquidHeightAt) {
       const p = target.position
       const lKind = this.terrain.liquidKindAt?.(p.x, p.z)
       if (!this.terrain.liquidKindAt || lKind === 'water' || (subLava && lKind === 'lava')) {
@@ -1863,7 +1897,7 @@ export class ChaseCamera implements System {
       }
       camera.position.y += breachDeltaY
     }
-    if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
+    if (mode === CAMERA_MODE.stationary && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else if (!camera.quaternion.equals(this.rotation)) camera.quaternion.copy(this.rotation)
     if (Number.isFinite(armRadius)) {
       const dx = target.position.x - camera.position.x, dz = target.position.z - camera.position.z
@@ -1913,7 +1947,7 @@ export class ChaseCamera implements System {
       }
       camera.position.y += correction
     }
-    if (!first && mode !== 4 && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
+    if (!first && mode !== CAMERA_MODE.roam && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
@@ -1935,7 +1969,7 @@ export class ChaseCamera implements System {
         }
       }
     }
-    if (mode === 1 && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
+    if (mode === CAMERA_MODE.ride && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
       const visibility = rideVehicleVisibility.value
       this.setRideHidden(visibility === 0 ? vehicle : undefined)
       this.rideLook?.apply(visibility)
