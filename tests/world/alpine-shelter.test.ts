@@ -18,7 +18,7 @@ import { forestPass } from '../../src/world/terrain/forest'
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/terrain/sierraFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
-import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { wrapDelta } from '../../shared/wrap'
@@ -78,18 +78,23 @@ describe('the Alpine lakeside shelter (#762)', () => {
     const frame = sierraBasinFrame(data)
     const b = frame.buttress!
     expect(b).toBeTruthy()
-    // On the buttress's own axis, at the foot of its sheer face (30 to 60 m behind the frame's foot
+    // Along the buttress's face, at the foot of its sheer climb (30 to 60 m behind the frame's foot
     // point on these seeds), cut straight into it.
     const ax = wrapDelta(b.foot.x, shelter.x, data.size), az = wrapDelta(b.foot.z, shelter.z, data.size)
     const inward = -(ax * b.facing.x + az * b.facing.z), across = Math.abs(ax * b.facing.z - az * b.facing.x)
     expect(inward).toBeGreaterThan(-20)
     expect(inward).toBeLessThanOrEqual(90)
-    expect(across).toBeLessThan(1)
+    expect(across).toBeLessThanOrEqual(b.width / 2)
+    // Sized to the wall, with a roof deep enough to close the back.
+    expect(shelter.tunnelHeight).toBeGreaterThanOrEqual(16)
+    expect(shelter.length - shelter.portal).toBeGreaterThanOrEqual(1.2 * shelter.tunnelHeight - 1e-6)
     expect(shelter.dirX * -b.facing.x + shelter.dirZ * -b.facing.z).toBeGreaterThan(0.99)
-    // No trunk within 4 m of the sight line from the view's eye to the mouth.
+    // No tall tree's trunk within 4 m of the sight line from the view's eye to the mouth (low
+    // krummholz and shrubs may stand there: they hide nothing).
     const eye = frame.view.eye
     const sx = wrapDelta(eye.x, shelter.x, data.size), sz = wrapDelta(eye.z, shelter.z, data.size), l2 = sx * sx + sz * sz
     for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+      if (data.trees[i + 4] === SPECIES.alpineKrum || data.trees[i + 4] === SPECIES.bush) continue
       const dx = wrapDelta(eye.x, data.trees[i], data.size), dz = wrapDelta(eye.z, data.trees[i + 2], data.size)
       const t = (dx * sx + dz * sz) / l2
       if (t <= 0 || t > 1) continue

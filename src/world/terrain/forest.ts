@@ -321,8 +321,8 @@ export const forestPass: TerrainPass = {
     const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
     const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
     const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
-    // The lakeside shelter (#762, caves/sierraShelter.ts) stays in sight from the opening view: no tree
-    // stands in a corridor from the view's eye to its mouth, 4 m either side at the eye widening to
+    // The lakeside shelter (#762, caves/sierraShelter.ts) stays in sight from the opening view: no tall
+    // tree stands in a corridor from the view's eye to its mouth, 4 m either side at the eye widening to
     // the mouth's half width and 4 m at the mouth. Revision 1 worlds with a shelter only.
     const shelter = zoned && frame ? data.caverns?.find(c => c.shelter) : undefined
     const sightEye = shelter && frame ? frame.view.eye : undefined
@@ -460,7 +460,6 @@ export const forestPass: TerrainPass = {
           if (mdx * mdx + mdz * mdz < (site ? (Math.sqrt(monR2) + siteCrown) ** 2 : monR2)) continue
         }
         if (nearCavern(data, x, z, CAVERN_PLANT_CLEAR + siteCrown)) continue
-        if (inShelterSight(x, z, Math.max(siteCrown, ALPINE_CROWN_RADIUS))) continue
         if (caves.length) {
           let inCave = false
           for (let ci = 0; ci < caves.length; ci++) {
@@ -608,6 +607,8 @@ export const forestPass: TerrainPass = {
         }
         const trunkRadius = scale * SceneryCatalog.tree.radius
         if (occupancy.overlaps(x, z, site ? siteCrown : trunkRadius, SceneryCatalog.tree.clearance)) continue
+        // A tall tree in the shelter's sight line hides it; low krummholz and shrubs do not.
+        if (species !== SPECIES.alpineKrum && species !== SPECIES.bush && inShelterSight(x, z, Math.max(siteCrown, ALPINE_CROWN_RADIUS))) continue
         if (grove) {
           const rootRadius = headland ? 3.2 : site ? Math.max(1.2, scale * 1.1) : trunkRadius
           if (grove.overlaps(x, z, rootRadius, SceneryCatalog.tree.clearance)) continue
