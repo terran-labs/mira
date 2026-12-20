@@ -152,7 +152,9 @@ import './glass.css'
 import './phone-panels.css'
 import './pause-screen.css'
 import './card-chrome.css'
+import './biome-modals.css'
 import './bottom-stack.css'
+import { applyWorldBiomePalette } from './biomePalette'
 import { watchBottomNotice, syncExitAsking } from './noticeFlags'
 import './room-notice.css'
 import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
@@ -466,6 +468,14 @@ export class Shell implements System {
   private planetCards?: PlanetTooltip
   private readonly lobbyTotals: ReturnType<typeof mountLobbyTotals>
   private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
+  private lastWorldBiome = ''
+
+  /** Keep the shell's biome palette tokens in sync with the active world for in-world modals (#774). */
+  private syncWorldBiome(recipe = currentPlanet().id): void {
+    if (recipe === this.lastWorldBiome) return
+    this.lastWorldBiome = recipe
+    applyWorldBiomePalette(this.element, recipe)
+  }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
   private showPlanetDetails(entry: NonNullable<Shell['planetCardEntry']>): void {
@@ -589,6 +599,7 @@ export class Shell implements System {
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
+    this.syncWorldBiome()
     document.body.append(this.element); document.body.classList.add('has-game-shell')
     this.fpsMeter = new FpsMeter(this.element, game.performance, game.profiler)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
@@ -1803,6 +1814,7 @@ export class Shell implements System {
     if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
+    this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
     const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
@@ -2470,6 +2482,7 @@ export class Shell implements System {
   private setExitAsking(asking: boolean): void {
     if (asking) this.skyTooltip?.hide()
     this.exitAsking = asking
+    if (asking) this.syncWorldBiome()
     this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = !asking
     syncExitAsking(this.element)
   }
@@ -5619,6 +5632,7 @@ export class Shell implements System {
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
+    this.syncWorldBiome(planet.id)
     // A guest who came by an invite link is shown that world and no other until they are in
     // the room, where the host's lock decides.
     const invitedOnly = this.invited && !this.started
