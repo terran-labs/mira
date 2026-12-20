@@ -13,6 +13,7 @@ import { BotGearController, type BotGearHooks } from './gear'
 import { DuckFollower, GATHER_RADIUS } from './duck'
 import { roadWaypoint, type RoadTerrain, type RoadPoint } from './navigation'
 import type { Mind } from './mind/Mind'
+import { SolidAvoidBuffer, solidAvoidMargin } from './mind/obstacleSteer'
 import { GROUND_PROFILE } from './pilot/ground'
 import type { Navigator } from './pilot/types'
 import { hashString, seededRandom } from './random'
@@ -28,6 +29,9 @@ const clamp = (x: number, max = 1) => Math.max(-max, Math.min(max, x))
 const KEEP_GAP = 7
 /** Fastest a bot that is "it" in tag closes the last metres: a touch, not a ram. m/s. */
 const TAP_SPEED = 1
+const CHASE_SWERVES = [0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5] as const
+const CHASE_COS = CHASE_SWERVES.map(a => Math.cos(a))
+const CHASE_SIN = CHASE_SWERVES.map(a => Math.sin(a))
 /** Positive means turn right. Our forward is -Z; positive Y rotation turns left. */
 export function steeringError(forward: { x: number; z: number }, delta: { x: number; z: number }): number {
   return Math.atan2(forward.x * delta.z - forward.z * delta.x, forward.x * delta.x + forward.z * delta.z)
@@ -87,7 +91,7 @@ export class BotBrain implements System {
   private applied: BrainDirective | null = null
   /** Freed by someone else (src/bots/rescue): start the trouble clocks again. */
   clearTrouble(): void {
-    this.immobileTime = this.liquidTime = this.flippedTime = 0
+    this.immobileTime = this.liquidTime = this.flippedTime = this.trunkBackTime = 0
     this.lastPosition.copy(this.vehicle.body.translation())
     this.mind?.reset()
   }
@@ -188,6 +192,11 @@ export class BotBrain implements System {
   private readonly aimScratch = { x: 0, z: 0 }
   private readonly shoreScratch = { x: 0, z: 0 }
   private readonly waypointScratch: RoadPoint = { x: 0, z: 0 } as RoadPoint
+  private readonly solidObs = new SolidAvoidBuffer()
+  private readonly trunkMargin: number
+  private trunkSwerveSide = 1
+  private trunkBackTime = 0
+  private trunkBackSteer = 0
   private readonly spreadSeed: number
   private peerCache = new Float64Array(0)
   private hoverSubModeParam = params.get('hover.subMode')
@@ -213,6 +222,7 @@ export class BotBrain implements System {
     this.strategyTime = golden * p.strategyInterval.value
     this.random = seededRandom(hashString(`mood:${vehicle.id}:${index}`))
     this.duck = new DuckFollower(vehicle, index)
+    this.trunkMargin = solidAvoidMargin(vehicle.kind)
   }
 
   /** May a bot stand here: dry, inside the world, not a cliff. */
@@ -240,7 +250,7 @@ export class BotBrain implements System {
     this.moodTime = duckling
       ? this.mood === 'chase' ? 20 + spell * 25 : (4 + spell * 8) * (0.5 + p.playfulness.value)
       : this.mood === 'chase' ? 15 + spell * 20 : 30 + spell * 40
-    this.mind!.reset(); this.reversing = false; this.immobileTime = 0; this.strategyTime = 0
+    this.mind!.reset(); this.reversing = false; this.trunkBackTime = 0; this.immobileTime = 0; this.strategyTime = 0
     this.lastPosition.copy(this.vehicle.body.translation())
   }
   private nearestOther(here: { x: number; z: number }): Vehicle | null {
@@ -420,7 +430,7 @@ export class BotBrain implements System {
     if (this.vehicle.isLocal) return
     if (this.requestRecovery) {
       if (this.requestRecovery()) {
-        this.lastPosition.copy(this.vehicle.body.translation()); this.immobileTime = this.liquidTime = this.flippedTime = this.strategyTime = 0
+        this.lastPosition.copy(this.vehicle.body.translation()); this.immobileTime = this.liquidTime = this.flippedTime = this.strategyTime = this.trunkBackTime = 0
         this.reversing = false; this.routeTime = 0; this.waypoint = null; this.reverseBrake = p.reverseBrakeTime.value; this.rescues++
       }
       return
@@ -429,7 +439,7 @@ export class BotBrain implements System {
       const spawn = this.terrain.spawnPoint(this.index + i + 1)
       if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
       this.vehicle.teleport(spawn.position, spawn.heading)
-      this.lastPosition.copy(spawn.position); this.immobileTime = this.liquidTime = this.flippedTime = this.strategyTime = 0
+      this.lastPosition.copy(spawn.position); this.immobileTime = this.liquidTime = this.flippedTime = this.strategyTime = this.trunkBackTime = 0
       this.reversing = false; this.routeTime = 0; this.waypoint = null; this.reverseBrake = p.reverseBrakeTime.value; this.rescues++; return
     }
   }
@@ -921,6 +931,59 @@ export class BotBrain implements System {
       trafficLimit = Math.min(trafficLimit, Math.max(0, allowed))
     }
     if (step) trafficLimit = Math.min(trafficLimit, step.limit)
+    // Steer smoothly around solid tree trunks and boulders while chasing or duckling-following (#762).
+    let trunkSwerved = false
+    this.solidObs.count = 0
+    if (!afloat && !this.backing && this.terrain.forEachSolidObstacleNear) {
+      const adx = aimX - here.x, adz = aimZ - here.z
+      const aimDist = Math.sqrt(adx * adx + adz * adz)
+      if (aimDist > 1.5) {
+        const trunkReach = Math.max(7, Math.min(18, speed * 1.15 + 4.5))
+        const checkLen = Math.min(trunkReach, Math.max(4.5, aimDist - 1.2))
+        if (this.solidObs.collect(this.terrain, here.x, here.z, checkLen + 2.5, this.trunkMargin) > 0) {
+          const ux = adx / aimDist, uz = adz / aimDist
+          if (this.solidObs.arcHit(this.forward.x, this.forward.z, ux, uz, checkLen) < Infinity) {
+            let chosenCx = ux, chosenCz = uz, chosenSwerve = 0, chosenStep = checkLen, foundClear = false
+            let bestScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
+            for (let si = 1; si < CHASE_SWERVES.length; si++) {
+              const swerve = CHASE_SWERVES[si]
+              const cs = CHASE_COS[si], sn = CHASE_SIN[si] * this.trunkSwerveSide
+              const cx = ux * cs - uz * sn
+              const cz = ux * sn + uz * cs
+              const probeDist = checkLen < 10 ? checkLen : 10
+              const probeX = here.x + cx * probeDist, probeZ = here.z + cz * probeDist
+              if (!isSafeGround(this.terrain, probeX, probeZ)) continue
+              if (this.navigator && !this.navigator.passable(probeX, probeZ, GROUND_PROFILE)) continue
+              const hit = this.solidObs.arcHit(this.forward.x, this.forward.z, cx, cz, checkLen)
+              if (hit === Infinity) {
+                chosenCx = cx; chosenCz = cz; chosenSwerve = swerve
+                chosenStep = Math.max(8, Math.min(aimDist, 16))
+                foundClear = true
+                break
+              }
+              if (hit >= 3.5) {
+                const score = hit - (swerve < 0 ? -swerve : swerve) * 2.5 + (swerve * this.trunkSwerveSide >= 0 ? 0.5 : 0)
+                if (score > bestScore) {
+                  bestScore = score; bestCx = cx; bestCz = cz; bestSwerve = swerve; bestHit = hit
+                }
+              }
+            }
+            if (!foundClear && bestScore > -Infinity) {
+              chosenCx = bestCx; chosenCz = bestCz; chosenSwerve = bestSwerve
+              chosenStep = Math.max(6, Math.min(bestHit, 12))
+              foundClear = true
+            }
+            if (foundClear) {
+              if (chosenSwerve * this.trunkSwerveSide < 0) this.trunkSwerveSide = -this.trunkSwerveSide
+              aimX = here.x + chosenCx * chosenStep
+              aimZ = here.z + chosenCz * chosenStep
+              trunkSwerved = true
+              trafficLimit = Math.min(trafficLimit, 8.5)
+            }
+          }
+        }
+      }
+    }
     this.aimScratch.x = aimX - here.x; this.aimScratch.z = aimZ - here.z
     const error = steeringError(this.forward, this.aimScratch)
     // VhiclBot.cs:35-55 and VehicleBot.js:79-91: wrap yaw, divide by 20 degrees,
@@ -960,8 +1023,8 @@ export class BotBrain implements System {
         this.immobileTime = 0
       }
       const gain = this.hunting ? Math.max(1, p.aggression.value) : p.aggression.value
-      input.x = this.reversing ? clamp(-rotation) : Math.abs(rotation) < 0.1 ? 0 : clamp(rotation * gain, waypoint || distance < 15 ? 1 : 0.6)
-      if (waypoint && !this.reversing) {
+      input.x = this.reversing ? clamp(-rotation) : Math.abs(rotation) < 0.1 ? 0 : clamp(rotation * gain, waypoint || trunkSwerved || distance < 15 ? 1 : 0.6)
+      if (waypoint && !this.reversing && !trunkSwerved) {
         // Four-wheel steering needs a gentle curvature command on narrow roads.
         // Full original pursuit lock makes the buggy circle an eight-metre waypoint.
         const adx = aimX - here.x, adz = aimZ - here.z
@@ -993,9 +1056,27 @@ export class BotBrain implements System {
         const giveWay = duck!.mode === 'give-way', rx = -this.forward.z, rz = this.forward.x
         input.brakes = false; input.y = -p.topThrottle.value * (giveWay ? 1 : 0.5)
         input.x = giveWay ? ((duck!.x - here.x) * rx + (duck!.z - here.z) * rz >= 0 ? 1 : -1) : 0
+      } else if (!afloat && trafficLimit >= 1) {
+        // If a chasing bot ever noses right up against a solid trunk, back and swing cleanly off it.
+        if (this.trunkBackTime <= 0 && !this.reversing && speed < 2.2 && this.solidObs.count > 0) {
+          const blocked = this.solidObs.nearestAhead(this.forward.x, this.forward.z, 3.6)
+          if (blocked) {
+            this.trunkBackTime = 0.85
+            // Reversing with +1 lock swings the tail right and the nose left (away from a right-side trunk).
+            this.trunkBackSteer = blocked.side >= 0 ? 1 : -1
+          }
+        }
+        if (this.trunkBackTime > 0) {
+          this.trunkBackTime = Math.max(0, this.trunkBackTime - dt)
+          input.brakes = false
+          input.y = -p.topThrottle.value * 0.7
+          input.x = this.trunkBackSteer
+        }
+      } else {
+        this.trunkBackTime = 0
       }
       // Probe the intended travel direction. Reverse and steer away from water or world edges.
-      const direction = this.reversing ? -1 : 1
+      const direction = this.reversing || this.trunkBackTime > 0 ? -1 : 1
       // Far enough ahead to stop in: reaction distance, or braking distance at about 7 m/s^2.
       // Far enough ahead to stop in off road; on a road the bends make a long probe see
       // the bank it is about to turn away from.

@@ -19,6 +19,7 @@ import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Rou
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage } from '../../../shared/wrap'
+import { SolidAvoidBuffer, solidAvoidMargin } from './obstacleSteer'
 import { type Personality, personalityFor } from './personality'
 
 export type ActivityKind = 'road' | 'summit' | 'explore' | 'follow' | 'donut' | 'weave' | 'pause' | 'retreat' | 'visit' | 'flee' | 'hold'
@@ -151,6 +152,8 @@ export class Mind {
   private readonly fleeDest: NavPoint = { x: 0, z: 0 }
   private readonly roadTarget = { x: 0, y: 0, z: 0 }
   private readonly clearOut = { x: 0, z: 0, swerved: false }
+  private readonly solidObs = new SolidAvoidBuffer()
+  private readonly trunkMargin: number
   private activitySeq = 0
   private readonly minNormalY: number
   private readonly idle: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
@@ -173,6 +176,7 @@ export class Mind {
     this.budget = options.navigator ? planningBudget(options.navigator) : null
     const g = pilot.profile.maxGrade * 1.5
     this.minNormalY = 1 / Math.sqrt(1 + g * g)
+    this.trunkMargin = solidAvoidMargin(vehicle.kind)
   }
 
   private pushAvoid(x: number, y: number, z: number): void {
@@ -428,10 +432,24 @@ export class Mind {
       } else {
         clear = this.steerClear(here, aimX, aimZ, speed)
       }
-      if (clear) { goal.x = clear.x; goal.z = clear.z; if (clear.swerved) goal.speed = Math.min(goal.speed, 7) }
+      if (clear) {
+        goal.x = clear.x; goal.z = clear.z
+        if (clear.swerved) goal.speed = Math.min(goal.speed, 6.5)
+        else if (!this.pilot.profile.flies && this.solidObs.hasClose(3.0)) goal.speed = Math.min(goal.speed, 7.5)
+      }
       else {
-        // Nothing ahead is drivable: stop, let the pilot back out, and count the trouble.
-        goal.x = here.x - this.forward.x * 10; goal.z = here.z - this.forward.z * 10; goal.speed = 4
+        // Nothing ahead is drivable: back away cleanly (steering off any trunk right on the nose) and count the trouble.
+        const blocked = !this.pilot.profile.flies ? this.solidObs.nearestAhead(this.forward.x, this.forward.z, 4.5) : null
+        if (blocked) {
+          // Aim rear-quarter away from the trunk's side so the pilot turns off it while backing out.
+          const away = blocked.side >= 0 ? -1 : 1
+          const rx = -this.forward.z * away, rz = this.forward.x * away
+          goal.x = here.x - this.forward.x * 8 + rx * 5
+          goal.z = here.z - this.forward.z * 8 + rz * 5
+        } else {
+          goal.x = here.x - this.forward.x * 10; goal.z = here.z - this.forward.z * 10
+        }
+        goal.speed = 4
       }
       this.troubleFor = clear ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
       if (act.kind === 'follow' && !this.contact && act.leader && isSolarCapableCyber(act.leader) && followSpeed < 2.5) {
@@ -910,10 +928,14 @@ export class Mind {
     // An aircraft looks much further: what matters is a wall it cannot out-climb.
     // A driver who turns the wheel smoothly has to see trouble earlier: about two seconds ahead.
     const reach = profile.flies ? 70 : Math.max(10, Math.min(36, speed * 2))
+    const trunkReach = Math.max(8, Math.min(20, speed * 1.15 + 5))
+    const trunkCheckLen = Math.min(trunkReach, Math.max(6, d))
     const qReach = reach * 0.25, hReach = reach * 0.5
     const hereSurf = profile.flies ? 0 : this.surface(here.x, here.z)
     const ux = dx * invD, uz = dz * invD
     let parkedReady = false
+    let straightTrunkBlocked = false
+    let bestPartialScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
     for (let si = 0; si < SWERVES.length; si++) {
       const swerve = SWERVES[si]
       // Try the side it last chose first, so it does not dither between two ways round.
@@ -940,17 +962,38 @@ export class Mind {
         if (Number.isNaN(this.groundStepCrossable(midSurf, endX, endZ, hReach))) continue
         if (!parkedReady) {
           this.collectParked(here, reach)
+          this.solidObs.collect(this.terrain, here.x, here.z, trunkCheckLen + 2.5, this.trunkMargin)
           parkedReady = true
         }
         if (this.parkedInWayCached(cx * reach, cz * reach, reach)) continue
+        const trunkHit = this.solidObs.arcHit(this.forward.x, this.forward.z, cx, cz, trunkCheckLen)
+        if (trunkHit < Infinity) {
+          if (swerve === 0) straightTrunkBlocked = true
+          // In dense groves where every straight ray grazes a distant trunk, remember the heading
+          // with the deepest unobstructed gap (>= 4.5 m) so the bot threads cleanly instead of stalling.
+          if (trunkHit >= 4.5) {
+            const score = trunkHit - (swerve < 0 ? -swerve : swerve) * 2.5 + (swerve * this.swerveSide >= 0 ? 0.5 : 0)
+            if (score > bestPartialScore) {
+              bestPartialScore = score; bestCx = cx; bestCz = cz; bestSwerve = swerve; bestHit = trunkHit
+            }
+          }
+          continue
+        }
       }
       if (swerve === 0) {
         this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = false
         return this.clearOut
       }
       if (swerve * this.swerveSide < 0) this.swerveSide = -this.swerveSide
-      const stepDist = Math.max(reach, Math.min(d, 20))
+      // Tighter lookahead when swerving closely around a trunk so the ground pilot applies crisp steering lock.
+      const stepDist = straightTrunkBlocked ? 6 : Math.max(reach, Math.min(d, 20))
       this.clearOut.x = here.x + cx * stepDist; this.clearOut.z = here.z + cz * stepDist; this.clearOut.swerved = true
+      return this.clearOut
+    }
+    if (bestPartialScore > -Infinity) {
+      if (bestSwerve * this.swerveSide < 0) this.swerveSide = -this.swerveSide
+      const stepDist = Math.max(6, Math.min(bestHit, 14))
+      this.clearOut.x = here.x + bestCx * stepDist; this.clearOut.z = here.z + bestCz * stepDist; this.clearOut.swerved = true
       return this.clearOut
     }
     return null
