@@ -591,12 +591,26 @@ function cargoSail(parts: StockParts, spec: OmegaShapeSpec, side: number) {
   // The cargo pane seats against the aft return, inside the painted face.
   // Use the same edge stations so the pane never extends behind the sail.
   const quarter = spec.rear + 0.395
+  const aftPaneY = quarter - 0.02
+  const paneTop: Section = [rearRoofY, (rearRoofY + aftPaneY) / 2, aftPaneY]
+    .map((y) => [y, spec.crown(y) - 0.115])
   const quarterGlass = [
     ...rows.slice(1, -1).map(({ rear, rearZ }) => [rear, rearZ]),
-    ...[(rearRoofY + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, spec.crown(y) - 0.115]),
+    ...paneTop.slice(1),
     [quarter - 0.01, 0.534],
   ].map(([y, z]): Point => [side * glassX(z), y, z])
   parts.polygon('glass', side > 0 ? quarterGlass : quarterGlass.reverse())
+
+  // The fixed header starts inside the sail, laps the pane's top edge, and
+  // ends inside the D-post. Its upper edge tucks inboard under the deck skin.
+  const header: Section = [[-1.144, rearTop - 0.115], ...paneTop]
+  parts.rings('matte', header.map(([y, z]) => {
+    const paneX = glassX(z), low = z - 0.008
+    const high = fixedRoofZ(spec, 0.765, y) - 0.012
+    return [
+      [paneX + 0.006, low], [0.775, high], [0.756, high], [paneX - 0.011, low],
+    ].map(([x, height]): Point => [side * x, y, height])
+  }), 38)
 }
 
 function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: number) {
