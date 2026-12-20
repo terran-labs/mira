@@ -187,7 +187,9 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   const local = { s: 0, t: 0 }
   const endS = tunnelEndS(c)
   let s0 = -c.apron - VOLUME_MARGIN
-  let s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN
+  // A chamberless mouth's rounded end reaches tunnelHalf past its length: a 60 m shelter's 30 m,
+  // which the margin alone cut open (#762). Narrow tunnels (half under 7 m) are unchanged.
+  let s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN + Math.max(0, c.tunnelHalf + 2 - VOLUME_MARGIN)
   const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25) + VOLUME_MARGIN
   let t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
   let maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)

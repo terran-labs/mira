@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
+import { drawnHeights } from './caves/drawnHeights'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -35,7 +36,8 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
   const excluded = reliefExclusions(data)
   // Sierra forest canopy, 0..1 per cell, carried in the road channel's fraction (null elsewhere: 0).
   const canopy = bakeCanopyCover(data)
-  const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
+  // Drawn heights: a shelter's hill stands over it here, though the collider keeps the carve (caves/drawnHeights.ts).
+  const heights = drawnHeights(data), volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
   // Pre-mark only grid cells inside each cavern/cave bounding circle instead of calling nearWeldedRock 262k times.
