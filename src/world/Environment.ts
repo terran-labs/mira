@@ -527,13 +527,12 @@ export function createEnvironment(
   const unskipSkyPrePass = registerNormalsOnlyPrePassSkip(scene, sky)
   const reflections = new SkyEnvironmentMap(scene, game.renderer, sky)
 
-  // Whether the land's shadow is in the light graph (issue 357). It goes in the first time
-  // light.landShadow is on and stays: Low turns the setting off and Medium turns it on again, and
-  // making the sun's shadow node and the sky light anew at every crossing rebuilt every lit
-  // material (on WebGL 2 past the settings veil, 6 December 2026). Off, its strength is a uniform
-  // at 0 (terrainShade.ts published.amount) and the light is exactly as without it. A page that
-  // never has it on, production today, keeps the shipped graph.
-  let landEverOn = false
+  // Whether the land's shadow is in the light graph (issue 357). Keep it in the graph from
+  // startup whenever land shadows are enabled by default (#680, default 1 on beta and production):
+  // off (e.g. Mobile Medium), `landShadeHere` skips the texture fetch behind a uniform guard
+  // (`landAmount > 0.001 || landSky > 0.001`), so moving between Medium and High never rebuilds
+  // the Sun CSM + HemisphereLight or recompiles ~65 scene pipelines behind the veil (#762).
+  let landEverOn = Number(landShadow.def.default) > 0
   const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
   let cloudsEverOn = false
   const cloudsInGraph = () => (cloudsEverOn ||= Number(weatherCloudShadows.value) > 0)

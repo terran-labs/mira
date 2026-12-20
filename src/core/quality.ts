@@ -413,8 +413,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
   'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
   'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
-  // Medium 50 m (was 60). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026).
-  'trees.coniferMidReach': [40, 50, 50, 75, 90, 110],
+  // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
+  // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
+  'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
   // Phones keep the hero conifer at its earlier triangle count.
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   // Two baked views per distant conifer pixel on phones: four texture reads instead of six

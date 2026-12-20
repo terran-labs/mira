@@ -313,7 +313,6 @@ export class SierraShoreStones {
       else this.stats.cobbles++
       if (stone.solid) this.stats.solid++
     }
-    const mobile = resolvedQualityProfile() === 'mobile'
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
     for (const { bx, bz, boulders, cobbles } of byBlock.values()) {
       const cx = (bx + 0.5) * SHORE_BLOCK, cz = (bz + 0.5) * SHORE_BLOCK
@@ -343,7 +342,9 @@ export class SierraShoreStones {
         for (const mesh of [fine, coarse]) {
           mesh.computeBoundingSphere()
           mesh.castShadow = shadows && mesh === fine
-          mesh.receiveShadow = shadows || !mobile
+          // Keep receiveShadow consistent across boulders, far boulders, and cobbles so mobile
+          // compiles ONE Sierra shore granite pipeline instead of two.
+          mesh.receiveShadow = true
           mesh.visible = false
           freezeMatrix(mesh)
           group.add(mesh)

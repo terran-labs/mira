@@ -161,4 +161,48 @@ describe('cave insets share the clipmap ground program (#762)', () => {
     }
     shaderF16Enabled.value = false
   })
+
+  it('gives mobile cavern-ground and cavern-outer-rock clipmap insets receiveShadow=true and castShadow=false so they share the single terrain pipeline', async () => {
+    const THREE = await import('three/webgpu')
+    const { HeightSampler } = await import('../../src/world/terrain/sampler')
+    const { Caverns } = await import('../../src/world/terrain/caves/Caverns')
+    const { createTerrainMaterial } = await import('../../src/world/terrain/material')
+    const { createCaveRock } = await import('../../src/world/terrain/caves/rockMaterial')
+    const { qualityProfile } = await import('../../src/core/quality')
+    const { params } = await import('../../shared/params')
+
+    const prevProfile = qualityProfile.value
+    params.set(qualityProfile.def.id, 1) // mobile
+    const s = settings(373048, 1)
+    const data = generateTerrain(373048, s)
+    const sampler = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const look = createTerrainMaterial()
+    const clipMat = new THREE.MeshStandardNodeMaterial({ name: 'terrain-clipmap-stub' })
+    const caveRock = createCaveRock(look)
+    const fakeWorld = {} as unknown as import('@dimforge/rapier3d-compat').World
+    const caverns = new Caverns(scene, fakeWorld, sampler, camera, look, caveRock, true, false, () => clipMat)
+    try {
+      const groundMeshes: InstanceType<typeof THREE.Mesh>[] = []
+      const outerMeshes: InstanceType<typeof THREE.Mesh>[] = []
+      for (const mesh of caverns.precompileMeshes()) {
+        if (mesh.name.startsWith('cavern-ground-')) groundMeshes.push(mesh)
+        if (mesh.name.startsWith('cavern-outer-rock-')) outerMeshes.push(mesh)
+      }
+      expect(groundMeshes.length).toBeGreaterThan(0)
+      expect(outerMeshes.length).toBeGreaterThan(0)
+      for (const mesh of [...groundMeshes, ...outerMeshes]) {
+        expect(mesh.material, mesh.name).toBe(clipMat)
+        expect(mesh.receiveShadow, `${mesh.name} receiveShadow`).toBe(true)
+        expect(mesh.castShadow, `${mesh.name} castShadow`).toBe(false)
+      }
+    } finally {
+      caverns.dispose()
+      caveRock.dispose()
+      clipMat.dispose()
+      look.dispose()
+      params.set(qualityProfile.def.id, prevProfile)
+    }
+  })
 })

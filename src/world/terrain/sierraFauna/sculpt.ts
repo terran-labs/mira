@@ -115,11 +115,15 @@ export function materials(mobile: boolean) {
   map.generateMipmaps = true
   map.needsUpdate = true
   const fur = scenery(new THREE.MeshStandardNodeMaterial({
+    name: 'Sierra wildlife coat',
     vertexColors: true, roughness: .9, map,
     bumpMap: mobile ? null : map, bumpScale: .00043,
   }), mobile)
   useRoughEnvironment(fur)
-  const polished = scenery(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: .23 }), mobile)
+  const polished = scenery(new THREE.MeshStandardNodeMaterial({
+    name: 'Sierra wildlife gloss',
+    vertexColors: true, roughness: .23,
+  }), mobile)
   return { fur, polished, dispose() { map.dispose(); fur.dispose(); polished.dispose() } }
 }
 

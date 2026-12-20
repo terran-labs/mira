@@ -366,15 +366,18 @@ export class Caverns implements System {
         const child = new THREE.Mesh(outer, meshGround)
         child.name = `cavern-outer-rock-${voxel}m`
         child.userData.clipmapInset = 1
-        child.castShadow = true
-        child.receiveShadow = receiveShadow
+        // Match clipmap & RTIN shadow flags so cavern insets share the single compiled terrain
+        // pipeline instead of compiling a duplicate ~225 KB fragment_terrain + 16 KB shadow pass.
+        child.castShadow = false
+        child.receiveShadow = true
         freezeMatrix(child)
         rock.add(child)
       }
     }
     for (const mesh of [ground, rock]) {
-      mesh.castShadow = true
-      mesh.receiveShadow = receiveShadow
+      const usesClipmap = mesh === ground && Boolean(meshGround)
+      mesh.castShadow = !usesClipmap
+      mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
       mesh.updateMatrix()

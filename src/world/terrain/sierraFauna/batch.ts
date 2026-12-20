@@ -109,10 +109,17 @@ export class FaunaBatch {
       if (!list) byRoot.set(root, list = [])
       list.push(part)
     }
+    // Pad every animal's skeleton (and the warm-up copy) to the same bone count so Three.js
+    // WebGPU's SkinningNode (`array<mat4x4<f32>, skeleton.bones.length>`) compiles ONE shared
+    // pipeline per material instead of one per species bone count (#762).
+    let maxBones = 0
+    for (const parts of byRoot.values()) if (parts.length > maxBones) maxBones = parts.length
     for (const [root, parts] of byRoot) {
       // The parts' own nodes are the bones. Vertices are sculpted in each part's frame, so a
       // bone's world matrix is all a vertex needs: no bind pose to undo.
-      const skeleton = new THREE.Skeleton(parts.map(part => part.anchor) as unknown as THREE.Bone[], parts.map(() => IDENTITY.clone()))
+      const bones = parts.map(part => part.anchor) as unknown as THREE.Bone[]
+      while (bones.length < maxBones) bones.push(root as unknown as THREE.Bone)
+      const skeleton = new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone()))
       const animal: Animal = { root, parts, meshes: [] }
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
         const geometry = merge(parts, glossy, level)
@@ -144,7 +151,7 @@ export class FaunaBatch {
         if (mesh && (!pick || mesh.geometry.index!.count < pick.geometry.index!.count)) pick = mesh
       }
       if (!pick) continue
-      const bones = pick.skeleton.bones.map(() => this.warmBone) as unknown as THREE.Bone[]
+      const bones = Array.from({ length: maxBones }, () => this.warmBone as unknown as THREE.Bone)
       const mesh = new THREE.SkinnedMesh(pick.geometry, pick.material)
       mesh.name = 'Wildlife warm-up'
       mesh.bindMode = THREE.DetachedBindMode

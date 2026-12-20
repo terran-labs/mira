@@ -594,6 +594,39 @@ const callBankProfile = (lo: N, hi: N, topV: N, invSoft: N): N => Fn((_: unknown
   return bankProfile(lo, hi, topV, invSoft)
 })()
 
+const alpineMistOpacityF16 = wgslFn(`
+fn alpineMistOpacityF16(dist : f32, relY : f32, m : vec4<f32>) -> f32 {
+  let dEff = dist - ${ALPINE_MIST_START.toFixed(1)};
+  if (dEff <= 0.0) { return 0.0; }
+  let onset = smoothstep(${ALPINE_MIST_START.toFixed(1)}, ${ALPINE_MIST_RAMP.toFixed(1)}, dist);
+  let ap = max(relY, -5.0) * ${(1 / ALPINE_MIST_HEIGHT).toFixed(6)};
+  let d = ap - m.z;
+  let pm = select(select((m.w - exp(-ap)) / d, select(0.0, m.w / d, m.w > 1e-6), ap >= 14.0), m.w * (1.0 - d * 0.5), abs(d) < 1e-3);
+  let cf = 1.0 - smoothstep(${ALPINE_MIST_BAND_LOW.toFixed(1)}, ${ALPINE_MIST_BAND_HIGH.toFixed(1)}, relY) * ${(1 - ALPINE_MIST_CLIFF_KEEP).toFixed(4)};
+  return min(1.0 - exp(-(m.x * dEff * onset * pm * cf)), m.y);
+}
+`)
+
+const callAlpineMistOpacity = (dist: N, relY: N, m: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return alpineMistOpacityF16({ dist, relY, m })
+  }
+  const out = float(0).toVar() as N
+  const dEff = dist.sub(ALPINE_MIST_START).toVar() as N
+  If(dEff.greaterThan(0), () => {
+    const onset = smoothstep(ALPINE_MIST_START, ALPINE_MIST_RAMP, dist)
+    const ap = max(relY, float(-5)).mul(1 / ALPINE_MIST_HEIGHT)
+    const pathMean = meanExp(m.z, m.w, ap)
+    const cliffFade = float(1).sub(
+      smoothstep(ALPINE_MIST_BAND_LOW, ALPINE_MIST_BAND_HIGH, relY).mul(1 - ALPINE_MIST_CLIFF_KEEP),
+    )
+    const tauMist = m.x.mul(dEff).mul(onset).mul(pathMean).mul(cliffFade)
+    out.assign(min(float(1).sub(exp(tauMist.negate())), m.y))
+  })
+  return out
+})()
+
 const callHazeTransmittance = (L: N, y: N, sea: N, density: N, invHeight: N, uniformDensity: N, planetary: N, aerialDensity: N, ah: N, camU: N, weights: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
@@ -670,7 +703,7 @@ export interface FogLayers {
    * camera and `at` (this fragment when absent), as one transmit and in-scatter pair. Land and
    * every kind of water take this same evaluation (src/world/weather/atmosphere.ts, #631).
    */
-  airAt?: (at?: AirPoint, scatter?: boolean) => AirSample
+  airAt?: (at?: AirPoint, scatter?: boolean, allowValleyMist?: boolean) => AirSample
   /**
    * The fog banks' optical depth along a sight line that ends on nothing (the sky's), by the
    * same sums as a surface's, and the sea level they stand on. Absent with no banks.
@@ -695,13 +728,14 @@ const layersByNode = new WeakMap<object, FogLayers>()
  * the drawn world point and undo the same centre offset applyCurve used for all four vertices. */
 export function airAtFragment(layers: FogLayers, material: N): AirSample {
   const scatter = material.blending !== THREE.AdditiveBlending
-  if (!material.isSpriteNodeMaterial) return layers.airAt!(undefined, scatter)
+  const allowValleyMist = !material?.userData?.noAlpineMist
+  if (!material.isSpriteNodeMaterial) return layers.airAt!(undefined, scatter, allowValleyMist)
   const drawn = cameraWorldMatrix.mul(vec4(positionView, 1)).xyz
   const center = modelWorldMatrix.mul(vec4(vec3(material.positionNode ?? 0), 1)).xyz
   const world = material.curved
     ? drawn.sub(curveWorldOffset(center, curveStateNode).toVarying('vFogSpriteOffset'))
     : drawn
-  return layers.airAt!({ world: world.toVar(), dist: fogLength, dir: fogDir }, scatter)
+  return layers.airAt!({ world: world.toVar(), dist: fogLength, dir: fogDir }, scatter, allowValleyMist)
 }
 
 /**
@@ -1261,7 +1295,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // duplicating them across separate color/factor or above/underwater fog trees.
   // `at` measures the air to another point (the water's bed behind its surface, #631); absent,
   // this fragment. Every term reads the point's height, place and distance from `at` alike.
-  const evalAt = (at?: AirPoint, scatter = true): FogLayerValues => {
+  const evalAt = (at?: AirPoint, scatter = true, allowValleyMist = true): FogLayerValues => {
     const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = (at ? (at.dist as N) : lenSq.mul(invL)).toVar() as N
@@ -1278,15 +1312,17 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const veilLimit = sun ? select(aerialOn, float(1), hazeLimit) : hazeLimit
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
-    const hasAir = (sun ? hasH.or(aerialOn) : hasH).or(valleyMistU.x.greaterThan(1e-6)).toVar() as N
+    const hasAirBase = sun ? hasH.or(aerialOn) : hasH
+    const hasAir = (allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)) : hasAirBase).toVar() as N
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
-    const openSkyHorizonCol = vec3(0).toVar() as N
+    const separateOpenSky = Boolean(sun?.baseColorFn || sun?.floorFn)
+    const openSkyHorizonCol = (separateOpenSky ? vec3(0).toVar() : skyHorizonCol) as N
     if (scatter) If(hasAir, () => {
       dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
       if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
       const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : (color as N)).toVar() as N
-      openSkyHorizonCol.assign(rawSkyCol)
+      if (separateOpenSky) openSkyHorizonCol.assign(rawSkyCol)
       const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
       const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
       skyHorizonCol.assign(baseCol)
@@ -1369,11 +1405,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     return out
   }
 
-  const airAt = (at?: AirPoint, scatter = true): AirSample => {
+  const airAt = (at?: AirPoint, scatter = true, allowValleyMist = true): AirSample => {
     const transmit = vec3(1).toVar() as N
     const inscatter = vec3(0).toVar() as N
     {
-      const L = evalAt(at, scatter)
+      const L = evalAt(at, scatter, allowValleyMist)
       const py = (at ? (at.world as N).y : surfaceHeight) as N
       // The foreground haze reduction belongs to the horizon treatment. Keep the
       // full height haze when looking down into it, over land and water alike.
@@ -1414,17 +1450,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
       // Height-banded pale blue-grey Alpine valley mist (#762): leaves foreground (< 80 m) crisp,
       // softly washes mid-distance lakeside pines (120 to 500 m), and clears above the lower cliffs.
-      If(valleyMistU.x.greaterThan(1e-6), () => {
-        const dEff = L.dist.sub(ALPINE_MIST_START).toVar() as N
-        If(dEff.greaterThan(0), () => {
-          const onset = smoothstep(ALPINE_MIST_START, ALPINE_MIST_RAMP, L.dist)
-          const ap = max(py.sub(sea), float(-5)).mul(1 / ALPINE_MIST_HEIGHT)
-          const pathMean = meanExp(valleyMistU.z, valleyMistU.w, ap)
-          const cliffFade = float(1).sub(
-            smoothstep(ALPINE_MIST_BAND_LOW, ALPINE_MIST_BAND_HIGH, py.sub(sea)).mul(1 - ALPINE_MIST_CLIFF_KEEP),
-          )
-          const tauMist = valleyMistU.x.mul(dEff).mul(onset).mul(pathMean).mul(cliffFade)
-          const mist = min(float(1).sub(exp(tauMist.negate())), valleyMistU.y).toVar() as N
+      if (allowValleyMist) If(valleyMistU.x.greaterThan(1e-6), () => {
+        const mist = callAlpineMistOpacity(L.dist, py.sub(sea), valleyMistU).toVar() as N
+        If(mist.greaterThan(0), () => {
           transmit.mulAssign(float(1).sub(mist))
           if (scatter) {
             // Distant valley mist (> 118 m) lies in sunlit open air across the lake, not inside a far cave mouth.

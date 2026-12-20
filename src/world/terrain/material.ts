@@ -2064,9 +2064,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
   const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
   let leanMobile = wantLeanMobile()
-  // Close granite grain (#762) is compiled from High up, on desktop and phone alike; phones at
-  // Medium and below keep the lighter ground shader.
-  const wantGraniteGrain = () => Math.round(qualityLevel.value) >= 3
+  // Close granite grain (#762) is compiled from High up on desktop and Cinematic+ on mobile;
+  // phones at High and below keep the lighter ground shader (-14.5 KB WGSL on Phone High).
+  const wantGraniteGrain = () => Math.round(qualityLevel.value) >= (resolvedQualityProfile() === 'mobile' ? 4 : 3)
   let graniteGrainOn = wantGraniteGrain()
   let curCloseGrain: GroundNode = makeCloseGrain(!leanMobile)
 
