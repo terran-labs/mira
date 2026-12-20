@@ -26,11 +26,11 @@ function filteredPeak(x: number, z: number, inverseRadius2: number): number {
 /**
  * The water bed with the shore's tree crowns over it (#762): any world with trees, so a surface whose
  * shader reads it reflects the crowns of its own shore. Today the mountain lake's does
- * (alpineLakeLook.ts); the open sea's does not read it yet.
+ * (calmOptics.ts); the open sea's does not read it yet.
  *
  * R is the untouched bed. G is the tapered crown height from the actual generated trees, negative
  * under a riparian broadleaf (riparianPlanting.ts: aspen, cottonwood, willow) so the lake reflects
- * those crowns bright green rather than as dark conifers (alpineLakeLook.ts, landscape()).
+ * those crowns bright green rather than as dark conifers (calmOptics.ts, landscape()).
  */
 export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: boolean) => void) {
   let bed: WaterBed | undefined
