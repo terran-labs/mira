@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, cameraPosition, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3 } from 'three/tsl'
+import { Fn, If, cameraPosition, cameraViewMatrix, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3, vec4 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { params } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { resolvedQualityProfile } from '../../core/quality'
 import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
+import { ensurePbrRockMapsLoaded, onPbrRocksReady, pbrBoulderSurface, pbrPackVersion, terrainPbrRocks } from './pbrRockMaps'
 import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
@@ -322,13 +324,13 @@ export function createSierraErraticMaterial(options: { shore?: boolean } = {}): 
   const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(options.shore ? 0.12 : 0.56)
   const wet = float(1).sub(nodeSmoothstep(0.11, 0.61, p.y.add(patches.sub(0.5).mul(0.24))))
   const surface = mix(feldspar, color(0x77795d), lichen).mul(float(1).sub(wet.mul(0.36)))
-  material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
-  material.roughnessNode = skipInNormalsPrePass(max(0.56, float(0.91).sub(wet.mul(0.22)).sub(quartz.mul(0.05))), float(1))
+  const procColor = skipInNormalsPrePass(surface, vec3(0.5))
+  const procRoughness = skipInNormalsPrePass(max(0.56, float(0.91).sub(wet.mul(0.22)).sub(quartz.mul(0.05))), float(1))
   const relief = grain.sub(0.5).mul(0.014).sub(cleavage.mul(0.032)).mul(near).toVar()
   const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
   const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
   const n = normalView.toVar()
-  material.normalNode = Fn(() => {
+  const procNormal = Fn(() => {
     const normal = vec3(n).toVar()
     const t = sy.cross(n).toVar(), b = n.cross(sx)
     const det = sx.dot(t).toVar()
@@ -338,6 +340,44 @@ export function createSierraErraticMaterial(options: { shore?: boolean } = {}): 
     })
     return normal
   })()
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let pbrNodes: { colorNode: any; roughnessNode: any; normalNode: any } | null = null
+  const applyMode = () => {
+    if (terrainPbrRocks.value > 0.5) {
+      ensurePbrRockMapsLoaded()
+      if (!pbrNodes) {
+        const pbr = pbrBoulderSurface(p, normalWorld, !!options.shore)
+        const nW = normalWorld.normalize()
+        const delta = pbr.normalDelta
+        const tangent = delta.sub(nW.mul(nW.dot(delta)))
+        const viewDelta = cameraViewMatrix.mul(vec4(tangent, 0)).xyz
+        pbrNodes = {
+          colorNode: skipInNormalsPrePass(pbr.colour, vec3(0.5)),
+          roughnessNode: skipInNormalsPrePass(pbr.roughness, float(1)),
+          normalNode: normalView.add(viewDelta.mul(0.55)).normalize(),
+        }
+      }
+      const nodes = pbrNodes
+      material.colorNode = nodes.colorNode
+      material.roughnessNode = nodes.roughnessNode
+      material.normalNode = nodes.normalNode
+    } else {
+      material.colorNode = procColor
+      material.roughnessNode = procRoughness
+      material.normalNode = procNormal
+    }
+    material.needsUpdate = true
+  }
+  material.customProgramCacheKey = () => terrainPbrRocks.value > 0.5 ? `sierra-erratic:pbr${pbrPackVersion()}` : 'sierra-erratic'
+  applyMode()
+  const stopPbrReady = onPbrRocksReady(() => {
+    if (terrainPbrRocks.value > 0.5) material.needsUpdate = true
+  })
+  const stopPbr = params.onChange((id) => {
+    if (id === terrainPbrRocks.def.id) applyMode()
+  })
+  material.addEventListener('dispose', () => { stopPbr(); stopPbrReady() })
   applyCurve(material)
   return material
 }

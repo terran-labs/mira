@@ -1,7 +1,8 @@
 import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, normalize } from 'node:path'
 import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -125,6 +126,42 @@ const defaultWorkers = Number.isFinite(envWorkers) && envWorkers > 0
   ? Math.floor(envWorkers)
   : Math.min(6, Math.max(2, Math.floor(cpus().length / 2)))
 
+function benchRockAssets(): Plugin {
+  const packDir = '/tmp/mira762-rock-bench/packs'
+  const basisDir = new URL('./node_modules/three/examples/jsm/libs/basis', import.meta.url).pathname
+  const serveFrom = (dir: string, rel: string, res: import('node:http').ServerResponse) => {
+    const clean = normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '')
+    if (!clean || clean.includes('..') || clean.startsWith('/')) { res.statusCode = 400; res.end(); return }
+    const full = join(dir, clean)
+    if (!existsSync(full)) { res.statusCode = 404; res.end(); return }
+    const mime = full.endsWith('.wasm') ? 'application/wasm'
+      : full.endsWith('.js') ? 'application/javascript; charset=utf-8'
+        : 'application/octet-stream'
+    res.setHeader('Content-Type', mime)
+    res.setHeader('Cache-Control', 'no-cache')
+    res.end(readFileSync(full))
+  }
+  return {
+    name: 'mira-bench-rock-assets',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) { next(); return }
+        const { pathname } = new URL(req.url, 'http://vite.local')
+        if (pathname.startsWith('/__bench/pbr-rocks/')) {
+          serveFrom(packDir, pathname.slice('/__bench/pbr-rocks/'.length), res)
+          return
+        }
+        if (pathname.startsWith('/__bench/basis/')) {
+          serveFrom(basisDir, pathname.slice('/__bench/basis/'.length), res)
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
 export default defineConfig({
   // Dependency pre-bundles. node_modules is one symlink every worktree shares, so its default
   // .vite cache is shared too, and another lane's dev server re-optimizing it stalls or 404s a
@@ -140,7 +177,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), benchRockAssets(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
