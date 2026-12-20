@@ -379,7 +379,17 @@ def doors_and_header():
             def door(u, d, v):
                 return (side * (0.758 + 0.12 * v - d), y0 + u, 0.200 + v)
 
-            pocket(f"cabin__seat__door_card_{label}_{row}", door, [
+            def card(u, d, v):
+                # Compress only the plain forward end of the front card,
+                # starting past the latch. Keep its bevel clear of the vent.
+                end_start = 0.260
+                if row == 0 and u > end_start:
+                    stock_end = 0.813 / 2
+                    card_end = 0.525 - y0
+                    u = end_start + (u - end_start) * (card_end - end_start) / (stock_end - end_start)
+                return door(u, d, v)
+
+            pocket(f"cabin__seat__door_card_{label}_{row}", card, [
                 (-0.020, 0.813, 0.456, 0.054), (0.006, 0.813, 0.456, 0.054),
                 (0.047, 0.756, 0.401, 0.052), (0.068, 0.719, 0.349, 0.043),
             ])
