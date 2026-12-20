@@ -3198,6 +3198,8 @@ export class Galaxy {
   private startReturn(): void {
     this.away = false
     this.overviewInput = -Infinity
+    // Clear any prior or mid-orbit overview anchor so landing at freshPose initializes straight to rest (#791).
+    this.overviewMarkAnchor = undefined
     const to = this.freshPose()
     if (this.reduced?.matches) { this.applyPose(to); this.returnTo = null; this.markRig.pose = null; return }
     this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach }
@@ -4748,10 +4750,12 @@ export class Galaxy {
    * with the overview's own frame, lens and anchor (#747). Read once on a rotation; nothing tracks it.
    */
   private layoutRestRise(mode: number, box: PixelRect, system: number, correction: number, usableTop: number,
-    orbits: readonly OrbitPlace[], arrival: Float32Array): number {
+    orbits: readonly OrbitPlace[], arrival: Float32Array, dest?: { yaw: number; pitch: number; distance: number }): number {
     const width = this.hostWidth, height = this.hostHeight
     const home = arrivalPose(this.options.worlds.map(bodyOf), width, height), resting = this.overviewHome
-    const pose = { yaw: this.yaw, pitch: resting?.pitch ?? home.pitch, reach: home.distance * (resting ? this.overviewZoomScale : 1), target: [0, 0, 0] as Vec }
+    const pose = dest
+      ? { yaw: dest.yaw, pitch: dest.pitch, reach: dest.distance, target: [0, 0, 0] as Vec }
+      : { yaw: this.yaw, pitch: resting?.pitch ?? home.pitch, reach: home.distance * (resting ? this.overviewZoomScale : 1), target: [0, 0, 0] as Vec }
     const plain = poseView(pose, VIEW_TAN)
     const view = this.options.landscapeSky?.() !== undefined ? shortLandscapeOrbitView(pose) : plain
     const inset = Math.min(0.3, Math.max(0, this.options.topInset?.() ?? 0) / Math.max(1, height))
@@ -4836,12 +4840,17 @@ export class Galaxy {
     if (overview) {
       const resized = this.overviewMarkWidth !== this.hostWidth || this.overviewMarkHeight !== this.hostHeight
       this.overviewMarkWidth = this.hostWidth; this.overviewMarkHeight = this.hostHeight
-      this.overviewMarkAnchor = resized || this.overviewMarkAnchor === undefined ? goalAnchor
-        : followWordmarkAnchor(this.overviewMarkAnchor, goalAnchor, elapsed, dragging, this.reduced.matches)
-      anchorMoving = !dragging && this.overviewMarkAnchor !== goalAnchor
+      // While returning from a world (`this.returningHome`), overviewMarkRise is solved directly at
+      // the destination pose; chasing mid-return planet discs or an off-axis sun would poison
+      // overviewMarkAnchor and push --lobby-wordmark-center off-screen (#791).
+      if (!this.returningHome) {
+        this.overviewMarkAnchor = resized || this.overviewMarkAnchor === undefined ? goalAnchor
+          : followWordmarkAnchor(this.overviewMarkAnchor, goalAnchor, elapsed, dragging, this.reduced.matches)
+        anchorMoving = !dragging && this.overviewMarkAnchor !== goalAnchor
+      }
     }
     const anchor = lobbyDetailsWordmarkY(this.overviewMarkAnchor ?? goalAnchor, pan, usableTop, markHeight)
-    if (overview) this.options.onWordmarkAnchor?.(anchor)
+    if (overview && !this.returningHome) this.options.onWordmarkAnchor?.(anchor)
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
     if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
@@ -4928,9 +4937,15 @@ export class Galaxy {
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
-    if (overview && halfShort > 0 && (atRest || this.overviewMarkRise === 0 || lift > 0)) {
-      const target = (frameY - anchor) / halfShort * view.tan
-      this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
+    if (overview && halfShort > 0) {
+      if (this.returningHome) {
+        // Solve the resting rise at the return destination pose rather than holding a stale
+        // pre-exit rise, so the fading-in wordmark never snaps when returningHome settles (#791).
+        this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival, this.returnTo!.to)
+      } else if (atRest || this.overviewMarkRise === 0 || lift > 0) {
+        const target = (frameY - anchor) / halfShort * view.tan
+        this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
+      }
     }
     // Aim the lifted name in the view it is drawn and measured in. In short landscape that is the
     // orbit lens (shortLandscapeOrbitView), not the rig's plain view: aimed in the plain view, the

@@ -25,9 +25,10 @@ try {
     }
   })
   const addresses = () => page.evaluate(() => window.__addresses)
-  // Booted into the lobby (no world simulation before entry, 3a858055b: the galaxy's renderer runs)
-  // or into a world in play (its simulation runs) (#745).
-  const booted = () => page.waitForFunction(() => window.mira?.shell && (window.mira.shell.playing ? window.mira.game.tick > 10 : window.mira.shell.galaxy?.live), null, { timeout: 120000 })
+  // Booted into the lobby after startup URL readers and shell.setLobbyAddress() finish (no world
+  // simulation before entry, 3a858055b: game.tick stays 0 while window.mira.terrain is ready and
+  // the galaxy's renderer runs), or into a world in play (its simulation runs) (#745 / #791).
+  const booted = () => page.waitForFunction(() => window.mira?.terrain && window.mira?.shell && (window.mira.shell.playing ? window.mira.game.tick > 10 : window.mira.shell.galaxy?.live), null, { timeout: 120000 })
   const enter = async () => {
     await page.evaluate(() => mira.shell.play())
     await page.waitForFunction(() => mira.shell.playing && window.miraNet?.connected, null, { timeout: 120000 })
@@ -35,10 +36,13 @@ try {
   const world = () => page.evaluate(() => ({ seed: mira.params.get('world.seed').value, planet: mira.planets.currentPlanet().id }))
   /** The string the QR encodes: read the rendered modules and find the text whose encoding they are. */
   const qrText = () => page.evaluate(async () => {
-    const svg = document.querySelector('.join-view .invite-qr svg'), d = svg.querySelector('path').getAttribute('d')
+    const shown = document.querySelector('.join-view .invite-link').textContent
+    const qr = document.querySelector('.join-view .invite-qr')
+    const svg = qr?.querySelector('svg')
+    if (!svg) throw new Error(`QR missing (len=${shown.length}): ${qr?.textContent} | ${shown}`)
+    const d = svg.querySelector('path').getAttribute('d')
     const dark = new Set([...d.matchAll(/M(\d+),(\d+)/g)].map(m => `${m[1] - 4},${m[2] - 4}`))
     const { encodeQr } = await import('/src/ui/QrCode.ts')
-    const shown = document.querySelector('.join-view .invite-link').textContent
     const matches = text => { const m = encodeQr(text).modules; return m.every((row, y) => row.every((on, x) => on === dark.has(`${x},${y}`))) }
     // The visible link, and the same link with the room parameter it must not carry.
     const withRoom = new URL(shown); withRoom.searchParams.set('room', 'lobby')
@@ -49,26 +53,32 @@ try {
   await page.goto(base); await booted()
   assert.equal(new URL(page.url()).search, ''); pass('galaxy lobby address has no query')
 
-  // 2. Entering a world in the public room adds no room parameter. Pick a world that is not the
-  // default, so the reload below cannot pass by landing on the default world.
-  const seed = 1000 + Math.floor(Math.random() * 90000)
-  await page.evaluate(seed => mira.planets.applyPlanet('alpine', seed), seed)
+  // 2. Entering a world in its public room adds no room parameter. Pick a planet that is not the
+  // default (volcanic), so the reload below cannot pass by landing on the default planet, and with
+  // a compact canonical world URL that fits inside QR v10 for step 4 (`public-desert`, #762 / #791).
+  const canonicalDesert = await page.evaluate(async () => {
+    const { canonicalSeed } = await import('/shared/publicWorldIdentity.ts')
+    mira.planets.applyPlanet('desert')
+    return canonicalSeed('desert')
+  })
   await enter()
-  assert.deepEqual(await world(), { seed, planet: 'alpine' }, 'the empty public room took this world')
+  assert.deepEqual(await world(), { seed: canonicalDesert, planet: 'desert' }, 'Desert public room opens its canonical world')
   assert.equal(roomOf(page.url()), null, page.url())
-  assert.equal(await page.evaluate(() => miraNet.ctx.room), 'lobby', 'still joins the public room internally')
+  assert.equal(await page.evaluate(() => miraNet.ctx.room), 'public-desert', 'joins Desert public room internally')
   const before = await world()
   pass(`entering a world in the public room leaves no room parameter (${page.url()})`)
 
-  // 4. Invite: link and QR without a room parameter, described in words.
+  // 4. Invite: exact public instance address (`public-desert#1`, #747 / #791), never "lobby",
+  // encoded faithfully in the QR, with friendly copy that never leaks internal room names.
   await page.evaluate(() => mira.shell.openJoin())
   const invite = await qrText()
-  assert.equal(roomOf(invite.shown), null, invite.shown)
+  assert.equal(roomOf(invite.shown), 'public-desert#1', invite.shown)
   assert.equal(invite.decoded, invite.shown, 'QR encodes exactly the shown link')
   assert.ok(new URL(invite.shown).searchParams.get('world'), 'invite carries the world')
   const words = await page.locator('.join-view').evaluate(el => ({ h1: el.querySelector('h1').textContent, room: el.querySelector('.join-room').textContent }))
-  assert.equal(words.room, 'Public room'); assert.doesNotMatch(words.h1 + words.room, /lobby/i)
-  pass(`invite link and decoded QR have no room parameter (${invite.decoded}; "${words.h1}", "${words.room}")`)
+  assert.ok(words.room.trim().length > 0, 'invite names the public destination')
+  assert.doesNotMatch(words.h1 + words.room, /lobby|public-/i)
+  pass(`invite link and decoded QR target the exact public instance cleanly (${invite.decoded}; "${words.h1}", "${words.room}")`)
   await page.keyboard.press('Escape').catch(() => {})
   await page.evaluate(() => mira.shell.invite?.hide?.())
 
@@ -82,11 +92,12 @@ try {
   pass(`reloading in the world returns to the same world (${before.planet} ${before.seed})`)
   assert.ok(!(await addresses()).some(href => roomOf(href) !== null), 'no address in this session carried a room')
 
-  // 5. An old ?room=lobby link joins the public room and cleans the address.
-  await page.goto(`${base}?room=lobby&world=volcanic.1`); await booted()
+  // 5. An old ?room=lobby link for a planet maps to its public room and cleans the address.
+  // (A seeded link like ?world=volcanic.1 now opens a parallel universe by design; ?planet= names the public world.)
+  await page.goto(`${base}?room=lobby&planet=volcanic`); await booted()
   assert.equal(roomOf(page.url()), null, page.url())
   await enter()
-  assert.equal(await page.evaluate(() => miraNet.ctx.room), 'lobby')
+  assert.equal(await page.evaluate(() => miraNet.ctx.room), 'public-volcanic')
   assert.equal(roomOf(page.url()), null, page.url())
   assert.equal((await addresses()).filter(href => roomOf(href) !== null).length, 1, 'only the typed entry address had it')
   pass('an old ?room=lobby link joins the public room and cleans the address')
@@ -101,7 +112,7 @@ try {
   const seen = await addresses()
   assert.ok(seen.every(href => roomOf(href) === null), seen.join('\n'))
   assert.equal(new URL(page.url()).searchParams.get('wordmark'), '7')
-  assert.equal(roomOf(flagged.decoded), null)
+  assert.match(roomOf(flagged.decoded) ?? '', /^public-[a-z0-9]+#[1-9]\d*$/, flagged.decoded)
   pass(`?wordmark=7&intro=2 never brings room=lobby (in play: ${page.url()})`)
 
   // 7. A private room keeps its parameter in the bar and the invite.
@@ -123,7 +134,7 @@ try {
   await page.evaluate(() => mira.shell.openJoin())
   const pinned = await qrText()
   assert.equal(new URL(pinned.decoded).searchParams.get('v'), '26.11.1605')
-  assert.equal(roomOf(pinned.decoded), null)
+  assert.match(roomOf(pinned.decoded) ?? '', /^public-[a-z0-9]+#[1-9]\d*$/, pinned.decoded)
   pass(`a pinned ?v= link stays pinned (${page.url()}, invite ${pinned.decoded})`)
 
   console.log(`${results.length}/8 passed`)
