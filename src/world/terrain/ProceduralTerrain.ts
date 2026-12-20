@@ -42,6 +42,7 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { RtinTerrain } from './rtin/RtinTerrain'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
@@ -193,6 +194,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip?.look.dispose()
     this.clip = null
     this.meshes = this.makeMeshes()
+    this.rtin?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
@@ -252,6 +254,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   readonly caverns: Caverns
+  /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
+  readonly rtin: RtinTerrain
   private readonly cascadeFerns: ArchipelagoFerns
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
   private readonly caveRock: CaveRock
@@ -421,6 +425,9 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
+    this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
+      () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
+      () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
@@ -789,6 +796,14 @@ export class ProceduralTerrain implements Terrain {
    * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
    * A later rebuild for the same seed and settings uses the result instead of generating.
    */
+  /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
+  terrainWorker(): Worker | null {
+    if (this.worker === undefined) {
+      try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
+    }
+    return this.worker
+  }
+
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
     const key = ProceduralTerrain.key(seed, settings)
     if (this.prepared.has(key)) return Promise.resolve()
@@ -796,10 +811,7 @@ export class ProceduralTerrain implements Terrain {
     if (known) return known
     const spanStart = longFrames.start()
     try {
-      if (this.worker === undefined) {
-        try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
-      }
-      const worker = this.worker
+      const worker = this.terrainWorker()
       if (!worker) return Promise.resolve()
       longFrames.event('terrain.worker.request')
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
@@ -1029,6 +1041,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
       this.grottos.rebuild()
@@ -1962,6 +1975,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
+    this.game.remove(this.rtin)
     setSkyAccessGrids([], 0)
     this.game.remove(this.cascadeFerns)
     this.game.remove(this.grottos)

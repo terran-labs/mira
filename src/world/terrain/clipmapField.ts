@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
@@ -10,6 +10,7 @@ import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
+import { ROAD_DIST_CAP } from './generate'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -194,6 +195,14 @@ export class ClipmapField {
   readonly morphBand = uniform(new T.Vector2(MORPH_START, MORPH_END))
   private readonly invMorphSpan = uniform(1 / (MORPH_END - MORPH_START)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-4, this.morphBand.value.y - this.morphBand.value.x))
   readonly maxMorphStep = uniform(1e10)
+  /**
+   * Far terrain (#762, rtin/): the square half-width round the eye the clipmap's exact near rings
+   * cover, metres, and 1 while far RTIN chunks draw beyond it. A far chunk's vertices sink deep below
+   * the near rings inside this reach and sit just below them across the handoff, so the two never
+   * fight for the same pixels.
+   */
+  readonly farReach = uniform(0).setGroup(renderGroup)
+  readonly farOn = uniform(0).setGroup(renderGroup)
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
@@ -367,9 +376,20 @@ export class ClipmapField {
     }
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
     // Skip morph Hermite, odd-parity floor, and collapse projection inside the non-morphing interior (~70%+ of vertices).
+    // Inset meshes (a cave's hill surface and outer rock, #762) wear this same material, so they
+    // are the slope's own ground with no second terrain program to compile. They are marked by
+    // `userData.clipmapInset` and carry `insetFrame`: their geometric normal (xyz) and, in w, how
+    // much of the atlas's volcanic, cavity and road to take there (0 over a carved pit, whose atlas
+    // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
+    // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
+    // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
+    // 1: a cave inset; 2: a far RTIN chunk (rtin/), which also sinks under the near rings.
+    const inset = uniform(0).onObjectUpdate(({ object }) => Number(object?.userData.clipmapInset ?? 0))
+    const insetFrame = attribute('insetFrame', 'vec4')
+    const isInset = inset.greaterThan(0.5)
     const world: GroundNode = Fn(() => {
       const w = initial.toVar()
-      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)), () => {
+      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)).and(isInset.not()), () => {
         const morph = float(1).toVar()
         If(deltaMax.lessThan(this.morphBand.y), () => {
           morph.assign(hermite(deltaMax, this.morphBand.x, this.invMorphSpan))
@@ -521,7 +541,8 @@ export class ClipmapField {
     })().toVar()
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
+      If(isInset, () => { n.assign(insetFrame.xyz.normalize()) })
+      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)).and(isInset.not()), () => {
         const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
         const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
         const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
@@ -549,13 +570,36 @@ export class ClipmapField {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
       })
+      // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
+      // pre-carve occlusion stands in for the atlas's, which describes the pit.
+      If(isInset, () => {
+        const code = insetFrame.w.mul(0.5).floor()
+        const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
+        out.assign(mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share))
+      })
       return out
     })().toVarying('vClipAttrs')
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
+    // A far chunk's vertex inside the near rings' square sinks 60 m (out of sight under them); across
+    // the last 4 m of their reach it rises to 0.3 m under, and over 16 m beyond it rises to the surface.
+    const farSink = Fn(() => {
+      const out = float(0).toVar()
+      If(inset.greaterThan(1.5).and(this.farOn.greaterThan(0.5)), () => {
+        const d = initial.sub(this.eye).abs().toVar()
+        const cheb = d.x.max(d.y)
+        const edge = this.farReach
+        If(cheb.lessThan(edge), () => {
+          out.assign(mix(float(60), float(0.3), smoothstep(edge.sub(4), edge, cheb)))
+        }).Else(() => {
+          out.assign(float(0.3).mul(float(1).sub(smoothstep(edge, edge.add(16), cheb))))
+        })
+      })
+      return out
+    })()
     return {
-      position: vec3(local.x, fetchAnchor.add(raw), local.y),
+      position: select(isInset, positionGeometry.sub(vec3(0, farSink, 0)), vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
