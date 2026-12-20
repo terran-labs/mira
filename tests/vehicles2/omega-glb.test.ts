@@ -357,7 +357,7 @@ describe('Omega sculpted meshes mounted', () => {
 
   it('the door glass drops to DROP_GLASS and is upright before it is a swing deep', () => {
     // Bug caught: the glass dropped leaning in, so its top passed through the door card's sill.
-    expect(omegaGlassPose(0)).toEqual({ drop: 0, side: 0, back: 0, step: 0 })
+    expect(omegaGlassPose(0)).toEqual({ drop: 0, side: 0, rearDz: 0 })
     expect(omegaGlassPose(1).drop).toBeCloseTo(DROP_GLASS, 9)
     let last = -1
     for (let k = 0; k <= 100; k++) {
@@ -458,7 +458,7 @@ describe('Omega sculpted meshes mounted', () => {
         if (o instanceof THREE.Mesh) expect(o.castShadow).toBe(false)
       })
 
-      // 3. Closed roof/drop glass uses one merged draw at open=0 and flips cleanly on 0 -> 0.5 -> 1 -> 0.
+      // 3. The glass uses a single draw at each pose and flips cleanly on 0 -> 0.5 -> 1 -> 0.
       expect(parts.closedGlass).not.toBeNull()
       expect(parts.closedGlass!.castShadow).toBe(false)
       expect(parts.closedGlass!.receiveShadow).toBe(false)
@@ -491,59 +491,148 @@ describe('Omega sculpted meshes mounted', () => {
       expect(parts.roof.visible).toBe(true)
       expect(parts.drop.visible).toBe(true)
       const openCounts = countVisible()
-      expect(openCounts.draws).toBeGreaterThan(closedCounts.draws)
+      expect(openCounts.draws).toBe(closedCounts.draws)
+      expect(shown(parts.movingGlass!.mesh)).toBe(true)
 
       truck.craft.setRoofOpen(1)
       expect(shown(parts.closedGlass!)).toBe(false)
       expect(parts.roof.visible).toBe(true)
       expect(parts.drop.visible).toBe(true)
+      expect(countVisible().draws).toBe(closedCounts.draws)
 
       truck.craft.setRoofOpen(0)
       expect(shown(parts.closedGlass!)).toBe(true)
       expect(parts.roof.visible).toBe(false)
       expect(parts.drop.visible).toBe(false)
+      expect(shown(parts.movingGlass!.mesh)).toBe(false)
     } finally {
       truck.dispose()
     }
   })
 
-  it('restores only the current glass assembly when leaving Ride after moving the roof', async () => {
-    const [base] = await loadOmegaShape(0)
+  it.each(BUILDS)('%s: restores only the current glass assembly leaving Ride', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
     const h = harness()
-    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
     const chase = new ChaseCamera(Object.assign(h.game, { camera: new THREE.PerspectiveCamera(60) }), h.terrain)
     const savedMode = camMode.value, savedVisibility = rideVehicleVisibility.value
     try {
-      truck.mountSculpted(base)
+      truck.mountSculpted(base, undefined, delta)
       const parts = truck.craft.sculptedParts!
-      const closedGlass = parts.closedGlass!, openPanes: THREE.Mesh[] = []
+      const closedGlass = parts.closedGlass!, movingGlass = parts.movingGlass!.mesh
+      const proxies: THREE.Mesh[] = []
       expect(closedGlass).not.toBeNull()
       for (const group of [parts.fixedGlass, parts.roof, parts.drop]) {
         const panes: THREE.Mesh[] = []
         group.traverse(o => { if (o instanceof THREE.Mesh) panes.push(o) })
         expect(panes.length).toBeGreaterThan(0)
-        openPanes.push(...panes)
+        proxies.push(...panes)
       }
       chase.setVehicle(truck)
       params.set(rideVehicleVisibility.def.id, 100)
-      for (const [from, to] of [[0, 0.5], [0.5, 0], [0, 1], [1, 0]]) {
+      for (const [from, to] of [[0, 0.5], [0.5, 0.25], [0.5, 0], [0, 1], [1, 0]]) {
         truck.craft.setRoofOpen(from)
         params.set(camMode.def.id, 1)
         chase.update(1 / 60)
         truck.craft.setRoofOpen(to)
         chase.update(1 / 60)
         expect(shown(closedGlass)).toBe(false)
-        expect(openPanes.every(pane => !shown(pane))).toBe(true)
+        expect(shown(movingGlass)).toBe(false)
+        expect(proxies.every(pane => !shown(pane))).toBe(true)
 
         params.set(camMode.def.id, 0)
         chase.update(1 / 60)
         expect(shown(closedGlass)).toBe(to === 0)
-        expect(openPanes.every(pane => shown(pane) === (to !== 0))).toBe(true)
+        expect(shown(movingGlass)).toBe(to !== 0)
+        expect(proxies.every(pane => !shown(pane))).toBe(true)
       }
     } finally {
       chase.dispose()
       params.set(camMode.def.id, savedMode)
       params.set(rideVehicleVisibility.def.id, savedVisibility)
+      truck.dispose()
+    }
+  })
+
+  it.each(BUILDS)('%s: translates the crowned rear pane and clips its exact sill crossings in both directions', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
+    try {
+      truck.mountSculpted(base, undefined, delta)
+      const craft = truck.craft, parts = craft.sculptedParts!
+      const moving = parts.movingGlass!.mesh.geometry
+      const position = moving.attributes.position
+      const shift = OMEGA_BUILDS[id].is6x6 ? OMEGA_6X6_REAR_SHIFT_Z : 0
+      const worldToBody = new THREE.Matrix4()
+      const rearSources: THREE.Mesh[] = []
+      parts.glass.back.traverse(o => { if (o instanceof THREE.Mesh) rearSources.push(o) })
+      expect(rearSources.length).toBeGreaterThan(0)
+      const rearTriangles = () => {
+        craft.object.updateWorldMatrix(true, true)
+        worldToBody.copy(craft.object.matrixWorld).invert()
+        return rearSources.flatMap(mesh => {
+          const { index, attributes } = mesh.geometry
+          return Array.from({ length: (index?.count ?? attributes.position.count) / 3 }, (_, face) =>
+            [0, 1, 2].map(corner => new THREE.Vector3()
+              .fromBufferAttribute(attributes.position, index ? index.getX(face * 3 + corner) : face * 3 + corner)
+              .applyMatrix4(mesh.matrixWorld).applyMatrix4(worldToBody)))
+        })
+      }
+      const total = (root: THREE.Object3D) => triangles(root) * 3
+      const rearStart = total(parts.glass.left) + total(parts.glass.right)
+      const trailing = total(parts.roof) + total(parts.fixedGlass)
+      const home = rearTriangles()
+      const planeY = Math.fround(0.525)
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY)
+      expect(home.flat().some(v => Math.abs(v.x) < 1e-6 && Math.abs(v.z - (2.2355 + shift)) < 1e-5)).toBe(true)
+      for (const t of [0.12, 0.3, 0.45, 0.6, 1, 0.85, 0.6, 0.45, 0.3, 0.12, 0.45, 0]) {
+        craft.setRoofOpen(t)
+        const drop = -parts.drop.position.y
+        const posed = rearTriangles()
+        expect(parts.glass.back.rotation.x).toBe(0)
+        for (const [i, face] of posed.entries()) for (const [j, v] of face.entries()) {
+          const expected = home[i][j].clone().add(new THREE.Vector3(0, -drop, drop * 167 / 315))
+          expect(v.distanceTo(expected)).toBeLessThan(1e-6)
+        }
+        const visibleGlass: THREE.Mesh[] = []
+        craft.object.traverseVisible(o => {
+          if (o instanceof THREE.Mesh && o.material === craft.glbMaterial('glass')) visibleGlass.push(o)
+        })
+        expect(visibleGlass).toEqual([t === 0 ? parts.closedGlass : parts.movingGlass!.mesh])
+        if (t === 0) continue
+
+        const rearCount = moving.drawRange.count - rearStart - trailing
+        expect(rearCount).toBeGreaterThanOrEqual(0)
+        expect(rearCount % 3).toBe(0)
+        const drawn = Array.from({ length: rearCount }, (_, i) =>
+          new THREE.Vector3().fromBufferAttribute(position, rearStart + i))
+        const cut = posed.flatMap(face => face.flatMap((a, i) => {
+          const b = face[(i + 1) % 3]
+          if ((a.y > planeY) === (b.y > planeY)) return []
+          const intersection = plane.intersectLine(new THREE.Line3(a, b), new THREE.Vector3())
+          return intersection ? [intersection] : []
+        }))
+        const surviving = posed.flat().filter(v => v.y >= planeY)
+        if (drop < 0.315) {
+          expect(cut.length).toBeGreaterThan(0)
+          expect(drawn.length).toBeGreaterThan(0)
+        }
+        else expect(drawn).toHaveLength(0)
+        for (const v of drawn) {
+          expect(v.y).toBeGreaterThanOrEqual(planeY)
+          expect([...surviving, ...cut].some(p => p.distanceTo(v) < 1e-6)).toBe(true)
+        }
+        for (const v of cut) {
+          expect(v.z - shift).toBeGreaterThan(2.303)
+          expect(v.z - shift).toBeLessThan(2.321)
+          expect(drawn.some(p => p.distanceTo(v) < 1e-6)).toBe(true)
+        }
+        const version = (position as THREE.BufferAttribute).version
+        craft.setRoofOpen(t)
+        expect((position as THREE.BufferAttribute).version).toBe(version)
+      }
+    } finally {
       truck.dispose()
     }
   })

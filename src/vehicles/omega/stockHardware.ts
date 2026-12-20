@@ -2,6 +2,7 @@ import { ShapeUtils, Vector2 } from 'three/webgpu'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, xPlan } from './stockShell'
 import { glassX, planSweep, stockCrown } from './stockTrim'
+import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Z, REAR_GLASS_WIPER_Y } from './omegaGlb'
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const steps = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1))
@@ -439,9 +440,19 @@ function buildStockRear(hybrid: boolean) {
     spoiler = rear + 0.345,
     quarter = rear + 0.395,
     end = gate + 0.085
-  // Keep the fixed sill behind the dropping pane and the header in front of
-  // its closed top edge. Both share the rear module's wheelbase shift.
-  p.box('matte', [1.435, 0.024, 0.025], [0, gate - 0.005, 0.519], 0.005)
+  // The glass crosses the belt between two wipers. Leave room for the
+  // centre of its crown, then return the outside lip to the tailgate skin.
+  const innerZ = REAR_GLASS_FOOT_Z - 0.002
+  const outerZ = REAR_GLASS_FOOT_Z + REAR_GLASS_CROWN + 0.002
+  const sillY = REAR_GLASS_WIPER_Y
+  const wiperProfile: [number, number][] = [
+    [innerZ - 0.014, sillY + 0.001], [innerZ, sillY + 0.001],
+    [innerZ, sillY - 0.016], [outerZ, sillY - 0.016],
+    [outerZ, sillY + 0.001], [outerZ + 0.008, sillY + 0.001],
+    [-gate + 0.014, sillY - 0.009], [-gate + 0.014, sillY - 0.029],
+    [innerZ - 0.014, sillY - 0.029],
+  ]
+  p.rings('matte', [-0.7175, 0.7175].map(x => wiperProfile.map(([z, y]): Point => [x, -z, y])), 35)
   p.box('gloss', [1.48, 0.039, 0.023], [0, spoiler + 0.054, 0.842], 0.006)
   p.box('gloss', [1.48, 0.04, 0.075], [0, spoiler + 0.02, 0.87])
   if (!hybrid) {

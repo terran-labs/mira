@@ -28,6 +28,7 @@ import {
   OMEGA_6X6_REAR_SHIFT_Z, ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, roofSealRetraction, splitByTriangle,
   type GlassPose, type OmegaGlbMaterial, type RoofPanelPose,
 } from './omegaGlb'
+import { createOmegaGlassBatch } from './omegaGlassBatch'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { trimTint } from '../skins/trimTint'
 
@@ -106,6 +107,8 @@ export interface OmegaSculptedParts {
   /** Single merged glass draw shown in place of the 7 moving roof/drop panes while closed (`open <= 1e-4`). */
   closedGlass: T.Mesh | null
   closedGlassGate: T.Group
+  movingGlass: ReturnType<typeof createOmegaGlassBatch>
+  movingGlassGate: T.Group
   fixedGlass: T.Group
   steer: T.Group
 }
@@ -143,7 +146,8 @@ export class OmegaBody {
   private palette: (Record<OmegaGlbMaterial, T.MeshStandardMaterial> & { lodTyre: T.MeshStandardMaterial }) | null = null
   private trackBeltMat: T.MeshStandardMaterial | null = null
   private readonly panelPose: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }
-  private readonly glassPose: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }
+  private readonly glassPose: GlassPose = { drop: 0, side: 0, rearDz: 0 }
+  private posedSculptedRoof: number | undefined
   private readonly farRoof = new T.Group()
   private poseDistantRoof: readonly [(open: number) => void, (open: number) => void] | null = null
   private current: 0 | 1 | 2 = 0
@@ -524,8 +528,7 @@ export class OmegaBody {
     // on both fresh and cached mounts.
     body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
 
-    // Collect home-pose glass geometries before splitByTriangle disposes the baked sources so
-    // closed driving (open <= 1e-4) renders all 7 moving panes in ONE glass draw (#445).
+    // Collect home-pose glazing for the closed driving draw (#445).
     const closedGlassGeos: T.BufferGeometry[] = []
     let allMovingGlass = true
     const collectClosedGlass = (baked: T.Object3D) => {
@@ -543,8 +546,8 @@ export class OmegaBody {
       })
     }
 
-    // The door and tailgate glass: one pane group a side and the tailgate's, each hung from its foot so it
-    // can swing upright as it drops (omegaGlb.ts omegaGlassPose), all in one group that drops.
+    // The side glass pivots at the foot. The rear pane translates in the same
+    // dropping group, with its pitch fixed and its aft travel set in body space.
     const dropBaked = new T.Group()
     dropBaked.name = 'omega-drop-glass-parts'
     if (nodes.dropGlass) {
@@ -553,9 +556,12 @@ export class OmegaBody {
       if (nodes.dropGlassSide) dropBaked.add(bakeGlbNode(nodes.dropGlassSide, map, 'omega-drop-glass-side'))
       if (nodes.dropGlassBack) dropBaked.add(bakeGlbNode(nodes.dropGlassBack, map, 'omega-drop-glass-back', rearShiftZ))
     }
-    collectClosedGlass(dropBaked)
-    const backFrom = this.rear - 0.7
+    const backFrom = this.rear - 0.7 - (nodes.dropGlass ? rearShiftZ : 0)
     const [left, right, back] = splitByTriangle(dropBaked, 3, (x, _y, z) => z > backFrom ? 2 : x < 0 ? 0 : 1)
+    if (nodes.dropGlass && rearShiftZ) back.traverse(o => {
+      if (o instanceof T.Mesh) o.geometry.translate(0, 0, rearShiftZ)
+    })
+    for (const pane of [left, right, back]) collectClosedGlass(pane)
     const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
       const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3())
       if (box.isEmpty()) return new T.Vector3()
@@ -572,7 +578,7 @@ export class OmegaBody {
     collectClosedGlass(roofBaked)
     const fixedGlass = new T.Group(), fixedPanes: T.Mesh[] = []
     fixedGlass.name = 'omega-fixed-glass-gate'
-    if (nodes.frontRoofBar) body.traverse(o => {
+    body.traverse(o => {
       if (o instanceof T.Mesh && o.material === this.glass) {
         fixedPanes.push(o)
         collectClosedGlass(o)
@@ -656,6 +662,13 @@ export class OmegaBody {
       closedGlassGate.add(closedGlass)
       close.add(closedGlassGate)
     }
+    const movingGlassGate = new T.Group()
+    movingGlassGate.name = 'omega-moving-glass-gate'
+    const movingGlass = createOmegaGlassBatch(close, [glass.left, glass.right, glass.back, ...panels, fixedGlass], glass.back, this.glass)
+    if (movingGlass) {
+      movingGlassGate.add(movingGlass.mesh)
+      close.add(movingGlassGate)
+    }
     markRideInterior(steer, () => true)
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
@@ -693,7 +706,8 @@ export class OmegaBody {
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
     this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
-    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, closedGlassGate, fixedGlass, steer }
+    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, closedGlassGate, movingGlass, movingGlassGate, fixedGlass, steer }
+    this.posedSculptedRoof = undefined
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
   }
@@ -701,7 +715,8 @@ export class OmegaBody {
   /** The sculpted Sky Panels and door glass for an opening amount (omegaGlb.ts omegaRoofPanelPose, omegaGlassPose). */
   private poseGlbRoof(open: number): void {
     const glb = this.glb
-    if (!glb) return
+    if (!glb || this.posedSculptedRoof === open) return
+    this.posedSculptedRoof = open
     glb.retractSeals(roofSealRetraction(open))
     for (let i = 0; i < glb.panels.length; i++) {
       const pose = omegaRoofPanelPose(i, open, this.is6x6, this.panelPose), home = glb.panelHomes[i], panel = glb.panels[i]
@@ -716,13 +731,14 @@ export class OmegaBody {
     }
     const glass = omegaGlassPose(open, this.glassPose)
     glb.drop.position.y = 0 - glass.drop
-    // Upright is outward at the top: the left pane turns about +Z, the right the other way; the tailgate's back about +X.
+    // Upright is outward at the top: the left pane turns about +Z, the right the other way.
     glb.glass.left.rotation.z = glass.side
     glb.glass.right.rotation.z = -glass.side
-    glb.glass.back.rotation.x = glass.back
-    glb.glass.back.position.z = glb.glassBackHome.z + glass.step
+    glb.glass.back.position.z = glb.glassBackHome.z + glass.rearDz
+    const closed = glb.closedGlass !== null && open <= 1e-4
+    glb.movingGlassGate.visible = !closed
+    if (!closed) glb.movingGlass?.update()
     if (glb.closedGlass) {
-      const closed = open <= 1e-4
       // Ride snapshots the glass leaves. Keep roof state on the parents so
       // restoring those leaves in Chase cannot select an old roof assembly.
       glb.closedGlassGate.visible = closed
@@ -827,8 +843,20 @@ export class OmegaBody {
     return () => { restoreRoof(); this.poseGlbRoof(this.roof.open); this.setLevel(this.current); this.driver.object.visible = driverShown }
   }
 
-  /** Triangles of the close build. */
-  get triangles(): number { let n = 0; for (const part of this.near) n += triangleCount(part); return n }
+  /** Triangles of the close build, including only the selected glazing draw. */
+  get triangles(): number {
+    const glb = this.glb
+    if (!glb) return this.near.reduce((count, part) => count + triangleCount(part), 0)
+    let count = 0
+    for (const part of this.near) part.traverse(o => {
+      if (!(o instanceof T.Mesh) || o.userData.omegaGlassProxy) return
+      if (o === glb.closedGlass && !glb.closedGlassGate.visible) return
+      if (o === glb.movingGlass?.mesh && !glb.movingGlassGate.visible) return
+      const { index, attributes, drawRange } = o.geometry
+      count += Math.min(drawRange.count, (index?.count ?? attributes.position.count) - drawRange.start) / 3
+    })
+    return count
+  }
   dispose(): { geometries: number; materials: number } {
     const counts = disposeCraft(this.object)
     // The sculpted meshes' own materials sit inside merged draws, which disposeCraft does not see.

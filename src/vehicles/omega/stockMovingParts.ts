@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
-import { ROOF_BAY_Z } from './omegaGlb'
+import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
 import { FRONT_ROOF_BAR_TIPS, glassX } from './stockTrim'
 
 const tau = Math.PI * 2
@@ -77,8 +77,8 @@ function buildGlass() {
   const backPoints: Point[] = [], backFaces: number[][] = []
   for (const v of [0, 0.5, 1]) {
     for (const u of [-1, -0.5, 0, 0.5, 1]) {
-      const crown = 0.014 * (1 - u * u) * (4 * v * (1 - v))
-      backPoints.push([0.7 * u, mix(-2.305, -2.138, v) - crown, mix(0.525, 0.84, v)])
+      const crown = REAR_GLASS_CROWN * (1 - u * u) * (4 * v * (1 - v))
+      backPoints.push([0.7 * u, -mix(REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Z, v) - crown, mix(REAR_GLASS_FOOT_Y, REAR_GLASS_HEADER_Y, v)])
     }
   }
   for (let row = 0; row < 2; row++) for (let column = 0; column < 4; column++) {
