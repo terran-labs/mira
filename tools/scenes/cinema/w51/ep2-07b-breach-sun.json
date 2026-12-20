@@ -1,0 +1,57 @@
+{
+  "name": "ep2-07b-breach-sun",
+  "about": "Episode 2 Scene 7b: Sunlit golden-afternoon surface breach of Family 0 15.5m luminous speckled whale shark at (922, -269) with geodesic-overpass coast on the horizon.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 965.0,
+    "z": -269.0,
+    "heading": 1.5708
+  },
+  "epoch": 1796774484000,
+  "timeOfDay": 5.4,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1,
+    "water.whaleSharks": 1,
+    "water.whaleSharkGlow": 1.8,
+    "water.whaleSharkBubbles": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 3.0,
+  "lead": 2.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-07b-breach-sun",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 2.0,
+        "position": [950.0, 4.2, -252.0],
+        "target": [922.0, 2.2, -269.0],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 7.0,
+        "position": [947.0, 4.8, -250.0],
+        "target": [922.0, 4.0, -269.0],
+        "fov": 44
+      },
+      {
+        "t": 12.0,
+        "position": [944.0, 4.2, -253.0],
+        "target": [922.0, 2.0, -269.0],
+        "fov": 44
+      }
+    ]
+  }
+}

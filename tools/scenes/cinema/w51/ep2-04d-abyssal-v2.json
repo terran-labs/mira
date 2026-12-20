@@ -1,0 +1,54 @@
+{
+  "name": "ep2-04d-abyssal-v2",
+  "about": "Episode 2 Scene 4d v2: Hovercraft creeping into cell(40,3) (743, -18.5, -861) sweeping its #732 headlight beam directly across the glowing emerald manta ray and pulsing jellyfish chorus.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 732.0,
+    "z": -862.0,
+    "heading": -1.5708,
+    "clearance": -19.5
+  },
+  "timeOfDay": 11.2,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-04d-abyssal-v2",
+  "input": [
+    { "at": 2.2, "code": "KeyW", "down": true },
+    { "at": 3.3, "code": "KeyW", "down": false },
+    { "at": 6.0, "code": "KeyW", "down": true },
+    { "at": 6.8, "code": "KeyW", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [757.0, -20.5, -843.0],
+        "target": [741.5, -17.5, -860.5],
+        "fov": 50,
+        "ease": "inOut"
+      },
+      {
+        "t": 13.0,
+        "position": [762.0, -18.5, -849.0],
+        "target": [743.5, -16.8, -860.5],
+        "fov": 50
+      }
+    ]
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "name": "ep2-06-pod-close",
+  "about": "Episode 2 Scene 6: Hero close-up (18 m) of the 9-shark two-family pod (Fam 2 + Fam 3) circling and blowing rising bubble rings beneath high-noon #785 Snell's window at (-698, -835).",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": -676.0,
+    "z": -828.0,
+    "heading": 1.4,
+    "clearance": -9.0
+  },
+  "epoch": 1796774620000,
+  "timeOfDay": 20.18,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1,
+    "water.whaleSharks": 1,
+    "water.whaleSharkGlow": 1.8,
+    "water.whaleSharkBubbles": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 14,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-06-pod-close",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [-673.0, -11.5, -818.0],
+        "target": [-698.0, -6.5, -835.0],
+        "fov": 48,
+        "ease": "inOut"
+      },
+      {
+        "t": 10.0,
+        "position": [-681.0, -12.5, -812.0],
+        "target": [-698.0, -6.2, -835.0],
+        "fov": 48
+      },
+      {
+        "t": 17.0,
+        "position": [-692.0, -12.0, -810.0],
+        "target": [-698.0, -6.0, -835.0],
+        "fov": 48
+      }
+    ]
+  }
+}

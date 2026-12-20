@@ -1,0 +1,73 @@
+{
+  "name": "ep2-03-plunge-v2",
+  "about": "Episode 2 Scene 3 v2: Camera-matched high-noon turquoise lagoon skim into #701 Hovercraft submode plunge and level-out beneath #785 Snell's window and sunbeams.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 811.0,
+    "z": -550.0,
+    "heading": 3.1416
+  },
+  "timeOfDay": 2.50,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 12,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-03-plunge-v2",
+  "input": [
+    { "at": 0.5, "code": "KeyW", "down": true },
+    { "at": 5.5, "code": "Space", "down": true },
+    { "at": 5.65, "code": "Space", "down": false },
+    { "at": 6.0, "code": "KeyQ", "down": true },
+    { "at": 7.6, "code": "KeyQ", "down": false },
+    { "at": 8.5, "code": "KeyW", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [823.0, 4.2, -536.0],
+        "target": [811.0, 1.0, -546.0],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 6.0,
+        "position": [822.5, 3.2, -506.0],
+        "target": [810.2, 0.8, -512.5],
+        "fov": 46
+      },
+      {
+        "t": 8.5,
+        "position": [820.5, -1.8, -465.0],
+        "target": [808.0, -2.5, -470.0],
+        "fov": 48
+      },
+      {
+        "t": 11.5,
+        "position": [814.0, -12.0, -420.0],
+        "target": [799.0, -12.5, -424.0],
+        "fov": 48
+      },
+      {
+        "t": 15.0,
+        "position": [808.0, -14.5, -392.0],
+        "target": [792.0, -13.5, -396.0],
+        "fov": 48
+      }
+    ]
+  }
+}

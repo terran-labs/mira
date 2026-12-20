@@ -1,0 +1,61 @@
+{
+  "name": "ep2-01-base-v2",
+  "about": "Episode 2 Scene 1 v2: Hero high-noon Space Base staging shot right beside geodesic-overpass conservatory dome with 3 Hovercrafts large in foreground.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 830.0,
+    "z": -616.0,
+    "heading": -1.45
+  },
+  "timeOfDay": 2.50,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 2,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 5.0,
+  "lead": 4.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-01-base-v2",
+  "bots": {
+    "bots": 2,
+    "kinds": ["hovercraft", "hovercraft"],
+    "cues": [
+      {
+        "t": 0,
+        "bot": [0, 1],
+        "place": [
+          { "at": [833.5, -610.5], "face": [887.0, -614.0], "speed": 0 },
+          { "at": [833.0, -621.5], "face": [887.0, -614.0], "speed": 0 }
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 4.0,
+        "position": [849.5, 22.8, -603.5],
+        "target": [826.5, 20.5, -617.0],
+        "fov": 48,
+        "ease": "inOut"
+      },
+      {
+        "t": 14.0,
+        "position": [846.0, 21.8, -606.5],
+        "target": [824.5, 21.2, -618.0],
+        "fov": 46
+      }
+    ]
+  }
+}

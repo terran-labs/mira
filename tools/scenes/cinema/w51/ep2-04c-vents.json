@@ -1,0 +1,52 @@
+{
+  "name": "ep2-04c-vents",
+  "about": "Episode 2 Scene 4c: Deep ocean Hovercraft headlights illuminating glowing bubbling hydrothermal vents and Space Crabs at (492.3, -47.1, -774.3) and (501.6, -52.6, -785.8).",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 480.0,
+    "z": -761.0,
+    "heading": -0.785,
+    "clearance": -40.0
+  },
+  "timeOfDay": 11.8,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-04c-vents",
+  "input": [
+    { "at": 1.0, "code": "KeyW", "down": true },
+    { "at": 3.2, "code": "KeyW", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [504.0, -40.5, -760.0],
+        "target": [492.5, -45.0, -774.5],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 13.0,
+        "position": [512.0, -42.0, -772.0],
+        "target": [496.0, -47.5, -779.0],
+        "fov": 45
+      }
+    ]
+  }
+}

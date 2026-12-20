@@ -1,0 +1,54 @@
+{
+  "name": "ep2-04a-kelp",
+  "about": "Episode 2 Scene 4a: Hovercraft submode gliding through the swaying Archipelago kelp forest at (-541.3, -18.2, -380.9) with sunlit turquoise canopy and #732 headlights.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": -560.0,
+    "z": -381.0,
+    "heading": -1.5708,
+    "clearance": -10.0
+  },
+  "timeOfDay": 19.6,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-04a-kelp",
+  "input": [
+    { "at": 0.5, "code": "KeyW", "down": true },
+    { "at": 3.5, "code": "KeyW", "down": false },
+    { "at": 6.0, "code": "KeyW", "down": true },
+    { "at": 8.0, "code": "KeyW", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [-534.0, -12.5, -366.0],
+        "target": [-548.0, -11.0, -381.0],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 13.0,
+        "position": [-522.0, -11.8, -370.0],
+        "target": [-536.0, -11.0, -381.0],
+        "fov": 46
+      }
+    ]
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "name": "ep2-02-solar-noon",
+  "about": "Episode 2 Scene 2: True local high-noon (elev 61.2 deg) Cyber Leviathan 3x3 solar canopy top-off for maximum juice on dead-flat Archipelago plateau beside geodesic-overpass Space Base, with all 3 Hovercrafts plugged in via glowing SolarCampfire plasma tethers.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "playerChoice": {
+    "vehicleKind": "cyber",
+    "vehicleConfigs": {
+      "cyber": 3
+    }
+  },
+  "start": {
+    "x": 887.0,
+    "z": -614.0,
+    "heading": -55
+  },
+  "timeOfDay": 1.60,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 3,
+    "bots.tagBeams": false,
+    "bots.solarCampfire": true,
+    "world.spaceBases": 1,
+    "cyber.solarArray": 1,
+    "cyber.solarDelay": 0.4,
+    "cyber.solarUnfold": 2.2
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 14,
+  "preroll": 18.0,
+  "lead": 17.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-02-solar-noon2",
+  "bots": {
+    "bots": 3,
+    "kinds": ["hovercraft", "hovercraft", "hovercraft"],
+    "end": 0.4,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [0, 1, 2],
+        "place": [
+          { "at": [875.0, -610.0], "face": [887.0, -614.0], "speed": 0 },
+          { "at": [882.0, -626.0], "face": [887.0, -614.0], "speed": 0 },
+          { "at": [895.0, -603.0], "face": [887.0, -614.0], "speed": 0 }
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 17.0,
+        "position": [909.0, 26.5, -591.0],
+        "target": [884.0, 18.5, -615.0],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 24.0,
+        "position": [901.5, 24.0, -588.0],
+        "target": [885.0, 18.5, -614.5],
+        "fov": 43
+      },
+      {
+        "t": 31.0,
+        "position": [890.0, 22.8, -589.5],
+        "target": [886.0, 18.5, -614.0],
+        "fov": 42
+      }
+    ]
+  }
+}

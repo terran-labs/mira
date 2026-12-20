@@ -1,0 +1,54 @@
+{
+  "name": "ep2-04a-kelp-v2",
+  "about": "Episode 2 Scene 4a v2: Slow meditative Hovercraft glide right past swaying kelp and turquoise crystal spires at (-541.3, -18.2, -380.9).",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": -550.0,
+    "z": -381.0,
+    "heading": -1.5708,
+    "clearance": -11.5
+  },
+  "timeOfDay": 19.6,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-04a-kelp-v2",
+  "input": [
+    { "at": 2.2, "code": "KeyW", "down": true },
+    { "at": 3.4, "code": "KeyW", "down": false },
+    { "at": 6.5, "code": "KeyW", "down": true },
+    { "at": 7.5, "code": "KeyW", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [-539.5, -13.2, -369.0],
+        "target": [-547.5, -12.0, -381.0],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 13.0,
+        "position": [-531.0, -12.5, -370.5],
+        "target": [-540.0, -12.0, -381.0],
+        "fov": 44
+      }
+    ]
+  }
+}

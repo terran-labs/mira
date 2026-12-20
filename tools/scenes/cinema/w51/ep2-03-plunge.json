@@ -1,0 +1,67 @@
+{
+  "name": "ep2-03-plunge",
+  "about": "Episode 2 Scene 3: High-noon turquoise lagoon skim off geodesic-overpass beach (810.9, -560.4) into deep water, then Hovercraft triggers #701 staged submode plunge nose-down beneath #785 Snell's window.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 811.0,
+    "z": -550.0,
+    "heading": 3.1416
+  },
+  "timeOfDay": 2.50,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 12,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-03-plunge",
+  "input": [
+    { "at": 0.5, "code": "KeyW", "down": true },
+    { "at": 6.0, "code": "Space", "down": true },
+    { "at": 6.15, "code": "Space", "down": false },
+    { "at": 6.5, "code": "KeyQ", "down": true },
+    { "at": 13.5, "code": "KeyQ", "down": false },
+    { "at": 14.0, "code": "KeyW", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [826.0, 6.2, -528.0],
+        "target": [811.0, 1.2, -524.0],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 7.5,
+        "position": [824.0, 3.2, -496.0],
+        "target": [811.0, 0.2, -492.0],
+        "fov": 46
+      },
+      {
+        "t": 11.0,
+        "position": [822.0, -4.5, -468.0],
+        "target": [811.0, -5.5, -462.0],
+        "fov": 48
+      },
+      {
+        "t": 15.0,
+        "position": [821.0, -11.5, -445.0],
+        "target": [811.0, -11.0, -438.0],
+        "fov": 48
+      }
+    ]
+  }
+}

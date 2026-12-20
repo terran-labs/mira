@@ -1,0 +1,66 @@
+{
+  "name": "ep2-07-tow-v3",
+  "about": "Episode 2 Scene 7: Bullseye live Hovercraft Energy Grapple tow off Family 0 15.5m adult whale shark (bungee auto-slot-1, clearance -9.2 to compensate LIFT 0.12 rad, single KeyL at t=0.9s, zero throttle glide under tow).",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": -812.5,
+    "z": 81.2,
+    "heading": 2.716,
+    "clearance": -9.2
+  },
+  "epoch": 1796774860000,
+  "timeOfDay": 20.4,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1,
+    "laser.allowed": false,
+    "bigRed.allowed": false,
+    "pester.allowed": false,
+    "bungee.allowed": true,
+    "water.whaleSharks": 1,
+    "water.whaleSharkGlow": 1.8,
+    "water.whaleSharkBubbles": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 14,
+  "preroll": 4.0,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-07-tow-v3",
+  "input": [
+    { "at": 0.9, "code": "KeyL", "down": true },
+    { "at": 1.1, "code": "KeyL", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [-799.0, -9.2, 95.0],
+        "target": [-820.0, -7.8, 97.5],
+        "fov": 50,
+        "ease": "inOut"
+      },
+      {
+        "t": 10.0,
+        "position": [-813.5, -9.5, 127.0],
+        "target": [-834.5, -8.0, 129.5],
+        "fov": 50
+      },
+      {
+        "t": 17.0,
+        "position": [-828.0, -9.2, 159.0],
+        "target": [-849.0, -8.0, 161.5],
+        "fov": 50
+      }
+    ]
+  }
+}
