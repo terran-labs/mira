@@ -3,10 +3,12 @@ import { SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { isGlacialBasin } from '../terrain/sierraBasin'
 import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../terrain/sierraForest'
 import { sierraBasinFrame } from '../terrain/sierraBasinFrame'
+import { hash2 } from '../terrain/noise'
+import { riparianKindFor } from '../terrain/conifers/riparianPlanting'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
-export type SierraCanopy = Pick<TerrainData, 'size' | 'trees' | 'settings'> & Partial<Pick<TerrainData, 'seed'>>
+export type SierraCanopy = Pick<TerrainData, 'size' | 'trees' | 'settings'> & Partial<Pick<TerrainData, 'seed' | 'treeOriginalSlots'>>
 
 function crownAt(dx: number, dz: number, inverseRadius2: number): number {
   return Math.max(0, 1 - (dx * dx + dz * dz) * inverseRadius2)
@@ -21,7 +23,11 @@ function filteredPeak(x: number, z: number, inverseRadius2: number): number {
   return top * (1 - v) + bottom * v
 }
 
-/** R is the untouched bed. G is the tapered crown height from the actual generated trees. */
+/**
+ * R is the untouched bed. G is the tapered crown height from the actual generated trees, negative
+ * under a riparian broadleaf (riparianPlanting.ts: aspen, cottonwood, willow) so the lake reflects
+ * those crowns bright green rather than as dark conifers (alpineLakeLook.ts, landscape()).
+ */
 export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial: boolean) => void) {
   let bed: WaterBed | undefined
   let packed: THREE.DataTexture | undefined
@@ -50,6 +56,9 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial
       // Headland willow heights follow a seeded basin (#762); the identity at revision 0.
       const frame = data.seed === undefined ? undefined : sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size })
       const wrap = (i: number) => ((i % width) + width) % width
+      // The tallest crown over each texel decides its sign: a texel's magnitude is its height.
+      const tallest = new Float32Array(native.length)
+      const flat = { heightAt: () => 0 }
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
         const species = data.trees[i + 4]
         const height = species === SPECIES.alpineKrum ? SIERRA_CROWN_HEIGHT.krum
@@ -62,6 +71,12 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial
         const crownHeight = height * (species === SPECIES.bush
           ? sierraHeadlandWillowHeight(data.trees[i], data.trees[i + 2], scale, frame)
           : scale)
+        // The planting's own choice (trees.ts plantConifers): same hash, same chooser. The willow's
+        // lean needs the slope, but every riparian kind reflects bright, so flat ground will do.
+        const slot = i / TREE_STRIDE
+        const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+        const bright = glacial && data.seed !== undefined && species !== SPECIES.bush
+          && !!riparianKindFor(kind, scale, hash2(data.treeOriginalSlots?.[slot] ?? slot, 7, data.seed), data.trees[i], data.trees[i + 1], data.trees[i + 2], frame, flat)
         const x = data.trees[i] * metre + width * 0.5
         const z = data.trees[i + 2] * metre + width * 0.5
         // The minimum support exceeds half a texel diagonal, so the peak
@@ -73,8 +88,12 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial
           for (let ix = Math.ceil(x - radius); ix <= Math.floor(x + radius); ix++) {
             const crown = crownAt(ix - x, iz - z, inverseRadius2)
             if (!crown) continue
-            const index = 2 * (wrap(iz) * width + wrap(ix)) + 1
-            values[index] = Math.max(values[index], toHalf(crownHeight * Math.min(1, crown / peak)))
+            const texel = wrap(iz) * width + wrap(ix)
+            const top = crownHeight * Math.min(1, crown / peak)
+            if (top > tallest[texel]) {
+              tallest[texel] = top
+              values[2 * texel + 1] = toHalf(bright ? -top : top)
+            }
           }
         }
       }

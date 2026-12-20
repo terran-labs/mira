@@ -14,6 +14,7 @@ import { bakeImpostors, impostorGeometry, impostorMaterial } from './coniferImpo
 import { alderShrub, alderTree, willowShrub } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree } from './riparianTree'
+import './rawGeometry'
 
 const q = new URLSearchParams(location.search)
 const form = (q.get('form') ?? 'fir') as ConiferForm

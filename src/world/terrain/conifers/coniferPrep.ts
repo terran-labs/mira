@@ -1,0 +1,60 @@
+/**
+ * Main-thread side of the tree prep worker (issue 762). The terrain's prepare step starts it for an
+ * Alpine world (ProceduralTerrain.prepare), alongside the terrain worker; the rebuild waits for it,
+ * briefly, before planting the trees. Whatever it has not delivered by then is done on the main
+ * thread exactly as before, so a missing or slow worker only costs the old startup time.
+ */
+import type { AtlasLevels } from './coniferAtlas'
+import type { RawMesh } from './coniferTree'
+
+type Variants = { base: RawMesh; detail: RawMesh | null }[]
+interface Result { deep: boolean; levels: AtlasLevels; variants: Variants; paintMs: number; growMs: number }
+
+let job: { deep: boolean; done: Promise<void>; result?: Result } | undefined
+/** What the last prep took in the worker, for the startup log. */
+export const conifersPrepTiming: { paintMs?: number; growMs?: number; fromWorker: { atlas: boolean; variants: boolean } } = { fromWorker: { atlas: false, variants: false } }
+
+/** Start painting and growing in a worker, once per session and crown style. Resolves when done or failed. */
+export function prefetchConiferPrep(deep: boolean): Promise<void> {
+  if (job && job.deep === deep) return job.done
+  if (typeof Worker === 'undefined') return Promise.resolve()
+  let worker: Worker
+  try {
+    worker = new Worker(new URL('./coniferPrepWorker.ts', import.meta.url), { type: 'module' })
+  } catch {
+    return Promise.resolve()
+  }
+  const current: NonNullable<typeof job> = { deep, done: Promise.resolve() }
+  current.done = new Promise<void>(resolve => {
+    worker.onmessage = (event: MessageEvent<Result>) => {
+      current.result = event.data
+      conifersPrepTiming.paintMs = event.data.paintMs
+      conifersPrepTiming.growMs = event.data.growMs
+      worker.terminate()
+      resolve()
+    }
+    worker.onerror = () => { worker.terminate(); resolve() }
+  })
+  worker.postMessage({ deep })
+  job = current
+  return current.done
+}
+
+/** The worker's atlas levels, once; null if they are not here (paint on the main thread). */
+export function takePreparedAtlas(): AtlasLevels | null {
+  const levels = job?.result?.levels
+  if (!levels || !job?.result) return null
+  job.result.levels = undefined as unknown as AtlasLevels
+  conifersPrepTiming.fromWorker.atlas = true
+  return levels
+}
+
+/** The worker's grown variants for this crown style, once; null if they are not here. */
+export function takePreparedVariants(deep: boolean): Variants | null {
+  const result = job?.result
+  if (!result || result.deep !== deep || !result.variants) return null
+  const variants = result.variants
+  result.variants = undefined as unknown as Variants
+  conifersPrepTiming.fromWorker.variants = true
+  return variants
+}

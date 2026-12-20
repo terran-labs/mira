@@ -109,8 +109,10 @@ class Canvas {
         const t = Math.max(0, Math.min(1, (px * dx + py * dy) / len2))
         const ex = px - t * dx, ey = py - t * dy
         const half = (w0 + (w1 - w0) * t) * 0.5
-        const d = Math.sqrt(ex * ex + ey * ey)
-        const cover = Math.max(0, Math.min(1, half + 0.5 - d)) * opacity
+        // Most of a diagonal stroke's box lies outside it: reject those before the square root.
+        const reach = half + 0.5, d2 = ex * ex + ey * ey
+        if (d2 >= reach * reach) continue
+        const cover = Math.min(1, reach - Math.sqrt(d2)) * opacity
         if (cover <= 0) continue
         const i = y * W + x
         const keep = 1 - cover
@@ -380,8 +382,9 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
   // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
   drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
-  // Muted orange-brown plates: the Sierra pine's long bare trunk carries this tile in plain view.
-  drawBark(c, BARK.pine, 7625, srgb(0xa07a5c), srgb(0x3a2619), 5)
+  // Warm weathered grey-brown plates with a hint of rust: the Sierra pine's long bare trunk
+  // carries this tile in plain view, and an orange one read as red.
+  drawBark(c, BARK.pine, 7625, srgb(0x9c8775), srgb(0x382c24), 5)
   // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
   drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
   drawLeafSpray(c, SPRAY.alder, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })
@@ -410,16 +413,26 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
     }
   }
 
-  const coverage = (a: Float32Array, w: number, tile: Rect, level: number, gain: number) => {
+  // Coverage of a tile at a mip level under an alpha gain: the share of texels whose alpha times
+  // the gain reaches the cutoff, i.e. whose alpha reaches cutoff / gain. One pass builds a
+  // suffix-summed alpha histogram per tile and level; every step of the gain search below is then
+  // a lookup instead of another scan of the tile (it was a sixth of the paint).
+  const BINS = 2048
+  const coverageTable = (a: Float32Array, w: number, tile: Rect, level: number) => {
     const s = 1 << level
-    let n = 0, total = 0
+    const above = new Uint32Array(BINS + 2)
+    let total = 0
     for (let y = tile.y / s; y < (tile.y + tile.h) / s; y++) for (let x = tile.x / s; x < (tile.x + tile.w) / s; x++) {
       total++
-      if (a[y * w + x] * gain >= CONIFER_ALPHA_CUTOFF) n++
+      above[Math.min(BINS, Math.floor(a[y * w + x] * BINS))]++
     }
-    return n / total
+    for (let b = BINS - 1; b >= 0; b--) above[b] += above[b + 1]
+    return (gain: number) => {
+      const threshold = CONIFER_ALPHA_CUTOFF / gain
+      return threshold > 1 ? 0 : above[Math.min(BINS, Math.ceil(threshold * BINS))] / total
+    }
   }
-  const target = tiles.map(tile => coverage(c.a, AW, tile, 0, 1))
+  const target = tiles.map(tile => coverageTable(c.a, AW, tile, 0)(1))
 
   const levels: { data: Uint8Array; width: number; height: number }[] = []
   let w = AW, h = AH
@@ -430,10 +443,11 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
     const gains = new Float32Array(w * h).fill(1)
     if (level > 0) tiles.forEach((tile, k) => {
       if (tile.w >> level < 2) return
+      const coverage = coverageTable(a, w, tile, level)
       let lo = 1, hi = 6
       for (let it = 0; it < 18; it++) {
         const mid = (lo + hi) / 2
-        if (coverage(a, w, tile, level, mid) < target[k]) lo = mid; else hi = mid
+        if (coverage(mid) < target[k]) lo = mid; else hi = mid
       }
       const s = 1 << level
       for (let y = tile.y / s; y < (tile.y + tile.h) / s; y++) for (let x = tile.x / s; x < (tile.x + tile.w) / s; x++) gains[y * w + x] = hi

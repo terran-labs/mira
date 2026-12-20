@@ -11,7 +11,7 @@
  */
 import type { BufferGeometry } from 'three/webgpu'
 import { rng } from '../noise'
-import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
+import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlasPaint'
 import {
   MeshOut, WHITE, add, clamp01, cross, len, lerp, norm, smooth, sub, v3, SHELL_LEAF, type Vec,
 } from './coniferTree'

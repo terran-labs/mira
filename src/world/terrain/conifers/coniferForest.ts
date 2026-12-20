@@ -13,21 +13,17 @@
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { CONIFER_FADE } from './coniferMaterial'
-import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
-import { alderShrub, alderTree } from './broadleafTree'
-import { krummholzMat } from './krummholz'
-import { riparianTree, type RiparianKind } from './riparianTree'
+import { geometryFromRaw } from './rawGeometry'
+import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
+import { takePreparedVariants } from './coniferPrep'
+export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
 import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
   id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
   default: 28, min: 0, max: 60, step: 1,
 })
-/** Track 1: the share of the lake bank's trees drawn as riparian broadleaves (aspen, cottonwood, willow). Read when the forest is planted. */
-export const riparianShare = defineParam({
-  id: 'trees.riparianShare', label: 'Bank trees drawn as aspen, cottonwood or willow', group: 'Graphics', scope: 'client',
-  default: 0.6, min: 0, max: 1, step: 0.05,
-})
+export { riparianShare } from './riparianPlanting'
 export const coniferHeroCount = defineParam({
   id: 'trees.coniferHeroCount', label: 'Full detail conifers at most', group: 'Graphics', scope: 'client',
   default: 10, min: 0, max: 24, step: 1,
@@ -39,68 +35,15 @@ export const coniferHeroCount = defineParam({
 export const coniferDeepCrowns = defineParam({
   id: 'trees.coniferDeepCrowns', label: 'Layered interiors in full-detail conifers', group: 'Graphics', scope: 'client', default: true,
 })
+/** Baked views blended per impostor pixel: 3 turns smoothly, 2 saves two texture reads (phones). Read at the bake. */
+export const coniferImpostorViews = defineParam({
+  id: 'trees.coniferImpostorViews', label: 'Views blended per distant conifer', group: 'Graphics', scope: 'client',
+  default: 3, min: 2, max: 3, step: 1,
+})
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
   default: 140, min: 30, max: 400, step: 5,
 })
-
-export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
-
-const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
-const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
-const KRUM_STEM = { height: 2.4, radius: 0.35, tip: 0.2, lean: 0.65 }
-const YOUNG_STEM = { height: 4.2, radius: 0.36, tip: 0.24, lean: 0.05 }
-/** SPECIES.broadleaf's collider stem (sceneryCatalog.ts). */
-const ALDER_STEM = { height: 3.4, radius: 0.45, tip: 0.3, lean: 0 }
-
-/** Grown variants. Fixed seeds: every world shares them, so their impostors bake once a session. */
-export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
-  { form: 'fir', seed: 1, stem: FIR_STEM },
-  { form: 'fir', seed: 2, stem: FIR_STEM },
-  { form: 'old', seed: 3, stem: FIR_STEM },
-  { form: 'young', seed: 4, stem: YOUNG_STEM },
-  { form: 'krum', seed: 7, stem: KRUM_STEM },
-  { form: 'hemlock', seed: 8, stem: PINE_STEM },
-  // Bank broadleaves: a single alder, a clump of two or three trunks, and a thicket.
-  { form: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
-  { form: 'alder', stems: 3, seed: 10, stem: ALDER_STEM },
-  { form: 'alderShrub', seed: 11, stem: ALDER_STEM },
-  // Treeline krummholz: a low wind-flagged mat with one leader on the collider's axis.
-  { form: 'krumMat', seed: 12, stem: KRUM_STEM },
-  // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): two aspens,
-  // a cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
-  { form: 'aspen', seed: 13, stem: FIR_STEM },
-  { form: 'aspen', seed: 14, stem: FIR_STEM },
-  { form: 'cottonwood', seed: 15, stem: FIR_STEM },
-  { form: 'willow', seed: 16, stem: FIR_STEM },
-  // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
-  { form: 'sierraPine', seed: 17, stem: FIR_STEM },
-]
-// The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
-// paddles. Add it back here once they read as pine.
-
-export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder' | RiparianKind
-
-/** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
-export function coniferVariant(kind: ConiferKind, scale: number, hash: number, altitude = 0): number {
-  // Krummholz up the mountain is a mat; only the lake's islet trees (a few metres above the
-  // water) keep the small upright form.
-  if (kind === 'krum') return altitude > 30 ? 9 : 4
-  // Small bank broadleaves are thickets; the rest single or clumped trunks, half and half.
-  if (kind === 'alder') return scale < 0.5 ? 8 : 6 + ((hash >>> 3) & 1)
-  if (kind === 'aspen') return 10 + ((hash >>> 3) & 1)
-  if (kind === 'cottonwood') return 12
-  if (kind === 'willow') return 13
-  if (scale < 0.5) return 3
-  // The hemlock slot draws as mountain hemlock (the pine is not grown, see CONIFER_VARIANTS).
-  // The hemlock slot draws as mountain hemlock or, for half of them, a ragged Sierra pine.
-  if (kind === 'pine') return (hash >>> 6) & 1 ? 14 : 5
-  // Old growth only among the very largest, and not all of them.
-  if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
-  // One tall fir in four draws as a Sierra pine, breaking up the run of cones (Track 1).
-  if (scale > 1.05 && ((hash >>> 7) & 3) === 0) return 14
-  return (hash >>> 3) & 1
-}
 
 export interface PlantedConifer { x: number; y: number; z: number; yaw: number; girth: number; height: number; tint: number; variant: number }
 
@@ -115,27 +58,13 @@ const built = new Map<boolean, Built[]>()
 export function coniferVariants(deep = true): Built[] {
   const cached = built.get(deep)
   if (cached) return cached
-  const limit = 6 / 1.15
-  const made = CONIFER_VARIANTS.map(def => {
-    // Alders and thickets are cheap and their near and far meshes are not additive, so they
-    // draw their full mesh at every mesh distance: nothing to pop. Krummholz mats split into
-    // an additive base and detail like the firs (a dense band of full mats cost 34k
-    // triangles on phone Medium).
-    let base: THREE.BufferGeometry, detail: THREE.BufferGeometry | null = null
-    if (def.form === 'alder') {
-      base = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
-    } else if (def.form === 'krumMat') {
-      base = krummholzMat(def.seed, 'base', def.stem, limit)
-      detail = krummholzMat(def.seed, 'detail', def.stem, limit)
-    } else if (def.form === 'aspen' || def.form === 'cottonwood' || def.form === 'willow') {
-      base = riparianTree(def.form, def.seed, limit)
-    } else if (def.form === 'alderShrub') {
-      base = alderShrub(def.seed, 7.4, limit)
-    } else {
-      const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
-      base = coniferGeometry(skeleton, 'mid')
-      detail = coniferGeometry(skeleton, 'detail', deep)
-    }
+  // Grown off the main thread when the tree prep worker got there first (coniferPrep.ts).
+  const prepared = takePreparedVariants(deep)
+  const made = CONIFER_VARIANTS.map((def, v) => {
+    const pair = prepared?.[v]
+    const { base, detail } = pair
+      ? { base: geometryFromRaw(pair.base), detail: pair.detail ? geometryFromRaw(pair.detail) : null }
+      : growVariant(def, deep)
     base.computeBoundingBox()
     const box = base.boundingBox!.clone()
     if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
@@ -259,11 +188,11 @@ export class ConiferForest {
   get baked(): boolean { return !!this.impostor }
 
   /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover. */
-  bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void): void {
+  bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3): void {
     if (this.impostor) return
     // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
     const sprays = this.material.map!
-    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.variants === coniferVariants(true) ? 'deep' : 'plain'}`
+    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.variants === coniferVariants(true) ? 'deep' : 'plain'}:${views}`
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
@@ -279,7 +208,7 @@ export class ConiferForest {
     }
     geometry.instanceCount = this.count
     if (!impostorCache.material) {
-      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms)
+      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views)
       prepare?.(impostorCache.material)
     }
     const material = impostorCache.material

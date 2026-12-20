@@ -81,6 +81,11 @@ import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
+import { prefetchConiferPrep } from './conifers/coniferPrep'
+import { coniferDeepCrowns } from './conifers/coniferForest'
+
+/** How long a rebuild waits for the tree prep worker before planting without it. */
+const CONIFER_PREP_WAIT_MS = 2500
 import { isGlacialBasin, isSierra } from './sierraBasin'
 import { createSierraFauna, sierraCover } from './sierraFauna'
 import { sierraBasinFrame } from './sierraBasinFrame'
@@ -808,6 +813,9 @@ export class ProceduralTerrain implements Terrain {
    * The worker builds the far RTIN chunks in the same job (#762), so they arrive with the heights.
    */
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
+    // An Alpine world's trees: paint the needle atlas and grow the variants in their own worker
+    // meanwhile (coniferPrep.ts); the rebuild waits for them briefly before planting.
+    if (alpineLandscapeEnabled({ settings })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     const key = ProceduralTerrain.key(seed, settings)
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
@@ -1036,6 +1044,13 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
+    // The tree prep worker started with the terrain; give it a moment more rather than paint and
+    // grow on the main thread. Past the deadline the planting does that work itself.
+    if (alpineLandscapeEnabled(this.data)) {
+      yield Promise.race([prefetchConiferPrep(!!coniferDeepCrowns.value), new Promise<void>(resolve => setTimeout(resolve, CONIFER_PREP_WAIT_MS))])
+      if (superseded()) return
+      mark = performance.now()
+    }
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
