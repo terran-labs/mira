@@ -1,0 +1,63 @@
+/**
+ * Shared lazy loader for Option C (#783) build-generated, texture-free,
+ * quantized + EXT_meshopt_compression vehicle geometry GLBs.
+ *
+ * Imports GLTFLoader and three's `meshopt_decoder.module.js` on demand so players who never
+ * spawn a hybrid sculpted vehicle download zero decoder or model bytes. Three's decoder embeds
+ * an 8.5 KiB base / 12.3 KiB SIMD WebAssembly kernel inline inside its 28.6 KiB raw / 7.6 KiB
+ * gzip JS module, so zero separate `.wasm` file or network request ships.
+ */
+import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+
+const glbCache = new Map<string, Promise<GLTF>>()
+let loaderPromise: Promise<GLTFLoader> | null = null
+
+function getMeshoptGltfLoader(): Promise<GLTFLoader> {
+  if (!loaderPromise) {
+    loaderPromise = Promise.all([
+      import('three/addons/loaders/GLTFLoader.js'),
+      import('three/addons/libs/meshopt_decoder.module.js'),
+    ]).then(async ([{ GLTFLoader: Loader }, { MeshoptDecoder }]) => {
+      await MeshoptDecoder.ready
+      const loader = new Loader()
+      loader.setMeshoptDecoder(MeshoptDecoder)
+      return loader
+    }).catch(err => {
+      loaderPromise = null
+      throw err
+    })
+  }
+  return loaderPromise
+}
+
+/**
+ * Fetch and decode one meshopt-compressed vehicle GLB URL, shared across all instances of that
+ * vehicle. Failed fetches are evicted from the cache so a later spawn retries cleanly.
+ */
+export function loadMeshoptGlb(url: string): Promise<GLTF> {
+  let pending = glbCache.get(url)
+  if (!pending) {
+    pending = getMeshoptGltfLoader()
+      .then(loader => loader.loadAsync(url))
+      .catch(err => {
+        glbCache.delete(url)
+        throw err
+      })
+    glbCache.set(url, pending)
+  }
+  return pending
+}
+
+/** Decode an in-memory meshopt-compressed GLB buffer (for tests and offline verification). */
+export async function parseMeshoptGlb(data: ArrayBuffer | Uint8Array): Promise<GLTF> {
+  const loader = await getMeshoptGltfLoader()
+  let buffer: ArrayBuffer
+  if (data instanceof Uint8Array) {
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(data)
+    buffer = copy.buffer
+  } else {
+    buffer = data
+  }
+  return loader.parseAsync(buffer, '')
+}

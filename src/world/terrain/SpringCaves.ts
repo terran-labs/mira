@@ -478,6 +478,8 @@ export class SpringCaves implements System {
       metalness: 0,
     })
     if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
+    // Cave walls keep the per-pixel air (#771).
+    mat.userData.airVolume = false
     const ao = attribute<'float'>('caveAO', 'float')
     const volcanic = attribute<'float'>('volcanic', 'float')
     mat.colorNode = look

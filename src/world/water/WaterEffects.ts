@@ -26,7 +26,7 @@ import { newLavaWakeState, stepLavaWake, type LavaWakeState } from '../../fx/lav
 import { Waterline } from './waterline'
 import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
-import { camMode } from '../../core/ChaseCamera'
+import { CAMERA_MODE, camMode, normalizeCameraMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
 import { AcrossSurface, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
@@ -584,9 +584,9 @@ export class WaterEffects implements System {
     // the surface; Cockpit/Ride mode (1, or first-person scope) stays pinned to the driver's
     // seat so wave crests never detach the eye above the roof or down into the floor (#507).
     let surface=-Infinity
-    const mode=Math.round(camMode.value)
-    const firstPerson=mode===1||this.game.camera.userData.firstPerson===true
-    if(waterUnderwater.value&&mode!==4&&!firstPerson){
+    const mode=normalizeCameraMode(camMode.value)
+    const firstPerson=mode===CAMERA_MODE.ride||this.game.camera.userData.firstPerson===true
+    if(waterUnderwater.value&&mode!==CAMERA_MODE.roam&&!firstPerson){
       surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
     }
     p.y=stepLens(this.lens,p.y,surface,dt)

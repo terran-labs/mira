@@ -15,6 +15,36 @@ function makeDist(files) {
   return dir
 }
 
+/** Build a valid GLB v2 binary buffer with the given glTF JSON root and optional BIN payload. */
+function makeGlb(gltf, binBytes = 0) {
+  const rawJson = Buffer.from(JSON.stringify(gltf), 'utf8')
+  const jsonPad = (4 - (rawJson.length % 4)) % 4
+  const jsonChunk = Buffer.concat([rawJson, Buffer.alloc(jsonPad, 0x20)])
+  const binPad = binBytes > 0 ? (4 - (binBytes % 4)) % 4 : 0
+  const hasBin = binBytes > 0
+  const totalLen = 12 + 8 + jsonChunk.length + (hasBin ? 8 + binBytes + binPad : 0)
+  const buf = Buffer.alloc(totalLen)
+  buf.writeUInt32LE(0x46546c67, 0) // "glTF"
+  buf.writeUInt32LE(2, 4)
+  buf.writeUInt32LE(totalLen, 8)
+  buf.writeUInt32LE(jsonChunk.length, 12)
+  buf.writeUInt32LE(0x4e4f534a, 16) // "JSON"
+  jsonChunk.copy(buf, 20)
+  if (hasBin) {
+    const off = 20 + jsonChunk.length
+    buf.writeUInt32LE(binBytes + binPad, off)
+    buf.writeUInt32LE(0x004e4942, off + 4) // "BIN\0"
+    buf.fill(0x55, off + 8, off + 8 + binBytes)
+  }
+  return buf
+}
+
+const VALID_VEHICLE_GLTF = {
+  asset: { version: '2.0' },
+  extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'],
+  buffers: [{ byteLength: 64 }],
+}
+
 describe('build-size-check (#476)', () => {
   it('passes a clean lightweight dist/ and ignores .map and v/', () => {
     const dir = makeDist({
@@ -59,6 +89,74 @@ describe('build-size-check (#476)', () => {
       const res = checkBuildSize(dir)
       assert.equal(res.ok, false)
       assert.deepEqual(res.violations.sort(), [game, lab].map(path => `forbidden GLB in dist/: ${path} (1 B)`).sort())
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows a small texture-free meshopt vehicle GLB under assets/vehicles/', () => {
+    const glb = makeGlb(VALID_VEHICLE_GLTF, 16 * 1024)
+    const dir = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/vehicles/omega-base.a1b2c3d4.glb': glb,
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.categories.glb.files, 1)
+      assert.equal(res.categories.glb.raw, glb.length)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects oversized (>250 KiB) vehicle GLBs and >1.2 MiB total vehicle GLBs', () => {
+    const oversized = makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxVehicleGlbBytes + 64)
+    const dirSingle = makeDist({ 'assets/vehicles/omega-huge.a1b2c3d4.glb': oversized })
+    try {
+      const res = checkBuildSize(dirSingle)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('vehicle GLB exceeds')))
+    } finally {
+      rmSync(dirSingle, { recursive: true, force: true })
+    }
+
+    // 6 files x 220 KiB = 1.32 MiB > 1.2 MiB total vehicle GLB ceiling (each individually <= 250 KiB).
+    const chunk = makeGlb(VALID_VEHICLE_GLTF, 220 * 1024)
+    const files = {}
+    for (let i = 0; i < 6; i++) files[`assets/vehicles/omega-part${i}.a1b2c3d${i}.glb`] = chunk
+    const dirTotal = makeDist(files)
+    try {
+      const res = checkBuildSize(dirTotal)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('total vehicle GLBs')))
+    } finally {
+      rmSync(dirTotal, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects textured, uncompressed, Draco, or unhashed vehicle GLBs', () => {
+    const dir = makeDist({
+      'assets/vehicles/omega-tex.a1b2c3d4.glb': makeGlb({
+        ...VALID_VEHICLE_GLTF,
+        images: [{ mimeType: 'image/png', bufferView: 0 }],
+        textures: [{ source: 0 }],
+      }, 64),
+      'assets/vehicles/omega-raw.a1b2c3d4.glb': makeGlb({ asset: { version: '2.0' } }, 64),
+      'assets/vehicles/omega-draco.a1b2c3d4.glb': makeGlb({
+        asset: { version: '2.0' },
+        extensionsUsed: ['KHR_draco_mesh_compression'],
+      }, 64),
+      'assets/vehicles/omega-unhashed.glb': makeGlb(VALID_VEHICLE_GLTF, 64),
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('omega-tex.a1b2c3d4.glb') && v.includes('embedded image')))
+      assert.ok(res.violations.some(v => v.includes('omega-tex.a1b2c3d4.glb') && v.includes('texture')))
+      assert.ok(res.violations.some(v => v.includes('omega-raw.a1b2c3d4.glb') && v.includes('EXT_meshopt_compression')))
+      assert.ok(res.violations.some(v => v.includes('omega-draco.a1b2c3d4.glb') && v.includes('KHR_draco_mesh_compression')))
+      assert.ok(res.violations.some(v => v.includes('forbidden GLB in dist/: assets/vehicles/omega-unhashed.glb')))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

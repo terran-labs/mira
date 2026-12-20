@@ -33,6 +33,7 @@ import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '.
 import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonWaterUniform, veilGrazing, veilGrazingNode } from './horizonBlend'
 import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
+import { airVolumeOf } from './airVolume'
 
 type N = any // TSL node
 
@@ -197,9 +198,9 @@ export interface FogSun {
   /** Lazy builder for a colour added to the fog's colour at a point: the cave minimum's floor (#715). */
   floorFn?: (world?: N) => N
   /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
-  baseColorFn?: (dir: N, dist: N) => N
+  baseColorFn?: (dir: N, dist: N, normal?: N) => N
   /** Optional single-scope airLit builder reusing apply()'s distance. */
-  litAtDistFn?: (dist: N) => N
+  litAtDistFn?: (dist: N, normal?: N) => N
   /** Simple uniform horizon fog colour for lightweight transparent FX/sprite fog (no terminator/aerial/banks). */
   fxColor?: N
   /** CPU reader for the base FX fog colour so `fxFog.tintedColor` applies haze tint once per render with zero lag (#681). */
@@ -637,8 +638,12 @@ export interface FogLayers {
 }
 /** The air between the camera and a point, as `rgb * transmit + inscatter` (linear, before tone mapping). */
 export interface AirSample { transmit: N; inscatter: N }
-/** A point the air is measured to: flat world position, the rendered sight line's length and, optionally, its unit direction. */
-export interface AirPoint { world: N; dist: N; dir?: N }
+/**
+ * A point the air is measured to: flat world position, the rendered sight line's length and,
+ * optionally, its unit direction and the facing of the surface there (the fragment's own normal
+ * when absent; the air volume has no surface and takes the face turned to the camera).
+ */
+export interface AirPoint { world: N; dist: N; dir?: N; normal?: N }
 /** A sight line from `cam` to the flat world place `pXZ` at height `y`, `L` metres long. */
 export interface BankRay { cam: N; pXZ: N; y: N; L: N }
 const layersByNode = new WeakMap<object, FogLayers>()
@@ -654,6 +659,30 @@ export function airAtFragment(layers: FogLayers, material: N): AirSample {
     ? drawn.sub(curveWorldOffset(center, curveStateNode).toVarying('vFogSpriteOffset'))
     : drawn
   return layers.airAt!({ world: world.toVar(), dist: fogLength, dir: fogDir }, scatter)
+}
+
+/**
+ * Whether a material reads its air from the air volume (airVolume.ts, #771) rather than
+ * compiling the whole air graph: the small things the picture holds many of. The land, caves
+ * and liquid surfaces keep the per-pixel air (they span the distance the air changes over).
+ */
+export function usesAirVolume(material: N): boolean {
+  const ud = material?.userData as { leanFog?: string; airVolume?: boolean } | undefined
+  if (!ud || ud.airVolume === false) return false
+  // The set the cheap fog tiers covered before #743: tagged props and vehicles, and every unlit
+  // sprite, ribbon, beam and point (particles, sparks, smoke, spray, glows).
+  // (PointsNodeMaterial extends SpriteNodeMaterial, so the points test only names it.)
+  return ud.leanFog === 'vehicle' || ud.leanFog === 'fx' || ud.leanFog === 'underwater'
+    || Boolean(material.isSpriteNodeMaterial || material.isMeshBasicNodeMaterial || material.isMeshBasicMaterial || material.isPointsNodeMaterial)
+}
+
+/**
+ * The air to this fragment for `material`: from the air volume where the material reads it,
+ * else the whole graph here. `allowVolume` false keeps the per-pixel air (liquid surfaces).
+ */
+export function materialAir(layers: FogLayers, material: N, allowVolume = true): AirSample {
+  const volume = allowVolume && usesAirVolume(material) ? airVolumeOf(layers) : null
+  return volume ? volume.sample() : airAtFragment(layers, material)
 }
 
 /** Compose linear air with the source coverage that the blend actually replaces. */
@@ -696,7 +725,7 @@ export function weatherFog(layers: FogLayers): N {
     ? Fn(([], builder: N) => {
         const source = vec4(output).toVar()
         return scaleSourceFog(source, builder.material, () =>
-          fogSource(source, airAtFragment(layers, builder.material), builder.material))
+          fogSource(source, materialAir(layers, builder.material), builder.material))
       })()
     : layers.apply
     ? Fn(() => vec4(layers.apply!((output as N).rgb), (output as N).a))()
@@ -1182,7 +1211,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = (at ? (at.dist as N) : lenSq.mul(invL)).toVar() as N
     const y = (at ? (at.world as N).y : surfaceHeight) as N
-    const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL) : sun?.litFn
+    const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL, at?.normal) : sun?.litFn
     const hRes = callHazeTransmittance(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
@@ -1200,7 +1229,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     if (scatter) If(hasAir, () => {
       dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
       if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
-      const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL) : (color as N)).toVar() as N
+      const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : (color as N)).toVar() as N
       const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
       const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
       skyHorizonCol.assign(baseCol)

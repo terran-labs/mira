@@ -21,6 +21,16 @@ const run = (...args: string[]) => spawnSync(process.execPath, ['tools/check-shi
 // header is all the check reads.
 const PAGE = '<meta property="og:image" content="https://mira.cc/brand/share-0123abcd.png" /><meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" /><meta name="twitter:image" content="https://mira.cc/brand/share-0123abcd.png" />'
 const pngHeader = (w: number, h: number) => { const b = Buffer.alloc(33); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); b.write('IHDR', 12); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b }
+const glbWithJson = (gltf: Record<string, unknown>) => {
+  const raw = Buffer.from(JSON.stringify(gltf), 'utf8')
+  const pad = (4 - (raw.length % 4)) % 4
+  const chunk = Buffer.concat([raw, Buffer.alloc(pad, 0x20)])
+  const buf = Buffer.alloc(20 + chunk.length)
+  buf.writeUInt32LE(0x46546c67, 0); buf.writeUInt32LE(2, 4); buf.writeUInt32LE(buf.length, 8)
+  buf.writeUInt32LE(chunk.length, 12); buf.writeUInt32LE(0x4e4f534a, 16)
+  chunk.copy(buf, 20)
+  return buf
+}
 
 it('passes a site that ships only code, vectors, fonts and the required bitmaps', () => {
   for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-install1-icon-192.png', 'fonts/barlow-400-latin.woff2', 'v/26.11.1503/models/jet.glb']) put(path)
@@ -37,6 +47,33 @@ it.each(['assets/models/unused.glb', 'assets/lab/models/unused.GLB'])('rejects t
     const result = run(site)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(path)
+  } finally { rmSync(site, { recursive: true, force: true }) }
+})
+
+it('allows texture-free meshopt vehicle GLBs under hashed assets/vehicles/ and rejects textured or raw ones', () => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-vehicle-glb-'))
+  try {
+    mkdirSync(join(site, 'assets/vehicles'), { recursive: true })
+    writeFileSync(
+      join(site, 'assets/vehicles/omega-base.a1b2c3d4.glb'),
+      glbWithJson({ asset: { version: '2.0' }, extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'] }),
+    )
+    expect(findForbidden(site).models).toEqual([])
+    expect(run(site).status).toBe(0)
+
+    writeFileSync(
+      join(site, 'assets/vehicles/omega-textured.a1b2c3d4.glb'),
+      glbWithJson({
+        asset: { version: '2.0' },
+        extensionsUsed: ['EXT_meshopt_compression'],
+        images: [{ mimeType: 'image/webp' }],
+      }),
+    )
+    const found = findForbidden(site)
+    expect(found.models.map((f: { path: string }) => f.path)).toEqual(['assets/vehicles/omega-textured.a1b2c3d4.glb'])
+    const result = run(site)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('texture-free')
   } finally { rmSync(site, { recursive: true, force: true }) }
 })
 

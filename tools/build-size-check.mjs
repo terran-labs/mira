@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * Hard blocking build-size & zero-video release gate (#476).
+ * Hard blocking build-size & zero-video release gate (#476, Option C #783).
  *
  * Inspects a built `dist/` folder (excluding source maps `.map`, `.assetsignore`, and frozen
  * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
  *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
  *   2. Total deployed size exceeds MAX_TOTAL_RAW_BYTES or MAX_TOTAL_GZIP_BYTES.
- *   3. Any GLB ships, any share card exceeds MAX_SHARE_CARD_BYTES,
- *      or any other image exceeds MAX_IMAGE_BYTES.
+ *   3. Any stray, uncompressed, Draco, or textured GLB ships, any compressed vehicle GLB
+ *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes` (250 KiB), or all vehicle GLBs
+ *      together exceed `maxTotalVehicleGlbBytes` (1.2 MiB).
+ *   4. Any share card exceeds MAX_SHARE_CARD_BYTES or any other image exceeds MAX_IMAGE_BYTES.
  *
  * Usage:
  *   node tools/build-size-check.mjs [distDir]
@@ -16,7 +18,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { GLB } from './check-shipped-assets.mjs'
+import { GLB, VEHICLE_GLB, inspectVehicleGlb } from './check-shipped-assets.mjs'
 
 const KiB = 1024
 const MiB = 1024 * 1024
@@ -30,6 +32,8 @@ export const LIMITS = {
   maxTotalGzipBytes: Math.round(8.2 * MiB),
   maxShareCardBytes: 320 * KiB,
   maxImageBytes: 250 * KiB,
+  maxVehicleGlbBytes: 250 * KiB,
+  maxTotalVehicleGlbBytes: Math.round(1.2 * MiB),
 }
 
 function walk(dir, out = []) {
@@ -80,6 +84,7 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   let files = 0
   let totalRaw = 0
   let totalGzip = 0
+  let totalVehicleGlbRaw = 0
 
   for (const full of walk(distDir)) {
     const rel = relative(distDir, full).split(sep).join('/')
@@ -100,7 +105,17 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     if (VIDEO_RE.test(rel)) {
       violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
     } else if (cat === 'glb') {
-      violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
+      if (!VEHICLE_GLB.test(rel)) {
+        violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
+      } else {
+        totalVehicleGlbRaw += raw
+        for (const problem of inspectVehicleGlb(buf)) {
+          violations.push(`invalid vehicle GLB in dist/: ${rel} (${problem})`)
+        }
+        if (raw > limits.maxVehicleGlbBytes) {
+          violations.push(`vehicle GLB exceeds ${fmtBytes(limits.maxVehicleGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+        }
+      }
     } else if (SHARE_CARD_RE.test(rel) && raw > limits.maxShareCardBytes) {
       violations.push(`share card exceeds ${fmtBytes(limits.maxShareCardBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
     } else if (IMAGE_RE.test(rel) && !SHARE_CARD_RE.test(rel) && raw > limits.maxImageBytes) {
@@ -108,6 +123,9 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     }
   }
 
+  if (totalVehicleGlbRaw > limits.maxTotalVehicleGlbBytes) {
+    violations.push(`total vehicle GLBs ${fmtBytes(totalVehicleGlbRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalVehicleGlbBytes)}`)
+  }
   if (totalRaw > limits.maxTotalRawBytes) {
     violations.push(`total deployed raw size ${fmtBytes(totalRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
   }

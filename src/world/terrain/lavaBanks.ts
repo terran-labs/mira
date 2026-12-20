@@ -547,16 +547,18 @@ const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_
 const crackle = Fn(([at]: [N]) => {
   const cell = floor(at).toVar(), f = fract(at).toVar()
   const nearest = float(8).toVar(), second = float(8).toVar()
-  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }: { i: N }) => {
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }: { i: N }) => {
+  Loop(
+    { start: -1, end: 2, type: 'int', condition: '<' },
+    { start: -1, end: 2, type: 'int', condition: '<' },
+    ({ i, j }: { i: N; j: N }) => {
       const o = vec2(float(i), float(j))
       const id = cell.add(o)
       const site = fract(sin(vec2(id.dot(vec2(127.1, 311.7)), id.dot(vec2(269.5, 183.3)))).mul(43758.5453))
       const d = o.add(site).sub(f).toVar()
       const d2 = d.dot(d).toVar()
       If(d2.lessThan(nearest), () => { second.assign(nearest); nearest.assign(d2) }).ElseIf(d2.lessThan(second), () => { second.assign(d2) })
-    })
-  })
+    },
+  )
   return min(second.sqrt().sub(nearest.sqrt()), 1)
 }) as unknown as (at: N) => N
 

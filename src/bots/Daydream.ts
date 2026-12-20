@@ -12,7 +12,7 @@
  */
 import { readGamepads } from '../../shared/gamepad'
 import { params, worldSeed } from '../../shared/params'
-import { camMode } from '../core/ChaseCamera'
+import { CAMERA_MODE, camMode, normalizeCameraMode } from '../core/ChaseCamera'
 import type { Game, System } from '../core/Game'
 import { emptyInput } from '../core/Input'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -90,7 +90,7 @@ export class Daydream implements System {
       window.addEventListener('keydown', (event: KeyboardEvent) => {
         const target = event.target
         if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
-        const roam = Math.round(camMode.value) === 4
+        const roam = normalizeCameraMode(camMode.value) === CAMERA_MODE.roam
         if (isDaydreamExitKey(event.code, roam)) this.noteActivity()
         else if (!this.active) this.idleFor = 0
       }, { capture: true, passive: true, signal })
