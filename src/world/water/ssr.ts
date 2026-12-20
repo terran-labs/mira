@@ -18,8 +18,8 @@
  * ray turns back toward the camera, and toward the end of the march.
  */
 import {
-  If, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, fract, getScreenPosition,
-  getViewPosition, min, screenCoordinate, smoothstep, vec2, vec4, dot,
+  Break, If, Loop, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, fract, getScreenPosition,
+  getViewPosition, min, pow, screenCoordinate, smoothstep, vec2, vec4, dot,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
@@ -80,24 +80,24 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     })
     return result
   }
-  let previous: N = float(0)
-  for (let i = 0; i < SSR_STEPS; i++) {
-    const t = float(SSR_START * Math.pow(SSR_GROWTH, i)).mul(jitter).toVar()
-    const last = previous
-    If(found.lessThan(0.5), () => {
-      If(hitAt(t, t.sub(last)).greaterThan(0.5), () => {
-        found.assign(1)
-        near.assign(last)
-        far.assign(t)
-      })
+  // Loops, not unrolled steps: each step's projection and depth test is emitted once (the first,
+  // unrolled version added 37 KB to the desktop water shader).
+  const previous = float(0).toVar()
+  Loop(SSR_STEPS, ({ i }: { i: N }) => {
+    const t = float(SSR_START).mul(pow(float(SSR_GROWTH), float(i))).mul(jitter).toVar()
+    If(hitAt(t, t.sub(previous)).greaterThan(0.5), () => {
+      found.assign(1)
+      near.assign(previous)
+      far.assign(t)
+      Break()
     })
-    previous = t
-  }
+    previous.assign(t)
+  })
   If(found.greaterThan(0.5), () => {
-    for (let i = 0; i < SSR_REFINE; i++) {
+    Loop(SSR_REFINE, () => {
       const mid = near.add(far).mul(0.5).toVar()
       If(hitAt(mid, far.sub(near)).greaterThan(0.5), () => { far.assign(mid) }).Else(() => { near.assign(mid) })
-    }
+    })
     const { uv } = sceneAt(far)
     const edge = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus()))
     // A ray turning back toward the camera leaves the screen through what is in front of it.
