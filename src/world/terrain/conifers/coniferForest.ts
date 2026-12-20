@@ -45,6 +45,21 @@ export const coniferMidReach = defineParam({
   default: 140, min: 30, max: 400, step: 5,
 })
 
+/**
+ * How far distant conifers are drawn as impostors: the forest's draw distance, at most 1,600 m on
+ * phones and 2,000 m on desktop. Impostors are one draw for every tree whatever the reach, so the
+ * reach costs only the fragments of small distant quads. Phones had stopped at 760 m times the
+ * level's detail share (570 m on Medium, 608 m on High) with no fade, and trees across the valley
+ * appeared in one frame as the owner drove towards them (issue 762, 20 December 2026).
+ */
+/** Metres over which a conifer hands over between its mesh and its impostor (both dissolve across it). */
+export const CONIFER_HANDOVER_BAND = 20
+
+export const IMPOSTOR_FAR = { mobile: 1600, desktop: 2000 } as const
+export function coniferImpostorFar(mobile: boolean, drawDistance: number): number {
+  return Math.min(drawDistance, mobile ? IMPOSTOR_FAR.mobile : IMPOSTOR_FAR.desktop)
+}
+
 export interface PlantedConifer { x: number; y: number; z: number; yaw: number; girth: number; height: number; tint: number; variant: number }
 
 /**
