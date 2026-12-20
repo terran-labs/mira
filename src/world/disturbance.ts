@@ -30,3 +30,14 @@ export function emitDisturbance(x: number, y: number, z: number, radius: number,
 
 /** How many are listening, for checks. */
 export function disturbanceListeners(): number { return listeners.length }
+
+/** Zero-allocation visitor for live in-flight weapon bolts, decoupling weapons from wildlife. */
+export type ActiveShotVisitor = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void
+
+let shotSource: (fn: ActiveShotVisitor) => void = () => {}
+
+/** Register the active-shot scanner once at start-up. */
+export function setActiveShots(scanner: (fn: ActiveShotVisitor) => void): void { shotSource = scanner }
+
+/** Visit every active in-flight shot without allocating. No-op when no scanner is bound. */
+export function forEachActiveShot(fn: ActiveShotVisitor): void { shotSource(fn) }

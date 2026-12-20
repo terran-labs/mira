@@ -58,6 +58,7 @@ import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
+import { setActiveShots } from './world/disturbance'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
@@ -978,7 +979,7 @@ async function main(): Promise<void> {
   // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
   const landVehicles: WorldPerson[] = []
   const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
-    v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.6, Math.min(3.4, (v.camOffset ?? 3) * 0.7))
+    v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
   const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
     const p = v.body.translation(), vel = v.body.linvel()
     const radius = vehicleRadiusOf(v)
@@ -1012,6 +1013,7 @@ async function main(): Promise<void> {
     v.body.setAngvel(bounceSpin, true)
     return true
   })
+  setActiveShots(fn => net?.lasers?.forEachActiveShot(fn))
   // Phone home and study links share one local visit slot. The slot is cheap to keep in Game;
   // the flight and craft modules load only when a player asks to see one.
   ufoSession = game.add(phoneHome.mount({
