@@ -1,0 +1,78 @@
+{
+  "name": "ep2-02-solar-draft",
+  "about": "Episode 2 Scene 2 test: Cyber Leviathan unfolds its 3x3 solar canopy on the flat coastal overlook near geodesic-overpass Space Base while 3 Hovercrafts join SolarCampfire with glowing plasma-bead tethers.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "playerChoice": {
+    "vehicleKind": "cyber",
+    "vehicleConfigs": {
+      "cyber": 3
+    }
+  },
+  "start": {
+    "x": 894.7,
+    "z": -605.6,
+    "heading": -75
+  },
+  "timeOfDay": 7.6,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 3,
+    "bots.tagBeams": false,
+    "bots.solarCampfire": true,
+    "world.spaceBases": 1,
+    "cyber.solarArray": 1,
+    "cyber.solarDelay": 0.5,
+    "cyber.solarUnfold": 2.5
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 12,
+  "preroll": 11.0,
+  "lead": 10.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-02-solar",
+  "bots": {
+    "bots": 3,
+    "kinds": ["hovercraft", "hovercraft", "hovercraft"],
+    "end": 0.4,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [0, 1, 2],
+        "place": [
+          { "at": [880.0, -598.0], "face": [894.7, -605.6], "speed": 0 },
+          { "at": [884.0, -619.0], "face": [894.7, -605.6], "speed": 0 },
+          { "at": [878.0, -608.0], "face": [894.7, -605.6], "speed": 0 }
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 10.0,
+        "position": [914.0, 24.5, -584.0],
+        "target": [890.0, 18.8, -606.0],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 16.0,
+        "position": [906.0, 22.8, -580.0],
+        "target": [889.0, 18.8, -606.0],
+        "fov": 44
+      },
+      {
+        "t": 22.0,
+        "position": [895.0, 22.2, -579.0],
+        "target": [888.0, 18.8, -606.0],
+        "fov": 44
+      }
+    ]
+  }
+}

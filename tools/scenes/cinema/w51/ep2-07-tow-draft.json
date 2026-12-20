@@ -1,0 +1,69 @@
+{
+  "name": "ep2-07-tow-draft",
+  "about": "Episode 2 Scene 7 test: Hovercraft submerges behind Family 0 15.5m adult whale shark, fires Energy Grapple (Digit4 + KeyL) onto adult flank, kills thrusters, and glides under tow on v26.12.2001.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": -812.0,
+    "z": 80.0,
+    "heading": 156
+  },
+  "epoch": 1796774860000,
+  "timeOfDay": 11.5,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1,
+    "water.whaleSharks": 1,
+    "water.whaleSharkGlow": 1.6,
+    "water.whaleSharkBubbles": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 14,
+  "preroll": 7.0,
+  "lead": 7.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-07-tow",
+  "input": [
+    { "at": 0.2, "code": "Digit4", "down": true },
+    { "at": 0.3, "code": "Digit4", "down": false },
+    { "at": 0.3, "code": "KeyQ", "down": true },
+    { "at": 1.0, "code": "KeyW", "down": true },
+    { "at": 3.5, "code": "KeyW", "down": false },
+    { "at": 4.5, "code": "KeyQ", "down": false },
+    { "at": 5.2, "code": "KeyL", "down": true },
+    { "at": 5.4, "code": "KeyL", "down": false },
+    { "at": 6.2, "code": "KeyL", "down": true },
+    { "at": 6.4, "code": "KeyL", "down": false }
+  ],
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 7.0,
+        "position": [-810.0, -9.5, 112.0],
+        "target": [-830.0, -7.5, 121.0],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 14.0,
+        "position": [-824.0, -9.8, 144.0],
+        "target": [-844.0, -7.7, 152.0],
+        "fov": 46
+      },
+      {
+        "t": 21.0,
+        "position": [-838.0, -9.5, 176.0],
+        "target": [-858.0, -7.7, 184.0],
+        "fov": 46
+      }
+    ]
+  }
+}

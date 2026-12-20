@@ -1,0 +1,57 @@
+{
+  "name": "ep2-06-pod-draft",
+  "about": "Episode 2 Scene 6 test: Nine whale sharks (Family 2 + Family 3, 5 adults + 4 calves) circling in a two-family pod blowing bubble rings under organic Snell's window (#785) on v26.12.2001.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": -666,
+    "z": -810,
+    "heading": 42
+  },
+  "epoch": 1796774617000,
+  "timeOfDay": 15.8,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1,
+    "water.whaleSharks": 1,
+    "water.whaleSharkGlow": 1.35,
+    "water.whaleSharkBubbles": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 14,
+  "preroll": 3.0,
+  "lead": 2.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-06-pod",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 2.0,
+        "position": [-665, -13.5, -805],
+        "target": [-698, -7.2, -835],
+        "fov": 48,
+        "ease": "inOut"
+      },
+      {
+        "t": 9.0,
+        "position": [-678, -11.0, -798],
+        "target": [-698, -6.5, -835],
+        "fov": 46
+      },
+      {
+        "t": 16.0,
+        "position": [-695, -9.5, -796],
+        "target": [-698, -6.0, -835],
+        "fov": 46
+      }
+    ]
+  }
+}

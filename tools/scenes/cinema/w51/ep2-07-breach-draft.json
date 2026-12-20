@@ -1,0 +1,57 @@
+{
+  "name": "ep2-07-breach-draft",
+  "about": "Episode 2 Finale test: Family 0 15.5m whale shark breaching +3.6m clear of the ocean with spray plume at (922, -269), room t=89.3s, on v26.12.2001.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "vehicle": "hovercraft",
+  "start": {
+    "x": 965,
+    "z": -230,
+    "heading": 45
+  },
+  "epoch": 1796774482000,
+  "timeOfDay": 16.5,
+  "dayLength": 0,
+  "params": {
+    "bots.count": 0,
+    "bots.tagBeams": false,
+    "world.spaceBases": 1,
+    "water.whaleSharks": 1,
+    "water.whaleSharkGlow": 1.6,
+    "water.whaleSharkBubbles": 1
+  },
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 10,
+  "preroll": 3.0,
+  "lead": 2.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "ep2-07-breach",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 2.0,
+        "position": [946, 3.8, -245],
+        "target": [922, 1.5, -269],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 7.0,
+        "position": [943, 4.2, -246],
+        "target": [922, 3.0, -269],
+        "fov": 44
+      },
+      {
+        "t": 12.0,
+        "position": [940, 4.0, -248],
+        "target": [922, 1.2, -269],
+        "fov": 44
+      }
+    ]
+  }
+}
