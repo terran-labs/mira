@@ -66,14 +66,11 @@ def _inset(z):
 
 RADIUS = REAR_WIDTH[0][1] - _inset(0.252) - BEND
 SIDE_START = BEND + RADIUS * pi / 2
-BROW = (
-    (0.70, 0.009), (0.75, 0.018), (BEND, 0.020),
-    (SIDE_START - 0.034, 0.002), (SIDE_START + 0.023, -0.037),
-)
+LAMP_MID_Z = 0.260
 
 
 def _surface(u, z, depth):
-    """Unroll the curved shoulder so the optics and moulding use one seat."""
+    """Keep the original shoulder datum sampled by the exported lamp anchors."""
     angle = min(pi / 2, max(0, (u - BEND) / RADIUS))
     land = max(0, u - SIDE_START)
     sn, cs = sin(angle), cos(angle)
@@ -94,6 +91,15 @@ def _surface(u, z, depth):
     return (x + clearance + depth * sn, y - depth * cs, z)
 
 
+def _optic_surface(u, z, depth):
+    """Extrude a fixed plan shape up the lamp, including its quarter return."""
+    # Use the anchor's height across the rear face. The side return samples
+    # the fuller part of the quarter so the flat lamp edge still covers it.
+    datum = _mix(0.310, 0.160, _unit((u - 0.875) / 0.065))
+    x, y, _ = _surface(u, datum, depth)
+    return (x, y, z)
+
+
 def _band(face, role, outer, inner):
     for i in range(len(outer)):
         j = (i + 1) % len(outer)
@@ -101,48 +107,30 @@ def _band(face, role, outer, inner):
 
 
 def _housing(face):
-    # The two middle rings keep the stock exposed lip and upper seal fit.
+    # Each ring gives the same section to the top and bottom of the moulding.
+    # Keep the fore/aft overlap where the back of the lamp seats into the post.
     rims = (
-        (0.719, SIDE_START + 0.037, 0.039, 0.470, 0.021, -0.038),
-        (0.711, SIDE_START + 0.043, 0.032, 0.486, 0.024, -0.011),
-        (0.718, SIDE_START + 0.043, 0.036, 0.484, 0.024, 0.013),
-        (0.731, SIDE_START + 0.031, 0.050, 0.464, 0.019, 0.018),
-        (0.738, SIDE_START + 0.018, 0.059, 0.451, 0.013, 0.002),
+        (0.719, SIDE_START + 0.037, 0.221, 0.021, -0.038),
+        (0.711, SIDE_START + 0.043, 0.230, 0.024, -0.011),
+        (0.718, SIDE_START + 0.043, 0.228, 0.024, 0.013),
+        (0.731, SIDE_START + 0.031, 0.210, 0.019, 0.018),
+        (0.738, SIDE_START + 0.018, 0.201, 0.013, 0.002),
     )
     columns = (0, 0.035, 0.11, 0.28, 0.49, 0.66, 0.79, 0.94, 1)
-    heights = (0, 0.43, 0.84, 1)
+    heights = (-1, -0.46, 0.46, 1)
 
-    def station(u, z, depth, height, high):
-        flank = _unit((u - SIDE_START + 0.035) / 0.041)
-        if flank == 0 or height not in (0.84, 1):
-            return _surface(u, z, depth)
-        if height == 0.84:
-            z = _mix(z, min(0.40, high - 0.008), flank)
-        x0, y, _ = _surface(u, z, 0)
-        d = y - GATE
-        if d < 0.069:
-            crease = _mix(0.907, 0.9145, _unit((d - 0.031) / 0.038))
-        else:
-            crease = _mix(0.9145, 0.9325, _unit((d - 0.069) / 0.050))
-        paint = crease - (z - 0.40) * (0.77 if z > 0.40 else 0.27)
-        shoulder = min(_unit((z - 0.375) / 0.025), _unit((0.465 - z) / 0.030))
-        fit = (paint + 0.005 - x0) * shoulder
-        x, y, z = _surface(u, z, depth)
-        return (x + max(0.004 if height == 0.84 else 0, fit) * flank, y, z)
-
-    def grid(left, right, bottom, top, radius, depth, lens=False):
+    def grid(left, right, half_height, radius, depth, lens=False):
         rows = [[] for _ in heights]
         for t in columns:
             u = _mix(left, right, t)
             edge = min(radius, u - left, right - u)
             rounding = radius - sqrt(max(0, radius**2 - (radius - edge)**2))
-            low = bottom + rounding
-            high = top + _hermite(BROW, u) - rounding
             for row, height in zip(rows, heights):
-                # The opaque smoked face bows into the recess. Keep its rim,
-                # side return and D-post seat on their existing datums.
-                dish = 0.006 * sin(pi * t) * sin(pi * height) if lens else 0
-                row.append(station(u, _mix(low, high, height), depth - dish, height, high))
+                # Equal convexity at both ends keeps the smoked face from
+                # skewing its highlight even when viewed from the quarter.
+                dish = 0.006 * sin(pi * t) * cos(pi * height / 2) if lens else 0
+                z = LAMP_MID_Z + height * (half_height - rounding)
+                row.append(_optic_surface(u, z, depth - dish))
         return rows
 
     def boundary(rows):
@@ -160,35 +148,36 @@ def _housing(face):
             face("gloss", (low[i], low[i + 1], high[i + 1], high[i]), smooth=True)
 
 
-# Height stations for the two waisted edges of the light guide. Each row is
-# height, inboard edge, outboard edge. End stations turn across the pocket.
-GUIDE = (
-    (0.088, 0.745, 0.860), (0.095, 0.742, 0.865),
-    (0.192, 0.742, 0.864), (0.222, 0.755, 0.851),
-    (0.310, 0.756, 0.851), (0.337, 0.744, 0.866),
-    (0.424, 0.745, 0.866), (0.432, 0.752, 0.860),
+# Distance below the horizontal centerline, inboard edge, outboard edge.
+# Mirror these stations for identical returns, straight uprights and waist.
+GUIDE_HALF = (
+    (0.172, 0.745, 0.860), (0.165, 0.742, 0.865),
+    (0.070, 0.742, 0.865), (0.050, 0.756, 0.851),
 )
 
 
 def _guide_loop(inset, depth):
-    def point(i, side):
-        z, left, right = GUIDE[i]
-        if i < 2:
-            z += inset
-        elif i >= len(GUIDE) - 2:
-            z -= inset
-        return _surface(left + inset if side == 0 else right - inset, z, depth)
+    def edge(outboard):
+        low = []
+        for i, (height, left, right) in enumerate(GUIDE_HALF):
+            u = right - inset if outboard else left + inset
+            z = LAMP_MID_Z - height + (inset if i < 2 else 0)
+            low.append(_optic_surface(u, z, depth))
+        return low + [_mirror_z(point) for point in reversed(low)]
 
-    return [point(i, 1) for i in range(len(GUIDE))] + [
-        point(i, 0) for i in reversed(range(len(GUIDE)))
-    ]
+    return edge(True) + list(reversed(edge(False)))
+
+
+def _mirror_z(point):
+    x, y, z = point
+    return (x, y, 2 * LAMP_MID_Z - z)
 
 
 def _inlay(face, role, outline, base, top):
-    outer = [_surface(u, z, base) for u, z in outline]
+    outer = [_optic_surface(u, z, base) for u, z in outline]
     middle_u = sum(u for u, _ in outline) / len(outline)
     middle_z = sum(z for _, z in outline) / len(outline)
-    inner = [_surface(_mix(middle_u, u, 0.81), _mix(middle_z, z, 0.97), top) for u, z in outline]
+    inner = [_optic_surface(_mix(middle_u, u, 0.81), _mix(middle_z, z, 0.97), top) for u, z in outline]
     face(role, outer[::-1])
     _band(face, role, outer, inner)
     face(role, inner)
@@ -200,10 +189,10 @@ def _rect(left, right, bottom, top):
 
 def _blade(face, foot, shoulder, ridge, tilt):
     """A canted silver ridge in a dark, bevelled reflector body."""
-    base = [_surface(u, z, -0.008) for u, z in _rect(*foot)]
-    bevel = [_surface(u, z, 0.010) for u, z in _rect(*shoulder)]
+    base = [_optic_surface(u, z, -0.008) for u, z in _rect(*foot)]
+    bevel = [_optic_surface(u, z, 0.010) for u, z in _rect(*shoulder)]
     cap = [
-        _surface(u, z, 0.016 + tilt * (1 if i in (1, 2) else -1))
+        _optic_surface(u, z, 0.016 + tilt * (1 if i in (1, 2) else -1))
         for i, (u, z) in enumerate(_rect(*ridge))
     ]
     face("gloss", base[::-1])
@@ -222,34 +211,39 @@ def _optics(face):
         _band(face, role, a, b)
 
     _blade(face,
-           (0.790, 0.817, 0.151, 0.387),
-           (0.794, 0.815, 0.156, 0.382),
-           (0.800, 0.810, 0.164, 0.376), 0.002)
-    _blade(face,
-           (0.774, 0.834, 0.118, 0.143),
-           (0.778, 0.831, 0.121, 0.140),
-           (0.782, 0.827, 0.126, 0.136), -0.001)
+           (0.790, 0.817, 0.142, 0.378),
+           (0.794, 0.815, 0.147, 0.373),
+           (0.800, 0.810, 0.154, 0.366), 0.002)
+
+    def paired_end(role, points):
+        face(role, points)
+        face(role, [_mirror_z(point) for point in reversed(points)])
+
+    # Identical passive end bars, with a dark chamfer behind each silver face.
+    foot = [_optic_surface(u, z, -0.008) for u, z in _rect(0.774, 0.834, 0.115, 0.140)]
+    cap = [_optic_surface(u, z, 0.015) for u, z in _rect(0.782, 0.827, 0.124, 0.134)]
+    paired_end("gloss", foot[::-1])
+    _band(paired_end, "gloss", foot, cap)
+    paired_end("silver", cap)
 
     # A separate side retroreflector follows the corner without brake emission.
     u = SIDE_START - 0.035
-    side = (
-        (u, 0.149), (u + 0.004, 0.141), (u + 0.026, 0.151),
-        (u + 0.030, 0.161), (u + 0.030, 0.348),
-        (u + 0.026, 0.357), (u + 0.004, 0.369), (u, 0.363),
+    lower = (
+        (u, 0.154), (u + 0.004, 0.146), (u + 0.026, 0.156),
+        (u + 0.030, 0.166),
     )
+    side = lower + tuple((x, 2 * LAMP_MID_Z - z) for x, z in reversed(lower))
     _inlay(face, "ruby", side, -0.003, 0.014)
 
-    # Three wider tooling ribs leave the triangles for the blade bevels.
-    for z in (0.071, 0.449, 0.461):
-        left, right = (0.755, 0.857) if z > 0.46 else (0.748, 0.861)
-        profile = ((z, -0.003), (z + 0.002, 0.007), (z + 0.005, -0.003))
-        a = [_surface(left, h, d) for h, d in profile]
-        b = [_surface(right, h, d) for h, d in profile]
-        face("matte", a)
-        face("gloss", (b[0], b[1], a[1], a[0]))
-        face("matte", (b[1], b[2], a[2], a[1]))
-        face("matte", (b[2], b[0], a[0], a[2]))
-        face("matte", b[::-1])
+    # One moulding rib at each end leaves room for the matching upper bar.
+    profile = ((0.071, -0.003), (0.073, 0.007), (0.076, -0.003))
+    a = [_optic_surface(0.748, h, d) for h, d in profile]
+    b = [_optic_surface(0.861, h, d) for h, d in profile]
+    paired_end("matte", a)
+    paired_end("gloss", (b[0], b[1], a[1], a[0]))
+    paired_end("matte", (b[1], b[2], a[2], a[1]))
+    paired_end("matte", (b[2], b[0], a[0], a[2]))
+    paired_end("matte", b[::-1])
 
 
 def build(build_id: str):
