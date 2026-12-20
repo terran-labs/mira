@@ -18,17 +18,18 @@ export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
 /** Rear end of the door belt seal at the forward edge of the C-pillar. */
 export const CARGO_SAIL_BELT_Y = -1.016
 type Section = readonly (readonly [number, number])[]
+/** Outer roof skin datum used by the fixed deck and the rear post cap. */
+export function fixedRoofZ(spec: OmegaShapeSpec, x: number, y: number) {
+  const spoiler = spec.rear + 0.345
+  return spec.crown(y) - 0.02 * (Math.min(Math.abs(x), 0.74) / 0.9) ** 2
+    - 0.028 * (1 - smooth(0.72 - y, 0, 0.055))
+    - 0.018 * smooth(y, spoiler + 0.04, spoiler)
+}
+
 function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
   const spoiler = spec.rear + 0.345,
     quarter = spec.rear + 0.395
-  function roofZ(x: number, y: number) {
-    return (
-      spec.crown(y) -
-      0.02 * (Math.min(Math.abs(x), 0.74) / 0.9) ** 2 -
-      0.028 * (1 - smooth(0.72 - y, 0, 0.055)) -
-      0.018 * smooth(y, spoiler + 0.04, spoiler)
-    )
-  }
+  const roofZ = (x: number, y: number) => fixedRoofZ(spec, x, y)
   const across = (y: number, xs: number[], profile: Section) =>
     parts.rings(
       'gloss',
@@ -106,14 +107,6 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
       ].map(([u, v]): Point => [side * (hw - u), y, roofZ(hw * 0.94, y) + v])
     })
     parts.rings('gloss', rails, 38)
-    parts.box(
-      'gloss',
-      [0.065, 0.14, 0.095],
-      [side * 0.735, spoiler - 0.015, roofZ(0.735, spoiler) - 0.055],
-      0.014,
-      [0.24, 0, -side * 0.08],
-      36,
-    )
   }
 
   const spine = [-0.267, -0.317, -0.68, -1.194].map((y) =>

@@ -1,7 +1,7 @@
-import { ShapeUtils, Vector2 } from 'three/webgpu'
+import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
 import { StockParts, type Point } from './stockGeometry'
-import { dIn, hermite, quarterBulge, xPlan } from './stockShell'
-import { CARGO_SAIL_BELT_Y, glassX, planSweep, stockCrown } from './stockTrim'
+import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
+import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, stockCrown } from './stockTrim'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Z, REAR_GLASS_WIPER_Y } from './omegaGlb'
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -513,40 +513,7 @@ function buildStockRear(hybrid: boolean) {
 
   for (const side of sides) {
     const browSeat = tailAssembly(hybrid ? null : p, side, gate, end)
-    p.rings(
-      'gloss',
-      steps(7).map((t) => {
-        const inner: Point[] = [],
-          outer: Point[] = []
-        for (let j = 0; j < 8; j++) {
-          // The side foot returns inside the paint. Its rear seam ends behind
-          // the lamp brow, following the same turn instead of crossing it.
-          const foot = (1 - t) ** 4
-          const z = mix(mix(0.53, 0.52, j / 7) - 0.006, j < 4 ? stockCrown(quarter) - 0.091 : stockCrown(spoiler) - 0.045, t)
-            - 0.022 * foot
-          const yb = mix(gate + 0.085, spoiler + 0.012, Math.max(0, Math.min(1, (z - 0.525) / 0.315))) - 0.006
-          const radius = Math.max(0.03, Math.min(0.12, quarter - 0.02 - yb)),
-            xSide = glassX(z) + 0.014
-          const a = ((Math.PI / 2) * (j - 1)) / 6,
-            co = Math.cos(a),
-            si = Math.sin(a)
-          const x = (j === 0 ? xSide : 0.69 + (xSide - 0.69) * co) - 0.022 * Math.max(0, 1 - j / 4) * foot,
-            y = j === 0 ? quarter + 0.015 : yb + radius - radius * si
-          let nx = j === 0 ? 1 : co / Math.max(0.01, xSide - 0.69),
-            ny = j === 0 ? 0 : -si / radius
-          const length = Math.hypot(nx, ny)
-          nx /= length
-          ny /= length
-          const seatWeight = Math.min(1, Math.max(0, (j - 1) / 2)) * Math.max(0, 1 - t / 0.36) ** 2
-          const [sx, sy, sz] = seatWeight > 0 ? browSeat((j - 1) / 6) : [x, y, z]
-          const px = mix(x, sx, seatWeight), py = mix(y, sy, seatWeight), pz = mix(z, sz, seatWeight)
-          outer.push([side * px, py, pz])
-          inner.push([side * (px - nx * 0.045), py - ny * 0.045, pz])
-        }
-        return [...outer, ...inner.reverse()]
-      }),
-      40,
-    )
+    rearPillar(p, side, gate, quarter, spoiler, browSeat)
   }
   if (!hybrid) {
     p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
@@ -577,6 +544,67 @@ function buildStockRear(hybrid: boolean) {
   const group = p.build()
   group.name = 'omega-shared-rear'
   return group
+}
+
+function rearPillar(
+  p: StockParts, side: number, gate: number, quarter: number, spoiler: number, browSeat: (fraction: number) => Point,
+) {
+  const columns = 8
+  const glassEdge = 0.70
+  const ease = (t: number) => t * t * (3 - 2 * t)
+  const turn = (j: number) => Math.max(0, j - 1) / (columns - 2)
+  const section = (point: (j: number, angle: number) => [Point, Point]) => {
+    const outer: Point[] = [], inner: Point[] = []
+    for (let j = 0; j < columns; j++) {
+      const [a, b] = point(j, turn(j) * Math.PI / 2)
+      outer.push([side * a[0], a[1], a[2]])
+      inner.push([side * b[0], b[1], b[2]])
+    }
+    return [...outer, ...inner.reverse()]
+  }
+  const front = quarter + 0.015
+  const topSide = stockCrown(quarter) - 0.091, topBack = stockCrown(spoiler) - 0.045
+  const rings = steps(7).map(t => section((j, angle) => {
+    const co = Math.cos(angle), si = Math.sin(angle)
+    const foot = (1 - t) ** 4
+    const z = mix(mix(0.53, 0.52, j / (columns - 1)) - 0.006, mix(topSide, topBack, ease(turn(j))), t)
+      - 0.022 * foot
+    const yBack = mix(gate + 0.085, spoiler + 0.012, Math.max(0, Math.min(1, (z - 0.525) / 0.315))) - 0.006
+    const depth = mix(0.12, 0.034, ease(t)), width = glassX(z) + 0.014 - glassEdge
+    const x = glassEdge + width * co - 0.022 * (1 - ease(turn(j))) * foot
+    const y = j === 0 ? front : yBack + depth * (1 - si)
+    // Keep the foot on the lamp datum, and ease that fit out of the visible sweep.
+    const blend = ease(Math.min(1, turn(j) * 3)) * (1 - ease(Math.min(1, t / 0.44)))
+    const seat = blend > 0 ? browSeat(turn(j)) : [x, y, z]
+    const a: Point = [mix(x, seat[0], blend), mix(y, seat[1], blend), mix(z, seat[2], blend)]
+    const nx = co / width, ny = -si / depth, thickness = 0.045 / Math.hypot(nx, ny)
+    return [a, [a[0] - nx * thickness, a[1] - ny * thickness, a[2]]]
+  }))
+  // Turn the top into the fixed roof instead of hanging a separate block
+  // beneath the spoiler. The end stops inside the roof skin on both lengths.
+  const cap = section((j, angle) => {
+    const co = Math.cos(angle), si = Math.sin(angle)
+    const x = 0.711 + 0.055 * co
+    const y = j === 0 ? front : mix(quarter - 0.012, spoiler + 0.003, si)
+    const z = fixedRoofZ(stockSpec, x, y) - 0.018
+    return [[x, y, z], [x - 0.024 * co, y + 0.016 * si, z - 0.005]]
+  })
+  const top = rings[rings.length - 1]
+  rings.push(top.map(([x, y, z], j): Point => [
+    mix(x, cap[j][0], 0.5), mix(y, cap[j][1], 0.5), mix(z, cap[j][2], 0.5),
+  ]), cap)
+
+  // Follow the outer surface tangents so the end caps and tight inner return
+  // cannot pull a second highlight across the face of the post.
+  const across = new Vector3(), up = new Vector3(), end = new Vector3()
+  p.rings('gloss', rings, 180, 0, (normal, row, column) => {
+    if (column >= columns) return
+    across.fromArray(rings[row][Math.min(columns - 1, column + 1)])
+      .sub(end.fromArray(rings[row][Math.max(0, column - 1)]))
+    up.fromArray(rings[Math.min(rings.length - 1, row + 1)][column])
+      .sub(end.fromArray(rings[Math.max(0, row - 1)][column]))
+    normal.crossVectors(up, across).normalize().multiplyScalar(side)
+  })
 }
 
 function rearCornerSteps(p: StockParts, rear: number) {
