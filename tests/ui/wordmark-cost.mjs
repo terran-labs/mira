@@ -36,7 +36,8 @@ try {
     for (const view of [{ width: 1440, height: 900, deviceScaleFactor: 2 }, { width: 390, height: 844, deviceScaleFactor: 3 }]) {
       const page = await browser.newPage({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: view.deviceScaleFactor })
       await page.goto(`${base}?room=wm-cost-${Date.now()}`)
-      await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+      // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+      await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
       const row = {}
       for (const [mode, crisp] of [[0, false], [3, false], [3, true], [4, true], [7, false], [7, true]]) {
         row[`${mode}${crisp ? '+crisp' : ''}`] = await page.evaluate(async ([mode, crisp]) => {
