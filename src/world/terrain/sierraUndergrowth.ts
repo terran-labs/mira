@@ -25,7 +25,7 @@ export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 7 } as const
 export function sierraFern(far = false): THREE.BufferGeometry {
   // A short root fade, so the dark crown reads against the ground from standing height.
   const b = new Builder(0.04)
-  const crown = C(0x141c0e), rachis = C(0x2c4419), leaf = C(0x3a6224), sun = C(0xa2c463), old = C(0xa89a5a)
+  const crown = C(0x111b0b), rachis = C(0x284016), leaf = C(0x325e1f), sun = C(0x9bc25c), old = C(0xa29454)
   const fronds = far ? FERN_SHAPE.farFronds : FERN_SHAPE.fronds
   for (let f = 0; f < fronds; f++) {
     const heading = (f / fronds) * Math.PI * 2 + 0.9 * r01(f + 1, 41)
@@ -213,36 +213,40 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
 }
 
 /**
- * A rush or sedge clump for the damp bank (#762): stiff, nearly upright blades, dark at the base
- * and pale buff at the tips, a few with a seed tuft. Grows nearest the water, on the band the
- * lake's shore leaves damp.
+ * A lush arching bank sedge and rush tussock for the damp shoreline and boulder bases (#762):
+ * fanning blades dark at the root, rich sedge green through the arch and warm sunlit green at
+ * the tips, with occasional straw outer blades and fine seed tufts.
  */
 export function sierraRush(far = false): THREE.BufferGeometry {
   const b = new Builder(0.04)
-  const root = C(0x18200f), body = C(0x46602a), tip = C(0xb8b27a), seed = C(0x5a4630)
-  const blades = far ? 4 : 11
+  const root = C(0x141f0d), body = C(0x386022), tip = C(0x9bb85a), straw = C(0xb6a868), seed = C(0x52402b)
+  const blades = far ? 6 : 14
   for (let i = 0; i < blades; i++) {
-    const k = far ? i * 3 : i
-    const a = (k / 11) * Math.PI * 2 + 1.7 * r01(k + 1, 41)
+    const k = far ? Math.round((i / blades) * 14) : i
+    const a = (k / 14) * Math.PI * 2 + 1.7 * r01(k + 1, 41)
     const ox = Math.cos(a), oz = Math.sin(a)
-    const h = 0.38 + 0.18 * r01(k + 2, 59)
-    const lean = 0.06 + 0.12 * r01(k + 3, 31)
-    const w = far ? 0.022 : 0.011
+    const inner = r01(k + 2, 59)
+    const h = 0.30 + 0.19 * inner
+    // Inner blades stand upright-arching; outer blades fan out gracefully around boulder skirts.
+    const arch = 0.16 + 0.38 * (1 - inner) + 0.08 * r01(k + 3, 31)
+    const w = far ? 0.024 : 0.012
     const wx = -oz * w, wz = ox * w
-    const cx = ox * 0.03, cz = oz * 0.03
-    const t = [cx + ox * h * lean, h, cz + oz * h * lean]
-    const a0 = [cx - wx, -0.02, cz - wz], a1 = [cx + wx, -0.02, cz + wz]
-    if (far) { b.tri(a0, a1, t, [root, root, tip], [0, 0, 1], 1); continue }
-    const m = [cx + ox * h * lean * 0.5, h * 0.55, cz + oz * h * lean * 0.5]
-    const m0 = [m[0] - wx * 0.8, m[1], m[2] - wz * 0.8], m1 = [m[0] + wx * 0.8, m[1], m[2] + wz * 0.8]
+    const seat = 0.025 + 0.04 * (1 - inner)
+    const cx = ox * seat, cz = oz * seat
+    const topCol = r01(k + 4, 47) < 0.22 ? straw : tip
+    const t = [cx + ox * h * arch * 1.15, h * (0.94 - 0.18 * (1 - inner)), cz + oz * h * arch * 1.15]
+    const a0 = [cx - wx, -0.025, cz - wz], a1 = [cx + wx, -0.025, cz + wz]
+    if (far) { b.tri(a0, a1, t, [root, root, topCol], [0, 0, 1], 1); continue }
+    const m = [cx + ox * h * arch * 0.48, h * 0.60, cz + oz * h * arch * 0.48]
+    const m0 = [m[0] - wx * 0.82, m[1], m[2] - wz * 0.82], m1 = [m[0] + wx * 0.82, m[1], m[2] + wz * 0.82]
     b.tri(a0, a1, m1, [root, root, body], [0, 0, 0.45], 1)
     b.tri(a0, m1, m0, [root, body, body], [0, 0.45, 0.45], 1)
-    b.tri(m0, m1, t, [body, body, tip], [0.45, 0.45, 1], 1)
-    if (i % 4 === 1) {
-      // A brown seed tuft just below the tip.
-      const s0 = [t[0] - ox * 0.02, h * 0.86, t[2] - oz * 0.02]
-      b.tri([s0[0] - wx * 2.2, s0[1], s0[2] - wz * 2.2], [s0[0] + wx * 2.2, s0[1], s0[2] + wz * 2.2],
-        [s0[0] + ox * 0.012, s0[1] + 0.05, s0[2] + oz * 0.012], [seed, seed, seed], [0.85, 0.85, 0.95], 1)
+    b.tri(m0, m1, t, [body, body, topCol], [0.45, 0.45, 1], 1)
+    if (i % 5 === 1) {
+      // A small brown sedge seed spike on upright inner stems.
+      const s0 = [t[0] - ox * 0.02, h * 0.84, t[2] - oz * 0.02]
+      b.tri([s0[0] - wx * 2.0, s0[1], s0[2] - wz * 2.0], [s0[0] + wx * 2.0, s0[1], s0[2] + wz * 2.0],
+        [s0[0] + ox * 0.012, s0[1] + 0.045, s0[2] + oz * 0.012], [seed, seed, seed], [0.85, 0.85, 0.95], 1)
     }
   }
   return b.build()

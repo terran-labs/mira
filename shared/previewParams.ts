@@ -42,6 +42,10 @@ export const fogValleyFalloff = defineParam<number>({
   id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
   default: 28, min: 1, max: 80, step: 1,
 })
+export const weatherAlpineValleyMist = defineParam<number>({
+  id: 'weather.alpineValleyMist', label: 'Alpine valley mist strength', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 2, step: 0.05,
+})
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
   default: false,
