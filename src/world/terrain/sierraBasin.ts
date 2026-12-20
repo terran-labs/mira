@@ -333,7 +333,11 @@ export const sierraBasinPass: TerrainPass = {
     const wet = { inside: 0 }
     // At revision 1 the basin stands in its seeded frame: every cell is evaluated in the
     // frame's local coordinates, which are today's fixed ones (sierraBasinFrame.ts).
+    // Profiling only (data.timings): never feeds into heights.
+    let mark = performance.now()
+    const lap = (name: string) => { const now = performance.now(); data.timings[`sierraBasin.${name}`] = now - mark; mark = now }
     const frame = landform && seededBasin(data) ? sierraBasinFrame(data) : null
+    lap('frame')
     const shape = makeSierraBasinShape(data.seed, glacial, landform, wet, !frame)
     const islets = frame ? frame.islets.map(i => {
       const at = frame.toLocal(i)
@@ -346,6 +350,7 @@ export const sierraBasinPass: TerrainPass = {
     const relief = !landform && data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
     const rock = landform ? makeGlacialLandform(data.seed, frame ?? undefined, half / 1024) : null
     const stretch = half / 1024
+    lap('setup')
     const start = Math.min(346, half * 0.52)
     const scale = Math.max(1, 2650 / half)
     const pad = {x:0, z:24, dirX:0, dirZ:1}
@@ -362,6 +367,29 @@ export const sierraBasinPass: TerrainPass = {
       const factor = 1 + (scale - 1) * smooth(start, half, r)
       return shape(x*factor,z*factor) / Math.sqrt(factor * Math.sqrt(factor))
     }
+    // The mountains are evaluated on an 8 m lattice (every other sample) and interpolated in
+    // between: a quarter of the work. The game draws them at 8 m or coarser beyond 250 m, and
+    // the lake, shore and buttress near the player are still built at 4 m.
+    let mountains: Float32Array | null = null
+    if (rock) {
+      const m = (n - 1) / 2 + 1
+      mountains = new Float32Array(m * m)
+      for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+        mountains[j * m + i] = rock((2 * i * cell - half) / stretch, (2 * j * cell - half) / stretch)
+      }
+      // The odd last sample never arises: n - 1 is even on every tile (n = size / 4 + 1).
+    }
+    const lattice = (n - 1) / 2 + 1
+    const mountainAt = (i: number, j: number) => {
+      // Midway samples are the mean of their two neighbours, centres of their four.
+      const k = (j >> 1) * lattice + (i >> 1), odd = (i & 1) | ((j & 1) << 1)
+      const g = mountains!
+      if (odd === 0) return g[k]
+      if (odd === 1) return (g[k] + g[k + 1]) * .5
+      if (odd === 2) return (g[k] + g[k + lattice]) * .5
+      return (g[k] + g[k + 1] + g[k + lattice] + g[k + lattice + 1]) * .25
+    }
+    lap('mountains')
     let summit = -Infinity, sx = 0, sz = 0
     const lakeCells = rock ? new Uint8Array(n * n) : null!
     const bankFree = rock ? new Float32Array(n * n) : null!
@@ -389,7 +417,7 @@ export const sierraBasinPass: TerrainPass = {
           const sc = frame ? frame.shapeCoords({ x, z }) : { x, z }
           const core = norm(sc.x, (sc.z + 160) * .75)
           const far = 6 + 16 * noise((wx0 / half + 1) * 4, (zWorld / half + 1) * 4, data.seed + 77, 8)
-          const mountain = rock(wx0 / stretch, zWorld / stretch)
+          const mountain = mountainAt(i, j)
           let floor = far, keep = 1
           if (core < 520) {
             let near = shape(sc.x, sc.z)
@@ -432,8 +460,10 @@ export const sierraBasinPass: TerrainPass = {
         if(y>summit){summit=y;sx=wx0;sz=zWorld}
       }
     }
+    lap('grid')
     if (rock) {
       const fromWater = easeBanks(heights, n, cell, lakeCells, bankFree)
+      lap('banks')
       // The far-shore buttress stands over everything near it, after the shore fade and the
       // bank easing, so neither can soften its face.
       const buttress = frame?.buttress
@@ -453,7 +483,9 @@ export const sierraBasinPass: TerrainPass = {
           if (y > heights[k]) heights[k] = Math.fround(y)
         }
       }
+      lap('buttress')
       limitSteps(heights, n, 60)
+      lap('steps')
       summit = -Infinity
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const y = heights[j * n + i]
