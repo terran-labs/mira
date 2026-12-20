@@ -89,12 +89,12 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
   // One extra output triangle is sufficient for each triangle split by the wiper.
   const capacity = panes.reduce((sum, pane) => sum + pane.corners.length * (pane.clip ? 2 : 1), 0)
   const geometry = new T.BufferGeometry()
-  const usage = closed ? T.StaticDrawUsage : T.DynamicDrawUsage
+  const usage = closed ? T.StaticDrawUsage : T.StreamDrawUsage
   const position = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(usage)
   const normal = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(usage)
   const uv = new T.BufferAttribute(new Float32Array(capacity * 2), 2).setUsage(usage)
   const indices = capacity <= 65536 ? new Uint16Array(capacity) : new Uint32Array(capacity)
-  const index = new T.BufferAttribute(indices, 1).setUsage(T.DynamicDrawUsage)
+  const index = new T.BufferAttribute(indices, 1).setUsage(T.StreamDrawUsage)
   geometry.setAttribute('position', position)
   geometry.setAttribute('normal', normal)
   geometry.setAttribute('uv', uv)

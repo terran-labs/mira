@@ -161,7 +161,7 @@ export class OmegaInstruments {
       releaseVehicleGeometry(shared)
       mesh.geometry.computeBoundingSphere()
       const position = mesh.geometry.getAttribute('position') as T.BufferAttribute
-      position.setUsage(T.DynamicDrawUsage)
+      position.setUsage(T.StreamDrawUsage)
       const instruments = new OmegaInstruments(position, template)
       instruments.update(0, 0)
       return instruments

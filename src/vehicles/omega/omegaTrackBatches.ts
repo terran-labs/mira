@@ -21,7 +21,7 @@ export class OmegaTrackBatches {
     const hardware = side.children.filter((child): child is T.Mesh => child instanceof T.Mesh && child !== belt)
     const sprockets = template.sprocket!.children.filter((child): child is T.Mesh => child instanceof T.Mesh)
     this.belt = new T.InstancedMesh(belt.geometry.clone(), belt.material, count)
-    this.scroll = new T.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(T.DynamicDrawUsage)
+    this.scroll = new T.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(T.StreamDrawUsage)
     this.belt.geometry.setAttribute('trackScroll', this.scroll)
     this.hardware = this.pack(hardware, count)
     this.sprocket = this.pack(sprockets, count)
@@ -30,7 +30,7 @@ export class OmegaTrackBatches {
     this.sprocket.name = 'omega-track-pod:Track_Sprocket'
     this.meshes = [this.belt, this.hardware, this.sprocket]
     for (const mesh of this.meshes) {
-      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.castShadow = mesh.receiveShadow = true
       mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
     }
