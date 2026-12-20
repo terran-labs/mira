@@ -1490,9 +1490,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // Capillary wind ripples (capillary.ts, #762): calm lakes and still water whole, rivers some, the
   // open sea less as its wind rises. Seen from above only.
   const capillaryGain = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
-  const calmness = calm || mode === 'still' ? float(1)
-    : mode === 'river' ? float(0.6)
-      : float(1).sub(smoothstep(0.35, 0.85, seaWindStrength)).max(0.2)
+  // From the mode uniform, not the mode itself: sea and river share one program (surf-breaks test).
+  // Sea (x 1): less as its wind rises; river (y 1): 0.6; still water: whole. A calm lake builds its own.
+  const calmness = calm ? float(1)
+    : mix(mix(float(1), float(0.6), waterModeU.y), float(1).sub(smoothstep(0.35, 0.85, seaWindStrength)).max(0.2), waterModeU.x)
   const capillary = select(faceDirection.greaterThan(0),
     capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(detailShare)),
     vec2(0)).toVar()
