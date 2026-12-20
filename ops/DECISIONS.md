@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Saturday 19 December (19:40 PST): Option C Hybrid vehicle mesh pipeline approved (`#783`)
+
+**Decided** by the owner (`opt_c_hybrid` on `#783`): approve Option C (Hybrid: pre-generated compressed geometry for sculpted automotive vehicles paired with procedural TSL shaders and dynamic rigs) while keeping sci-fi craft, materials, tires, wetness, lava glow, audio, and all non-vehicle assets procedural.
+
+**Why.** Auditing live `beta-3467` Omega against the 35 owner car-wash photos showed that porting Blender Python into runtime TypeScript (`stockShell.ts`, `stockHardware.ts`, `stockGeometry.ts`) delivered the worst of both worlds: stacked beveled boxes for seats, console, mirrors, and a 20-triangle cabin tub; flat 2D extruded H-tail stickers fighting quarter-panel bleed-through; ~43,455 mounted LOD0 triangles (already over the 35,000-triangle ceiling); and 2.06 s of cold CPU generation time on Apple Silicon (`stockOmegaBase()` 1,493 ms + `attachGlb()` 571 ms, slower on mobile cores). By contrast, authoring sculpted exterior, interior, and recessed 3D optical housings in checked-in Blender Python and exporting 14-bit quantized + `EXT_meshopt_compression` geometry-only GLBs hits ~90 to 130 KiB gzip (~140 to 200 KiB raw) lazy-loaded per vehicle with < 2 ms decode via Three's `meshopt_decoder.module.js` (28.6 KiB raw / 7.6 KiB gzip JS module embedding an 8.5 KiB base / 12.3 KiB SIMD WebAssembly kernel inline, with zero separate `.wasm` file or request and zero bytes downloaded for players not spawning that vehicle), while keeping 100% of Mira's procedural TSL paints, clearcoat, flakes, tires, wetness, lava glow, and suspension linkages intact.
+
+**What it changes.** Adds a narrow exception in `AGENTS.md`, `src/vehicles/AGENTS.md`, and `src/vehicles/PATTERN.md` (Rule 8) for in-house build-generated, texture-free, quantized + `EXT_meshopt_compression` vehicle GLBs (`<= 250 KiB` raw per file, `<= 1.2 MiB` total vehicle GLBs, zero embedded `images` or `textures`, reproducible from checked-in Blender Python scripts). Updates `vite.config.ts` and `vite.lab.config.ts` to emit Vite `?url` imported vehicle GLBs to content-hashed `assets/vehicles/<name>.<hash>.glb`, updates `tools/build-size-check.mjs`, `tools/check-shipped-assets.mjs`, and `tools/runtime-assets-check.mjs` to enforce path, size, texture-free, and meshopt-compression invariants, and adds `src/vehicles/skins/meshoptGlb.ts` for shared lazy decoding. All bans on bitmaps, videos, recorded audio, Draco WASM, `public/` models, and third-party meshes stay intact.
+
 ## Saturday 19 December (17:05 PST): pin Coordinator / Factory Foreman two-mode discipline at the top of root AGENTS.md
 
 **Decided** by the owner after observing the Factory Coordinator repeatedly lose its foreman operating model following profile switches and compactions.
