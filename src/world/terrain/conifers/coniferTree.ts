@@ -20,7 +20,7 @@ import { BufferGeometry, Float32BufferAttribute } from 'three/webgpu'
 import { rng } from '../noise'
 import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
 
-export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old' | 'hemlock'
+export type ConiferForm = 'fir' | 'pine' | 'krum' | 'young' | 'old' | 'hemlock' | 'sierraPine'
 export type ConiferLevel = 'hero' | 'mid' | 'detail'
 
 export interface ConiferSpec {
@@ -55,6 +55,12 @@ export interface ConiferSpec {
   deadLimbs: boolean
   /** Foliage colour multiplier (linear), per form. */
   tint: readonly [number, number, number]
+  /**
+   * Irregular crown (Track 1, Sierra pines): 0 is the regular whorled cone. Above 0 boughs vary
+   * in reach, some are missing and the odd whorl is skipped, so the crown is open and lopsided.
+   * Its random draws happen only when it is set, so every other form grows exactly as before.
+   */
+  ragged?: number
 }
 
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -102,6 +108,17 @@ export function coniferSpec(form: ConiferForm, stem: ConiferSpec['stem'], limit:
       profile: t => Math.sin(Math.PI * Math.min(1, 0.35 + t * 0.75)) ** 0.7 * (1 - t ** 3 * 0.5),
       pitch: t => lerp(-0.18, 0.6, t), droop: 0.38, lift: 0.62,
       stem, sway: 0.6, spray: 'pine', bark: 'pine', fullness: 0.7, flag: 0, deadLimbs: true, tint: [1.04, 1.02, 0.94],
+    }
+    case 'sierraPine': return {
+      // A tall Sierra pine (Jeffrey or lodgepole): a long bare lower trunk with a few dead stubs,
+      // an open, lopsided crown of upturned boughs in sparse whorls, warm sunlit needles.
+      // Its needles use the young-fir spray, tinted warm: the long-needle pine tile on long
+      // cards reads as palm fronds.
+      form, height: CONIFER_HEIGHT.fir, radius: 4.3, limit, crownBase: 0.38, spacing: [0.6, 1.0], boughs: [4, 6],
+      // A narrow irregular cone, blunt at the top, its tiers separated by gaps.
+      profile: t => (1 - t) ** 0.6 * (0.8 + 0.2 * Math.sin(Math.PI * Math.min(1, t * 2.2))),
+      pitch: t => lerp(-0.05, 0.45, t), droop: 0.3, lift: 0.55,
+      stem, sway: 0.7, spray: 'young', bark: 'pine', fullness: 0.66, flag: 0, deadLimbs: true, tint: [1.14, 1.07, 0.76], ragged: 0.45,
     }
     case 'krum': return {
       form, height: CONIFER_HEIGHT.krum, radius: 4.6, limit, crownBase: 0.02, spacing: [0.3, 0.45], boughs: [5, 7],
@@ -177,13 +194,21 @@ export function growConifer(spec: ConiferSpec, seed: number): Skeleton {
     const [nMin, nMax] = spec.boughs
     const n = Math.round(lerp(nMin, nMax, random()) - (t > 0.85 ? 1 : 0))
     az0 += 0.7 + random() * 0.9
-    for (let j = 0; j < n; j++) {
+    const ragged = spec.ragged ?? 0
+    // A ragged crown skips the odd whorl below its top, leaving a gap you can see sky through.
+    const skipWhorl = ragged > 0 && t < 0.8 && random() < ragged * 0.22
+    for (let j = 0; j < n && !skipWhorl; j++) {
       const az = az0 + (j + (random() - 0.5) * 0.55) * Math.PI * 2 / n
-      grow(y + (random() - 0.5) * 0.08, az, reachAt * lerp(0.82, 1.08, random()), t, 0)
+      let reach = reachAt * lerp(0.82, 1.08, random())
+      if (ragged > 0) {
+        if (random() < ragged * 0.28) continue
+        reach *= lerp(1 - ragged * 0.55, 1 + ragged * 0.25, random())
+      }
+      grow(y + (random() - 0.5) * 0.08, az, reach, t, 0)
     }
     const spacing = lerp(spec.spacing[0], spec.spacing[1], smooth(0, 0.5, 1 - t)) * lerp(0.85, 1.15, random())
     // Smaller interwhorl boughs fill the crown between whorls (Abies and Picea grow them).
-    if (spec.form !== 'pine' && spec.form !== 'young' && t < 0.7) {
+    if (spec.form !== 'pine' && spec.form !== 'sierraPine' && spec.form !== 'young' && t < 0.7) {
       for (let j = 0; j < 1; j++) {
         const az = az0 + Math.PI / n + j * Math.PI + (random() - 0.5)
         grow(y - spacing * 0.5, az, reachAt * lerp(0.5, 0.72, random()), t, 1)
@@ -255,6 +280,9 @@ export class MeshOut {
 
   vertex(p: Vec, n: Vec, shade: number, tint: readonly [number, number, number], uv: [number, number], leaf: number): number {
     const i = this.position.length / 3
+    // Deeper crown occlusion on foliage (Track 1): the shaded inside darkens further while the
+    // sunlit outside (shade near or above 1) keeps its value, so lit sprays stand out from it.
+    if (leaf > 0.5 && shade < 1) shade = shade ** CROWN_AO_GAMMA
     this.position.push(p.x, p.y, p.z)
     this.normal.push(n.x, n.y, n.z)
     this.color.push(shade * tint[0], shade * tint[1], shade * tint[2])
@@ -281,6 +309,8 @@ export class MeshOut {
 }
 
 export const WHITE = [1, 1, 1] as const
+/** Exponent on foliage vertex occlusion below 1: inside a crown 0.5 becomes 0.39, 0.38 becomes 0.27. */
+export const CROWN_AO_GAMMA = 1.35
 /** Boughs rooted below this height (unit scale) keep only their outer sprays. */
 export const LOW_BOUGH = 2.2
 /** Foliage weight that marks the inner crown shell, whose edge-on faces always dissolve (coniferMaterial.ts). */
@@ -589,14 +619,15 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     const sides = hero ? 10 : 8
     const yTop = H * 0.94, yBottom = Math.max(base + 0.4, spec.form === 'krum' ? 0.4 : 1.6)
     const rings = Math.max(3, Math.round((yTop - yBottom) / (hero ? 1.4 : 2.2)))
-    const share = spec.form === 'krum' ? 0.4 : 0.46
+    // A Sierra pine's core is thin, so light shows between its tiers.
+    const share = spec.form === 'krum' ? 0.4 : spec.form === 'sierraPine' ? 0.38 : 0.46
     const ringAt = (k: number) => {
       const y = lerp(yBottom, yTop, k / rings)
       // In the upper third the shell widens towards the crown's edge, where short boughs
       // leave sky between their sprays, so the spire reads as one dense mass; it closes
       // only over the last stretch instead of ending in a flat cut.
       const t = (y - base) / (H - base)
-      const widen = lerp(share, 0.74, smooth(0.5, 0.85, t))
+      const widen = lerp(share, spec.form === 'sierraPine' ? 0.6 : 0.74, smooth(0.5, 0.85, t))
       const close = 1 - smooth(0.88, 1, k / rings) * 0.85
       return { y, r: Math.max(0.12, crownRadius(y) * widen * close), c: axis(y) }
     }

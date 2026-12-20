@@ -16,11 +16,17 @@ import { CONIFER_FADE } from './coniferMaterial'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { alderShrub, alderTree } from './broadleafTree'
 import { krummholzMat } from './krummholz'
+import { riparianTree, type RiparianKind } from './riparianTree'
 import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
   id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
   default: 28, min: 0, max: 60, step: 1,
+})
+/** Track 1: the share of the lake bank's trees drawn as riparian broadleaves (aspen, cottonwood, willow). Read when the forest is planted. */
+export const riparianShare = defineParam({
+  id: 'trees.riparianShare', label: 'Bank trees drawn as aspen, cottonwood or willow', group: 'Graphics', scope: 'client',
+  default: 0.6, min: 0, max: 1, step: 0.05,
 })
 export const coniferHeroCount = defineParam({
   id: 'trees.coniferHeroCount', label: 'Full detail conifers at most', group: 'Graphics', scope: 'client',
@@ -38,7 +44,7 @@ export const coniferMidReach = defineParam({
   default: 140, min: 30, max: 400, step: 5,
 })
 
-export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat'; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
+export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
 
 const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
 const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
@@ -61,11 +67,19 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'alderShrub', seed: 11, stem: ALDER_STEM },
   // Treeline krummholz: a low wind-flagged mat with one leader on the collider's axis.
   { form: 'krumMat', seed: 12, stem: KRUM_STEM },
+  // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): two aspens,
+  // a cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
+  { form: 'aspen', seed: 13, stem: FIR_STEM },
+  { form: 'aspen', seed: 14, stem: FIR_STEM },
+  { form: 'cottonwood', seed: 15, stem: FIR_STEM },
+  { form: 'willow', seed: 16, stem: FIR_STEM },
+  // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
+  { form: 'sierraPine', seed: 17, stem: FIR_STEM },
 ]
 // The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
 // paddles. Add it back here once they read as pine.
 
-export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder'
+export type ConiferKind = 'fir' | 'pine' | 'krum' | 'alder' | RiparianKind
 
 /** Which variant draws a planted tree. Small trees are young, the largest firs old growth. */
 export function coniferVariant(kind: ConiferKind, scale: number, hash: number, altitude = 0): number {
@@ -74,11 +88,17 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
   if (kind === 'krum') return altitude > 30 ? 9 : 4
   // Small bank broadleaves are thickets; the rest single or clumped trunks, half and half.
   if (kind === 'alder') return scale < 0.5 ? 8 : 6 + ((hash >>> 3) & 1)
+  if (kind === 'aspen') return 10 + ((hash >>> 3) & 1)
+  if (kind === 'cottonwood') return 12
+  if (kind === 'willow') return 13
   if (scale < 0.5) return 3
   // The hemlock slot draws as mountain hemlock (the pine is not grown, see CONIFER_VARIANTS).
-  if (kind === 'pine') return 5
+  // The hemlock slot draws as mountain hemlock or, for half of them, a ragged Sierra pine.
+  if (kind === 'pine') return (hash >>> 6) & 1 ? 14 : 5
   // Old growth only among the very largest, and not all of them.
   if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return 2
+  // One tall fir in four draws as a Sierra pine, breaking up the run of cones (Track 1).
+  if (scale > 1.05 && ((hash >>> 7) & 3) === 0) return 14
   return (hash >>> 3) & 1
 }
 
@@ -107,6 +127,8 @@ export function coniferVariants(deep = true): Built[] {
     } else if (def.form === 'krumMat') {
       base = krummholzMat(def.seed, 'base', def.stem, limit)
       detail = krummholzMat(def.seed, 'detail', def.stem, limit)
+    } else if (def.form === 'aspen' || def.form === 'cottonwood' || def.form === 'willow') {
+      base = riparianTree(def.form, def.seed, limit)
     } else if (def.form === 'alderShrub') {
       base = alderShrub(def.seed, 7.4, limit)
     } else {

@@ -13,6 +13,7 @@ import { coniferMaterial } from './coniferMaterial'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from './coniferImpostor'
 import { alderShrub, alderTree, willowShrub } from './broadleafTree'
 import { krummholzMat } from './krummholz'
+import { riparianTree } from './riparianTree'
 
 const q = new URLSearchParams(location.search)
 const form = (q.get('form') ?? 'fir') as ConiferForm
@@ -25,6 +26,7 @@ const impostorView = q.has('impostors')
 const STEM = {
   fir: { radius: 0.52, tip: 0.37, height: 4.2, lean: 0.08 },
   old: { radius: 0.52, tip: 0.37, height: 4.2, lean: 0.08 },
+  sierraPine: { radius: 0.52, tip: 0.37, height: 4.2, lean: 0.08 },
   young: { radius: 0.3, tip: 0.2, height: 4.2, lean: 0.05 },
   pine: { radius: 0.58, tip: 0.4, height: 3.5, lean: 0.18 },
   krum: { radius: 0.35, tip: 0.2, height: 2.4, lean: 0.65 },
@@ -99,16 +101,18 @@ async function main() {
   // Bank plants share the lab: ?form=willow (1.65 m shrub) or ?form=alder (8 m tree).
   const shrub = (q.get('form') ?? '') as string
   const stems = Number(q.get('stems') ?? 1)
-  const spec = shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
+  // Riparian trees (Track 1): ?form=aspen|cottonwood|willowTree.
+  const riparian = shrub === 'aspen' || shrub === 'cottonwood' || shrub === 'willowTree' ? (shrub === 'willowTree' ? 'willow' : shrub) : null
+  const spec = riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
   const t1 = performance.now()
-  const skeleton = shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
-  const hero = shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
+  const skeleton = riparian || shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
+  const hero = riparian ? riparianTree(riparian, seed, 6 / 1.15) : shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
     : shrub === 'alder' ? alderTree(seed, 'hero', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? alderShrub(seed, 7.4, 6 / 1.15)
         : shrub === 'krumMat' ? krummholzMat(seed, 'hero', { height: 2.4, lean: 0.65 }, 6 / 1.15)
           : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'hero')
   const t2 = performance.now()
-  const mid = shrub === 'willow' ? hero
+  const mid = riparian || shrub === 'willow' ? hero
     : shrub === 'alder' ? alderTree(seed, 'mid', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? hero
         : shrub === 'krumMat' ? krummholzMat(seed, 'base', { height: 2.4, lean: 0.65 }, 6 / 1.15)

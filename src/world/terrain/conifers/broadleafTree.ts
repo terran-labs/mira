@@ -11,7 +11,7 @@
  */
 import type { BufferGeometry } from 'three/webgpu'
 import { rng } from '../noise'
-import { barkUV, sprayUV, type SprayTile } from './coniferAtlas'
+import { barkUV, sprayUV, type BarkTile, type SprayTile } from './coniferAtlas'
 import {
   MeshOut, WHITE, add, clamp01, cross, len, lerp, norm, smooth, sub, v3, SHELL_LEAF, type Vec,
 } from './coniferTree'
@@ -36,7 +36,7 @@ const occlusion = (c: Crown, p: Vec) => {
 
 /** One leaf card: a twig tile from `root` along `dir`, `length` long, rolled about its axis. */
 export function leafCard(out: MeshOut, crown: Crown, tile: SprayTile, root: Vec, dir: Vec, length: number, width: number,
-  roll: number, droop: number, tone: number): void {
+  roll: number, droop: number, tone: number, tint: readonly [number, number, number] = WHITE): void {
   const axis = norm(dir)
   const ref = Math.abs(axis.y) > 0.95 ? v3(1, 0, 0) : v3(0, 1, 0)
   const side0 = norm(cross(ref, axis)), up0 = cross(axis, side0)
@@ -50,7 +50,7 @@ export function leafCard(out: MeshOut, crown: Crown, tile: SprayTile, root: Vec,
     for (let j = 0; j < 3; j++) {
       const across = j - 1
       const q = add(add(p, side, across * w), up, -0.2 * w * Math.abs(across))
-      out.vertex(q, crownNormal(crown, q), occlusion(crown, q) * tone, WHITE, sprayUV(tile, t, (across + 1) / 2), 1)
+      out.vertex(q, crownNormal(crown, q), occlusion(crown, q) * tone, tint, sprayUV(tile, t, (across + 1) / 2), 1)
     }
   }
   for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
@@ -60,7 +60,7 @@ export function leafCard(out: MeshOut, crown: Crown, tile: SprayTile, root: Vec,
 }
 
 /** A woody limb through points, three sided. */
-export function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: number, bark: 'alder' | 'fir' = 'alder') {
+export function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: number, bark: BarkTile = 'alder') {
   const n = 3, start = out.position.length / 3
   pts.forEach((p, i) => {
     const s = i / (pts.length - 1)
@@ -79,7 +79,7 @@ export function limb(out: MeshOut, crown: Crown, pts: Vec[], r0: number, r1: num
 }
 
 /** A closed ellipsoid of dense leaf card faces inside the crown, dissolved where edge on. */
-export function shell(out: MeshOut, crown: Crown, tile: SprayTile, share: number, rings: number, sides: number, random: () => number) {
+export function shell(out: MeshOut, crown: Crown, tile: SprayTile, share: number, rings: number, sides: number, random: () => number, tint: readonly [number, number, number] = WHITE) {
   const at = (lat: number, lon: number) => v3(
     crown.center.x + Math.cos(lat) * Math.cos(lon) * crown.radius.x * share,
     crown.center.y + Math.sin(lat) * crown.radius.y * share,
@@ -90,7 +90,7 @@ export function shell(out: MeshOut, crown: Crown, tile: SprayTile, share: number
     const quad = [at(la0, lo0), at(la0, lo1), at(la1, lo1), at(la1, lo0)]
     const u0 = 0.2 + 0.4 * random(), v0 = 0.3 + 0.1 * random()
     const uvs: [number, number][] = [[u0, v0], [u0, v0 + 0.3], [u0 + 0.3, v0 + 0.3], [u0 + 0.3, v0]]
-    const ids = quad.map((p, m) => out.vertex(p, crownNormal(crown, p), occlusion(crown, p) * 0.85, WHITE, sprayUV(tile, uvs[m][0], uvs[m][1]), SHELL_LEAF))
+    const ids = quad.map((p, m) => out.vertex(p, crownNormal(crown, p), occlusion(crown, p) * 0.85, tint, sprayUV(tile, uvs[m][0], uvs[m][1]), SHELL_LEAF))
     out.quad(ids[0], ids[3], ids[2], ids[1])
   }
 }
