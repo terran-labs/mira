@@ -59,10 +59,18 @@ export class OmegaLinkage {
     const rod = new T.CylinderGeometry(1, 1, 1, 6, 1, false).translate(0, 0.5, 0)
     this.steel = new DynamicMeshBatch(rod, steel, count * STEEL_PER_WHEEL)
     rod.dispose()
-    // The coilover: its body, and the spring as a ring stack round it (one shape, so one draw).
+    // The spring ridges keep the six turns and their outer diameter. Their
+    // inner edges seat inside the shock body, which closes the visible profile.
     const shock = new T.CylinderGeometry(0.55, 0.55, 1, 6, 1, false).translate(0, 0.5, 0)
     const spring: T.BufferGeometry[] = [shock]
-    for (let k = 0; k < 6; k++) spring.push(new T.TorusGeometry(1, 0.16, 3, 8).rotateX(Math.PI / 2).translate(0, 0.25 + k * 0.1, 0))
+    for (let k = 0; k < 6; k++) {
+      const y = 0.25 + k * 0.1
+      spring.push(new T.LatheGeometry([
+        new T.Vector2(0.53, y - 0.16),
+        new T.Vector2(1.16, y),
+        new T.Vector2(0.53, y + 0.16),
+      ], 6))
+    }
     const mergedSpring = mergeGeometries(spring)!
     for (const part of spring) part.dispose()
     this.shocks = new DynamicMeshBatch(mergedSpring, coil, count)
