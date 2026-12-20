@@ -2,13 +2,13 @@ import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { manualReload } from './tools/manual-reload.mjs'
 import { releaseFeed } from './tools/release-feed.mjs'
 import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
+import { terrainBasisTranscoder } from './tools/terrain-basis.mjs'
 import { bootBytes } from './tools/boot-bytes.mjs'
 import { devLabel } from './tools/build-label.mjs'
 import { installIcons } from './tools/brand/install-icons'
@@ -116,40 +116,6 @@ function glassNotices(): Plugin {
       for (const path of ['licenses/Apache-2.0.txt', 'licenses/Shayan-NOTICE.txt']) {
         this.emitFile({ type: 'asset', fileName: 'assets/liquid-glass/' + path,
           source: readFileSync(new URL('./src/liquid-glass/' + path, import.meta.url)) })
-      }
-    },
-  }
-}
-
-/**
- * Lazy-loaded Basis Universal transcoder for biome KTX2 PBR terrain packs (#762).
- * Served at /assets/terrain/basis/ in dev and emitted to dist/assets/terrain/basis/ on build;
- * zero requests occur in the lobby or on biomes without a declared PBR pack.
- */
-function terrainBasisTranscoder(): Plugin {
-  const basisDir = resolve('node_modules/three/examples/jsm/libs/basis')
-  const files = ['basis_transcoder.js', 'basis_transcoder.wasm'] as const
-  return {
-    name: 'mira-terrain-basis-transcoder',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) return next()
-        const pathname = req.url.split('?')[0]
-        if (!pathname.startsWith('/assets/terrain/basis/')) return next()
-        const file = pathname.slice('/assets/terrain/basis/'.length)
-        if (!files.includes(file as (typeof files)[number])) return next()
-        res.setHeader('Content-Type', file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript; charset=utf-8')
-        res.setHeader('Cache-Control', 'public, max-age=3600')
-        res.end(readFileSync(resolve(basisDir, file)))
-      })
-    },
-    generateBundle() {
-      for (const file of files) {
-        this.emitFile({
-          type: 'asset',
-          fileName: `assets/terrain/basis/${file}`,
-          source: readFileSync(resolve(basisDir, file)),
-        })
       }
     },
   }
