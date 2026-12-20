@@ -15,7 +15,6 @@
  * are drawn by omegaWheels.ts and sprung, steered and driven by Omega.ts. The spare on the gate is the body's.
  */
 import * as T from 'three/webgpu'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -28,7 +27,7 @@ import {
   OMEGA_6X6_REAR_SHIFT_Z, ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, roofSealRetraction, splitByTriangle,
   type GlassPose, type OmegaGlbMaterial, type RoofPanelPose,
 } from './omegaGlb'
-import { createOmegaGlassBatch } from './omegaGlassBatch'
+import { createOmegaGlassBatches } from './omegaGlassBatch'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { trimTint } from '../skins/trimTint'
 import { addOmegaInstrumentGeometry, OmegaInstruments } from './omegaInstruments'
@@ -105,10 +104,10 @@ export interface OmegaSculptedParts {
   drop: T.Group
   glass: { left: T.Group; right: T.Group; back: T.Group }
   glassBackHome: T.Vector3
-  /** Single merged glass draw shown in place of the 7 moving roof/drop panes while closed (`open <= 1e-4`). */
+  /** Single glass draw sorted by the camera in the closed pose (`open <= 1e-4`). */
   closedGlass: T.Mesh | null
   closedGlassGate: T.Group
-  movingGlass: ReturnType<typeof createOmegaGlassBatch>
+  movingGlass: ReturnType<typeof createOmegaGlassBatches>['movingGlass']
   movingGlassGate: T.Group
   fixedGlass: T.Group
   steer: T.Group
@@ -491,6 +490,14 @@ export class OmegaBody {
         o.receiveShadow = lit
       }
     })
+    const detachGlass = (root: T.Group): T.Mesh[] => {
+      const panes: T.Mesh[] = []
+      root.traverse(o => {
+        if (o instanceof T.Mesh && o.material === this.glass) panes.push(o)
+      })
+      for (const pane of panes) pane.removeFromParent()
+      return panes
+    }
 
     const palette = this.palette!
     const cabinMaterials = new Set<T.Material>([palette.cabin, palette.seat, palette.trimlight, palette.bronze, palette.screen])
@@ -525,6 +532,8 @@ export class OmegaBody {
       if (tub) parts.add(bakeGlbNode(tub, bodyMap, tub.name))
       shade(parts, true)
       shade(cabin, false)
+      // Cached draws must retain the original fixed pane sources for sorting.
+      const fixedPanes = [...detachGlass(parts), ...detachGlass(cabin)]
       mergeStatic(parts, true)
       finishInstruments?.(parts)
       mergeStatic(cabin, true)
@@ -532,6 +541,7 @@ export class OmegaBody {
         part.name = cabinBatchName
         parts.add(part)
       }
+      if (fixedPanes.length) parts.add(...fixedPanes)
       return parts
     })
     body.name = 'omega-body'
@@ -539,24 +549,6 @@ export class OmegaBody {
     // Cached stock draws restore mesh names and materials, so set the Ride flag
     // on both fresh and cached mounts.
     body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
-
-    // Collect home-pose glazing for the closed driving draw (#445).
-    const closedGlassGeos: T.BufferGeometry[] = []
-    let allMovingGlass = true
-    const collectClosedGlass = (baked: T.Object3D) => {
-      baked.traverse(o => {
-        if (!(o instanceof T.Mesh)) return
-        if (o.material !== this.glass) { allMovingGlass = false; return }
-        const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
-        for (const attr of Object.keys(g.attributes)) {
-          if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr)
-        }
-        if (!g.attributes.normal) g.computeVertexNormals()
-        if (!g.attributes.uv) g.setAttribute('uv', new T.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
-        g.clearGroups()
-        closedGlassGeos.push(g)
-      })
-    }
 
     // The side glass pivots at the foot. The rear pane translates in the same
     // dropping group, with its pitch fixed and its aft travel set in body space.
@@ -573,7 +565,6 @@ export class OmegaBody {
     if (nodes.dropGlass && rearShiftZ) back.traverse(o => {
       if (o instanceof T.Mesh) o.geometry.translate(0, 0, rearShiftZ)
     })
-    for (const pane of [left, right, back]) collectClosedGlass(pane)
     const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
       const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3())
       if (box.isEmpty()) return new T.Vector3()
@@ -587,37 +578,22 @@ export class OmegaBody {
     // omegaRoofPanelPose): split from the file's one roof mesh by side and by the bow, the front
     // spine going with the front pair, each hung from its own middle so it can tilt to the roof's curve.
     const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
-    collectClosedGlass(roofBaked)
-    const fixedGlass = new T.Group(), fixedPanes: T.Mesh[] = []
-    fixedGlass.name = 'omega-fixed-glass-gate'
-    body.traverse(o => {
-      if (o instanceof T.Mesh && o.material === this.glass) {
-        fixedPanes.push(o)
-        collectClosedGlass(o)
-      }
+    let allMovingGlass = true
+    for (const group of [left, right, back, roofBaked]) group.traverse(o => {
+      if (o instanceof T.Mesh && o.material !== this.glass) allMovingGlass = false
     })
-    let closedGlass: T.Mesh | null = null
-    if (allMovingGlass && closedGlassGeos.length > 1) {
-      const merged = mergeGeometries(closedGlassGeos, false)
-      if (merged) {
-        merged.computeBoundingBox()
-        merged.computeBoundingSphere()
-        closedGlass = new T.Mesh(merged, this.glass)
-        closedGlass.name = 'omega-closed-glass'
-        closedGlass.castShadow = false
-        closedGlass.receiveShadow = false
-        closedGlass.userData.hideInRide = true
-        closedGlass.userData.glass = true
-      }
-    }
-    for (const g of closedGlassGeos) g.dispose()
-    for (const pane of fixedPanes) fixedGlass.add(pane)
+    const fixedGlass = new T.Group()
+    fixedGlass.name = 'omega-fixed-glass-gate'
+    const fixedPanes = detachGlass(body)
+    if (fixedPanes.length) fixedGlass.add(...fixedPanes)
     body.add(fixedGlass)
     const panelParts = splitByTriangle(roofBaked, 4, (x, _y, z) => (z > ROOF_BOW_Z ? 2 : 0) + (x > 0 ? 1 : 0))
     const sealEdits: ((amount: number) => void)[] = []
     const panels = panelParts.map((part, index) => {
       shade(part, false)
+      const panes = detachGlass(part)
       mergeStatic(part, true)
+      if (panes.length) part.add(...panes)
       const rigid = new T.Box3(), point = new T.Vector3()
       part.traverse(o => {
         if (!(o instanceof T.Mesh)) return
@@ -668,6 +644,9 @@ export class OmegaBody {
     close.userData.omegaHybrid = baseScene.name === 'omega-hybrid-source'
     close.add(body, drop, roof, steer)
     if (frontRoofBar) close.add(frontRoofBar)
+    const { closedGlass, movingGlass } = createOmegaGlassBatches(
+      close, [glass.left, glass.right, glass.back, ...panels, fixedGlass], glass.back, this.glass, allMovingGlass,
+    )
     const closedGlassGate = new T.Group()
     closedGlassGate.name = 'omega-closed-glass-gate'
     if (closedGlass) {
@@ -676,7 +655,6 @@ export class OmegaBody {
     }
     const movingGlassGate = new T.Group()
     movingGlassGate.name = 'omega-moving-glass-gate'
-    const movingGlass = createOmegaGlassBatch(close, [glass.left, glass.right, glass.back, ...panels, fixedGlass], glass.back, this.glass)
     if (movingGlass) {
       movingGlassGate.add(movingGlass.mesh)
       close.add(movingGlassGate)

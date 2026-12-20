@@ -5,35 +5,94 @@ function vertex() {
   return { p: new T.Vector3(), n: new T.Vector3(), uv: new T.Vector2() }
 }
 
-/** Keep handedness and pane winding while clipping the rear triangles against the belt. */
-export function createOmegaGlassBatch(
-  root: T.Group, groups: T.Group[], rear: T.Group, material: T.Material,
-) {
-  const sources = groups.flatMap(group => {
-    const panes: { source: T.Mesh; clip: boolean }[] = []
-    group.traverse(o => {
-      if (o instanceof T.Mesh && o.material === material) panes.push({ source: o, clip: group === rear })
-    })
-    return panes
+/** Group triangles sharing an edge even when the source duplicates vertices at normal or UV seams. */
+function paneIndices(geometry: T.BufferGeometry): number[][] {
+  const { position } = geometry.attributes
+  const count = geometry.index?.count ?? position.count
+  const positions = new Map<string, number>()
+  const vertexIds = Array.from({ length: position.count }, (_, i) => {
+    const key = `${position.getX(i)},${position.getY(i)},${position.getZ(i)}`
+    if (!positions.has(key)) positions.set(key, positions.size)
+    return positions.get(key)!
   })
-  if (sources.length === 0) return null
+  const corners = Array.from({ length: count }, (_, i) => geometry.index?.getX(i) ?? i)
+  const parents = Array.from({ length: count / 3 }, (_, i) => i)
+  const edges = new Map<string, number>()
+  function representative(face: number): number {
+    while (parents[face] !== face) {
+      parents[face] = parents[parents[face]]
+      face = parents[face]
+    }
+    return face
+  }
+  for (let face = 0; face < parents.length; face++) {
+    for (let corner = 0; corner < 3; corner++) {
+      const a = vertexIds[corners[3 * face + corner]]
+      const b = vertexIds[corners[3 * face + (corner + 1) % 3]]
+      if (a === b) continue
+      const key = a < b ? `${a},${b}` : `${b},${a}`
+      const previous = edges.get(key)
+      if (previous === undefined) edges.set(key, face)
+      else parents[representative(face)] = representative(previous)
+    }
+  }
+  const panes = new Map<number, number[]>()
+  for (let face = 0; face < parents.length; face++) {
+    const key = representative(face)
+    let pane = panes.get(key)
+    if (!pane) panes.set(key, pane = [])
+    pane.push(corners[3 * face], corners[3 * face + 1], corners[3 * face + 2])
+  }
+  return [...panes.values()]
+}
 
-  const panes = sources.map(({ source, clip }, id) => {
-    const geometry = source.geometry as T.BufferGeometry
-    if (!geometry.attributes.normal) geometry.computeVertexNormals()
-    const count = geometry.index?.count ?? geometry.attributes.position.count
-    source.visible = false
-    source.userData.omegaGlassProxy = true
-    const chain: T.Object3D[] = []
-    for (let part: T.Object3D | null = source; part && part !== root; part = part.parent) chain.unshift(part)
-    return { geometry, clip, id, count, chain, start: 0, end: 0, depth: 0, centre: new T.Vector3() }
+function paneSource(root: T.Group, source: T.Mesh, rear: boolean) {
+  const geometry = source.geometry as T.BufferGeometry
+  let normal = geometry.attributes.normal
+  if (!normal) {
+    // Compute missing normals without touching cached source geometry.
+    const scratch = new T.BufferGeometry()
+    scratch.setAttribute('position', geometry.attributes.position)
+    scratch.setIndex(geometry.index)
+    scratch.computeVertexNormals()
+    normal = scratch.attributes.normal
+  }
+  source.visible = false
+  source.userData.omegaGlassProxy = true
+  const chain: T.Object3D[] = []
+  for (let part: T.Object3D | null = source; part && part !== root; part = part.parent) chain.unshift(part)
+  return paneIndices(geometry).map(corners => ({ geometry, normal, rear, chain, corners }))
+}
+
+/** Create the closed home-pose draw and the moving draw from the same pane boundaries. */
+export function createOmegaGlassBatches(
+  root: T.Group, groups: T.Group[], rear: T.Group, material: T.Material, allowClosed: boolean,
+) {
+  const sources: ReturnType<typeof paneSource> = []
+  for (const group of groups) group.traverse(o => {
+    if (o instanceof T.Mesh && o.material === material) {
+      for (const pane of paneSource(root, o, group === rear)) sources.push(pane)
+    }
   })
+  const closed = allowClosed && sources.length > 1 ? createBatch(sources, material, true) : null
+  closed?.update()
+  const movingGlass = sources.length ? createBatch(sources, material, false) : null
+  // Establish bounds before the showroom registers the water halves.
+  movingGlass?.update()
+  return { closedGlass: closed?.mesh ?? null, movingGlass }
+}
+
+function createBatch(sources: ReturnType<typeof paneSource>, material: T.Material, closed: boolean) {
+  const panes = sources.map((source, id) => ({
+    ...source, clip: source.rear && !closed, id, start: 0, end: 0, depth: 0, centre: new T.Vector3(),
+  }))
   // One extra output triangle is sufficient for each triangle split by the wiper.
-  const capacity = panes.reduce((sum, pane) => sum + pane.count * (pane.clip ? 2 : 1), 0)
+  const capacity = panes.reduce((sum, pane) => sum + pane.corners.length * (pane.clip ? 2 : 1), 0)
   const geometry = new T.BufferGeometry()
-  const position = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.DynamicDrawUsage)
-  const normal = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.DynamicDrawUsage)
-  const uv = new T.BufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage)
+  const usage = closed ? T.StaticDrawUsage : T.DynamicDrawUsage
+  const position = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(usage)
+  const normal = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(usage)
+  const uv = new T.BufferAttribute(new Float32Array(capacity * 2), 2).setUsage(usage)
   const indices = capacity <= 65536 ? new Uint16Array(capacity) : new Uint32Array(capacity)
   const index = new T.BufferAttribute(indices, 1).setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('position', position)
@@ -44,7 +103,7 @@ export function createOmegaGlassBatch(
   const bounds = geometry.boundingBox = new T.Box3()
   const sphere = geometry.boundingSphere = new T.Sphere()
   const mesh = new T.Mesh(geometry, material)
-  mesh.name = 'omega-moving-glass'
+  mesh.name = closed ? 'omega-closed-glass' : 'omega-moving-glass'
   mesh.userData.glass = true
   mesh.userData.hideInRide = true
 
@@ -74,6 +133,12 @@ export function createOmegaGlassBatch(
     order.forEach((pane, i) => { lastOrder[i] = pane.id })
     writeIndices()
   }
+  // The showroom's beyond-water child draws first and uses this vehicle's same index buffer.
+  mesh.addEventListener('childadded', ({ child }) => {
+    if (child instanceof T.Mesh && child.userData.waterFarHalf && child.geometry === geometry) {
+      child.onBeforeRender = mesh.onBeforeRender
+    }
+  })
 
   let cursor = 0
   function write(v: ReturnType<typeof vertex>) {
@@ -95,15 +160,15 @@ export function createOmegaGlassBatch(
       }
       normalMatrix.getNormalMatrix(matrix)
       const source = pane.geometry
-      const { position: p, normal: n, uv: u } = source.attributes
+      const { position: p, uv: u } = source.attributes
       pane.start = cursor
       paneBounds.makeEmpty()
-      for (let i = 0; i < pane.count; i += 3) {
+      for (let i = 0; i < pane.corners.length; i += 3) {
         for (let c = 0; c < 3; c++) {
-          const j = source.index ? source.index.getX(i + c) : i + c
+          const j = pane.corners[i + c]
           const v = triangle[c]
           v.p.fromBufferAttribute(p, j).applyMatrix4(matrix)
-          v.n.fromBufferAttribute(n, j).applyNormalMatrix(normalMatrix)
+          v.n.fromBufferAttribute(pane.normal, j).applyNormalMatrix(normalMatrix)
           if (u) v.uv.set(u.getX(j), u.getY(j))
           else v.uv.set(0, 0)
         }

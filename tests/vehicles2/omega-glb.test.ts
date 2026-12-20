@@ -508,6 +508,49 @@ describe('Omega sculpted meshes mounted', () => {
     }
   })
 
+  it('sorts closed and moving panes for opposite cameras without rewriting vertices', async () => {
+    const [base, delta] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 0)
+    try {
+      truck.mountSculpted(base, undefined, delta)
+      const parts = truck.craft.sculptedParts!
+      const camera = new THREE.PerspectiveCamera(60)
+      const scene = new THREE.Scene()
+      const glass = truck.craft.glbMaterial('glass')!
+      for (const open of [0, 0.25]) {
+        truck.craft.setRoofOpen(open)
+        const mesh = open === 0 ? parts.closedGlass! : parts.movingGlass!.mesh
+        mesh.updateWorldMatrix(true, false)
+        const { geometry } = mesh
+        const index = geometry.index!
+        const position = geometry.attributes.position as THREE.BufferAttribute
+        const vertices = position.array.slice()
+        const positionVersion = position.version
+        const renderFrom = (z: number) => {
+          camera.position.copy(mesh.localToWorld(new THREE.Vector3(0, 0.7, z)))
+          camera.lookAt(mesh.localToWorld(new THREE.Vector3(0, 0.7, 0)))
+          camera.updateMatrixWorld()
+          mesh.onBeforeRender(null!, scene, camera, geometry, glass, null!)
+          const first = [0, 1, 2].map(i => position.getZ(index.getX(i)))
+          return first.reduce((sum, z) => sum + z, 0) / first.length
+        }
+        // Looking from the nose draws the rear pane first. Looking from behind
+        // draws the windshield first, including when the roof is moving.
+        expect(renderFrom(-8)).toBeGreaterThan(1.5)
+        expect(renderFrom(8)).toBeLessThan(-0.6)
+        const backOrder = index.version
+        expect(renderFrom(8)).toBeLessThan(-0.6)
+        expect(index.version).toBe(backOrder)
+        expect(renderFrom(-8)).toBeGreaterThan(1.5)
+        expect(position.version).toBe(positionVersion)
+        expect(position.array).toEqual(vertices)
+      }
+    } finally {
+      truck.dispose()
+    }
+  })
+
   it.each(BUILDS)('%s: restores only the current glass assembly leaving Ride', async (_name, id) => {
     const [base, delta] = await loadOmegaShape(id)
     const h = harness()
