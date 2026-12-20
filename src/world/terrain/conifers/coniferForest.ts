@@ -84,7 +84,12 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
 
 export interface PlantedConifer { x: number; y: number; z: number; yaw: number; girth: number; height: number; tint: number; variant: number }
 
-interface Built { hero: THREE.BufferGeometry; mid: THREE.BufferGeometry; radius: number; centerY: number }
+/**
+ * A variant's meshes. `base` is drawn for every tree inside the mesh reach, near ones
+ * included; `detail`, where there is one, is drawn on top of it for near trees and fades in
+ * by distance, so a tree gains sprays as you approach and never rearranges them.
+ */
+interface Built { base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number }
 const built = new Map<boolean, Built[]>()
 /** Grow every variant once per session (about 0.1 s). */
 export function coniferVariants(deep = true): Built[] {
@@ -92,26 +97,26 @@ export function coniferVariants(deep = true): Built[] {
   if (cached) return cached
   const limit = 6 / 1.15
   const made = CONIFER_VARIANTS.map(def => {
-    let hero: THREE.BufferGeometry, mid: THREE.BufferGeometry
+    // Alders, thickets and krummholz mats are cheap and their near and far meshes are not
+    // additive, so they draw their full mesh at every mesh distance: nothing to pop.
+    let base: THREE.BufferGeometry, detail: THREE.BufferGeometry | null = null
     if (def.form === 'alder') {
-      hero = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
-      mid = alderTree(def.seed, 'mid', def.stem, limit, def.stems)
+      base = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
     } else if (def.form === 'krumMat') {
-      hero = krummholzMat(def.seed, 'hero', def.stem, limit)
-      mid = krummholzMat(def.seed, 'mid', def.stem, limit)
+      base = krummholzMat(def.seed, 'hero', def.stem, limit)
     } else if (def.form === 'alderShrub') {
-      // One level: a thicket has few cards, and its impostor takes over beyond.
-      hero = mid = alderShrub(def.seed, 7.4, limit)
+      base = alderShrub(def.seed, 7.4, limit)
     } else {
       const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
-      hero = coniferGeometry(skeleton, 'hero', deep)
-      mid = coniferGeometry(skeleton, 'mid')
+      base = coniferGeometry(skeleton, 'mid')
+      detail = coniferGeometry(skeleton, 'detail', deep)
     }
-    hero.computeBoundingBox()
-    const box = hero.boundingBox!
+    base.computeBoundingBox()
+    const box = base.boundingBox!.clone()
+    if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
-    return { hero, mid, radius, centerY }
+    return { base, detail, radius, centerY }
   })
   built.set(deep, made)
   return made
@@ -123,6 +128,11 @@ const UNIFORMS: ImpostorUniforms = { near: { value: 140 }, band: { value: 15 }, 
 let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
 
 const CELL = 32
+/** Detail fade band, metres, and how far the near radius may move per update. */
+const DETAIL_BAND = 12
+const DETAIL_RATE = 0.5
+/** How far past the hero-count'th tree the detail reach extends, as a share of the hero reach. */
+const DETAIL_BAND_SHARE = 0.35
 /** An empty instance slot: collapsed to a point the rasteriser discards. */
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0)
 const EMPTY: readonly number[] = []
@@ -150,7 +160,9 @@ export class ConiferForest {
   private readonly cellsPerSide: number
   private impostor?: THREE.Mesh
   readonly uniforms = UNIFORMS
-  private readonly wasHero = new Set<number>()
+  /** Where the detail layer is fully faded out (it is fully in a band nearer). */
+  private detailNear = 0
+  private detailPrimed = false
   private readonly wanted = new Map<THREE.InstancedMesh, number[]>()
   private readonly slots = new Map<THREE.InstancedMesh, { of: Map<number, number>; free: Set<number> }>()
   private readonly keep = new Set<number>()
@@ -193,17 +205,21 @@ export class ConiferForest {
         mesh.frustumCulled = false
         mesh.castShadow = shadow
         mesh.receiveShadow = true
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
         mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
-        mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage)
+        mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
         this.group.add(mesh)
         return mesh
       }
       const n = counts[i]
-      this.hero.push(make(v.hero, material, Math.min(n, 24), `Conifer ${i} hero`, true))
-      // Hero and mid share the one material (coniferMaterial.ts CONIFER_FADE).
-      this.mid.push(make(v.mid, material, n, `Conifer ${i} mid`, false))
-      this.midShadow.push(make(v.mid, material, n, `Conifer ${i} mid shadow`, true))
+      // Every level shares the one material (coniferMaterial.ts CONIFER_FADE). The detail
+      // layer casts no shadow: shadows come from the base crown, so they never change as a
+      // tree gains detail.
+      const detail = make(v.detail ?? v.base, material, v.detail ? Math.min(n, 48) : 1, `Conifer ${i} detail`, false)
+      detail.userData.coniferDetail = true
+      this.hero.push(detail)
+      this.mid.push(make(v.base, material, n, `Conifer ${i} base`, false))
+      this.midShadow.push(make(v.base, material, n, `Conifer ${i} base shadow`, true))
     })
   }
 
@@ -223,7 +239,7 @@ export class ConiferForest {
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
-      impostorCache = { key, atlas: bakeImpostors(renderer, this.variants.map(v => v.hero), this.material.map!, frame) }
+      impostorCache = { key, atlas: bakeImpostors(renderer, this.variants.map(v => v.base), this.material.map!, frame) }
     }
     const geometry = impostorGeometry(this.count)
     const tree = geometry.getAttribute('tree') as THREE.InstancedBufferAttribute
@@ -265,7 +281,7 @@ export class ConiferForest {
   *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
     if (!this.warm.length) {
       const v = this.variants[0]
-      for (const [geometry, material, shadow] of [[v.hero, this.material, true], [v.mid, this.material, false]] as const) {
+      for (const [geometry, material, shadow] of [[v.base, this.material, true], [v.base, this.material, false]] as const) {
         const mesh = new THREE.InstancedMesh(geometry, material, 1)
         mesh.name = 'Conifer warm-up'
         mesh.visible = false
@@ -333,29 +349,44 @@ export class ConiferForest {
     // matrix (three's previousInstanceMatrix), so re-sorting slots by distance each frame
     // would show temporal anti-aliasing a tree jumping to another tree's place.
     for (const list of this.wanted.values()) list.length = 0
-    let heroes = 0
     const stats = this.stats
     stats.hero = stats.mid = stats.midShadow = stats.triangles = 0
+    // The near radius where detail is fully in follows the hero count smoothly: it closes
+    // in on the nearest trees in a dense grove and opens out in a sparse one, a little each
+    // update, so no tree's detail switches off because another came slightly nearer.
+    let target = 0
+    if (view.heroCount > 0 && view.heroReach > 0) {
+      target = view.heroReach
+      let seen = 0
+      for (const i of order) {
+        if (!this.variants[d[i * STRIDE + 7]].detail) continue
+        if (++seen === view.heroCount) { target = Math.min(target, this.dist[i] + DETAIL_BAND_SHARE * view.heroReach); break }
+      }
+    }
+    // The first update after planting jumps there: the world enters already detailed.
+    const step = this.detailPrimed ? Math.max(-DETAIL_RATE, Math.min(DETAIL_RATE, target - this.detailNear)) : target - this.detailNear
+    this.detailPrimed = true
+    this.detailNear = Math.max(0, this.detailNear + step)
+    const band = Math.min(DETAIL_BAND, Math.max(3, this.detailNear * 0.5))
+    CONIFER_FADE.detailNear.value = this.detailNear
+    CONIFER_FADE.detailBand.value = band
     for (const i of order) {
       const o = i * STRIDE
       const variant = d[o + 7], dist = this.dist[i]
-      // A tree already in full detail keeps it a little further, so the boundary does not chatter.
-      const heroReach = view.heroReach + (this.wasHero.has(i) ? 3 : 0)
-      let mesh: THREE.InstancedMesh
-      if (heroes < view.heroCount && dist < heroReach) {
-        mesh = this.hero[variant]
-        heroes++
-        stats.hero++
-        this.wasHero.add(i)
-      } else {
-        this.wasHero.delete(i)
-        const shadow = view.shadows && dist < view.shadowReach
-        mesh = shadow ? this.midShadow[variant] : this.mid[variant]
-        if (shadow) stats.midShadow++; else stats.mid++
-      }
+      const shadow = view.shadows && dist < view.shadowReach
+      const mesh = shadow ? this.midShadow[variant] : this.mid[variant]
+      if (shadow) stats.midShadow++; else stats.mid++
       let list = this.wanted.get(mesh)
       if (!list) this.wanted.set(mesh, list = [])
       list.push(i)
+      // Detail rides on top of the base for trees inside its reach; the shader fades it.
+      if (this.variants[variant].detail && dist < this.detailNear + 1) {
+        const near = this.hero[variant]
+        let extra = this.wanted.get(near)
+        if (!extra) this.wanted.set(near, extra = [])
+        extra.push(i)
+        stats.hero++
+      }
     }
     for (const group of [this.hero, this.mid, this.midShadow]) for (const mesh of group) {
       const want = this.wanted.get(mesh) ?? EMPTY

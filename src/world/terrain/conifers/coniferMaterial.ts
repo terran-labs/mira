@@ -24,7 +24,10 @@ export const BARK_RELIEF = 4
  * against a mesh reach of at least 60 m wherever heroes are drawn), so hero and mid share this
  * one material and its one pipeline, its one shadow pipeline included.
  */
-export const CONIFER_FADE = { near: uniform(1e9), band: uniform(15) }
+export const CONIFER_FADE = { near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12) }
+/** 1 while drawing a forest's detail layer (per object, no pipeline of its own). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
 
 export interface ConiferMaterialOptions {
   /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
@@ -54,7 +57,11 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   const coverage = sprayOpacity(atlas)
   if (fade) {
     // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
-    const out = length(positionWorld.sub(cameraPosition)).sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
+    const distance = length(positionWorld.sub(cameraPosition))
+    const toImpostor = distance.sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
+    // The detail layer dissolves out from detailNear - detailBand to detailNear.
+    const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
+    const out = toImpostor.max(detailOut.mul(detailLayer))
     material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
   } else {
     material.opacityNode = coverage

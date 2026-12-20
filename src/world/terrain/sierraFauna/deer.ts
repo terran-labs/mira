@@ -135,6 +135,8 @@ export interface DeerLook {
   /** How fast it is going against its cruise, 0 to 1, and strides taken. */
   pace: number
   stride: number
+  /** Playful curiosity while greeting a patient visitor (head tilt, wag, eager spring), 0 to 1. */
+  play?: number
 }
 
 /** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */
@@ -193,14 +195,20 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: reado
   const nose = new THREE.Vector3(), size = new THREE.Vector3()
   function animate(t: number, look: DeerLook) {
     const dip = look.feed*(1-look.alert), alert = look.alert, easy = look.rest*(1-alert)
+    const play = (look.play ?? 0)*(1-look.pace)
     const swing = Math.sin(t*.35)
     // The head nods once a step at the walk and the neck carries a little lower at speed.
     const nod = look.pace*(.035*Math.sin(Math.PI*4*look.stride) - .1)
+    // A fawn greeting a patient visitor gives a joyful little play-bow spring and head tilt.
+    const bounce = fawn && play > .01 ? play * Math.max(0, Math.sin(t*3.8))**4 : 0
+    torso.position.y = -hipHeight + .045*bounce
+    torso.rotation.z = .055*bounce
     neck.position.set(.31+.112*dip,.92-.56*dip,0)
-    neck.rotation.z = (-.08+.032*Math.sin(t*1.65)+alert*.16-.34*easy+nod)*(1-dip) + down*dip
+    neck.rotation.z = (-.08+.032*Math.sin(t*1.65)+alert*.16+.09*play-.34*easy+nod)*(1-dip) + down*dip
     neck.rotation.y = (.1*swing*(1-alert)*(1-look.pace) + look.turn*alert*.39)*(1-dip)
     head.rotation.y = ((-.15 + .24*Math.sin(.54*t))*(1-alert)*(1-look.pace) + look.turn*alert*.61)*(1-dip)
-    head.rotation.z = (-.05-alert*.09+.2*easy-nod*.6)*(1-dip) + dip*(noseDown-down+.039*Math.sin(t*5))
+    head.rotation.x = .22*play*Math.sin(t*2.2)*(1-dip)
+    head.rotation.z = (-.05-alert*.09+.2*easy-nod*.6+.06*bounce)*(1-dip) + dip*(noseDown-down+.039*Math.sin(t*5))
     if (dip > .001) {
       neck.updateWorldMatrix(true,true)
       head.localToWorld(nose.set(.239,-.133,0))
@@ -211,9 +219,10 @@ export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: reado
     eyes.scale.y = 1-.95*smooth(Math.cos(t*1.24+.18*Math.sin(t*.7)),.992,.9999) - .35*easy
     for (let i = 0; i < 2; i++) {
       const flick = Math.max(0, Math.cos(t*1.9 + 2.35*i)) ** 42
-      earPivots[i].rotation.x = sides[i] * (.11*Math.sin(t*.8 + i) + .45*flick - .33*alert + .25*easy)
+      earPivots[i].rotation.x = sides[i] * (.11*Math.sin(t*.8 + i) + .45*flick - .33*alert - .12*play + .25*easy)
     }
-    tail.rotation.x = .07*Math.sin(t*1.3) + .38*Math.max(0,Math.sin(t*1.7))**22
+    tail.rotation.x = .07*Math.sin(t*1.3) + .38*Math.max(0,Math.sin(t*1.7))**22 + .32*play
+    tail.rotation.y = .45*play*Math.sin(t*7.2)
   }
   const rig: CreatureRig = { root, trunk, legs: joints, fold: [.95, .45] }
   return { rig, animate }

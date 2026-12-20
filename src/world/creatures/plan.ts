@@ -576,9 +576,11 @@ export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number,
     path.u[i] = strides * f
   }
   path.hx[n - 1] = bx; path.hz[n - 1] = bz
-  const gait = member.species.walk, rate = 1.5
-  const move = strides / rate + .3
-  return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: .3, to, still: true }
+  const gait = member.species.walk
+  // Small, quick-footed animals (such as a chipmunk) turn briskly; deer stay at 1.5 strides/s.
+  const rate = Math.min(4.5, Math.max(1.5, (gait.speed / Math.max(0.05, gait.stride)) * 0.6))
+  const move = strides / rate + Math.min(.3, .45 / rate)
+  return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: Math.min(.3, .45 / rate), to, still: true }
 }
 
 /**

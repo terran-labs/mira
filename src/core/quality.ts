@@ -409,7 +409,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Phones keep the hero conifer at its earlier triangle count.
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
-  'cover.undergrowth': [0, 0, 0.5, 0.7, 0.85, 1],
+  'cover.undergrowth': [0, 0, 0.42, 0.7, 0.85, 1],
   'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],
   'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
