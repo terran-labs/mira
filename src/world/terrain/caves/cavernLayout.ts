@@ -64,18 +64,21 @@ const nearCavernLocal = { s: 0, t: 0 }
 export function nearCavern(data: TerrainData, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
   const caverns = data.caverns
   if (!caverns || caverns.length === 0) return false
-  for (const c of caverns) {
-    const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
-    if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) continue
-    const cx = c.centreX - dx, cz = c.centreZ - dz
-    toLocal(c, cx, cz, nearCavernLocal)
-    if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) continue
-    // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
-    // A vehicle on top of the mountain is in daylight.
-    const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
-    if (belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))) return true
-  }
+  for (const c of caverns) if (nearOneCavern(data, c, x, z, margin, belowRoofAt)) return true
   return false
+}
+
+/** nearCavern for one placement; the cavern family's plan test in the terrain inset registry (#762). */
+export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
+  const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
+  if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) return false
+  const cx = c.centreX - dx, cz = c.centreZ - dz
+  toLocal(c, cx, cz, nearCavernLocal)
+  if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) return false
+  // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
+  // A vehicle on top of the mountain is in daylight.
+  const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
+  return belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))
 }
 
 /**

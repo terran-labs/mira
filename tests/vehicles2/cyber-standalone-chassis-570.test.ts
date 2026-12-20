@@ -320,6 +320,8 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
   it('Standard Cyber airborne +W has no opposing nose-up pitch handoff before ThrusterPack engages', () => {
     const air = makeWorld(() => -50)
     const std = new Cyber(air.game, air.terrain, new THREE.Vector3(0, 30, 0), 0, undefined, CYBER_CONFIG.standard)
+    // One neutral airborne tick establishes takeoff state, then pressing +W arms pitch cleanly (#712, #778).
+    air.step(std, 1)
     air.input.state.y = 1
     let maxPositivePitchRate = 0
     for (let i = 0; i < 36; i++) {

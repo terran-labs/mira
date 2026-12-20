@@ -19,6 +19,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   // #762: at 0.26 sunlit granite sat in the AgX tone map's shoulder and bleached
   // to white whatever its albedo. 0.20 keeps lit faces in range against a deeper sky.
   'sky.exposure': 0.2,
+  // #762: shade is cooler than sun, not saturated zenith blue.
+  'sky.fillSaturation': 0.45,
   // Keep Alpine's own moon and occasional aurora over the divide.
   'sky.neighbourWorlds': 0,
   'weather.auroraFrequency': 0.06,
@@ -41,6 +43,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'weather.fogCoast': 0.65,
   'weather.fogValley': 0.2,
   'weather.fogAllDay': 0.2,
+  // #762: analytic height-banded pale blue-grey valley mist over the lakeside forest.
+  'weather.alpineValleyMist': 1,
   'water.reflection': 0.6,
   'water.waveHeight': 0.15,
   'water.waveLength': 13,

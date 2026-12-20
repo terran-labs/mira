@@ -172,7 +172,9 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
     } finally {
       physics.free()
     }
-  }, 30_000)
+    // Generating all seven home biome terrains and Rapier heightfields in one test can exceed 30 s
+    // during a release's full parallel suite under load; match the 60 s world-generation headroom.
+  }, 60_000)
 
   it('draws the vehicle at its stepped physics position', () => {
     const { world, game, terrain } = harness()

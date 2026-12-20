@@ -1,6 +1,7 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { alpineRevision, KIND_ALPINE } from './settings'
 import { makeGlacialLandform, makeGraniticRelief } from './sierraRelief'
+import { buttressHeight, seededBasin, sierraBasinFrame } from './sierraBasinFrame'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
   return settings.kind === KIND_ALPINE && settings.alpineAscent === 1
@@ -106,8 +107,21 @@ function profilePower(x: number) {
 function skerryHeight(x: number, z: number, seed: number, bed: number): number {
   const dx = x + 43, dz = z + 304
   if (Math.abs(dx) > 31 || Math.abs(dz) > 34) return bed
-  const along = 0.8 * dx - 0.6 * dz
-  const across = 0.6 * dx + 0.8 * dz
+  return skerryProfile(0.8 * dx - 0.6 * dz, 0.6 * dx + 0.8 * dz, seed, bed)
+}
+
+/** A seeded islet (sierraBasinFrame), in local basin coordinates: the same tilted rib,
+ * scaled to the islet's radii and turned to its axis. */
+function isletHeight(x: number, z: number, islet: { x: number; z: number; along: number; across: number; axis: { x: number; z: number } }, seed: number, bed: number): number {
+  const dx = x - islet.x, dz = z - islet.z
+  const bound = Math.max(islet.along, islet.across) + 2
+  if (Math.abs(dx) > bound || Math.abs(dz) > bound) return bed
+  const along = (dx * islet.axis.x + dz * islet.axis.z) * (30 / islet.along)
+  const across = (dz * islet.axis.x - dx * islet.axis.z) * (24 / islet.across)
+  return skerryProfile(along, across, seed, bed)
+}
+
+function skerryProfile(along: number, across: number, seed: number, bed: number): number {
   const reach = norm(along / 30, across / 24)
   if (reach >= 1) return bed
 
@@ -162,8 +176,9 @@ function makeInletRibs(seed: number, cell: number) {
   }
 }
 
-/** Base valley profile before pad grading, inlet ribs and the outer divide blend. */
-function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }) {
+/** Base valley profile before pad grading, inlet ribs and the outer divide blend. With
+ * `rockless`, `wet.inside` reports how far inside the shore a point lies (sierraBasinFrame). */
+export function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, wet = { inside: 0 }, skerry = true) {
   const alternate = seed === 1
   // These are separate glacial basins. The alternate bends the high dividing
   // range northwest and breaks up its right wall into staggered buttresses.
@@ -219,7 +234,7 @@ function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, 
     if (inside > 0) {
       const bed = Math.max(moraine,-0.105 * Math.min(inside, 7) - smooth(4, 45, inside) * (9 + floorNoise * 15)
         - smooth(0, 8, inside) * noise(x * 0.12, z * 0.12, seed + 9) * 0.65)
-      return glacial ? skerryHeight(x, z, seed, bed) : bed
+      return glacial && skerry ? skerryHeight(x, z, seed, bed) : bed
     }
     const shoreY = Math.max(moraine,lerp(-inside * 0.105, valleyY, smooth(1.2, 24, -inside)))
     if (launchDistance <= 120 || rockless) return shoreY
@@ -251,6 +266,60 @@ function makeSierraBasinShape(seed: number, glacial: boolean, rockless = false, 
     }
     return shoreY + upper * smooth(2, 43, -inside) * smooth(120, 280, launchDistance)
   }
+}
+
+/** A gentle bank toe (revision 1): about 3 m up over the first 14 m from the lake, then
+ * easing into the ground behind at grade .55. Distances come from a chamfer transform of the
+ * lake on the grid, so headlands and coves get the true run inland. Lowering only, so the
+ * waterline and the islets stay put. */
+function easeBanks(heights: Float32Array, n: number, cell: number, lake: Uint8Array, free: Float32Array): Float32Array {
+  // Exact Euclidean distance from the lake (Felzenszwalb and Huttenlocher): squared
+  // distances along each row, then down each column. A chamfer transform's gradient wobbles
+  // from cell to cell, which hatched the eased banks in grazing light.
+  const far = 1e12, sq = new Float64Array(n * n)
+  for (let k = 0; k < n * n; k++) sq[k] = lake[k] ? 0 : far
+  const f = new Float64Array(n), out = new Float64Array(n), v = new Int32Array(n), zz = new Float64Array(n + 1)
+  const pass = (start: number, stride: number) => {
+    for (let q = 0; q < n; q++) f[q] = sq[start + q * stride]
+    let k = 0
+    v[0] = 0; zz[0] = -Infinity; zz[1] = Infinity
+    for (let q = 1; q < n; q++) {
+      let s2 = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
+      while (s2 <= zz[k]) {
+        k--
+        s2 = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
+      }
+      k++
+      v[k] = q; zz[k] = s2; zz[k + 1] = Infinity
+    }
+    k = 0
+    for (let q = 0; q < n; q++) {
+      while (zz[k + 1] < q) k++
+      out[q] = (q - v[k]) * (q - v[k]) + f[v[k]]
+    }
+    for (let q = 0; q < n; q++) sq[start + q * stride] = out[q]
+  }
+  for (let j = 0; j < n; j++) pass(j * n, 1)
+  for (let i = 0; i < n; i++) pass(i, n)
+  const dist = new Float32Array(n * n)
+  for (let k = 0; k < n * n; k++) dist[k] = sq[k] >= far ? 1e9 : Math.sqrt(sq[k]) * cell
+  for (let k = 0; k < n * n; k++) {
+    const d = dist[k]
+    if (lake[k] || !(free[k] > 0) || d >= 80) continue
+    const cap = .02 + .21 * Math.min(d, 14) + .55 * Math.max(0, d - 14)
+    // Within the toe the bank takes the smooth profile either way: lips and bumps on a
+    // headland's waterline become an even slope. Dry ground stays dry (cap is above 0).
+    // Behind it the ground is only lowered into the slope.
+    const toe = 1 - smooth(10, 16, d)
+    const y = heights[k], target = y > cap ? cap : y + (cap - y) * toe
+    if (y > 0 && target !== y) heights[k] = Math.fround(y + (target - y) * free[k])
+  }
+  return dist
+}
+
+/** The midpoint of b and c on the cubic through four evenly spaced samples. */
+function cubic(a: number, b: number, c: number, d: number): number {
+  return (9 * (b + c) - a - d) / 16
 }
 
 /** Lower any sample more than `step` metres above a neighbour, so no face is steeper than a
@@ -286,17 +355,32 @@ export const sierraBasinPass: TerrainPass = {
     const glacial = isGlacialBasin(data)
     const landform = isGlacialLandform(data)
     const wet = { inside: 0 }
-    const shape = makeSierraBasinShape(data.seed, glacial, landform, wet)
+    // At revision 1 the basin stands in its seeded frame: every cell is evaluated in the
+    // frame's local coordinates, which are today's fixed ones (sierraBasinFrame.ts).
+    // Profiling only (data.timings): never feeds into heights.
+    let mark = performance.now()
+    const lap = (name: string) => { const now = performance.now(); data.timings[`sierraBasin.${name}`] = now - mark; mark = now }
+    const frame = landform && seededBasin(data) ? sierraBasinFrame(data) : null
+    lap('frame')
+    const shape = makeSierraBasinShape(data.seed, glacial, landform, wet, !frame)
+    const islets = frame ? frame.islets.map(i => {
+      const at = frame.toLocal(i)
+      // Directions back into local axes: the inverse rotation of dirToWorld.
+      const h = frame.heading
+      return { ...at, along: i.along, across: i.across, axis: { x: -i.axis.x * h.z + i.axis.z * h.x, z: -(i.axis.x * h.x + i.axis.z * h.z) } }
+    }) : []
     const inletRibs = glacial ? makeInletRibs(data.seed, cell) : null
     const half = size / 2
     const relief = !landform && data.settings.alpineRelief === 4 ? makeGraniticRelief(data.seed, half) : null
-    const rock = landform ? makeGlacialLandform(data.seed) : null
+    const rock = landform ? makeGlacialLandform(data.seed, frame ?? undefined, half / 1024) : null
     const stretch = half / 1024
+    lap('setup')
     const start = Math.min(346, half * 0.52)
     const scale = Math.max(1, 2650 / half)
     const pad = {x:0, z:24, dirX:0, dirZ:1}
-    layout.spawns = [pad]
-    layout.routeAnchors = [pad]
+    const spawn = frame ? { x: frame.pad.x, z: frame.pad.z, dirX: frame.pad.dirX, dirZ: frame.pad.dirZ } : pad
+    layout.spawns = [spawn]
+    layout.routeAnchors = [spawn]
     layout.massif = 0
     layout.peaks = []
     layout.isles = []
@@ -307,14 +391,66 @@ export const sierraBasinPass: TerrainPass = {
       const factor = 1 + (scale - 1) * smooth(start, half, r)
       return shape(x*factor,z*factor) / Math.sqrt(factor * Math.sqrt(factor))
     }
+    // The mountains are evaluated on an 8 m lattice (every other sample) and interpolated in
+    // between: a quarter of the work. The game draws them at 8 m or coarser beyond 250 m, and
+    // the lake, shore and buttress near the player are still built at 4 m.
+    let mountains: Float32Array | null = null
+    let refined = 0
+    if (rock) {
+      // First a 16 m lattice; then each 8 m sample is evaluated exactly only where the 16 m
+      // lattice bends (a second difference over 2.5 m at a neighbouring node: face breaks,
+      // crests, gullies). Elsewhere, including steep but planar faces, interpolation is exact
+      // enough, so those samples are filled from the 16 m nodes.
+      const m = (n - 1) / 2 + 1, q = (n - 1) / 4 + 1, qm = q - 1
+      const coarse = new Float32Array(q * q)
+      for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) {
+        coarse[j * q + i] = rock((4 * i * cell - half) / stretch, (4 * j * cell - half) / stretch)
+      }
+      const at = (i: number, j: number) => coarse[((j % qm + qm) % qm) * q + ((i % qm + qm) % qm)]
+      const bend = new Uint8Array(q * q)
+      for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) {
+        const c = 2 * at(i, j)
+        bend[j * q + i] = Math.abs(at(i - 1, j) + at(i + 1, j) - c) > 2.5 || Math.abs(at(i, j - 1) + at(i, j + 1) - c) > 2.5 ? 1 : 0
+      }
+      mountains = new Float32Array(m * m)
+      for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+        const i0 = i >> 1, j0 = j >> 1, i1 = i0 + (i & 1), j1 = j0 + (j & 1)
+        if (!(i & 1) && !(j & 1)) { mountains[j * m + i] = coarse[j0 * q + i0]; continue }
+        if (bend[j0 * q + i0] | bend[j0 * q + i1] | bend[j1 * q + i0] | bend[j1 * q + i1]) {
+          mountains[j * m + i] = rock((2 * i * cell - half) / stretch, (2 * j * cell - half) / stretch)
+          refined++
+        } else {
+          // A four-point cubic across the 16 m nodes: smooth across patch edges, so no grid
+          // of facets shows in grazing light the way a bilinear fill does.
+          const row = (jj: number) => (i & 1) ? cubic(at(i0 - 1, jj), at(i0, jj), at(i0 + 1, jj), at(i0 + 2, jj)) : at(i0, jj)
+          mountains[j * m + i] = (j & 1) ? cubic(row(j0 - 1), row(j0), row(j0 + 1), row(j0 + 2)) : row(j0)
+        }
+      }
+      data.timings['sierraBasin.refinedShare'] = refined / (m * m - q * q)
+    }
+    const lattice = (n - 1) / 2 + 1
+    const lat = lattice - 1
+    const node = (i: number, j: number) => mountains![((j % lat + lat) % lat) * lattice + ((i % lat + lat) % lat)]
+    const mountainAt = (i: number, j: number) => {
+      // The same cubic between the 8 m samples.
+      const i0 = i >> 1, j0 = j >> 1
+      const row = (jj: number) => (i & 1) ? cubic(node(i0 - 1, jj), node(i0, jj), node(i0 + 1, jj), node(i0 + 2, jj)) : node(i0, jj)
+      return (j & 1) ? cubic(row(j0 - 1), row(j0), row(j0 + 1), row(j0 + 2)) : row(j0)
+    }
+    lap('mountains')
     let summit = -Infinity, sx = 0, sz = 0
+    const lakeCells = rock ? new Uint8Array(n * n) : null!
+    const bankFree = rock ? new Float32Array(n * n) : null!
     for (let j=0;j<n;j++) {
-      const z = j*cell - half
-      const shapeInlet = z > -38 && z < -9 ? inletRibs : null
-      const wz = .5*smooth(.87,1,Math.abs(z)/half)
-      const otherZ = z - Math.sign(z)*size
+      const zWorld = j*cell - half
+      const wz = .5*smooth(.87,1,Math.abs(zWorld)/half)
+      const otherZ = zWorld - Math.sign(zWorld)*size
       for (let i=0;i<n;i++) {
-        const x = i*cell - half
+        const wx0 = i*cell - half
+        // Local basin coordinates (identical to world without a frame).
+        let x = wx0, z = zWorld
+        if (frame) { const l = frame.toLocal({ x: wx0, z: zWorld }); x = l.x; z = l.z }
+        const shapeInlet = z > -38 && z < -9 ? inletRibs : null
         const wx = .5*smooth(.87,1,Math.abs(x)/half)
         const otherX = x - Math.sign(x)*size
         // Keep the outer wall blend off the inlet, lake, launch and wildlife
@@ -324,16 +460,32 @@ export const sierraBasinPass: TerrainPass = {
         if (rock) {
           // The lake, its shore and the arrival shelf keep the basin's own ground. The
           // floor beyond eases to a periodic meadow so the tile's seam stays exact.
-          const core = norm(x, (z + 160) * .75)
-          const far = 6 + 16 * noise((x / half + 1) * 4, (z / half + 1) * 4, data.seed + 77, 8)
+          // The lake shape reads the frame's stretched coordinates; the meadow and the
+          // mountains are world-fixed and periodic.
+          const sc = frame ? frame.shapeCoords({ x, z }) : { x, z }
+          const core = norm(sc.x, (sc.z + 160) * .75)
+          const far = 6 + 16 * noise((wx0 / half + 1) * 4, (zWorld / half + 1) * 4, data.seed + 77, 8)
+          const mountain = mountainAt(i, j)
           let floor = far, keep = 1
           if (core < 520) {
-            const near = shape(x, z)
+            let near = shape(sc.x, sc.z)
+            if (wet.inside > 0) for (const islet of islets) near = Math.max(near, isletHeight(x, z, islet, data.seed, near))
             const t = smooth(330, 520, core)
             floor = lerp(near, far, t)
-            keep = lerp(smooth(2, 30, -wet.inside), 1, t) * smooth(58, 140, norm(x, z - pad.z))
+            // Mountain ground eases up from the shore over a run that grows with its height,
+            // so the far shore climbs as a slope instead of standing as a wall at the water.
+            keep = lerp(smooth(2, Math.min(180, 30 + 2.2 * mountain), -wet.inside), 1, t) * smooth(58, 140, norm(x, z - pad.z))
           }
-          y = floor + rock(x / stretch, z / stretch) * keep
+          y = floor + mountain * keep
+          // Mark the lake (islets included) and where the bank may be eased: not the inlet
+          // mouth with its animal lanes and shelf, and not the seeded rocky stretches.
+          if (core < 520) {
+            if (wet.inside > 0) lakeCells[j * n + i] = 1
+            else if (!(Math.abs(x) < 45 && z > -80)) {
+              const ax = sc.x, az = sc.z + 185, al = norm(ax, az) || 1
+              bankFree[j * n + i] = 1 - smooth(.64, .7, noise(ax / al * 2.2 + 5, az / al * 2.2 + 5, data.seed + 313))
+            }
+          }
         } else if (relief && useRelief === 1) {
           y = relief(x, z)
         } else {
@@ -353,11 +505,39 @@ export const sierraBasinPass: TerrainPass = {
         }
         if (shapeInlet && Math.abs(x) >= 20 && Math.abs(x) < 36) y = shapeInlet(x, z, y)
         heights[j*n+i] = y
-        if(y>summit){summit=y;sx=x;sz=z}
+        if(y>summit){summit=y;sx=wx0;sz=zWorld}
       }
     }
+    lap('grid')
     if (rock) {
+      const fromWater = easeBanks(heights, n, cell, lakeCells, bankFree)
+      lap('banks')
+      // The far-shore buttress stands over everything near it, after the shore fade and the
+      // bank easing, so neither can soften its face.
+      const buttress = frame?.buttress
+      if (buttress) {
+        const reach = buttress.width / 2 + buttress.depth + 300
+        const ci = Math.round((buttress.foot.x + half) / cell), cj = Math.round((buttress.foot.z + half) / cell)
+        const span = Math.ceil(reach / cell), m = n - 1
+        for (let dj = -span; dj <= span; dj++) for (let di = -span; di <= span; di++) {
+          const i = ((ci + di) % m + m) % m, j = ((cj + dj) % m + m) % m
+          const wx = i * cell - half, wz = j * cell - half
+          const h = buttressHeight(buttress, frame!.toLocal({ x: wx, z: wz }))
+          const k = j * n + i
+          // Dry land only: the rock rises from the shore and never stands in the lake, so the
+          // waterline, the islets and the frame's outline stay put.
+          if (!(h > 0) || lakeCells[k]) continue
+          // Within 30 m of the water the rock is held to a talus apron (grade .7 from 6 m
+          // inland) rather than a scaled fillet, which stood as a fluted wall along the shore.
+          // Beyond, the cap rises at grade 5, steeper than the face, so the face keeps its form.
+          const d = fromWater[k]
+          const y = Math.min(buttress.foot.y + h, .7 * Math.min(Math.max(0, d - 6), 24) + 5 * Math.max(0, d - 30))
+          if (y > heights[k]) heights[k] = Math.fround(y)
+        }
+      }
+      lap('buttress')
       limitSteps(heights, n, 60)
+      lap('steps')
       summit = -Infinity
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const y = heights[j * n + i]

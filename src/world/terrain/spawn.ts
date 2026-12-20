@@ -1,8 +1,9 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
-import { wrapDistance } from '../../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
 import { SPAWN_FLAT_RADIUS } from './generate'
-import { isSierra } from './sierraBasin'
+import { isGlacialLandform, isSierra } from './sierraBasin'
+import { seededBasin, sierraBasinFrame } from './sierraBasinFrame'
 import type { HeightSampler } from './sampler'
 
 const SPACING = 7
@@ -273,6 +274,18 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
   return null
 }
 
+/**
+ * The Sierra entry heading for an arrival at (x, z): facing the lake centre where the basin
+ * stands in its seeded frame (#762, the frame the basin pass used), else 0 (facing -Z), which
+ * at revision 0 is exactly the old heading. Heading h faces (-sin h, -cos h).
+ */
+export function sierraEntryHeading(data: HeightSampler['data'], x: number, z: number): number {
+  if (!isGlacialLandform(data) || !seededBasin(data)) return 0
+  const { centre } = sierraBasinFrame(data).lake
+  const dx = wrapDelta(x, centre.x, data.size), dz = wrapDelta(z, centre.z, data.size)
+  return Math.atan2(-dx, -dz)
+}
+
 /** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
@@ -290,7 +303,7 @@ export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const v = L.volcano
-  const heading = isSierra(sampler.data) ? 0 : Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
+  const heading = isSierra(sampler.data) ? sierraEntryHeading(sampler.data, pad.x, pad.z) : Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
   return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
 }
 
@@ -303,6 +316,6 @@ export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const z = pad.z + slot.z
   const v = L.volcano
   // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
-  const heading = isSierra(sampler.data) ? 0 : Math.atan2(-(v.x - x), -(v.z - z))
+  const heading = isSierra(sampler.data) ? sierraEntryHeading(sampler.data, x, z) : Math.atan2(-(v.x - x), -(v.z - z))
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

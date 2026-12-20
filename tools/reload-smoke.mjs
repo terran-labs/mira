@@ -21,7 +21,7 @@ try {
     s.player.teleport(spawn.position.clone().add({x:0,y:8,z:0}),.7);
     s.player.body.setLinvel({x:3,y:1,z:2},true);
     s.player.setColors('#123456','#abcdef');
-    s.params.set('camera.mode',2);s.params.set('world.gravity',4);
+    s.params.set('camera.mode',3);s.params.set('world.gravity',4);
     s.game.input.state.special=true;
     // Save immediately at pagehide, as on a real refresh, without adding a test session.
     window.dispatchEvent(new Event('pagehide'));
@@ -31,7 +31,7 @@ try {
   await page.reload(); await page.waitForFunction(()=>document.querySelector('[role=status]')?.textContent?.includes('Resumed') || [...document.querySelectorAll('[role=status]')].some(x=>x.textContent.includes('Resumed')));
   const after=await page.evaluate(()=>{const s=window.mira;return{p:s.player.getState().p,colors:s.player.colors,special:s.game.input.state.special,mode:s.params.get('camera.mode').value,gravity:s.params.get('world.gravity').value};});
   assert.ok(Math.hypot(...after.p.map((n,i)=>n-before.p[i]))<5,JSON.stringify({before,after}));
-  assert.equal(after.special,true);assert.equal(after.mode,2);assert.deepEqual(after.colors,before.colors);assert.equal(after.gravity,4);
+  assert.equal(after.special,true);assert.equal(after.mode,3);assert.deepEqual(after.colors,before.colors);assert.equal(after.gravity,4);
   console.log('PASS real refresh restores pose, wings command, colors, camera and host parameter',JSON.stringify({before:before.p,after:after.p}));
   const marker=await page.evaluate(()=>window.resumePageIdentity=Date.now());
   vite.ws.send({type:'full-reload'});

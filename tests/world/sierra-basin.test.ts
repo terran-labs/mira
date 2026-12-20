@@ -6,7 +6,8 @@ import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraHeadlandWillowHeight, sierraIsletFootprint } from '../../src/world/terrain/sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraBasinPoint, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraWorldPoint } from '../../src/world/terrain/sierraForest'
+import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { buildBedTexture } from '../../src/world/water/bed'
 import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
@@ -19,6 +20,7 @@ import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
 import { buildSpaceCrabColonies } from '../../src/world/terrain/SpaceCrabs'
 import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
+import { swimHome } from '../../src/world/terrain/sierraFauna/speciesSmall'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
@@ -174,13 +176,17 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
   expect(data.trees.length).toBeGreaterThan(0)
-  // Both krum slots still have dry, supported roots on the actual grid.
+  // The world's basin frame (#762): the identity at revision 0, seeded lake, pad and islets from revision 1.
+  // Fixed basin coordinates below are carried into the world through it.
+  const frame = sierraBasinFrame(data)
+  const at = (x: number, z: number) => sierraWorldPoint(x, z, frame)
+  // Every islet's two krum slots still have dry, supported roots on the actual grid.
   const plantedKrum = []
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const [x, y, z, scale, species] = data.trees.subarray(i, i + TREE_STRIDE)
-    if (species === SPECIES.alpineKrum && sierraIsletFootprint(x, z)) plantedKrum.push({ x, y, z, scale })
+    if (species === SPECIES.alpineKrum && sierraIsletFootprint(x, z, frame)) plantedKrum.push({ x, y, z, scale })
   }
-  expect(plantedKrum).toHaveLength(2)
+  expect(plantedKrum).toHaveLength(2 * frame.islets.length)
   const seatNormal = { x: 0, y: 1, z: 0 }
   for (const { x, y, z, scale } of plantedKrum) {
     expect(y).toBeCloseTo(sampler.heightAt(x, z), 3)
@@ -191,19 +197,20 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
       expect(sampler.heightAt(x + dx, z + dz)).toBeGreaterThan(SIERRA_ROOT_DRY_HEIGHT)
     }
   }
-  expect(sampler.heightAt(-12, -304)).toBeLessThan(0)
-  expect(sampler.heightAt(-43, -266)).toBeLessThan(0)
+  for (const [x, z] of [[-12, -304], [-43, -266]]) expect(sampler.heightAt(at(x, z).x, at(x, z).z)).toBeLessThan(0)
   // The fallback swim lanes and deer clearing must stay clear even when
   // the general forest, shore planting and boulder scatter run together.
-  const intrudes = (x: number, z: number, radius: number) =>
-    Math.hypot(x - 9, z - 3) < 4.8 + radius ||
+  const intrudes = (wx: number, wz: number, radius: number) => {
+    const { x, z } = sierraBasinPoint(wx, wz, frame)
+    return Math.hypot(x - 9, z - 3) < 4.8 + radius ||
     Math.hypot(Math.max(-15.6 - x, x - 14.6, 0), Math.max(-65 - z, z + 12, 0)) < radius
+  }
   expect(boulders.filter(rock => intrudes(rock.x, rock.z, rock.radius))).toEqual([])
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const [x, , z, scale] = data.trees.subarray(i, i + TREE_STRIDE)
     if (intrudes(x, z, scale)) throw Error(`Wildlife clearance blocked at ${x}, ${z}`)
   }
-  expect(sampler.heightAt(0,-150)).toBeLessThan(0)
+  expect(sampler.heightAt(at(0, -150).x, at(0, -150).z)).toBeLessThan(0)
   expect(sampler.heightAt(layout.spawns[0].x,layout.spawns[0].z)).toBeGreaterThan(0)
   expect(layout.summitHeight).toBeGreaterThan(sampler.heightAt(0,0))
   for(let i=0;i<n;i++) {
@@ -211,11 +218,18 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   }
   const scene=new THREE.Scene()
   const camera=new THREE.PerspectiveCamera()
-  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true)
+  // Look from where a player arrives: the frame's near shore, not the world's origin, which
+  // the seeded basin may stand well away from.
+  camera.position.set(frame.nearShore.x,frame.nearShore.y,frame.nearShore.z)
+  // The animals are placed through the same frame as the lake they live by.
+  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true,undefined,frame)
   try {
     for (const seconds of [0,0.5,2,5]) animals.update(seconds)
     expect(scene.getObjectByName('Mule deer buck')?.position.y).toBeGreaterThan(0)
-    expect(scene.getObjectByName('Swimming beaver')?.position.y).toBeCloseTo(0.04)
+    // The swimming beaver lives only where the lake by the inlet is deep enough to swim in;
+    // where it is not, there is no beaver at all, never one stranded on dry ground.
+    if (swimHome((x,z)=>sampler.heightAt(x,z),frame)) expect(scene.getObjectByName('Swimming beaver')?.position.y).toBeCloseTo(0.04)
+    else expect(scene.getObjectByName('Swimming beaver')).toBeUndefined()
     scene.updateMatrixWorld(true)
     scene.traverse(o=>{ if (!o.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid pose '+o.name) })
   } finally {

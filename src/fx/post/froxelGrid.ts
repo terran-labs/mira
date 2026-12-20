@@ -45,9 +45,22 @@ export function froxelGrid(slices: number): FroxelGrid | null {
   if (!(slices > 0) || !Number.isFinite(slices)) return null
   const n = Math.max(16, Math.min(64, Math.round(slices / 8) * 8))
   const width = n * 2, height = Math.round(width * 9 / 16 / 2) * 2
-  const tilesX = 8, tilesY = Math.ceil(n / tilesX)
-  return { width, height, slices: n, tilesX, tilesY, atlasWidth: width * tilesX, atlasHeight: height * tilesY }
+  return froxelGridSized(width, height, n)
 }
+
+/** A grid of any size in the same atlas layout: `slices` tiles, eight across. */
+export function froxelGridSized(width: number, height: number, slices: number): FroxelGrid {
+  const tilesX = 8, tilesY = Math.ceil(slices / tilesX)
+  return { width, height, slices, tilesX, tilesY, atlasWidth: width * tilesX, atlasHeight: height * tilesY }
+}
+
+/**
+ * The air volume's ends (world/weather/airVolume.ts, #771), metres from the camera, in the same
+ * logarithmic spacing as the lamp volume. It reaches the far plane's useful range because a
+ * vehicle or a smoke plume kilometres off still takes its air from it; nearer than a few metres
+ * the air is too thin to see.
+ */
+export const AIR_VOLUME_NEAR = 4, AIR_VOLUME_FAR = 16000
 
 const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 

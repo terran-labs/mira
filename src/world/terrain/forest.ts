@@ -34,14 +34,20 @@ import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
-import { ZONE_BANDS, zoneTop } from './elevationZones'
+
+import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
 import {
-  SIERRA_BANK_WILLOW_CHANCE, SIERRA_PAD, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
+  SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraHeadlandFirSites, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  sierraButtressClear, sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './sierraForest'
 import { isGlacialBasin } from './sierraBasin'
+import { sierraBasinFrame } from './sierraBasinFrame'
+import { sierraBankThicketSites } from './sierraShore'
+
+/** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
+export const SIERRA_BANK_WILLOW_HIDDEN = false
 
 /** Metres between plant candidates. */
 const SPACING = 9
@@ -271,16 +277,26 @@ export const forestPass: TerrainPass = {
     const kind = data.settings.kind
     const L = data.layout
     // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
-    const spawns = sierra ? L.spawns.filter(pad => Math.hypot(pad.x - SIERRA_PAD.x, pad.z - SIERRA_PAD.z) > 1) : L.spawns
+    // The basin's frame (#762): identity at revision 0, seeded lake, pad and islets from revision 1.
+    const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+    const sierraPadAt = sierraPad(frame)
+    const spawns = sierra ? L.spawns.filter(pad => Math.hypot(pad.x - sierraPadAt.x, pad.z - sierraPadAt.z) > 1) : L.spawns
     const occupancy = structuralOccupancy(spawns === L.spawns ? data : { ...data, layout: { ...L, spawns } })
     const grove = ascent || sierra ? new SceneryOccupancy(data.size) : null
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
     const glacial = isGlacialBasin(data)
-    const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial) : undefined
-    const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
-    const headlandFirs = glacial ? sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
+    const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
+    // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
+    const headlandFirs = glacial ? [
+      ...sierraHeadlandFirSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+      ...(alpineRevision(data.settings) >= 1 ? [
+        ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+        ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
+      ] : []),
+    ] : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -289,8 +305,14 @@ export const forestPass: TerrainPass = {
     // Elevation zones (#762) from Alpine revision 1: trees by band, up to a tree limit that follows the terrain.
     // Earlier revisions keep their forest exactly, so saved worlds keep their collision.
     const zoned = sierra && alpineRevision(data.settings) >= 1
+    // #762: the bank willow (SPECIES.bush) is drawn as a few huge flat blades, the "low-poly
+    // houseplant" the owner rejected. New worlds plant none until the conifer worker's generated
+    // shrub redraws SPECIES.bush; then set SIERRA_BANK_WILLOW_HIDDEN to false. Revision 0 is unchanged.
+    const hideWillow = zoned && SIERRA_BANK_WILLOW_HIDDEN
     const top = zoned ? zoneTop(data) : L.summitHeight
     const zoneFloor = top * ZONE_BANDS.montane * 0.7
+    // Highest ground that stays below the subalpine band whatever its aspect and noise (treeElevation's lifts).
+    const lowBandTop = top * (ZONE_BANDS.subalpine - ZONE_ASPECT * 0.6 - 0.05)
     // Trees thin out toward the tree line, well below the snow.
     const treeLine = zoned ? sierraZoneTreeCeiling(top) : sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
     const lake = data.lava.lake
@@ -299,6 +321,27 @@ export const forestPass: TerrainPass = {
     const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
     const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
     const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
+    // The lakeside shelter (#762, caves/sierraShelter.ts) stays in sight from the opening view: no tall
+    // tree stands in a corridor from the view's eye to its mouth, 4 m either side at the eye widening to
+    // the mouth's half width and 4 m at the mouth. Revision 1 worlds with a shelter only.
+    const shelter = zoned && frame ? data.caverns?.find(c => c.shelter) : undefined
+    const sightEye = shelter && frame ? frame.view.eye : undefined
+    let sightX = 0, sightZ = 0, sightLen2 = 0
+    if (shelter && sightEye) {
+      sightX = shelter.x - sightEye.x; if (sightX > half) sightX -= worldSize; else if (sightX < -half) sightX += worldSize
+      sightZ = shelter.z - sightEye.z; if (sightZ > half) sightZ -= worldSize; else if (sightZ < -half) sightZ += worldSize
+      sightLen2 = sightX * sightX + sightZ * sightZ
+    }
+    const inShelterSight = (x: number, z: number, crown: number): boolean => {
+      if (!shelter || !sightEye || !(sightLen2 > 0)) return false
+      let dx = x - sightEye.x; if (dx > half) dx -= worldSize; else if (dx < -half) dx += worldSize
+      let dz = z - sightEye.z; if (dz > half) dz -= worldSize; else if (dz < -half) dz += worldSize
+      const t = (dx * sightX + dz * sightZ) / sightLen2
+      if (t <= 0 || t > 1) return false
+      const px = dx - sightX * t, pz = dz - sightZ * t
+      const reach = 4 + shelter.tunnelHalf * t + crown
+      return px * px + pz * pz < reach * reach
+    }
     const rawCaves = data.caves ?? []
     const caves = rawCaves.map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
     const rawSpaceBases = data.spaceBases ?? []
@@ -360,9 +403,11 @@ export const forestPass: TerrainPass = {
         const x = site?.x ?? (-half + (cx + 0.15 + 0.7 * unit(h)) * spacing)
         const z = site?.z ?? (-half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * spacing)
         // Give the island's dry core to the two surveyed tree slots.
-        if (glacial && !site && sierraIsletFootprint(x, z)) continue
+        if (glacial && !site && sierraIsletFootprint(x, z, frame)) continue
         const siteCrown = site ? (site.tree ? ALPINE_CROWN_RADIUS : SIERRA_WILLOW_RADIUS) * site.scale : 0
-        if (site && !sierraShorePlantClear(x, z, siteCrown)) continue
+        // Nothing perches on the lakeside buttress's face or prow crest (revision 1; frame.buttress is null at 0).
+        if (glacial && !sierraButtressClear(x, z, Math.max(siteCrown, 4), frame)) continue
+        if (site && !sierraShorePlantClear(x, z, siteCrown, frame)) continue
         // The glacial valley continues through the wrap, beyond the old island radius.
         if (!glacial && x * x + z * z > reachSq) continue
         // Check stateless roll/pick gates before heightAt, monument, cavern, cave, and archPier
@@ -386,9 +431,13 @@ export const forestPass: TerrainPass = {
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
-          bank = sierraBankCover(x, y, z)
+          bank = sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
+            // Startup (#762): where the ground is too low to reach the subalpine band even on a shaded slope at the
+            // noise's top, the band can only thin the grove's stand (valley and montane densities are at most 1), so
+            // a roll the plain stand already fails needs no survey. Exact: the same trees as surveying first.
+            if (y < lowBandTop && roll >= stand * cover && pick >= SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) continue
             zoneSite = sierraZoneSite((qx, qz) => s.heightAt(qx, qz), x, y, z, top, maskSeed)
             stand = sierraZoneStand(stand, zoneSite, x, z, maskSeed)
           }
@@ -444,14 +493,15 @@ export const forestPass: TerrainPass = {
         let riverDist = Infinity
         let scale = 0.6 + unit(h2)
         if (site) {
-          species = headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush
+          species = site.species ?? (headland ? SPECIES.alpineFir : site.tree ? SPECIES.alpineKrum : SPECIES.bush)
+          if (species === SPECIES.bush && hideWillow) continue
           scale = site.scale
           minNormal = 0.80
           respectVolcanic = site.tree || bank < 0.20
         } else if (sierra) {
           const stunted = y > 275 || Math.hypot(x + 41, z + 305) < 15
           const growth = 0.66 + 0.92 * unit(h2) ** 1.4
-          if (pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
+          if (!hideWillow && pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) {
             species = SPECIES.bush
             scale = growth * 0.82
           } else {
@@ -547,7 +597,7 @@ export const forestPass: TerrainPass = {
         if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
         if (ascent || sierra) {
           const radius = scale * (sierra && species === SPECIES.bush ? SIERRA_WILLOW_RADIUS : ALPINE_CROWN_RADIUS)
-          if (glacial && !site && !sierraWildlifeClear(x, z, radius)) continue
+          if (glacial && !site && !sierraWildlifeClear(x, z, radius, frame)) continue
           const dryFoot = sierra ? Math.max(1.2, scale * 1.1) : radius + 2
           if (!alpineCanopyClear(data, x, z, radius, sierra) || nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
           if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
@@ -557,6 +607,8 @@ export const forestPass: TerrainPass = {
         }
         const trunkRadius = scale * SceneryCatalog.tree.radius
         if (occupancy.overlaps(x, z, site ? siteCrown : trunkRadius, SceneryCatalog.tree.clearance)) continue
+        // A tall tree in the shelter's sight line hides it; low krummholz and shrubs do not.
+        if (species !== SPECIES.alpineKrum && species !== SPECIES.bush && inShelterSight(x, z, Math.max(siteCrown, ALPINE_CROWN_RADIUS))) continue
         if (grove) {
           const rootRadius = headland ? 3.2 : site ? Math.max(1.2, scale * 1.1) : trunkRadius
           if (grove.overlaps(x, z, rootRadius, SceneryCatalog.tree.clearance)) continue

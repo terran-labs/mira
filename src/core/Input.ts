@@ -200,7 +200,7 @@ export class Input {
    * next press. Toggles (wings, Zorb) stay as they are, unlike releaseAll.
    */
   releaseHeld(): void {
-    this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseFire = false
+    this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseFire = false; this.mouseRollLeft = false; this.mouseRollRight = false
   }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
@@ -240,7 +240,26 @@ export class Input {
       }
     })
     target.addEventListener('keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
-    target.addEventListener('blur', () => { this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle() })
+    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
+    target.addEventListener('pointerdown', (e) => {
+      if (e.button !== 3 && e.button !== 4) return
+      if (this.suspended || this.typing) return
+      const isField =
+        (HAS_HTML_INPUT && e.target instanceof HTMLInputElement) ||
+        (HAS_HTML_TEXTAREA && e.target instanceof HTMLTextAreaElement)
+      if (isField) return
+      e.preventDefault()
+      if (e.button === 3) this.mouseRollLeft = true
+      else this.mouseRollRight = true
+    })
+    target.addEventListener('pointerup', (e) => {
+      if (e.button === 3) this.mouseRollLeft = false
+      else if (e.button === 4) this.mouseRollRight = false
+    })
+    target.addEventListener('auxclick', (e) => {
+      if ((e.button === 3 || e.button === 4) && !this.suspended && !this.typing) e.preventDefault()
+    })
+    target.addEventListener('blur', () => { this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseRollLeft = false; this.mouseRollRight = false })
   }
 
   /**
@@ -255,6 +274,7 @@ export class Input {
     const s = this.state
     if (this.typing) {
       if (this.keys.size) this.keys.clear()
+      this.mouseRollLeft = false; this.mouseRollRight = false
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
     }
@@ -264,10 +284,12 @@ export class Input {
         for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
       }
       this.mouseFire = false
+      this.mouseRollLeft = false; this.mouseRollRight = false
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
     }
     const keys = this.keys
+    const mouseW = (this.mouseRollRight ? 1 : 0) - (this.mouseRollLeft ? 1 : 0)
     if (keys.size > 0) {
       let vx = 0
       if (keys.has('KeyA')) vx -= 1
@@ -293,12 +315,13 @@ export class Input {
         s.w = 0
       } else {
         s.z = (keys.has('KeyR') ? 1 : 0) - (keys.has('KeyF') ? 1 : 0)
-        s.w = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0)
+        const vw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) + mouseW
+        s.w = vw < -1 ? -1 : vw > 1 ? 1 : vw
       }
       s.brakes = keys.has('ShiftLeft') || keys.has('ShiftRight')
       s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
     } else {
-      s.x = 0; s.y = 0; s.z = 0; s.w = 0
+      s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim ? 0 : mouseW
       s.brakes = false
       s.fire = this.mouseFire
     }
@@ -383,6 +406,8 @@ export class Input {
     s.brakes = false; s.special = false; s.fire = false; s.zorb = false
     for (const key in this.external) delete this.external[key as keyof typeof this.external]
     this.mouseFire = false
+    this.mouseRollLeft = false
+    this.mouseRollRight = false
     this.flipRequested = false
   }
 
@@ -431,6 +456,8 @@ export class Input {
 
   /** Set by the game when the pointer is held on the canvas. */
   mouseFire = false
+  private mouseRollLeft = false
+  private mouseRollRight = false
   private brakeWasDown = false
   private padSpecialWasDown = false
 }

@@ -42,6 +42,10 @@ export const fogValleyFalloff = defineParam<number>({
   id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
   default: 28, min: 1, max: 80, step: 1,
 })
+export const weatherAlpineValleyMist = defineParam<number>({
+  id: 'weather.alpineValleyMist', label: 'Alpine valley mist strength', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 2, step: 0.05,
+})
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
   default: false,
@@ -1137,6 +1141,17 @@ export const aerialRayleigh = defineParam<number>({
   id: 'weather.aerialRayleigh', label: 'Aerial perspective: blue air', group: 'Weather', scope: 'world',
   default: 0.5, min: 0, max: 2, step: 0.05,
 })
+/**
+ * How much of the sky's colour its fill light keeps in the shade (#762). The sky light that
+ * reaches a face the sun misses was the zenith's own saturated blue, so shaded rock read cold
+ * blue-teal, worst on phones. Clear-day shade is cooler than sunlight but not saturated blue:
+ * below 1 the fill moves toward its own brightness, leaning a little warm. 1 is the light as it
+ * was; a world setting, so everyone in a room sees the same shade.
+ */
+export const skyFillSaturation = defineParam<number>({
+  id: 'sky.fillSaturation', label: 'Sky fill colour in shade', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
 /** Share of the sky's own Mie haze (dust, vapour) that stands between the camera and the land. */
 export const aerialMie = defineParam<number>({
   id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
@@ -1210,6 +1225,12 @@ export const terrainMacroNormalsAA = defineParam<number>({
  * sun behind them, and takes the bed's colour away red first with depth where the water draws the
  * bed itself. 0 is the shipped water, exactly. Each player's own: it changes only the picture.
  */
+/**
+ * Alpine lake (issue 762): fine ripple streaks in the lake's reflections at glancing angles, one
+ * more noise per near lake pixel on the desktop path only (surface.ts). 0 off, 1 on. The level's
+ * row in PRESET_TABLE sets it; the phone path (mobileSea.ts) never draws them.
+ */
+export const waterLakeStreaks = defineParam<number>({ id: 'water.lakeStreaks', label: 'Alpine lake: fine ripple streaks in reflections', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1 })
 export const waterOpticalLook = defineParam<number>({
   id: 'water.opticalLook', label: 'Glowing backlit crests and colour lost with depth (preview)',
   group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1,

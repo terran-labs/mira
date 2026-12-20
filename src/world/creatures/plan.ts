@@ -110,6 +110,11 @@ export interface GroupSpec {
   /** How far its stops keep from trunks and rocks, metres: the reach of a crown over a tall animal. */
   canopy?: number
   /**
+   * How strongly its stops favour sparse or short cover, where a small animal can be seen:
+   * the cover at a stop, 0 to 1, is taken this many times off its score. Needs `cover`.
+   */
+  sparse?: number
+  /**
    * A swimming group: water at least this many metres deep is its ground and dry land is
    * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
    */
@@ -123,6 +128,12 @@ export interface CreatureWorld {
   water: number
   /** False where a trunk, boulder or built thing fills the disc. */
   clear?(x: number, z: number, radius: number): boolean
+  /**
+   * How thick or tall the plant cover is, 0 bare to 1 dense. Read only by groups that ask for
+   * `sparse` stops. It must depend on the world alone, never on a player's graphics settings,
+   * or two players would plan different rounds.
+   */
+  cover?(x: number, z: number): number
 }
 
 /** A smoothed path sampled every `ds` metres. */
@@ -149,6 +160,11 @@ export interface CreatureLeg {
   to: number
   /** A turn on the spot: the path's headings change and its positions do not. */
   still?: boolean
+  /**
+   * The turn made on the spot just before this leg, when the way on lies behind the animal.
+   * Without it the animal would walk a loop to come about, through whoever stands beside it.
+   */
+  turn?: CreatureLeg
 }
 
 export interface CreatureMember {
@@ -485,20 +501,38 @@ export function bodiesOverlap(ax: number, az: number, ahx: number, ahz: number, 
  * at any moment of the leg, with a tenth to spare. Earlier members' starts are relative to the
  * same moment.
  */
-function crowds(built: CreatureMember[], s: number, m: number, wait: number): boolean {
+function crowds(built: CreatureMember[], s: number, m: number, wait: number): number {
   const mine = built[m].legs[s], reachM = built[m].spec.species.radius * built[m].spec.scale
+  const mTurn = mine.turn, mTurnStart = mTurn ? wait - (mTurn.pre + mTurn.move + mTurn.post) - .1 : wait
+  let score = 0
   for (let j = 0; j < m; j++) {
     const other = built[j].legs[s], lead = other.start
-    const reach = reachM + built[j].spec.species.radius * built[j].spec.scale
+    const oTurn = other.turn, oTurnStart = oTurn ? lead - (oTurn.pre + oTurn.move + oTurn.post) - .1 : lead
+    const reachJ = built[j].spec.species.radius * built[j].spec.scale
+    const start = Math.min(0, mTurnStart, oTurnStart)
     const end = Math.max(wait + mine.pre + mine.move, lead + other.pre + other.move)
-    for (let t = 0; t <= end; t += .2) {
-      const a = Math.min(mine.path.n - 1, Math.round(legDistance(mine, t - wait - mine.pre) / mine.path.ds))
-      const b = Math.min(other.path.n - 1, Math.round(legDistance(other, t - lead - other.pre) / other.path.ds))
-      if (bodiesOverlap(mine.path.x[a], mine.path.z[a], mine.path.hx[a], mine.path.hz[a], reachM * 1.1,
-        other.path.x[b], other.path.z[b], other.path.hx[b], other.path.hz[b], (reach - reachM) * 1.1)) return true
+    for (let t = start; t <= end; t += .1) {
+      let ax: number, az: number, ahx: number, ahz: number
+      if (mTurn && t < wait) {
+        const k = t <= mTurnStart ? 0 : Math.min(mTurn.path.n - 1, Math.round(legDistance(mTurn, t - mTurnStart - mTurn.pre) / mTurn.path.ds))
+        ax = mTurn.path.x[k]; az = mTurn.path.z[k]; ahx = mTurn.path.hx[k]; ahz = mTurn.path.hz[k]
+      } else {
+        const a = Math.min(mine.path.n - 1, Math.round(legDistance(mine, t - wait - mine.pre) / mine.path.ds))
+        ax = mine.path.x[a]; az = mine.path.z[a]; ahx = mine.path.hx[a]; ahz = mine.path.hz[a]
+      }
+      let bx: number, bz: number, bhx: number, bhz: number
+      if (oTurn && t < lead) {
+        const k = t <= oTurnStart ? 0 : Math.min(oTurn.path.n - 1, Math.round(legDistance(oTurn, t - oTurnStart - oTurn.pre) / oTurn.path.ds))
+        bx = oTurn.path.x[k]; bz = oTurn.path.z[k]; bhx = oTurn.path.hx[k]; bhz = oTurn.path.hz[k]
+      } else {
+        const b = Math.min(other.path.n - 1, Math.round(legDistance(other, t - lead - other.pre) / other.path.ds))
+        bx = other.path.x[b]; bz = other.path.z[b]; bhx = other.path.hx[b]; bhz = other.path.hz[b]
+      }
+      if (bodiesOverlap(ax, az, ahx, ahz, reachM * .85, bx, bz, bhx, bhz, reachJ * .85)) score += 1000
+      else if (bodiesOverlap(ax, az, ahx, ahz, reachM * 1.1, bx, bz, bhx, bhz, reachJ * 1.1)) score += 1
     }
   }
-  return false
+  return score
 }
 
 /** A leg along `path` at `speed`: stride count and timing. `start` is left for the timetable. */
@@ -565,9 +599,11 @@ export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number,
     path.u[i] = strides * f
   }
   path.hx[n - 1] = bx; path.hz[n - 1] = bz
-  const gait = member.species.walk, rate = 1.5
-  const move = strides / rate + .3
-  return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: .3, to, still: true }
+  const gait = member.species.walk
+  // Small, quick-footed animals (such as a chipmunk) turn briskly; deer stay at 1.5 strides/s.
+  const rate = Math.min(4.5, Math.max(1.5, (gait.speed / Math.max(0.05, gait.stride)) * 0.6))
+  const move = strides / rate + Math.min(.3, .45 / rate)
+  return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: Math.min(.3, .45 / rate), to, still: true }
 }
 
 /**
@@ -642,7 +678,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       stops.push({ cell: shoreStop, activity: 'drink' })
       continue
     }
-    let pick = -1, score = -1
+    let pick = -1, score = -Infinity
     for (let attempt = 0; attempt < 48; attempt++) {
       const k = candidates[Math.floor(unit(s * 64 + attempt, 11, seed) * candidates.length)]
       const d = Math.sqrt((cellX(g, k) - cellX(g, at)) ** 2 + (cellZ(g, k) - cellZ(g, at)) ** 2)
@@ -651,7 +687,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       for (const other of stops) {
         if ((cellX(g, k) - cellX(g, other.cell)) ** 2 + (cellZ(g, k) - cellZ(g, other.cell)) ** 2 < minGap * minGap) apart = false
       }
-      const value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      let value = unit(k, 17 + s, seed) + Math.min(1, g.clearance[k] / (4 * widest))
+      // Cover is read in sixteenths, so a last-bit difference between engines cannot change
+      // which stop wins except exactly on a step.
+      if (apart && spec.sparse && world.cover) value -= spec.sparse * Math.round(16 * Math.min(1, Math.max(0, world.cover(cellX(g, k), cellZ(g, k))))) / 16
       if (apart && value > score) { score = value; pick = k }
     }
     if (pick >= 0) stops.push({ cell: pick, activity: activities[Math.floor(unit(s, 23, seed) * activities.length)] })
@@ -707,7 +746,9 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       if (m) {
         for (let s = 0; s < stops.length && failed < 0; s++) {
           const arriving = built[0].legs[(s + stops.length - 1) % stops.length].path
-          const k = spot(m, arriving, places[s], mirrors[s])
+          // The leader's own planning may already have placed everyone at this stop.
+          if (places[s].length > m) continue
+          const k = spot(m, arriving, places[s], mirrors[s] ?? 1)
           if (k < 0) failed = s
           else places[s].push(k)
         }
@@ -726,8 +767,46 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           const to = (s + 1) % stops.length
           const goal = places[to][m]
           const from = cellAt(g, x, z)
+          // The leader leaves a stop round its companions, not through them: once it has
+          // arrived somewhere, where each of them stands there is known, and for the length
+          // of this search those places are solid ground to it.
+          const held: number[] = []
+          const waiting = !m && members.length > 1 ? legs[(s + stops.length - 1) % stops.length] : undefined
+          if (waiting && (pass || s > 0)) {
+            for (let f = places[s].length; f < members.length && failed < 0; f++) {
+              const k = spot(f, waiting.path, places[s], 1)
+              if (k < 0) failed = s
+              else places[s].push(k)
+            }
+            if (failed >= 0) break
+            for (let f = 1; f < members.length; f++) {
+              const c = places[s][f], cx = c % g.n, cz = (c - cx) / g.n
+              const reach = radii[f] + .85 * radii[0], span = Math.ceil(reach / g.cell)
+              for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
+                const ix = cx + dx, iz = cz + dz
+                if (ix < 0 || iz < 0 || ix >= g.n || iz >= g.n || (dx * dx + dz * dz) * g.cell * g.cell > reach * reach) continue
+                const k = iz * g.n + ix
+                // Never the ground the leader itself is standing on.
+                if ((cellX(g, k) - x) ** 2 + (cellZ(g, k) - z) ** 2 < (radii[0] + .3) ** 2) continue
+                held.push(k, g.clearance[k])
+                g.clearance[k] = 0
+              }
+            }
+          }
+          const release = (): void => { for (let i = held.length - 2; i >= 0; i -= 2) g.clearance[held[i]] = held[i + 1] }
           let path: CreaturePath | undefined
           const turn = species.turnRadius * scale
+          // The heading it sets off on: its own when the way on is ahead of it, otherwise
+          // straight down the line, after a turn on the spot. A swimmer just swims round.
+          let sx = hx, sz = hz
+          const face = (points: number[]): void => {
+            sx = hx; sz = hz
+            if (spec.swim !== undefined) return
+            let i = 2
+            while (i + 2 < points.length && (points[i] - x) ** 2 + (points[i + 1] - z) ** 2 < (1.5 * turn) ** 2) i += 2
+            const dx = points[i] - x, dz = points[i + 1] - z, d = Math.sqrt(dx * dx + dz * dz)
+            if (d > 1e-6 && (hx * dx + hz * dz) / d < .5) { sx = dx / d; sz = dz / d }
+          }
           const ahead = m ? built[0].legs[pass ? 0 : s] : undefined
           if (ahead) {
             // A follower walks the leader's own line, in file behind it as deer do, leaving
@@ -745,7 +824,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
               else points.push(lp.x[i], lp.z[i])
             }
             points.push(gx, gz)
-            path = pursue(g, points, x, z, hx, hz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
+            face(points)
+            path = pursue(g, points, x, z, sx, sz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
           }
           for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
             if (path) break
@@ -753,11 +833,27 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (!points) break
             points[0] = x; points[1] = z
             if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
-            path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
+            face(points)
+            path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
             // A swimmer never touches the bed it passes over.
             if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
             if (path) break
+          }
+          release()
+          // At a tight shore stop, blocking companions' spots can seal the only way out: retry
+          // on the real ground rather than dropping the stop.
+          if (!path && held.length) {
+            for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
+              const points = from < 0 ? undefined : route(g, from, goal, need, taut)
+              if (!points) break
+              points[0] = x; points[1] = z
+              if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
+              face(points)
+              path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
+              if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+              if (path) break
+            }
           }
           if (!path) { failed = to; break }
           // The leader sets the pace, now and then at its fast gait over a long leg. Everyone
@@ -774,10 +870,20 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
-          if (pass) legs[0] = leg
-          else legs.push(leg)
+          if (path.hx[0] !== hx || path.hz[0] !== hz) leg.turn = turnOnSpot(member, x, z, hx, hz, path.hx[0], path.hz[0], s)
           x = path.x[path.n - 1]; z = path.z[path.n - 1]
           hx = path.hx[path.n - 1]; hz = path.hz[path.n - 1]
+          if (pass) {
+            legs[0] = leg
+            // Re-planning leg 0 can change its arrival heading at stop 1: keep leg 1's turn
+            // starting from that exact new arrival heading so there is never a snap.
+            if (legs.length > 1) {
+              const next = legs[1]
+              next.turn = (next.path.hx[0] !== hx || next.path.hz[0] !== hz)
+                ? turnOnSpot(member, x, z, hx, hz, next.path.hx[0], next.path.hz[0], 1)
+                : undefined
+            }
+          } else legs.push(leg)
         }
       }
       built.push({ spec: member, legs, x: startX, z: startZ, hx: 1, hz: 0, seed: subSeed(seed, 700 + m) })
@@ -789,6 +895,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       for (let s = 0; s < stops.length; s++) {
         t += spec.linger[0] + (spec.linger[1] - spec.linger[0]) * unit(s, 71, seed)
           + (stops[s].activity === 'rest' ? spec.linger[1] * .5 : 0)
+        // Room in the stop for whoever has to turn round before leaving it.
+        let turning = 0
+        for (const member of built) { const turn = member.legs[s].turn; if (turn) turning = Math.max(turning, turn.pre + turn.move + turn.post) }
+        t += turning
         let window = 0
         for (let m = 0; m < built.length; m++) {
           const leg = built[m].legs[s]
@@ -797,13 +907,27 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           let wait = members[m].lag
           if (m) {
             const options: number[] = []
-            for (let k = 0; k < 18; k++) options.push(wait + .8 * k)
-            wait = options.find(option => !crowds(built, s, m, option)) ?? wait
+            for (let k = 0; k < 36; k++) options.push(wait + .8 * k)
+            // Failing all of those, it waits until everyone ahead has arrived and is standing.
+            let arrived = 0
+            for (let j = 0; j < m; j++) arrived = Math.max(arrived, built[j].legs[s].start + built[j].legs[s].pre + built[j].legs[s].move + built[j].legs[s].post)
+            const mTurnSpan = leg.turn ? leg.turn.pre + leg.turn.move + leg.turn.post + .2 : 0
+            options.push(arrived + 1, arrived + 3, arrived + mTurnSpan + 1, arrived + mTurnSpan + 3)
+            let bestWait = wait, bestScore = Infinity
+            for (const option of options) {
+              const sVal = crowds(built, s, m, option)
+              if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
+            }
+            wait = bestWait
           }
           leg.start = wait
           window = Math.max(window, wait + leg.pre + leg.move + leg.post)
         }
-        for (const member of built) member.legs[s].start += t
+        for (const member of built) {
+          const leg = member.legs[s]
+          leg.start += t
+          if (leg.turn) leg.turn.start = leg.start - (leg.turn.pre + leg.turn.move + leg.turn.post) - .1
+        }
         t += window + .5
       }
       group.cycle = t

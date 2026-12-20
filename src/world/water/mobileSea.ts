@@ -21,7 +21,7 @@ import {
 } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopWeight0, currentSeaDetailSnapshot, detailHeight, detailOn,
-  gustBandsAt, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 import {
   waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
@@ -725,7 +725,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // Toksvig roughness AA + gentle distance sheen floor.
       const baseR = float(0.05).add(foam.mul(0.6)).add(smoothstep(80, 900, dist).mul(0.04)).clamp(0.04, 1).toConst()
       const filtered = filteredRoughness(baseR, lost)
-      const lakeGust = sierra ? gustBandsAt(p.xz).toVar() : float(0)
+      const lakeGust = sierra ? sierra.gustAt(p.xz).toVar() : float(0)
       // The Sierra lake's roughness stays within what its ripples have, by the gust bands (alpineLakeLook, #762).
       const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(sierraLakeLook.roughnessCeiling(lakeGust)), filtered) : filtered).toConst()
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.

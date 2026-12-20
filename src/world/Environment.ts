@@ -1,7 +1,7 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
-import { lightTwilightReadability } from '../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -21,6 +21,7 @@ import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, sha
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
 import { flashSwitches } from '../core/flashSwitches'
+import { sunCascadesWithin } from '../core/textureBudget'
 import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
@@ -222,6 +223,8 @@ type N = any // TSL node
 const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 3: [4, 2048] }
 /** Mobile/tablet shadow cascade budgets: keep 2 crisp cascades at 512 px on Medium/High for 4x less shadow depth bandwidth. */
 const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
+/** The cascade tables, read by the texture budget test (#772, core/textureBudget.ts). */
+export const SUN_SHADOW_LEVELS = { desktop: QUALITY, mobile: MOBILE_QUALITY } as const
 /**
  * Loop-rolled 5-tap Vogel disk PCF filter, bit-identical to Three.js r187's PCFShadowFilter.
  * Uses a compile-time VOGEL_RADII table (eliminating 5x sqrt() per pixel per cascade) and
@@ -549,7 +552,9 @@ export function createEnvironment(
     const table = resolvedQualityProfile() === 'mobile' ? MOBILE_QUALITY : QUALITY
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
-    const cascades = flashSwitches.shadowCascades ?? levelCascades, size = flashSwitches.shadowMap ?? levelSize
+    // Within what the device grants per fragment shader (#772, core/textureBudget.ts): a device held
+    // to 16 draws Ultra with three cascades, as Cinematic, so the lit ground never exceeds its limit.
+    const cascades = flashSwitches.shadowCascades ?? sunCascadesWithin(levelCascades), size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow, active = true) => {
       const on = enabled && active
       shadow.autoUpdate = on
@@ -680,10 +685,10 @@ export function createEnvironment(
     const airLitLocal = mix(float(1), shade, sunUpVal)
     return mix(airLitLocal, float(1), smoothstepNode(float(400), float(1800), distVal))
   }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
-  const airLitAt = (dist: N) => airLitHelper(sunUp as N, dist, normalWorld, fogSunDir as N)
+  const airLitAt = (dist: N, normal: N = normalWorld) => airLitHelper(sunUp as N, dist, normal, fogSunDir as N)
   const airLitFn = () => airLitAt(distCam)
   const side = fogSide as N
-  const evalFogColor = (viewDir: N, dist: N) => Fn(() => {
+  const evalFogColor = (viewDir: N, dist: N, normal: N = normalWorld) => Fn(() => {
     const out = side.toVar() as N
     const c = vec2(viewDir.x, viewDir.z).dot(fogSunXZ).toVar() as N
     // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
@@ -696,13 +701,13 @@ export function createEnvironment(
       }).Else(() => {
         lobeW.assign(pow(c, fogLobe as N))
       })
-      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist))))
+      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist, normal))))
     }).ElseIf(c.lessThan(0), () => {
       out.addAssign((fogAwayDelta as N).mul(c.negate()))
     })
     return out
   })() as N
-  const evalFogBaseCol = (viewDir: N, dist: N) => Fn((_: unknown[], builder: N) => {
+  const evalFogBaseCol = (viewDir: N, dist: N, normal: N = normalWorld) => Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return fogBaseColF16({
@@ -710,14 +715,14 @@ export function createEnvironment(
         midCol: sky.haze.mid, sideCol: side,
         sunXZ: fogSunXZ, lobe: fogLobe,
         towardDelta: fogTowardDelta, awayDelta: fogAwayDelta,
-        sunUpVal: sunUp, nWorld: normalWorld, sDir: fogSunDir,
+        sunUpVal: sunUp, nWorld: normal, sDir: fogSunDir,
       })
     }
     const out = vec3(0.0).toVar() as N
     If(viewDir.y.greaterThanEqual(0.35), () => {
       out.assign(sky.haze.mid)
     }).Else(() => {
-      const horiz = max(evalFogColor(viewDir, dist), vec3(0.0)).toVar() as N
+      const horiz = max(evalFogColor(viewDir, dist, normal), vec3(0.0)).toVar() as N
       If(viewDir.y.greaterThan(0.03), () => {
         out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, viewDir.y)))
       }).Else(() => {
@@ -750,8 +755,8 @@ export function createEnvironment(
       direction: () => lightDirection,
       color: () => sunColor,
       litFn: () => airLitFn(),
-      litAtDistFn: (dist) => airLitAt(dist),
-      baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
+      litAtDistFn: (dist, normal) => airLitAt(dist, normal),
+      baseColorFn: (dir, dist, normal) => evalFogBaseCol(dir, dist, normal),
       sky: () => hemi.color,
       sunElevation: () => sunDirection.y,
       // A fog bank's night colour follows the night level (#715): the horizon's share scaled here, the
@@ -1601,6 +1606,14 @@ export function createEnvironment(
       natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
       natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
       natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      // Shade's sky light keeps only part of the sky's colour (sky.fillSaturation, #762).
+      const fillSat = skyFillSaturation.value
+      if (fillSat < 1) {
+        const lum = luminance(natHemiScratch), keep = Math.max(0, fillSat), lean = 1 - keep
+        natHemiScratch[0] = lum * (1 + 0.04 * lean) + (natHemiScratch[0] - lum) * keep
+        natHemiScratch[1] = lum + (natHemiScratch[1] - lum) * keep
+        natHemiScratch[2] = lum * (1 - 0.06 * lean) + (natHemiScratch[2] - lum) * keep
+      }
       const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
       starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
       hemi.color.setRGB(

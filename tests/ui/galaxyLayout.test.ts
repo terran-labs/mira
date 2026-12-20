@@ -75,6 +75,18 @@ describe('galaxy layout', () => {
     expect(lobbyDetailsWordmarkY(175, 0, top, markHeight)).toBe(175)
   })
 
+  it('slides the desktop solar system up at least 20% of viewport height when a planet banner opens (#779)', () => {
+    const height = 900, panelTop = 445, top = 0, markHeight = 105
+    const sceneTop = 390, sceneBottom = 635
+    const pan = lobbyDetailsPan(height, panelTop, sceneTop, sceneBottom, top, markHeight, false)
+    expect(pan).toBeGreaterThanOrEqual(height * 0.2)
+    expect(sceneBottom - pan).toBeLessThan(panelTop)
+    expect(sceneTop - pan).toBeGreaterThan(top + markHeight)
+    // A portrait fit that already lifted the Sun by 26% does not double-stack the minimum lift.
+    const portraitAlready = lobbyDetailsPan(844, 388, 170, 360, 12, 54, false, 220)
+    expect(portraitAlready).toBeLessThan(80)
+  })
+
   it('gives a side rail room without treating it as a full-width bottom blocker', () => {
     const pan = lobbyDetailsPan(390, 10, 180, 340, 72, 48, true)
     expect(pan).toBeGreaterThanOrEqual(0)

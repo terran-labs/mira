@@ -32,7 +32,7 @@ import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max
 import { lensBlend, mediumHere } from './drawnSurface'
 import { sightNumbers as o, waterSightNodes } from './sight'
 import { airFogOf } from './underwater'
-import { airAtFragment, fogLayersOf, fogSource, scaleSourceFog } from '../weather/fog'
+import { fogLayersOf, fogSource, materialAir, scaleSourceFog } from '../weather/fog'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -94,7 +94,7 @@ function buildFadedOutput(base: N, blend: GlowBlend): N {
     const layers = fogLayersOf(airFogOf(builder.fogNode))
     if (layers?.airAt) If(wet.lessThan(1), () => {
       result.assign(scaleSourceFog(colour, builder.material, () =>
-        fogSource(colour, airAtFragment(layers, builder.material), builder.material)))
+        fogSource(colour, materialAir(layers, builder.material), builder.material)))
     })
     If(wet.greaterThan(0), () => {
       const share = liquidGlowTransmission().toVar()

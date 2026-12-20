@@ -42,11 +42,14 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { RtinTerrain } from './rtin/RtinTerrain'
+import { levelsDownTo } from './rtin/rtinMesh'
+import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
-import { cavernRoofAt } from './caves/cavernVolume'
+import { insetHoleCells, insetRoofAt } from './terrainInsets'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
@@ -60,7 +63,7 @@ import { type TerrainData, generateTerrain } from './generate'
 import { glacialFieldPhases } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
-import { requestTerrain } from './terrainWorkerClient'
+import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { type TerrainMaterial, createTerrainMaterial } from './material'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -78,8 +81,14 @@ import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
+import { prefetchConiferPrep } from './conifers/coniferPrep'
+import { coniferDeepCrowns } from './conifers/coniferForest'
+
+/** How long a rebuild waits for the tree prep worker before planting without it. */
+const CONIFER_PREP_WAIT_MS = 2500
 import { isGlacialBasin, isSierra } from './sierraBasin'
-import { createSierraFauna } from './sierraFauna'
+import { createSierraFauna, sierraCover } from './sierraFauna'
+import { sierraBasinFrame } from './sierraBasinFrame'
 import { forestOccupancy } from './forest'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
@@ -171,8 +180,10 @@ export class ProceduralTerrain implements Terrain {
   private readonly unsubscribeSeaLevel: () => void
 
   private makeMeshes(deferCavity = false): TerrainMeshes {
-    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
+    // The Caverns system below draws every cavern's own ground, so the grid under it is hidden (#762).
+    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
     const field = new ClipmapField()
+    field.setInsetHoles(true)
     const look = createTerrainMaterial(field.nodes(), this.look.roadField)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
@@ -190,6 +201,8 @@ export class ProceduralTerrain implements Terrain {
     this.clip?.look.dispose()
     this.clip = null
     this.meshes = this.makeMeshes()
+    this.caverns?.refreshGroundMaterial()
+    this.rtin?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
@@ -231,6 +244,8 @@ export class ProceduralTerrain implements Terrain {
         isGlacialBasin(this.data),
         (x, z, r) => !forestOccupancy(this.data).overlaps(x, z, r)
           && !this.marsRocks.obstacles().some(o => Math.hypot(o.x - x, o.z - z) < o.radius + r),
+        sierraBasinFrame(this.data),
+        sierraCover(this.sampler),
       )
       : undefined
   }
@@ -247,6 +262,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   readonly caverns: Caverns
+  /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
+  readonly rtin: RtinTerrain
   private readonly cascadeFerns: ArchipelagoFerns
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
   private readonly caveRock: CaveRock
@@ -277,6 +294,9 @@ export class ProceduralTerrain implements Terrain {
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
+    // An Alpine boot world's trees: the prep worker paints and grows meanwhile; the forest is
+    // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
+    if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     this.data = this.generate()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
@@ -415,7 +435,10 @@ export class ProceduralTerrain implements Terrain {
     this.caveRock = createCaveRock(this.look)
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
-    this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
+    this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
+    this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
+      () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
+      () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
@@ -774,37 +797,47 @@ export class ProceduralTerrain implements Terrain {
   whenReady(): Promise<void> { return this.built }
 
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
-  private readonly prepared = new Map<string, { data: TerrainData; seam: number; ms: number }>()
+  private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
+  /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
+  terrainWorker(): Worker | null {
+    if (this.worker === undefined) {
+      try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
+    }
+    return this.worker
+  }
   private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
 
   /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
    * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
    * A later rebuild for the same seed and settings uses the result instead of generating.
+   * The worker builds the far RTIN chunks in the same job (#762), so they arrive with the heights.
    */
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
+    // An Alpine world's trees: paint the needle atlas and grow the variants in their own worker
+    // meanwhile (coniferPrep.ts); the rebuild waits for them briefly before planting.
+    if (alpineLandscapeEnabled({ settings })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     const key = ProceduralTerrain.key(seed, settings)
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
     if (known) return known
     const spanStart = longFrames.start()
     try {
-      if (this.worker === undefined) {
-        try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
-      }
-      const worker = this.worker
+      const worker = this.terrainWorker()
       if (!worker) return Promise.resolve()
       longFrames.event('terrain.worker.request')
+      const rtinFinest = Number(rtinFinest_.value) || 1
+      const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
-          this.prepared.set(key, result)
+          this.prepared.set(key, { ...result, rtinFinest })
         } else if ('broken' in result) {
           console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
           if (this.worker === worker) { worker.terminate(); this.worker = null }
@@ -926,6 +959,8 @@ export class ProceduralTerrain implements Terrain {
         this.syncSurfBreaks(ready.data)
         this.lastSeamCorrection = ready.seam
         this.lastGenerateMs = ready.ms
+        // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
+        if (ready.rtin) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
@@ -1012,6 +1047,13 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
+    // The tree prep worker started with the terrain; give it a moment more rather than paint and
+    // grow on the main thread. Past the deadline the planting does that work itself.
+    if (alpineLandscapeEnabled(this.data)) {
+      yield Promise.race([prefetchConiferPrep(!!coniferDeepCrowns.value), new Promise<void>(resolve => setTimeout(resolve, CONIFER_PREP_WAIT_MS))])
+      if (superseded()) return
+      mark = performance.now()
+    }
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
@@ -1024,6 +1066,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
       this.grottos.rebuild()
@@ -1101,18 +1144,10 @@ export class ProceduralTerrain implements Terrain {
     if (!caverns || caverns.length === 0) return ground
     const size = this.data.size
     const cx = wrapCoord(x, size), cz = wrapCoord(z, size)
-    if (!nearCavern(this.data, cx, cz, CAVERN_REACH)) return ground
-    for (const c of caverns) {
-      const dx = wrapDelta(cx, c.centreX, size), dz = wrapDelta(cz, c.centreZ, size)
-      const rMax = c.clearRadius + CAVERN_REACH
-      if (dx * dx + dz * dz > rMax * rMax) continue
-      const lx = c.centreX - dx, lz = c.centreZ - dz
-      toLocal(c, lx, lz, this.waveCaveLocal)
-      if (planDistance(c, this.waveCaveLocal.s, this.waveCaveLocal.t) >= CAVERN_REACH) continue
-      const roof = cavernRoofAt(this.data, c, lx, lz)
-      // Inside, the lens is metres under the roof's rock: only a lens at the surface takes it.
-      if (roof - ground > 1 && y > roof - 2) return roof
-    }
+    // The general inset roof query (terrainInsets.ts): inside, the lens is metres under the roof's
+    // rock, so only a lens at the surface takes it.
+    const roof = insetRoofAt(this.data, cx, cz)
+    if (roof === roof && roof - ground > 1 && y > roof - 2) return roof
     return ground
   }
 
@@ -1965,6 +2000,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
+    this.game.remove(this.rtin)
     setSkyAccessGrids([], 0)
     this.game.remove(this.cascadeFerns)
     this.game.remove(this.grottos)
