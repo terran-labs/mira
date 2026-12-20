@@ -8,9 +8,9 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, float, length, mix, normalViewGeometry, normalize, positionView, positionWorld, smoothstep, texture, uniform, uv } from 'three/tsl'
+import { attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
-import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
+import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { ditherThreshold } from './coniferImpostor'
 
@@ -78,8 +78,49 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   } else {
     material.opacityNode = coverage
   }
-  useSubsurfaceLighting(material, attribute('leaf', 'float'), LEAF_TINT, false)
+  useFoliageLighting(material, attribute('leaf', 'float'))
   return material
+}
+
+/**
+ * Foliage light (issue 762, Track 1). On top of the shared subsurface glow:
+ *  - a lift of the sky's own light into the foliage, warm from below where the ground bounces it
+ *    back and cooler from above, so sunlit outer sprays read bright green against the inner crown
+ *    (whose vertex colour is already dark) instead of every crown flattening into one silhouette;
+ *  - a faint waxy sheen where a spray turns edge on to the eye on its sunlit side.
+ * Both follow the scene's own light (the sky's irradiance, the sun's colour), so dusk and night
+ * dim them with everything else. Bark is untouched. No texture reads, no new pipeline.
+ */
+export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: uniform(0.05) }
+const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
+
+class FoliageLighting extends SubsurfaceLighting {
+  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false) }
+
+  override direct(input: Parameters<SubsurfaceLighting['direct']>[0], builder: THREE.NodeBuilder): void {
+    super.direct(input, builder)
+    const { lightDirection, lightColor, reflectedLight } = input as unknown as { lightDirection: Node<'vec3'>; lightColor: Node<'vec3'>; reflectedLight: { directDiffuse: Node<'vec3'> } }
+    const leaf = this.leafWeight.clamp()
+    const nl = normalView.dot(lightDirection).clamp()
+    const rim = float(1).sub(normalView.dot(positionViewDirection).abs()).clamp()
+    const rim4 = rim.mul(rim).mul(rim).mul(rim)
+    ;(reflectedLight.directDiffuse as any).addAssign((lightColor as any).mul(leaf.mul(nl).mul(rim4).mul(FOLIAGE_LIGHT.sheen)))
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    const { irradiance, reflectedLight } = (builder as unknown as { context: { irradiance: Node<'vec3'>; reflectedLight: { indirectDiffuse: Node<'vec3'> } } }).context
+    const leaf = this.leafWeight.clamp()
+    const down = float(0.5).sub(normalWorld.y.mul(0.5))
+    const lift = vec3(FOLIAGE_LIGHT.sky).add(BOUNCE_TINT.mul(down.mul(FOLIAGE_LIGHT.bounce)))
+    ;(reflectedLight.indirectDiffuse as any).addAssign((irradiance as any).mul(diffuseColor.rgb).mul(lift).mul(leaf))
+  }
+}
+
+function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node<'float'>): void {
+  material.setupLightingModel = () => new FoliageLighting(leaf)
+  // The shared subsurface preview switch finds the material the same way as before.
+  ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = { grazing: false, active: subsurfaceU }
 }
 
 /**

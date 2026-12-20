@@ -7,6 +7,8 @@
  *
  *   [ fir spray   512x256 ][ pine tufts   512x256 ]
  *   [ fir bark 256][pine bark 256][ young spray 512x256 ]
+ *   [ willow leaves 512x256  ][ alder leaves 512x256 ]
+ *   [alder bark 256][aspen bark 256][ aspen leaves 512x256 ]
  *
  * A spray tile is one whole branch tip seen from above: a woody axis along u with
  * alternating side branchlets, each clothed in needles. The tile's u runs from the
@@ -25,8 +27,8 @@ export const ATLAS_H = 1024
 /** Alpha test shared by the material and the impostor bake. */
 export const CONIFER_ALPHA_CUTOFF = 0.5
 
-export type SprayTile = 'fir' | 'pine' | 'young' | 'willow' | 'alder'
-export type BarkTile = 'fir' | 'pine' | 'alder'
+export type SprayTile = 'fir' | 'pine' | 'young' | 'willow' | 'alder' | 'aspen'
+export type BarkTile = 'fir' | 'pine' | 'alder' | 'aspen'
 
 interface Rect { x: number; y: number; w: number; h: number }
 const SPRAY: Record<SprayTile, Rect> = {
@@ -35,11 +37,13 @@ const SPRAY: Record<SprayTile, Rect> = {
   young: { x: 512, y: 256, w: 512, h: 256 },
   willow: { x: 0, y: 512, w: 512, h: 256 },
   alder: { x: 512, y: 512, w: 512, h: 256 },
+  aspen: { x: 512, y: 768, w: 512, h: 256 },
 }
 const BARK: Record<BarkTile, Rect> = {
   fir: { x: 0, y: 256, w: 256, h: 256 },
   pine: { x: 256, y: 256, w: 256, h: 256 },
   alder: { x: 0, y: 768, w: 256, h: 256 },
+  aspen: { x: 256, y: 768, w: 256, h: 256 },
 }
 /** Texels kept clear around every spray so bilinear taps at the card edge see nothing. */
 const GUTTER = 6
@@ -55,8 +59,10 @@ export function sprayUV(tile: SprayTile, u: number, v: number): [number, number]
 /** Atlas UV for bark. u wraps once round the stem; v runs one tile height and is clamped by the caller. */
 export function barkUV(tile: BarkTile, u: number, v: number): [number, number] {
   const r = BARK[tile]
+  // Four texels clear of the tile's top and bottom: at a distance, mip sampling at a tile edge
+  // otherwise blends in the pale tile below, a light ring where a tall trunk restarts its bark.
   const x = r.x + 1 + u * (r.w - 2)
-  const y = r.y + 1 + v * (r.h - 2)
+  const y = r.y + 4 + v * (r.h - 8)
   return [x / ATLAS_W, y / ATLAS_H]
 }
 
@@ -130,6 +136,8 @@ const scale = (a: RGB, s: number): RGB => [a[0] * s, a[1] * s, a[2] * s]
  */
 function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
   needle: number; needleWidth: number; branchletStep: number; envelope: (t: number) => number
+  /** Needle spacing along a shoot, in needle widths. */
+  spacing?: number
   dark: RGB; mid: RGB; light: RGB; tip: RGB; wood: RGB
 }): void {
   const random = rng(seed)
@@ -142,7 +150,8 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
     const dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy)
     if (l < 1) return
     const ux = dx / l, uy = dy / l
-    const step = opts.needleWidth * 0.85
+    // Needles set apart by about their own width, so each one reads up close (Track 1).
+    const step = opts.needleWidth * (opts.spacing ?? 0.85)
     for (let s = 0; s < l; s += step) {
       const along = s / l
       const at = 1 - 0.35 * along
@@ -313,6 +322,36 @@ function drawBark(c: Canvas, tile: Rect, seed: number, plate: RGB, fissure: RGB,
   }
 }
 
+/**
+ * Aspen bark: smooth, pale, chalky green-white with fine horizontal lenticels and a few black
+ * chevron eyes where branches self-pruned. Periodic in u and v like every bark tile.
+ */
+function drawAspenBark(c: Canvas, tile: Rect, seed: number): void {
+  const tw = tile.w * c.res, th = tile.h * c.res
+  const pale = srgb(0xdcdfcf), green = srgb(0xc3c9ad), dark = srgb(0x2f2c27)
+  const random = rng(seed)
+  // Eyes: a few dark chevrons, each at a random place round the stem.
+  const eyes = Array.from({ length: 5 }, () => ({ u: random(), v: random(), w: 0.05 + random() * 0.05, h: 0.018 + random() * 0.02 }))
+  for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
+    const u = x / tw, v = y / th
+    const tone = 0.5 + 0.5 * pperlin(u * 5, v * 3, seed, 5, 3)
+    let col = scale(mix(green, pale, tone), 0.92 + 0.1 * pperlin(u * 30, v * 40, seed + 1, 30, 40))
+    // Lenticels: short dark horizontal dashes.
+    const lent = pperlin(u * 3, v * 60, seed + 2, 3, 60)
+    if (lent > 0.62) col = mix(col, dark, 0.35 * smoothstep01(0.62, 0.8, lent))
+    for (const e of eyes) {
+      let du = u - e.u; du -= Math.round(du)
+      let dv = v - e.v; dv -= Math.round(dv)
+      // A downward chevron: dark where the distance to the two arms is small.
+      const arm = Math.abs(dv + Math.abs(du) * 0.6 * (e.h / e.w) * 4)
+      const near = Math.abs(du) < e.w ? 1 - smoothstep01(0.004, 0.012, arm) : 0
+      col = mix(col, dark, 0.85 * near)
+    }
+    const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
+    c.r[i] = col[0]; c.g[i] = col[1]; c.b[i] = col[2]; c.a[i] = 1
+  }
+}
+
 function smoothstep01(e0: number, e1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
@@ -327,23 +366,30 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   const AW = ATLAS_W * res, AH = ATLAS_H * res
   const fir = { dark: srgb(0x2d5133), mid: srgb(0x467c46), light: srgb(0x67a055), wood: srgb(0x5b4636) }
   drawFlatSpray(c, SPRAY.fir, 7621, {
-    needle: 8, needleWidth: 1.6, branchletStep: 14,
+    // Finer needles for close-ups (Track 1): thinner strokes packed closer along each shoot and
+    // more branchlets, so a spray at 6 m reads as needles on twigs rather than a frond.
+    needle: 9.5, needleWidth: 1.15, branchletStep: 12.5, spacing: 1.3,
     envelope: t => Math.min(1, t / 0.32) ** 0.6 * (1 - Math.max(0, (t - 0.45) / 0.55) ** 1.6) * 0.98 + 0.08,
     ...fir, tip: srgb(0x9cc660),
   })
   drawFlatSpray(c, SPRAY.young, 7622, {
-    needle: 9, needleWidth: 1.7, branchletStep: 13,
+    needle: 10, needleWidth: 1.2, branchletStep: 11.5, spacing: 1.25,
     envelope: t => Math.min(1, t / 0.25) ** 0.5 * (1 - Math.max(0, (t - 0.5) / 0.5) ** 1.8) + 0.1,
     dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
   })
   drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
   // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
   drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
-  drawBark(c, BARK.pine, 7625, srgb(0xb0744b), srgb(0x3d2418), 5)
+  // Muted orange-brown plates: the Sierra pine's long bare trunk carries this tile in plain view.
+  drawBark(c, BARK.pine, 7625, srgb(0xa07a5c), srgb(0x3a2619), 5)
   // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
   drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
   drawLeafSpray(c, SPRAY.alder, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })
   drawBark(c, BARK.alder, 7628, srgb(0x8d8a80), srgb(0x4a463e), 3)
+  // Riparian aspens (Track 1): small round leaves, bright yellow-green in the sun and silvery
+  // beneath, on pale chalky bark with dark eyes where old branches fell.
+  drawLeafSpray(c, SPRAY.aspen, 7629, { leaf: 12, width: 9, step: 6.5, dark: srgb(0x5d8c2c), light: srgb(0xbfd45e), under: srgb(0xc3cfa6), wood: srgb(0x8c8466) })
+  drawAspenBark(c, BARK.aspen, 7630)
 
   // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
   // of their tile so filtering never pulls black into an edge.

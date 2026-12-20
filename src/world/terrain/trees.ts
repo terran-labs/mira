@@ -31,11 +31,12 @@ import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, s
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
-import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
+import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
-import { ConiferForest, coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, riparianShare, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -813,15 +814,23 @@ export class Trees implements System {
   private plantConifers(slots: readonly number[]): void {
     const data = this.sampler.data, trees = data.trees
     const planted: PlantedConifer[] = []
+    const sierra = sierraForestActive(data)
+    const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
     for (const i of slots) {
       const base = i * TREE_STRIDE
       const species = trees[base + 4], s = trees[base + 3]
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
       const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
       const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
-      const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+      let kind: ConiferKind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+      let yaw = halfYaw * 2
+      // Riparian broadleaves (Track 1): drawing only, see riparianKindFor.
+      if (sierra) {
+        const pick = riparianKindFor(kind, s, h, trees[base], trees[base + 1], trees[base + 2], frame, this.sampler)
+        if (pick) { kind = pick.kind; if (pick.yaw !== undefined) yaw = pick.yaw }
+      }
       planted.push({
-        x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw: halfYaw * 2,
+        x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw,
         girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20, trees[base + 1]),
       })
     }
@@ -1300,4 +1309,35 @@ export class Trees implements System {
     this.coniferAtlasTexture?.dispose()
     this.atlasWorker?.terminate()
   }
+}
+
+/**
+ * Riparian broadleaves (issue 762, Track 1): on the lake's banks some conifers, and the larger islet
+ * alders, draw as aspen, cottonwood or a willow leaning over the water. Drawing only: the tree keeps
+ * its slot, position, scale and collider, so saves and physics are unchanged. `h` is the planting's
+ * per-tree hash (plantConifers). Returns null where the tree keeps its own kind.
+ */
+export function riparianKindFor(kind: ConiferKind, scale: number, h: number, x: number, y: number, z: number,
+  frame: SierraBasinFrame | undefined, ground: { heightAt(x: number, z: number): number }): { kind: ConiferKind; yaw?: number } | null {
+  if (kind === 'krum' || (kind === 'alder' && scale < 0.7)) return null
+  const bank = Math.min(1, 1.4 * sierraBankCover(x, y, z, frame))
+  const roll = ((h >>> 4) & 1023) / 1024
+  if (!(bank > 0 && roll < bank * riparianShare.value)) return null
+  const pick = ((h >>> 14) & 255) / 255
+  // Willows at the water's lip, leaning downhill over it; aspens and cottonwoods behind.
+  const downhill = y < 6 && pick < 0.45 ? willowLean(ground, x, z) : null
+  if (downhill) return { kind: 'willow', yaw: Math.atan2(-downhill.z, downhill.x) }
+  return { kind: pick < 0.72 ? 'aspen' : 'cottonwood' }
+}
+
+/**
+ * The ground's downhill direction under a bank tree, for a willow to lean along (Track 1), or null
+ * where the bank is too flat to say which way the water lies.
+ */
+function willowLean(sampler: { heightAt(x: number, z: number): number }, x: number, z: number): { x: number; z: number } | null {
+  const d = 3
+  const gx = sampler.heightAt(x + d, z) - sampler.heightAt(x - d, z)
+  const gz = sampler.heightAt(x, z + d) - sampler.heightAt(x, z - d)
+  const g = Math.hypot(gx, gz)
+  return g < 0.3 ? null : { x: -gx / g, z: -gz / g }
 }
