@@ -90,21 +90,33 @@ def grip(name, points, up, radius):
     loft(name, rings, smooth=True)
 
 
-def structure(rear):
+def structure(rear, behemoth=False):
     # A folded sill joins a sealed footwell at the front and a shallow cargo pan
     # at the back. The inner floor is the cap of the last ring.
-    loft("tub__cabin__liner", [
-        [(s * half, y, z) for s, y in [(-1, back), (1, back), (1, front), (-1, front)]]
-        for half, back, front, z in [
-            (0.790, rear, 1.07, -0.546), (0.790, rear, 1.07, 0.439),
-            (0.766, rear + 0.022, 1.046, 0.435),
-            (0.744, rear + 0.071, 0.980, -0.522),
-        ]
-    ])
+    liner = []
+    for half, back, front, z, front_half in [
+        (0.790, rear, 1.07, -0.546, 0.560),
+        (0.790, rear, 1.07, 0.439, 0.790),
+        (0.766, rear + 0.022, 1.046, 0.435, 0.766),
+        (0.744, rear + 0.071, 0.980, -0.522, 0.538),
+    ]:
+        if behemoth:
+            # Taper both lower front corners behind the steered tire. The
+            # matching upper rings retain the full-width sill and cap the floor.
+            plan = [(-half, back), (half, back), (half, 0.70),
+                    (front_half, front), (-front_half, front), (-half, 0.70)]
+        else:
+            plan = [(-half, back), (half, back), (half, front), (-half, front)]
+        liner.append([(x, y, z) for x, y in plan])
+    loft("tub__cabin__liner", liner)
+
+    toe_profile = [
+        (0.974, -0.525, 0.560), (1.084, -0.525, 0.560),
+        (1.110, 0.348, 0.775), (0.762, 0.278, 0.775),
+    ]
     loft("tub__matte__toe_board", [
-        [(x, y, z) for y, z in ((0.974, -0.525), (1.084, -0.525),
-                               (1.110, 0.348), (0.762, 0.278))]
-        for x in (-0.775, 0.775)
+        [(side * (half if behemoth else 0.775), y, z) for y, z, half in toe_profile]
+        for side in (-1, 1)
     ])
     # Meet the fixed windscreen sill while keeping the dash clear of the door slots.
     loft("dash__matte__windscreen_cowl", [
@@ -350,7 +362,7 @@ def build(build_id: str):
     """Link the interior in the active scene, leaving stock greenhouse and rigs separate."""
     if build_id not in {"standard", "behemoth", "tracks", "leviathan"}:
         raise ValueError(f"Unknown Omega build: {build_id}")
-    structure(-3.58 if build_id == "leviathan" else -2.28)
+    structure(-3.58 if build_id == "leviathan" else -2.28, behemoth=build_id == "behemoth")
     dashboard()
     console()
     doors_and_header()
