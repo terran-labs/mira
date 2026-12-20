@@ -203,6 +203,10 @@ export class ClipmapField {
    */
   readonly farReach = uniform(0).setGroup(renderGroup)
   readonly farOn = uniform(0).setGroup(renderGroup)
+  /** Exact world-space outer rectangle (minX, minZ, maxX, maxZ) covered by the terminal clipmap ring. */
+  readonly farBox = uniform(new T.Vector4()).setGroup(renderGroup)
+  /** Gentle sink (m) across the 16 m overlap collar inside farBox (finest RTIN bound + 0.35 m). */
+  readonly farCollar = uniform(1.35).setGroup(renderGroup)
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
@@ -582,18 +586,25 @@ export class ClipmapField {
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
-    // A far chunk's vertex inside the near rings' square sinks 60 m (out of sight under them); across
-    // the last 4 m of their reach it rises to 0.3 m under, and over 16 m beyond it rises to the surface.
+    // A far RTIN chunk's vertex sinks below the near rings using the clipmap's exact snapped outer
+    // box (farBox). Because finest-level RTIN triangles are capped at 16 m span (MAX_FINEST_CELLS),
+    // no triangle with a vertex >= 16 m inside farBox can reach outside farBox, so the deep 60 m
+    // hide sink applies strictly past 16 m inside and NEVER pulls uncovered exterior cliff faces.
+    // Across the 0..16 m overlap collar inside farBox, a gentle ramp keeps RTIN below the near
+    // rings without Z-fighting while limiting any boundary-straddling drop to sub-pixel height.
     const farSink = Fn(() => {
       const out = float(0).toVar()
       If(inset.greaterThan(1.5).and(this.farOn.greaterThan(0.5)), () => {
-        const d = initial.sub(this.eye).abs().toVar()
-        const cheb = d.x.max(d.y)
-        const edge = this.farReach
-        If(cheb.lessThan(edge), () => {
-          out.assign(mix(float(60), float(0.3), smoothstep(edge.sub(4), edge, cheb)))
+        const insideX = initial.x.sub(this.farBox.x).min(this.farBox.z.sub(initial.x))
+        const insideZ = initial.y.sub(this.farBox.y).min(this.farBox.w.sub(initial.y))
+        const inside = insideX.min(insideZ).toVar()
+        const collar = float(16)
+        If(inside.greaterThan(collar), () => {
+          out.assign(mix(this.farCollar, float(60), smoothstep(collar, collar.add(8), inside)))
+        }).ElseIf(inside.greaterThan(0), () => {
+          out.assign(mix(float(0.12), this.farCollar, smoothstep(float(0), float(12), inside)))
         }).Else(() => {
-          out.assign(float(0.3).mul(float(1).sub(smoothstep(edge, edge.add(16), cheb))))
+          out.assign(float(0.12).mul(float(1).sub(smoothstep(float(0), float(8), inside.negate()))))
         })
       })
       return out

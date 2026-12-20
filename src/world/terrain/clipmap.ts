@@ -13,7 +13,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
-import { rtinDrawn, rtinOn } from './rtin/rtinParams'
+import { rtinDrawn, rtinFinest, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -124,6 +124,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     const half = data.size / 2, ranges = lattice.rings.get(radius)!
     const previous = drawnCount
     let nearReach = 0
+    let boxMinX = 0, boxMinZ = 0, boxMaxX = 0, boxMaxZ = 0
     drawnCount = ringCount = apronStep = 0
     for (let step = finest; ; step *= 2) {
       const covered = (radius - 2) * step >= half
@@ -148,12 +149,25 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       }
       const trim = ringCount ? ringHole(cx, step) + 2 * ringHole(cz, step) : 4
       const range = ranges[trim]
-      place(step, snapRing(cx, step), snapRing(cz, step), range.start, range.count)
+      const ox = snapRing(cx, step), oz = snapRing(cz, step)
+      place(step, ox, oz, range.start, range.count)
       ringCount++
-      if (covered || (farMode && step >= data.cell)) { nearReach = (radius - 2) * step; break }
+      if (covered || (farMode && step >= data.cell)) {
+        nearReach = (radius - 2) * step
+        const halfSpan = radius * step
+        boxMinX = ox - halfSpan; boxMinZ = oz - halfSpan
+        boxMaxX = ox + halfSpan; boxMaxZ = oz + halfSpan
+        break
+      }
     }
     field.farOn.value = farMode ? 1 : 0
     field.farReach.value = farMode ? nearReach : 0
+    if (farMode) {
+      field.farBox.value.set(boxMinX, boxMinZ, boxMaxX, boxMaxZ)
+      field.farCollar.value = Math.max(0.6, Math.max(1, Number(rtinFinest.value) || 1) + 0.35)
+    } else {
+      field.farBox.value.set(0, 0, 0, 0)
+    }
     for (let i = drawnCount; i < previous; i++) {
       rings[i].visible = false
       rings[i].geometry.setDrawRange(0, 3)
