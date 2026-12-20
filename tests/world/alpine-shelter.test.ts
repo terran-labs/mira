@@ -1,5 +1,5 @@
 /**
- * The lakeside rock shelter (#762, caves/sierraShelter.ts), the first overhang cut into Alpine.
+ * The lakeside rock shelter (#762, caves/cliffShelter.ts), the first overhang cut into Alpine.
  *  - Revision 0 worlds are generated exactly as before. (A saved world's ground moving.)
  *  - On a revision 1 world one shelter is carved: only ever lowering the grid, never below the
  *    lake, clear of the pad and the animal homes, with no tree over its pit. (A cave under the pad,
@@ -16,8 +16,8 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { sierraBasinPass } from '../../src/world/terrain/sierraBasin'
 import { forestPass } from '../../src/world/terrain/forest'
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
-import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/terrain/sierraFauna/species'
-import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'

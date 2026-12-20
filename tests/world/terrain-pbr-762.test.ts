@@ -7,7 +7,7 @@
  *  - Alpine granitic ground (relief 4) with KTX2 PBR binds strictly one `texture_2d_array`,
  *    fits within #772's 13 beside-cascade / 17 Ultra texture budgets, and keeps ground WGSL
  *    smaller than the procedural fallback.
- *  - Track 1B shoreline boulders (`SierraShoreStones`) and glacial erratics compile valid WGSL
+ *  - Track 1B shoreline boulders (`ShoreBoulders`) and glacial erratics compile valid WGSL
  *    under both KTX2 PBR and procedural fallback modes.
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -21,8 +21,8 @@ import { GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEX
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial, type GroundNode } from '../../src/world/terrain/material'
 import { pbrRocksActive, terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
-import { createSierraErraticMaterial } from '../../src/world/terrain/sierraErratics'
-import { buildShoreStoneGeometry, createShoreBoulderMaterial, SHORE_DETAIL } from '../../src/world/terrain/SierraShoreStones'
+import { createGlacialErraticMaterial } from '../../src/world/terrain/MarsRocks'
+import { buildShoreStoneGeometry, createShoreBoulderMaterial, SHORE_DETAIL } from '../../src/world/terrain/ShoreBoulders'
 import { createEnvironment } from '../../src/world/Environment'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
@@ -127,7 +127,7 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
         params.set(terrainPbrRocks.def.id, mode)
         flashSwitches.pbrRocks0 = false
         const shoreMat = createShoreBoulderMaterial()
-        const errMat = createSierraErraticMaterial()
+        const errMat = createGlacialErraticMaterial()
         expect(validateShaderMesh(new T.Mesh(shoreGeo, shoreMat)), `shore mode=${mode}`).toEqual([])
         expect(validateShaderMesh(new T.Mesh(errGeo, errMat)), `erratic mode=${mode}`).toEqual([])
         shoreMat.dispose()

@@ -6,7 +6,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
@@ -18,7 +18,7 @@ function world() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = 1_800_000_000
   setDayClock(() => now)
-  const animals = createSierraFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
   let seconds = 0
   const run = (span: number) => { for (let t = 0; t < span; t += .1) { seconds += .1; now += .1; animals.update(seconds) } }
   return { scene, animals, run, hold: () => animals.update(seconds) }

@@ -9,8 +9,8 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
-import { smallGroupsIn } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { smallGroupsIn } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { sierraWorld } from './sierraWorlds'
 
 afterEach(() => {
@@ -69,7 +69,7 @@ it('triggers zero planetary shields while a patient player enjoys a curious smal
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = 1_800_000_000
   setDayClock(() => now)
-  const animals = createSierraFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
   let seconds = 0
   const tick = (span: number) => { for (let t = 0; t < span; t += 0.1) { seconds += 0.1; now += 0.1; animals.update(seconds) } }
   try {

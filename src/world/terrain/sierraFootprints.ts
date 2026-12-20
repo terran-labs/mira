@@ -6,7 +6,7 @@ import { hash2, smoothstep } from './noise'
 import { SceneryCatalog } from './sceneryCatalog'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { isGlacialBasin } from './sierraBasin'
-import type { SierraShoreStone } from './sierraShoreStoneLayout'
+import type { ShoreBoulder } from './shoreBoulderLayout'
 import { PUDDLE_REACH, type PuddleField } from './vegBlend'
 
 interface ContactFootprint {
@@ -52,7 +52,7 @@ export function recordSierraErraticContacts(data: TerrainData, rocks: readonly M
  * Record shoreline boulders for both strong terrain contact AO puddles and tight waterline
  * plant pockets (sedge, ferns, lupines tucked against boulder bases, #762).
  */
-export function recordSierraShoreStoneContacts(data: TerrainData, list: readonly SierraShoreStone[]): void {
+export function recordSierraShoreStoneContacts(data: TerrainData, list: readonly ShoreBoulder[]): void {
   if (!isGlacialBasin(data)) return
   const index = new SceneryOccupancy<ShoreStoneFootprint>(data.size)
   for (const stone of list) {

@@ -10,10 +10,10 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { forestOccupancy, SPECIES } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, KIND_DESERT } from '../../src/world/terrain/settings'
-import { plantSierraErratics, sierraErraticClearsArrival } from '../../src/world/terrain/sierraErratics'
+import { plantGlacialErratics, glacialErraticClearsArrival } from '../../src/world/terrain/MarsRocks'
 import { SIERRA_BANK_THICKET_MAX, SIERRA_BANK_THICKET_SLOT, sierraBankThicketSites, sierraShoreOpen } from '../../src/world/terrain/sierraShore'
-import { plantSierraShoreStones, SIERRA_SHORE_BOULDER_CAP, SIERRA_SHORE_COBBLE_CAP, SIERRA_SHORE_SOLID_CAP } from '../../src/world/terrain/sierraShoreStoneLayout'
-import { buildShoreStoneGeometry, icosphereTriangles, SHORE_DETAIL, SierraShoreStones } from '../../src/world/terrain/SierraShoreStones'
+import { plantShoreBoulders, SHORE_BOULDER_CAP, SHORE_COBBLE_CAP, SHORE_SOLID_CAP } from '../../src/world/terrain/shoreBoulderLayout'
+import { buildShoreStoneGeometry, icosphereTriangles, SHORE_DETAIL, ShoreBoulders } from '../../src/world/terrain/ShoreBoulders'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
@@ -38,17 +38,17 @@ function sierra(seed: 1 | 373048): TerrainData {
 describe('Alpine lake shore stones', () => {
   it.each([1, 373048] as const)('crowds the waterline with seeded granite and keeps the lanes open on seed %i', seed => {
     const data = sierra(seed), sampler = new HeightSampler(data), frame = sierraBasinFrame(data)
-    const erratics = plantSierraErratics(data, sampler)
-    const stones = plantSierraShoreStones(data, sampler, erratics)
-    expect(stones).toEqual(plantSierraShoreStones(data, sampler, erratics))
+    const erratics = plantGlacialErratics(data, sampler)
+    const stones = plantShoreBoulders(data, sampler, erratics)
+    expect(stones).toEqual(plantShoreBoulders(data, sampler, erratics))
     const boulders = stones.filter(s => s.kind === 0), cobbles = stones.filter(s => s.kind === 1)
     expect(boulders.length).toBeGreaterThan(60)
-    expect(boulders.length).toBeLessThanOrEqual(SIERRA_SHORE_BOULDER_CAP)
+    expect(boulders.length).toBeLessThanOrEqual(SHORE_BOULDER_CAP)
     expect(cobbles.length).toBeGreaterThan(80)
-    expect(cobbles.length).toBeLessThanOrEqual(SIERRA_SHORE_COBBLE_CAP)
+    expect(cobbles.length).toBeLessThanOrEqual(SHORE_COBBLE_CAP)
     const solid = stones.filter(s => s.solid)
     expect(solid.length).toBeGreaterThan(0)
-    expect(solid.length).toBeLessThanOrEqual(SIERRA_SHORE_SOLID_CAP)
+    expect(solid.length).toBeLessThanOrEqual(SHORE_SOLID_CAP)
     expect(solid.every(s => s.rank === 0 && s.kind === 0)).toBe(true)
     // Half-submerged stones: their crowns stand out of the water and their bodies reach below it.
     const wading = boulders.filter(s => sampler.heightAt(s.x, s.z) < -0.1 && s.y + s.sy * 0.86 > 0.04)
@@ -57,7 +57,7 @@ describe('Alpine lake shore stones', () => {
     for (const s of stones) {
       expect(Object.values(s).filter(v => typeof v === 'number').every(Number.isFinite)).toBe(true)
       expect(sierraShoreOpen(s.x, s.z, frame)).toBe(false)
-      expect(sierraErraticClearsArrival(s.x, s.z, s.radius, frame)).toBe(true)
+      expect(glacialErraticClearsArrival(s.x, s.z, s.radius, frame)).toBe(true)
       // Never floating: the underside is below the ground at the stone's centre.
       expect(s.y - s.sy * 0.6).toBeLessThanOrEqual(sampler.heightAt(s.x, s.z))
       if (s.kind === 0) expect(forest.overlaps(s.x, s.z, s.radius, 0)).toBe(false)
@@ -68,12 +68,12 @@ describe('Alpine lake shore stones', () => {
   it('plants nothing on any other world', () => {
     const data = sierra(1)
     const desert = { ...data, settings: { ...data.settings, kind: KIND_DESERT } }
-    expect(plantSierraShoreStones(desert, new HeightSampler(desert))).toEqual([])
+    expect(plantShoreBoulders(desert, new HeightSampler(desert))).toEqual([])
     const older = { ...data, settings: { ...data.settings, alpineRelief: 3 } }
-    expect(plantSierraShoreStones(older, new HeightSampler(older))).toEqual([])
+    expect(plantShoreBoulders(older, new HeightSampler(older))).toEqual([])
     // A basin saved before revision 1 keeps its collision as it was.
     const saved = { ...data, settings: { ...data.settings, alpineRevision: 0 } }
-    expect(plantSierraShoreStones(saved, new HeightSampler(saved))).toEqual([])
+    expect(plantShoreBoulders(saved, new HeightSampler(saved))).toEqual([])
   })
 
   it('builds smooth welded stones in discrete levels and a valid shader', () => {
@@ -87,9 +87,9 @@ describe('Alpine lake shore stones', () => {
       geometry.dispose()
     }
     const group = new THREE.Group()
-    const stones = new SierraShoreStones(group)
+    const stones = new ShoreBoulders(group)
     const data = sierra(1), sampler = new HeightSampler(data)
-    stones.rebuild(plantSierraShoreStones(data, sampler), data.size)
+    stones.rebuild(plantShoreBoulders(data, sampler), data.size)
     const meshes = [...stones.precompileMeshes()]
     // One per form and detail present (four boulder forms in three details, two cobble details).
     expect(meshes.length).toBeGreaterThanOrEqual(8)
@@ -102,8 +102,8 @@ describe('Alpine lake shore stones', () => {
   it('draws every solid stone at the lowest share and leaves out the rest', () => {
     // A collider a vehicle can hit must never be one the level leaves undrawn.
     const data = sierra(373048), sampler = new HeightSampler(data)
-    const planted = plantSierraShoreStones(data, sampler)
-    const stones = new SierraShoreStones(new THREE.Group())
+    const planted = plantShoreBoulders(data, sampler)
+    const stones = new ShoreBoulders(new THREE.Group())
     stones.rebuild(planted, data.size)
     const drawnBoulders = () => {
       let n = 0
@@ -129,15 +129,15 @@ describe('Alpine lake shore stones', () => {
       const rocks = new MarsRocks(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), false)
       try {
         // The glacial erratics are unchanged by the revision; only the shore stones depend on it.
-        const planted = plantSierraErratics(data, sampler)
+        const planted = plantGlacialErratics(data, sampler)
         const erratics = planted.filter(r => r.solid).length
-        const shore = plantSierraShoreStones(data, sampler, planted).filter(s => s.solid).length
+        const shore = plantShoreBoulders(data, sampler, planted).filter(s => s.solid).length
         if (revision) expect(shore).toBeGreaterThan(40)
         else expect(shore).toBe(0)
         expect(rocks.solidPlanted).toBe(erratics + shore)
         expect(world.colliders.len()).toBe(rocks.solidPlanted)
         expect(rocks.obstacles()).toHaveLength(rocks.solidPlanted)
-        expect(rocks.shoreStones?.stats.solid ?? 0).toBe(shore)
+        expect(rocks.shoreBoulders?.stats.solid ?? 0).toBe(shore)
       } finally {
         rocks.dispose()
         world.free()
@@ -201,8 +201,8 @@ describe('Alpine lake shore stones', () => {
     geom.dispose()
 
     const data = sierra(373048), sampler = new HeightSampler(data)
-    const erratics = plantSierraErratics(data, sampler)
-    const stones = plantSierraShoreStones(data, sampler, erratics)
+    const erratics = plantGlacialErratics(data, sampler)
+    const stones = plantShoreBoulders(data, sampler, erratics)
     const boulders = stones.filter(s => s.kind === 0)
     const hero = boulders.reduce((a, b) => (b.radius > a.radius ? b : a))
     // Hero headland granite boulders span at least 3.5 m across (radius >= 1.75 m).

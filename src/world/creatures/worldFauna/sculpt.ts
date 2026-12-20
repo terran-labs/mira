@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { useRoughEnvironment } from '../vegBlend'
+import { useRoughEnvironment } from '../../terrain/vegBlend'
 import type { FaunaBatch } from './batch'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color

@@ -81,7 +81,8 @@ import { carrySeamShift, resetSeamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
-import { SierraOutcroppings } from './SierraOutcroppings'
+import { TerrainOutcroppings } from './TerrainOutcroppings'
+import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
@@ -90,9 +91,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { isGlacialBasin, isSierra } from './sierraBasin'
-import { createSierraFauna, sierraCover } from './sierraFauna'
-import { sierraBasinFrame } from './sierraBasinFrame'
+import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
+import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
@@ -237,11 +237,11 @@ export class ProceduralTerrain implements Terrain {
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
   }
-  private fauna?: ReturnType<typeof createSierraFauna>
+  private fauna?: WorldFaunaHandle
 
   private refreshFauna(): void {
     this.fauna?.dispose()
-    if (!isSierra(this.data)) {
+    if (!hasWorldFaunaRecipe(this.data)) {
       this.fauna = undefined
       return
     }
@@ -250,18 +250,16 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.marsRocks.obstacles()) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    for (const o of this.sierraOutcroppings?.obstacles() ?? []) {
+    for (const o of this.outcroppings?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    this.fauna = createSierraFauna(
-      this.game,
-      (x, z) => this.sampler.heightAt(x, z),
-      (x, z) => this.liquidHeightAt(x, z),
-      isGlacialBasin(this.data),
-      (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
-      sierraBasinFrame(this.data),
-      sierraCover(this.sampler),
-    )
+    this.fauna = createWorldFauna({
+      data: this.data,
+      game: this.game,
+      sampler: this.sampler,
+      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+    })
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -289,8 +287,8 @@ export class ProceduralTerrain implements Terrain {
   readonly succulents: SucculentGroves
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
-  /** Monumental 3D instanced Yosemite granite outcroppings on Alpine revision 1 (#762). */
-  readonly sierraOutcroppings: SierraOutcroppings
+  /** Monumental 3D instanced biome terrain outcroppings (#762). */
+  readonly outcroppings: TerrainOutcroppings
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
@@ -469,7 +467,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
-    this.sierraOutcroppings = game.add(new SierraOutcroppings(game.scene, game.world, this.sampler, game.camera, true), 'Sierra granite outcroppings')
+    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
@@ -641,7 +639,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.succulents.syncColliders(px, pz, otherBodies)
     this.marsRocks.syncColliders(px, pz, otherBodies)
-    this.sierraOutcroppings.syncColliders(px, pz, otherBodies)
+    this.outcroppings.syncColliders(px, pz, otherBodies)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
     this.partBodies.length = 0
     this.partBodies.push(f.player.body, ...otherBodies)
@@ -739,7 +737,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   isFreshwaterSea(): boolean {
-    return isGlacialBasin(this.data)
+    return hasGlacialBasin(this.data)
   }
 
   /**
@@ -1104,7 +1102,7 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.rebuild()
       this.succulents.rebuild()
       this.marsRocks.rebuild()
-      this.sierraOutcroppings.rebuild()
+      this.outcroppings.rebuild()
       this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
@@ -1781,7 +1779,7 @@ export class ProceduralTerrain implements Terrain {
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
-    const outcroppingsOn = this.sierraOutcroppings.active
+    const outcroppingsOn = this.outcroppings.active
     if (
       this.version === this.staticObstacleVer
       && archesOn === this.staticObstacleArches
@@ -1845,7 +1843,7 @@ export class ProceduralTerrain implements Terrain {
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
     }
     if (outcroppingsOn) {
-      const outcrops = this.sierraOutcroppings.obstacles()
+      const outcrops = this.outcroppings.obstacles()
       for (let i = 0; i < outcrops.length; i++) obs.push(outcrops[i])
     }
     this.staticObstacleCache = obs
@@ -1866,7 +1864,7 @@ export class ProceduralTerrain implements Terrain {
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
-    const outcroppingsOn = this.sierraOutcroppings.active
+    const outcroppingsOn = this.outcroppings.active
     if (
       !this.solidObstacleGrid
       || this.solidObstacleGridVer !== this.version
@@ -1878,7 +1876,7 @@ export class ProceduralTerrain implements Terrain {
         this.data,
         springs,
         rocksOn ? this.marsRocks.obstacles() : undefined,
-        outcroppingsOn ? this.sierraOutcroppings.obstacles() : undefined,
+        outcroppingsOn ? this.outcroppings.obstacles() : undefined,
       )
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
@@ -1917,7 +1915,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches.setDrawDistance(objFar)
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
-    this.sierraOutcroppings.setDrawDistance(wideDraw)
+    this.outcroppings.setDrawDistance(wideDraw)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
     this.look.setDetail(quality.detail)
@@ -2077,7 +2075,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.grottos)
     this.game.remove(this.succulents)
     this.game.remove(this.marsRocks)
-    this.game.remove(this.sierraOutcroppings)
+    this.game.remove(this.outcroppings)
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()

@@ -1,17 +1,14 @@
 /**
- * Draws the Alpine lake's shore granite (issue 762): monumental sculptural shoreline boulders,
- * wading stones in the shallows and dark wet cobble aprons planted by sierraShoreStoneLayout.ts.
+ * Draws biome shoreline granite boulders, wading stones in the shallows, and dark wet cobble
+ * aprons planted by `shoreBoulderLayout.ts` (issue 762).
  *
  * Smooth welded shapes, instanced per 96 m block of ground: boulders (fine within near reach,
  * coarse to mid distance, far beyond) and cobbles (fine within 28 m, coarse to 90 m, nothing
  * beyond). Discrete levels of detail, switched per block; nothing is built in play.
  * Which stones draw is an instance count: each block's stones are sorted by rank and draw while
- * their rank is at or under `terrain.sierraShoreStones` (a PRESET_TABLE row), so a stone a level
+ * their rank is at or under the quality preset's shore-stone share, so a stone a level
  * leaves out costs nothing and a change of level builds nothing. Solid stones have rank 0 and
- * draw at every level, so what a vehicle hits is always seen. `terrain.sierraShoreNear` sets how
- * close a boulder must be for its fine form; at phone Minimal it is 0, coarse forms only.
- * The surface is weathered Sierra grey granite with strong ground-seam contact AO and a dark
- * glossy wet waterline rim.
+ * draw at every level, so what a vehicle hits is always seen.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cameraViewMatrix, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3, vec4 } from 'three/tsl'
@@ -25,7 +22,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { perlin, smoothstep } from './noise'
 import { ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrPackVersion, pbrRocksActive, pbrShoreBoulderSurface } from './pbrTerrainPacks'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import type { ShoreForm, SierraShoreStone } from './sierraShoreStoneLayout'
+import type { ShoreBoulder, ShoreForm } from './shoreBoulderLayout'
 
 export const SHORE_BLOCK = 96
 export const SHORE_BOULDER_NEAR = 60
@@ -159,14 +156,14 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: Shore
  */
 export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
-  material.name = 'Sierra shore granite'
+  material.name = 'Shore granite boulders'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.89)
 
   const p = positionWorld
   const ny = normalWorld.y
   const stoneAo = attribute('aStoneAo', 'float')
-  const distance = cameraPosition.distance(p).toVarying('vSierraShoreStoneDistance')
+  const distance = cameraPosition.distance(p).toVarying('vShoreBoulderDistance')
   const near = float(1).sub(nodeSmoothstep(12, 58, distance))
 
   // Macro warm-vs-cool granite variation across neighbouring boulders (silver-grey to weathered taupe-grey).
@@ -262,7 +259,7 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
     }
     material.needsUpdate = true
   }
-  material.customProgramCacheKey = () => pbrRocksActive('alpine') ? `sierra-shore-granite:pbr${pbrPackVersion('alpine')}` : 'sierra-shore-granite'
+  material.customProgramCacheKey = () => pbrRocksActive('alpine') ? `shore-boulders:pbr${pbrPackVersion('alpine')}` : 'shore-boulders'
   applyMode()
   const stopPbrReady = onPbrRocksReady((packId) => {
     if (packId === 'alpine' && pbrRocksActive('alpine')) material.needsUpdate = true
@@ -292,14 +289,14 @@ interface Block {
 }
 
 /** Counts for the current world, for tests and the report. */
-export interface ShoreStoneStats {
+export interface ShoreBoulderStats {
   boulders: number
   cobbles: number
   solid: number
   blocks: number
 }
 
-export class SierraShoreStones {
+export class ShoreBoulders {
   readonly group = new THREE.Group()
   private readonly boulderGeometries = Array.from({ length: SHORE_FORMS }, (_, form) => ({
     fine: buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0, form as ShoreForm),
@@ -318,10 +315,10 @@ export class SierraShoreStones {
   private farSq = 260 * 260
   private lastShare = NaN
   private lastNear = NaN
-  stats: ShoreStoneStats = { boulders: 0, cobbles: 0, solid: 0, blocks: 0 }
+  stats: ShoreBoulderStats = { boulders: 0, cobbles: 0, solid: 0, blocks: 0 }
 
   constructor(parent: THREE.Object3D) {
-    this.group.name = 'sierra-shore-stones'
+    this.group.name = 'shore-boulders'
     freezeMatrix(this.group)
     parent.add(this.group)
     this.material = createShoreBoulderMaterial()
@@ -337,10 +334,10 @@ export class SierraShoreStones {
     this.lastCamX = NaN
   }
 
-  rebuild(stones: readonly SierraShoreStone[], size: number): void {
+  rebuild(stones: readonly ShoreBoulder[], size: number): void {
     this.clear()
     this.size = size
-    const byBlock = new Map<number, { bx: number; bz: number; boulders: SierraShoreStone[][]; cobbles: SierraShoreStone[] }>()
+    const byBlock = new Map<number, { bx: number; bz: number; boulders: ShoreBoulder[][]; cobbles: ShoreBoulder[] }>()
     for (const stone of stones) {
       const bx = Math.floor(stone.x / SHORE_BLOCK), bz = Math.floor(stone.z / SHORE_BLOCK)
       const key = (bx + 32768) * 65536 + (bz + 32768)
@@ -357,7 +354,7 @@ export class SierraShoreStones {
       const group = new THREE.Group()
       group.position.set(cx, 0, cz)
       const block: Block = { group, boulders: [], x: cx, z: cz, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
-      const build = (unsorted: SierraShoreStone[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean): Lods => {
+      const build = (unsorted: ShoreBoulder[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean): Lods => {
         // Ascending rank, so the stones a level draws are always the first `count` instances.
         const list = [...unsorted].sort((a, b) => a.rank - b.rank)
         const ranks = new Float32Array(list.length)
@@ -381,7 +378,7 @@ export class SierraShoreStones {
           mesh.computeBoundingSphere()
           mesh.castShadow = shadows && mesh === fine
           // Keep receiveShadow consistent across boulders, far boulders, and cobbles so mobile
-          // compiles ONE Sierra shore granite pipeline instead of two.
+          // compiles ONE shore granite pipeline instead of two.
           mesh.receiveShadow = true
           mesh.visible = false
           freezeMatrix(mesh)
@@ -389,7 +386,7 @@ export class SierraShoreStones {
         }
         return { fine, coarse, ranks }
       }
-      const allBoulders: SierraShoreStone[] = []
+      const allBoulders: ShoreBoulder[] = []
       boulders.forEach((list, form) => {
         const g = this.boulderGeometries[form]
         if (list.length) {

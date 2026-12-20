@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/terrain/sierraFauna/speciesSmall'
-import { sierraCover } from '../../src/world/terrain/sierraFauna/cover'
+import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 
 // What a player would see as a bug in Alpine's small animals (#762): one that stands on its
@@ -16,7 +16,7 @@ it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sie
   const plan = planCreatures(world, groups)
   const late = planCreatures(world, groups)
   // Favouring short grass never costs a group its round, and two players still agree on it.
-  const cover = sierraCover(sampler)
+  const cover = worldFaunaCover(sampler)
   expect(cover, 'a Sierra meadow to read').toBeDefined()
   const covered = planCreatures({ ...world, cover }, groups)
   expect(planCreatures({ ...world, cover }, groups), 'the same covered plan twice').toEqual(covered)

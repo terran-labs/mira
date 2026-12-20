@@ -8,17 +8,17 @@
  * density and draw distance sliders change what is drawn, never what this returns.
  */
 import { wrapCoord } from '../../../../shared/wrap'
-import { alpineForestFloorSampler } from '../forest'
-import { sierraMeadowGrass } from '../groundcover'
-import { smoothstep } from '../noise'
-import type { HeightSampler } from '../sampler'
-import { terrainFloraSeed } from '../settings'
-import { makeSierraShoreField } from '../sierraShore'
-import { sierraBasinFrame } from '../sierraBasinFrame'
-import { sierraForestActive } from '../sierraForest'
+import { alpineForestFloorSampler } from '../../terrain/forest'
+import { sierraMeadowGrass } from '../../terrain/groundcover'
+import { smoothstep } from '../../terrain/noise'
+import type { HeightSampler } from '../../terrain/sampler'
+import { terrainFloraSeed } from '../../terrain/settings'
+import { makeSierraShoreField } from '../../terrain/sierraShore'
+import { sierraBasinFrame } from '../../terrain/sierraBasinFrame'
+import { sierraForestActive } from '../../terrain/sierraForest'
 
-/** 0 bare or shingle to 1 a lush, tall sward; undefined where the world grows no Sierra floor. */
-export function sierraCover(sampler: HeightSampler): ((x: number, z: number) => number) | undefined {
+/** 0 bare or shingle to 1 a lush, tall sward; undefined where the world grows no meadow floor. */
+export function worldFaunaCover(sampler: HeightSampler): ((x: number, z: number) => number) | undefined {
   const floorAt = alpineForestFloorSampler(sampler)
   if (!floorAt) return
   const data = sampler.data

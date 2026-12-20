@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import type { Coat, Paint } from './sculpt'
-import type { LegSpec } from '../../creatures/plan'
-import type { CreatureRig, LegJoints } from '../../creatures/rig'
+import type { LegSpec } from '../plan'
+import type { CreatureRig, LegJoints } from '../rig'
 import { Sculpt, joint, sides, color, mix, smooth } from './sculpt'
 
 const cream = color(0xe7d6b8), black = color(0x2e221d), ivory = color(0xf3e5c9)

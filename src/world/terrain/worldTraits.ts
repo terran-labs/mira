@@ -9,7 +9,9 @@
  * were, so saved worlds of every revision keep their behaviour.
  */
 import type { TerrainData } from './generate'
-import { isGlacialBasin, isSierra } from './sierraBasin'
+import { LOOK_MARS, marsRealismActive } from './marsRegolith'
+import { alpineRevision } from './settings'
+import { isGlacialBasin, isGlacialLandform, isSierra } from './sierraBasin'
 
 type WorldSettings = Pick<TerrainData, 'settings'>
 
@@ -42,4 +44,29 @@ export function usesGlacialDaylight(data: WorldSettings): boolean {
 /** A lake bed takes the glacial basin's shore style (bright riparian crowns, headland willows). */
 export function usesGlacialLakeBed(data: WorldSettings): boolean {
   return isGlacialBasin(data)
+}
+
+/** The world uses basaltic regolith float rocks (Mars realism). */
+export function hasBasaltRegolith(data: WorldSettings, marsRealism: number): boolean {
+  return Math.round(data.settings.look) === LOOK_MARS && marsRealismActive(data.settings.look, marsRealism)
+}
+
+/** The world has a glacial freshwater basin (Alpine relief 4). */
+export function hasGlacialBasin(data: WorldSettings): boolean {
+  return isGlacialBasin(data)
+}
+
+/** The world has the full glacial granite mountain landform (revision >= 1, 2048 m+). */
+export function hasGlacialLandform(data: Pick<TerrainData, 'settings' | 'size'>): boolean {
+  return isGlacialLandform(data)
+}
+
+/** The world hosts wet shoreline granite boulders and cobbles (revision >= 1 glacial shore). */
+export function hasGlacialShoreBoulders(data: WorldSettings): boolean {
+  return isGlacialBasin(data) && alpineRevision(data.settings) >= 1
+}
+
+/** The world hosts deterministic Alpine valley fauna herds and shore residents. */
+export function hasAlpineFaunaHabitat(data: WorldSettings): boolean {
+  return isSierra(data)
 }

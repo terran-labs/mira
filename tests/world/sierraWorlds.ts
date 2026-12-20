@@ -5,11 +5,11 @@
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
-import { plantSierraShoreStones } from '../../src/world/terrain/sierraShoreStoneLayout'
+import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
+import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
-import { padKeepOut } from '../../src/world/terrain/sierraFauna/species'
+import { padKeepOut } from '../../src/world/creatures/worldFauna/species'
 import type { CreatureWorld } from '../../src/world/creatures/plan'
 
 export const SIERRA_SEEDS = [373048, 1, 4242, 90210] as const
@@ -28,8 +28,8 @@ export function sierraWorld(seed: number, revision: number) {
   // The forest, the erratics and the shore boulders all follow the frame, so at both revisions
   // routes are judged against every trunk and solid rock (shore boulders exist from revision 1).
   const trees = forestOccupancy(terrain)
-  const erratics = plantSierraErratics(terrain, sampler)
-  const rocks = [...erratics, ...plantSierraShoreStones(terrain, sampler, erratics)].filter(rock => rock.solid)
+  const erratics = plantGlacialErratics(terrain, sampler)
+  const rocks = [...erratics, ...plantShoreBoulders(terrain, sampler, erratics)].filter(rock => rock.solid)
   const inRock = (x: number, z: number, r: number) => rocks.some(rock => Math.hypot(rock.x - x, rock.z - z) < rock.radius + r)
   // The same disc test the game's mount gives the planner (ProceduralTerrain.ts).
   const world: CreatureWorld = {

@@ -1,30 +1,30 @@
 /**
- * Alpine Yosemite granite outcropping recipe (`SIERRA_OUTCROP_RECIPE`) and `SierraOutcroppings`
- * adapter over Mira's biome-agnostic spherical `TerrainOutcroppings` engine (#762).
+ * Core biome outcropping recipes (`DEFAULT_OUTCROP_RECIPES`) over Mira's biome-agnostic
+ * spherical `TerrainOutcroppings` engine (#762).
  *
- * Builds four sculpted, smoothly welded granite archetypes (zero flat-faceted low-poly
- * triangles, docs/ART-STYLE.md) sharing ONE world-space triplanar TSL material (live-wired
- * into the shared 1-binding 8-layer Alpine KTX2 PBR array with procedural fallback):
+ * Includes Alpine's granite outcropping recipe (`ALPINE_OUTCROP_RECIPE`), building four
+ * sculpted, smoothly welded granite archetypes (zero flat-faceted low-poly triangles,
+ * docs/ART-STYLE.md) sharing ONE world-space triplanar TSL material (live-wired into the
+ * shared 1-binding 8-layer Alpine KTX2 PBR array with procedural fallback):
  *
- *   0 — Broad buttress rib / cliff promontory (steep valley & far-side massif walls)
- *   1 — Blocky Yosemite monolith / stepped tabular crag (flanks & upper shoulders)
- *   2 — Hillside granite outcrop shelf / hogback (drivable forested slopes & meadows)
- *   3 — Low angular cliff shoulder / talus bastion (wall-to-treeline transition)
+ *   0: Broad buttress rib / cliff promontory (steep valley & far-side massif walls)
+ *   1: Blocky Yosemite monolith / stepped tabular crag (flanks & upper shoulders)
+ *   2: Hillside granite outcrop shelf / hogback (drivable forested slopes & meadows)
+ *   3: Low angular cliff shoulder / talus bastion (wall-to-treeline transition)
  *
  * Full-planet 2,048 x 2,048 m coverage:
- *   - Strictly gated to Alpine revision >= 1 (`isGlacialLandform`); revision 0 returns `[]`.
+ *   - Strictly gated to Alpine revision >= 1 (`hasGlacialLandform`); revision 0 returns `[]`.
  *   - Band A preserves opening-view cliff framing across the lake; Band B frames near-valley
  *     hillsides; Band C stratifies across the ENTIRE `[-size/2, size/2)` wrapping planet
  *     (12 x 12 shuffled cells) so all 4 quadrants, the backdrop range, cross range, far-side
- *     massifs and antipode (~1,024–1,448 m from the lake) carry grounded monumental granite
- *     outcroppings (~140–180 total, spherically horizon-culled by `TerrainOutcroppings`).
+ *     massifs and antipode (~1,024-1,448 m from the lake) carry grounded monumental granite
+ *     outcroppings (~140-180 total, spherically horizon-culled by `TerrainOutcroppings`).
  */
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, color, float, max, mix, normalView, normalWorld,
   positionView, positionWorld, smoothstep as nodeSmoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
-import type RAPIER from '@dimforge/rapier3d-compat'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { fastNoise3 } from '../../core/shaderF16'
@@ -42,20 +42,19 @@ import {
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
-import { isGlacialLandform } from './sierraBasin'
 import { sierraBasinFrame } from './sierraBasinFrame'
-import { homeIn, SIERRA_DEER_FAMILY } from './sierraFauna/species'
-import { SIERRA_SMALL_GROUPS } from './sierraFauna/speciesSmall'
+import { homeIn, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
 import { sierraWildlifeClear } from './sierraForest'
 import {
-  OUTCROP_ARCHETYPES, TerrainOutcroppings,
+  OUTCROP_ARCHETYPES,
   type OutcropArchetype, type OutcropMaterialBundle as CoreOutcropMaterialBundle,
   type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { hasGlacialLandform } from './worldTraits'
 
-export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats }
-export type SierraOutcropping = TerrainOutcropping
+export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
 
 /** Planet-wide cap across the 2,048 x 2,048 m spherical Alpine world (horizon-culled per frame). */
 export const OUTCROP_MAX_INSTANCES = 180
@@ -466,8 +465,8 @@ function buildTreeGrid(trees: Float32Array, size: number) {
  * Deterministic full-planet (2,048 x 2,048 m wrapping sphere) placement of monumental 3D granite
  * outcroppings for Alpine revision 1. Strictly returns `[]` for revision 0 and non-Alpine worlds.
  */
-export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSampler): SierraOutcropping[] {
-  if (!isGlacialLandform(data)) return []
+export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
+  if (!hasGlacialLandform(data)) return []
 
   const seed = subSeed(data.seed, 7629)
   const size = data.size
@@ -478,7 +477,7 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
   const treeClear = buildTreeGrid(data.trees, size)
   const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(frame, g))
   const caverns = data.caverns ?? []
-  const out: SierraOutcropping[] = []
+  const out: TerrainOutcropping[] = []
   const normal = { x: 0, y: 1, z: 0 }
 
   const padMinDist = Math.max(frame.pad.keepOut + 15, frame.pad.radius)
@@ -495,7 +494,7 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
     minY: number, maxY: number,
     minNy: number, maxNy: number,
     checkTrees: boolean,
-  ): SierraOutcropping | null {
+  ): TerrainOutcropping | null {
     if (out.length >= OUTCROP_MAX_INSTANCES) return null
     const x = wrapCoord(rawX, size)
     const z = wrapCoord(rawZ, size)
@@ -585,7 +584,7 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
     const solid = (archetype === 2 || archetype === 3) && centerY < 145 && normal.y >= 0.56
     const topY = y + sy * 1.06
 
-    const item: SierraOutcropping = {
+    const item: TerrainOutcropping = {
       x, y, z, sx, sy, sz, yaw, pitch, roll, radius, archetype, solid,
       footMinY, footMaxY, skirtBottomY, topY,
     }
@@ -676,7 +675,7 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
         const yaw = downhillYaw + (unit(bits, 22) - 0.5) * 0.9
 
         const roll = unit(bits, 4)
-        let placed: SierraOutcropping | null = null
+        let placed: TerrainOutcropping | null = null
         if (h >= 38 && normal.y >= 0.48 && normal.y <= 0.88) {
           // High cliff shoulders, far-side massifs & backdrop ranges: buttress spurs & monolith crags.
           const arch: OutcropArchetype = roll < 0.52 ? 0 : 1
@@ -705,33 +704,16 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
   return out
 }
 
-/** Alpine revision >= 1 Yosemite granite recipe for `TerrainOutcroppings`. */
-export const SIERRA_OUTCROP_RECIPE: OutcropRecipe = {
-  id: 'alpine-sierra-granite',
-  groupName: 'sierra-granite-outcroppings',
-  meshPrefix: 'sierra-outcrop',
-  matches: (data: TerrainData) => isGlacialLandform(data),
-  plant: plantSierraOutcroppings,
+/** Alpine revision >= 1 granite outcropping recipe for `TerrainOutcroppings`. */
+export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
+  id: 'alpine-granite',
+  groupName: 'alpine-granite-outcroppings',
+  meshPrefix: 'alpine-outcrop',
+  matches: (data: TerrainData) => hasGlacialLandform(data),
+  plant: plantAlpineOutcroppings,
   buildGeometry: buildOutcropGeometry,
   createMaterial: createOutcropMaterial,
 }
 
 /** Registered biome outcropping recipes; future biomes append here without changing core engine code. */
-export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [SIERRA_OUTCROP_RECIPE]
-
-/**
- * Thin Alpine/default adapter over `TerrainOutcroppings` so existing imports and tests keep working
- * while running on the biome-agnostic spherical engine.
- */
-export class SierraOutcroppings extends TerrainOutcroppings {
-  constructor(
-    scene: THREE.Scene,
-    world: RAPIER.World,
-    sampler: HeightSampler,
-    camera: THREE.Camera,
-    streamColliders = false,
-    recipes: readonly OutcropRecipe[] = DEFAULT_OUTCROP_RECIPES,
-  ) {
-    super(scene, world, sampler, camera, recipes, streamColliders)
-  }
-}
+export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [ALPINE_OUTCROP_RECIPE]

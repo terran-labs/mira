@@ -57,7 +57,7 @@ export const CREATURE_TRIP_MAX = 60
  */
 export const CREATURE_LIVE_PER_PERSON = 3
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
-// terrain/sierraFauna) and the room that checks the person concerned is really there.
+// creatures/worldFauna) and the room that checks the person concerned is really there.
 /** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */
 export const VISIT_KEEPS = 3.2
 export const VISIT_NEAR = 4.5, VISIT_FAR = 14

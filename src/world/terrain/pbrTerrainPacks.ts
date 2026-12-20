@@ -655,7 +655,7 @@ export function pbrBoulderSurface(p: GroundNode, normal: GroundNode, shore: bool
 
 /**
  * Triplanar KTX2 PBR shading for monumental grounded Alpine shoreline granite boulders and
- * cobbles (`SierraShoreStones.ts`, #762). Reuses the shared 1-binding 8-layer Alpine KTX2 array
+ * cobbles (`ShoreBoulders.ts`, #762). Reuses the shared 1-binding 8-layer Alpine KTX2 array
  * (Layers 0/1/4/5 + subtle Layer 3 lichen) with `#784` seam-shifted UVs while preserving
  * per-vertex base contact AO (`aStoneAo`), dark glossy wet waterline collar, and capillary-damp zone.
  */
@@ -726,7 +726,7 @@ export function pbrShoreBoulderSurface(p: GroundNode, normal: GroundNode, stoneA
 }
 
 /**
- * Triplanar KTX2 PBR shading for monumental 3D Yosemite granite outcroppings (`SierraOutcroppings.ts`, #762).
+ * Triplanar KTX2 PBR shading for monumental 3D granite outcroppings (`TerrainOutcroppings.ts` / `outcropRecipes.ts`, #762).
  * Reuses the shared 1-binding 8-layer Alpine KTX2 array (Layers 0/1 albedo + 4/5 normal/roughness + subtle
  * Layer 3 lichen/soil hint) with `#784` seam-shifted UVs and zero extra downloads or VRAM.
  * Matches `pbrAlpineTerrainSurface` cliff tones so 3D spurs, monoliths and hillside shelves knit seamlessly
