@@ -34,7 +34,6 @@ import { CaveFindsObject, createCaveFindMaterial, planCaveFinds } from './caveFi
 import { createGrottoEasterEggMesh, grottoEasterEggPlacement } from './grottoEasterEggs'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
-import { isSierra } from '../sierraBasin'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
@@ -352,7 +351,11 @@ export class Caverns implements System {
     const useCaveRock = terrainClipmap.value > 0 && !outletPilot
     const useCavityAO = terrainCavityAO.value > 0.5
     const receiveShadow = !isMobile
-    const meshGround = isSierra(this.sampler.data) && !outletPilot ? this.groundMaterial() : null
+    // Every world's carved caverns wear the terrain's own ground graph on their floor and outer rock
+    // (the clipmap's material, as insets: one shared pipeline), so a cave's rim matches its hill's
+    // texture, shadow and fog on every planet (#762). Without a clipmap the provider gives null and
+    // the cave keeps its own rock material. A spring outlet's pilot keeps its own.
+    const meshGround = !outletPilot ? this.groundMaterial() : null
     const ground = meshGround
       ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
       : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)

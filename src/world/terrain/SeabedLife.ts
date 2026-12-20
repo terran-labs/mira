@@ -48,7 +48,7 @@ import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
-import { isGlacialBasin } from './sierraBasin'
+import { hasMarineEcosystem, isFreshwaterWorld } from './worldTraits'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -388,7 +388,7 @@ export function buildSeabedLifeLayout(
   const weedSeed = subSeed(data.seed, 95)
   const lanternSeed = subSeed(data.seed, 97)
   const look = Math.round(data.settings.look)
-  const freshWater = isGlacialBasin(data)
+  const freshWater = isFreshwaterWorld(data)
   const tropical = look === 3
   const iceLook = look === 4
 
@@ -2201,7 +2201,7 @@ export class SeabedLife implements System {
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const invWorldSizeU = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => 1 / this.worldSizeVal)
     // Grass and fish keep their natural colours. The sea's emission returns on world changes.
-    const marineGlowScale = () => isGlacialBasin(sampler.data) ? 0 : Math.max(0, Math.min(2, waterKelpGlow.value))
+    const marineGlowScale = () => !hasMarineEcosystem(sampler.data) ? 0 : Math.max(0, Math.min(2, waterKelpGlow.value))
     const kelpGlowU = uniform(marineGlowScale()).setGroup(renderGroup).onRenderUpdate(marineGlowScale)
     // Where the full kelp form starts and finishes its way to the plain one (metres from the
     // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.

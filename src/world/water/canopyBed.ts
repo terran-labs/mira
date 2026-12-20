@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { SPECIES, TREE_STRIDE } from '../terrain/forest'
-import { isGlacialBasin } from '../terrain/sierraBasin'
+import { usesGlacialLakeBed } from '../terrain/worldTraits'
 import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../terrain/sierraForest'
 import { sierraBasinFrame } from '../terrain/sierraBasinFrame'
 import { hash2 } from '../terrain/noise'
@@ -8,7 +8,7 @@ import { riparianKindFor } from '../terrain/conifers/riparianPlanting'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
-export type SierraCanopy = Pick<TerrainData, 'size' | 'trees' | 'settings'> & Partial<Pick<TerrainData, 'seed' | 'treeOriginalSlots'>>
+export type CanopyWorld = Pick<TerrainData, 'size' | 'trees' | 'settings'> & Partial<Pick<TerrainData, 'seed' | 'treeOriginalSlots'>>
 
 function crownAt(dx: number, dz: number, inverseRadius2: number): number {
   return Math.max(0, 1 - (dx * dx + dz * dz) * inverseRadius2)
@@ -24,11 +24,15 @@ function filteredPeak(x: number, z: number, inverseRadius2: number): number {
 }
 
 /**
+ * The water bed with the shore's tree crowns over it (#762): any world with trees, so a surface whose
+ * shader reads it reflects the crowns of its own shore. Today the mountain lake's does
+ * (alpineLakeLook.ts); the open sea's does not read it yet.
+ *
  * R is the untouched bed. G is the tapered crown height from the actual generated trees, negative
  * under a riparian broadleaf (riparianPlanting.ts: aspen, cottonwood, willow) so the lake reflects
  * those crowns bright green rather than as dark conifers (alpineLakeLook.ts, landscape()).
  */
-export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial: boolean) => void) {
+export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: boolean) => void) {
   let bed: WaterBed | undefined
   let packed: THREE.DataTexture | undefined
   const release = () => { packed?.dispose(); packed = undefined }
@@ -39,11 +43,11 @@ export function createSierraCanopyBed(bind: (texture: THREE.DataTexture, glacial
       bed = next
       bind(next.texture, false)
     },
-    setCanopy(data: SierraCanopy) {
+    setCanopy(data: CanopyWorld) {
       release()
       if (!bed) return
       // Bed style follows the adopted terrain even on a treeless shore.
-      const glacial = data.size === bed.size && isGlacialBasin(data)
+      const glacial = data.size === bed.size && usesGlacialLakeBed(data)
       bind(bed.texture, glacial)
       if (data.size !== bed.size || !data.settings.treeCover || !data.trees.length) return
       const { width, height, data: native } = bed.texture.image

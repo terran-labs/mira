@@ -1,8 +1,8 @@
-// #762 atlas channel B: road distance in whole 1/16 m steps plus the Sierra forest canopy as its
-// fraction (clipmapField.ts layout table, canopyCover.ts). What must stay true: the decode returns
-// road distance to 1/32 m and canopy to 1e-3 on any cell; off the Sierra forest canopy is 0, so other
-// worlds change only by the road quantisation; on a Sierra world groves carry canopy and open
-// meadow does not.
+// #762 atlas channel B: road distance in whole 1/16 m steps plus the forest canopy as its fraction
+// (clipmapField.ts layout table, canopyCover.ts). What must stay true: the decode returns road
+// distance to 1/32 m and canopy to 1e-3 on any cell; a treeless world carries no canopy, so it
+// changes only by the road quantisation; on a forested world, Sierra or not, groves carry canopy
+// and open meadow does not.
 import { describe, expect, it } from 'vitest'
 import { applyWorldLink } from '../../src/world/planets'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
@@ -12,6 +12,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { hasMountainLakeWater } from '../../src/world/terrain/worldTraits'
 
 describe('atlas road and canopy channel (#762)', () => {
   it('decodes road distance to 1/32 m and canopy to 1e-3 on random cells', () => {
@@ -28,12 +29,31 @@ describe('atlas road and canopy channel (#762)', () => {
     expect(unpackRoadCanopy(packRoadCanopy(-3, -1))).toEqual({ road: 0, canopy: 0 })
   })
 
-  it('carries no canopy off the Sierra forest', () => {
+  it('carries no canopy on a treeless world', () => {
     applyPlanet('volcanic', 7, { source: 'preset' })
-    const data = generateTerrain(7, currentTerrainSettings(), { size: 1024 })
+    const generated = generateTerrain(7, currentTerrainSettings(), { size: 1024 })
+    const data = { ...generated, trees: new Float32Array(0) }
     expect(bakeCanopyCover(data)).toBeNull()
     const rgba = packClipmap(data)
     for (let k = 2; k < rgba.length; k += 4) expect(rgba[k] - Math.floor(rgba[k])).toBe(0)
+  })
+
+  it('puts canopy under the trees of a world that is not the Sierra (#762, core)', () => {
+    applyPlanet('volcanic', 7, { source: 'preset' })
+    const generated = generateTerrain(7, currentTerrainSettings(), { size: 1024 })
+    expect(hasMountainLakeWater(generated)).toBe(false)
+    // Three conifers at unit scale on an otherwise bare world: canopy under each, none far away.
+    const trees = new Float32Array(3 * TREE_STRIDE)
+    ;[[0, 0], [100, -60], [-220, 140]].forEach(([x, z], i) => {
+      trees.set([x, 0, z, 1, SPECIES.conifer], i * TREE_STRIDE)
+    })
+    const data = { ...generated, trees }
+    const canopy = bakeCanopyCover(data)!
+    expect(canopy).not.toBeNull()
+    const n = data.resolution - 1, half = data.size / 2
+    const at = (x: number, z: number) => canopy[Math.floor((z + half) / data.cell) * n + Math.floor((x + half) / data.cell)]
+    for (const [x, z] of [[0, 0], [100, -60], [-220, 140]]) expect(at(x, z), `under the tree at ${x}, ${z}`).toBeGreaterThan(0)
+    expect(at(300, 300)).toBe(0)
   })
 
   it('puts canopy under Sierra groves and none on open ground', () => {

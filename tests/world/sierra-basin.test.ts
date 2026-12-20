@@ -10,7 +10,7 @@ import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierr
 import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
 import { buildBedTexture } from '../../src/world/water/bed'
-import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
+import { createCanopyBed } from '../../src/world/water/canopyBed'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -34,7 +34,7 @@ it('reflects the planted tree species without changing the underwater relief or 
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: Float32Array.from({ length: 81 }, (_, i) => i - 40) }, 0)
   let bound = bed.texture
-  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const canopy = createCanopyBed(texture => { bound = texture })
   const original = new Uint16Array(bed.texture.image.data as Uint16Array)
   const trees = new Float32Array([
     -8, 2, 0, 1, SPECIES.alpineFir,
@@ -63,7 +63,7 @@ it('uses glacial gravel on a treeless shore and clears it when the bed or terrai
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)
   let glacial = false
-  const canopy = createSierraCanopyBed((_, active) => { glacial = active })
+  const canopy = createCanopyBed((_, active) => { glacial = active })
   const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 0 }
   const data = { size, trees: new Float32Array(), settings }
   try {
@@ -87,7 +87,7 @@ it('keeps a small reflected crown at a cell centre and leaves the gaps between p
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)
   let bound = bed.texture
-  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const canopy = createCanopyBed(texture => { bound = texture })
   const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 }
   // The pine straddles four samples. The willow spans the wrapping edge.
   const trees = new Float32Array([-6, 1, -6, 0.75, SPECIES.alpineKrum, 14, 1, 8, 1, SPECIES.bush])
@@ -114,7 +114,7 @@ it('reflects taller bank willows at their drawn height without widening the crow
   const size = 64
   const bed = buildBedTexture({ size, resolution: 17, heights: new Float32Array(17 ** 2) }, 0)
   let bound = bed.texture
-  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const canopy = createCanopyBed(texture => { bound = texture })
   const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 }
   const x = -28, z = -16, scale = 1.25
   try {

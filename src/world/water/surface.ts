@@ -66,7 +66,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { createMobileSeaSurface } from './mobileSea'
 import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
-import { createSierraCanopyBed, type SierraCanopy } from './sierraCanopyBed'
+import { createCanopyBed, type CanopyWorld } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
@@ -92,7 +92,7 @@ export interface WaterSurface {
   update(level: number): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
-  setSierraCanopy?(data: SierraCanopy): void
+  setCanopy?(data: CanopyWorld): void
   setIceLine(line: number): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
@@ -781,11 +781,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   const p = positionWorld
   const bedMap = texture(NO_BED)
   const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
-  const sierraBed = glacialGravel ? createSierraCanopyBed((texture, glacial) => {
+  const canopyBed = glacialGravel ? createCanopyBed((texture, glacial) => {
     bedMap.value = texture
     glacialGravel.value = Number(glacial)
   }) : null
-  if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
+  if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
@@ -1308,7 +1308,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // The sea and still water: chop and fine ripples driven by the room's shared wind and clock.
   const windDetailData = Fn(() => {
       const nx = float(0).toVar(), cx = float(0).toVar(), cz = float(0).toVar(), lostDetail = float(0).toVar()
-      const lakeRipples = sierraBed ? vec2(0).toVar() : null
+      const lakeRipples = canopyBed ? vec2(0).toVar() : null
       const where = detailOn.greaterThan(0.5).and(uIsRiver.not().or(settle.greaterThan(0.001)))
       If(where, () => {
         const driftHere = seaDrift.toVar()
@@ -1402,8 +1402,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
       // depend on the same evaluation of the wind field.
       return lakeRipples ? mat3(vec3(cx, cz, lostDetail), vec3(nx, lakeRipples), vec3(0)) : vec4(cx, cz, lostDetail, nx)
     })().toVar() as N
-  const windDetail = sierraBed ? vec4(windDetailData.element(0), windDetailData.element(1).x) : windDetailData
-  const lakeRipples = sierraBed ? windDetailData.element(1).yz : null
+  const windDetail = canopyBed ? vec4(windDetailData.element(0), windDetailData.element(1).x) : windDetailData
+  const lakeRipples = canopyBed ? windDetailData.element(1).yz : null
   const detailShare = mix(float(1), settle, waterModeU.y)
   lost = lost.add(windDetail.z.mul(detailShare))
   sx = sx.add(windDetail.x.mul(detailShare))
@@ -1456,7 +1456,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // The same shallow-to-deep palette applies wherever this water flows or collects.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
-  const sierra = sierraBed ? sierraLakeLook : null
+  const sierra = canopyBed ? sierraLakeLook : null
   const lakeGust = sierra ? sierra.gustAt(p.xz).toVar() : float(0)
   const toEye = toCam.mul(invDist)
   // Fine ripple streaks (#762): the reference's reflections break into thin horizontal streaks at
@@ -1983,13 +1983,13 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
 
   return {
     material,
-    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
+    ...(canopyBed ? { setCanopy: canopyBed.setCanopy } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      if (sierraBed) sierraBed.setBed(bed)
+      if (canopyBed) canopyBed.setBed(bed)
       else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)

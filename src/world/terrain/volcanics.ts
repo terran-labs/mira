@@ -43,7 +43,7 @@ import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
-import { isSierra } from './sierraBasin'
+import { hasMountainLakeWater } from './worldTraits'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
@@ -899,16 +899,17 @@ export class Volcanics implements System {
     this.bed = this.groundFor(data, qualityOnly)
     this.builtSea = this.bed.reference
     const previousSea = this.newSea
-    this.newSea = isSierra(data)
+    this.newSea = hasMountainLakeWater(data)
       ? (this.basinWater ??= createWaterSurface('sea', true))
       : (this.ocean ??= createWaterSurface('sea'))
     if (previousSea !== this.newSea) this.sunDirtyMask |= 1
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
-    if (isSierra(data)) {
+    if (hasMountainLakeWater(data)) {
       // #762: a clear mountain lake, dark blue-green in depth (the owner's reference), not turquoise.
       this.newSea.setColours(0x2e5f52, 0x0a2c35)
-      this.newSea.setSierraCanopy?.(data)
     }
+    // The shore's crowns over the water bed, on every world; a surface that does not read them has no setter.
+    this.newSea.setCanopy?.(data)
     setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is

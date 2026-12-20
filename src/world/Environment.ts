@@ -26,7 +26,7 @@ import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import type { TerrainData } from './terrain/generate'
-import { isGlacialBasin } from './terrain/sierraBasin'
+import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
@@ -1090,7 +1090,7 @@ export function createEnvironment(
     // the camera is below height 0 (curve.viewFloor). Read from the world's own height grid,
     // once per grid; the curve takes it from the next frame's horizon on.
     const worldData = (_terrain as Terrain & { data?: Pick<TerrainData, 'heights' | 'settings'> }).data
-    cloudSky.glacialDaylight = clouds.atmosphere > 0 && worldData?.settings && isGlacialBasin(worldData)
+    cloudSky.glacialDaylight = clouds.atmosphere > 0 && worldData?.settings && usesGlacialDaylight(worldData)
       ? smoothstep(0.06, 0.40, sun[1]) : 0
     cloudSky.glacialSheets = sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
     const deckBase = postCloudBase.value * (0.5 + clouds.elevation)

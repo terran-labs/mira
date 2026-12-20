@@ -152,7 +152,7 @@ export const sierraLakeLook = {
         const d = (i === refineStep ? mix(fixed, bankProbe.x, bankProbe.y.mul(refine)) : fixed).toVar()
         const point = p.xz.add(ray.xz.mul(d))
         const pair = vec2(sample(point)).toVar()
-        // Crown height is the magnitude; a negative one is a riparian broadleaf (sierraCanopyBed.ts).
+        // Crown height is the magnitude; a negative one is a riparian broadleaf (canopyBed.ts).
         const crownTop = pair.y.abs()
         const h = pair.x.sub(p.y).toVar()
         if (i < refineStep) If(refine.greaterThan(0), () => {

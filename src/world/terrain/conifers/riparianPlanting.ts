@@ -1,6 +1,6 @@
 /**
  * Which lake-bank trees draw as riparian broadleaves (issue 762, Track 1). Shared by the planting
- * (trees.ts) and the lake's reflection (sierraCanopyBed.ts), so a bright aspen on the bank is a
+ * (trees.ts) and the lake's reflection (canopyBed.ts), so a bright aspen on the bank is a
  * bright crown in the water too. No three.js.
  */
 import { defineParam } from '../../../../shared/params'

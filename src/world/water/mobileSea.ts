@@ -40,7 +40,7 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
-import { createSierraCanopyBed } from './sierraCanopyBed'
+import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -248,11 +248,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const p = positionWorld
   const bedMap = texture(NO_BED)
   const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
-  const sierraBed = glacialGravel ? createSierraCanopyBed((texture, glacial) => {
+  const canopyBed = glacialGravel ? createCanopyBed((texture, glacial) => {
     bedMap.value = texture
     glacialGravel.value = Number(glacial)
   }) : null
-  if (sierraBed) material.addEventListener('dispose', sierraBed.dispose)
+  if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   const bedAt = (xz: THREE.Node<'vec2'>) => bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).r.add(bedFrame.z)
   const bedTexels = bedFrame.w
@@ -447,7 +447,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
   const lakeLook = alpineAscentLake ? alpineLakeLook : null
-  const sierra = sierraBed ? sierraLakeLook : null
+  const sierra = canopyBed ? sierraLakeLook : null
   const extinction = lakeLook ? negInvClarity1.mul((sierra ?? lakeLook).extinction) : negInvClarity1
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
@@ -869,13 +869,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   return {
     material,
-    ...(sierraBed ? { setSierraCanopy: sierraBed.setCanopy } : {}),
+    ...(canopyBed ? { setCanopy: canopyBed.setCanopy } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
-      if (sierraBed) sierraBed.setBed(bed)
+      if (canopyBed) canopyBed.setBed(bed)
       else bedMap.value = bed.texture
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)

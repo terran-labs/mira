@@ -173,9 +173,9 @@ it.each([['Mobile', 1], ['Desktop', 2]] as const)('builds %s Sierra water with a
   const bed = buildBedTexture({ heights, resolution, size }, 0)
   const geometry = apronGeometry({ size, heightAt }, 16)
   try {
-    if (!lake.setSierraCanopy) throw new Error('The Sierra water material did not expose its canopy binding')
+    if (!lake.setCanopy) throw new Error('The lake water material did not expose its canopy binding')
     lake.setBed(bed)
-    lake.setSierraCanopy({
+    lake.setCanopy({
       size,
       settings: { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 },
       trees: new Float32Array([
