@@ -29,6 +29,7 @@ import '../fx/params'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
 const RECIPE_KEYS: readonly string[] = [...recipeKeys]
+const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {
   return params.get('terrain.kind')?.value === KIND_ALPINE
@@ -38,8 +39,8 @@ export function hasAlpineWorldSettings(): boolean {
 /** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 export function freshAlpineWorldCode(code: string): string {
   if (!code.startsWith('alpine.')) return code
-  const overrides = Object.entries(ALPINE_SIERRA_SETTINGS).map(([id, value]) => `${id}=${value}`)
-  return `${code}${code.includes('~') ? ',' : '~'}${overrides.join(',')}`
+  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
+  return `${code}${code.includes('~') ? ',' : '~'}terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
 }
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
@@ -147,13 +148,22 @@ export function biomeLine(recipe: PlanetRecipe): string {
 export function encodeWorld(): string {
   const recipe = currentPlanet()
   const world = params.snapshot('world')
+  // Rev-1 Sierra Alpine diffs against ALPINE_SIERRA_SETTINGS and emits terrain.alpineRevision=1
+  // as the compact preset marker, keeping Alpine invite URLs inside QR v10 capacity (#793).
+  const alpineSierra = recipe.id === 'alpine' && world['terrain.alpineRevision'] === ALPINE_SIERRA_REVISION
   const changed: string[] = []
   for (const id of Object.keys(world).sort()) {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
     if (id === worldSeed.def.id || id === 'sun.dayEpoch') continue
+    if (alpineSierra && id === 'terrain.alpineRevision') {
+      changed.push(`${id}=${world[id]}`)
+      continue
+    }
     const def = params.get(id)!.def
-    const recipeValue = recipe.values[id]
-    if (world[id] !== (recipeValue ?? def.default)) changed.push(`${id}=${world[id]}`)
+    const baseline = alpineSierra && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id)
+      ? ALPINE_SIERRA_SETTINGS[id]
+      : (recipe.values[id] ?? def.default)
+    if (world[id] !== baseline) changed.push(`${id}=${world[id]}`)
   }
   const base = `${recipe.id}.${worldSeed.value}`
   return changed.length ? `${base}~${changed.join(',')}` : base
@@ -166,7 +176,8 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
   const recipe = planetById(m[1])
   if (!recipe) return null
   applyPlanet(recipe.id, Number(m[2]), { source })
-  const linkedValues: Record<string, ParamValue> = {}
+  const pairs: [string, ParamValue][] = []
+  let alpineSierra = false
   if (m[3]) {
     for (const pair of m[3].split(',')) {
       const i = pair.indexOf('=')
@@ -176,9 +187,26 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
       // Only shared world sliders may come from a link.
       const param = params.get(id)
       if (param?.def.scope !== 'world') continue
-      params.set(id, raw === 'true' ? true : raw === 'false' ? false : Number(raw), source)
+      const value: ParamValue = raw === 'true' ? true : raw === 'false' ? false : Number(raw)
+      pairs.push([id, value])
+      if (recipe.id === 'alpine' && id === 'terrain.alpineRevision') alpineSierra = value === ALPINE_SIERRA_REVISION
+    }
+  }
+  const linkedValues: Record<string, ParamValue> = {}
+  if (alpineSierra) {
+    // Expand the canonical rev-1 Sierra preset first so compact links and legacy verbose rev-1
+    // links both restore every Sierra setting, with explicit URL overrides winning below (#793).
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
+      const param = params.get(id)
+      if (param?.def.scope !== 'world') continue
+      params.set(id, value, source)
       linkedValues[id] = param.value
     }
+  }
+  for (const [id, value] of pairs) {
+    const param = params.get(id)!
+    params.set(id, value, source)
+    linkedValues[id] = param.value
   }
   // Ordinary planet selection preserves unrelated manual settings. A world link opens
   // its own settings, so omitted world values start from the destination defaults.

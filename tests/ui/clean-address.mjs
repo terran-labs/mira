@@ -53,26 +53,26 @@ try {
   await page.goto(base); await booted()
   assert.equal(new URL(page.url()).search, ''); pass('galaxy lobby address has no query')
 
-  // 2. Entering a world in its public room adds no room parameter. Pick a planet that is not the
-  // default (volcanic), so the reload below cannot pass by landing on the default planet, and with
-  // a compact canonical world URL that fits inside QR v10 for step 4 (`public-desert`, #762 / #791).
-  const canonicalDesert = await page.evaluate(async () => {
+  // 2. Entering a world in its public room adds no room parameter. Pick Alpine (not the default
+  // volcanic), so the reload below cannot pass by landing on the default planet, and verify its
+  // compact rev-1 invite fits inside QR v10 in step 4 (`public-alpine#1`, #762 / #791 / #793).
+  const canonicalAlpine = await page.evaluate(async () => {
     const { canonicalSeed } = await import('/shared/publicWorldIdentity.ts')
-    mira.planets.applyPlanet('desert')
-    return canonicalSeed('desert')
+    mira.planets.applyPlanet('alpine')
+    return canonicalSeed('alpine')
   })
   await enter()
-  assert.deepEqual(await world(), { seed: canonicalDesert, planet: 'desert' }, 'Desert public room opens its canonical world')
+  assert.deepEqual(await world(), { seed: canonicalAlpine, planet: 'alpine' }, 'Alpine public room opens its canonical world')
   assert.equal(roomOf(page.url()), null, page.url())
-  assert.equal(await page.evaluate(() => miraNet.ctx.room), 'public-desert', 'joins Desert public room internally')
+  assert.equal(await page.evaluate(() => miraNet.ctx.room), 'public-alpine', 'joins Alpine public room internally')
   const before = await world()
   pass(`entering a world in the public room leaves no room parameter (${page.url()})`)
 
-  // 4. Invite: exact public instance address (`public-desert#1`, #747 / #791), never "lobby",
+  // 4. Invite: exact public instance address (`public-alpine#1`, #747 / #791 / #793), never "lobby",
   // encoded faithfully in the QR, with friendly copy that never leaks internal room names.
   await page.evaluate(() => mira.shell.openJoin())
   const invite = await qrText()
-  assert.equal(roomOf(invite.shown), 'public-desert#1', invite.shown)
+  assert.equal(roomOf(invite.shown), 'public-alpine#1', invite.shown)
   assert.equal(invite.decoded, invite.shown, 'QR encodes exactly the shown link')
   assert.ok(new URL(invite.shown).searchParams.get('world'), 'invite carries the world')
   const words = await page.locator('.join-view').evaluate(el => ({ h1: el.querySelector('h1').textContent, room: el.querySelector('.join-room').textContent }))
