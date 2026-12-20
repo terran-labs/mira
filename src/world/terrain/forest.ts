@@ -41,8 +41,8 @@ import {
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
   sierraButtressClear, sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
-} from './sierraForest'
-import { isGlacialBasin } from './sierraBasin'
+} from './forestLayout'
+import { isFreshwaterWorld } from './worldTraits'
 import { sierraBasinFrame } from './sierraBasinFrame'
 import { sierraBankThicketSites } from './sierraShore'
 
@@ -286,7 +286,7 @@ export const forestPass: TerrainPass = {
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
-    const glacial = isGlacialBasin(data)
+    const glacial = isFreshwaterWorld(data)
     const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).

@@ -1,12 +1,12 @@
 /**
- * Sierra (glacial Alpine) undergrowth shapes for the ground cover treadmill (#762): bracken-like
- * ferns and low huckleberry shrubs at grove edges and along the lake's banks, and the needles,
- * twigs and cones lying under the firs. Built from a few numbers at start; no textures.
+ * Core elevation and forest-floor undergrowth shapes for the ground cover treadmill (#762):
+ * bracken-like ferns, low huckleberry and willow shrubs at grove edges and banks, meadow sward,
+ * cushion mats, and needles/twigs/cones under tree stands. Procedural geometry, zero textures.
  *
  * Every shape stays under the cover's height cap (MAX_PLANT_HEIGHT in groundcover.ts), so a
  * shrub here is a knee-high mound, never a bush that reads as a tree. Each has a cheaper far
- * shape drawn past the cover's detail distance, so the distant stands keep their mass at a
- * tenth of the triangles.
+ * shape drawn past the cover's detail distance, so distant stands keep their mass at a tenth
+ * of the triangles.
  */
 import * as THREE from 'three/webgpu'
 import { Builder } from './flora'

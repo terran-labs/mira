@@ -4,10 +4,12 @@
 // changes only by the road quantisation; on a forested world, Sierra or not, groves carry canopy
 // and open meadow does not.
 import { describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
 import { applyWorldLink } from '../../src/world/planets'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { bakeCanopyCover, packRoadCanopy, unpackRoadCanopy } from '../../src/world/terrain/canopyCover'
-import { packClipmap } from '../../src/world/terrain/clipmapField'
+import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
@@ -92,5 +94,35 @@ describe('canopy bake cache (#762)', () => {
     // A different world (its own tree array) bakes its own.
     const other = { ...data, trees: new Float32Array(data.trees) }
     expect(bakeCanopyCover(other)).not.toBe(first)
+  })
+})
+
+describe('core forest-floor canopy shading (#762)', () => {
+  it('wires clipmap canopy occlusion into non-Sierra terrain shaders without extra sampled textures', () => {
+    const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = () => false
+    ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+    for (const look of [0, 3, 1] as const) {
+      const field = new ClipmapField()
+      const ground = createTerrainMaterial(field.nodes())
+      ground.setLook(look, look === 0, look === 0, 1e6)
+      const geo = new T.PlaneGeometry(4, 4, 2, 2)
+      const n = geo.getAttribute('position').count
+      geo.setAttribute('insetFrame', new T.BufferAttribute(new Float32Array(n * 4), 4))
+      const mesh = new T.Mesh(geo, ground.material)
+      scene.add(mesh)
+      try {
+        const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string }
+        b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([])
+        b.build()
+        expect(b.fragmentShader, `look ${look} fragment reads vClipCanopy`).toContain('vClipCanopy')
+      } finally {
+        scene.remove(mesh)
+        ground.dispose(); field.dispose(); geo.dispose()
+      }
+    }
   })
 })

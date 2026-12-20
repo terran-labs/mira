@@ -31,10 +31,10 @@ import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, s
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
-import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive, sierraHeadlandWillowHeight } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
-import { isGlacialBasin } from './sierraBasin'
-import { sierraTreeGeometry } from './sierraTreeGeometry'
+import { isFreshwaterWorld } from './worldTraits'
+import { sierraTreeGeometry } from './coniferTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
 import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
 import { riparianKindFor } from './conifers/riparianPlanting'
@@ -654,7 +654,7 @@ export class Trees implements System {
     const invCell = PATCHES / data.size
     const ascent = alpineAscentActive(data)
     const sierra = sierraForestActive(data)
-    const glacial = isGlacialBasin(data)
+    const glacial = isFreshwaterWorld(data)
     const detailed = alpineLandscapeEnabled(data)
     const renderPatches = detailed ? PATCHES * 4 : PATCHES
     const speciesCount = ascent || sierra ? SPECIES_COUNT : SPECIES.alpineFir
@@ -1119,7 +1119,7 @@ export class Trees implements System {
     const camInv = this.camera.matrixWorldInverse.elements
     const canopyView = this.canopyView
     const sierra = canopyView ? sierraForestActive(this.sampler.data) : false
-    const glacial = isGlacialBasin(this.sampler.data)
+    const glacial = isFreshwaterWorld(this.sampler.data)
     const profile = canopyView || glacial ? resolvedQualityProfile() : undefined
     const mobile = profile === 'mobile'
     const canopyDetail = profile ? qualityBudget(profile).detail : 0

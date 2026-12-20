@@ -7,7 +7,7 @@ import { Fn, If, Loop, float, floor, max, min, mix, mx_noise_float, select, sin,
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
-import { graniteLedge } from './sierraStone'
+import { graniteLedge } from './graniteRock'
 
 const G = { group: 'Terrain' as const, scope: 'client' as const }
 /** Snow line on gentle ground, as a share of the summit (ground look only). */

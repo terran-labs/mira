@@ -58,10 +58,10 @@ import { ZONE_WIND, zoneTop } from './elevationZones'
 import { alpineRevision } from './settings'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
-import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './sierraForest'
+import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
-import { isGlacialBasin } from './sierraBasin'
-import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sierraFootprints'
+import { isFreshwaterWorld } from './worldTraits'
+import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { distanceToPolylineCapped } from './raster'
@@ -1112,7 +1112,7 @@ class Layer {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     this.pad = sierraPad(frame)
     this.sierra = sierraForestActive(sampler.data)
-    const glacial = isGlacialBasin(sampler.data)
+    const glacial = isFreshwaterWorld(sampler.data)
     this.glacialGrass = this.kind === 'grass' && glacial
     this.glacialStone = spec.forestFloor === 'stone' && glacial
     this.glacialEdge = glacial && spec.forestFloor === 'edge'
@@ -3176,9 +3176,9 @@ export class GroundCover implements System {
     const data = this.sampler.data
     const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
     const ascent = alpineAscentActive(data)
-    const glacial = isGlacialBasin(data)
+    const glacial = isFreshwaterWorld(data)
     const sierra = sierraForestActive(data)
-    if (data !== this.puddleTerrain && (glacial || this.puddleTerrain && isGlacialBasin(this.puddleTerrain))) {
+    if (data !== this.puddleTerrain && (glacial || this.puddleTerrain && isFreshwaterWorld(this.puddleTerrain))) {
       this.hidePuddles()
     }
     this.puddleTerrain = data
@@ -3597,8 +3597,8 @@ export class GroundCover implements System {
 
   private hidePuddles(): void {
     puddles.setDepth(0)
-    const leavingSierra = this.puddleTerrain && isGlacialBasin(this.puddleTerrain)
-    if (this.puddlesAt < 0 || (!leavingSierra && !isGlacialBasin(this.sampler.data))) return
+    const leavingSierra = this.puddleTerrain && isFreshwaterWorld(this.puddleTerrain)
+    if (this.puddlesAt < 0 || (!leavingSierra && !isFreshwaterWorld(this.sampler.data))) return
     puddles.begin(puddles.centreX, puddles.centreZ)
     puddles.end()
     this.puddlesAt = -1
@@ -3611,7 +3611,7 @@ export class GroundCover implements System {
    */
   private shadePuddles(camX: number, camZ: number, changed: boolean, on: boolean): void {
     const data = this.sampler.data
-    if (!on || (isGlacialBasin(data) && vegContactShade.value === 0)) {
+    if (!on || (isFreshwaterWorld(data) && vegContactShade.value === 0)) {
       this.puddlesStale = true
       this.hidePuddles()
       return

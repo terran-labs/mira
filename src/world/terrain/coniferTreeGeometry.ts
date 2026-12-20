@@ -1,6 +1,6 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
-import { SIERRA_CROWN_HEIGHT } from './sierraForest'
+import { SIERRA_CROWN_HEIGHT } from './forestLayout'
 import { sierraBarkU, sierraShootU } from './alpineNeedleAtlas'
 import { hash2, lerp, smoothstep } from './noise'
 
