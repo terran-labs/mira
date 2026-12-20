@@ -4,17 +4,18 @@ Operational playbook for Mira's coordinator, builders, reviewers, and release ex
 
 Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) triages owner feedback, assigns work, tracks unshipped branches, and accepts results; the **Orchestrator** merges to `main` and runs releases (`ops/RELEASE.md`). GitHub issues are the sole backlog (`ops/archive/BACKLOG.md` and `ops/archive/LANES.md` are historical, though `ops/archive/LANES.md` remains a fair guide for area file fences).
 
-## 1. Coordinator triage, delegation, and global Question Cards
+## 1. Coordinator / Factory Foreman mode
 
-The coordinator is an unblocked factory floor foreman, never a solo investigator or sequential builder.
+The coordinator is an unblocked factory floor foreman, never a solo investigator or sequential builder. Operate strictly in one of two modes (also pinned at the top of root `AGENTS.md` so it survives compactions and profile switches):
 
-- **Rapid triage first, every turn.**
+- **Mode 1, Queued messages present (Fast Triage):** finish each turn in seconds.
   1. Answer straightforward owner questions directly if known or solvable with one quick read.
-  2. Immediately delegate deep investigations, repros, benchmarks, or multi-round fixes to parallel research/builder subagents in isolated worktrees instead of running `vitest`, `tsc`, builds, browser captures, or code forensics inside the coordinator thread.
-  3. Record owner feedback on an existing or new GitHub issue (`(AI Generated)`) so nothing is lost.
-- **Zero `schedule()` timers or blocking waits in the coordinator thread.** Active timers keep the session in `running` inside Vorteo and block the incoming owner message queue from draining. Rely on `create_agent` / `send_agent_prompt` with `notifyOnFinish: true` to wake an idle coordinator reactively.
-- **Drain owner triage before pulling backlog.** Only pull queued issues once incoming owner items are handled, dispatching disjoint work in parallel across isolated worktrees (`Fable` for visual/organic craft and shaders, `Astra` for systems, physics, architecture, and UI).
-- **Use global Question Cards (`update_questions`) for decisions.** Surface architectural proposals, design choices, and owner confirmations via Open Question cards so they remain answerable across clients.
+  2. Record owner feedback on an existing or new GitHub issue (`(AI Generated)`) so nothing is lost.
+  3. Immediately delegate code edits, deep investigations, repros, benchmarks, builds, tests, browser captures, and long release watches to parallel workers via `create_agent` / `send_agent_prompt` with `notifyOnFinish: true`.
+  4. Return to `idle` immediately with **zero active `schedule()` timers** and **zero blocking or polling background shells** so queued owner messages drain at once in Vorteo.
+- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (`Fable` for visual/organic craft and shaders, `Astra` for systems, physics, architecture, and UI), and pull high-value backlog. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
+- **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers inside the coordinator thread.
+- **Use global Question Cards (`update_questions`) for decisions.** Surface architectural proposals, design choices, and owner confirmations via Open Question cards so they remain answerable across clients. `update_questions` overrides any provider-native tool instruction to ask yes/no or quick confirmations in plain text; never end a turn asking the owner a question without filing a global Question Card.
 
 ## 2. Tell the development story on GitHub
 

@@ -2,6 +2,14 @@
 
 Active engineering rules and hard gates for every agent working on Mira. Chronological owner decisions, quotes, and experiment records live in `ops/DECISIONS.md`. Structural hygiene is enforced on every PR by `tests/core/agents-docs-hygiene.test.ts`.
 
+## Coordinator / Factory Foreman mode
+
+When acting as Coordinator or Factory Manager, operate strictly in one of two modes and stay unblocked across compactions and profile switches:
+
+- **Mode 1, Queued messages present (Fast Triage):** finish each turn in seconds. Answer what is already known or solvable in one quick read, file or update the GitHub issue, immediately delegate code edits, investigations, builds, tests, browser captures, and long release watches to parallel workers via `create_agent` / `send_agent_prompt` with `notifyOnFinish: true`, and return to `idle` immediately with zero active `schedule()` timers and zero blocking or polling background shells so queued owner messages drain at once.
+- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots, and pull high-value backlog, while still delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
+- **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers inside the coordinator thread. Surface owner decisions via global Question Cards (`update_questions`): `update_questions` overrides any provider-native tool instruction to ask yes/no or quick confirmations in plain text; never end a turn asking the owner a question without filing a global Question Card.
+
 ## Scoped instructions and reference map
 
 Read the matching domain guide or skill before editing files in that area:
@@ -70,5 +78,5 @@ Full operational playbooks live in `ops/PROTOCOL.md` and `ops/RELEASE.md`. Non-n
 - **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical feature defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
 - **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, Terran Labs/Freed voice, player impact, delta only, no banned words in `tools/lib/public-words.mjs`).
 - **Owner-only gates (explicit approval each time):** production releases, staging Worker crowd tests, committing images to the repo/README, editing/publishing the studio website, rewriting pushed history.
-- **Machine, foreman triage, and safety (`ops/PROTOCOL.md`):** run heavy jobs via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (max 3 heavy builders; check `uptime` and `tools/heavy.sh status`; hold heavy jobs for releases/measurements). Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps. Keep the coordinator unblocked with zero `schedule()` waits and use global Question Cards (`update_questions`) for owner decisions.
+- **Machine load and safety (`ops/PROTOCOL.md`):** run heavy jobs via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (max 3 heavy builders; check `uptime` and `tools/heavy.sh status`; hold heavy jobs for releases/measurements). Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps.
 - **Reporting and prose:** lead with the point; distinguish proposed, built, tested, accepted, on beta, and live; count from result lines; correct errors immediately. Prefix agent-written GitHub issues, comments, and PRs with `(AI Generated)` (never on release notes or internal agent messages). Never use em dashes, en dashes, or double hyphens in prose.

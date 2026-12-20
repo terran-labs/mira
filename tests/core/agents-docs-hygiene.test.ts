@@ -12,6 +12,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../..')
 
 const ROOT_AGENTS_MAX_BYTES = 12 * 1024
+const FOREMAN_HEADING = '## Coordinator / Factory Foreman mode'
+const FOREMAN_HEADING_MAX_OFFSET_BYTES = 3072
 const SCOPED_AGENTS_MAX_BYTES = 8 * 1024
 const SKILL_MAX_BYTES = 8 * 1024
 
@@ -101,6 +103,16 @@ describe('agent instruction architecture and hygiene', () => {
     expect(byteSize('AGENTS.md'), 'AGENTS.md grew past 12 KiB; move details into scoped AGENTS.md, skills, or ops/DECISIONS.md').toBeLessThanOrEqual(ROOT_AGENTS_MAX_BYTES)
     expect(existsSync(join(ROOT, 'CLAUDE.md')), 'CLAUDE.md shim risks double injection alongside AGENTS.md').toBe(false)
     expect(existsSync(join(ROOT, 'GEMINI.md')), 'GEMINI.md shim risks double injection alongside AGENTS.md').toBe(false)
+  })
+
+  it('pins the Coordinator / Factory Foreman mode heading within the first 3 KiB of root AGENTS.md', () => {
+    const rootBuf = readFileSync(join(ROOT, 'AGENTS.md'))
+    const offset = rootBuf.indexOf(Buffer.from(`\n${FOREMAN_HEADING}\n`, 'utf8'))
+    expect(offset, `root AGENTS.md must contain "${FOREMAN_HEADING}"`).toBeGreaterThanOrEqual(0)
+    expect(
+      offset + 1,
+      `"${FOREMAN_HEADING}" must start within the first ${FOREMAN_HEADING_MAX_OFFSET_BYTES} bytes of AGENTS.md so compactions and profile switches never bury or truncate it`,
+    ).toBeLessThan(FOREMAN_HEADING_MAX_OFFSET_BYTES)
   })
 
   it('keeps scoped src/**/AGENTS.md guides lean and indexed from root AGENTS.md', () => {

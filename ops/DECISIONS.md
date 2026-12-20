@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Saturday 19 December (17:05 PST): pin Coordinator / Factory Foreman two-mode discipline at the top of root AGENTS.md
+
+**Decided** by the owner after observing the Factory Coordinator repeatedly lose its foreman operating model following profile switches and compactions.
+
+**Why.** In the pre-overhaul 50 KB `AGENTS.md`, the foreman section sat past line 427 and was silently truncated away; in the initial slimmed rewrite, it had been moved out into non-injected `ops/PROTOCOL.md`. Keeping the two-mode model (Mode 1 Fast Triage vs Mode 2 Orchestrator & Factory Manager, plus the hard prohibition on running heavy jobs, multi-file edits, `schedule()` timers, or polling shells in the coordinator thread) inside the first 3 KiB of root `AGENTS.md` ensures it is always injected at top priority on every turn.
+
+**What it changes.** Added `## Coordinator / Factory Foreman mode` within the first 3,072 bytes of root `AGENTS.md`, aligned `ops/PROTOCOL.md` Section 1 to the same two-mode definition, and added a blocking `< 3,072`-byte placement check in `tests/core/agents-docs-hygiene.test.ts` so future cleanups can never bury or evict it.
+
 ## Saturday 19 December: procedural-first reaffirmed for all assets, and streamlined agent instructions
 
 **Decided** by the owner (`#762`, and 15:48 PST): default to procedural in-game generation across all asset classes for the immediate future, while continuing to run honest head-to-head comparisons whenever new asset classes or superior pre-generated techniques emerge so the rule evolves with the tech. On the same afternoon, after noticing the Alpine conifer experiment cited by name in `AGENTS.md`, the owner directed an overhaul of all agent instruction files so `AGENTS.md` stays lean, evergreen, and non-truncated without historical war stories or experiment anecdotes.
