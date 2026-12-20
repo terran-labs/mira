@@ -371,13 +371,35 @@ export const sierraBasinPass: TerrainPass = {
     // between: a quarter of the work. The game draws them at 8 m or coarser beyond 250 m, and
     // the lake, shore and buttress near the player are still built at 4 m.
     let mountains: Float32Array | null = null
+    let refined = 0
     if (rock) {
-      const m = (n - 1) / 2 + 1
+      // First a 16 m lattice; then each 8 m sample is evaluated exactly only where the 16 m
+      // lattice bends (a second difference over 2.5 m at a neighbouring node: face breaks,
+      // crests, gullies). Elsewhere, including steep but planar faces, interpolation is exact
+      // enough, so those samples are filled from the 16 m nodes.
+      const m = (n - 1) / 2 + 1, q = (n - 1) / 4 + 1, qm = q - 1
+      const coarse = new Float32Array(q * q)
+      for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) {
+        coarse[j * q + i] = rock((4 * i * cell - half) / stretch, (4 * j * cell - half) / stretch)
+      }
+      const at = (i: number, j: number) => coarse[((j % qm + qm) % qm) * q + ((i % qm + qm) % qm)]
+      const bend = new Uint8Array(q * q)
+      for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) {
+        const c = 2 * at(i, j)
+        bend[j * q + i] = Math.abs(at(i - 1, j) + at(i + 1, j) - c) > 2.5 || Math.abs(at(i, j - 1) + at(i, j + 1) - c) > 2.5 ? 1 : 0
+      }
       mountains = new Float32Array(m * m)
       for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-        mountains[j * m + i] = rock((2 * i * cell - half) / stretch, (2 * j * cell - half) / stretch)
+        const i0 = i >> 1, j0 = j >> 1, i1 = i0 + (i & 1), j1 = j0 + (j & 1)
+        if (!(i & 1) && !(j & 1)) { mountains[j * m + i] = coarse[j0 * q + i0]; continue }
+        if (bend[j0 * q + i0] | bend[j0 * q + i1] | bend[j1 * q + i0] | bend[j1 * q + i1]) {
+          mountains[j * m + i] = rock((2 * i * cell - half) / stretch, (2 * j * cell - half) / stretch)
+          refined++
+        } else {
+          mountains[j * m + i] = (coarse[j0 * q + i0] + coarse[j0 * q + i1] + coarse[j1 * q + i0] + coarse[j1 * q + i1]) * .25
+        }
       }
-      // The odd last sample never arises: n - 1 is even on every tile (n = size / 4 + 1).
+      data.timings['sierraBasin.refinedShare'] = refined / (m * m - q * q)
     }
     const lattice = (n - 1) / 2 + 1
     const mountainAt = (i: number, j: number) => {
