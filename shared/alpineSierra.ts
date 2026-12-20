@@ -43,6 +43,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'weather.fogCoast': 0.65,
   'weather.fogValley': 0.2,
   'weather.fogAllDay': 0.2,
+  // #762: analytic height-banded pale blue-grey valley mist over the lakeside forest.
+  'weather.alpineValleyMist': 1,
   'water.reflection': 0.6,
   'water.waveHeight': 0.15,
   'water.waveLength': 13,

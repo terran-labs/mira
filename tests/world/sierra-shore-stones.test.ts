@@ -1,9 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { terrainSierraShoreStones } from '../../shared/previewParams'
+import { alpineRevisionParam, terrainSierraShoreStones, weatherAlpineValleyMist } from '../../shared/previewParams'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
+import { alpineValleyMistFactorCpu, alpineValleyMistStrengthNow } from '../../src/world/weather/fog'
+import { sierraShoreBoulderProximity } from '../../src/world/terrain/sierraFootprints'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { forestOccupancy, SPECIES } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -179,5 +181,58 @@ describe('Alpine lake shore stones', () => {
       for (const other of sites.slice(i + 1)) expect(Math.hypot(site.x - other.x, site.z - other.z)).toBeGreaterThanOrEqual(13)
     }
     expect(sierraBankThicketSites(heightAt, seed, 0)).toEqual([])
+  })
+
+  it('bakes base-seam contact AO on boulders, exposes boulder-collar proximity and plants monumental headland anchors', () => {
+    const geom = buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0, 0)
+    const pos = geom.getAttribute('position')
+    const ao = geom.getAttribute('aStoneAo')
+    expect(ao).toBeDefined()
+    expect(ao.count).toBe(pos.count)
+    let minY = Infinity, maxY = -Infinity, lowAo = 1, highAo = 0
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i), v = ao.getX(i)
+      expect(Number.isFinite(v) && v >= 0 && v <= 1).toBe(true)
+      if (y < minY) { minY = y; lowAo = v }
+      if (y > maxY) { maxY = y; highAo = v }
+    }
+    expect(lowAo).toBeLessThan(0.15)
+    expect(highAo).toBeGreaterThan(0.9)
+    geom.dispose()
+
+    const data = sierra(373048), sampler = new HeightSampler(data)
+    const erratics = plantSierraErratics(data, sampler)
+    const stones = plantSierraShoreStones(data, sampler, erratics)
+    const boulders = stones.filter(s => s.kind === 0)
+    const hero = boulders.reduce((a, b) => (b.radius > a.radius ? b : a))
+    // Hero headland granite boulders span at least 3.5 m across (radius >= 1.75 m).
+    expect(hero.radius).toBeGreaterThanOrEqual(1.75)
+
+    const proximity = sierraShoreBoulderProximity(data)
+    expect(proximity).not.toBeNull()
+    const out = { inside: false, rim: 0 }
+    proximity!(hero.x, hero.z, out)
+    expect(out.inside).toBe(true)
+    proximity!(hero.x + hero.radius * 1.05, hero.z, out)
+    expect(out.inside).toBe(false)
+    expect(out.rim).toBeGreaterThan(0.5)
+  })
+
+  it('keeps Alpine valley mist height-banded across three depth planes and off on revision 0', () => {
+    expect(alpineValleyMistFactorCpu(3, 5, 60, 0, 1)).toBe(0)
+    const midPines = alpineValleyMistFactorCpu(3, 12, 340, 0, 1)
+    const highCliff = alpineValleyMistFactorCpu(3, 220, 680, 0, 1)
+    expect(midPines).toBeGreaterThan(0.25)
+    expect(midPines).toBeLessThan(0.6)
+    expect(highCliff).toBeLessThan(midPines * 0.35)
+    expect(alpineValleyMistFactorCpu(3, 12, 340, 0, 0)).toBe(0)
+
+    params.set(weatherAlpineValleyMist.def.id, 1)
+    params.set(alpineRevisionParam.def.id, 0)
+    expect(alpineValleyMistStrengthNow()).toBe(0)
+    params.set(alpineRevisionParam.def.id, 1)
+    expect(alpineValleyMistStrengthNow()).toBe(1)
+    params.set(weatherAlpineValleyMist.def.id, 0)
+    expect(alpineValleyMistStrengthNow()).toBe(0)
   })
 })

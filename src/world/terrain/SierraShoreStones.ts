@@ -1,25 +1,29 @@
 /**
- * Draws the Alpine lake's shore granite (issue 762): rounded boulders, stones in the shallows
- * and cobble aprons planted by sierraShoreStoneLayout.ts.
+ * Draws the Alpine lake's shore granite (issue 762): monumental sculptural shoreline boulders,
+ * wading stones in the shallows and dark wet cobble aprons planted by sierraShoreStoneLayout.ts.
  *
- * Two smooth welded shapes, instanced per 96 m block of ground: a boulder (fine within 60 m of
- * the block, coarse to the draw distance) and a cobble (fine within 28 m, coarse to 90 m,
- * nothing beyond). Discrete levels of detail, switched per block; nothing is built in play.
+ * Smooth welded shapes, instanced per 96 m block of ground: boulders (fine within near reach,
+ * coarse to mid distance, far beyond) and cobbles (fine within 28 m, coarse to 90 m, nothing
+ * beyond). Discrete levels of detail, switched per block; nothing is built in play.
  * Which stones draw is an instance count: each block's stones are sorted by rank and draw while
  * their rank is at or under `terrain.sierraShoreStones` (a PRESET_TABLE row), so a stone a level
  * leaves out costs nothing and a change of level builds nothing. Solid stones have rank 0 and
  * draw at every level, so what a vehicle hits is always seen. `terrain.sierraShoreNear` sets how
  * close a boulder must be for its fine form; at phone Minimal it is 0, coarse forms only.
- * The surface is the glacial erratics' granite, darkened where it is wet.
+ * The surface is weathered Sierra grey granite with strong ground-seam contact AO and a dark
+ * glossy wet waterline rim.
  */
 import * as THREE from 'three/webgpu'
+import { Fn, If, attribute, cameraPosition, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { terrainSierraShoreNear, terrainSierraShoreStones } from '../../../shared/previewParams'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { fastNoise3 } from '../../core/shaderF16'
+import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
-import { markStaticCurveTree } from '../curve'
 import { perlin, smoothstep } from './noise'
-import { createSierraErraticMaterial } from './sierraErratics'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 import type { ShoreForm, SierraShoreStone } from './sierraShoreStoneLayout'
 
 export const SHORE_BLOCK = 96
@@ -45,7 +49,7 @@ export function shoreShareNow(): number {
 /** Metres within which a boulder uses its fine form, for the current level. */
 export function shoreNearNow(): number {
   const value = Number(terrainSierraShoreNear.value)
-  return Math.max(0, Number.isFinite(value) ? value : SHORE_BOULDER_NEAR)
+  return Math.max(0, Math.min(200, Number.isFinite(value) ? value : SHORE_BOULDER_NEAR))
 }
 
 /** How many of these ascending ranks are at or under the share. */
@@ -55,15 +59,22 @@ export function shoreDrawCount(ranks: Float32Array, share: number): number {
   return lo
 }
 
-/** Boulder forms: 0 a rounded loaf, 1 a flat-topped slab, 2 a taller block with eased edges, 3 a split boulder. */
+/** Boulder forms: 0 monumental whaleback, 1 layered slab, 2 jointed block, 3 split boulder. */
 export const SHORE_FORMS = 4
 
+/** Smooth planar granite cleavage trim: eases vertices beyond `planeDist` without sharp low-poly creases. */
+function easePlaneCut(px: number, py: number, pz: number, nx: number, ny: number, nz: number, planeDist: number, knee: number): [number, number, number, number] {
+  const over = px * nx + py * ny + pz * nz - planeDist
+  if (over <= 0) return [px, py, pz, 0]
+  const cut = (over * over) / (over + knee)
+  return [px - nx * cut, py - ny * cut, pz - nz * cut, cut]
+}
+
 /**
- * A rounded granite stone: an icosphere eased toward a loaf, a slab, a block or a split boulder,
- * with broad smooth lumps and a flatter, tucked underside so it beds into the ground. Welded,
- * smooth normals: every form is rounded and never faceted (docs/ART-STYLE.md), and every form
- * of a detail has the same triangles. The vertical extent stays the same for every form (about
- * 0.62 below the origin and 0.9 above), so the layout seats them alike.
+ * Sculptural glacially weathered granite stone: a welded icosphere shaped with broad eased
+ * cleavage planes, asymmetric granite shoulders, multi-octave organic contours and a heavy
+ * grounded base skirt with per-vertex contact AO (`aStoneAo`). Every form stays smoothly welded
+ * (never flat-faceted, docs/ART-STYLE.md) with identical vertex/triangle counts per detail.
  */
 export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: ShoreForm = 0): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
@@ -72,29 +83,156 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: Shore
   const geometry = mergeVertices(raw, 1e-4)
   raw.dispose()
   const p = geometry.getAttribute('position')
+  const ao = new Float32Array(p.count)
   const seed = kind === 0 ? 7623 + 17 * form : 7629
-  // How far toward a box each form is eased: a loaf a little, a slab and a block more.
-  const ease = [0.16, 0.3, 0.42, 0.16][form]
+  // Superellipsoid easing toward glacial granite blockiness per form.
+  const ease = [0.22, 0.34, 0.44, 0.24][form]
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i)
     let y = p.getY(i)
-    // A slab's upper half rises fast to a broad, gently domed top.
-    if (form === 1 && y > 0) y = Math.min(1, y * 1.7) * (0.9 + 0.1 * y)
-    // A superellipsoid: glacially rounded, never a ball and never faceted.
-    const loaf = 1 + ease * (1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z), 0.58) - 1)
-    const lump = 1 + 0.10 * perlin(x * 1.3 + y * 0.7 + 3.1, z * 1.3 - y * 0.6, seed)
-      + (kind === 0 ? 0.035 * perlin(x * 3.1 - z, z * 2.9 + y * 1.7, seed + 1) : 0)
-    // A split boulder: a smooth, rounded cleft across its top, down to about half its height.
-    const cleft = form === 3 ? 1 - 0.2 * Math.exp(-(((x + 0.12 * z) / 0.2) ** 2)) * smoothstep(-0.1, 0.7, y) : 1
+    // A layered slab rises fast to a broad, gently tilted upper table.
+    if (kind === 0 && form === 1 && y > 0) y = Math.min(1, y * 1.65) * (0.9 + 0.1 * y)
+    const loaf = 1 + ease * (1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z), 0.56) - 1)
+    const lump = 1 + 0.11 * perlin(x * 1.35 + y * 0.7 + 3.1, z * 1.35 - y * 0.6, seed)
+      + (kind === 0 ? 0.045 * perlin(x * 3.1 - z, z * 2.9 + y * 1.8, seed + 1) : 0)
+    // A split boulder carries a weathered glacial cleft across its upper shoulder.
+    const cleftDepth = kind === 0 && form === 3
+      ? Math.exp(-(((x + 0.14 * z) / 0.22) ** 2)) * smoothstep(-0.08, 0.68, y)
+      : 0
+    const cleft = 1 - 0.24 * cleftDepth
     const r = loaf * lump * cleft
-    // Flatter below the middle and slightly drawn in: it sits in the ground, not on it.
-    const below = 1 - smoothstep(-0.05, 0.35, y)
-    const tuck = 1 - 0.12 * below
-    p.setXYZ(i, x * r * tuck, (y < 0 ? y * 0.62 : y * 0.94) * r, z * r * tuck)
+    // Grounded heavy base: keep lower flanks full down to the waterline seam, tucking only the buried bottom.
+    const buried = 1 - smoothstep(-0.55, -0.10, y)
+    const tuck = 1 - 0.10 * buried
+    let px = x * r * tuck
+    let py = (y < 0 ? y * 0.64 : y * 0.94) * r
+    let pz = z * r * tuck
+    let seamDark = cleftDepth * 0.42
+    if (kind === 0) {
+      // Broad glacially eased granite cleavage planes give each silhouette distinct sunlit vs shaded facets.
+      if (form === 0) {
+        // Monumental whaleback: sweeping upper crown with an oblique lakeward shoulder.
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.52, 0.72, 0.46, 0.78, 0.24)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.68, 0.52, -0.52, 0.80, 0.28)
+      } else if (form === 1) {
+        // Layered granite slab: gently canted top shelf and chamfered side joint.
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.16, 0.96, -0.22, 0.70, 0.18)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.78, 0.34, 0.52, 0.82, 0.22)
+      } else if (form === 2) {
+        // Sculptural jointed block: three oblique fracture faces with eased granite shoulders.
+        let c1 = 0, c2 = 0
+        ;[px, py, pz, c1] = easePlaneCut(px, py, pz, 0.70, 0.58, 0.42, 0.74, 0.20)
+        ;[px, py, pz, c2] = easePlaneCut(px, py, pz, -0.64, 0.46, 0.61, 0.76, 0.22)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.12, 0.78, -0.61, 0.78, 0.22)
+        seamDark += Math.min(0.25, (c1 + c2) * 0.35)
+      } else {
+        // Split boulder: oblique twin shoulders flanking the central cleft.
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.62, 0.64, -0.45, 0.78, 0.22)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.58, 0.62, 0.53, 0.78, 0.22)
+      }
+      // Keep horizontal footprint strictly within SHORE_STONE_REACH so layout spacing and colliders match.
+      const reach = Math.hypot(px, pz)
+      if (reach > 1.10) {
+        const inv = 1.10 / reach
+        px *= inv
+        pz *= inv
+      }
+    }
+    p.setXYZ(i, px, py, pz)
+    // Per-vertex grounding AO: 0 at the buried/bottom skirt, rising smoothly to 1 on upper sunlit granite.
+    const baseAo = smoothstep(kind === 0 ? -0.24 : -0.20, kind === 0 ? 0.36 : 0.28, py)
+    ao[i] = Math.max(0, Math.min(1, baseAo * (1 - seamDark)))
   }
+  geometry.setAttribute('aStoneAo', new THREE.Float32BufferAttribute(ao, 1))
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
   return geometry
+}
+
+/**
+ * Dedicated weathered Sierra shore granite material (#762): cool silver-grey sunlit granite with
+ * broad warm/cool variation, vertical weathering streaks, oblique cleavage fissures, strong
+ * boulder-to-ground contact AO darkening and a dark glossy wet waterline rim. Zero textures.
+ */
+export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
+  material.name = 'Sierra shore granite'
+  if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+  useAdaptiveRoughEnvironment(material, 0.89)
+
+  const p = positionWorld
+  const ny = normalWorld.y
+  const stoneAo = attribute('aStoneAo', 'float')
+  const distance = cameraPosition.distance(p).toVarying('vSierraShoreStoneDistance')
+  const near = float(1).sub(nodeSmoothstep(12, 58, distance))
+
+  // Macro warm-vs-cool granite variation across neighbouring boulders (silver-grey to weathered taupe-grey).
+  const macroShift = fastNoise3(p.mul(0.19)).mul(0.5).add(0.5)
+  const patches = fastNoise3(p.mul(1.22)).mul(0.5).add(0.5)
+  // Anisotropic vertical rain-wash striations + oblique granite fracture crevices.
+  const striation = nodeSmoothstep(0.54, 0.88, fastNoise3(p.mul(vec3(1.65, 0.44, 1.7))).mul(0.5).add(0.5))
+  const cleavage = nodeSmoothstep(0.67, 0.90, fastNoise3(p.mul(vec3(2.15, 5.5, 2.05))).mul(0.5).add(0.5))
+  const grain = Fn(() => {
+    const detail = float(0.5).toVar()
+    If(distance.lessThan(58), () => {
+      detail.assign(fastNoise3(p.mul(23)).mul(0.5).add(0.5))
+    })
+    return detail
+  })().toVar()
+  const quartz = nodeSmoothstep(0.60, 0.82, grain).mul(near)
+
+  const coolGranite = color(0x888d93)
+  const warmGranite = color(0x938c80)
+  const baseTone = mix(coolGranite, warmGranite, macroShift)
+  const crownLift = nodeSmoothstep(0.28, 0.82, ny).mul(0.16)
+  const weathered = mix(color(0x45484d), baseTone, patches).mul(float(1).add(crownLift))
+  const fractured = weathered
+    .mul(float(1).sub(cleavage.mul(0.46)))
+    .mul(float(1).sub(striation.mul(0.22).mul(float(1).sub(nodeSmoothstep(0.6, 0.95, ny)))))
+  const feldspar = mix(fractured, color(0xd8d3c8), quartz.mul(0.065))
+
+  // Restrained olive-grey mountain lichen on sheltered upper shoulders only.
+  const lichen = nodeSmoothstep(0.60, 0.80, patches.add(grain.sub(0.5).mul(0.14)))
+    .mul(nodeSmoothstep(0.05, 0.70, ny))
+    .mul(0.11)
+  const dryStone = mix(feldspar, color(0x666c55), lichen)
+
+  // Strong contact AO darkening at the boulder-to-ground seam so stones sit heavily grounded on dry or wet banks.
+  const seamHeight = nodeSmoothstep(0.0, 1.0, stoneAo.add(patches.sub(0.5).mul(0.14)))
+  const underShade = float(0.62).add(float(0.38).mul(nodeSmoothstep(-0.35, 0.45, ny)))
+  const groundAo = seamHeight.mul(underShade)
+  const grounded = mix(color(0x1f231b), dryStone, float(0.30).add(groundAo.mul(0.70)))
+
+  // Dark glossy wet waterline rim (lake level y = 0) with organic capillary-damp transition above it.
+  const waterBias = patches.sub(0.5).mul(0.22)
+  const wetRim = float(1).sub(nodeSmoothstep(0.05, 0.50, p.y.add(waterBias)))
+  const dampZone = float(1).sub(nodeSmoothstep(0.36, 0.92, p.y.add(waterBias)))
+  const surface = grounded.mul(float(1).sub(wetRim.mul(0.52)).sub(dampZone.mul(0.14)))
+
+  material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
+  // Wet stone keeps a smooth dark satin sheen without glittering micro-specular dots (#431).
+  material.roughnessNode = skipInNormalsPrePass(
+    max(0.42, float(0.90).sub(wetRim.mul(0.44)).sub(dampZone.mul(0.08)).sub(quartz.mul(0.04))),
+    float(1),
+  )
+
+  const grainBump = grain.sub(0.5).mul(0.015).mul(float(1).sub(wetRim.mul(0.78)))
+  const relief = grainBump.sub(cleavage.mul(0.044)).sub(striation.mul(0.015)).mul(near).toVar()
+  const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
+  const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
+  const n = normalView.toVar()
+  material.normalNode = Fn(() => {
+    const normal = vec3(n).toVar()
+    const t = sy.cross(n).toVar(), b = n.cross(sx)
+    const det = sx.dot(t).toVar()
+    If(hx.abs().add(hy.abs()).greaterThan(1e-6).and(det.abs().greaterThan(1e-8)), () => {
+      const slope = t.mul(hx).add(b.mul(hy)).mul(det.sign())
+      normal.assign(n.mul(det.abs()).sub(slope).normalize())
+    })
+    return normal
+  })()
+  applyCurve(material)
+  return material
 }
 
 /** One shape's stones in a block: its fine, coarse and (for boulders) far meshes, sharing matrices. */
@@ -146,9 +284,7 @@ export class SierraShoreStones {
     this.group.name = 'sierra-shore-stones'
     freezeMatrix(this.group)
     parent.add(this.group)
-    const material = createSierraErraticMaterial({ shore: true })
-    material.name = 'Sierra shore granite'
-    this.material = material
+    this.material = createShoreBoulderMaterial()
   }
 
   /** A form's coarse boulder shape, for the convex colliders of solid stones. */

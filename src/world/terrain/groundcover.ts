@@ -61,7 +61,7 @@ import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './sierraForest'
 import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { isGlacialBasin } from './sierraBasin'
-import { prepareSierraRootContacts, shadeSierraContacts } from './sierraFootprints'
+import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sierraFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './sierraShore'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { distanceToPolylineCapped } from './raster'
@@ -3171,6 +3171,8 @@ export class GroundCover implements System {
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
+    const boulderProx = shoreField ? sierraShoreBoulderProximity(data) : null
+    const boulderHit: ShoreBoulderProximity = { inside: false, rim: 0 }
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
@@ -3203,40 +3205,47 @@ export class GroundCover implements System {
             const sea = this.plantedSierraSea ?? worldLavaAltitude.value
             shoreField(x, z, ground.y, sea, shore)
             forestFloor?.(x, z, floor)
+            if (boulderProx) boulderProx(x, z, boulderHit)
+            else { boulderHit.inside = false; boulderHit.rim = 0 }
+            // Keep plants from sprouting through the solid core of a shoreline boulder.
+            if (boulderHit.inside && spec.forestFloor !== 'litter') return 0
             const pick = unit(hash, 11)
             if (spec.forestFloor === 'edge') {
               // Waterline drifts (#762): ferns and sedge massed from the edge of the water to about
-              // 4 m inland (1.1 m above it on the gentle bank toe), in seeded drifts some twenty to
-              // thirty metres long with open lanes to the water between them.
+              // 4 m inland (1.1 m above it on the gentle bank toe), plus tight pockets tucked into
+              // the bases of shoreline granite boulders.
               const rise = ground.y - sea
+              const pocket = boulderHit.rim
               // Read when planting: the level's row may land after the world is rebuilt.
               const full = coverUndergrowth.value >= 0.7
-              const edgeRise = full ? 1.8 : 1.3, edgeDensity = full ? 1 : 0.2
-              if (shore.open || rise > edgeRise || shore.gravel > 0.92) return 0
+              const edgeRise = (full ? 1.8 : 1.3) + 0.8 * pocket
+              const edgeDensity = full ? 1 : 0.2 + 0.45 * pocket
+              if (shore.open || rise > edgeRise || (shore.gravel > 0.92 && pocket < 0.15)) return 0
               const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
-              // About three fifths of the shore in drifts, the rest open lanes to the water.
-              const drift = smoothstep(-0.22, 0.05, lane)
+              // About three fifths of the shore in drifts; boulder bases always attract a lush collar.
+              const drift = Math.max(smoothstep(-0.22, 0.05, lane), pocket * 0.96)
               if (drift <= 0) return 0
-              // Only where open water lies within about 5 m.
+              // Only where open water lies within about 5 m (or directly beside a shoreline boulder).
               const wet = sea - 0.05
-              if (!(this.heightAtBound(x + 7, z) < wet || this.heightAtBound(x - 7, z) < wet
+              if (pocket < 0.15 && !(this.heightAtBound(x + 7, z) < wet || this.heightAtBound(x - 7, z) < wet
                 || this.heightAtBound(x, z + 7) < wet || this.heightAtBound(x, z - 7) < wet)) return 0
-              const heart = 0.7 + 0.3 * smoothstep(0.05, 0.3, lane)
+              const heart = Math.max(0.7 + 0.3 * smoothstep(0.05, 0.3, lane), 0.85 * pocket)
               // Masses at the water thinning up the bank, about six metres inland at most.
-              const inland = 1 - 0.7 * smoothstep(0.9, edgeRise, rise)
-              const chance = Math.min(0.95, 0.97 * drift * heart * inland * underAmount * edgeDensity * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
+              const inland = 1 - 0.7 * smoothstep(0.9 + 0.6 * pocket, edgeRise, rise)
+              const gravelMask = 1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel) * (1 - 0.65 * pocket)
+              const chance = Math.min(0.95, 0.97 * drift * heart * inland * underAmount * edgeDensity * gravelMask)
               if (unit(hash, 22) >= chance) return 0
-              // Sedge right at the water and on gravel; ferns massing just above it.
-              // Gravel above 0.75 carries sedge only.
-              const sedge = shore.gravel > 0.75 || unit(hash, 6) < 0.25 + 0.55 * (1 - smoothstep(0.25, 0.7, rise)) + 0.4 * shore.gravel
+              // Sedge right at the water and boulder toes; lush ferns massing just behind them.
+              const sedge = (shore.gravel > 0.75 && pocket < 0.2)
+                || unit(hash, 6) < 0.28 + 0.52 * (1 - smoothstep(0.25, 0.75, rise)) + 0.35 * shore.gravel + 0.12 * pocket
               plant.shape = sedge ? 1 : 0
               const r = unit(hash, 2)
-              // Large, overlapping ferns, so a drift reads as one mass across the water.
-              const scale = sedge ? 1.1 + 0.4 * r : 1.35 + 0.4 * r
-              if (!sierraDryFootprint(this.heightAtBound, x, z, (sedge ? 0.15 : 0.3) * scale, sea + 0.12, frame)) return 0
+              // Large, overlapping ferns and full sedge clumps tucked into boulder seams.
+              const scale = sedge ? 1.05 + 0.42 * r + 0.15 * pocket : 1.30 + 0.42 * r + 0.12 * pocket
+              if (!sierraDryFootprint(this.heightAtBound, x, z, (sedge ? 0.12 : 0.24) * scale, sea + 0.10, frame)) return 0
               plant.scale = scale
-              // Deep green ferns at the water, as in the reference, not pale against the grass.
-              setTint(plant, sedge ? 0xd8dcc0 : floor.dry > 0.5 ? 0x9aa878 : 0x84a070, 0.14, hash)
+              // Deep green ferns and fresh sunlit sedge at the water, grounded against cool grey granite.
+              setTint(plant, sedge ? 0xd0e2b8 : floor.dry > 0.5 ? 0x9aa878 : 0x7ea068, 0.14, hash)
               return 0
             }
             if (spec.forestFloor === 'bankSward') {
@@ -3309,9 +3318,9 @@ export class GroundCover implements System {
               const edge = smoothstep(0.04, 0.22, floor.shelter) * (1 - 0.45 * smoothstep(0.66, 0.92, floor.shelter))
               const bank = shore.bank * (1 - smoothstep(0.35, 0.7, shore.gravel))
               const driftNoise = pperlin(x * driftScale, z * driftScale, data.seed + 761, driftPeriod, driftPeriod)
-              const drift = smoothstep(-0.18, 0.12, driftNoise)
+              const drift = Math.max(smoothstep(-0.18, 0.12, driftNoise), boulderHit.rim * 0.85)
               // The heart of a drift is thick; its rim thins plant by plant.
-              const heart = 0.55 + 0.45 * smoothstep(0.12, 0.4, driftNoise)
+              const heart = Math.max(0.55 + 0.45 * smoothstep(0.12, 0.4, driftNoise), 0.8 * boulderHit.rim)
               // The waterline foot of a bank or headland: rushes and sedge even on gravel, where ferns are refused.
               const foot = shore.bank * (1 - smoothstep(1.0, 2.4, ground.y - sea)) * (1 - smoothstep(0.75, 0.9, shore.gravel))
               const chance = Math.min(0.85, ((0.95 * edge + 0.85 * bank) * Math.max(0.35, floor.soil) + 0.7 * foot) * drift * heart * underAmount)
@@ -3361,9 +3370,14 @@ export class GroundCover implements System {
               return 0
             }
             if (!shading && !spec.forestFloor) {
-              if (shore.open || pick >= 0.15 + 0.44 * shore.turf + 0.23 * shore.bank) return 0
+              const boulderLupin = spec.spacing === 3.2 && boulderHit.rim > 0.12 && ground.y - sea > 0.22 && ground.y - sea < 4.5
+              const gate = boulderLupin ? Math.min(0.95, 0.35 + 0.60 * boulderHit.rim) : 0.15 + 0.44 * shore.turf + 0.23 * shore.bank
+              if (shore.open || pick >= gate) return 0
+              const prevFlow = ground.flow
+              if (boulderLupin) ground.flow = Math.max(ground.flow, 0.85 * boulderHit.rim)
               spec.grow(ground, hash, plant)
-              plant.scale *= 0.63 + 0.26 * shore.turf
+              ground.flow = prevFlow
+              plant.scale *= boulderLupin ? 0.82 + 0.22 * boulderHit.rim : 0.63 + 0.26 * shore.turf
               return 0
             }
             sierraFloorCover(shore, floor.shelter, floor.root, sierraCover)
