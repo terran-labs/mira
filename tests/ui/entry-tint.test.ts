@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_TRIM } from '../../shared/protocol'
+import type { VehicleKind } from '../../src/vehicles'
+import { TintTransition } from '../../src/vehicles/tints'
+import { Shell } from '../../src/ui/Shell'
+import { sanitizeVehicleChoice } from '../../src/ui/VehicleChoice'
+
+const buggy = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM }
+const omega = { body: '#4a6378', accent: '#0c0e11', trim: DEFAULT_TRIM }
+const custom = { body: '#25634a', accent: '#975a46', trim: '#292132' }
+const resume = { body: '#6a4335', accent: '#317161', trim: '#191d30' }
+
+function entry(activeVehicleKind: VehicleKind, choice = sanitizeVehicleChoice(null)) {
+  const tintTransition = new TintTransition(buggy)
+  const shell: Shell = Object.assign(Object.create(Shell.prototype), {
+    activeVehicleKind, choice, tintTransition, started: true,
+  })
+  return { shell, choice, tintTransition }
+}
+
+describe('entry tint', () => {
+  it('uses the explicit Omega for entry swatches and retains the saved Buggy selection', () => {
+    const { shell, choice, tintTransition } = entry('omega')
+    expect(shell.entryTint()).toEqual(omega)
+    expect(tintTransition.current).toEqual({ body: omega.body, accent: omega.accent })
+    expect(shell.bodyColor).toBe(omega.body)
+    expect(shell.accentColor).toBe(omega.accent)
+    expect(shell.vehicleKind).toBe('buggy-syn3h')
+    expect(choice).toEqual(sanitizeVehicleChoice(null))
+  })
+
+  it('uses the saved Omega customization but gives an accepted resume tint precedence', () => {
+    const choice = sanitizeVehicleChoice({ vehicleTints: { omega: custom } })
+    const { shell } = entry('omega', choice)
+    expect(shell.entryTint()).toEqual(custom)
+    expect(shell.entryTint(resume)).toEqual(resume)
+    expect([shell.bodyColor, shell.accentColor, shell.trimColor]).toEqual([resume.body, resume.accent, resume.trim])
+    expect(choice.vehicleTints?.omega).toEqual(custom)
+    expect(shell.entryTint()).toEqual(custom)
+  })
+
+  it.each(['buggy', 'buggy-syn3h', 'buggy-classic', 'jet'] as const)(
+    'keeps shared colors for a normal %s entry',
+    kind => {
+      const choice = sanitizeVehicleChoice({
+        vehicleKind: kind, bodyColor: '#112233', accentColor: '#445566', trimColor: '#778899',
+      })
+      expect(entry(kind, choice).shell.entryTint()).toEqual({ body: '#112233', accent: '#445566', trim: '#778899' })
+    },
+  )
+})

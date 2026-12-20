@@ -119,7 +119,7 @@ import { UpdateNotice } from './updates/UpdateNotice'
 import { rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
-import { TintTransition, randomTintPair } from '../vehicles/tints'
+import { TintTransition, randomTintPair, type TintPair } from '../vehicles/tints'
 import { Minimap, cameraHeading, type MapEntity } from './Minimap'
 import { AccessoryControls } from './AccessoryControls'
 import { ContextHelp, FirstUse, helpEntries, type HelpAction } from './ContextHelp'
@@ -1512,10 +1512,20 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
-  get bodyColor(): string { return tintFor(this.choice).body }
-  get accentColor(): string { return tintFor(this.choice).accent }
+  private resumedTint: Required<TintPair> | null = null
+  private get tintKind(): VehicleKind { return this.started ? this.activeVehicleKind : this.choice.vehicleKind }
+  private get chosenTint(): Required<TintPair> { return this.resumedTint ?? tintFor(this.choice, this.tintKind) }
+  get bodyColor(): string { return this.chosenTint.body }
+  get accentColor(): string { return this.chosenTint.accent }
   /** The trim colour (issue 529): gloss black until chosen. */
-  get trimColor(): string { return tintFor(this.choice).trim }
+  get trimColor(): string { return this.chosenTint.trim }
+  /** Set the entry swatches for the vehicle that actually spawned without changing preferences. */
+  entryTint(resume?: TintPair): Required<TintPair> {
+    this.resumedTint = resume ? { ...resume, trim: resume.trim ?? DEFAULT_TRIM } : null
+    const tint = this.resumedTint ?? tintFor(this.choice, this.activeVehicleKind)
+    this.tintTransition.jump({ body: tint.body, accent: tint.accent })
+    return tint
+  }
   /** The colours showing now: body and accent as they ease (tintTransition), and the trim, which changes at once. */
   private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM }
   private currentColors(): { body: string; accent: string; trim: string } {
@@ -1703,15 +1713,17 @@ export class Shell implements System {
     saveVehicleChoice({ ...this.choice, vehicleKind: kind, ...(savedConfigs ? { vehicleConfigs: savedConfigs } : { vehicleConfigs: undefined }) })
     if (this.vehicleSwap) {
       try {
+        const worn = this.chosenTint
         const next = config ? this.vehicleSwap(kind, config) : this.vehicleSwap(kind)
         if (next && family(next.kind) === canonical) {
-          const worn = tintFor(this.choice)
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs
           this.activeVehicleConfig = next.config ?? config
+          if (!sameKind) this.resumedTint = null
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
-          const own = tintFor(this.choice)
-          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim) {
+          const own = this.resumedTint ?? tintFor(this.choice, kind)
+          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim ||
+              (sameKind && next.colors.trim !== own.trim)) {
             clearTimeout(this.tintTimer)
             this.tintTransition.jump({ body: own.body, accent: own.accent })
             this.onTint?.(own.body, own.accent, false, own.trim)
@@ -2523,9 +2535,11 @@ export class Shell implements System {
   private vehicleSwitcherTintSync: (() => void) | null = null
   private setTint(key: TintKey, value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    setTintFor(this.choice, { ...tintFor(this.choice), [key]: value.toLowerCase() })
+    const next = { ...this.chosenTint, [key]: value.toLowerCase() }
+    this.resumedTint = null
+    setTintFor(this.choice, next, this.tintKind)
     // A dragged picker paints at once; only Randomize eases. The easing carries body and accent only.
-    const now = tintFor(this.choice)
+    const now = this.chosenTint
     this.tintTransition.jump({ body: now.body, accent: now.accent })
     this.onTint?.(this.bodyColor, this.accentColor, false, this.trimColor)
     this.vehicleSwitcherTintSync?.()
@@ -2540,7 +2554,9 @@ export class Shell implements System {
   private randomizeTint(): void {
     const pair = randomTintPair(crypto.getRandomValues(new Uint32Array(1))[0])
     // Randomize picks a pair; the trim the player chose stays.
-    setTintFor(this.choice, { body: pair.body, accent: pair.accent, trim: this.trimColor })
+    const trim = this.trimColor
+    this.resumedTint = null
+    setTintFor(this.choice, { body: pair.body, accent: pair.accent, trim }, this.tintKind)
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
@@ -2555,9 +2571,11 @@ export class Shell implements System {
   private applyTintPair(body: string, accent: string, signatureKind?: string, trim?: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(body) || !/^#[0-9a-f]{6}$/i.test(accent)) return
     const t = trim && /^#[0-9a-f]{6}$/i.test(trim) ? trim.toLowerCase() : DEFAULT_TRIM
-    const next = signatureKind && signatureKind === this.choice.vehicleKind
-      ? resetTintFor(this.choice)
-      : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase(), trim: t }; setTintFor(this.choice, pair); return pair })()
+    this.resumedTint = null
+    const next = signatureKind && signatureKind === this.tintKind
+      ? resetTintFor(this.choice, this.tintKind)
+      : { body: body.toLowerCase(), accent: accent.toLowerCase(), trim: t }
+    if (signatureKind !== this.tintKind) setTintFor(this.choice, next, this.tintKind)
     this.tintTransition.jump({ body: next.body, accent: next.accent })
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
