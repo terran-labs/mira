@@ -22,15 +22,27 @@ describe('ordinary Alpine world version', () => {
   const defaults = params.snapshot('world')
   afterEach(() => params.applySnapshot(defaults, 'preset'))
 
-  it('opens bare Alpine on the canonical seed with registered curvature and a normal day', () => {
+  it('opens bare Alpine on the canonical seed with standard planet curvature and a normal day', () => {
     applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
     params.set('sun.dayLength', 0, 'preset')
     applyStartWorld(new URLSearchParams('planet=alpine'), none)
     expect(worldSeed.value).toBe(canonicalSeed('alpine'))
     expect(params.get('terrain.alpineRelief')?.value).toBe(4)
-    expect(params.get('world.curve')?.value).toBe(ALPINE_SIERRA_SETTINGS['world.curve'])
+    expect(ALPINE_SIERRA_SETTINGS['world.curve']).toBeUndefined()
+    expect(params.get('world.curve')?.value).toBe(0.75)
+    expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
     expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
     expect(params.get('sun.dayLength')?.value).not.toBe(0)
+  })
+
+  it('preserves an explicit saved world.curve=0.03 on Alpine resume', () => {
+    const seed = canonicalSeed('alpine')
+    const saved = session(seed, {
+      room: 'public-alpine',
+      world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 4, 'world.curve': 0.03 },
+    })
+    expect(applyStartWorld(new URLSearchParams('planet=alpine'), saved).source).toBe('resume')
+    expect(params.get('world.curve')?.value).toBe(0.03)
   })
 
   it('keeps sparse legacy host defaults when bare Alpine reopens the same room', () => {
