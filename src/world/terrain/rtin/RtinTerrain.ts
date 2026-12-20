@@ -90,7 +90,9 @@ export class RtinTerrain implements System {
         const mesh = new THREE.Mesh(g, material)
         mesh.name = g.name
         mesh.userData.clipmapInset = 2
-        mesh.castShadow = true
+        // Like the clipmap's rings: the land's own shadow is the heightfield's (weather/terrainShade.ts
+        // landSunlight), not the shadow map's, so the ground receives the cascades and casts none.
+        mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.matrixAutoUpdate = false
         mesh.visible = false
@@ -120,7 +122,10 @@ export class RtinTerrain implements System {
     const on = rtinOn.value > 0.5
     if (on && !this.built) this.rebuild()
     this.group.visible = on && this.built
-    if (!this.group.visible || !this.camera) return
+    if (!this.group.visible || !this.camera) {
+      this.stats.drawn = 0; this.stats.triangles = 0; this.stats.byBound = {}
+      return
+    }
     const cam = this.camera.position
     const size = this.sampler.data.size
     const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / CHUNK_CELLS))
