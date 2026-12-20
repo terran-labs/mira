@@ -243,10 +243,21 @@ describe('bot and Daydream tree-trunk avoidance (#762)', () => {
     expect(found[0][0]).toBeCloseTo(514, 3)
     expect(found[0][1]).toBeCloseTo(0, 3)
 
-    // O(1) latency check on full Alpine rev-1 terrain (~2,600+ trees).
+    // O(1) latency check on full Alpine rev-1 terrain (~2,600+ trees), plus extra solid outcroppings.
     const data = alpineData(373048)
-    const grid = buildSolidObstacleGrid(data, true)
-    expect(grid.count).toBeGreaterThan(1500)
+    const extraOutcroppings = [
+      { x: 42, z: -78, radius: 4.5, topY: 18 },
+      { x: -115, z: 210, radius: 3.2, topY: 12 },
+    ]
+    const baseGrid = buildSolidObstacleGrid(data, true)
+    const grid = buildSolidObstacleGrid(data, true, extraOutcroppings)
+    expect(baseGrid.count).toBeGreaterThan(1500)
+    expect(grid.count).toBe(baseGrid.count + extraOutcroppings.length)
+    let sawOutcropping = false
+    grid.forEachNear(42, -78, 6, (ox, oz, r) => {
+      if (Math.hypot(ox - 42, oz + 78) < 0.01 && Math.abs(r - 4.5) < 0.01) sawOutcropping = true
+    })
+    expect(sawOutcropping).toBe(true)
     let visited = 0
     const counter = () => { visited++ }
     const t0 = performance.now()
