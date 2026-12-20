@@ -41,6 +41,8 @@
 .focus-hud .fh-caption { display: grid; gap: 1px; text-align: left; letter-spacing: .12em; }
 .focus-hud :is(.fh-left, .fh-right) b i { font-style: normal; font-size: 12px; font-weight: 600; letter-spacing: .12em; color: #fff; }
 .focus-hud :is(.fh-left, .fh-right) small { white-space: nowrap; }
+/* Passive Omega Ride propulsion meter (#788): shown only on portrait touch layouts below. */
+.focus-hud .fh-drive { display: none; }
 
 /* Landscape phones: level with the arcs' upper tips, out of the driving thumb's reach. The
    arcs sit inside the centre third of so wide a screen, so the readouts stand at its edge
@@ -55,6 +57,41 @@
   .mira-shell .focus-hud :is(.fh-left, .fh-right) { --fh-number: 24px; top: calc(30% - 26px); }
   .mira-shell .focus-hud .fh-left { right: auto; left: var(--edge-left); text-align: left; justify-items: start; }
   .mira-shell .focus-hud .fh-right { left: auto; right: var(--edge-right); text-align: right; justify-items: end; }
+  /* Passive propulsion bar beneath SPEED for Omega Ride view on portrait touch (#788),
+     staying above the phone toast band (30% + 30 px) and clear of both handedness layouts. */
+  .mira-shell.has-touch .focus-hud .fh-drive:not([hidden]) {
+    display: grid;
+    gap: 3px;
+    width: 76px;
+    opacity: var(--fh-drive-fade, 1);
+    pointer-events: none;
+  }
+  .mira-shell.has-touch .focus-hud .fh-drive-label {
+    font-size: 9.5px;
+    line-height: 1;
+    letter-spacing: .16em;
+    color: #fff;
+    text-shadow: var(--hud-under, 0 0 3px rgb(9 9 9 / .9), 0 1px 6px rgb(9 9 9 / .7));
+  }
+  .mira-shell.has-touch .focus-hud .fh-drive-track {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 5px;
+    border-bottom: 1px solid rgb(255 255 255 / .48);
+    background: rgb(255 255 255 / .18);
+    box-shadow: 0 0 4px rgb(0 8 14 / .75);
+    overflow: hidden;
+  }
+  .mira-shell.has-touch .focus-hud .fh-drive-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    transform-origin: left center;
+    transform: scaleX(var(--fh-drive-level, 0));
+    background: var(--s3-accent-2, #fff);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--s3-accent-2, #fff) 65%, transparent);
+  }
   /* Only the text: the two crescents and their fill bars run off the sides here and read as
      stray curves, so portrait phones draw the readouts alone (the owner, 19 November 2026). */
   .mira-shell .focus-hud svg g[data-style="0"] { display: none; }

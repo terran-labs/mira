@@ -80,7 +80,7 @@ import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
-import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
+import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
@@ -97,6 +97,8 @@ import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
+import { CAMERA_MODE } from '../core/cameraModes'
+import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/rideVisibility'
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -539,9 +541,10 @@ export class Shell implements System {
   private lastWorldTitle = ''
   private readonly focusHudState: {
     speed: number; speedScale: number; heightScale: number; altitude: number
-    thrust?: number; thrustHeld?: boolean; heading: number; world: string; hour: number
+    thrust?: number; thrustHeld?: boolean; drive?: number; driveOpacity?: number
+    heading: number; world: string; hour: number
   } = {
-    speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, heading: 0, world: '', hour: 0,
+    speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, drive: undefined, driveOpacity: undefined, heading: 0, world: '', hour: 0,
   }
 
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
@@ -5587,6 +5590,13 @@ export class Shell implements System {
       st.altitude = this.telemetry.seaAltitude
       st.thrust = this.telemetry.thrust
       st.thrustHeld = this.telemetry.thrustHeld
+      const rideDrive = omegaRideDriveTelemetry(
+        this.drivenVehicle as { kind?: string; zorbed?: boolean; driveReadout?: number; object?: { userData?: { materializing?: boolean } } } | null,
+        normalizeCameraMode(camMode.value) === CAMERA_MODE.ride,
+        rideVisibilityMix(rideVehicleVisibility.value).solid,
+      )
+      st.drive = rideDrive?.drive
+      st.driveOpacity = rideDrive?.opacity
       st.world = this.lastWorldTitle
       this.focusHud.update(true, st)
       if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }

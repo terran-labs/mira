@@ -324,6 +324,8 @@ export class Omega extends Vehicle {
   private accel = 0
   /** Applied wheel propulsion as a share of the drivetrain's nominal launch force. */
   private instrumentDrive = 0
+  /** Read-only live traction share (0 to 1) mirroring the in-cabin DRIVE bar (#788). */
+  get driveReadout(): number { return this.instrumentDrive }
   private bump = 0
   private sentRoof = NaN
   private detachShowroom: ((reason?: 'remount') => void) | undefined
