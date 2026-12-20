@@ -12,7 +12,7 @@ interface Result { deep: boolean; levels: AtlasLevels; variants: Variants; paint
 
 let job: { deep: boolean; done: Promise<void>; result?: Result; settled?: boolean } | undefined
 /** Past this the planting stops waiting for the worker and does the work itself. */
-const PREP_DEADLINE_MS = 4000
+const PREP_DEADLINE_MS = 10_000
 /** What the last prep took in the worker, for the startup log. */
 export const conifersPrepTiming: { paintMs?: number; growMs?: number; fromWorker: { atlas: boolean; variants: boolean } } = { fromWorker: { atlas: false, variants: false } }
 
