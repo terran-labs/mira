@@ -45,6 +45,20 @@ const VALID_VEHICLE_GLTF = {
   buffers: [{ byteLength: 64 }],
 }
 
+/** Build a minimal KTX2 header + payload buffer for terrain PBR pack gate tests. */
+function makeKtx2({ width = 512, height = 512, layers = 8, faces = 1, levels = 10, supercomp = 1, totalBytes = 64 } = {}) {
+  const buf = Buffer.alloc(Math.max(64, totalBytes))
+  Buffer.from([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0)
+  buf.writeUInt32LE(width, 20)
+  buf.writeUInt32LE(height, 24)
+  buf.writeUInt32LE(0, 28)
+  buf.writeUInt32LE(layers, 32)
+  buf.writeUInt32LE(faces, 36)
+  buf.writeUInt32LE(levels, 40)
+  buf.writeUInt32LE(supercomp, 44)
+  return buf
+}
+
 describe('build-size-check (#476)', () => {
   it('passes a clean lightweight dist/ and ignores .map and v/', () => {
     const dir = makeDist({
@@ -157,6 +171,44 @@ describe('build-size-check (#476)', () => {
       assert.ok(res.violations.some(v => v.includes('omega-raw.a1b2c3d4.glb') && v.includes('EXT_meshopt_compression')))
       assert.ok(res.violations.some(v => v.includes('omega-draco.a1b2c3d4.glb') && v.includes('KHR_draco_mesh_compression')))
       assert.ok(res.violations.some(v => v.includes('forbidden GLB in dist/: assets/vehicles/omega-unhashed.glb')))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows valid hashed terrain KTX2 packs and Basis transcoder under assets/terrain/', () => {
+    const mobile = makeKtx2({ width: 512, height: 512, layers: 8, levels: 10, supercomp: 1, totalBytes: 400 * 1024 })
+    const desktop = makeKtx2({ width: 1024, height: 1024, layers: 8, levels: 11, supercomp: 1, totalBytes: 1200 * 1024 })
+    const dir = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/terrain/alpine-512.Blg9-wQT.ktx2': mobile,
+      'assets/terrain/alpine-1k.Dk_0Vk7_.ktx2': desktop,
+      'assets/terrain/basis/basis_transcoder.js': '// transcoder',
+      'assets/terrain/basis/basis_transcoder.wasm': Buffer.alloc(1024, 0x42),
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.categories.terrain.files, 4)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects stray, malformed, or oversized terrain KTX2 packs', () => {
+    const dir = makeDist({
+      'assets/terrain/alpine-unhashed.ktx2': makeKtx2(),
+      'assets/terrain/alpine-bad.a1b2c3d4.ktx2': makeKtx2({ width: 2048, height: 2048, layers: 4, levels: 1, supercomp: 0 }),
+      'assets/terrain/alpine-512-big.a1b2c3d4.ktx2': makeKtx2({ width: 512, height: 512, totalBytes: LIMITS.maxTerrainKtx2MobileBytes + 64 }),
+      'assets/terrain/alpine-1k-big.a1b2c3d4.ktx2': makeKtx2({ width: 1024, height: 1024, totalBytes: LIMITS.maxTerrainKtx2DesktopBytes + 64 }),
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('forbidden KTX2 in dist/: assets/terrain/alpine-unhashed.ktx2')))
+      assert.ok(res.violations.some(v => v.includes('alpine-bad.a1b2c3d4.ktx2') && v.includes('layerCount 4')))
+      assert.ok(res.violations.some(v => v.includes('terrain mobile KTX2 exceeds')))
+      assert.ok(res.violations.some(v => v.includes('terrain desktop KTX2 exceeds')))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -31,6 +31,14 @@ const glbWithJson = (gltf: Record<string, unknown>) => {
   chunk.copy(buf, 20)
   return buf
 }
+const ktx2Header = ({ w = 512, h = 512, layers = 8, faces = 1, levels = 10, supercomp = 1 } = {}) => {
+  const buf = Buffer.alloc(64)
+  Buffer.from([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0)
+  buf.writeUInt32LE(w, 20); buf.writeUInt32LE(h, 24); buf.writeUInt32LE(0, 28)
+  buf.writeUInt32LE(layers, 32); buf.writeUInt32LE(faces, 36); buf.writeUInt32LE(levels, 40)
+  buf.writeUInt32LE(supercomp, 44)
+  return buf
+}
 
 it('passes a site that ships only code, vectors, fonts and the required bitmaps', () => {
   for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-install1-icon-192.png', 'fonts/barlow-400-latin.woff2', 'v/26.11.1503/models/jet.glb']) put(path)
@@ -74,6 +82,30 @@ it('allows texture-free meshopt vehicle GLBs under hashed assets/vehicles/ and r
     const result = run(site)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('texture-free')
+  } finally { rmSync(site, { recursive: true, force: true }) }
+})
+
+it('allows valid hashed 8-layer KTX2 terrain packs under assets/terrain/ and rejects invalid or unhashed ones', () => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-terrain-ktx2-'))
+  try {
+    mkdirSync(join(site, 'assets/terrain/basis'), { recursive: true })
+    writeFileSync(join(site, 'assets/terrain/alpine-512.Blg9-wQT.ktx2'), ktx2Header({ w: 512, h: 512, layers: 8, levels: 10, supercomp: 1 }))
+    writeFileSync(join(site, 'assets/terrain/alpine-1k.Dk_0Vk7_.ktx2'), ktx2Header({ w: 1024, h: 1024, layers: 8, levels: 11, supercomp: 2 }))
+    writeFileSync(join(site, 'assets/terrain/basis/basis_transcoder.js'), '// js')
+    writeFileSync(join(site, 'assets/terrain/basis/basis_transcoder.wasm'), 'wasm')
+    expect(findForbidden(site).images).toEqual([])
+    expect(run(site).status).toBe(0)
+
+    writeFileSync(join(site, 'assets/terrain/alpine-unhashed.ktx2'), ktx2Header())
+    writeFileSync(join(site, 'assets/terrain/alpine-bad.a1b2c3d4.ktx2'), ktx2Header({ w: 2048, h: 2048, layers: 4, levels: 1, supercomp: 0 }))
+    const found = findForbidden(site)
+    expect(found.images.map((f: { path: string }) => f.path).sort()).toEqual([
+      'assets/terrain/alpine-bad.a1b2c3d4.ktx2',
+      'assets/terrain/alpine-unhashed.ktx2',
+    ])
+    const result = run(site)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('layerCount 4')
   } finally { rmSync(site, { recursive: true, force: true }) }
 })
 

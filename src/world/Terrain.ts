@@ -232,6 +232,17 @@ export interface Terrain {
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
+  /**
+   * Zero-allocation O(1) spatial query over nearby solid ground obstacles (colliding tree trunks
+   * and solid boulders/rocks) for local bot steering. Invokes `visit(ox, oz, radius)` with each
+   * obstacle's nearest wrapped image `(ox, oz)` within `queryRadius + radius` of `(x, z)`.
+   */
+  forEachSolidObstacleNear?(
+    x: number,
+    z: number,
+    queryRadius: number,
+    visit: (ox: number, oz: number, radius: number) => void,
+  ): void
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

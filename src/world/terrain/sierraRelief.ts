@@ -256,13 +256,24 @@ interface Plane {
   /** The face bows out by about span^2 / 8 bow over its width and wanders along it. */
   bow: number; wander: number; salt: number
   /** Tabulated noise along the face, built on first use. */
-  wanderAt?: (along: number) => number; gradeAt?: (along: number) => number
+  wanderAt?: (along: number) => number; gradeAt?: (along: number) => number; ribAt?: (along: number) => number
 }
 
 const FACE_SPAN = 1100
 function gradeNoise(p: Plane, along: number) {
   p.gradeAt ??= tabulate(u => noise(u / 170 + 31, p.salt * .37, p.salt, 0), -FACE_SPAN, FACE_SPAN)
   return p.gradeAt(along)
+}
+
+/** Angular vertical dihedral rib/flute relief along a granite cliff face (revision 1 Yosemite massing). */
+function ribRelief(p: Plane, along: number) {
+  p.ribAt ??= tabulate(u => {
+    const a = 1 - 2 * Math.abs(noise(u / 74 + 17, p.salt * .19, p.salt + 41, 0) - .5)
+    const b = 1 - 2 * Math.abs(noise(u / 34 + 9, p.salt * .53, p.salt + 89, 0) - .5)
+    // Sharp protruding vertical granite ribs separated by deep V-creased dihedral clefts.
+    return (a * a * .68 + b * b * .32) - .46
+  }, -FACE_SPAN, FACE_SPAN)
+  return p.ribAt(along)
 }
 interface Massif {
   x: number; z: number; reach: number; planes: Plane[]
@@ -323,9 +334,9 @@ function tabulate(fn: (u: number) => number, lo: number, hi: number, step = 2) {
 /** Height a plane allows at inward distance t (negative outside it, over its talus). */
 function planeHeight(p: Plane, t: number, along: number): number {
   for (const slot of p.slots) {
-    // V-shaped in plan: a gully narrows to a chimney as it cuts back into the face.
-    const k = 1 - smooth(slot.width * .2, slot.width * .5 + 4, Math.abs(along - slot.at))
-    t -= slot.depth * k
+    // Crisp V-shaped dihedral chimney cut back into the cliff face.
+    const k = 1 - smooth(slot.width * .12, slot.width * .46 + 4, Math.abs(along - slot.at))
+    t -= slot.depth * k * k
   }
   if (p.kind === Face.Ramp) {
     const b = p.bench!
@@ -334,10 +345,14 @@ function planeHeight(p: Plane, t: number, along: number): number {
     if (t < 0) return Math.max(0, b.height + t * p.grade)
     return Math.max(b.height, b.height + (t - b.width) * b.grade)
   }
+  // Vertical Yosemite granite ribs & dihedral flutes projecting boldly from sheer/stepped faces.
+  if (p.kind === Face.Sheer || p.kind === Face.Stepped) {
+    t += 22 * ribRelief(p, along) * smooth(-p.apron * .25, 20, t)
+  }
   const apronH = .42 * p.apron
   if (t < -p.apron) return 0
   if (t < 0) { const u = 1 + t / p.apron; return apronH * u * Math.sqrt(u) }
-  const grade = p.grade * (.7 + .6 * gradeNoise(p, along))
+  const grade = p.grade * (.72 + .62 * gradeNoise(p, along))
   if (p.kind === Face.Scree) return apronH + t * grade
   let h = apronH + t * grade
   // A ledge at height L of width W: min(f(t), max(L, f(t - W))).
@@ -520,7 +535,10 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
     if (kind === Face.Ramp) plane.bench = { height: 60 + 60 * next(), width: 40 + 50 * next(), grade: .26 + .1 * next() }
     if (kind === Face.Stepped) {
       const count = 2 + Math.floor(next() * 2)
-      for (let k = 0; k < count; k++) plane.ledges.push({ at: 50 + (k + .3 + .4 * next()) * (240 / count), width: 6 + 20 * next() })
+      for (let k = 0; k < count; k++) plane.ledges.push({ at: 55 + (k + .25 + .4 * next()) * (250 / count), width: 10 + 24 * next() })
+    } else if (kind === Face.Sheer) {
+      // One crisp mid-to-upper horizontal exfoliation bench on sheer faces so cliffs carry architectural shelves.
+      plane.ledges.push({ at: 155 + 95 * r(32100 + faceFeatures), width: 11 + 14 * r(32200 + faceFeatures) })
     }
     if (kind === Face.Sheer || kind === Face.Stepped || kind === Face.Scree) {
       const gullies = Math.floor(next() * 3.4)
@@ -555,8 +573,9 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
       x, z, reach: Math.min(1000 - Math.max(long, wide) * 1.4, Math.max(long, wide) * 1.7 + 160 + (backRamp ? 480 : 0)), planes,
       top, tilt: { x: front.x * tilt, z: front.z * tilt }, relief: 40 + 50 * next(),
       skirt: { height: 35 + 55 * next(), reach: Math.max(long, wide) * (.8 + .6 * next()) },
-      notch: { depth: next() < .6 ? 12 + 28 * next() : 0, axis: side, salt: 7300 + salt },
-      corner: 30 + 60 * next(), salt: 7400 + salt,
+      notch: { depth: next() < .85 ? 24 + 38 * next() : 14 * next(), axis: side, salt: 7300 + salt },
+      // Crisp dihedral cleavage corners between intersecting granite joint faces (less rounded pillowing).
+      corner: 12 + 22 * next(), salt: 7400 + salt,
     }
   }
 
@@ -927,15 +946,36 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
         const outside = Math.sqrt(q)
         peak = Math.max(peak, m.skirt.height * (1 - smooth(1, 1 + m.skirt.reach / d.ru, outside)))
         if (q >= 1) continue
-        // Exfoliation sheets break off in partial arcs, not full rings.
+        // Yosemite Half-Dome / Cathedral granite monolith: break away from a smooth ellipsoid dome
+        // into crisp vertical dihedral rock ribs, stepped exfoliation benches, and a jagged notched crown.
+        const ribA = 1 - 2 * Math.abs(noise(v * 6.5 + 3.1, uu * 1.1 + 1.7, seed + m.salt + 11, 0) - .5)
+        const ribB = 1 - 2 * Math.abs(noise(v * 13.5 + 7.4, uu * 1.8 + 4.3, seed + m.salt + 19, 0) - .5)
+        const rib = (ribA * ribA * .66 + ribB * ribB * .34) - .44
+        // Exfoliation sheets break off in asymmetric angular arcs, not smooth concentric shells.
         const shell = outside * d.shells, kk = Math.floor(shell)
-        const arc = smooth(.58, .7, noise(uu * 3.4 + kk * 3.1, v * 3.4, seed + m.salt, 0))
-        const sheet = (kk + smooth(.82, 1, shell - kk)) / d.shells
-        const back = mix(mix(Math.sqrt(1 - q), 1 - q, .35), Math.sqrt(Math.max(0, 1 - sheet * sheet)), .35 * arc)
-        // Asymmetric profile: the summit sits back from the plucked face.
-        let h = d.h * back * (1 - .18 * u)
-        // The plucked face leans at about grade 3.5, across several cells rather than one.
-        h *= 1 - smooth(d.pluck, d.pluck + d.h / 3.5 / d.ru, u + .04 * (noise(v * 4, 2, seed + m.salt + 1, 0) - .5))
+        const arc = smooth(.45, .66, noise(uu * 3.8 + kk * 3.1, v * 3.8, seed + m.salt, 0))
+        const sheet = (kk + smooth(.76, .96, shell - kk)) / d.shells
+        // Square-shouldered granite profile (pow < 0.5) instead of a soft rounded gumdrop bell.
+        const shoulder = Math.pow(Math.max(0, 1 - q), .36)
+        const back = mix(mix(shoulder, 1 - q * .85, .24), Math.sqrt(Math.max(0, 1 - sheet * sheet)), .42 * arc)
+        let h = d.h * back * (1 - .14 * u)
+        // Stepped horizontal exfoliation benches on the upper monolith flanks.
+        const benchWarp = .38 * (noise(v * 3.2 + 5, uu * 3.2 + 5, seed + m.salt + 23, 0) - .5)
+        const benchPos = h / 72 + benchWarp
+        const bf = benchPos - Math.floor(benchPos)
+        const benchStep = (smooth(.72, .94, bf) - bf) * 20 * smooth(.28, .75, outside)
+        h += benchStep
+        // Deep vertical dihedral ribs and flutes along the front plucked wall & shoulders.
+        const frontFace = smooth(-.35, .32, u) * smooth(.22, .58, outside)
+        h += rib * 46 * frontFace
+        // Jagged angular crenellated granite crown instead of a smooth bowling-ball top.
+        const crownArea = 1 - smooth(.32, .72, outside)
+        const cragRidge = 1 - 2 * Math.abs(noise(v * 9.5 + 2, uu * 4.5 + 6, seed + m.salt + 31, 0) - .5)
+        const notchDrop = smooth(.52, .88, Math.abs(noise(v * 5.2 + 11, 2.3, seed + m.salt + 37, 0) - .5) * 2)
+        h += ((cragRidge - .42) * 34 - notchDrop * 38) * crownArea
+        // The plucked face leans sheer with vertical buttress ribs jutting forward into the valley.
+        const faceOffset = .05 * (noise(v * 4, 2, seed + m.salt + 1, 0) - .5) - .11 * rib
+        h *= 1 - smooth(d.pluck, d.pluck + d.h / 4.2 / d.ru, u + faceOffset)
         peak = Math.max(peak, h)
         continue
       }
@@ -949,8 +989,8 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
         // The face's wander can move it out by at most .675 of its amplitude. Beyond its talus
         // or ramp toe even then, this face holds the massif at zero here.
         const reach = p.kind === Face.Ramp ? p.bench!.height / p.grade : p.apron
-        // Buttresses can stand a face out by up to 32 m.
-        if (plain + .675 * p.wander + 32 < -reach) unreachable = true
+        // Buttresses and vertical dihedral ribs can stand a face out by up to 46 m.
+        if (plain + .675 * p.wander + 46 < -reach) unreachable = true
       }
       const warped = plainOutside + .35 * m.skirt.reach * (noise(qx / 90 + 3, qz / 90 + 3, seed + m.salt + 7, 0) - .5)
       peak = Math.max(peak, m.skirt.height * (1 - smooth(0, m.skirt.reach, warped)))
@@ -979,16 +1019,22 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
         const along = qx * m.slope.dir.x + qz * m.slope.dir.z + m.slope.half
         cap = m.slope.start - m.slope.grade * Math.max(0, along)
       } else {
-        // A tilted summit with its own relief, falling towards the back slope.
+        // A tilted angular Yosemite granite crown with ridged cleavage facets and crenellated notches.
+        const broadN = noise(qx / 115 + 20, qz / 115 + 20, seed + m.salt, 0)
+        const sharpRidge = 1 - 2 * Math.abs(noise(qx / 56 + 7, qz / 56 + 7, seed + m.salt + 1, 0) - .5)
         cap = m.top + qx * m.tilt.x + qz * m.tilt.z
-          + m.relief * (noise(qx / 120 + 20, qz / 120 + 20, seed + m.salt, 0) - .5)
-          + .4 * m.relief * (noise(qx / 48 + 7, qz / 48 + 7, seed + m.salt + 1, 0) - .5)
+          + m.relief * (broadN - .5)
+          + .58 * m.relief * (sharpRidge - .45)
         if (m.notch.depth > 0) {
           const station = qx * m.notch.axis.x + qz * m.notch.axis.z
           const cell = station / (m.notch.width ?? 34), i = Math.floor(cell), fr = cell - i
           const a = random(i, 3, seed + m.notch.salt), b = random(i + 1, 3, seed + m.notch.salt)
-          const drop = mix(smooth(.55, .62, a), smooth(.55, .62, b), smooth(.9, 1, fr))
-          cap -= m.notch.depth * drop * smooth(0, 60, inner)
+          const drop = mix(smooth(.48, .58, a), smooth(.48, .58, b), smooth(.82, 1, fr))
+          // Secondary finer crenellation along the skyline ridge so summits read jagged, not flat.
+          const spireCell = station / 38, si = Math.floor(spireCell), sf = spireCell - si
+          const sa = random(si, 11, seed + m.notch.salt), sb = random(si + 1, 11, seed + m.notch.salt)
+          const crenel = mix(sa, sb, smooth(.72, 1, sf))
+          cap -= (m.notch.depth * drop + 18 * (crenel - .45)) * smooth(0, 48, inner)
         }
         if (m.horn) {
           let fall = 0

@@ -1,0 +1,816 @@
+import * as THREE from 'three/webgpu'
+import {
+  Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, select, smoothstep, texture, uniform, vec2, vec3, vec4,
+} from 'three/tsl'
+import { defineParam, params } from '../../../shared/params'
+import { onFieldSwitches } from '../../core/fieldSwitches'
+import { flashSwitches } from '../../core/flashSwitches'
+import { resolvedQualityProfile } from '../../core/quality'
+import type { GroundNode } from './material'
+import { shadeAt } from './seamShift'
+
+/**
+ * Biome KTX2 PBR terrain pack switch (#762).
+ * Defaults to 1 (identical on beta and production for #680 channel parity).
+ * Setting 0 or passing ?pbrRocks=0 restores the procedural terrain and boulder shaders live
+ * with zero texture fetches.
+ */
+export const terrainPbrRocks = defineParam({
+  group: 'Terrain',
+  scope: 'client',
+  id: 'terrain.pbrRocks',
+  label: 'Biome PBR terrain packs (0 procedural, 1 KTX2 PBR)',
+  default: 1,
+  min: 0,
+  max: 1,
+  step: 1,
+})
+
+/**
+ * Registered 8-layer KTX2 PBR terrain packs, keyed by biome/pack ID.
+ * Each pack occupies strictly 1 sampled texture binding (`texture_2d_array<f32>` with 8 layers:
+ * layers 0..3 sRGB albedo, layers 4..7 linear tangent-space normal XY + roughness B) so every
+ * biome fits within #772's 16/17-texture budget and future biomes plug in with zero engine rework.
+ */
+export type TerrainPbrPackId = 'alpine'
+
+export interface TerrainPbrPackSpec {
+  readonly id: TerrainPbrPackId
+  readonly layers: readonly [string, string, string, string]
+}
+
+export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPackSpec>> = {
+  alpine: {
+    id: 'alpine',
+    layers: ['granite-cliff', 'weathered-boulder', 'river-cobble', 'alpine-turf'],
+  },
+}
+
+const LAYER_CLIFF_ALBEDO = 0
+const LAYER_BOULDER_ALBEDO = 1
+const LAYER_COBBLE_ALBEDO = 2
+const LAYER_TURF_ALBEDO = 3
+const LAYER_CLIFF_NORM = 4
+const LAYER_BOULDER_NORM = 5
+const LAYER_COBBLE_NORM = 6
+const LAYER_TURF_NORM = 7
+
+function createPlaceholderPack(): THREE.DataArrayTexture {
+  const size = 4
+  const layers = 8
+  const data = new Uint8Array(size * size * layers * 4)
+  // Neutral sRGB fallback tones for layers 0..3; flat tangent normal + matte roughness for layers 4..7.
+  const fills: readonly [number, number, number, number][] = [
+    [164, 162, 158, 255],
+    [136, 134, 128, 255],
+    [82, 82, 74, 255],
+    [76, 88, 52, 255],
+    [128, 128, 224, 255],
+    [128, 128, 226, 255],
+    [128, 128, 180, 255],
+    [128, 128, 236, 255],
+  ]
+  for (let l = 0; l < layers; l++) {
+    const [r, g, b, a] = fills[l]
+    const base = l * size * size * 4
+    for (let i = 0; i < size * size; i++) {
+      const o = base + i * 4
+      data[o] = r
+      data[o + 1] = g
+      data[o + 2] = b
+      data[o + 3] = a
+    }
+  }
+  const tex = new THREE.DataArrayTexture(data, size, size, layers)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.magFilter = THREE.LinearFilter
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.anisotropy = 8
+  tex.generateMipmaps = true
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+export interface TerrainPbrPackStats {
+  packId: TerrainPbrPackId
+  tier: 'mobile' | 'desktop'
+  url: string
+  ready: boolean
+  failed: boolean
+  fetchMs: number
+  transcodeMs: number
+  totalMs: number
+  wireBytes: number
+  width: number
+  height: number
+  layers: number
+  levels: number
+  format: number
+  error?: string
+}
+
+interface PackRuntime {
+  readonly id: TerrainPbrPackId
+  readonly node: GroundNode
+  readonly loadedU: GroundNode
+  activeTier: 'mobile' | 'desktop' | null
+  activeLoad: Promise<void> | null
+  loadedTexture: THREE.CompressedArrayTexture | null
+  version: number
+  failed: boolean
+  stats: TerrainPbrPackStats | null
+}
+
+const placeholderPack = createPlaceholderPack()
+const runtimes = new Map<TerrainPbrPackId, PackRuntime>()
+const pendingPackIds = new Set<TerrainPbrPackId>()
+const readyListeners = new Set<(packId: TerrainPbrPackId) => void>()
+const stateListeners = new Set<() => void>()
+let activeRenderer: THREE.WebGPURenderer | null = null
+
+function runtimeFor(packId: TerrainPbrPackId): PackRuntime {
+  let rt = runtimes.get(packId)
+  if (!rt) {
+    rt = {
+      id: packId,
+      node: texture(placeholderPack),
+      loadedU: uniform(0),
+      activeTier: null,
+      activeLoad: null,
+      loadedTexture: null,
+      version: 0,
+      failed: false,
+      stats: null,
+    }
+    runtimes.set(packId, rt)
+  }
+  return rt
+}
+
+function notifyStateChange(): void {
+  for (const fn of stateListeners) fn()
+}
+
+// Re-notify subscribers whenever ?pbrRocks=0 or terrain.pbrRocks flips live.
+onFieldSwitches(() => { notifyStateChange() })
+params.onChange((id) => {
+  if (id === terrainPbrRocks.def.id) notifyStateChange()
+})
+
+/** True when KTX2 PBR terrain packs are enabled for `packId` and have not fallen back on load failure. */
+export function pbrRocksActive(packId: TerrainPbrPackId = 'alpine'): boolean {
+  if (flashSwitches.pbrRocks0) return false
+  if (terrainPbrRocks.value <= 0.5) return false
+  return !runtimeFor(packId).failed
+}
+
+/** Monotonic version bumped whenever `packId` finishes transcoding, for material cache keys. */
+export function pbrPackVersion(packId: TerrainPbrPackId = 'alpine'): number {
+  return runtimeFor(packId).version
+}
+
+/** Latest fetch/transcode telemetry for `packId`, or null if never requested. */
+export function terrainPbrStats(packId: TerrainPbrPackId = 'alpine'): TerrainPbrPackStats | null {
+  return runtimeFor(packId).stats
+}
+
+/** Subscribe to transcoded texture readiness (material needsUpdate / cache key refresh). */
+export function onPbrRocksReady(listener: (packId: TerrainPbrPackId) => void): () => void {
+  readyListeners.add(listener)
+  return () => { readyListeners.delete(listener) }
+}
+
+/** Subscribe to live enable/disable/fallback state changes (`?pbrRocks=0`, param, or load error). */
+export function onTerrainPbrStateChange(listener: () => void): () => void {
+  stateListeners.add(listener)
+  return () => { stateListeners.delete(listener) }
+}
+
+/**
+ * Register the active renderer so KTX2Loader can detect native BC7/ASTC/ETC2 hardware support.
+ * Never starts a download on its own; only drains packs already requested by an entered biome.
+ */
+export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null | undefined): void {
+  if (!renderer) return
+  activeRenderer = renderer
+  if (pendingPackIds.size === 0) return
+  const queued = [...pendingPackIds]
+  pendingPackIds.clear()
+  for (const packId of queued) {
+    if (pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
+  }
+}
+
+/**
+ * Lazy-load and transcode the 8-layer KTX2 PBR pack for `packId`.
+ * Call ONLY when entering a biome that declares a pack (0 requests in lobby or non-PBR biomes).
+ * Falls back cleanly to procedural shading if the network fetch or Basis transcode fails.
+ */
+export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'): Promise<void> {
+  if (typeof window === 'undefined' || !pbrRocksActive(packId)) return Promise.resolve()
+  if (!activeRenderer) {
+    pendingPackIds.add(packId)
+    return Promise.resolve()
+  }
+  const rt = runtimeFor(packId)
+  const tier: 'mobile' | 'desktop' = resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop'
+  if (rt.loadedTexture && rt.activeTier === tier) return Promise.resolve()
+  if (rt.activeLoad && rt.activeTier === tier) return rt.activeLoad
+
+  rt.activeTier = tier
+  const renderer = activeRenderer
+  const stats: TerrainPbrPackStats = {
+    packId,
+    tier,
+    url: '',
+    ready: false,
+    failed: false,
+    fetchMs: 0,
+    transcodeMs: 0,
+    totalMs: 0,
+    wireBytes: 0,
+    width: 0,
+    height: 0,
+    layers: 0,
+    levels: 0,
+    format: 0,
+  }
+  rt.stats = stats
+  ;(globalThis as Record<string, unknown>).__miraPbrRocksStats = stats
+  ;(globalThis as Record<string, unknown>).__miraTerrainPbrState = () => ({
+    active: pbrRocksActive(packId),
+    version: rt.version,
+    stats: rt.stats,
+  })
+
+  const job = (async () => {
+    try {
+      const { fetchAndTranscodeTerrainPack } = await import('./pbrTerrainPackLoad')
+      const res = await fetchAndTranscodeTerrainPack(packId, tier, renderer)
+      const tex = res.texture
+      stats.url = res.url
+      stats.wireBytes = res.wireBytes
+      stats.fetchMs = res.fetchMs
+      stats.transcodeMs = res.transcodeMs
+      stats.totalMs = res.totalMs
+      if (rt.loadedTexture && rt.loadedTexture !== tex) rt.loadedTexture.dispose()
+      rt.loadedTexture = tex
+      rt.node.value = tex
+      rt.loadedU.value = 1
+      rt.version++
+      stats.width = tex.image?.width ?? 0
+      stats.height = tex.image?.height ?? 0
+      stats.layers = tex.image?.depth ?? 8
+      stats.levels = tex.mipmaps?.length ?? 0
+      stats.format = Number(tex.format)
+      stats.ready = true
+      console.info('[terrainPbr]', JSON.stringify(stats))
+      for (const fn of readyListeners) fn(packId)
+    } catch (err) {
+      stats.failed = true
+      stats.error = String(err)
+      rt.failed = true
+      rt.activeLoad = null
+      rt.activeTier = null
+      console.warn(`Mira terrain PBR pack "${packId}" failed; falling back to procedural:`, err)
+      notifyStateChange()
+    }
+  })()
+  rt.activeLoad = job
+  ;(globalThis as Record<string, unknown>).__miraPbrRocksPromise = job
+  return job
+}
+
+const sampleAlbedoGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
+  pow(max(packNode.sample(uv).depth(layer).grad(dx, dy).xyz, vec3(0.0001)), vec3(2.2))
+
+const sampleNormRoughGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
+  packNode.sample(uv).depth(layer).grad(dx, dy).xyz
+
+const sampleAlbedo2D = (packNode: GroundNode, uv: GroundNode, layer: GroundNode) =>
+  pow(max(packNode.sample(uv).depth(layer).xyz, vec3(0.0001)), vec3(2.2))
+
+const sampleNormRough2D = (packNode: GroundNode, uv: GroundNode, layer: GroundNode) =>
+  packNode.sample(uv).depth(layer).xyz
+
+const triWeights = (n: GroundNode) => {
+  const a = vec3(n).abs()
+  const a2 = a.mul(a)
+  const w2 = a2.mul(a2)
+  return w2.div(max(w2.x.add(w2.y).add(w2.z), 1e-4))
+}
+
+/** Triplanar linear albedo with explicit gradients (legal inside WebGPU non-uniform control flow). */
+const triAlbedoGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode, dpy: GroundNode, w: GroundNode, layer: GroundNode) => {
+  const p = vec3(pos), gx = vec3(dpx), gy = vec3(dpy)
+  const x = sampleAlbedoGrad(packNode, vec2(p.z, p.y), vec2(gx.z, gx.y), vec2(gy.z, gy.y), layer)
+  const y = sampleAlbedoGrad(packNode, vec2(p.x, p.z), vec2(gx.x, gx.z), vec2(gy.x, gy.z), layer)
+  const z = sampleAlbedoGrad(packNode, vec2(p.x, p.y), vec2(gx.x, gx.y), vec2(gy.x, gy.y), layer)
+  return x.mul(w.x).add(y.mul(w.y)).add(z.mul(w.z))
+}
+
+/** Triplanar world-space normal perturbation (xyz) + roughness (w) with explicit gradients. */
+const triNormalRoughGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode, dpy: GroundNode, n: GroundNode, w: GroundNode, layer: GroundNode) => {
+  const p = vec3(pos), gx = vec3(dpx), gy = vec3(dpy)
+  const sx = sampleNormRoughGrad(packNode, vec2(p.z, p.y), vec2(gx.z, gx.y), vec2(gy.z, gy.y), layer).toVar()
+  const sy = sampleNormRoughGrad(packNode, vec2(p.x, p.z), vec2(gx.x, gx.z), vec2(gy.x, gy.z), layer).toVar()
+  const sz = sampleNormRoughGrad(packNode, vec2(p.x, p.y), vec2(gx.x, gx.y), vec2(gy.x, gy.y), layer).toVar()
+  const nx = sx.xy.mul(2).sub(1)
+  const ny = sy.xy.mul(2).sub(1)
+  const nz = sz.xy.mul(2).sub(1)
+  const signX = select(vec3(n).x.greaterThanEqual(0), float(1), float(-1))
+  const signZ = select(vec3(n).z.greaterThanEqual(0), float(1), float(-1))
+  const dx = vec3(0, nx.y, nx.x.mul(signX)).mul(w.x)
+  const dy = vec3(ny.x, 0, ny.y).mul(w.y)
+  const dz = vec3(nz.x.mul(signZ), nz.y, 0).mul(w.z)
+  const rough = sx.z.mul(w.x).add(sy.z.mul(w.y)).add(sz.z.mul(w.z))
+  return vec4(dx.add(dy).add(dz), rough)
+}
+
+/** Triplanar linear albedo (uniform control flow, used by boulder materials). */
+const triAlbedoFn = (packNode: GroundNode, pos: GroundNode, w: GroundNode, layer: GroundNode) => {
+  const p = vec3(pos)
+  const x = sampleAlbedo2D(packNode, vec2(p.z, p.y), layer)
+  const y = sampleAlbedo2D(packNode, vec2(p.x, p.z), layer)
+  const z = sampleAlbedo2D(packNode, vec2(p.x, p.y), layer)
+  return x.mul(w.x).add(y.mul(w.y)).add(z.mul(w.z))
+}
+
+/** Triplanar world-space normal perturbation (xyz) + roughness (w) (uniform control flow, boulders). */
+const triNormalRoughFn = (packNode: GroundNode, pos: GroundNode, n: GroundNode, w: GroundNode, layer: GroundNode) => {
+  const p = vec3(pos)
+  const sx = sampleNormRough2D(packNode, vec2(p.z, p.y), layer)
+  const sy = sampleNormRough2D(packNode, vec2(p.x, p.z), layer)
+  const sz = sampleNormRough2D(packNode, vec2(p.x, p.y), layer)
+  const nx = sx.xy.mul(2).sub(1)
+  const ny = sy.xy.mul(2).sub(1)
+  const nz = sz.xy.mul(2).sub(1)
+  const signX = select(vec3(n).x.greaterThanEqual(0), float(1), float(-1))
+  const signZ = select(vec3(n).z.greaterThanEqual(0), float(1), float(-1))
+  const dx = vec3(0, nx.y, nx.x.mul(signX)).mul(w.x)
+  const dy = vec3(ny.x, 0, ny.y).mul(w.y)
+  const dz = vec3(nz.x.mul(signZ), nz.y, 0).mul(w.z)
+  const rough = sx.z.mul(w.x).add(sy.z.mul(w.y)).add(sz.z.mul(w.z))
+  return vec4(dx.add(dy).add(dz), rough)
+}
+
+const luma = (c: GroundNode) => dot(vec3(c), vec3(0.27, 0.54, 0.19))
+
+/** Calibrate rock texture into cool weathered high-Alpine granite. */
+const toGranite = (c: GroundNode) => mix(vec3(c), vec3(luma(c)), 0.70).mul(vec3(0.77, 0.81, 0.83))
+
+export interface PbrAlpineSurfaceResult {
+  colour: GroundNode
+  normalDelta: GroundNode
+  roughness: GroundNode
+  rockExposure: GroundNode
+}
+
+/**
+ * Single-pass KTX2 PBR Alpine terrain shading (#762).
+ * Uses `p` only for elevation and camera distance, and `pN` (`shadeAt(p)`, #784) for every
+ * world-space texture lookup so crossing a wrapping world seam never shifts rock, talus,
+ * cobble, or turf patterns.
+ */
+export function pbrAlpineSurface(
+  p: GroundNode,
+  pN: GroundNode,
+  dpx: GroundNode,
+  dpy: GroundNode,
+  normal: GroundNode,
+  summit: GroundNode,
+  cavity: GroundNode,
+  broad: GroundNode,
+  mid: GroundNode,
+  fine: GroundNode,
+  bareGround: GroundNode,
+  sunward: GroundNode,
+  canopy: GroundNode | undefined,
+  zoneTop: GroundNode,
+  zoned: GroundNode,
+  talusSetting: GroundNode,
+  zoneTintSetting: GroundNode,
+  zoneSnowCover: GroundNode | null,
+  rich: boolean,
+): PbrAlpineSurfaceResult {
+  const packNode = runtimeFor('alpine').node
+  const up = vec3(normal).normalize().toVar()
+  const slope = float(1).sub(up.y).toVar()
+  const y = float(p.y).toVar()
+  const hollow = float(cavity).max(0).toVar()
+  const w = triWeights(up).toVar()
+  const camD = cameraPosition.sub(p).length().toVar()
+  const detailFade = float(1).sub(smoothstep(120, 320, camD)).toVar()
+  const normalFade = float(1).sub(smoothstep(550, 1450, camD)).toVar()
+  const gx = vec3(dpx).toVar()
+  const gy = vec3(dpy).toVar()
+  const dxzX = vec2(gx.x, gx.z).toVar()
+  const dxzY = vec2(gy.x, gy.z).toVar()
+
+  // Exposure mask: bare cliff granite on steep slopes and high alpine faces.
+  const on = float(zoned)
+  const top = mix(float(summit), float(zoneTop), on).toVar()
+  const alpineBand = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
+    .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on)).toVar()
+  const cliffExposure = smoothstep(0.06, 0.22, slope).mul(float(bareGround)).toVar()
+  const rockMask = max(cliffExposure, alpineBand.mul(0.82)).clamp(0, 1).toVar()
+
+  // Subtle domain warp from shared low-frequency fields so large faces never show tiled repeats.
+  const warp2 = vec2(float(broad).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(broad).mul(0.08))).toVar()
+  const xz = vec2(pN.x, pN.z).toVar()
+
+  // Shared talus & lakebed masks (computed once for both albedo and normal/roughness passes).
+  const screeSlope = smoothstep(0.10, 0.22, slope).mul(float(1).sub(smoothstep(0.36, 0.52, slope)))
+  const highBand = smoothstep(top.mul(0.24), top.mul(0.48), y.add(float(broad).mul(24)))
+  const windScour = zoneSnowCover ? vec4(zoneSnowCover).z : float(0)
+  const talusAmt = max(
+    screeSlope.mul(highBand).mul(float(1).add(hollow.mul(0.25))),
+    alpineBand.mul(float(1).sub(smoothstep(0.10, 0.22, slope))).mul(max(windScour, smoothstep(top.mul(0.55), top.mul(0.72), y))),
+  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92).toVar()
+
+  const colMask = Fn(() => {
+    const outCol = vec3(0.18, 0.22, 0.14).toVar()
+
+    // 1. Layer 3: Alpine mossy turf & rocky soil (valley meadow, forest floor, and gentle banks).
+    const turfUvA = xz.mul(0.105).add(warp2.mul(0.45)).toVar()
+    const turfUvB = vec2(xz.x.mul(0.24).sub(xz.y.mul(0.11)), xz.x.mul(0.11).add(xz.y.mul(0.24))).add(warp2.mul(0.25)).toVar()
+    const turfDxB = vec2(dxzX.x.mul(0.24).sub(dxzX.y.mul(0.11)), dxzX.x.mul(0.11).add(dxzX.y.mul(0.24)))
+    const turfDyB = vec2(dxzY.x.mul(0.24).sub(dxzY.y.mul(0.11)), dxzY.x.mul(0.11).add(dxzY.y.mul(0.24)))
+    const turfRaw = mix(
+      sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(0.105), dxzY.mul(0.105), int(LAYER_TURF_ALBEDO)),
+      sampleAlbedoGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_ALBEDO)),
+      smoothstep(-0.35, 0.45, float(mid)).mul(0.45).add(0.18),
+    ).toVar()
+    const mossRatio = smoothstep(0.32, 0.62, turfRaw.g.div(turfRaw.r.add(0.07)))
+    const turfCol = turfRaw.mul(mix(vec3(0.56, 0.50, 0.39), vec3(0.44, 0.62, 0.35), mossRatio))
+      .mul(float(0.84).add(float(broad).mul(0.16)).add(float(mid).mul(0.08))).toVar()
+    const bankBand = float(1).sub(smoothstep(0.08, 2.75, y.add(float(mid).mul(0.45))))
+    const bankDark = mix(float(0.68), float(0.95), smoothstep(0.15, 2.2, y))
+    outCol.assign(mix(turfCol, turfCol.mul(vec3(0.82, 0.88, 0.78)).mul(bankDark), bankBand))
+
+    if (canopy) {
+      const shade = smoothstep(0.08, 0.72, float(canopy)).mul(float(1).sub(rockMask))
+      const duff = turfRaw.mul(vec3(0.42, 0.35, 0.24)).mul(float(0.75).add(float(fine).mul(0.22)))
+      outCol.assign(mix(outCol, duff, shade.mul(0.75)))
+    }
+
+    // 2. Layer 0 + Layer 1: Fractured vertical granite cliffs and weathered granite rock faces.
+    If(rockMask.greaterThan(0.002), () => {
+      const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
+      const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
+      const faceMacro = triAlbedoGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), w, int(LAYER_CLIFF_ALBEDO)).toVar()
+      const faceMed = triAlbedoGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), w, int(LAYER_CLIFF_ALBEDO)).toVar()
+      const boulderDetail = rich
+        ? triAlbedoGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), w, int(LAYER_BOULDER_ALBEDO)).toVar()
+        : faceMed
+
+      const macroLuma = luma(faceMacro).toVar()
+      const medLuma = luma(faceMed).toVar()
+      const combinedRaw = mix(faceMacro, faceMed, float(0.42).add(detailFade.mul(0.18))).toVar()
+      const graniteBase = toGranite(combinedRaw).mul(vec3(1.38, 1.32, 1.24)).toVar()
+      const fracture = smoothstep(0.14, 0.42, macroLuma.mul(0.55).add(medLuma.mul(0.45))).toVar()
+      const freshFace = smoothstep(0.32, 0.68, medLuma.mul(0.6).add(luma(boulderDetail).mul(0.4)))
+      const cliffTone = graniteBase
+        .mul(mix(vec3(0.42, 0.44, 0.48), vec3(1.58, 1.54, 1.48), fracture))
+        .add(vec3(0.055, 0.050, 0.044).mul(freshFace)).toVar()
+
+      if (rich) {
+        const closeStone = toGranite(boulderDetail).mul(1.45)
+        cliffTone.assign(mix(cliffTone, cliffTone.mul(closeStone.add(0.42)), detailFade.mul(0.38)))
+      }
+
+      const zoneShift = mix(vec3(1.09, 1.05, 1.00), vec3(0.84, 0.89, 0.95), smoothstep(-0.38, 0.48, float(broad).add(float(mid).mul(0.25))))
+      const sunWarm = mix(vec3(1), vec3(1.12, 1.07, 0.99), float(sunward))
+      const verticalRunoff = smoothstep(0.24, 0.70, float(broad).mul(0.6).add(float(mid).mul(0.5))).mul(smoothstep(0.22, 0.55, slope))
+      const finalCliff = cliffTone.mul(zoneShift).mul(sunWarm).mul(mix(vec3(1), vec3(0.72, 0.71, 0.70), verticalRunoff.mul(0.42)))
+      outCol.assign(mix(outCol, finalCliff, rockMask))
+    })
+
+    // 3. Layer 1: Talus & scree fans on mid-steep slopes and high alpine fell-field.
+    If(talusAmt.greaterThan(0.005), () => {
+      const talusUvA = xz.mul(0.11).add(warp2.mul(0.4)).toVar()
+      const talusUvB = vec2(xz.x.mul(0.21).add(xz.y.mul(0.14)), xz.y.mul(0.21).sub(xz.x.mul(0.14))).toVar()
+      const talusDxB = vec2(dxzX.x.mul(0.21).add(dxzX.y.mul(0.14)), dxzX.y.mul(0.21).sub(dxzX.x.mul(0.14)))
+      const talusDyB = vec2(dxzY.x.mul(0.21).add(dxzY.y.mul(0.14)), dxzY.y.mul(0.21).sub(dxzY.x.mul(0.14)))
+      const talusA = sampleAlbedoGrad(packNode, talusUvA, dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
+      const talusB = sampleAlbedoGrad(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
+      const talusCol = toGranite(mix(talusA, talusB, smoothstep(-0.4, 0.4, float(mid)).mul(0.5).add(0.25)))
+        .mul(mix(vec3(0.72, 0.71, 0.67), vec3(1.18, 1.15, 1.09), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4)))))
+      outCol.assign(mix(outCol, talusCol, talusAmt))
+    })
+
+    // 4. Layer 2: Submerged river cobbles & wet shoreline margin (y < 0.45 m).
+    If(y.lessThan(0.45), () => {
+      const edge = y.add(float(mid).mul(0.12)).toVar()
+      const wetBand = float(1).sub(smoothstep(0.05, 0.45, edge))
+      outCol.assign(mix(outCol, outCol.mul(vec3(0.58, 0.61, 0.56)), wetBand))
+
+      const submerged = float(1).sub(smoothstep(-0.22, 0.02, edge)).toVar()
+      If(submerged.greaterThan(0.002), () => {
+        const rotUv = vec2(xz.x.mul(0.74).sub(xz.y.mul(0.67)), xz.x.mul(0.67).add(xz.y.mul(0.74))).mul(0.54).add(warp2.mul(0.35)).toVar()
+        const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
+        const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
+        const fineUv = xz.mul(1.22).add(warp2.mul(0.2)).toVar()
+        const largeCob = sampleAlbedoGrad(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_ALBEDO)).toVar()
+        const smallCob = sampleAlbedoGrad(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7).add(luma(largeCob).sub(luma(smallCob)).mul(0.6))).toVar()
+        const cobRaw = mix(smallCob, largeCob, cobBlend).toVar()
+        const cobTone = luma(cobRaw)
+        const cobCol = mix(cobRaw, vec3(cobTone), 0.18)
+          .mul(mix(vec3(0.38, 0.48, 0.34), vec3(0.72, 0.67, 0.55), smoothstep(-0.4, 0.5, float(broad).mul(0.55).add(float(mid).mul(0.45)))))
+          .mul(mix(float(0.34), float(1.08), smoothstep(0.03, 0.24, cobTone)))
+        const deep = smoothstep(0.06, 1.6, y.negate())
+        const bedCol = cobCol.mul(mix(vec3(0.88, 0.92, 0.88), vec3(0.42, 0.54, 0.50), deep))
+        outCol.assign(mix(outCol, bedCol, submerged))
+      })
+    })
+
+    outCol.assign(outCol.mul(float(1).sub(hollow.mul(0.22))))
+    return vec4(outCol, rockMask)
+  })().toVar()
+
+  const normRough = Fn(() => {
+    const turfUvA = xz.mul(0.105).add(warp2.mul(0.45)).toVar()
+    const turfNR = sampleNormRoughGrad(packNode, turfUvA, dxzX.mul(0.105), dxzY.mul(0.105), int(LAYER_TURF_NORM)).toVar()
+    const outNorm = vec3(turfNR.x.mul(2).sub(1), 0, turfNR.y.mul(2).sub(1)).mul(0.45).mul(detailFade).toVar()
+    const outRough = float(turfNR.z).toVar()
+
+    If(rockMask.greaterThan(0.002), () => {
+      const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
+      const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
+      const nMacro = triNormalRoughGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), up, w, int(LAYER_CLIFF_NORM)).toVar()
+      const nMed = triNormalRoughGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), up, w, int(LAYER_CLIFF_NORM)).toVar()
+      const cliffDelta = nMacro.xyz.mul(1.10).add(nMed.xyz.mul(1.15)).toVar()
+      if (rich) {
+        const nClose = triNormalRoughGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), up, w, int(LAYER_BOULDER_NORM))
+        cliffDelta.addAssign(nClose.xyz.mul(0.65).mul(detailFade))
+      }
+      const cliffRough = mix(nMacro.w, nMed.w, 0.55).clamp(0.72, 0.96)
+      outNorm.assign(mix(outNorm, cliffDelta.mul(normalFade), rockMask))
+      outRough.assign(mix(outRough, cliffRough, rockMask))
+    })
+
+    If(talusAmt.greaterThan(0.005), () => {
+      const talusUvB = vec2(xz.x.mul(0.21).add(xz.y.mul(0.14)), xz.y.mul(0.21).sub(xz.x.mul(0.14))).toVar()
+      const talusDxB = vec2(dxzX.x.mul(0.21).add(dxzX.y.mul(0.14)), dxzX.y.mul(0.21).sub(dxzX.x.mul(0.14)))
+      const talusDyB = vec2(dxzY.x.mul(0.21).add(dxzY.y.mul(0.14)), dxzY.y.mul(0.21).sub(dxzY.x.mul(0.14)))
+      const talusNR = sampleNormRoughGrad(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_NORM)).toVar()
+      const talusDelta = vec3(talusNR.x.mul(2).sub(1), 0, talusNR.y.mul(2).sub(1)).mul(0.85).mul(normalFade)
+      outNorm.assign(mix(outNorm, talusDelta, talusAmt))
+      outRough.assign(mix(outRough, talusNR.z, talusAmt))
+    })
+
+    If(y.lessThan(0.45), () => {
+      const edge = y.add(float(mid).mul(0.12)).toVar()
+      const wetBand = float(1).sub(smoothstep(0.05, 0.45, edge))
+      outRough.assign(mix(outRough, float(0.56), wetBand.mul(0.7)))
+
+      const submerged = float(1).sub(smoothstep(-0.18, 0.08, edge)).toVar()
+      If(submerged.greaterThan(0.002), () => {
+        const rotUv = vec2(xz.x.mul(0.74).sub(xz.y.mul(0.67)), xz.x.mul(0.67).add(xz.y.mul(0.74))).mul(0.54).add(warp2.mul(0.35)).toVar()
+        const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
+        const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
+        const fineUv = xz.mul(1.22).add(warp2.mul(0.2)).toVar()
+        const nLarge = sampleNormRoughGrad(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_NORM)).toVar()
+        const nSmall = sampleNormRoughGrad(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_NORM)).toVar()
+        const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7)).toVar()
+        const nRotXY = vec2(
+          nLarge.x.mul(2).sub(1).mul(0.74).add(nLarge.y.mul(2).sub(1).mul(0.67)),
+          nLarge.x.mul(2).sub(1).mul(-0.67).add(nLarge.y.mul(2).sub(1).mul(0.74)),
+        )
+        const nCobXY = mix(nSmall.xy.mul(2).sub(1), nRotXY, cobBlend)
+        const cobDelta = vec3(nCobXY.x, 0, nCobXY.y).mul(1.15).mul(detailFade)
+        const cobRough = mix(nSmall.z, nLarge.z, cobBlend).mul(0.85)
+        outNorm.assign(mix(outNorm, cobDelta, submerged))
+        outRough.assign(mix(outRough, cobRough, submerged))
+      })
+    })
+
+    return vec4(outNorm, outRough)
+  })().toVar()
+
+  return {
+    colour: colMask.xyz,
+    normalDelta: normRough.xyz,
+    roughness: normRough.w,
+    rockExposure: colMask.w,
+  }
+}
+
+/**
+ * Triplanar KTX2 PBR shading for Sierra glacial erratics (#762).
+ * Shares the Alpine 8-layer KTX2 binding (Layers 0/1 albedo + 4/5 normal/roughness) with
+ * seam-shifted UVs (#784) and zero extra downloads or VRAM.
+ */
+export function pbrBoulderSurface(p: GroundNode, normal: GroundNode, shore: boolean): {
+  colour: GroundNode
+  normalDelta: GroundNode
+  roughness: GroundNode
+} {
+  const packNode = runtimeFor('alpine').node
+  const colour = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const pBoulder = vec3(pS).mul(0.46)
+    const pJoint = vec3(pS).mul(0.15)
+
+    const closeGrain = triAlbedoFn(packNode, pBoulder, w, int(LAYER_BOULDER_ALBEDO))
+    const facets = triAlbedoFn(packNode, pJoint, w, int(LAYER_CLIFF_ALBEDO))
+    const blotch = luma(closeGrain)
+    const vein = luma(facets)
+    const crevice = smoothstep(0.08, 0.28, vein.add(blotch.sub(0.24).mul(0.16)))
+    const flake = smoothstep(0.36, 0.62, vein.add(blotch.mul(0.22)))
+
+    const stone = toGranite(closeGrain).mul(vec3(1.22, 1.20, 1.16))
+      .mul(float(0.56).add(vein.mul(1.18)))
+      .mul(mix(float(0.38), float(1.0), crevice))
+      .add(vec3(0.048, 0.046, 0.042).mul(flake))
+
+    const turfHint = sampleAlbedo2D(packNode, vec2(pS.x, pS.z).mul(0.34), int(LAYER_TURF_ALBEDO))
+    const lichen = smoothstep(0.28, 0.72, up.y).mul(smoothstep(0.18, 0.42, blotch)).mul(shore ? 0.14 : 0.34)
+    const mossed = mix(stone, turfHint.mul(vec3(0.42, 0.56, 0.34)), lichen)
+
+    const wet = float(1).sub(smoothstep(0.06, 0.52, float(p.y).add(blotch.sub(0.25).mul(0.22))))
+    return mossed.mul(float(1).sub(wet.mul(0.42)))
+  })()
+
+  const normRough = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const pBoulder = vec3(pS).mul(0.46)
+    const pJoint = vec3(pS).mul(0.15)
+    const nBoulder = triNormalRoughFn(packNode, pBoulder, up, w, int(LAYER_BOULDER_NORM))
+    const nJoint = triNormalRoughFn(packNode, pJoint, up, w, int(LAYER_CLIFF_NORM))
+    const wet = float(1).sub(smoothstep(0.06, 0.52, float(p.y)))
+    const normalDelta = nBoulder.xyz.mul(0.95).add(nJoint.xyz.mul(0.75))
+    const roughness = max(float(0.44), mix(nBoulder.w, nJoint.w, 0.4).sub(wet.mul(0.28)))
+    return vec4(normalDelta, roughness)
+  })()
+
+  return { colour, normalDelta: normRough.xyz, roughness: normRough.w }
+}
+
+/**
+ * Triplanar KTX2 PBR shading for monumental grounded Alpine shoreline granite boulders and
+ * cobbles (`SierraShoreStones.ts`, #762). Reuses the shared 1-binding 8-layer Alpine KTX2 array
+ * (Layers 0/1/4/5 + subtle Layer 3 lichen) with `#784` seam-shifted UVs while preserving
+ * per-vertex base contact AO (`aStoneAo`), dark glossy wet waterline collar, and capillary-damp zone.
+ */
+export function pbrShoreBoulderSurface(p: GroundNode, normal: GroundNode, stoneAo: GroundNode): {
+  colour: GroundNode
+  normalDelta: GroundNode
+  roughness: GroundNode
+} {
+  const packNode = runtimeFor('alpine').node
+  const colour = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const pBoulder = vec3(pS).mul(0.52)
+    const pJoint = vec3(pS).mul(0.17)
+
+    const closeGrain = triAlbedoFn(packNode, pBoulder, w, int(LAYER_BOULDER_ALBEDO))
+    const facets = triAlbedoFn(packNode, pJoint, w, int(LAYER_CLIFF_ALBEDO))
+    const blotch = luma(closeGrain)
+    const vein = luma(facets)
+    const crevice = smoothstep(0.08, 0.28, vein.add(blotch.sub(0.24).mul(0.16)))
+    const flake = smoothstep(0.36, 0.62, vein.add(blotch.mul(0.22)))
+    const crownLift = smoothstep(0.28, 0.82, up.y).mul(0.14)
+
+    // Cool silver-grey sunlit granite with broad weathered fracture variation.
+    const stone = toGranite(closeGrain).mul(vec3(1.18, 1.18, 1.16))
+      .mul(float(0.58).add(vein.mul(1.14)))
+      .mul(float(1).add(crownLift))
+      .mul(mix(float(0.40), float(1.0), crevice))
+      .add(vec3(0.042, 0.041, 0.039).mul(flake))
+
+    // Restrained olive-grey mountain lichen on sheltered upper shoulders only.
+    const turfHint = sampleAlbedo2D(packNode, vec2(pS.x, pS.z).mul(0.34), int(LAYER_TURF_ALBEDO))
+    const lichen = smoothstep(0.10, 0.72, up.y).mul(smoothstep(0.22, 0.46, blotch)).mul(0.11)
+    const dryStone = mix(stone, turfHint.mul(vec3(0.44, 0.56, 0.36)), lichen)
+
+    // Strong base-seam contact AO darkening so boulders sit heavily grounded on dry or wet banks.
+    const seamHeight = smoothstep(0.0, 1.0, float(stoneAo).add(blotch.sub(0.25).mul(0.16)))
+    const underShade = float(0.62).add(float(0.38).mul(smoothstep(-0.35, 0.45, up.y)))
+    const groundAo = seamHeight.mul(underShade)
+    const grounded = mix(color(0x1f231b), dryStone, float(0.30).add(groundAo.mul(0.70)))
+
+    // Dark glossy wet waterline rim (lake level y = 0) with organic capillary-damp zone above it.
+    const waterBias = blotch.sub(0.25).mul(0.24)
+    const wetRim = float(1).sub(smoothstep(0.05, 0.50, float(p.y).add(waterBias)))
+    const dampZone = float(1).sub(smoothstep(0.36, 0.92, float(p.y).add(waterBias)))
+    return grounded.mul(float(1).sub(wetRim.mul(0.52)).sub(dampZone.mul(0.14)))
+  })()
+
+  const normRough = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const pBoulder = vec3(pS).mul(0.52)
+    const pJoint = vec3(pS).mul(0.17)
+    const nBoulder = triNormalRoughFn(packNode, pBoulder, up, w, int(LAYER_BOULDER_NORM))
+    const nJoint = triNormalRoughFn(packNode, pJoint, up, w, int(LAYER_CLIFF_NORM))
+    const wetRim = float(1).sub(smoothstep(0.05, 0.50, float(p.y)))
+    const dampZone = float(1).sub(smoothstep(0.36, 0.92, float(p.y)))
+    // Smooth dark satin wet sheen without glittering micro-specular dots (#431).
+    const normalDelta = nBoulder.xyz.mul(0.95).add(nJoint.xyz.mul(0.75)).mul(float(1).sub(wetRim.mul(0.45)))
+    const baseRough = mix(nBoulder.w, nJoint.w, 0.42).clamp(0.78, 0.95)
+    const roughness = max(float(0.42), baseRough.sub(wetRim.mul(0.42)).sub(dampZone.mul(0.08)))
+    return vec4(normalDelta, roughness)
+  })()
+
+  return { colour, normalDelta: normRough.xyz, roughness: normRough.w }
+}
+
+/**
+ * Triplanar KTX2 PBR shading for monumental 3D Yosemite granite outcroppings (`SierraOutcroppings.ts`, #762).
+ * Reuses the shared 1-binding 8-layer Alpine KTX2 array (Layers 0/1 albedo + 4/5 normal/roughness + subtle
+ * Layer 3 lichen/soil hint) with `#784` seam-shifted UVs and zero extra downloads or VRAM.
+ * Matches `pbrAlpineTerrainSurface` cliff tones so 3D spurs, monoliths and hillside shelves knit seamlessly
+ * into the surrounding granite walls while carrying base contact AO and snow/ice on flat upper ledges.
+ */
+export function pbrOutcropSurface(
+  p: GroundNode,
+  normal: GroundNode,
+  outcropAo: GroundNode,
+  snowLine: GroundNode,
+  zoneTopU: GroundNode,
+): {
+  colour: GroundNode
+  normalDelta: GroundNode
+  roughness: GroundNode
+} {
+  const packNode = runtimeFor('alpine').node
+  const colour = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const dist = cameraPosition.distance(p).toVar()
+    const closeFade = float(1).sub(smoothstep(45, 220, dist))
+
+    // Dual-scale granite cliff + weathered boulder sampling so 15–50 m crags read crisply from 600 m down to 6 m.
+    const pMacro = vec3(pS).mul(0.024)
+    const pMed = vec3(pS).mul(0.095)
+    const cliffMacro = triAlbedoFn(packNode, pMacro, w, int(LAYER_CLIFF_ALBEDO)).toVar()
+    const boulderMed = triAlbedoFn(packNode, pMed, w, int(LAYER_BOULDER_ALBEDO)).toVar()
+    const macroLuma = luma(cliffMacro).toVar()
+    const medLuma = luma(boulderMed).toVar()
+
+    const combinedRaw = mix(cliffMacro, boulderMed, float(0.38).add(closeFade.mul(0.22))).toVar()
+    const graniteBase = toGranite(combinedRaw).mul(vec3(1.06, 1.04, 1.00)).toVar()
+    const fracture = smoothstep(0.14, 0.44, macroLuma.mul(0.55).add(medLuma.mul(0.45)))
+    const freshFace = smoothstep(0.36, 0.72, medLuma.mul(0.65).add(macroLuma.mul(0.35)))
+    const crownLift = smoothstep(0.32, 0.88, up.y).mul(0.08)
+
+    const cliffTone = graniteBase
+      .mul(mix(vec3(0.42, 0.44, 0.48), vec3(1.42, 1.39, 1.35), fracture))
+      .mul(float(1).add(crownLift))
+      .add(vec3(0.032, 0.030, 0.027).mul(freshFace))
+
+    // Subtle olive-grey mountain lichen on lower-elevation sheltered ledges below the snowline.
+    const belowSnow = float(1).sub(smoothstep(float(snowLine).sub(50), float(snowLine).add(25), float(p.y)))
+    const turfHint = sampleAlbedo2D(packNode, vec2(pS.x, pS.z).mul(0.22), int(LAYER_TURF_ALBEDO))
+    const lichen = smoothstep(0.20, 0.72, up.y).mul(smoothstep(0.20, 0.46, medLuma)).mul(belowSnow).mul(0.15)
+    const dryStone = mix(cliffTone, turfHint.mul(vec3(0.46, 0.58, 0.36)), lichen)
+
+    // Strong grounded base contact AO + subtle soil/talus creep right at the buried root below snowline.
+    const seam = smoothstep(0.0, 1.0, float(outcropAo).add(medLuma.sub(0.25).mul(0.14)))
+    const underShade = float(0.64).add(float(0.36).mul(smoothstep(-0.35, 0.45, up.y)))
+    const aoFactor = float(0.34).add(seam.mul(underShade).mul(0.66))
+    const footSoil = float(1).sub(smoothstep(0.02, 0.24, float(outcropAo))).mul(belowSnow).mul(0.36)
+    const grounded = mix(dryStone, color(0x3a382d), footSoil).mul(aoFactor)
+
+    // Crisp alpine snow / frost resting on flat upward benches and tabular monolith tops above snowline.
+    const lee = up.x.mul(0.49).sub(up.z.mul(0.87))
+    const drift = float(p.y).sub(float(snowLine)).div(max(float(120), float(zoneTopU)))
+      .add(lee.mul(0.035))
+      .add(macroLuma.sub(0.26).mul(0.18))
+    const snowMask = smoothstep(-0.045, 0.045, drift).mul(smoothstep(0.54, 0.84, up.y))
+    const snowTone = mix(color(0xc5cdd4), color(0xf5f3ea), smoothstep(0.12, 0.42, macroLuma))
+    return mix(grounded, snowTone, snowMask)
+  })()
+
+  const normRough = Fn(() => {
+    const pS = shadeAt(p)
+    const up = vec3(normal).normalize()
+    const w = triWeights(up)
+    const dist = cameraPosition.distance(p).toVar()
+    const normalFade = float(1).sub(smoothstep(450, 1050, dist))
+    const closeFade = float(1).sub(smoothstep(45, 220, dist))
+
+    const nMacro = triNormalRoughFn(packNode, vec3(pS).mul(0.024), up, w, int(LAYER_CLIFF_NORM)).toVar()
+    const nMed = triNormalRoughFn(packNode, vec3(pS).mul(0.095), up, w, int(LAYER_BOULDER_NORM)).toVar()
+    const normalDelta = nMacro.xyz.mul(1.05).add(nMed.xyz.mul(float(0.65).add(closeFade.mul(0.35)))).mul(normalFade)
+
+    const drift = float(p.y).sub(float(snowLine)).div(max(float(120), float(zoneTopU)))
+    const snowMask = smoothstep(-0.045, 0.045, drift).mul(smoothstep(0.54, 0.84, up.y))
+    const baseRough = mix(nMacro.w, nMed.w, 0.48).clamp(0.74, 0.96)
+    const roughness = max(float(0.56), baseRough.sub(snowMask.mul(0.14)))
+    return vec4(normalDelta, roughness)
+  })()
+
+  return { colour, normalDelta: normRough.xyz, roughness: normRough.w }
+}

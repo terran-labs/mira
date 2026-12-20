@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
+import { terrainBasisTranscoder } from './tools/terrain-basis.mjs'
 
 // Build the two Lab documents separately so their renderer, styles and specimen
 // registry can never become dependencies of the game's startup chunks.
@@ -30,16 +31,18 @@ export default defineConfig({
       output: {
         // Physics exhibits reuse the game's content-addressed engine. Opening
         // the showcase neither embeds its binary in JavaScript nor preloads it.
-        // Option C (#783) meshopt vehicle GLBs share the same hashed assets/vehicles/ URL.
+        // Option C (#783) meshopt vehicle GLBs and biome KTX2 terrain packs (#762) share hashed URLs across game and Lab.
         assetFileNames: asset => asset.names.some(name => name.endsWith('.wasm'))
           ? 'assets/[name]-[hash][extname]'
           : asset.names.some(name => name.endsWith('.glb'))
             ? 'assets/vehicles/[name].[hash][extname]'
-            : 'assets/lab/[name]-[hash][extname]',
+            : asset.names.some(name => name.endsWith('.ktx2'))
+              ? 'assets/terrain/[name].[hash][extname]'
+              : 'assets/lab/[name]-[hash][extname]',
       },
     },
   },
-  plugins: [rapierWasmAsset({ preload: false }), {
+  plugins: [rapierWasmAsset({ preload: false }), terrainBasisTranscoder({ emit: false }), {
     name: 'frozen-creation-documents',
     generateBundle: {
       order: 'post',

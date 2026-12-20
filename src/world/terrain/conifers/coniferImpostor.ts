@@ -21,6 +21,12 @@ import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
+/**
+ * The far fade: impostors dissolve out over the last share of their draw distance, within these
+ * bounds in metres (12% of a phone's 1,200 m is 144 m). Over it a tree is screen-door dithered
+ * like the near hand-over, so driving towards a far slope its trees fade in rather than pop.
+ */
+export const IMPOSTOR_FAR_BAND = { share: 0.12, min: 60, max: 200 } as const
 
 export interface ImpostorVariant {
   /** Bounding radius about `centerY` at unit scale, the half width of a frame. */
@@ -285,7 +291,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const right = normalize(cross(ref, view))
     const up = normalize(cross(view, right))
     const corner = positionLocal.xy
-    const world = center.add(right.mul(corner.x.mul(radius).mul(girth))).add(up.mul(corner.y.mul(radius).mul(height)))
+    // Inside the mesh reach and past the draw distance nothing of the quad shows: collapse it to
+    // its centre so it costs no fragments (it used to cover the screen near the camera, all discarded).
+    const shown = dist.greaterThan(near).and(dist.lessThan(far)).select(float(1), float(0))
+    const world = center.add(right.mul(corner.x.mul(radius).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const frameUV = (cell: any) => {
       const xy = vec2(col, row).mul(n).add(cell).add(corner.mul(0.5).add(0.5)).div(vec2(atlas.cols * n, atlas.rows * n))
@@ -307,8 +316,11 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       uvB.assign(frameUV(second))
       weights.assign(vec2(w1.div(total), w2.div(total)))
     }
-    // Beyond the draw distance the quad collapses to nothing (fade below every dither threshold).
-    fade.assign(dist.greaterThan(far).select(float(-1), clamp(dist.sub(near).div(band), 0, 1)))
+    // Visible share: rises over the hand-over band from the mesh reach (the meshes fade out over the
+    // same band) and falls over the far band before the draw distance, both through the screen-door
+    // dither, so a distant tree dissolves in as you approach instead of appearing in one frame.
+    const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
+    fade.assign(clamp(dist.sub(near).div(band), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
     yawV.assign(yaw)
     tint.assign(form.w)
     // Texels per pixel, for keeping the outline as full in small mips as at full size.

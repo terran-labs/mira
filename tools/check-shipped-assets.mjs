@@ -24,8 +24,49 @@ export const GLB = /\.glb$/i
  * Must live under assets/vehicles/<slug>.<hash>.glb so stray, unhashed, or public/ models fail.
  */
 export const VEHICLE_GLB = /^assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/
+/**
+ * Biome KTX2 PBR terrain packs (#762): content-hashed, Vite-emitted 8-layer compressed texture
+ * arrays under assets/terrain/<slug>.<hash>.ktx2 (lazy-loaded per biome, 1 shader binding).
+ */
+export const TERRAIN_KTX2 = /^assets\/terrain\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/
+/** Lazy-loaded Basis Universal transcoder assets emitted beside biome KTX2 terrain packs (#762). */
+export const TERRAIN_BASIS = /^assets\/terrain\/basis\/basis_transcoder\.(js|wasm)$/
 export const AUDIO = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff?|wma|mid|midi|weba)$/i
 export const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr|dds|basis)$/i
+
+const KTX2_MAGIC = Buffer.from([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/**
+ * Inspect a KTX2 binary header for biome terrain PBR pack compliance (#762):
+ *   - valid 12-byte KTX2 identifier
+ *   - 2D texture array with pixelDepth === 0, faceCount === 1, layerCount === 8
+ *   - dimensions <= 1024x1024 with full mip chain (levelCount >= 8)
+ *   - compressed with BasisLZ/ETC1S (1) or UASTC+Zstd (2)
+ * Returns an array of human-readable problem strings (empty when valid).
+ */
+export function inspectTerrainKtx2(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 48) return ['truncated or invalid KTX2 header']
+  if (!buf.subarray(0, 12).equals(KTX2_MAGIC)) return ['invalid KTX2 magic identifier']
+  const width = buf.readUInt32LE(20)
+  const height = buf.readUInt32LE(24)
+  const depth = buf.readUInt32LE(28)
+  const layers = buf.readUInt32LE(32)
+  const faces = buf.readUInt32LE(36)
+  const levels = buf.readUInt32LE(40)
+  const supercomp = buf.readUInt32LE(44)
+  const problems = []
+  if (width === 0 || height === 0 || width > 1024 || height > 1024) {
+    problems.push(`dimensions ${width}x${height} outside allowed 1..1024 range`)
+  }
+  if (depth !== 0) problems.push(`pixelDepth ${depth} must be 0 (2D array)`)
+  if (layers !== 8) problems.push(`layerCount ${layers} must be 8 (4 albedo + 4 normal/roughness)`)
+  if (faces !== 1) problems.push(`faceCount ${faces} must be 1`)
+  if (levels < 8) problems.push(`levelCount ${levels} must be >= 8 (full mip chain required)`)
+  if (supercomp !== 1 && supercomp !== 2) {
+    problems.push(`unsupported supercompressionScheme ${supercomp} (expected 1 BasisLZ/ETC1S or 2 Zstd/UASTC)`)
+  }
+  return problems
+}
 
 const GLB_MAGIC = 0x46546c67 // "glTF"
 const GLB_JSON_CHUNK = 0x4e4f534a // "JSON"
@@ -154,6 +195,14 @@ export function findForbidden(dir, allow = []) {
     }
     const kind = AUDIO.test(name) ? audio : IMAGE.test(name) ? images : null
     if (!kind) continue
+    if (kind === images && TERRAIN_KTX2.test(name)) {
+      const buf = readFileSync(path)
+      const problems = inspectTerrainKtx2(buf)
+      if (problems.length === 0) continue
+      if (allow.includes(name)) waived.push({ path: name, bytes: buf.length })
+      else images.push({ path: name, bytes: buf.length, reason: problems.join('; ') })
+      continue
+    }
     const item = { path: name, bytes: statSync(path).size }
     if (kind === images && (ABOUT_PICTURES.test(name) || SHARE_CARDS.test(name) || ARCHIPELAGO_INVITE.test(name))) continue
     if (!allowed.has(name)) kind.push(item)

@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config'
 import { manualReload } from './tools/manual-reload.mjs'
 import { releaseFeed } from './tools/release-feed.mjs'
 import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
+import { terrainBasisTranscoder } from './tools/terrain-basis.mjs'
 import { bootBytes } from './tools/boot-bytes.mjs'
 import { devLabel } from './tools/build-label.mjs'
 import { installIcons } from './tools/brand/install-icons'
@@ -140,7 +141,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -158,11 +159,12 @@ export default defineConfig({
     // the entry). The game's code stays one file: split by size, its modules' circular imports
     // ran in the wrong order.
     rolldownOptions: { output: {
-      // Option C (#783): route Vite-imported meshopt vehicle GLBs into assets/vehicles/
-      // with content hashes shared identically between the game and Lab builds.
+      // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
       assetFileNames: asset => asset.names.some(name => name.endsWith('.glb'))
         ? 'assets/vehicles/[name].[hash][extname]'
-        : 'assets/[name]-[hash][extname]',
+        : asset.names.some(name => name.endsWith('.ktx2'))
+          ? 'assets/terrain/[name].[hash][extname]'
+          : 'assets/[name]-[hash][extname]',
       codeSplitting: { groups: [
       { name: 'three', test: /node_modules[\\/]three[\\/]/, maxSize: 480_000 },
       { name: 'vendor', test: /node_modules[\\/]/, maxSize: 480_000 },
