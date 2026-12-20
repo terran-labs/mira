@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error A plain Node script, shared with the release gate.
-import { ALLOWLIST, allowed, attributeStreams, classify, violations } from '../../tools/runtime-assets-check.mjs'
+import { ALLOWLIST, INSTRUMENT, allowed, attributeStreams, classify, violations } from '../../tools/runtime-assets-check.mjs'
 
 type Entry = { kind: string; type?: string; pattern: RegExp; why: string; term: string }
 
@@ -114,5 +114,91 @@ describe('counted WebAssembly streams', () => {
   it('still fails a pathless stream that matches no allowed fetch', () => {
     const decodes = attributeStreams([{ kind: 'wasm', source: 'stream', path: '', bytes: 1234 }], [engine])
     expect(violations(decodes)).toHaveLength(1)
+  })
+})
+
+describe('worker OffscreenCanvas blob tracking (#747)', () => {
+  it('credits OffscreenCanvas.convertToBlob blobs from module workers while rejecting forged blobs', () => {
+    expect(() => new Function(INSTRUMENT)).not.toThrow()
+    const records: Array<{ api: string; mime?: string; bytes?: number; generated?: boolean }> = []
+    const createdBlobs = new Map<string, Blob>()
+    let urlSeq = 0
+    const listeners: Array<(e: { data: unknown; stopImmediatePropagation(): void }) => void> = []
+    let wrappedEntry = ''
+
+    class FakeWorker {
+      constructor(url: string, _opts?: { type?: string }) { wrappedEntry = url }
+      addEventListener(type: string, fn: (e: { data: unknown; stopImmediatePropagation(): void }) => void) {
+        if (type === 'message') listeners.push(fn)
+      }
+      dispatch(data: unknown) {
+        let stopped = false
+        for (const fn of listeners) {
+          fn({ data, stopImmediatePropagation() { stopped = true } })
+          if (stopped) break
+        }
+      }
+    }
+
+    class FakeURL extends URL {
+      static override createObjectURL(obj: Blob) {
+        const u = `blob:http://127.0.0.1/${++urlSeq}`
+        createdBlobs.set(u, obj)
+        return u
+      }
+    }
+    const fakeWindow: Record<string, unknown> = {
+      __assetGateRecord: (r: { api: string; mime?: string; bytes?: number; generated?: boolean }) => records.push(r),
+      Worker: FakeWorker,
+      fetch: () => Promise.resolve({ headers: { get: () => '' } }),
+      createImageBitmap: () => Promise.resolve({}),
+    }
+    const fakeProto = () => ({ prototype: { toBlob() {}, toDataURL() { return '' }, open() {}, setAttribute() {} } })
+    const fakeImg = { prototype: {} }
+    Object.defineProperty(fakeImg.prototype, 'src', { configurable: true, get() { return '' }, set() {} })
+    const fakeMedia = { prototype: {} }
+    Object.defineProperty(fakeMedia.prototype, 'src', { configurable: true, get() { return '' }, set() {} })
+
+    const run = new Function(
+      'window', 'location', 'URL', 'Blob', 'HTMLCanvasElement', 'XMLHttpRequest',
+      'HTMLImageElement', 'HTMLMediaElement', 'Element', 'SVGImageElement', 'WebAssembly', 'setInterval',
+      INSTRUMENT,
+    )
+    run(
+      fakeWindow,
+      { origin: 'http://127.0.0.1', href: 'http://127.0.0.1/' },
+      FakeURL,
+      Blob,
+      fakeProto(),
+      fakeProto(),
+      fakeImg,
+      fakeMedia,
+      fakeProto(),
+      class {},
+      { Module: class {} },
+      () => 0,
+    )
+
+    const WrappedWorker = fakeWindow.Worker as typeof FakeWorker
+    const w = new WrappedWorker('http://127.0.0.1/assets/hologramBand.worker-abc.js', { type: 'module' } as never)
+    expect(wrappedEntry).toMatch(/^blob:http:\/\/127\.0\.0\.1\//)
+
+    // Credited OffscreenCanvas PNG blobs from the worker are marked generated; control message is hidden.
+    const mask = new Blob([new Uint8Array(128)], { type: 'image/png' })
+    const forged = new Blob([new Uint8Array(64)], { type: 'image/png' })
+    const appSeen: unknown[] = []
+    w.addEventListener('message', (e) => appSeen.push(e.data))
+
+    w.dispatch({ __miraAssetGateBlobs: [['image/png', 128]] })
+    w.dispatch({ mask, forged })
+    expect(appSeen).toEqual([{ mask, forged }])
+
+    FakeURL.createObjectURL(mask)
+    FakeURL.createObjectURL(forged)
+    const blobRecs = records.filter((r) => r.api === 'URL.createObjectURL')
+    expect(blobRecs.map((r) => ({ bytes: r.bytes, generated: r.generated }))).toEqual([
+      { bytes: 128, generated: true },
+      { bytes: 64, generated: false },
+    ])
   })
 })
