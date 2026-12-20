@@ -186,6 +186,69 @@ export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, 
   return { site: best, scanned, rejected, qualifying }
 }
 
+/** Farthest out from the buttress's face to look for its drivable foot, across the talus (m). */
+const BUTTRESS_FOOT_SEARCH = 40
+/**
+ * Steepest ground the mouth may stand on at a buttress: its talus runs at 0.5 to 0.7 for 40 m on
+ * Sierra 373048 and 42. Whether a vehicle can get there is reachableMouthFloor's to say.
+ */
+const BUTTRESS_FOOT_SLOPE = 0.62
+/** Farthest in from the frame's buttress foot to look for the sheer face (m). */
+const BUTTRESS_FACE_SEARCH = 90
+
+/**
+ * The shelter's site on the basin's buttress (frame.buttress, revision 1): the mouth at the foot of
+ * its face, opening toward the pad, in the opening view by construction (the lead, 19 December
+ * 2026). The same tests as the survey's sites (drivable foot above the lake, clear of road, pad and
+ * animals, an approach, in sight), or null when the buttress is missing or fails one.
+ */
+export function buttressShelterSite(data: TerrainData, frame: SierraBasinFrame, why: (reason: string) => void = () => {}): ShelterSite | null {
+  const b = frame.buttress
+  if (!b) { why('no buttress'); return null }
+  const s = new HeightSampler(data)
+  const ix = -b.facing.x, iz = -b.facing.z
+  const pad = frame.pad
+  const eye = frame.view.eye, eyeY = frame.nearShore.y + 1.6
+  const slopeAt = (px: number, pz: number) => Math.hypot(s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz), s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) / 4
+  // The face itself stands some way behind the frame's foot (its talus, bow and rib, and the grid's
+  // smoothing put the sheer climb 30 to 50 m in on Sierra 373048, 1, 7 and 42): walk in to where
+  // the ground turns sheer, then back out across the talus to the first ground a vehicle can stand
+  // on, so the mouth opens at the face with the whole face over it.
+  let face = NaN
+  for (let m = -20; m <= BUTTRESS_FACE_SEARCH; m += 2) {
+    if (slopeAt(b.foot.x + ix * m, b.foot.z + iz * m) >= SHEER_SLOPE) { face = m; break }
+  }
+  if (!Number.isFinite(face)) { why('no sheer face'); return null }
+  let fx = NaN, fz = NaN
+  for (let m = face; m >= face - BUTTRESS_FOOT_SEARCH; m -= 2) {
+    const px = b.foot.x + ix * m, pz = b.foot.z + iz * m
+    if (slopeAt(px, pz) < BUTTRESS_FOOT_SLOPE) { fx = px; fz = pz; break }
+  }
+  if (!Number.isFinite(fx)) { why('no drivable foot'); return null }
+  const floor = s.heightAt(fx, fz)
+  if (floor < FLOOR_ABOVE_LAKE) { why('wet or low foot'); return null }
+  const half = data.size / 2, n = data.resolution, cell = data.cell
+  const gi = Math.round((fx + half) / cell), gj = Math.round((fz + half) / cell)
+  if (gi < 0 || gj < 0 || gi >= n || gj >= n || data.roadDist[gj * n + gi] < INSET_CARVE_ROAD_CLEAR) { why('near road'); return null }
+  if (Math.hypot(fx - pad.x, fz - pad.z) < pad.keepOut + 30) { why('near pad'); return null }
+  for (const g of [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS]) {
+    const h = homeIn(frame, g)
+    if (Math.hypot(fx - h.home.x, fz - h.home.z) < h.home.radius + h.reach + 20) { why(`near animals (${g.id})`); return null }
+  }
+  if (reachableMouthFloor(s, fx, fz, ix, iz, floor) === null) { why('approach too steep'); return null }
+  const mouth = mouthSize(Math.hypot(fx - eye.x, fz - eye.z))
+  // In sight: the opening's upper part, seen from the opening view's eye.
+  const ty = floor + mouth.tall * 0.8
+  if (!clearSight(s, eye.x, eyeY, eye.z, fx - ix * 2, ty, fz - iz * 2)) { why('hidden from the view'); return null }
+  const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
+  if (rise < RISE_PER_MOUTH * mouth.tall) { why(`wall too low (${rise.toFixed(0)} m)`); return null }
+  const vx = fx - eye.x, vz = fz - eye.z, vl = Math.hypot(vx, vz)
+  const offView = Math.acos(Math.max(-1, Math.min(1, (vx * frame.view.dirX + vz * frame.view.dirZ) / vl))) * 180 / Math.PI
+  const tx = pad.x - fx, tz = pad.z - fz, tl = Math.hypot(tx, tz)
+  const facing = Math.acos(Math.max(-1, Math.min(1, (-ix * tx - iz * tz) / tl))) * 180 / Math.PI
+  return { x: fx, z: fz, floor, dirX: ix, dirZ: iz, distanceToPad: tl, facing, rise, wide: mouth.wide, tall: mouth.tall, offView, inView: offView <= VIEW_HALF_DEGREES }
+}
+
 /**
  * How far the roof reaches in past the portal (where the wall first stands over the crown), as a
  * share of the mouth's height, at least ROOF_DEPTH_MIN metres: the overhang itself. On a sloping
@@ -193,8 +256,8 @@ export function surveySierraShelter(data: TerrainData, frame: SierraBasinFrame, 
  */
 const DEPTH_PER_MOUTH = 0.8
 const ROOF_DEPTH_MIN = 7
-/** Longest the cut may run in to find its portal (m). */
-const PORTAL_SEARCH = 30
+/** Longest the cut may run in to find its portal (m): a buttress's talus can put it 30 m or more in. */
+const PORTAL_SEARCH = 45
 /** How far the carve runs out in front of the mouth (m). */
 const SHELTER_APRON = 8
 
@@ -253,7 +316,9 @@ export const sierraShelterPass: TerrainPass = {
   name: 'sierraShelter',
   run(data: TerrainData): void {
     if (!seededBasin(data) || !data.settings.caves) return
-    const site = surveySierraShelter(data, sierraBasinFrame(data)).site
+    // The basin's buttress first (built to be the shelter's wall), else the best surveyed wall.
+    const frame = sierraBasinFrame(data)
+    const site = buttressShelterSite(data, frame) ?? surveySierraShelter(data, frame).site
     if (!site) return
     const c = shelterPlacement(data, site)
     if (!c) return

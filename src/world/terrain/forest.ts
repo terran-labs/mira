@@ -321,6 +321,27 @@ export const forestPass: TerrainPass = {
     const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
     const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
     const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
+    // The lakeside shelter (#762, caves/sierraShelter.ts) stays in sight from the opening view: no tree
+    // stands in a corridor from the view's eye to its mouth, 4 m either side at the eye widening to
+    // the mouth's half width and 4 m at the mouth. Revision 1 worlds with a shelter only.
+    const shelter = zoned && frame ? data.caverns?.find(c => c.shelter) : undefined
+    const sightEye = shelter && frame ? frame.view.eye : undefined
+    let sightX = 0, sightZ = 0, sightLen2 = 0
+    if (shelter && sightEye) {
+      sightX = shelter.x - sightEye.x; if (sightX > half) sightX -= worldSize; else if (sightX < -half) sightX += worldSize
+      sightZ = shelter.z - sightEye.z; if (sightZ > half) sightZ -= worldSize; else if (sightZ < -half) sightZ += worldSize
+      sightLen2 = sightX * sightX + sightZ * sightZ
+    }
+    const inShelterSight = (x: number, z: number, crown: number): boolean => {
+      if (!shelter || !sightEye || !(sightLen2 > 0)) return false
+      let dx = x - sightEye.x; if (dx > half) dx -= worldSize; else if (dx < -half) dx += worldSize
+      let dz = z - sightEye.z; if (dz > half) dz -= worldSize; else if (dz < -half) dz += worldSize
+      const t = (dx * sightX + dz * sightZ) / sightLen2
+      if (t <= 0 || t > 1) return false
+      const px = dx - sightX * t, pz = dz - sightZ * t
+      const reach = 4 + shelter.tunnelHalf * t + crown
+      return px * px + pz * pz < reach * reach
+    }
     const rawCaves = data.caves ?? []
     const caves = rawCaves.map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
     const rawSpaceBases = data.spaceBases ?? []
@@ -439,6 +460,7 @@ export const forestPass: TerrainPass = {
           if (mdx * mdx + mdz * mdz < (site ? (Math.sqrt(monR2) + siteCrown) ** 2 : monR2)) continue
         }
         if (nearCavern(data, x, z, CAVERN_PLANT_CLEAR + siteCrown)) continue
+        if (inShelterSight(x, z, Math.max(siteCrown, ALPINE_CROWN_RADIUS))) continue
         if (caves.length) {
           let inCave = false
           for (let ci = 0; ci < caves.length; ci++) {

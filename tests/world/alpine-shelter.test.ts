@@ -2,8 +2,10 @@
  * The lakeside rock shelter (#762, caves/sierraShelter.ts), the first overhang cut into Alpine.
  *  - Revision 0 worlds are generated exactly as before. (A saved world's ground moving.)
  *  - On a revision 1 world one shelter is carved: only ever lowering the grid, never below the
- *    lake, clear of the pad, the animal homes and every tree. (A cave under the pad, a pit in the
- *    lake, a fir growing through a roof.)
+ *    lake, clear of the pad and the animal homes, with no tree over its pit. (A cave under the pad,
+ *    a pit in the lake, a fir growing through a roof.)
+ *  - It stands at the foot of the basin's buttress, cut straight in, with no trunk in the sight line
+ *    from the opening view to its mouth. (A shelter nobody sees from the lake.)
  *  - Its rock and collider build at both levels. (A shelter that draws nothing or cannot be touched.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -18,6 +20,7 @@ import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/terrain/sierraFauna/
 import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { wrapDelta } from '../../shared/wrap'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
@@ -65,8 +68,32 @@ describe('the Alpine lakeside shelter (#762)', () => {
       const h = homeIn(frame, g)
       expect(d(h.home.x, h.home.z), `home ${g.id}`).toBeGreaterThan(h.home.radius + h.reach + shelter.clearRadius)
     }
+    // No tree stands over the carved pit (a fir through the roof), with a crown's room to spare.
     for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
-      expect(d(data.trees[i], data.trees[i + 2]), `tree ${i / TREE_STRIDE}`).toBeGreaterThan(shelter.clearRadius)
+      expect(nearCavern(data, data.trees[i], data.trees[i + 2], 4), `tree ${i / TREE_STRIDE}`).toBe(false)
+    }
+  })
+
+  it('stands at the foot of the basin\'s buttress, opening toward the pad, in clear sight of the opening view', () => {
+    const frame = sierraBasinFrame(data)
+    const b = frame.buttress!
+    expect(b).toBeTruthy()
+    // On the buttress's own axis, at the foot of its sheer face (30 to 60 m behind the frame's foot
+    // point on these seeds), cut straight into it.
+    const ax = wrapDelta(b.foot.x, shelter.x, data.size), az = wrapDelta(b.foot.z, shelter.z, data.size)
+    const inward = -(ax * b.facing.x + az * b.facing.z), across = Math.abs(ax * b.facing.z - az * b.facing.x)
+    expect(inward).toBeGreaterThan(-20)
+    expect(inward).toBeLessThanOrEqual(90)
+    expect(across).toBeLessThan(1)
+    expect(shelter.dirX * -b.facing.x + shelter.dirZ * -b.facing.z).toBeGreaterThan(0.99)
+    // No trunk within 4 m of the sight line from the view's eye to the mouth.
+    const eye = frame.view.eye
+    const sx = wrapDelta(eye.x, shelter.x, data.size), sz = wrapDelta(eye.z, shelter.z, data.size), l2 = sx * sx + sz * sz
+    for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+      const dx = wrapDelta(eye.x, data.trees[i], data.size), dz = wrapDelta(eye.z, data.trees[i + 2], data.size)
+      const t = (dx * sx + dz * sz) / l2
+      if (t <= 0 || t > 1) continue
+      expect(Math.hypot(dx - sx * t, dz - sz * t), `tree ${i / TREE_STRIDE} at ${(t * 100).toFixed(0)}% of the sight line`).toBeGreaterThan(4)
     }
   })
 
