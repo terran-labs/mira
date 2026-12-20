@@ -178,6 +178,13 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   white-space: inherit; overflow-wrap: inherit;
 }
 .touch-controls .touch-actions [data-action="special"] { grid-area: special; }
+/* Keep 6-letter THRUST on one crisp line inside the 62 px / 56 px glass circle (#778). */
+.touch-controls[data-vehicle="cyber"] .touch-actions button[data-action="special"] {
+  font-size: 11px; letter-spacing: .04em; white-space: nowrap; overflow-wrap: normal;
+}
+.touch-controls[data-vehicle="cyber"] .touch-actions button[data-action="special"] > .glass-press-label {
+  white-space: inherit; overflow-wrap: inherit;
+}
 .touch-controls .touch-actions [data-action="zorb"] { grid-area: zorb; }
 .touch-controls .touch-actions [data-action="brakes"] { grid-area: brakes; }
 /* Flip upright stands in BRAKE's slot while it can act (TouchControls.setFlipReady). */
