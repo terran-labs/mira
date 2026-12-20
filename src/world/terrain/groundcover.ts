@@ -194,6 +194,18 @@ const SHADE_REACH = SHADE_N * SHADE_SPACING * 0.5
 
 const UP = new THREE.Vector3()
 
+/** `g` modulo `n`, never negative. */
+const wrapIndex = (g: number, n: number): number => { const r = g % n; return r < 0 ? r + n : r }
+
+/**
+ * Where the coverage map's grid stands against the world's cells after the camera has been carried
+ * across a seam (#784): a world cell `g` of the shading grid is texel `(g + x, g + z) mod SHADE_N`.
+ * Shared by every layer and read by the shaders as `coverShift` (texels / SHADE_N).
+ */
+interface CoverOffset { x: number; z: number }
+/** The coverage map's offset for the shaders, in texture coordinates (texels / SHADE_N); one ground cover at a time. */
+const coverShift = uniform(new THREE.Vector2())
+
 // ---------------------------------------------------------------------------------------
 // One scrolling layer
 // ---------------------------------------------------------------------------------------
@@ -874,6 +886,13 @@ class Layer {
   /** The block-snapped corner of the cells the slots stand for now. */
   private lowX = 0
   private lowZ = 0
+  /**
+   * The slot a world cell `g` lives in is `(g + slotOffX) mod n` (and z alike). 0 until the camera
+   * is carried across a seam, which moves every cell's number by a tile and this by as much the
+   * other way, so the slots keep what they hold (#784).
+   */
+  private slotOffX = 0
+  private slotOffZ = 0
   /** Slots still to be checked in a full lap, and where the lap has got to. */
   private fullLeft = 0
   private cursor = 0
@@ -947,6 +966,8 @@ class Layer {
     private readonly coverDirtyTiles: Uint8Array | null = null,
     /** Optional root shade for an eligible cell, even when no grass is planted. */
     private readonly rootCover?: (ground: Ground, hash: number, plant: Plant) => number,
+    /** The coverage map's offset against world cells, shared by every layer (#784). */
+    private readonly coverOff: CoverOffset = { x: 0, z: 0 },
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     this.sierra = sierraForestActive(sampler.data)
@@ -1085,7 +1106,7 @@ class Layer {
           const x0 = dx > 0 ? prevLowX + n : lowX
           const x1 = dx > 0 ? lowX + n : prevLowX
           for (let x = x0; x < x1; x++) {
-            const col = ((x % n) + n) % n
+            const col = wrapIndex(x + this.slotOffX, n)
             for (let row = 0; row < count; row += n) this.enqueue(row + col, count)
           }
         }
@@ -1093,7 +1114,7 @@ class Layer {
           const z0 = dz > 0 ? prevLowZ + n : lowZ
           const z1 = dz > 0 ? lowZ + n : prevLowZ
           for (let z = z0; z < z1; z++) {
-            const row = (((z % n) + n) % n) * n
+            const row = wrapIndex(z + this.slotOffZ, n) * n
             for (let col = 0; col < n; col++) this.enqueue(row + col, count)
           }
         }
@@ -1107,8 +1128,8 @@ class Layer {
     if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
       this.refreshNearClearances(lowX, lowZ)
     }
-    const remLowX = ((lowX % n) + n) % n
-    const remLowZ = ((lowZ % n) + n) % n
+    const remLowX = wrapIndex(lowX + this.slotOffX, n)
+    const remLowZ = wrapIndex(lowZ + this.slotOffZ, n)
     while (this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
@@ -1174,6 +1195,30 @@ class Layer {
 
   /** Write the instances again at the next update: what is drawn changed, not what is planted. */
   redraw(): void { this.dirty = true }
+
+  /**
+   * The camera was carried a whole tile (dx, dz metres) across the world's seam (#784). Planting is
+   * a function of the wrapped cell (phash2 over `cells` per tile), so the plants there are these
+   * plants: renumber the cells, move what is drawn by the tile and keep every slot, instead of
+   * replanting the whole treadmill over several frames (grass and the ground's shading under it
+   * vanished for about four frames at every crossing). Returns false if this layer's cells do not
+   * divide the tile, in which case it replants as before.
+   */
+  shiftTile(dx: number, dz: number): boolean {
+    const { n, spacing } = this.spec
+    const cx = Math.round(dx / spacing), cz = Math.round(dz / spacing)
+    if (Math.abs(cx * spacing - dx) > 1e-6 || Math.abs(cz * spacing - dz) > 1e-6) return false
+    if (!this.filled) return false
+    this.lowX += cx; this.lowZ += cz
+    this.slotOffX = wrapIndex(this.slotOffX - cx, n)
+    this.slotOffZ = wrapIndex(this.slotOffZ - cz, n)
+    const X = this.cellX, Z = this.cellZ, O = this.slotOrigin
+    for (let s = 0; s < X.length; s++) { X[s] += cx; Z[s] += cz; O[s * 3] += dx; O[s * 3 + 2] += dz }
+    this.nearLowX = Number.NaN; this.nearLowZ = Number.NaN
+    this.drawnX += dx; this.drawnZ += dz
+    this.dirty = true
+    return true
+  }
 
   /** Whether every slot shows the cell it stands for. */
   get settled(): boolean { return this.filled && this.fullLeft === 0 && this.qCount === 0 }
@@ -1318,13 +1363,9 @@ class Layer {
       const activePos = this.activePos
       const sameGrid = this.cover === cover && n === SHADE_N
       for (let gz = gz0; gz <= gz1; gz++) {
-        let j = gz % n
-        if (j < 0) j += n
-        const row = j * n
+        const row = wrapIndex(gz + this.slotOffZ, n) * n
         for (let gx = gx0; gx <= gx1; gx++) {
-          let i = gx % n
-          if (i < 0) i += n
-          const s = row + i
+          const s = row + wrapIndex(gx + this.slotOffX, n)
           if (activePos[s] < 0) continue
           const o3 = s * 3, x = O[o3], z = O[o3 + 2]
           const dx = x - cx, dz = z - cz
@@ -1333,10 +1374,8 @@ class Layer {
           if (sameGrid) {
             covByte = cover[s]
           } else {
-            let ci = Math.floor(x * invSpacing) % SHADE_N
-            if (ci < 0) ci += SHADE_N
-            let cj = Math.floor(z * invSpacing) % SHADE_N
-            if (cj < 0) cj += SHADE_N
+            const ci = wrapIndex(Math.floor(x * invSpacing) + this.coverOff.x, SHADE_N)
+            const cj = wrapIndex(Math.floor(z * invSpacing) + this.coverOff.z, SHADE_N)
             covByte = cover[cj * SHADE_N + ci]
           }
           const raw = covByte * invRange - floorOffset
@@ -1350,10 +1389,8 @@ class Layer {
       const s = active[idx], o3 = s * 3, x = O[o3], z = O[o3 + 2]
       const dx = x - cx, dz = z - cz
       if (dx * dx + dz * dz > r2) continue
-      let ci = Math.floor(x * invSpacing) % SHADE_N
-      if (ci < 0) ci += SHADE_N
-      let cj = Math.floor(z * invSpacing) % SHADE_N
-      if (cj < 0) cj += SHADE_N
+      const ci = wrapIndex(Math.floor(x * invSpacing) + this.coverOff.x, SHADE_N)
+      const cj = wrapIndex(Math.floor(z * invSpacing) + this.coverOff.z, SHADE_N)
       const raw = cover[cj * SHADE_N + ci] * invRange - floorOffset
       const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
       field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
@@ -1632,11 +1669,9 @@ class Layer {
     const dx = lowX - prevLowX, dz = lowZ - prevLowZ
     const tiles = this.coverDirtyTiles
     const copyCell = (gx: number, gz: number) => {
-      let sx = gx % n; if (sx < 0) sx += n
-      let sz = gz % n; if (sz < 0) sz += n
+      const sx = wrapIndex(gx + this.slotOffX, n), sz = wrapIndex(gz + this.slotOffZ, n)
       const val = full[sz * n + sx]
-      let cx = gx % SHADE_N; if (cx < 0) cx += SHADE_N
-      let cz = gz % SHADE_N; if (cz < 0) cz += SHADE_N
+      const cx = wrapIndex(gx + this.coverOff.x, SHADE_N), cz = wrapIndex(gz + this.coverOff.z, SHADE_N)
       const idx = cz * SHADE_N + cx
       if (cover[idx] === val) return
       cover[idx] = val
@@ -1676,9 +1711,7 @@ class Layer {
       const ix0 = this.lowX + offset
       const iz0 = this.lowZ + offset
       if (gx < ix0 || gx >= ix0 + SHADE_N || gz < iz0 || gz >= iz0 + SHADE_N) return
-      let ix = gx % SHADE_N; if (ix < 0) ix += SHADE_N
-      let iz = gz % SHADE_N; if (iz < 0) iz += SHADE_N
-      idx = iz * SHADE_N + ix
+      idx = wrapIndex(gz + this.coverOff.z, SHADE_N) * SHADE_N + wrapIndex(gx + this.coverOff.x, SHADE_N)
     }
     if (cover[idx] === value) return
     cover[idx] = value
@@ -2248,7 +2281,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
             If(dist.lessThan(shadeReach.mul(0.95)), () => {
               const near = float(1).toVar()
               If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
-              const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r.toVar()
+              const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING)).add(coverShift)).level(float(1.5)).r.toVar()
               If(d.greaterThan(0.1), () => {
                 If(d.lessThan(0.8), () => {
                   dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
@@ -2504,6 +2537,8 @@ export class GroundCover implements System {
   private treeLine = 0
   /** Coverage of the shading layer, one byte per slot; see SHADE_N. */
   private readonly cover = new Uint8Array(SHADE_N * SHADE_N)
+  /** The coverage map's grid against world cells, shared with every layer (#784). */
+  private readonly coverOff: CoverOffset = { x: 0, z: 0 }
   /** Complete pre-allocated CPU mipmap chain (176 -> 1) so scrolling grass never triggers 7 GPU mipmap render passes. */
   private readonly coverMips: { data: Uint8Array; width: number; height: number }[] = (() => {
     const mips: { data: Uint8Array; width: number; height: number }[] = [{ data: this.cover, width: SHADE_N, height: SHADE_N }]
@@ -2592,7 +2627,7 @@ export class GroundCover implements System {
                 })
               })
             })
-            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING))
+            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).add(coverShift)
             const d = texture(t, uv).level(mip).r.toVar()
             // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
             If(d.greaterThan(0.1), () => {
@@ -2941,7 +2976,37 @@ export class GroundCover implements System {
   }
 
   /** The terrain changed: replant for the new world. */
+  /**
+   * The camera was carried a whole tile (dx, dz metres) across the world's seam (#784): carry every
+   * layer with it, and move the coverage map's grid by the same number of cells, so nothing is
+   * replanted and the ground's shading under the grass does not change. A layer whose cells do
+   * not divide the tile is replanted as before.
+   */
+  shiftTile(dx: number, dz: number): void {
+    const cx = Math.round(dx / SHADE_SPACING), cz = Math.round(dz / SHADE_SPACING)
+    const shade = Math.abs(cx * SHADE_SPACING - dx) < 1e-6 && Math.abs(cz * SHADE_SPACING - dz) < 1e-6
+    let shadeCarried = true
+    for (const l of this.layers) {
+      const carried = l.shiftTile(dx, dz)
+      if (l.kind === 'grass' && !carried) shadeCarried = false
+    }
+    if (shade && shadeCarried) {
+      this.coverOff.x = wrapIndex(this.coverOff.x - cx, SHADE_N)
+      this.coverOff.z = wrapIndex(this.coverOff.z - cz, SHADE_N)
+      ;(coverShift.value as THREE.Vector2).set(this.coverOff.x / SHADE_N, this.coverOff.z / SHADE_N)
+    }
+    // Otherwise the shading layer kept its slot offset and replants under it: so does the map.
+    // The contact shade under the plants is redrawn round the camera at the next update, not after
+    // its usual 0.1 s wait; the bend trail behind the nearest vehicle moves with it.
+    this.puddlesStale = true
+    this.puddlesAt = -1
+    for (const t of this.trail) { t.x += dx; t.z += dz }
+  }
+
   rebuild(): void {
+    // New layers start with their slots at the map's own grid.
+    this.coverOff.x = 0; this.coverOff.z = 0
+    ;(coverShift.value as THREE.Vector2).set(0, 0)
     this.disposeLayers()
     this.clearCover()
     const data = this.sampler.data
@@ -3108,7 +3173,7 @@ export class GroundCover implements System {
           }
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, this.coverOff)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }

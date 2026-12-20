@@ -1,5 +1,6 @@
-import { Fn, If, color, float, hash, max, min, mix, mx_noise_float, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, hash, max, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
+import { tileNoise, tileNoise3, worldTile } from './tileNoise'
 
 function jointInk(distance: GroundNode, pixel: GroundNode, width: GroundNode) {
   const aa = float(pixel).mul(0.5).min(0.095)
@@ -139,8 +140,7 @@ export function sierraStone(
         : float(0)
       // Runoff stains follow vertical cracks over tens of metres. Stretch in
       // height only, so walls facing different bearings have the same grain.
-      const runoff = mx_noise_float(vec3(p).mul(vec3(0.071, 0.009, 0.071))
-        .add(slow.mul(0.81))).mul(inside).toVar()
+      const runoff = tileNoise(p, 0.071, worldTile, float(p.y).mul(0.009), slow.mul(0.81)).mul(inside).toVar()
       const rib = smoothstep(-0.33, 0.33, runoff.add(flecks.mul(0.27))).toVar()
       const stain = float(1).sub(smoothstep(0.009, 0.08, runoff.add(flecks.mul(0.09)).abs()))
         .mul(smoothstep(0.18, 0.55, slope)).mul(resolved)
@@ -178,7 +178,7 @@ export function sierraLandColour(
   const grit = float(0).toVar()
   if (!granitic) {
     const near = float(1).sub(smoothstep(0.035, 0.21, footprint)).toVar()
-    If(near.greaterThan(0.001), () => { grit.assign(mx_noise_float(vec3(p).mul(5.7)).mul(near)) })
+    If(near.greaterThan(0.001), () => { grit.assign(tileNoise3(p, 5.7, worldTile).mul(near)) })
   }
   // The finer fragments go quiet with the raster. Keep the existing 1.4 m
   // and 11 m fields as independent, low-contrast mid-distance soil cues.

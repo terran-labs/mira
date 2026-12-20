@@ -546,6 +546,8 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.seam.wrap')
       f.player.shiftBy(dx, dz)
       f.camera?.shift(dx, dz)
+      // The ground cover follows the camera: carry it too rather than replant it (#784).
+      this.cover.shiftTile(dx, dz)
     }
     const px = p.x + dx
     const pz = p.z + dz

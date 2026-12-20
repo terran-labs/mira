@@ -16,7 +16,8 @@ import {
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { tileCellsNode, tileNoise, tileNoise3, tileSin, worldTile, wrapCells } from './tileNoise'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
@@ -877,7 +878,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (frame.renderer) roadField.upload(frame.renderer)
     return roadTexActive.value
   })
-  const uWorldSize = uniform(2048)
+  // Shared with every ground shader's tile-periodic noise (tileNoise.ts, #784).
+  const uWorldSize = worldTile
   const uInvWorldSize = uniform(1 / 2048)
   const uGlacialPhases = uniform(new THREE.Vector3())
   const uPadCount = uniform(0)
@@ -935,28 +937,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = float(0).toVar()
     const w = fineFade.toVar()
     If(w.greaterThan(0.001), () => {
-      out.assign(mx_noise_float(p.mul(0.7)).mul(w))
+      out.assign(tileNoise3(p, 0.7, uWorldSize).mul(w))
     })
     return out
   })().toVar()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const slowNoise = (at: any) => vec4(
-    mx_noise_float(at.mul(0.0025)), mx_noise_float(at.mul(0.0019).add(31)),
-    mx_noise_float(at.mul(0.0041).add(77)), mx_noise_float(at.mul(0.006).add(3)),
+    tileNoise3(at, 0.0025, uWorldSize), tileNoise3(at, 0.0019, uWorldSize, 31),
+    tileNoise3(at, 0.0041, uWorldSize, 77), tileNoise3(at, 0.006, uWorldSize, 3),
   )
   const terrainSlow = slowNoise(p).toVarying()
   const bedWave = (at: GroundNode): GroundNode =>
-    sin(at.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(at.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az))
+    tileSin(at.x, BED_WAVE.kx, uWorldSize).mul(BED_WAVE.ax).add(tileSin(at.z, BED_WAVE.kz, uWorldSize).mul(BED_WAVE.az))
   // Pack 83 m macro noise (0.012), 250 m vein mask (0.004), and 300-370 m cliff-geology bed wave
   // in one vec3 vertex varying so terrain fragments skip a full 3D Simplex noise and 2 sin() calls.
   const terrainMidSlow = vec3(
-    mx_noise_float(p.mul(0.012)),
-    mx_noise_float(p.mul(0.004).add(17)),
+    tileNoise3(p, 0.012, uWorldSize),
+    tileNoise3(p, 0.004, uWorldSize, 17),
     bedWave(p),
   ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
-  const terrainMid = mx_noise_float(p.mul(0.09)).toVar()
+  const terrainMid = tileNoise3(p, 0.09, uWorldSize).toVar()
 
   const U = (hex: number) => uniform(new THREE.Color(hex))
   const pal = {
@@ -1067,7 +1069,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(where.greaterThan(0.001), () => {
           const streak = float(0).toVar(), margin = float(0).toVar()
           If(cliff.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
-            const drift = mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))
+            const drift = tileNoise(at, 0.11, uWorldSize, at.y.mul(0.015), 9)
             streak.assign(smoothstep(0.2, 0.65, drift).mul(cliff))
           })
           If(accentMode.y.greaterThan(0.01), () => {
@@ -1125,11 +1127,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const isDynamicRock = typeof rockOnly !== 'boolean'
     const slow = at === p ? terrainSlow : slowNoise(at).toVar()
     const huge = slow.x
-    const big = at === p ? terrainMidSlow.x : mx_noise_float(at.mul(0.012)).toVar()
-    const mid = at === p ? terrainMid : mx_noise_float(at.mul(0.09)).toVar()
+    const big = at === p ? terrainMidSlow.x : tileNoise3(at, 0.012, uWorldSize).toVar()
+    const mid = at === p ? terrainMid : tileNoise3(at, 0.09, uWorldSize).toVar()
     const slope = float(1).sub(normalY).toVar()
     // ~1.5 m grain; the terrain's own pixels already have it.
-    const grit = at === p ? fine : mx_noise_float(at.mul(0.7)).toVar()
+    const grit = at === p ? fine : tileNoise3(at, 0.7, uWorldSize).toVar()
     // Soil to cliff rock: the slope band widens about its old midpoint (0.27) and its edge wanders
     // with four octaves, so rock comes in as tongues and patches, not a contour line. The extra
     // wander needs some slope, so level ground never grows rock.
@@ -1321,7 +1323,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = float(0).toVar()
     const h = aboveSea.toVar()
     If(wetOn.greaterThan(0.5).and(h.lessThan(WET_REACH)).and(h.greaterThan(WET_UNDER_GONE)), () => {
-      const fine = mx_noise_float(p.mul(0.38))
+      const fine = tileNoise3(p, 0.38, uWorldSize)
       if (useShaderF16(builder)) {
         enableF16(builder)
         out.assign(terrainShoreWetEvalF16({ hIn: h, bigIn: big, midIn: mid, fineIn: fine }))
@@ -1467,7 +1469,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const worn = invHermite(ragged, 1.1, 1 / 3.8)
             const r = float(0).toVar()
             If(d.lessThan(3.4).and(fade.greaterThan(0.01)), () => {
-              const wobble = mx_noise_float(p.mul(0.21)).mul(0.16)
+              const wobble = tileNoise3(p, 0.21, uWorldSize).mul(0.16)
               const rOff = d.sub(RUT_HALF_TRACK).add(wobble).abs()
               const dustBreak = float(0.68).add(fine.mul(0.18)).clamp(0.45, 0.92)
               r.assign(invHermite(rOff, 0.16, 1 / 0.58).mul(fade).mul(dustBreak))
@@ -1594,7 +1596,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * border with the next nearest (both in metres), z: the cell's own random number. Call inside Fn.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const cellsFn = Fn(([at, size]: [any, any]) => {
+  const cellsFn = Fn(([at, sizeIn]: [any, any]) => {
+    // Whole cells across the tile, hashed by their index in it, so the stones repeat with it (#784).
+    const period = tileCellsNode(sizeIn, uWorldSize).toVar()
+    const size = uWorldSize.div(period).toVar()
     const cellAt = at.div(size).toVar()
     const cell = floor(cellAt).toVar()
     const fr = cellAt.sub(cell).toVar()
@@ -1606,7 +1611,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       { start: -1, end: 2, type: 'int', condition: '<' },
       ({ i, j }) => {
         const off = vec2(float(i), float(j))
-        const h = hash2(cell.add(off)).toVar()
+        const h = hash2(wrapCells(cell.add(off), period)).toVar()
         const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
         const d2 = r.dot(r).toVar()
         f2.assign(min(f2, max(f1, d2)))
@@ -1703,7 +1708,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const passBranch = () => {
         // 3 Pass: compacted gravel with a ragged edge, worn through to pale bedrock in places, and
         // loose stones: a few bedded in the road, many thrown to its shoulders.
-        const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
+        const slabNoise = tileNoise(p, 0.11, uWorldSize, float(55.5))
         const slab = hermite(slabNoise.add(bg.mul(0.3)).add(m.mul(0.2)), 0.05, 1 / 0.45).toVar()
         const stoneShade = float(0).toVar()
         if (!leanMobileRoute) {
@@ -1895,7 +1900,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       grit.assign(f.mul(0.5))
     } else {
       const gritSeen = seen(foot, 0.3).toVar()
-      If(gritSeen.greaterThan(0.01), () => { grit.assign(mx_noise_float(p.mul(5.5)).mul(gritSeen)) })
+      If(gritSeen.greaterThan(0.01), () => { grit.assign(tileNoise3(p, 5.5, uWorldSize).mul(gritSeen)) })
     }
     const causewayCol = () => {
       const moss = mix(color(0x34401f), color(0x4c552b), hermite(m, -0.3, 1 / 0.7)).toVar()
@@ -2000,7 +2005,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(sierra ? near : near.and(detail), () => {
       const primary = sierraPrimary ?? resolved(primaryFrequency).toVar()
       If(primary.greaterThan(0.001), () => {
-        const g0 = mx_noise_float((sierra ? duffCoordinates(p) : p).mul(primaryFrequency)).mul(primary).toVar()
+        // Sierra's duff grain is stretched along x and z (duffCoordinates' row lengths, 0.69 and 1.30); a
+        // sheared lattice cannot repeat with the tile, so the stretch keeps the world's axes (#784).
+        const g0 = (sierra ? tileNoise(p, [primaryFrequency * 0.69, primaryFrequency * 1.3], uWorldSize, p.y.mul(primaryFrequency))
+          : tileNoise3(p, primaryFrequency, uWorldSize)).mul(primary).toVar()
         const sum = g0.mul(0.05).toVar()
         const mixSum = g0.mul(0.5).toVar()
         // The duff's long axis can still resolve on a grazing pixel while
@@ -2011,14 +2019,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const r87 = resolved(8.7).toVar()
         const secondary = r87.greaterThan(0.001)
         If(sierra ? secondary.and(detail) : secondary, () => {
-          const g1 = mx_noise_float(p.mul(8.7)).mul(r87).toVar()
+          const g1 = tileNoise3(p, 8.7, uWorldSize).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
           if (fragments) fragments.addAssign(g1.mul(0.78))
           if (withMicro23) {
             const r23 = resolved(23).toVar()
             If(r23.greaterThan(0.001), () => {
-              const g2 = mx_noise_float(p.mul(23)).mul(r23).toVar()
+              const g2 = tileNoise3(p, 23, uWorldSize).mul(r23).toVar()
               sum.addAssign(g2.mul(0.008))
               mixSum.addAssign(g2.mul(0.2))
               if (fragments) fragments.addAssign(g2.mul(0.28))
@@ -2351,13 +2359,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (!isLeanMobile) {
           const open = meadow.toVar()
           If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
-            const patch = hermite(mx_noise_float(p.mul(0.021).add(40)), 0.25, 1 / 0.35).toVar()
+            const patch = hermite(tileNoise3(p, 0.021, uWorldSize, 40), 0.25, 1 / 0.35).toVar()
             // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
             If(patch.greaterThan(0.001), () => {
-              const petal = hermite(mx_noise_float(p.mul(1.9)), 0.35, 2.5).toVar()
+              const petal = hermite(tileNoise3(p, 1.9, uWorldSize), 0.35, 2.5).toVar()
               // Skip bloom 3D Simplex noise on ~75% of wildflower patch pixels between petals.
               If(petal.greaterThan(0.001), () => {
-                const bloom = mix(color(0xe8c93a), color(0xb06ad0), hermite(mx_noise_float(p.mul(0.008).add(90)), -0.2, 2.5))
+                const bloom = mix(color(0xe8c93a), color(0xb06ad0), hermite(tileNoise3(p, 0.008, uWorldSize, 90), -0.2, 2.5))
                 const nearGround = invHermite(camDist, 30, 1 / 130)
                 c.assign(mix(c, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
               })
@@ -2566,7 +2574,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.62)))
             const fracRes = resolved(1.4).toVar()
             If(fracRes.greaterThan(0.002).and(camDist.lessThan(140)), () => {
-              const crack = invHermite(mx_noise_float(vec3(p.x.mul(1.25), p.y.mul(0.42), p.z.mul(1.25)).add(37)).abs(), 0.02, 1 / 0.09).mul(fracRes)
+              const crack = invHermite(tileNoise(p, 1.25, uWorldSize, p.y.mul(0.42), 37).abs(), 0.02, 1 / 0.09).mul(fracRes)
               stratCol.mulAssign(float(1).sub(crack.mul(ms.w.mul(0.45).add(0.15))))
             })
             out.assign(mix(out, stratCol, wall.clamp(0, 1)))
@@ -2704,7 +2712,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(glow.greaterThan(0.001).and(h.lessThan(3.0)), () => {
       const cracks = float(0).toVar()
       If(h.lessThan(1.2), () => {
-        cracks.assign(hermite(mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
+        cracks.assign(hermite(tileNoise(p, 0.55, uWorldSize, time.mul(0.15)).mul(0.5).add(0.5), 0.62, 1 / 0.23))
       })
       const shoreS = invHermite(h, -1.5, 1 / 4.5).toVar()
       out.assign(
@@ -2824,8 +2832,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const distVis = invHermite(dCam, 6, 1 / 29)
           const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
           If(amount.greaterThan(0.001), () => {
-            const cellAt = p.mul(45).floor().mul(0.731)
-            const sn = mx_noise_float(cellAt.add(0.37)).toVar()
+            const cellAt = p.mul(45).floor().div(45)
+            const sn = tileNoise3(cellAt, 45 * 0.731, uWorldSize, 0.37).toVar()
             If(sn.greaterThan(0.42), () => {
               s.assign(hermite(sn, 0.42, 12.5).mul(amount))
             })
@@ -3039,7 +3047,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // Skip sand ripple sin() + 3D Simplex noise once ripples fall below pixel resolution (~22-60 m).
             const r2 = resolved(2).toVar()
             If(r2.greaterThan(0.001), () => {
-              ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
+              ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(tileNoise3(p, 0.35, uWorldSize).mul(5))).mul(0.007).mul(sandy).mul(r2))
             })
           })
         }
@@ -3091,11 +3099,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (biomeAlpine) If(granite.greaterThan(0.5), () => { cliffH.mulAssign(graniteStructure().x.mul(0.76)) })
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
-          cliffH.addAssign(mx_noise_float(vec3(p.x.mul(0.32), p.y.mul(0.68), p.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
+          cliffH.addAssign(tileNoise(p, 0.32, uWorldSize, p.y.mul(0.68), 19).mul(0.32).mul(rCrag))
           if (!isLeanMobile) {
             const rGrit = resolved(1.8).toVar()
             If(rGrit.greaterThan(0.001), () => {
-              cliffH.addAssign(mx_noise_float(p.mul(1.8).add(43)).mul(0.08).mul(rGrit))
+              cliffH.addAssign(tileNoise3(p, 1.8, uWorldSize, 43).mul(0.08).mul(rGrit))
             })
           }
         })
@@ -3124,7 +3132,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(ms.w.greaterThan(0.02).and(dist.lessThan(140)), () => {
           const fracRes = resolved(1.4).mul(invHermite(dist, 45, 1 / 95)).toVar()
           If(fracRes.greaterThan(0.002), () => {
-            const frac = mx_noise_float(vec3(p.x.mul(1.25), p.y.mul(0.42), p.z.mul(1.25)).add(37)).abs()
+            const frac = tileNoise(p, 1.25, uWorldSize, p.y.mul(0.42), 37).abs()
             const seamGroove = invHermite(frac, 0.02, 1 / 0.1).mul(fracRes).mul(ms.w)
             height.subAssign(seamGroove.mul(0.18))
           })
@@ -3157,8 +3165,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
-      const cellAt = p.mul(45).floor().mul(0.731).toVar()
-      const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
+      const cellAt = p.mul(45).floor().div(45).toVar()
+      const tilt = vec3(tileNoise3(cellAt, 45 * 0.731, uWorldSize, 5.1), tileNoise3(cellAt, 45 * 0.731, uWorldSize, 11.7), 0)
       out.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
     return vec3(out)
@@ -3545,8 +3553,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround) {
       const slow = slowNoise(at).toVarying()
       const huge = slow.x
-      const big = mx_noise_float(at.mul(0.012)).toVarying()
-      const mid = mx_noise_float(at.mul(0.09)).toVar()
+      const big = tileNoise3(at, 0.012, uWorldSize).toVarying()
+      const mid = tileNoise3(at, 0.09, uWorldSize).toVar()
       // Evaluate Kalraith obsidian mask in fragment space from existing interpolated `at` on lava
       // worlds only (0 extra @location vertex varyings so cave-rock stays <= 16 inter-stage outputs;
       // gated at runtime by uKalraithObs so cave-rock-lava adds zero new pipelines and skips on Obsidian).
@@ -3565,7 +3573,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (biomeSnow) {
         const needSnow = snowLine.lessThan(10000).and(slope.lessThan(0.5))
         If(wantGround.or(needSnow), () => {
-          grit.assign(mx_noise_float(at.mul(0.7)))
+          grit.assign(tileNoise3(at, 0.7, uWorldSize))
         })
         If(needSnow, () => {
           const sIn = at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)).toVar()
@@ -3575,7 +3583,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       } else {
         If(wantGround, () => {
-          grit.assign(mx_noise_float(at.mul(0.7)))
+          grit.assign(tileNoise3(at, 0.7, uWorldSize))
         })
       }
 
@@ -3691,9 +3699,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return Fn(() => {
         const slow = slowNoise(at).toVar()
         const huge = slow.x
-        const big = mx_noise_float(at.mul(0.012)).toVar()
-        const mid = mx_noise_float(at.mul(0.09)).toVar()
-        const grit = mx_noise_float(at.mul(0.7)).toVar()
+        const big = tileNoise3(at, 0.012, uWorldSize).toVar()
+        const mid = tileNoise3(at, 0.09, uWorldSize).toVar()
+        const grit = tileNoise3(at, 0.7, uWorldSize).toVar()
         const col: GroundNode = mix(
           pal.groundDark,
           pal.groundLight,
