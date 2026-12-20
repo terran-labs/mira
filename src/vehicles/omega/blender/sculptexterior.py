@@ -96,6 +96,7 @@ class Solid:
     def __init__(self):
         self.points = []
         self.faces = []
+        self.creases = set()
 
     def loop(self, points):
         indices = range(len(self.points), len(self.points) + len(points))
@@ -109,6 +110,9 @@ class Solid:
         for i, current in enumerate(a):
             following = (i + 1) % len(a)
             self.face((current, a[following], b[following], b[i]), role, smooth)
+
+    def crease(self, a, b):
+        self.creases.add(tuple(sorted((a, b))))
 
     def emit(self, group, name):
         bm = bmesh.new()
@@ -128,6 +132,21 @@ class Solid:
                              [tuple(local[i] for i in loop) for loop, _ in polygons])
             for polygon, (_, smooth) in zip(mesh.polygons, polygons):
                 polygon.use_smooth = smooth
+            if self.creases:
+                # Edge sharpness survives role batching in BMesh. Register
+                # only authored breaks within a role; role boundaries already
+                # have independent normals and no duplicated faces.
+                source = list(used)
+                sharp_edges = [
+                    edge.index for edge in mesh.edges
+                    if tuple(sorted(source[i] for i in edge.vertices)) in self.creases
+                ]
+                if sharp_edges:
+                    sharp = mesh.attributes.get("sharp_edge")
+                    if sharp is None:
+                        sharp = mesh.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
+                    for index in sharp_edges:
+                        sharp.data[index].value = True
             mesh.materials.append(material(role))
             mesh.update()
             obj = bpy.data.objects.new(mesh.name, mesh)
@@ -158,16 +177,18 @@ def loft(group, name, points, roles, smooth_bands=()):
     solid.emit(group, name)
 
 
-def sweep(group, name, points, roles):
+def sweep(group, name, points, roles, *, smooth_bands=(), creases=(), cap_role=None):
     """Loft a closed constant-topology section with roles across its width."""
     solid = Solid()
     rings = [solid.loop(ring) for ring in points]
-    solid.face(rings[0], roles[0])
+    solid.face(rings[0], cap_role or roles[0])
     for a, b in zip(rings, rings[1:]):
         for i, role in enumerate(roles):
             j = (i + 1) % len(roles)
-            solid.face((a[i], a[j], b[j], b[i]), role)
-    solid.face(reversed(rings[-1]), roles[0])
+            solid.face((a[i], a[j], b[j], b[i]), role, i in smooth_bands)
+        for i in creases:
+            solid.crease(a[i], b[i])
+    solid.face(reversed(rings[-1]), cap_role or roles[0])
     solid.emit(group, name)
 
 
@@ -308,11 +329,17 @@ def side_panel(size, traces, side, name, start, end, handle=None, front=False,
     for i, (a, b) in enumerate(zip(rings, rings[1:])):
         for j in range(len(fractions) - 1):
             if not (cut_start <= i < cut_end and j == 6):
-                base.face((a[j], b[j], b[j + 1], a[j + 1]), "paint")
+                base.face((a[j], b[j], b[j + 1], a[j + 1]), "paint", smooth=True)
+        # Keep the small folded edges above the rocker and below the glass.
+        # The reflection across the main pressing should run through its rows.
+        for j in (1, 8):
+            base.crease(a[j], b[j])
     if handle is not None:
         pocket = rings[cut_start:cut_end + 1]
-        door_pull(base, side, [ring[6] for ring in pocket]
-                  + [ring[7] for ring in reversed(pocket)])
+        opening = [ring[6] for ring in pocket] + [ring[7] for ring in reversed(pocket)]
+        for a, b in zip(opening, opening[1:] + opening[:1]):
+            base.crease(a, b)
+        door_pull(base, side, opening)
 
     perimeter = ([ring[0] for ring in rings] + rings[-1][1:]
                  + [ring[-1] for ring in reversed(rings[:-1])]
@@ -399,11 +426,21 @@ def hood(size):
                  (.61 * width, z - relief + .008), (.72 * width, z - .008),
                  (.86 * width, z), (.95 * width, z - .014),
                  (width - .002, z - .044), (width + .001, z - .053)]
+        # Blend the raised pressings into one cross-car brow. Match the wing
+        # at the outer edge and leave the .236 m light bar clear beneath it.
+        brow = clamp((y - 2.02) / (HOOD_HEIGHT[-1][0] - 2.02))
+        blend = brow * brow * (3 - 2 * brow)
+        edge_x, edge_z = right[-1]
+        right = [(x, mix(h, edge_z + .024 * (1 - (x / edge_x) ** 4), blend))
+                 for x, h in right]
         upper = [(-x, h) for x, h in reversed(right[1:])] + right
-        lower = [(x * .996, h - .025) for x, h in reversed(upper)]
+        lower = [(x * .996, h - mix(.025, min(.025, max(.002, h - .238)), blend))
+                 for x, h in reversed(upper)]
         rings.append([(x, y, h) for x, h in upper + lower])
-    roles = ("paint",) * (len(rings[0]) // 2 - 1) + ("gloss",) * (len(rings[0]) // 2 + 1)
-    sweep("body", "hood_stamp", rings, roles)
+    painted = len(rings[0]) // 2 - 1
+    roles = ("paint",) * painted + ("gloss",) * (len(rings[0]) - painted)
+    sweep("body", "hood_stamp", rings, roles,
+          smooth_bands=range(painted), creases=(3, 11), cap_role="gloss")
 
     # Painted lip below the read-through lamp bar. Leave its .05 to .236
     # section open, including the turn into the existing amber marker.
@@ -601,11 +638,12 @@ def spare():
     # Horizontal tooling rows let the wide recessed shelf have its own sharp
     # upper edge, scooped lower wall, and dark top/bottom cap breaks.
     radius = .429
-    cols = (-1, -.95, -.83, -.64, -.45, -.31, -.17, 0,
-            .17, .31, .45, .64, .83, .95, 1)
+    cols = (-1, -.95, -.83, -.64, -.45, -.17, 0,
+            .17, .45, .64, .83, .95, 1)
     rows = (
         (-.994, -.306, 0, "gloss"),
         (-.957, -.335, 0, "gloss"),
+        (-.882, -.344, 0, "gloss"),
         (-.793, -.348, .004, "paint"),
         (-.694, -.349, .007, "paint"),
         (-.507, -.348, .030, "paint"),
@@ -616,6 +654,7 @@ def spare():
         (-.040, -.349, .020, "paint"),
         (-.010, -.349, .000, "paint"),
         (.216, -.349, 0, "paint"),
+        (.331, -.349, 0, "paint"),
         (.445, -.348, 0, "paint"),
         (.666, -.348, 0, "gloss"),
         (.793, -.345, 0, "gloss"),
@@ -624,13 +663,14 @@ def spare():
     )
     solid = Solid()
     rings = []
-    for i, (height, depth, scoop, _) in enumerate(rows):
+    for height, depth, scoop, _ in rows:
         span = radius * sqrt(1 - height ** 2)
         points = []
         for u in cols:
-            shelf = clamp((.95 - abs(u)) / .40)
+            fade = clamp((.95 - abs(u)) / .40)
+            shelf = fade * fade * (3 - 2 * fade)
             split = clamp((.61 - abs(u)) / .23)
-            centre_cut = .027 * split if i == 2 else -.031 * split if i == 13 else 0
+            centre_cut = .027 * split if height == -.793 else -.031 * split if height == .666 else 0
             # The shelf is widest just below its upper edge. Its ends fade
             # into the face along a short rim carried by the last two columns.
             points.append((span * u, GATE + depth + scoop * shelf,
@@ -640,9 +680,11 @@ def spare():
     for i, (a, b) in enumerate(zip(rings, rings[1:])):
         for j in range(len(cols) - 1):
             role = rows[i][3]
-            if i == 8 and (abs(cols[j]) > .8 or abs(cols[j + 1]) > .8):
+            if role == "matte" and max(abs(cols[j]), abs(cols[j + 1])) > .8:
                 role = "paint"
-            solid.face((a[j], b[j], b[j + 1], a[j + 1]), role)
+            solid.face((a[j], b[j], b[j + 1], a[j + 1]), role, smooth=role != "matte")
+            if rows[i][0] == -.010 and max(abs(cols[j]), abs(cols[j + 1])) <= .83:
+                solid.crease(a[j], a[j + 1])
     perimeter = ([r[0] for r in rings] + rings[-1][1:]
                  + [r[-1] for r in reversed(rings[:-1])]
                  + list(reversed(rings[0][1:-1])))
@@ -657,7 +699,9 @@ def spare():
             band.append((x * scale, GATE + depth, SPARE_HEIGHT + dz * scale))
         shoulders.append(solid.loop(band))
     for i, (a, b) in enumerate(zip(shoulders, shoulders[1:])):
-        solid.band(a, b, "gloss" if i < 2 else "matte", smooth=i > 0)
+        solid.band(a, b, "gloss" if i < 2 else "matte", smooth=True)
+    for a, b in zip(perimeter, perimeter[1:] + perimeter[:1]):
+        solid.crease(a, b)
     solid.face(reversed(shoulders[-1]), "matte")
     solid.emit("rear", "spare_cover")
 
