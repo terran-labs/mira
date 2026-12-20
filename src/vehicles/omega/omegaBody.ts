@@ -36,7 +36,7 @@ import { addOmegaInstrumentGeometry, OmegaInstruments } from './omegaInstruments
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
 const INSTRUMENT_DARK_GLOW = 0x2f8fc8
 const instrumentDarkGlow = new T.Color(INSTRUMENT_DARK_GLOW)
-const instrumentDayGlow = new T.Color(0xb6d7ec).multiplyScalar(0.8)
+const instrumentDayGlow = new T.Color(0xb6d7ec)
 
 /** The body's size, metres: length, width and height of the 4x4, how much longer the 6x6 is, and the ground under the origin. */
 export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: -0.95, wheelRadius: 0.47, wheelWidth: 0.34, track: 0.93 } as const
