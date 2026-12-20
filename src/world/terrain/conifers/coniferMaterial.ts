@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, bumpMap, cross, dFdx, dFdy, float, mix, normalViewGeometry, normalize, positionView, smoothstep, texture, uv } from 'three/tsl'
+import { attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, float, length, mix, normalViewGeometry, normalize, positionView, positionWorld, smoothstep, texture, uniform, uv } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
@@ -17,7 +17,27 @@ import { ditherThreshold } from './coniferImpostor'
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
 export const BARK_RELIEF = 4
 
-export function coniferMaterial(atlas: THREE.Texture, relief = BARK_RELIEF): THREE.MeshStandardNodeMaterial {
+/**
+ * Where conifer meshes hand over to impostors (coniferImpostor.ts dissolves in over the same
+ * band). One forest exists at a time; it sets these each frame. A huge `near` (no impostors
+ * baked) keeps every mesh solid. Hero trees stand well inside `near` (hero reach at most 40 m
+ * against a mesh reach of at least 60 m wherever heroes are drawn), so hero and mid share this
+ * one material and its one pipeline, its one shadow pipeline included.
+ */
+export const CONIFER_FADE = { near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12) }
+/** 1 while drawing a forest's detail layer (per object, no pipeline of its own). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
+
+export interface ConiferMaterialOptions {
+  /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
+  relief?: number
+  /** Dissolve into the impostors beyond CONIFER_FADE.near (the forest's mesh trees). */
+  fade?: boolean
+}
+
+export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
+  const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
   const material = new THREE.MeshStandardNodeMaterial({
     vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide,
     map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
@@ -28,9 +48,24 @@ export function coniferMaterial(atlas: THREE.Texture, relief = BARK_RELIEF): THR
   material.alphaToCoverage = true
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
-  const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
-  material.normalNode = attribute('leaf', 'float').greaterThan(0.5).select(normalViewGeometry, barkRelief)
-  material.opacityNode = sprayOpacity(atlas)
+  if (relief > 0) {
+    const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
+    material.normalNode = attribute('leaf', 'float').greaterThan(0.5).select(normalViewGeometry, barkRelief)
+  } else {
+    material.normalNode = normalViewGeometry
+  }
+  const coverage = sprayOpacity(atlas)
+  if (fade) {
+    // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
+    const distance = length(positionWorld.sub(cameraPosition))
+    const toImpostor = distance.sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
+    // The detail layer dissolves out from detailNear - detailBand to detailNear.
+    const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
+    const out = toImpostor.max(detailOut.mul(detailLayer))
+    material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
+  } else {
+    material.opacityNode = coverage
+  }
   useSubsurfaceLighting(material, attribute('leaf', 'float'), LEAF_TINT, false)
   return material
 }

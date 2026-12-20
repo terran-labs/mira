@@ -32,6 +32,7 @@ In practice:
   load time and improve visual quality. Choose implementation techniques for this
   browser experience and measure their results.
 - Measure before claiming a win: bytes shipped, time to first frame, frame cost.
+- **Prefer procedural generation for all assets:** Default to procedural in-game generation across all asset classes for the immediate future. Keep running honest head-to-head comparisons whenever new asset classes or superior pre-generated techniques emerge, and revisit this rule as the tech evolves.
 - **Build size and zero embedded media (8 December 2026, `#476`):** Never embed video or
   animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) or dead/legacy images into the
   deployed build. Curated Welcome/About stills stay lightweight WebP files loaded strictly after
@@ -69,9 +70,10 @@ In practice:
   `tests/vehicles2/fleet-tire-standard.test.ts` and mirrored in `src/vehicles/PATTERN.md` Rule 10
   and `docs/ART-STYLE.md`.
 
-Worked examples: the terrain and its roads, the sky and its scattering, vehicle engine
-voices (`src/audio/`), the lobby starfield and nebula (`src/ui/Starfield.ts`), the Mira
-wordmark as one vector path (`src/ui/brand/`), QR codes (`src/ui/QrCode.ts`).
+Worked examples: the terrain and its roads, the sky and its scattering, conifers and baked
+impostors (`src/world/terrain/conifers/`), vehicle engine voices (`src/audio/`), the lobby
+starfield and nebula (`src/ui/Starfield.ts`), the Mira wordmark as one vector path
+(`src/ui/brand/`), QR codes (`src/ui/QrCode.ts`).
 
 ## Testing principle: test what must stay true, report what is tuned
 

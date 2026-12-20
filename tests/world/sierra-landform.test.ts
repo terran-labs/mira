@@ -57,3 +57,36 @@ it('turns and places the basin by seed at revision 1 and keeps it fixed at revis
   expect(fixed.toWorld({ x: 37, z: -211 })).toEqual({ x: 37, z: -211 })
   expect(fixed.pad).toMatchObject({ x: 0, z: 24, dirX: 0, dirZ: 1 })
 })
+
+// The far-shore buttress (#762): a sheer granite face in the opening view, with a foot a player
+// can reach, on every revision 1 world.
+it.each([1, 373048, 4242, 90210])('stands a reachable sheer buttress in the opening view on seed %i', seed => {
+  const data = generateTerrain(seed, { ...settings, alpineRevision: 1 }, { passes })
+  const frame = sierraBasinFrame(data), b = frame.buttress!
+  expect(b).not.toBeNull()
+  const ground = new HeightSampler(data), normal = { x: 0, y: 1, z: 0 }
+  const pad = frame.pad
+  const distance = Math.hypot(b.foot.x - pad.x, b.foot.z - pad.z)
+  expect(distance).toBeGreaterThanOrEqual(180)
+  expect(distance).toBeLessThanOrEqual(340)
+  const lx = frame.lake.centre.x - pad.x, lz = frame.lake.centre.z - pad.z, fx = b.foot.x - pad.x, fz = b.foot.z - pad.z
+  expect((lx * fx + lz * fz) / (Math.hypot(lx, lz) * Math.hypot(fx, fz))).toBeGreaterThan(Math.cos(25 * Math.PI / 180))
+  // Dry ground in front of the foot, 4 to 25 m above the water.
+  const front = ground.heightAt(b.foot.x + b.facing.x * 30, b.foot.z + b.facing.z * 30)
+  expect(front).toBeGreaterThan(0)
+  expect(b.foot.y).toBeGreaterThanOrEqual(4)
+  expect(b.foot.y).toBeLessThanOrEqual(25)
+  // A face of at least 55 degrees rising at least 60 m above the foot.
+  let steepest = 0, top = -Infinity
+  for (let t = -40; t <= 200; t += 4) {
+    const x = b.foot.x - b.facing.x * t, z = b.foot.z - b.facing.z * t
+    top = Math.max(top, ground.heightAndNormalAt(x, z, normal))
+    steepest = Math.max(steepest, Math.acos(Math.min(1, normal.y)) * 180 / Math.PI)
+  }
+  expect(steepest).toBeGreaterThanOrEqual(55)
+  expect(top - b.foot.y).toBeGreaterThanOrEqual(60)
+})
+
+it('has no buttress at revision 0', () => {
+  expect(sierraBasinFrame({ seed: 373048, size: 2048, settings: { ...settings, alpineRevision: 0 } }).buttress).toBeNull()
+})
