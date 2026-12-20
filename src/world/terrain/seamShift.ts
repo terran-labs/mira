@@ -16,7 +16,7 @@
  * the old change. Driving back and forth over a seam never reaches it.
  */
 import * as THREE from 'three/webgpu'
-import { uniform, vec3 } from 'three/tsl'
+import { renderGroup, uniform, vec3 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -25,7 +25,7 @@ type N = any
 export const SEAM_SHIFT_LIMIT = 8
 
 /** Metres added to world x and z before the ground's shading patterns are read. */
-export const seamShift: N = uniform(new THREE.Vector2())
+export const seamShift: N = uniform(new THREE.Vector2()).setGroup(renderGroup)
 
 /** A world point as the ground's shading patterns read it: x and z moved by the seam shift. */
 export function shadeAt(p: N): N {

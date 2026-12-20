@@ -18,6 +18,7 @@ import { GroundCover } from '../../src/world/terrain/groundcover'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as THREE_CORE from 'three'
+import { renderGroup } from 'three/tsl'
 import { SEAM_SHIFT_LIMIT, carrySeamShift, resetSeamShift, seamShift } from '../../src/world/terrain/seamShift'
 
 /** Every plant drawn: (x + dx, z, scale). */
@@ -104,6 +105,7 @@ describe('the world seam (#784)', () => {
   })
 
   it('moves the shading patterns back by every tile the camera is carried, and holds the shift within its limit', () => {
+    expect(seamShift.groupNode).toBe(renderGroup)
     const size = 2048
     const shift = seamShift.value as THREE_CORE.Vector2
     resetSeamShift()

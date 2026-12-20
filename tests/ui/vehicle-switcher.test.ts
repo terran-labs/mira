@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { Shell } from '../../src/ui/Shell'
+import { TintTransition } from '../../src/vehicles/tints'
 
 const source = (path: string) => readFileSync(new URL('../../src/ui/' + path, import.meta.url), 'utf8')
 
@@ -119,10 +120,13 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
     },
   }
   const swap = vi.fn(() => ({ kind: 'jet' }))
+  const resumedTint = { body: '#1768b4', accent: '#49e6ff', trim: '#292132' }
   Object.assign(dom, { createElement: (tag: string) => tag === 'dialog' ? dialog : makeNode(tag), append: vi.fn() })
   Object.assign(shell, {
     openVehicleSwitcher: Shell.prototype['openVehicleSwitcher'], game: { canvas: {}, input: {} },
     choice: { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' },
+    resumedTint, tintTransition: new TintTransition({ body: resumedTint.body, accent: resumedTint.accent }),
+    shownColors: { body: '', accent: '', trim: '' },
     activeVehicleKind: 'buggy-syn3h', activeVehicleConfig: 0,
     syncThrottleBlock: vi.fn(),
     vehicleSwap: swap, audio: { cue: vi.fn() },
@@ -134,6 +138,7 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
   expect(tintWrap).toBeDefined()
   const swatches = tintWrap!.children.filter(c => c.className === 'wi-swatch')
   expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent', 'Trim'])
+  expect(swatches.map(s => s.children[0]?.value)).toEqual([resumedTint.body, resumedTint.accent, resumedTint.trim])
   const actions = tintWrap!.children.find(c => c.className === 'wi-tint-actions')!
   expect(actions.children.map(c => c.className)).toEqual(['wi-randomize', 'wi-palette'])
   picker.children.find(button => button.dataset.segVehicle === 'jet')!.onclick()

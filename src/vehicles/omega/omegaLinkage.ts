@@ -6,14 +6,15 @@
  * frame from where the suspension has the hub, so the arms swing and the shocks squeeze as the
  * wheel rides.
  *
- * Two instanced draws for any number of wheels: the dark steel (arms and shafts, one unit
- * cylinder stretched between its two ends) and the coilovers (a bright spring round a body).
+ * Arms, shafts and coilovers update separate ranges of one packed showroom draw.
  * Track pods hang on their own mounts (trackPod.ts), so a tracked build draws none.
  *
  * Frame: the body's (+X right, +Y up, -Z forward), metres.
  */
 import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DynamicMeshBatch } from '../skins/dynamicBatch'
+import { mergedMaterial } from '../skins/mergeStatic'
 import { craftMaterial } from './craftKit'
 import { OMEGA_COLOURS } from './omegaBody'
 
@@ -39,14 +40,15 @@ export interface LinkWheel {
   /** The hub at rest (where the frame mounts are set from). */
   restY: number
 }
-
 const A = new T.Vector3(), B = new T.Vector3(), MID = new T.Vector3(), DIR = new T.Vector3(), SCALE = new T.Vector3()
 const TURN = new T.Quaternion(), UP = new T.Vector3(0, 1, 0), M = new T.Matrix4()
 
 export class OmegaLinkage {
   readonly object = new T.Group()
-  readonly steel: DynamicMeshBatch
-  readonly shocks: DynamicMeshBatch
+  private readonly steel: DynamicMeshBatch
+  private readonly shocks: DynamicMeshBatch
+  private readonly materials: T.Material[]
+  readonly mesh: T.Mesh<T.BufferGeometry, T.Material>
 
   constructor(readonly count: number) {
     this.object.name = 'omega-linkage'
@@ -54,25 +56,50 @@ export class OmegaLinkage {
     const coil = craftMaterial('chrome', OMEGA_COLOURS.steel, { roughness: 0.3, metalness: 0.9 }); coil.name = 'linkage-coil'
     // A unit cylinder along +Y from 0 to 1: a link is this, stretched between its two ends.
     // Built as a plain DynamicMeshBatch so it shares the non-instanced showroom PBR pipeline (#151).
-    const rod = new T.CylinderGeometry(1, 1, 1, 8, 1, false).translate(0, 0.5, 0)
+    const rod = new T.CylinderGeometry(1, 1, 1, 6, 1, false).translate(0, 0.5, 0)
     this.steel = new DynamicMeshBatch(rod, steel, count * STEEL_PER_WHEEL)
     rod.dispose()
-    // The coilover: its body, and the spring as a ring stack round it (one shape, so one draw).
-    const shock = new T.CylinderGeometry(0.55, 0.55, 1, 10, 1, false).translate(0, 0.5, 0)
+    // The spring ridges keep the six turns and their outer diameter. Their
+    // inner edges seat inside the shock body, which closes the visible profile.
+    const shock = new T.CylinderGeometry(0.55, 0.55, 1, 6, 1, false).translate(0, 0.5, 0)
     const spring: T.BufferGeometry[] = [shock]
-    for (let k = 0; k < 6; k++) spring.push(new T.TorusGeometry(1, 0.16, 5, 12).rotateX(Math.PI / 2).translate(0, 0.25 + k * 0.1, 0))
-    const mergedSpring = mergeGeometries(spring)
+    const pitch = 0.1, halfWidth = 0.044
+    for (let k = 0; k < 6; k++) {
+      const y = 0.25 + k * pitch
+      spring.push(new T.LatheGeometry([
+        new T.Vector2(0.53, y - halfWidth),
+        new T.Vector2(1.16, y),
+        new T.Vector2(0.53, y + halfWidth),
+      ], 6))
+    }
+    const mergedSpring = mergeGeometries(spring)!
+    for (const part of spring) part.dispose()
     this.shocks = new DynamicMeshBatch(mergedSpring, coil, count)
     mergedSpring.dispose()
-    for (const mesh of [this.steel, this.shocks]) {
-      // Underbody links sit in the wheel well under the chassis (matching MiraBuggySkin suspension):
-      // skip shadow casting to cut shadow draws while keeping received chassis shadows (#445).
-      mesh.castShadow = false
-      mesh.receiveShadow = true
-      // The links never leave the body: one fixed sphere round it, so no geometry scan runs each frame.
-      mesh.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
-      this.object.add(mesh)
+    const ranges = [this.steel.geometry, this.shocks.geometry]
+    for (const [slot, geometry] of ranges.entries()) {
+      geometry.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(slot), 1))
     }
+    const geometry = mergeGeometries(ranges)!
+    for (const name of ['position', 'normal']) {
+      const target = geometry.getAttribute(name) as T.BufferAttribute
+      target.setUsage(T.StreamDrawUsage)
+      let offset = 0
+      for (const range of ranges) {
+        const attribute = range.getAttribute(name) as T.BufferAttribute
+        const end = offset + attribute.array.length
+        // DynamicMeshBatch writes through these views directly into the rendered buffer.
+        attribute.array = (target.array as Float32Array).subarray(offset, end)
+        offset = end
+      }
+    }
+    this.materials = [steel, coil, mergedMaterial([steel, coil])]
+    this.mesh = new T.Mesh(geometry, this.materials[2])
+    this.mesh.name = 'omega-linkage:packed'
+    // Preserve the wheel-well receiver and fixed culling bounds (#445).
+    this.mesh.receiveShadow = true
+    geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
+    this.object.add(this.mesh)
   }
 
   /** Stretch slot `i` of `mesh` from A to B at radius `r`. */
@@ -103,41 +130,20 @@ export class OmegaLinkage {
   }
 
   /** Send this frame's placements to the renderer. */
-  commit(): void { this.steel.commit(); this.shocks.commit() }
+  commit(): void {
+    this.mesh.geometry.attributes.position.needsUpdate = true
+    this.mesh.geometry.attributes.normal.needsUpdate = true
+  }
 
   /** Triangles drawn, for the budget. */
   get triangles(): number {
-    let n = 0
-    for (const mesh of [this.steel, this.shocks]) n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3
-    return n
+    return this.mesh.geometry.index!.count / 3
   }
 
   dispose(): void {
-    for (const mesh of [this.steel, this.shocks]) {
-      mesh.geometry.dispose()
-      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
-    }
+    this.mesh.geometry.dispose()
+    this.steel.geometry.dispose()
+    this.shocks.geometry.dispose()
+    for (const material of this.materials) material.dispose()
   }
-}
-
-/** Join geometries that share attributes (position, normal, uv) into one, indexed. */
-function mergeGeometries(parts: T.BufferGeometry[]): T.BufferGeometry {
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [], index: number[] = []
-  let base = 0
-  for (const g of parts) {
-    const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv
-    for (let i = 0; i < p.count; i++) {
-      pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); uv.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0)
-    }
-    if (g.index) for (let i = 0; i < g.index.count; i++) index.push(g.index.getX(i) + base)
-    else for (let i = 0; i < p.count; i++) index.push(i + base)
-    base += p.count
-    g.dispose()
-  }
-  const out = new T.BufferGeometry()
-  out.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  out.setAttribute('normal', new T.Float32BufferAttribute(nor, 3))
-  out.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  out.setIndex(index)
-  return out
 }

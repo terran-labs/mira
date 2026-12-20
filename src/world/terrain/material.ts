@@ -1330,6 +1330,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   // Persistent non-subscribing consumers (GroundCover, SpringCaves, SeabedLife, MarsPebbles) share
   // one shader across world switches, so shared/single ground helpers keep full biome flags.
+  // Captured object-group uniforms are not allowed here: keep shared uniforms in renderGroup to avoid per-object naming collisions.
   const sharedGroundFns: [GroundNode | null, GroundNode | null] = [null, null]
   const getSharedGroundFn = (): GroundNode => {
     const idx = rich ? 1 : 0

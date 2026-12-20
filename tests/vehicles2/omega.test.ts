@@ -155,10 +155,29 @@ describe('the Omega\'s builds', () => {
 
   it.each(BUILDS)('%s is drawn in few draws, within the triangle budget, wheels and all', (_name, config) => {
     const { v } = truck(config)
-    // The body's twelve (omega-craft.test.ts), two for every wheel together (the rubber and the metal), and two
-    // for every wheel's linkages together (omegaLinkage.ts: the steel, the coilovers); tracks draw no linkages.
+    // The body, two wheel draws (rubber and metal), and one linkage draw on wheeled builds.
     expect(shownDraws(v.object)).toBeLessThanOrEqual(16)
-    if (v.linkage) expect(v.linkage.object.children).toHaveLength(2)
+    if (v.gear.gear === 'tracks') {
+      expect(v.linkage).toBeNull()
+    } else {
+      expect(v.linkage).not.toBeNull()
+      const { object, mesh } = v.linkage!
+      expect(shownDraws(object)).toBe(1)
+      let packedDrawVisible = false
+      v.object.traverseVisible(part => { if (part === mesh) packedDrawVisible = true })
+      expect(packedDrawVisible).toBe(true)
+
+      const slots = mergedSurfaces.get(mesh.material)
+      const { index, drawRange } = mesh.geometry
+      const surfaceId = mesh.geometry.getAttribute('surfaceId')
+      if (!index || !slots || !surfaceId) throw new Error('Expected indexed linkage with packed surface materials')
+      const surfacesDrawn = new Set<string>()
+      const end = Math.min(index.count, drawRange.start + drawRange.count)
+      for (let i = drawRange.start; i < end; i++) {
+        surfacesDrawn.add(slots[surfaceId.getX(index.getX(i))].name)
+      }
+      expect(surfacesDrawn).toEqual(new Set(['linkage-steel', 'linkage-coil']))
+    }
     expect(v.gear.meshes).toHaveLength(2)
     expect(v.craft.triangles + v.gear.triangles).toBeLessThanOrEqual(12000)
     for (const mesh of v.gear.meshes) {

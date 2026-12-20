@@ -72,6 +72,11 @@ describe('#774 biome-styled in-world modals', () => {
     // More generous padding than the old 22px 26px 20px Leave World card.
     expect(css).toContain('padding: 36px 44px 32px;')
     expect(css).toContain('padding: 32px 36px 34px;')
+    // Outranks glass.css's 30 px .panel-action rule so Leave World and modal action buttons stay tall (#786).
+    expect(css).toContain('html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden])')
+    expect(css).toContain('height: auto;')
+    expect(css).toContain('min-height: 54px;')
+    expect(css).toContain('html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .report-sheet button.panel-action:not([hidden])')
     // Frost-off / flat / minimal fallbacks preserved.
     expect(css).toContain('html[data-gfx="0"] .mira-shell.exploration-ui.is-playing')
     expect(css).toContain('html[data-glass-material="flat"] .mira-shell.exploration-ui.is-playing')

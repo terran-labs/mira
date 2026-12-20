@@ -8,9 +8,9 @@ import * as T from 'three/webgpu'
 import { retainVehicleGeometry } from './skins/geometryLifetime'
 
 /** Only the selected Tracks configuration needs the authored running gear. */
-export async function loadTrackPod(): Promise<T.Group> {
+export async function loadTrackPod(detail: 'full' | 'compact' = 'full'): Promise<T.Group> {
   const { stockTrackPod } = await import('./tracks/stockTrackPod')
-  return stockTrackPod()
+  return stockTrackPod(detail)
 }
 
 /** Owner-locked chamfer-a track pod geometry & steering envelope. */

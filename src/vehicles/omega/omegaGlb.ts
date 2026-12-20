@@ -23,7 +23,7 @@ export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 /** Source material names mapped by OmegaBody. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
-  'trimlight', 'bronze', 'screen', 'mirror',
+  'trimlight', 'bronze', 'screen', 'mirror', 'ruby', 'tailguide',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
@@ -34,6 +34,18 @@ export const STEERING_AXIS = new T.Vector3(0, Math.sin(0.42), Math.cos(0.42)).no
 /** One lazy fetch and meshopt decode per URL, shared by every truck; failures evict to allow retries. */
 export function loadOmegaGlb(url: string): Promise<GLTF> {
   return loadMeshoptGlb(url)
+}
+
+// Hybrid assets name their showroom material in the node, independently of glTF materials.
+const assetName = /^(body|rear|cabin|tub|dash|steering)__([a-z]+)__(?!_)[a-zA-Z0-9_]+$/
+const assetRoles = new Set<string>(OMEGA_GLB_MATERIALS)
+
+export function omegaAssetNode(name: string) {
+  const match = assetName.exec(name)
+  if (!match) return null
+  const [, group, role] = match
+  if (!assetRoles.has(role)) throw new Error(`Unknown Omega material ${role} on ${name}`)
+  return { group, role }
 }
 
 export interface OmegaGlbNodes {
@@ -174,35 +186,34 @@ export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, o
 // The side glass leans in toward the roof, and at the belt the door leaves it a slot between the
 // door card's sill and the skin. Dropped straight, its top passed through the door card. So each pane
 // first swings upright about its foot (over the first GLASS_SWING metres of its drop) and then goes
-// straight down: every part of it passes the belt in the slot. The tailgate's glass does the same,
-// swinging back to upright and stepping back off the tailgate's inner wall. Measured against the
-// meshes in Blender (9 December 2026): no door card or tailgate wall is crossed at any depth.
+// straight down. The rear pane slides along its original perimeter slope through a fixed wiper.
 /** How far the door and tailgate glass drops into the doors with the roof off, metres. */
 export const DROP_GLASS = 0.46
 /** The drop over which a pane swings upright. */
 export const GLASS_SWING = 0.08
-/** The side glass's lean (out per metre down) and the tailgate glass's (back per metre down). */
-export const SIDE_GLASS_LEAN = 0.244, BACK_GLASS_LEAN = 0.49
-/** How far the tailgate's glass steps back as it swings, metres. */
-export const BACK_GLASS_STEP = 0.05
+/** Rear pane perimeter datums in the unstretched body frame, metres. */
+export const REAR_GLASS_FOOT_Y = 0.525, REAR_GLASS_HEADER_Y = 0.840
+export const REAR_GLASS_FOOT_Z = 2.305, REAR_GLASS_HEADER_Z = 2.138
+export const REAR_GLASS_CROWN = 0.014
+export const REAR_GLASS_WIPER_Y = 0.525
+/** The side glass leans out, and the tailgate glass leans aft, per metre down. */
+export const SIDE_GLASS_LEAN = 0.244, BACK_GLASS_LEAN = 167 / 315
 
 export interface GlassPose {
   /** How far every pane has dropped, metres. */
   drop: number
-  /** The side panes' swing to upright and the tailgate pane's, radians (unsigned). */
+  /** The side panes' swing to upright, radians (unsigned). */
   side: number
-  back: number
-  /** The tailgate pane's step back, metres. */
-  step: number
+  /** The continuous aft component of the rear pane's translation, metres. */
+  rearDz: number
 }
 /** The drop glass for an opening amount (0 up, 1 down in the doors). */
-export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }): GlassPose {
+export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, side: 0, rearDz: 0 }): GlassPose {
   const drop = DROP_GLASS * smooth(clamp01(open))
   const s = smooth(drop / GLASS_SWING)
   out.drop = drop
   out.side = Math.atan(SIDE_GLASS_LEAN) * s
-  out.back = Math.atan(BACK_GLASS_LEAN) * s
-  out.step = BACK_GLASS_STEP * s
+  out.rearDz = BACK_GLASS_LEAN * drop
   return out
 }
 
