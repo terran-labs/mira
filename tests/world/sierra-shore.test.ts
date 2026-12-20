@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { cushion, seedGrass, sierraBankScrub, sierraBankSeedHeads, sierraShingle, sierraTurf, stone, tuft } from '../../src/world/terrain/flora'
-import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover, sierraShoreOpen } from '../../src/world/terrain/sierraShore'
+import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover, sierraShoreOpen } from '../../src/world/terrain/glacialShore'
 
 it.each([1, 373048])('finds the real dry bank and clears stale waterline samples on seed %s', seed => {
   const heightAt = (x: number) => (x - 48) * 0.12

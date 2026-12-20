@@ -43,8 +43,8 @@ import {
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './forestLayout'
 import { isFreshwaterWorld } from './worldTraits'
-import { sierraBasinFrame } from './sierraBasinFrame'
-import { sierraBankThicketSites } from './sierraShore'
+import { sierraBasinFrame } from './glacialBasinFrame'
+import { sierraBankThicketSites } from './glacialShore'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false

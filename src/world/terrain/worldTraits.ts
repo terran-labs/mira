@@ -11,7 +11,7 @@
 import type { TerrainData } from './generate'
 import { LOOK_MARS, marsRealismActive } from './marsRegolith'
 import { alpineRevision } from './settings'
-import { isGlacialBasin, isGlacialLandform, isSierra } from './sierraBasin'
+import { isGlacialBasin, isGlacialLandform, isSierra } from './glacialBasin'
 
 type WorldSettings = Pick<TerrainData, 'settings'>
 
@@ -64,6 +64,11 @@ export function hasGlacialLandform(data: Pick<TerrainData, 'settings' | 'size'>)
 /** The world hosts wet shoreline granite boulders and cobbles (revision >= 1 glacial shore). */
 export function hasGlacialShoreBoulders(data: WorldSettings): boolean {
   return isGlacialBasin(data) && alpineRevision(data.settings) >= 1
+}
+
+/** The world uses the enclosed glacial basin terrain pass pipeline (basin + cliff shelter + forest). */
+export function usesGlacialBasinPasses(data: WorldSettings): boolean {
+  return isSierra(data)
 }
 
 /** The world hosts deterministic Alpine valley fauna herds and shore residents. */

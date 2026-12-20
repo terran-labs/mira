@@ -13,9 +13,9 @@ import { sierraMeadowGrass } from '../../terrain/groundcover'
 import { smoothstep } from '../../terrain/noise'
 import type { HeightSampler } from '../../terrain/sampler'
 import { terrainFloraSeed } from '../../terrain/settings'
-import { makeSierraShoreField } from '../../terrain/sierraShore'
-import { sierraBasinFrame } from '../../terrain/sierraBasinFrame'
-import { sierraForestActive } from '../../terrain/sierraForest'
+import { makeSierraShoreField } from '../../terrain/glacialShore'
+import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { sierraForestActive } from '../../terrain/forestLayout'
 
 /** 0 bare or shingle to 1 a lush, tall sward; undefined where the world grows no meadow floor. */
 export function worldFaunaCover(sampler: HeightSampler): ((x: number, z: number) => number) | undefined {

@@ -1,7 +1,7 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { alpineRevision, KIND_ALPINE } from './settings'
-import { makeGlacialLandform, makeGraniticRelief } from './sierraRelief'
-import { buttressHeight, seededBasin, sierraBasinFrame } from './sierraBasinFrame'
+import { makeGlacialLandform, makeGraniticRelief } from './glacialRelief'
+import { buttressHeight, seededBasin, sierraBasinFrame } from './glacialBasinFrame'
 
 export function isSierra({settings}: Pick<TerrainData,'settings'>): boolean {
   return settings.kind === KIND_ALPINE && settings.alpineAscent === 1

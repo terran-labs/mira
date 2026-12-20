@@ -2,7 +2,7 @@ import type { TerrainData } from './generate'
 import { hasMountainLakeWater } from './worldTraits'
 import { hash2, perlin, pperlin, smoothstep } from './noise'
 import { treeElevation, zoneOf, zoneTreeDensity, ZONE_BANDS, ZONE_SHELTER, type Zone, type ZonePoint } from './elevationZones'
-import { buttressHeight, type Pt, type SierraBasinFrame } from './sierraBasinFrame'
+import { buttressHeight, type Pt, type SierraBasinFrame } from './glacialBasinFrame'
 
 /** The arrival pad in basin coordinates. A world's own pad: sierraPad(frame). */
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }

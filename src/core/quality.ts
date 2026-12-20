@@ -172,7 +172,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near
   // shape from Medium; bubble rings thin at Medium.
-  // Land animals (issue 762, src/world/terrain/sierraFauna/): each animal's draw distance is
+  // Land animals (issue 762, src/world/creatures/worldFauna/): each animal's draw distance is
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
@@ -291,7 +291,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // change of level builds nothing.
   'lava.bankRocks': [0, 0, 0.6, D, D, D],
   'lava.bankEmbers': [0, 0, 0.5, D, D, D],
-  // Alpine lake shore granite (src/world/terrain/SierraShoreStones.ts, issue 762): solid boulders
+  // Shoreline granite boulders (src/world/terrain/ShoreBoulders.ts, issue 762): solid boulders
   // draw at every level; this is the share of the other boulders, wading stones and cobbles, and
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
   // level builds nothing.

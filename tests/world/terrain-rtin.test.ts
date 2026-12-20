@@ -23,7 +23,7 @@ import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { snapRing } from '../../src/world/terrain/clipmapGrid'
 import { curveParam, updateCurve } from '../../src/world/curve'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 

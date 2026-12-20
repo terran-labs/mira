@@ -1,4 +1,4 @@
-import type { SierraBasinFrame } from './sierraBasinFrame'
+import type { SierraBasinFrame } from './glacialBasinFrame'
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const mix = (a: number, b: number, t: number) => a + (b - a) * t

@@ -1,6 +1,6 @@
 import { hash2, lerp, pperlin, smoothstep } from './noise'
-import { SIERRA_ALDER_SPECIES, SIERRA_PLANT_HEIGHT, sierraBasinPoint, sierraIsletFootprint, sierraWorldPoint, type ShorePlantSite } from './sierraForest'
-import type { SierraBasinFrame } from './sierraBasinFrame'
+import { SIERRA_ALDER_SPECIES, SIERRA_PLANT_HEIGHT, sierraBasinPoint, sierraIsletFootprint, sierraWorldPoint, type ShorePlantSite } from './forestLayout'
+import type { SierraBasinFrame } from './glacialBasinFrame'
 
 const clearings = [[9, 3, 4.8], [-3, 6, 2], [5, -8, 2], [-13, 0, 2]] as const
 const LANDING_DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1],

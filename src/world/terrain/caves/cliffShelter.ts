@@ -18,7 +18,7 @@
  */
 import type { TerrainData, TerrainPass } from '../generate'
 import { HeightSampler } from '../sampler'
-import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../sierraBasinFrame'
+import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../glacialBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
 import { reachableFloor, reachableMouthFloor } from './mouthApproach'

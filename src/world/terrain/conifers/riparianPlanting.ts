@@ -4,8 +4,8 @@
  * bright crown in the water too. No three.js.
  */
 import { defineParam } from '../../../../shared/params'
-import { sierraBankCover } from '../sierraForest'
-import type { SierraBasinFrame } from '../sierraBasinFrame'
+import { sierraBankCover } from '../forestLayout'
+import type { SierraBasinFrame } from '../glacialBasinFrame'
 import type { ConiferKind } from './coniferVariants'
 
 /** The share of the lake bank's trees drawn as riparian broadleaves (aspen, cottonwood, willow). Read when the forest is planted. */

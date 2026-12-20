@@ -28,7 +28,7 @@ import { terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
 import {

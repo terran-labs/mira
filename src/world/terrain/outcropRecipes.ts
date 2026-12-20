@@ -42,10 +42,10 @@ import {
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
-import { sierraBasinFrame } from './sierraBasinFrame'
+import { sierraBasinFrame } from './glacialBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
-import { sierraWildlifeClear } from './sierraForest'
+import { sierraWildlifeClear } from './forestLayout'
 import {
   OUTCROP_ARCHETYPES,
   type OutcropArchetype, type OutcropMaterialBundle as CoreOutcropMaterialBundle,

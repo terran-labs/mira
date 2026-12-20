@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { isSierra } from '../../src/world/terrain/sierraBasin'
-import { makeGraniticRelief } from '../../src/world/terrain/sierraRelief'
+import { isSierra } from '../../src/world/terrain/glacialBasin'
+import { makeGraniticRelief } from '../../src/world/terrain/glacialRelief'
 import { defaultTerrainSettings, KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../../src/world/terrain/settings'
 
 const settings = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1 }

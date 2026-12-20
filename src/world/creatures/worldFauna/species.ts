@@ -4,7 +4,7 @@
  * are listed fore right, fore left, hind right, hind left.
  */
 import type { GroupSpec, SpeciesSpec } from '../plan'
-import { sierraBasinFrame, type SierraBasinFrame } from '../../terrain/sierraBasinFrame'
+import { sierraBasinFrame, type SierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { defaultTerrainSettings } from '../../terrain/settings'
 
 /**

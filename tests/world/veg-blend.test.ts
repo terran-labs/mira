@@ -12,7 +12,7 @@ import { SPECIES } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { recordSierraErraticContacts } from '../../src/world/terrain/sierraFootprints'
+import { recordSierraErraticContacts } from '../../src/world/terrain/sceneryFootprints'
 import { SeabedLife } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import {

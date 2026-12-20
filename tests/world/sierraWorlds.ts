@@ -8,7 +8,7 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { padKeepOut } from '../../src/world/creatures/worldFauna/species'
 import type { CreatureWorld } from '../../src/world/creatures/plan'
 
