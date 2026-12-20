@@ -14,7 +14,7 @@
  * glossy wet waterline rim.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cameraViewMatrix, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec3, vec4 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { terrainSierraShoreNear, terrainSierraShoreStones } from '../../../shared/previewParams'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -23,6 +23,7 @@ import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { perlin, smoothstep } from './noise'
+import { ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrPackVersion, pbrRocksActive, pbrShoreBoulderSurface } from './pbrTerrainPacks'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import type { ShoreForm, SierraShoreStone } from './sierraShoreStoneLayout'
 
@@ -151,8 +152,10 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: Shore
 
 /**
  * Dedicated weathered Sierra shore granite material (#762): cool silver-grey sunlit granite with
- * broad warm/cool variation, vertical weathering streaks, oblique cleavage fissures, strong
- * boulder-to-ground contact AO darkening and a dark glossy wet waterline rim. Zero textures.
+ * broad warm/cool variation, weathered cleavage fissures, strong boulder-to-ground contact AO
+ * darkening and a dark glossy wet waterline rim. Shares the 1-binding 8-layer Alpine KTX2 PBR
+ * array (Layers 0/1/4/5) with zero extra downloads or VRAM, and falls back live to procedural
+ * shading when `?pbrRocks=0` or if pack loading fails.
  */
 export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
@@ -209,9 +212,9 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   const dampZone = float(1).sub(nodeSmoothstep(0.36, 0.92, p.y.add(waterBias)))
   const surface = grounded.mul(float(1).sub(wetRim.mul(0.52)).sub(dampZone.mul(0.14)))
 
-  material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
+  const procColor = skipInNormalsPrePass(surface, vec3(0.5))
   // Wet stone keeps a smooth dark satin sheen without glittering micro-specular dots (#431).
-  material.roughnessNode = skipInNormalsPrePass(
+  const procRoughness = skipInNormalsPrePass(
     max(0.42, float(0.90).sub(wetRim.mul(0.44)).sub(dampZone.mul(0.08)).sub(quartz.mul(0.04))),
     float(1),
   )
@@ -221,7 +224,7 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
   const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
   const n = normalView.toVar()
-  material.normalNode = Fn(() => {
+  const procNormal = Fn(() => {
     const normal = vec3(n).toVar()
     const t = sy.cross(n).toVar(), b = n.cross(sx)
     const det = sx.dot(t).toVar()
@@ -231,6 +234,41 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
     })
     return normal
   })()
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let pbrNodes: { colorNode: any; roughnessNode: any; normalNode: any } | null = null
+  const applyMode = () => {
+    if (pbrRocksActive('alpine')) {
+      void ensureTerrainPbrPackLoaded('alpine')
+      if (!pbrNodes) {
+        const pbr = pbrShoreBoulderSurface(p, normalWorld, stoneAo)
+        const nW = normalWorld.normalize()
+        const delta = pbr.normalDelta
+        const tangent = delta.sub(nW.mul(nW.dot(delta)))
+        const viewDelta = cameraViewMatrix.mul(vec4(tangent, 0)).xyz
+        pbrNodes = {
+          colorNode: skipInNormalsPrePass(pbr.colour, vec3(0.5)),
+          roughnessNode: skipInNormalsPrePass(pbr.roughness, float(1)),
+          normalNode: normalView.add(viewDelta.mul(0.55)).normalize(),
+        }
+      }
+      material.colorNode = pbrNodes.colorNode
+      material.roughnessNode = pbrNodes.roughnessNode
+      material.normalNode = pbrNodes.normalNode
+    } else {
+      material.colorNode = procColor
+      material.roughnessNode = procRoughness
+      material.normalNode = procNormal
+    }
+    material.needsUpdate = true
+  }
+  material.customProgramCacheKey = () => pbrRocksActive('alpine') ? `sierra-shore-granite:pbr${pbrPackVersion('alpine')}` : 'sierra-shore-granite'
+  applyMode()
+  const stopPbrReady = onPbrRocksReady((packId) => {
+    if (packId === 'alpine' && pbrRocksActive('alpine')) material.needsUpdate = true
+  })
+  const stopPbrState = onTerrainPbrStateChange(() => { applyMode() })
+  material.addEventListener('dispose', () => { stopPbrState(); stopPbrReady() })
   applyCurve(material)
   return material
 }

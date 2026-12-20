@@ -65,6 +65,7 @@ import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { type TerrainMaterial, createTerrainMaterial } from './material'
+import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
@@ -302,6 +303,7 @@ export class ProceduralTerrain implements Terrain {
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
+    attachTerrainPbrRenderer(game.renderer)
     // An Alpine boot world's trees: the prep worker paints and grows meanwhile; the forest is
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)

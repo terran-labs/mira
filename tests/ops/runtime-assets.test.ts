@@ -57,6 +57,14 @@ describe('allowlist', () => {
     expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-unhashed.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/assets/omega-base.a1b2c3d4.glb' })).toBeNull()
   })
+  it('allows hashed biome KTX2 terrain packs and the Basis transcoder under /assets/terrain/ while rejecting stray packs', () => {
+    expect(allowed({ kind: 'image', path: '/assets/terrain/alpine-512.Blg9-wQT.ktx2' })).toBeTruthy()
+    expect(allowed({ kind: 'image', path: '/assets/terrain/alpine-1k.Dk_0Vk7_.ktx2' })).toBeTruthy()
+    expect(allowed({ kind: 'wasm', path: '/assets/terrain/basis/basis_transcoder.wasm' })).toBeTruthy()
+    expect(allowed({ kind: 'image', path: '/assets/terrain/alpine-512.ktx2' })).toBeNull()
+    expect(allowed({ kind: 'image', path: '/terrain/alpine-512.Blg9-wQT.ktx2' })).toBeNull()
+    expect(allowed({ kind: 'wasm', path: '/assets/terrain/basis/other.wasm' })).toBeNull()
+  })
   it('lets the browser fetch an icon from the link tag, but not game code', () => {
     expect(allowed({ kind: 'image', type: 'other', path: '/brand/mira3-install1-apple-touch-icon.png' })).toBeTruthy()
     expect(allowed({ kind: 'image', type: 'image', path: '/brand/mira3-install1-apple-touch-icon.png' })).toBeNull()

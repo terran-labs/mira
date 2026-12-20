@@ -2,6 +2,7 @@ import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -120,6 +121,40 @@ function glassNotices(): Plugin {
   }
 }
 
+/**
+ * Lazy-loaded Basis Universal transcoder for biome KTX2 PBR terrain packs (#762).
+ * Served at /assets/terrain/basis/ in dev and emitted to dist/assets/terrain/basis/ on build;
+ * zero requests occur in the lobby or on biomes without a declared PBR pack.
+ */
+function terrainBasisTranscoder(): Plugin {
+  const basisDir = resolve('node_modules/three/examples/jsm/libs/basis')
+  const files = ['basis_transcoder.js', 'basis_transcoder.wasm'] as const
+  return {
+    name: 'mira-terrain-basis-transcoder',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) return next()
+        const pathname = req.url.split('?')[0]
+        if (!pathname.startsWith('/assets/terrain/basis/')) return next()
+        const file = pathname.slice('/assets/terrain/basis/'.length)
+        if (!files.includes(file as (typeof files)[number])) return next()
+        res.setHeader('Content-Type', file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript; charset=utf-8')
+        res.setHeader('Cache-Control', 'public, max-age=3600')
+        res.end(readFileSync(resolve(basisDir, file)))
+      })
+    },
+    generateBundle() {
+      for (const file of files) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `assets/terrain/basis/${file}`,
+          source: readFileSync(resolve(basisDir, file)),
+        })
+      }
+    },
+  }
+}
+
 const envWorkers = Number(process.env.VITEST_MAX_WORKERS)
 const defaultWorkers = Number.isFinite(envWorkers) && envWorkers > 0
   ? Math.floor(envWorkers)
@@ -140,7 +175,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -158,11 +193,12 @@ export default defineConfig({
     // the entry). The game's code stays one file: split by size, its modules' circular imports
     // ran in the wrong order.
     rolldownOptions: { output: {
-      // Option C (#783): route Vite-imported meshopt vehicle GLBs into assets/vehicles/
-      // with content hashes shared identically between the game and Lab builds.
+      // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
       assetFileNames: asset => asset.names.some(name => name.endsWith('.glb'))
         ? 'assets/vehicles/[name].[hash][extname]'
-        : 'assets/[name]-[hash][extname]',
+        : asset.names.some(name => name.endsWith('.ktx2'))
+          ? 'assets/terrain/[name].[hash][extname]'
+          : 'assets/[name]-[hash][extname]',
       codeSplitting: { groups: [
       { name: 'three', test: /node_modules[\\/]three[\\/]/, maxSize: 480_000 },
       { name: 'vendor', test: /node_modules[\\/]/, maxSize: 480_000 },

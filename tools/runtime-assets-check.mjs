@@ -54,6 +54,10 @@ export const ALLOWLIST = [
   // Permanent. Option C (#783): lazy-loaded, in-house build-generated, texture-free,
   // quantized + EXT_meshopt_compression vehicle geometry GLBs (validated by build-size-check.mjs).
   { kind: 'model', pattern: /^\/assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/, why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
+  // Permanent. Biome KTX2 PBR terrain packs (#762): lazy-loaded per biome (0 requests in lobby
+  // or non-PBR biomes), 1-binding 8-layer compressed texture arrays + Basis transcoder.
+  { kind: 'image', pattern: /^\/assets\/terrain\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/, why: 'lazy-loaded 8-layer biome KTX2 PBR terrain pack (#762)', term: 'permanent' },
+  { kind: 'wasm', pattern: /^\/assets\/terrain\/basis\/basis_transcoder\.wasm$/, why: 'Basis Universal WebAssembly transcoder for biome KTX2 terrain packs (#762)', term: 'permanent' },
 ]
 
 /**

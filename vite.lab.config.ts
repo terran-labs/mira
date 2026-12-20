@@ -30,12 +30,14 @@ export default defineConfig({
       output: {
         // Physics exhibits reuse the game's content-addressed engine. Opening
         // the showcase neither embeds its binary in JavaScript nor preloads it.
-        // Option C (#783) meshopt vehicle GLBs share the same hashed assets/vehicles/ URL.
+        // Option C (#783) meshopt vehicle GLBs and biome KTX2 terrain packs (#762) share hashed URLs across game and Lab.
         assetFileNames: asset => asset.names.some(name => name.endsWith('.wasm'))
           ? 'assets/[name]-[hash][extname]'
           : asset.names.some(name => name.endsWith('.glb'))
             ? 'assets/vehicles/[name].[hash][extname]'
-            : 'assets/lab/[name]-[hash][extname]',
+            : asset.names.some(name => name.endsWith('.ktx2'))
+              ? 'assets/terrain/[name].[hash][extname]'
+              : 'assets/lab/[name]-[hash][extname]',
       },
     },
   },
