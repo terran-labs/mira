@@ -8,7 +8,63 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const steps = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1))
 const sides = [-1, 1]
 
-function lights(p: StockParts) {
+function frontQuad(p: StockParts, role: string, left: number, right: number,
+  bottom: number, top: number, y: number, topY = y) {
+  p.polygon(role, [[right, y, bottom], [left, y, bottom], [left, topY, top], [right, topY, top]])
+}
+
+const grilleLetters = [
+  ['#####', '#...#', '#...#', '#...#', '#####'],
+  ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
+  ['#####', '#....', '####.', '#....', '#####'],
+  ['#####', '#....', '#.###', '#...#', '#####'],
+  ['#####', '#...#', '#####', '#...#', '#...#'],
+]
+
+function grilleWordmark(p: StockParts, hybrid: boolean) {
+  const pitch = hybrid ? 0.160 : 0.228
+  const pixel = hybrid ? 0.009 : 0.013
+  const height = hybrid ? 0.173 : 0.143
+  for (const [i, rows] of grilleLetters.entries()) {
+    const cx = (2 - i) * pitch
+    if (!hybrid) p.box('silver', [0.216, 0.024, 0.12], [cx, 2.377, height], 0.005)
+    for (const [rowIndex, row] of rows.entries())
+      for (const run of row.matchAll(/#+/g)) {
+        const right = cx + (2.5 - run.index) * pixel
+        const left = right - run[0].length * pixel
+        const top = height + (2.5 - rowIndex) * pixel
+        frontQuad(p, 'head', left, right, top - pixel, top, hybrid ? 2.400 : 2.393)
+      }
+  }
+}
+
+/** Dark upper optic frame, with the identity above six separate recessed light bars. */
+function grilleHousing(p: StockParts) {
+  frontQuad(p, 'matte', -0.568, 0.568, 0.078, 0.207, 2.384)
+  frontQuad(p, 'gloss', -0.568, 0.568, 0.196, 0.212, 2.398, 2.414)
+  frontQuad(p, 'gloss', -0.568, 0.568, 0.142, 0.152, 2.418, 2.398)
+  frontQuad(p, 'gloss', -0.568, 0.568, 0.078, 0.108, 2.413, 2.418)
+  const pitch = 0.184
+  let previous = -0.568
+  for (let slot = 0; slot < 6; slot++) {
+    const x = (slot - 2.5) * pitch
+    const left = x - 0.081, right = x + 0.081
+    frontQuad(p, 'gloss', previous, left, 0.108, 0.142, 2.418)
+    p.surface('matte', [
+      [right, 2.418, 0.108], [left, 2.418, 0.108], [left, 2.418, 0.142], [right, 2.418, 0.142],
+      [right - 0.006, 2.399, 0.113], [left + 0.006, 2.399, 0.113],
+      [left + 0.006, 2.399, 0.137], [right - 0.006, 2.399, 0.137],
+    ], [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7]], 25)
+    // The narrow silver edges read as the framed optic's long chamfers.
+    frontQuad(p, 'silver', left + 0.008, right - 0.008, 0.114, 0.117, 2.401, 2.405)
+    frontQuad(p, 'head', left + 0.008, right - 0.008, 0.117, 0.133, 2.405)
+    frontQuad(p, 'silver', left + 0.008, right - 0.008, 0.133, 0.136, 2.405, 2.401)
+    previous = right
+  }
+  frontQuad(p, 'gloss', previous, 0.568, 0.108, 0.142, 2.418)
+}
+
+function lights(p: StockParts, hybrid: boolean) {
   const bar = 0.143
   const flush = (side: number, y: number) => [side * (xPlan(y) - (xPlan(y) > 0.571 ? dIn(bar) : 0)), y]
   const corner = [2.15, 2.2, 2.25, 2.3, 2.35, 2.41].map((y) => flush(1, y))
@@ -34,35 +90,13 @@ function lights(p: StockParts) {
     ],
     20,
   )
-  const letters = [
-    ['#####', '#...#', '#...#', '#...#', '#####'],
-    ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
-    ['#####', '#....', '####.', '#....', '#####'],
-    ['#####', '#....', '#.###', '#...#', '#####'],
-    ['#####', '#...#', '#####', '#...#', '#...#'],
-  ]
-  for (const [i, rows] of letters.entries()) {
-    const cx = 0.57 - (i + 0.5) * 0.228
-    p.box('silver', [0.216, 0.024, 0.12], [cx, 2.377, bar], 0.005)
-    for (const [r, row] of rows.entries())
-      for (const run of row.matchAll(/#+/g)) {
-        const start = cx + (2.5 - run.index) * 0.013,
-          end = start - run[0].length * 0.013
-        const high = bar + (2.5 - r) * 0.013,
-          low = high - 0.013
-        p.polygon('head', [
-          [end, 2.393, high],
-          [start, 2.393, high],
-          [start, 2.393, low],
-          [end, 2.393, low],
-        ])
-      }
-  }
+  if (hybrid) grilleHousing(p)
+  grilleWordmark(p, hybrid)
   for (const side of sides) {
     const path = [2.195, 2.25, 2.3, 2.35, 2.385, 2.41].map((y) => flush(side, y))
     planSweep(
       p,
-      'silver',
+      hybrid ? 'gloss' : 'silver',
       path,
       [
         [0.021, bar - 0.06],
@@ -96,8 +130,8 @@ function lights(p: StockParts) {
       ],
       20,
     )
-    p.box('silver', [0.39, 0.022, 0.2], [side * 0.395, 2.472, -0.345], 0.006)
-    frontRecoveryLoop(p, side * 0.51)
+    if (!hybrid) p.box('silver', [0.39, 0.022, 0.2], [side * 0.395, 2.472, -0.345], 0.006)
+    frontRecoveryLoop(p, side * 0.51, hybrid)
     const nx = (side * 0.52) / Math.hypot(0.52, 0.85),
       ny = 0.85 / Math.hypot(0.52, 0.85)
     const at = (depth: number, dx: number, dz: number): Point => [
@@ -112,16 +146,37 @@ function lights(p: StockParts) {
     p.box('fog', [0.15, 0.01, 0.034], at(0.002, 0, 0), 0.003, turn)
   }
   p.box('gloss', [0.92, 0.028, 0.018], [0, 2.412, 0.015])
+  if (hybrid) {
+    frontQuad(p, 'matte', -0.515, 0.515, -0.239, -0.064, 2.478, 2.472)
+    for (const z of [-0.198, -0.163, -0.128, -0.093]) {
+      frontQuad(p, 'gloss', -0.493, 0.493, z, z + 0.010, 2.487, 2.479)
+    }
+    frontBashPlate(p)
+    return
+  }
   p.box('matte', [0.92, 0.014, 0.16], [0, 2.469, -0.13])
   for (let k = 0; k < 5; k++) p.box('gloss', [0.88, 0.016, 0.012], [0, 2.476, -0.185 + k * 0.028], 0.003)
   p.box('silver', [1.16, 0.1, 0.028], [0, 2.42, -0.45], 0.008)
   p.box('silver', [0.86, 0.44, 0.024], [0, 2.24, -0.515], 0.008, [0.28, 0, 0])
 }
 
+/** One satin stamping with two open recesses. The ends clear the turned track belt. */
+function frontBashPlate(p: StockParts) {
+  const right = [
+    [0, -0.263], [0.443, -0.263], [0.510, -0.274], [0.517, -0.296],
+    [0.452, -0.296], [0.435, -0.314], [0.437, -0.430], [0.453, -0.451],
+    [0.514, -0.451], [0.497, -0.465], [0.407, -0.486], [0, -0.490],
+  ]
+  const outline = [...right, ...right.slice(1, -1).reverse().map(([x, z]) => [-x, z])]
+  p.rings('silver', [
+    [2.428, 1.00, 0.012], [2.481, 1.00, 0], [2.489, 0.985, 0.004],
+  ].map(([y, scale, lift]) => outline.map(([x, z]): Point => [x * scale, y, z + lift])), 28)
+}
+
 /** An upright shackle with two seated legs and a slightly forward-raked bottom. */
-function frontRecoveryLoop(p: StockParts, cx: number) {
+function frontRecoveryLoop(p: StockParts, cx: number, hybrid: boolean) {
   const halfWidth = 0.052, radius = 0.029, top = -0.304, bottom = -0.435
-  p.box('matte', [0.146, 0.023, 0.135], [cx, 2.481, -0.364])
+  if (!hybrid) p.box('matte', [0.146, 0.023, 0.135], [cx, 2.481, -0.364])
   for (const side of sides) {
     p.box('matte', [0.034, 0.05, 0.054], [cx + side * halfWidth, 2.498, -0.313])
   }
@@ -408,7 +463,7 @@ function buildStockFront(hybrid: boolean) {
   const parts = new StockParts(true)
   const dashboard = new StockParts(true)
   const structure = new StockParts(true)
-  lights(parts)
+  lights(parts, hybrid)
   greenhouse(parts, hybrid)
   if (hybrid) interiorMirror(parts)
   else interior(parts, dashboard, structure)
