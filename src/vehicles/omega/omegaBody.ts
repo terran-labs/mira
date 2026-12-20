@@ -34,6 +34,9 @@ import { addOmegaInstrumentGeometry, OmegaInstruments } from './omegaInstruments
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
+const INSTRUMENT_DARK_GLOW = 0x2f8fc8
+const instrumentDarkGlow = new T.Color(INSTRUMENT_DARK_GLOW)
+const instrumentDayGlow = new T.Color(0xb6d7ec).multiplyScalar(0.8)
 
 /** The body's size, metres: length, width and height of the 4x4, how much longer the 6x6 is, and the ground under the origin. */
 export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: -0.95, wheelRadius: 0.47, wheelWidth: 0.34, track: 0.93 } as const
@@ -152,6 +155,8 @@ export class OmegaBody {
   private poseDistantRoof: readonly [(open: number) => void, (open: number) => void] | null = null
   private current: 0 | 1 | 2 = 0
   private instruments?: OmegaInstruments
+  private instrumentScreen?: T.MeshStandardMaterial
+  private instrumentDarkness = 1
 
   constructor(options: OmegaOptions = {}) {
     this.is6x6 = Boolean(options.is6x6)
@@ -424,7 +429,7 @@ export class OmegaBody {
       // dim, so a screen reads as on without being a lamp in the driver's eyes.
       const trimlight = craftMaterial('trim', 0x53575e, { roughness: 0.82 }); trimlight.name = 'trimlight'
       const bronze = craftMaterial('frame', 0x8a6644, { roughness: 0.4, metalness: 0.8 }); bronze.name = 'bronze'
-      const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
+      const screen = craftMaterial('lamp', 0x07141d, { glow: INSTRUMENT_DARK_GLOW, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
       const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER }); amber.name = 'amber'
       // The returns and reflectors only catch scene light. The guide has a
@@ -709,6 +714,10 @@ export class OmegaBody {
     this.posedSculptedRoof = undefined
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
+    if (hybrid && this.instruments) {
+      this.instrumentScreen = palette.screen
+      this.updateInstrumentLight()
+    }
   }
 
   /** The sculpted Sky Panels and door glass for an opening amount (omegaGlb.ts omegaRoofPanelPose, omegaGlassPose). */
@@ -789,6 +798,8 @@ export class OmegaBody {
     const k = headlights ? drl + (HEAD_GLOW - drl) * headLevel : 0
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
     const dark = Math.max(night, headLevel)
+    this.instrumentDarkness = dark
+    this.updateInstrumentLight()
     const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
     this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)
     this.tailGuideLevel = braking ? TAIL_GUIDE_BRAKE : headlights ? TAIL_GUIDE_IDLE * dark : 0
@@ -796,6 +807,14 @@ export class OmegaBody {
       this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
       this.palette.tailguide.emissive.setHex(TAIL_GUIDE_GLOW).multiplyScalar(this.tailGuideLevel)
     }
+  }
+
+  private updateInstrumentLight(): void {
+    // Only the hybrid glyphs use this slot after mounting. Keep its live Color and
+    // fixed multiplier so every packed tier and the normal Ride fade read the same emission.
+    this.instrumentScreen?.emissive.copy(instrumentDarkGlow).lerp(
+      instrumentDayGlow, 1 - T.MathUtils.smoothstep(this.instrumentDarkness, 0, 1),
+    )
   }
 
   /** A wheel: a tyre with a squared shoulder, a dark rim and a steel hub. `flat` lays it against the gate. */

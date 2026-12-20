@@ -2,6 +2,8 @@ import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
+import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import {
   addOmegaInstrumentGeometry, OMEGA_INSTRUMENT_TRIANGLES, OmegaInstruments, omegaInstrumentReading,
 } from '../../src/vehicles/omega/omegaInstruments'
@@ -10,20 +12,24 @@ import { stockDraws } from '../../src/vehicles/skins/stockDraws'
 import { IMPERIAL, METRIC } from '../../src/ui/units'
 import { harness } from './harness'
 
+function driverScreen() {
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute([
+    -0.573, 0.481, -0.491, -0.327, 0.481, -0.491,
+    -0.573, 0.389, -0.468, -0.327, 0.389, -0.468,
+  ], 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2))
+  geometry.setIndex([0, 2, 3, 0, 3, 1])
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 function dashboard() {
   const screen = new T.MeshStandardMaterial(), matte = new T.MeshStandardMaterial()
   const base = new T.Group(), node = new T.Group()
   const stock = () => stockDraws(base, node, 'body', { screen, matte }, () => {
-    const geometry = new T.BufferGeometry()
-    geometry.setAttribute('position', new T.Float32BufferAttribute([
-      -0.573, 0.481, -0.491, -0.327, 0.481, -0.491,
-      -0.573, 0.389, -0.468, -0.327, 0.389, -0.468,
-    ], 3))
-    geometry.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2))
-    geometry.setIndex([0, 2, 3, 0, 3, 1])
-    geometry.computeVertexNormals()
     const fascia = new T.Group()
-    fascia.add(new T.Mesh(geometry, screen))
+    fascia.add(new T.Mesh(driverScreen(), screen))
     const finishInstruments = addOmegaInstrumentGeometry(fascia, screen, matte)!
     mergeStatic(fascia, true)
     finishInstruments(fascia)
@@ -33,6 +39,56 @@ function dashboard() {
 }
 
 describe('Omega instrument strip', () => {
+  it('applies remembered daylight to hybrid glyphs alone and restores their original glow in darkness', () => {
+    const legacyBase = stockOmegaBase()
+    const hybridBase = legacyBase.clone()
+    hybridBase.name = 'omega-hybrid-source'
+    const fascia = hybridBase.getObjectByName('omega-dashboard-fascia')!
+    const source = new T.MeshStandardMaterial({ name: 'screen' })
+    const centre = new T.MeshStandardMaterial({ name: 'matte' })
+    const quad = driverScreen()
+    const centreGeometry = new T.BoxGeometry()
+    fascia.clear()
+    fascia.add(new T.Mesh(quad, source), new T.Mesh(centreGeometry, centre))
+
+    const hybrid = new OmegaBody(), legacy = new OmegaBody()
+    try {
+      const screen = hybrid.glbMaterial('screen')!
+      const emissive = screen.emissive, original = emissive.clone()
+      const multiplier = screen.emissiveIntensity
+      const matte = hybrid.glbMaterial('matte')!
+      const matteGlow = matte.emissive.clone()
+      hybrid.setLights(false, true, 0)
+      expect(emissive).toEqual(original)
+
+      hybrid.attachGlb(hybridBase)
+      expect(hybrid.instrumentsVisible).toBe(true)
+      const daylight = emissive.clone()
+      expect(daylight).not.toEqual(original)
+      expect(matte.emissive).toEqual(matteGlow)
+      expect(screen.emissive).toBe(emissive)
+      expect(screen.emissiveIntensity).toBe(multiplier)
+
+      hybrid.setLights(false, true, 0, 0.5)
+      expect(emissive).not.toEqual(daylight)
+      expect(emissive).not.toEqual(original)
+      hybrid.setLights(false, true, 0, 1)
+      expect(emissive).toEqual(original)
+      expect(matte.emissive).toEqual(matteGlow)
+
+      legacy.attachGlb(legacyBase)
+      legacy.setLights(false, true, 0)
+      expect(legacy.glbMaterial('screen')!.emissive).toEqual(original)
+    } finally {
+      hybrid.dispose()
+      legacy.dispose()
+      quad.dispose()
+      centreGeometry.dispose()
+      source.dispose()
+      centre.dispose()
+    }
+  })
+
   it('clears the previous wheel drive reading when Zorb takes over', async () => {
     await initPhysics()
     const h = harness()
