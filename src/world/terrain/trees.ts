@@ -39,7 +39,7 @@ import { ZONE_WIND } from './elevationZones'
 import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
 import { riparianKindFor } from './conifers/riparianPlanting'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { ConiferForest, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -1138,12 +1138,13 @@ export class Trees implements System {
     if (this.conifers) {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
       const forestProfile = resolvedQualityProfile()
-      const forestDetail = qualityBudget(forestProfile).detail
       const shadowLevel = shadowQuality.value
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
-        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value, band: 15,
+        // A 20 m hand-over band: wide enough on a phone's short mesh reach (50 to 75 m) that the
+        // screen-door cross-fade reads as a dissolve.
+        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value, band: CONIFER_HANDOVER_BAND,
         shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
-        far: Math.min(drawDist, (forestProfile === 'mobile' ? 760 : 1050) * forestDetail),
+        far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
       })
     }
     this.cullDirty = false
