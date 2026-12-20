@@ -195,7 +195,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Far terrain (#762, src/world/terrain/rtin/): the finest error level kept, metres, and the
   // most a chunk's shape may be off on screen, pixels.
   'terrain.rtinFinest': [2, 2, 1, 1, 1, 1],
-  'terrain.rtinPixels': [D, D, D, D, D, D],
+  'terrain.rtinPixels': [2, 1.5, 1.25, 1.0, 1.0, 1.0],
   'terrain.autoDetail': [D, D, D, D, D, D],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0.65, 1],
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
@@ -358,10 +358,11 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
-  // Phones keep 8 and 4 m far terrain to Medium and add 2 m from High, at 3 px (the Alpine lead,
-  // 19 December 2026): with culling about 15 far draws at Medium.
-  'terrain.rtinFinest': [4, 4, 4, 2, 2, 2],
-  'terrain.rtinPixels': [3, 3, 3, 3, 3, 3],
+  // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
+  // clipmap handoff; spherical overHorizon culling in RtinTerrain keeps drawn chunks and triangles
+  // within budget at world.curve = 0.75 (#762).
+  'terrain.rtinFinest': [4, 2, 1, 1, 1, 1],
+  'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],

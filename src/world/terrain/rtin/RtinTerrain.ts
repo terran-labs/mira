@@ -17,11 +17,12 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { retire } from '../../../core/retire'
-import { horizonState, markStaticCurveTree } from '../../curve'
+import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
+import { snapRing } from '../clipmapGrid'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
-import { CHUNK_CELLS, type RtinBuild, type RtinChunk, buildRtinChunks, levelsDownTo } from './rtinMesh'
+import { CHUNK_CELLS, MAX_FINEST_CELLS, type RtinBuild, type RtinChunk, buildRtinChunks, levelsDownTo } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
@@ -30,6 +31,8 @@ const finestWanted = () => Math.max(1, Number(rtinFinest.value) || 1)
 
 /** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
 const FAR_SINK = 60
+/** Hysteresis factor when coarsening an already-shown chunk level (1.39x distance deadband). */
+const COARSEN_HYSTERESIS = 0.72
 
 /**
  * The tile images of a chunk spanning [x0, x0 + span) along one axis that reach into the camera's
@@ -243,15 +246,26 @@ export class RtinTerrain implements System {
     }
     const cam = this.camera.position
     const size = this.sampler.data.size
+    const cell = this.sampler.data.cell
     const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / CHUNK_CELLS))
+    const halfChunk = chunkSpan * 0.5
+    const chunkRadius = chunkSpan * Math.SQRT1_2
+    const collarMargin = MAX_FINEST_CELLS * cell
     const reach = this.nearReachOf()
+    // Reconstruct the exact snapped outer rectangle of the clipmap's terminal ring (clipmap.ts)
+    // so inside-culling and boundary finest-level forcing match clipmapField.ts farBox exactly.
+    const ringHalfSpan = reach > 0 ? reach + 2 * cell : 0
+    const clipOx = snapRing(cam.x, cell), clipOz = snapRing(cam.z, cell)
+    const clipMinX = clipOx - ringHalfSpan, clipMaxX = clipOx + ringHalfSpan
+    const clipMinZ = clipOz - ringHalfSpan, clipMaxZ = clipOz + ringHalfSpan
     // Metres of error per metre of distance that make one pixel.
     const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeightOf())
     const budget = rtinPixels.value * perPixel
     // The renderer cannot cull these: on a round world the curve walk turns frustum culling off
     // (curve.ts walkCurve), as the limb drop moves vertices off their flat bounds. So cull here, as
-    // trees.ts does: each chunk's box padded down by the curve drop at its farthest corner from the
-    // bend anchor and by the sink under the near rings, and by a margin for a frame of camera motion.
+    // trees.ts does: first reject chunks completely over the curved planet's horizon, then test each
+    // chunk's box padded down by the curve drop at its farthest corner from the bend anchor and by
+    // the sink under the near rings, and by a margin for a frame of camera motion.
     this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
     this.frustum.setFromProjectionMatrix(this.projScreen)
     const hs = horizonState()
@@ -268,10 +282,13 @@ export class RtinTerrain implements System {
       for (let kz = kz0; kz <= kz1; kz++) for (let kx = kx0; kx <= kx1; kx++) {
         const ix = c.x0 + kx * size, iz = c.z0 + kz * size
         const img = this.image(e, n++, material!)
-        // An image entirely inside the near rings' square is theirs.
-        const inside = ix >= cam.x - reach + 4 && ix + chunkSpan <= cam.x + reach - 4 && iz >= cam.z - reach + 4 && iz + chunkSpan <= cam.z + reach - 4
+        // An image entirely inside the near rings' exact snapped square is theirs.
+        const inside = ringHalfSpan > 0 && ix >= clipMinX && ix + chunkSpan <= clipMaxX && iz >= clipMinZ && iz + chunkSpan <= clipMaxZ
         let pick = -1
         let seen = !inside
+        if (seen && hs.invR > 0 && overHorizon(ix + halfChunk, iz + halfChunk, chunkRadius, c.yMax)) {
+          seen = false
+        }
         if (seen) {
           const fx = Math.max(Math.abs(ix - hs.x), Math.abs(ix + chunkSpan - hs.x))
           const fz = Math.max(Math.abs(iz - hs.z), Math.abs(iz + chunkSpan - hs.z))
@@ -282,13 +299,32 @@ export class RtinTerrain implements System {
           seen = this.frustum.intersectsBox(this.box)
         }
         if (seen) {
-          const dx = Math.max(ix - cam.x, 0, cam.x - ix - chunkSpan)
-          const dz = Math.max(iz - cam.z, 0, cam.z - iz - chunkSpan)
-          const dy = Math.max(c.yMin - cam.y, 0, cam.y - c.yMax)
-          const allowed = budget * Math.hypot(dx, dy, dz)
-          // The coarsest level within the budget, else the finest held.
-          pick = c.levels.length - 1
-          for (let k = 0; k < c.levels.length; k++) if (c.levels[k].bound <= allowed) { pick = k; break }
+          // Any chunk overlapping the clipmap's outer border + 16 m collar MUST draw its finest
+          // level (MAX_FINEST_CELLS = 4 -> <= 16 m triangles) so clipmapField.ts's deferred 60 m
+          // sink never pulls an exterior straddling triangle.
+          const touchesClip = ringHalfSpan > 0 &&
+            ix < clipMaxX + collarMargin && ix + chunkSpan > clipMinX - collarMargin &&
+            iz < clipMaxZ + collarMargin && iz + chunkSpan > clipMinZ - collarMargin
+          if (touchesClip) {
+            pick = c.levels.length - 1
+          } else {
+            const dx = Math.max(ix - cam.x, 0, cam.x - ix - chunkSpan)
+            const dz = Math.max(iz - cam.z, 0, cam.z - iz - chunkSpan)
+            const dy = Math.max(c.yMin - cam.y, 0, cam.y - c.yMax)
+            const allowed = budget * Math.hypot(dx, dy, dz)
+            // The coarsest level within the budget, else the finest held.
+            pick = c.levels.length - 1
+            for (let k = 0; k < c.levels.length; k++) if (c.levels[k].bound <= allowed) { pick = k; break }
+            // Hysteresis deadband when coarsening an already-shown image at the same tile copy so
+            // chunks never flicker across LOD thresholds as the camera bobs or turns.
+            const prev = (ix === img.imgX && iz === img.imgZ) ? img.shown : -1
+            if (prev >= 0 && prev < c.levels.length && pick < prev) {
+              const coarsenAllowed = allowed * COARSEN_HYSTERESIS
+              let kept = prev
+              for (let k = 0; k < prev; k++) if (c.levels[k].bound <= coarsenAllowed) { kept = k; break }
+              pick = kept
+            }
+          }
         }
         if (ix !== img.imgX || iz !== img.imgZ) {
           img.imgX = ix; img.imgZ = iz
