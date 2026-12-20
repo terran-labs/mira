@@ -8,20 +8,19 @@
  *
  * Each frame every chunk is placed at its tile image nearest the camera (the world wraps) and shows
  * the coarsest level whose bound stays within `terrain.rtinPixels` on screen at its distance. A chunk
- * entirely inside the near rings is not drawn. Levels are built under the entry cover; a phone keeps
- * only the levels its budget can choose.
+ * entirely inside the near rings or outside the view is not drawn. Levels are built under the entry
+ * cover, down to the quality level's `terrain.rtinFinest` only.
  */
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
-import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { markStaticCurveTree } from '../../curve'
+import { horizonState, markStaticCurveTree } from '../../curve'
 import type { HeightSampler } from '../sampler'
 import { CHUNK_CELLS, RTIN_LEVELS, type RtinChunk, buildRtinChunks } from './rtinMesh'
-import { rtinOn, rtinPixels } from './rtinParams'
+import { rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 
-/** Levels a phone keeps: the finest is beyond any phone budget's reach. */
-const PHONE_LEVELS: readonly number[] = [8, 4, 2]
+/** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
+const FAR_SINK = 60
 
 export interface RtinStats {
   chunks: number
@@ -46,6 +45,11 @@ export class RtinTerrain implements System {
   private readonly group = new THREE.Group()
   private entries: ChunkEntry[] = []
   private built = false
+  /** The finest bound the held meshes were built down to (terrain.rtinFinest at the build). */
+  private builtFinest = 0
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly box = new THREE.Box3()
   stats: RtinStats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0 }
 
   constructor(
@@ -76,7 +80,10 @@ export class RtinTerrain implements System {
     this.clear()
     const material = this.materialOf()
     if (!material || rtinOn.value <= 0.5) return
-    const levels = resolvedQualityProfile() === 'mobile' ? PHONE_LEVELS : RTIN_LEVELS
+    // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
+    const finest = Math.max(1, Number(rtinFinest.value) || 1)
+    const kept = RTIN_LEVELS.filter(b => b >= finest)
+    const levels = kept.length ? kept : [RTIN_LEVELS[0]]
     const build = buildRtinChunks(this.sampler.data, levels)
     for (const chunk of build.chunks) {
       const meshes = chunk.levels.map(level => {
@@ -108,6 +115,7 @@ export class RtinTerrain implements System {
     this.stats.buildMs = build.ms
     this.stats.bytes = build.bytes
     this.built = true
+    this.builtFinest = finest
     markStaticCurveTree(this.group)
   }
 
@@ -120,7 +128,8 @@ export class RtinTerrain implements System {
 
   update(): void {
     const on = rtinOn.value > 0.5
-    if (on && !this.built) this.rebuild()
+    // A quality change that moves the finest level rebuilds (behind the settings veil).
+    if (on && (!this.built || this.builtFinest !== Math.max(1, Number(rtinFinest.value) || 1))) this.rebuild()
     this.group.visible = on && this.built
     if (!this.group.visible || !this.camera) {
       this.stats.drawn = 0; this.stats.triangles = 0; this.stats.byBound = {}
@@ -133,6 +142,14 @@ export class RtinTerrain implements System {
     // Metres of error per metre of distance that make one pixel.
     const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeightOf())
     const budget = rtinPixels.value * perPixel
+    // The renderer cannot cull these: on a round world the curve walk turns frustum culling off
+    // (curve.ts walkCurve), as the limb drop moves vertices off their flat bounds. So cull here, as
+    // trees.ts does: each chunk's box padded down by the curve drop at its farthest corner from the
+    // bend anchor and by the sink under the near rings, and by a margin for a frame of camera motion.
+    this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    this.frustum.setFromProjectionMatrix(this.projScreen)
+    const hs = horizonState()
+    const inv2R = hs.invR > 0 ? 0.5 / hs.R : 0
     let drawn = 0, triangles = 0
     const byBound: Record<string, number> = {}
     for (const e of this.entries) {
@@ -142,7 +159,17 @@ export class RtinTerrain implements System {
       // A chunk entirely inside the near rings' square is theirs.
       const inside = ix >= cam.x - reach + 4 && ix + chunkSpan <= cam.x + reach - 4 && iz >= cam.z - reach + 4 && iz + chunkSpan <= cam.z + reach - 4
       let pick = -1
-      if (!inside) {
+      let seen = !inside
+      if (seen) {
+        const fx = Math.max(Math.abs(ix - hs.x), Math.abs(ix + chunkSpan - hs.x))
+        const fz = Math.max(Math.abs(iz - hs.z), Math.abs(iz + chunkSpan - hs.z))
+        const drop = inv2R > 0 ? Math.min(hs.R, (fx * fx + fz * fz) * inv2R) : 0
+        const pad = 12
+        this.box.min.set(ix - pad, c.yMin - FAR_SINK - drop - pad, iz - pad)
+        this.box.max.set(ix + chunkSpan + pad, c.yMax + pad, iz + chunkSpan + pad)
+        seen = this.frustum.intersectsBox(this.box)
+      }
+      if (seen) {
         const dx = Math.max(ix - cam.x, 0, cam.x - ix - chunkSpan)
         const dz = Math.max(iz - cam.z, 0, cam.z - iz - chunkSpan)
         const dy = Math.max(c.yMin - cam.y, 0, cam.y - c.yMax)

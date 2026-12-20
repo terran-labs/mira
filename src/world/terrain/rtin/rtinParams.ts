@@ -16,3 +16,11 @@ export const rtinPixels = defineParam({
   id: 'terrain.rtinPixels', label: 'Far terrain: screen error budget (px)', group: 'Terrain', scope: 'client',
   default: 1.5, min: 0.5, max: 8, step: 0.25,
 })
+/**
+ * The finest level held, metres of error (1, 2, 4 or 8). Set by the quality level (quality.ts): a
+ * phone at Medium keeps 8 m and 4 m only, so it neither builds nor holds the finer meshes.
+ */
+export const rtinFinest = defineParam({
+  id: 'terrain.rtinFinest', label: 'Far terrain: finest level kept (m)', group: 'Terrain', scope: 'client',
+  default: 1, min: 1, max: 8, step: 1,
+})
