@@ -49,6 +49,7 @@ import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwate
 import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
+import { capillarySlope, waterCapillary } from './capillary'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -1485,11 +1486,18 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   const reflectionRipples = lakeRipples && lakeStreaks
     ? lakeRipples.mul(detailShare).mul(float(1).sub(smoothstep(0.08, 0.54, toEye.y))).mul(0.55).add(lakeStreaks).toVar()
     : vec2(0)
-  const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples) : upNormal
-  const skySlope = lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : null
-  const surfaceNormal = skySlope
-    ? select(faceDirection.greaterThan(0), vec3(skySlope.x, upNormal.y, skySlope.y).normalize(), upNormal)
-    : upNormal
+  // Capillary wind ripples (capillary.ts, #762): calm lakes and still water whole, rivers some, the
+  // open sea less as its wind rises. Seen from above only.
+  const capillaryGain = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
+  const calmness = calm || mode === 'still' ? float(1)
+    : mode === 'river' ? float(0.6)
+      : float(1).sub(smoothstep(0.35, 0.85, seaWindStrength)).max(0.2)
+  const capillary = select(faceDirection.greaterThan(0),
+    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(detailShare)),
+    vec2(0)).toVar()
+  const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples.add(capillary)) : upNormal
+  const skySlope = (lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : upNormal.xz).sub(capillary.mul(upNormal.y))
+  const surfaceNormal = select(faceDirection.greaterThan(0), vec3(skySlope.x, upNormal.y, skySlope.y).normalize(), upNormal)
   // cameraViewMatrix is orthonormal, so the view-space normal needs no further normalization.
   material.normalNode = cameraViewMatrix.mul(vec4(surfaceNormal.mul(faceDirection), 0)).xyz
   const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, toEye) : grazingHere
