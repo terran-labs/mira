@@ -25,15 +25,23 @@ export function prefetchConiferPrep(deep: boolean): Promise<void> {
     return Promise.resolve()
   }
   const current: NonNullable<typeof job> = { deep, done: Promise.resolve() }
+  const started = performance.now()
   current.done = new Promise<void>(resolve => {
     worker.onmessage = (event: MessageEvent<Result>) => {
       current.result = event.data
       conifersPrepTiming.paintMs = event.data.paintMs
       conifersPrepTiming.growMs = event.data.growMs
+      // Field evidence: a result that arrives after the planting is simply unused.
+      console.info(`[conifers] prep worker done ${Math.round(performance.now() - started)} ms after start `
+        + `(paint ${Math.round(event.data.paintMs)} ms, grow ${Math.round(event.data.growMs)} ms)`)
       worker.terminate()
       resolve()
     }
-    worker.onerror = () => { worker.terminate(); resolve() }
+    worker.onerror = event => {
+      console.warn('[conifers] prep worker failed; trees grow on the main thread.', event.message)
+      worker.terminate()
+      resolve()
+    }
   })
   worker.postMessage({ deep })
   job = current
