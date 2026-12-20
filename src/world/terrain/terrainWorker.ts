@@ -7,10 +7,23 @@
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
+import { buildRtinChunks } from './rtin/rtinMesh'
+import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 
-interface Request { key: string; seed: number; settings: TerrainSettings }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
+  // A world's far RTIN chunks (#762, rtin/rtinWorkerClient.ts): heights in, meshes out.
+  if (event.data.kind === 'rtin') {
+    const r = event.data
+    try {
+      const rtin = buildRtinChunks(r, r.levels, r.holes)
+      scope.postMessage({ key: r.key, rtin }, rtinTransfers(rtin))
+    } catch (error) {
+      scope.postMessage({ key: r.key, error: String(error) })
+    }
+    return
+  }
   const { key, seed, settings } = event.data
   try {
     const start = performance.now()

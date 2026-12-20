@@ -16,8 +16,14 @@ import type { System } from '../../../core/Game'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { HeightSampler } from '../sampler'
-import { CHUNK_CELLS, RTIN_LEVELS, type RtinChunk, buildRtinChunks } from './rtinMesh'
-import { rtinFinest, rtinOn, rtinPixels } from './rtinParams'
+import { insetHoleCells } from '../terrainInsets'
+import type { TerrainWorkerLike } from '../terrainWorkerClient'
+import { CHUNK_CELLS, RTIN_LEVELS, type RtinBuild, type RtinChunk, buildRtinChunks } from './rtinMesh'
+import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
+import { requestRtin } from './rtinWorkerClient'
+
+/** terrain.rtinFinest as a level bound. */
+const finestWanted = () => Math.max(1, Number(rtinFinest.value) || 1)
 
 /** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
 const FAR_SINK = 60
@@ -29,6 +35,10 @@ export interface RtinStats {
   /** Chunks drawn at each bound, metres. */
   byBound: Record<string, number>
   buildMs: number
+  /** Built in the terrain worker; how long the answer took; main-thread ms making the meshes. */
+  worker: boolean
+  waitMs?: number
+  adoptMs?: number
   /** Vertex and index bytes held for every level of every chunk. */
   bytes: number
 }
@@ -45,12 +55,17 @@ export class RtinTerrain implements System {
   private readonly group = new THREE.Group()
   private entries: ChunkEntry[] = []
   private built = false
+  private disposed = false
+  /** Bumped by every clear: a worker answer for an older generation is dropped. */
+  private generation = 0
+  /** The finest level asked for by the build held or in flight (0: none). */
+  private requested = 0
   /** The finest bound the held meshes were built down to (terrain.rtinFinest at the build). */
   private builtFinest = 0
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly box = new THREE.Box3()
-  stats: RtinStats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0 }
+  stats: RtinStats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -62,6 +77,8 @@ export class RtinTerrain implements System {
     private readonly nearReachOf: () => number,
     /** Drawing buffer height in pixels, for the screen error budget. */
     private readonly viewHeightOf: () => number = () => 900,
+    /** The terrain worker, or null to build on the main thread (tests, no Worker, a broken one). */
+    private readonly workerOf: () => TerrainWorkerLike | null = () => null,
   ) {
     this.group.name = 'terrain-rtin'
     this.group.matrixAutoUpdate = false
@@ -72,19 +89,45 @@ export class RtinTerrain implements System {
     for (const e of this.entries) for (const m of e.meshes) { this.group.remove(m); m.geometry.dispose(); retire(m) }
     this.entries = []
     this.built = false
-    this.stats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0 }
+    rtinDrawn.ready = false
+    // A build still in the worker is for the old terrain: its answer is dropped.
+    this.generation++
+    this.requested = 0
+    this.stats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
   }
 
-  /** Build the chunks for the current terrain. Runs under the entry cover. */
+  /**
+   * Build the chunks for the current terrain: in the terrain worker when there is one (the build
+   * arrives a few hundred milliseconds later, while the near rings still draw to the horizon), else
+   * here. Runs under the entry cover, and on a quality change that moves the finest level.
+   */
   rebuild(): void {
     this.clear()
-    const material = this.materialOf()
-    if (!material || rtinOn.value <= 0.5) return
+    if (!this.materialOf() || rtinOn.value <= 0.5) return
     // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
-    const finest = Math.max(1, Number(rtinFinest.value) || 1)
+    const finest = finestWanted()
     const kept = RTIN_LEVELS.filter(b => b >= finest)
     const levels = kept.length ? kept : [RTIN_LEVELS[0]]
-    const build = buildRtinChunks(this.sampler.data, levels)
+    const data = this.sampler.data
+    // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
+    const holes = insetHoleCells(data)
+    const generation = this.generation
+    this.requested = finest
+    const worker = this.workerOf()
+    if (!worker) { this.adopt(buildRtinChunks(data, levels, holes), finest, false); return }
+    const started = performance.now()
+    void requestRtin(worker, `rtin:${generation}`, data, levels, holes).then(build => {
+      if (generation !== this.generation || this.disposed) return
+      if (build) this.adopt(build, finest, true, performance.now() - started)
+      else this.adopt(buildRtinChunks(data, levels, holes), finest, false)
+    })
+  }
+
+  /** Make the meshes for a finished build. */
+  private adopt(build: RtinBuild, finest: number, worker: boolean, waitMs = 0): void {
+    const material = this.materialOf()
+    if (!material) { this.requested = 0; return }
+    const t0 = performance.now()
     for (const chunk of build.chunks) {
       const meshes = chunk.levels.map(level => {
         const g = new THREE.BufferGeometry()
@@ -114,8 +157,13 @@ export class RtinTerrain implements System {
     this.stats.chunks = build.chunks.length
     this.stats.buildMs = build.ms
     this.stats.bytes = build.bytes
+    this.stats.worker = worker
+    this.stats.waitMs = waitMs
+    this.stats.adoptMs = performance.now() - t0
     this.built = true
     this.builtFinest = finest
+    // Set here as well as each frame, so the clipmap cuts its rings back on the frame the chunks show.
+    rtinDrawn.ready = rtinOn.value > 0.5
     markStaticCurveTree(this.group)
   }
 
@@ -129,8 +177,9 @@ export class RtinTerrain implements System {
   update(): void {
     const on = rtinOn.value > 0.5
     // A quality change that moves the finest level rebuilds (behind the settings veil).
-    if (on && (!this.built || this.builtFinest !== Math.max(1, Number(rtinFinest.value) || 1))) this.rebuild()
+    if (on && this.requested !== finestWanted()) this.rebuild()
     this.group.visible = on && this.built
+    rtinDrawn.ready = this.group.visible
     if (!this.group.visible || !this.camera) {
       this.stats.drawn = 0; this.stats.triangles = 0; this.stats.byBound = {}
       return
@@ -204,6 +253,7 @@ export class RtinTerrain implements System {
   }
 
   dispose(): void {
+    this.disposed = true
     this.clear()
     this.scene.remove(this.group)
   }

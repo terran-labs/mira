@@ -73,6 +73,37 @@ describe('far terrain RTIN chunks (#762)', () => {
     })
   }
 
+  it('leaves out exactly the cells an inset draws itself, at every level (caves never doubled)', () => {
+    const data = world('alpine', 1)
+    const n = data.resolution - 1, cell = data.cell, half = data.size / 2
+    // Holes like cave mouths: one inside a chunk, one across a chunk border, one across the tile's wrap.
+    const holes = new Uint8Array(n * n)
+    const blob = (i0: number, j0: number, w: number, h: number) => {
+      for (let j = j0; j < j0 + h; j++) for (let i = i0; i < i0 + w; i++) holes[((j + n) % n) * n + ((i + n) % n)] = 1
+    }
+    blob(100, 140, 7, 5); blob(CHUNK_CELLS * 3 - 3, CHUNK_CELLS * 2 + 10, 6, 9); blob(n - 2, 30, 5, 4)
+    const build = buildRtinChunks(data, RTIN_LEVELS, holes)
+    for (const chunk of build.chunks) {
+      const ci0 = Math.round((chunk.x0 + half) / cell), cj0 = Math.round((chunk.z0 + half) / cell)
+      let holeCells = 0
+      for (let y = 0; y < CHUNK_CELLS; y++) for (let x = 0; x < CHUNK_CELLS; x++) holeCells += holes[(cj0 + y) * n + ci0 + x]
+      for (const level of chunk.levels) {
+        const p = level.positions, idx = level.indices
+        let area = 0
+        for (let t = 0; t < idx.length; t += 3) {
+          const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+          const plan = Math.abs((p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[b + 2] - p[a + 2]) * (p[c] - p[a])) / 2
+          if (plan < 1e-6) continue
+          area += plan
+          const gx = Math.floor((p[a] + p[b] + p[c]) / 3 / cell), gz = Math.floor((p[a + 2] + p[b + 2] + p[c + 2]) / 3 / cell)
+          expect(holes[(cj0 + gz) * n + ci0 + gx], `chunk ${chunk.ci},${chunk.cj} ${level.bound} m covers a hole cell`).toBe(0)
+        }
+        // Everything else is still covered: no gap opens round a hole.
+        expect(area).toBeCloseTo((CHUNK_CELLS * CHUNK_CELLS - holeCells) * cell * cell, 1)
+      }
+    }
+  })
+
   it('reports what the opening view draws on desktop High and phone Medium', async () => {
     const data = world('alpine', 373048)
     const frame = sierraBasinFrame(data)

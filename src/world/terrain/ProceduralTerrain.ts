@@ -427,7 +427,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
-      () => game.renderer?.domElement?.height ?? 900), 'Far terrain')
+      () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
@@ -796,6 +796,14 @@ export class ProceduralTerrain implements Terrain {
    * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
    * A later rebuild for the same seed and settings uses the result instead of generating.
    */
+  /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
+  terrainWorker(): Worker | null {
+    if (this.worker === undefined) {
+      try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
+    }
+    return this.worker
+  }
+
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
     const key = ProceduralTerrain.key(seed, settings)
     if (this.prepared.has(key)) return Promise.resolve()
@@ -803,10 +811,7 @@ export class ProceduralTerrain implements Terrain {
     if (known) return known
     const spanStart = longFrames.start()
     try {
-      if (this.worker === undefined) {
-        try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
-      }
-      const worker = this.worker
+      const worker = this.terrainWorker()
       if (!worker) return Promise.resolve()
       longFrames.event('terrain.worker.request')
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker

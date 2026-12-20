@@ -24,3 +24,10 @@ export const rtinFinest = defineParam({
   id: 'terrain.rtinFinest', label: 'Far terrain: finest level kept (m)', group: 'Terrain', scope: 'client',
   default: 1, min: 1, max: 8, step: 1,
 })
+
+/**
+ * Whether far chunks are built and drawn this frame (RtinTerrain sets it). The clipmap stops its
+ * rings at the grid's spacing only while this holds, so the horizon never goes missing while the
+ * terrain worker is still building the chunks (rtinWorkerClient.ts).
+ */
+export const rtinDrawn = { ready: false }

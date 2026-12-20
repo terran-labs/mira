@@ -59,7 +59,9 @@ export interface RtinBuild {
  * Mesh every chunk of the tile at every level. `levels` lets a profile keep only the bounds it can
  * use (a phone has no use for the finest).
  */
-export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution' | 'cell' | 'size'>, levels: readonly number[] = RTIN_LEVELS): RtinBuild {
+export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution' | 'cell' | 'size'>, levels: readonly number[] = RTIN_LEVELS,
+  /** Cells an inset draws itself ((resolution - 1)^2, terrainInsets.ts insetHoleCells), or null. */
+  holes: Uint8Array | null = null): RtinBuild {
   const t0 = performance.now()
   const row = data.resolution, period = row - 1, cell = data.cell, half = data.size / 2
   const h = data.heights
@@ -81,6 +83,13 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
     }
     coords[i * 4] = ax; coords[i * 4 + 1] = ay; coords[i * 4 + 2] = bx; coords[i * 4 + 3] = by
   }
+  // Holes (#762): cells a terrain inset (a cave mouth, the shelter) draws itself. A chunk is meshed
+  // at the grid's own cells round them and leaves exactly those cells out, so the inset's surface is
+  // the only one there: nothing doubles it or shows through it, at any level.
+  const holeSum = new Int32Array(size * size)
+  let chunkHoles = false
+  const holesIn = (x0: number, y0: number, x1: number, y1: number) =>
+    holeSum[y1 * size + x1] - holeSum[y0 * size + x1] - holeSum[y1 * size + x0] + holeSum[y0 * size + x0] > 0
   const local = new Float32Array(size * size)
   const errors = new Float32Array(size * size)
   const index = new Int32Array(size * size)
@@ -96,6 +105,19 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         if (v < yMin) yMin = v
         if (v > yMax) yMax = v
       }
+      // Summed hole cells over the chunk: holeSum at node (x, y) counts the cells left of and above it.
+      chunkHoles = false
+      if (holes) {
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+          let v = 0
+          if (x > 0 && y > 0) {
+            const gi = (gi0 + x - 1) % period, gj = (gj0 + y - 1) % period
+            v = holes[gj * period + gi] + holeSum[y * size + x - 1] + holeSum[(y - 1) * size + x] - holeSum[(y - 1) * size + x - 1]
+          }
+          holeSum[y * size + x] = v
+        }
+        chunkHoles = holeSum[size * size - 1] > 0
+      }
       // The error pass: Martini's hierarchy, with each triangle's exact error (the largest vertical
       // distance of any grid node inside it from its plane) put on its hypotenuse's midpoint, which
       // the two triangles of a diamond share, so they split together and the mesh stays conforming;
@@ -107,7 +129,9 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         const mx = (ax + bx) >> 1, my = (ay + by) >> 1
         const cx = mx + my - ay, cy = my + ax - mx
         const mid = my * size + mx
-        const e = triangleError(local, size, ax, ay, bx, by, cx, cy)
+        // A triangle over a hole cell is refined to the grid's own cells, whatever the bound.
+        const e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
+          ? Infinity : triangleError(local, size, ax, ay, bx, by, cx, cy)
         if (e > errors[mid]) errors[mid] = e
         if (i < numSmallest) continue
         const lc = ((ay + cy) >> 1) * size + ((ax + cx) >> 1), rc = ((by + cy) >> 1) * size + ((bx + cx) >> 1)
@@ -115,7 +139,8 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
       }
       const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, levels: [] }
       for (const bound of levels) {
-        const level = meshChunk(local, errors, index, size, bound, cell, (x, y) => normalAt(at, gi0 + x, gj0 + y, cell))
+        const level = meshChunk(local, errors, index, size, bound, cell, (x, y) => normalAt(at, gi0 + x, gj0 + y, cell),
+          chunkHoles ? (x, y) => holesIn(x, y, x + 1, y + 1) : null)
         bytes += level.positions.byteLength + level.frame.byteLength + level.indices.byteLength
         chunk.levels.push(level)
       }
@@ -158,7 +183,9 @@ function normalAt(at: (i: number, j: number) => number, i: number, j: number, ce
 
 /** One chunk at one bound: Martini's refinement, then a skirt under every border edge. */
 function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array, size: number, bound: number, cell: number,
-  normal: (x: number, y: number) => [number, number, number]): RtinLevel {
+  normal: (x: number, y: number) => [number, number, number],
+  /** Whether the cell at (x, y) (its least corner) is a hole, or null when the chunk has none. */
+  hole: ((x: number, y: number) => boolean) | null): RtinLevel {
   index.fill(-1)
   const verts: number[] = []
   const tris: number[] = []
@@ -172,7 +199,8 @@ function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array,
     if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && errors[my * size + mx] > bound) {
       refine(cx, cy, ax, ay, mx, my)
       refine(bx, by, cx, cy, mx, my)
-    } else {
+    } else if (!(hole && Math.abs(ax - cx) + Math.abs(ay - cy) === 1 && hole(Math.min(ax, bx, cx), Math.min(ay, by, cy)))) {
+      // A smallest triangle (half a cell) in a hole cell is the inset's: left out.
       tris.push(vertex(ax, ay), vertex(bx, by), vertex(cx, cy))
     }
   }

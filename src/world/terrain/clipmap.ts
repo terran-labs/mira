@@ -13,7 +13,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
-import { rtinOn } from './rtin/rtinParams'
+import { rtinDrawn, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -99,7 +99,9 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // Far terrain (#762, rtin/): the rings stop at the grid's own spacing, where they are exact; the
     // last of them does not morph toward a coarser lattice that is no longer drawn, and there is no
     // apron. Error-bounded chunks draw everything beyond.
-    const farMode = rtinOn.value > 0.5
+    // Only once the chunks are built (the terrain worker may still be on them): until then the
+    // rings reach the horizon as before.
+    const farMode = rtinOn.value > 0.5 && rtinDrawn.ready
     if (farMode) field.maxMorphStep.value = data.cell / 2
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
