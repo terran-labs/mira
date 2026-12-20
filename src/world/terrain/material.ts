@@ -1624,9 +1624,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const f1 = float(9).toVar()
     const f2 = float(9).toVar()
     const id = float(0).toVar()
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-      Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
-        const off = vec2(float(i), float(j))
+    // Distinct WGSL loop names (#762): ({ i: j }) renames only the JS binding, so two loops both named `i` shadowed
+    // each other and the 3x3 search visited only the diagonal; the road's stones were never true cells.
+    const namedLoop = Loop as unknown as (range: object, body: (v: Record<string, GroundNode>) => void) => void
+    const span = (name: string) => ({ start: -1, end: 2, type: 'int', condition: '<', name })
+    namedLoop(span('cj'), ({ cj }) => {
+      namedLoop(span('ci'), ({ ci }) => {
+        const off = vec2(float(ci), float(cj))
         const h = hash2(cell.add(off)).toVar()
         const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
         const d2 = r.dot(r).toVar()

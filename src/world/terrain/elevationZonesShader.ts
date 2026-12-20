@@ -196,8 +196,11 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     // Alpine tundra (#762, palette agreed with the lake lane's tundra cover): sedge turf in olive and straw with rust
     // and russet heath, in drifts of tens of metres (the mid field) set by aspect and moisture. Hollows and shaded
     // north faces hold water and stay olive; sunny, exposed and wind-scoured ground dries to straw. Linear colours.
-    const olive = vec3(0.07, 0.09, 0.04), straw = vec3(0.18, 0.15, 0.08)
-    const rust = vec3(0.12, 0.07, 0.04), russet = vec3(0.1, 0.055, 0.035)
+    // Lifted about 1.5x and moved from brown toward olive (green about equal to red) on 19 December: the gaps between
+    // the lake lane's turf patches rendered as dark brown soil (#312b17); the target as rendered is a straw-olive
+    // mosaic around #4e4a26, dry sedge #57522b to green sedge #444a26.
+    const olive = vec3(0.1, 0.13, 0.055), straw = vec3(0.23, 0.22, 0.105)
+    const rust = vec3(0.15, 0.1, 0.05), russet = vec3(0.13, 0.085, 0.05)
     const sunny = max(float(0), up.z), shaded = max(float(0), up.z.negate())
     const wet = smoothstep(0.0, 0.25, float(cavity)).mul(0.6).add(shaded.mul(0.35))
     const dry = sunny.mul(0.45).add(smoothstep(0.0, -0.25, float(cavity)).mul(0.35)).add(float(scour).mul(0.5))
@@ -205,7 +208,7 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     const turf = mix(olive, straw, smoothstep(0.15, 0.85, drift)).toVar()
     // Heath patches: rust where sunny, russet where shaded, broken by the fine field.
     const heath = mix(russet, rust, smoothstep(0.0, 0.6, sunny.add(f.mul(0.3))))
-    turf.assign(mix(turf, heath, smoothstep(0.55, 0.85, m.mul(0.45).add(f.mul(0.35)).add(sunny.mul(0.2))).mul(0.7)))
+    turf.assign(mix(turf, heath, smoothstep(0.55, 0.85, m.mul(0.45).add(f.mul(0.35)).add(sunny.mul(0.2))).mul(0.45)))
     // Subalpine: the same turf, a shade wetter.
     const subalpine = mix(turf, olive, float(0.15))
     // Above the tree limit: thinner turf drying toward straw and rust, lichen-crusted fell-field with gravel only on
@@ -236,9 +239,13 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
   const cell = floor(cellAt).toVar()
   const fr = cellAt.sub(cell).toVar()
   const f1 = float(9).toVar(), f2 = float(9).toVar(), id = float(0).toVar(), side = float(0).toVar()
-  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
-      const off = vec2(float(i), float(j))
+  // Each loop needs its own WGSL variable name: destructuring ({ i: j }) only renames the JS binding, and two loops both
+  // named `i` shadow each other, so only the three diagonal neighbours were ever visited.
+  const namedLoop = Loop as unknown as (range: object, body: (v: Record<string, GroundNode>) => void) => void
+  const span = (name: string) => ({ start: -1, end: 2, type: 'int', condition: '<', name })
+  namedLoop(span('sj'), ({ sj }) => {
+    namedLoop(span('si'), ({ si }) => {
+      const off = vec2(float(si), float(sj))
       const h = cellHash(cell.add(off)).toVar()
       const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
       const d2 = r.dot(r).toVar()
