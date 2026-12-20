@@ -67,10 +67,9 @@ export function applyStartWorld(
   }
   else {
     source = 'fresh'
-    params.set(worldSeed.def.id, random(), 'preset')
-    // Planet names as their own setting (world.nameSeed, from the lobby planets work): a fresh
-    // planet draws a fresh name too. Skipped while that setting does not exist.
-    if (params.get('world.nameSeed')) params.set('world.nameSeed', random(), 'preset')
+    // Apply the default recipe so a fresh room starts on Volcanic's sky and fog values instead of
+    // leaking four registry-vs-recipe overrides into every private invite link (#791).
+    applyPlanet('volcanic', random(), { nameSeed: random(), source: 'preset' })
   }
   // A reload keeps the world it was on: the session in this tab outranks the fresh draw.
   // In a named room the planet is a proposal. The same room can already hold a different planet.

@@ -30,7 +30,22 @@ try {
     // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
     await waitForState(page, 'the galaxy to run', () => window.mira?.shell?.galaxy?.live, undefined, 120)
     await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
-    // 1. A world clicked while the opening plays: it goes there, and the controls are not left held back.
+    // Helper: clicking a planet in the lobby opens either the pinned planet card or BiomeBanner
+    // before launching the flight (#444, #747, #791). Confirm entry when either appears.
+    const confirmEntry = async () => {
+      const action = await waitForState(page, 'planet card, BiomeBanner, or direct flight', () => {
+        const g = mira.shell.galaxy
+        if (g.chosen >= 0 && g.flight) return 'flight'
+        if (document.querySelector('.biome-banner:not([hidden]) .biome-banner-new')) return 'banner'
+        if (document.querySelector('.planet-card.is-pinned.is-shown .pc-enter')) return 'card'
+        return false
+      }, undefined, 20).then(h => h.jsonValue())
+      if (action === 'banner') await page.locator('.biome-banner:not([hidden]) .biome-banner-new').click()
+      else if (action === 'card') await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
+      return action
+    }
+    // 1. A world clicked while the opening plays: it ends the opening, reveals the entry card/banner
+    // with controls restored, and confirming launches the flight.
     if (!reduced) {
       // The opening runs by the wall clock and a busy machine can reach this point after it has
       // ended, so play it again and hold it mid-flight (openingAt, the galaxy's hook for checks)
@@ -42,8 +57,9 @@ try {
       const world = await page.evaluate(() => mira.shell.galaxy.screen.find(p => p.visible))
       await page.mouse.click(world.x, world.y)
       await page.evaluate(() => { mira.shell.galaxy.openingAt = null })
-      // The click ends the opening and starts the flight on the next frames: wait for that state.
-      await waitForState(page, 'the click to end the opening and start the flight', () => { const g = mira.shell.galaxy; return !g.opening && g.chosen >= 0 && !!g.flight }, undefined, 30)
+      await waitForState(page, 'the click to end the opening and release controls', () => !mira.shell.galaxy.opening && document.documentElement.dataset.opening === undefined, undefined, 20)
+      await confirmEntry()
+      await waitForState(page, 'the flight to start after confirming entry', () => { const g = mira.shell.galaxy; return !g.opening && g.chosen >= 0 && !!g.flight }, undefined, 30)
       const after = await state(page)
       assert.equal(after.opening, false, 'the click ends the opening'); assert.equal(after.held, null, 'and gives the controls back')
       assert.ok(after.chosen >= 0 && after.flight, 'and flies to the world')
@@ -51,6 +67,7 @@ try {
     } else {
       const world = await page.evaluate(() => mira.shell.galaxy.screen.find(p => p.visible))
       await page.mouse.click(world.x, world.y)
+      await confirmEntry()
     }
     // 2. Into the world, then out again by Leave world.
     await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-playing') && !mira.shell.dropping, null, { timeout: 90000 })

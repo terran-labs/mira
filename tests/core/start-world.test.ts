@@ -187,6 +187,12 @@ describe('the world a tab starts on', () => {
     expect(applyStartWorld(new URLSearchParams(), none, () => 4242).source).toBe('fresh')
     expect(worldSeed.value).toBe(4242)
   })
+  it('applies the default volcanic recipe on a fresh private room so its invite stays compact for QR', () => {
+    expect(applyStartWorld(new URLSearchParams('room=party-1797807642672'), none, () => 4242).source).toBe('fresh')
+    const encoded = encodeWorld()
+    expect(encoded).not.toContain('sky.aurora=')
+    expect(encoded).not.toContain('weather.fog')
+  })
   it('keeps the world across a reload of the clean public address', () => {
     const { source, saved } = applyStartWorld(new URLSearchParams(), session(777), () => 4242)
     expect(source).toBe('resume')
