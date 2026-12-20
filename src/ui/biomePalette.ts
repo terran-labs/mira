@@ -29,12 +29,14 @@ export function biomePaletteFor(recipe: string): BiomePaletteTokens {
 }
 
 /** Stamp a world's biome tokens onto the shell root for in-world modals (biome-modals.css). */
-export function applyWorldBiomePalette(target: HTMLElement, recipe: string): BiomePaletteTokens {
+export function applyWorldBiomePalette(target: HTMLElement | null | undefined, recipe: string): BiomePaletteTokens {
   const tokens = biomePaletteFor(recipe)
-  target.dataset.worldBiome = recipe
-  target.style.setProperty('--world-land', tokens.land)
-  target.style.setProperty('--world-sea', tokens.sea)
-  if (tokens.air) target.style.setProperty('--world-air', tokens.air)
-  else target.style.removeProperty('--world-air')
+  if (target?.dataset) target.dataset.worldBiome = recipe
+  if (target?.style) {
+    target.style.setProperty('--world-land', tokens.land)
+    target.style.setProperty('--world-sea', tokens.sea)
+    if (tokens.air) target.style.setProperty('--world-air', tokens.air)
+    else target.style.removeProperty('--world-air')
+  }
   return tokens
 }
