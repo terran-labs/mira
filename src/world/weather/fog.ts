@@ -149,14 +149,14 @@ export function updateFogLighting(night: number, nightLevel = 1): void {
 }
 
 /** Height-banded Alpine valley mist (#762): analytic three-plane depth with zero extra texture reads. */
-export const ALPINE_MIST_DENSITY = 0.00175
-export const ALPINE_MIST_HEIGHT = 27
-export const ALPINE_MIST_START = 92
-export const ALPINE_MIST_RAMP = 210
-export const ALPINE_MIST_MAX_OPACITY = 0.44
+export const ALPINE_MIST_DENSITY = 0.00145
+export const ALPINE_MIST_HEIGHT = 25
+export const ALPINE_MIST_START = 118
+export const ALPINE_MIST_RAMP = 235
+export const ALPINE_MIST_MAX_OPACITY = 0.30
 export const ALPINE_MIST_BAND_LOW = 22
-export const ALPINE_MIST_BAND_HIGH = 86
-export const ALPINE_MIST_CLIFF_KEEP = 0.18
+export const ALPINE_MIST_BAND_HIGH = 82
+export const ALPINE_MIST_CLIFF_KEEP = 0.16
 
 /** Active Alpine valley mist strength: strictly 0 on non-Alpine worlds and revision 0 saves. */
 export function alpineValleyMistStrengthNow(): number {
@@ -185,7 +185,7 @@ export function alpineValleyMistFactorCpu(
   const tBand = Math.max(0, Math.min(1, (pointY - sea - ALPINE_MIST_BAND_LOW) / (ALPINE_MIST_BAND_HIGH - ALPINE_MIST_BAND_LOW)))
   const cliffFade = 1 - tBand * tBand * (3 - 2 * tBand) * (1 - ALPINE_MIST_CLIFF_KEEP)
   const tau = ALPINE_MIST_DENSITY * strength * dEff * onset * pathMean * cliffFade
-  const maxOpacity = Math.min(0.64, ALPINE_MIST_MAX_OPACITY * Math.min(1.15, strength))
+  const maxOpacity = Math.min(0.50, ALPINE_MIST_MAX_OPACITY * Math.min(1.6, strength))
   return Math.min(1 - Math.exp(-tau), maxOpacity)
 }
 
@@ -962,7 +962,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const h = readHaze(frame)
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
     const ac = Math.max(camY - h.sea, -5) / ALPINE_MIST_HEIGHT
-    const maxOpacity = Math.min(0.64, ALPINE_MIST_MAX_OPACITY * Math.min(1.15, strength))
+    const maxOpacity = Math.min(0.50, ALPINE_MIST_MAX_OPACITY * Math.min(1.6, strength))
     return valleyMistVec.set(ALPINE_MIST_DENSITY * strength, maxOpacity, ac, Math.exp(-ac))
   })
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.

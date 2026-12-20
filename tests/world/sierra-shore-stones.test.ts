@@ -219,12 +219,12 @@ describe('Alpine lake shore stones', () => {
   })
 
   it('keeps Alpine valley mist height-banded across three depth planes and off on revision 0', () => {
-    expect(alpineValleyMistFactorCpu(3, 5, 60, 0, 1)).toBe(0)
+    expect(alpineValleyMistFactorCpu(3, 5, 100, 0, 1)).toBe(0)
     const midPines = alpineValleyMistFactorCpu(3, 12, 340, 0, 1)
     const highCliff = alpineValleyMistFactorCpu(3, 220, 680, 0, 1)
-    expect(midPines).toBeGreaterThan(0.25)
-    expect(midPines).toBeLessThan(0.6)
-    expect(highCliff).toBeLessThan(midPines * 0.35)
+    expect(midPines).toBeGreaterThan(0.16)
+    expect(midPines).toBeLessThanOrEqual(0.31)
+    expect(highCliff).toBeLessThan(midPines * 0.3)
     expect(alpineValleyMistFactorCpu(3, 12, 340, 0, 0)).toBe(0)
 
     params.set(weatherAlpineValleyMist.def.id, 1)

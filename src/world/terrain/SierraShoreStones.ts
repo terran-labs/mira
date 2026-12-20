@@ -235,13 +235,15 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   return material
 }
 
-/** One shape's stones in a block: its fine, coarse and (for boulders) far meshes, sharing matrices. */
-interface Lods { fine: THREE.InstancedMesh; coarse: THREE.InstancedMesh; far?: THREE.InstancedMesh; ranks: Float32Array }
+/** One shape's stones in a block: its fine and coarse meshes, sharing matrices. */
+interface Lods { fine: THREE.InstancedMesh; coarse: THREE.InstancedMesh; ranks: Float32Array }
 
 interface Block {
   group: THREE.Group
-  /** One entry per boulder form present in the block. */
+  /** One entry per boulder form present in the block (used for fine and coarse LODs). */
   boulders: Lods[]
+  /** Single merged far-LOD mesh for all boulders in the block (20-tri far shape, 1 draw per block). */
+  boulderFar?: { mesh: THREE.InstancedMesh; ranks: Float32Array }
   cobbles?: Lods
   x: number
   z: number
@@ -318,7 +320,7 @@ export class SierraShoreStones {
       const group = new THREE.Group()
       group.position.set(cx, 0, cz)
       const block: Block = { group, boulders: [], x: cx, z: cz, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
-      const build = (unsorted: SierraShoreStone[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean, farGeometry?: THREE.BufferGeometry): Lods => {
+      const build = (unsorted: SierraShoreStone[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean): Lods => {
         // Ascending rank, so the stones a level draws are always the first `count` instances.
         const list = [...unsorted].sort((a, b) => a.rank - b.rank)
         const ranks = new Float32Array(list.length)
@@ -338,9 +340,7 @@ export class SierraShoreStones {
         fine.instanceMatrix.needsUpdate = true
         const coarse = new THREE.InstancedMesh(coarseGeometry, this.material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
-        const far = farGeometry ? new THREE.InstancedMesh(farGeometry, this.material, list.length) : undefined
-        if (far) far.instanceMatrix = fine.instanceMatrix
-        for (const mesh of far ? [fine, coarse, far] : [fine, coarse]) {
+        for (const mesh of [fine, coarse]) {
           mesh.computeBoundingSphere()
           mesh.castShadow = shadows && mesh === fine
           mesh.receiveShadow = shadows || !mobile
@@ -348,12 +348,37 @@ export class SierraShoreStones {
           freezeMatrix(mesh)
           group.add(mesh)
         }
-        return { fine, coarse, far, ranks }
+        return { fine, coarse, ranks }
       }
+      const allBoulders: SierraShoreStone[] = []
       boulders.forEach((list, form) => {
         const g = this.boulderGeometries[form]
-        if (list.length) block.boulders.push(build(list, g.fine, g.coarse, true, g.far))
+        if (list.length) {
+          block.boulders.push(build(list, g.fine, g.coarse, true))
+          allBoulders.push(...list)
+        }
       })
+      if (allBoulders.length) {
+        allBoulders.sort((a, b) => a.rank - b.rank)
+        const farRanks = new Float32Array(allBoulders.length)
+        const farMesh = new THREE.InstancedMesh(this.boulderGeometries[0].far, this.material, allBoulders.length)
+        for (let i = 0; i < allBoulders.length; i++) {
+          const s = allBoulders[i]
+          e.set(s.pitch, s.yaw, s.roll, 'YXZ')
+          q.setFromEuler(e)
+          m.compose(v.set(s.x - cx, s.y, s.z - cz), q, sc.set(s.sx, s.sy, s.sz))
+          farMesh.setMatrixAt(i, m)
+          farRanks[i] = s.rank
+        }
+        farMesh.instanceMatrix.needsUpdate = true
+        farMesh.computeBoundingSphere()
+        farMesh.castShadow = false
+        farMesh.receiveShadow = true
+        farMesh.visible = false
+        freezeMatrix(farMesh)
+        group.add(farMesh)
+        block.boulderFar = { mesh: farMesh, ranks: farRanks }
+      }
       if (cobbles.length) block.cobbles = build(cobbles, this.cobbleGeometries.fine, this.cobbleGeometries.coarse, false)
       freezeMatrix(group)
       this.group.add(group)
@@ -368,9 +393,13 @@ export class SierraShoreStones {
     const seen = new Set<THREE.BufferGeometry>()
     for (const b of this.blocks) {
       for (const lods of b.cobbles ? [...b.boulders, b.cobbles] : b.boulders) {
-        for (const mesh of [lods.fine, lods.coarse, lods.far]) {
-          if (mesh && !seen.has(mesh.geometry)) { seen.add(mesh.geometry); yield mesh }
+        for (const mesh of [lods.fine, lods.coarse]) {
+          if (!seen.has(mesh.geometry)) { seen.add(mesh.geometry); yield mesh }
         }
+      }
+      if (b.boulderFar && !seen.has(b.boulderFar.mesh.geometry)) {
+        seen.add(b.boulderFar.mesh.geometry)
+        yield b.boulderFar.mesh
       }
     }
   }
@@ -386,7 +415,8 @@ export class SierraShoreStones {
       this.lastShare = share
       this.lastNear = near
       for (const b of this.blocks) {
-        for (const l of b.boulders) l.fine.count = l.coarse.count = l.far!.count = shoreDrawCount(l.ranks, share)
+        for (const l of b.boulders) l.fine.count = l.coarse.count = shoreDrawCount(l.ranks, share)
+        if (b.boulderFar) b.boulderFar.mesh.count = shoreDrawCount(b.boulderFar.ranks, share)
         if (b.cobbles) b.cobbles.fine.count = b.cobbles.coarse.count = shoreDrawCount(b.cobbles.ranks, share)
       }
     }
@@ -408,8 +438,8 @@ export class SierraShoreStones {
       for (const l of b.boulders) {
         l.fine.visible = boulderFine
         l.coarse.visible = boulderCoarse
-        l.far!.visible = boulderFar
       }
+      if (b.boulderFar) b.boulderFar.mesh.visible = boulderFar
       if (b.cobbles) {
         b.cobbles.fine.visible = cobbleFine
         b.cobbles.coarse.visible = cobbleCoarse
@@ -426,8 +456,9 @@ export class SierraShoreStones {
     for (const b of this.blocks) {
       this.group.remove(b.group)
       for (const lods of b.cobbles ? [...b.boulders, b.cobbles] : b.boulders) {
-        for (const mesh of [lods.fine, lods.coarse, lods.far]) mesh?.dispose()
+        for (const mesh of [lods.fine, lods.coarse]) mesh.dispose()
       }
+      b.boulderFar?.mesh.dispose()
     }
     this.blocks = []
     this.stats = { boulders: 0, cobbles: 0, solid: 0, blocks: 0 }
