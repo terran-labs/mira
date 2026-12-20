@@ -157,7 +157,7 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
     for (const z of [-0.198, -0.163, -0.128, -0.093]) {
       frontQuad(p, 'gloss', -0.493, 0.493, z, z + 0.010, 2.487, 2.479)
     }
-    frontBashPlate(p)
+    frontBashPlate(p, tracks)
     return
   }
   p.box('matte', [0.92, 0.014, 0.16], [0, 2.469, -0.13])
@@ -166,17 +166,77 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
   p.box('silver', [0.86, 0.44, 0.024], [0, 2.24, -0.515], 0.008, [0.28, 0, 0])
 }
 
-/** One satin stamping with two open recesses. The ends clear the turned track belt. */
-function frontBashPlate(p: StockParts) {
+/** One satin stamping with a closed silver rim around each black shackle pocket. */
+function frontBashPlate(p: StockParts, tracks: boolean) {
   const right = [
-    [0, -0.263], [0.443, -0.263], [0.510, -0.274], [0.517, -0.296],
-    [0.452, -0.296], [0.435, -0.314], [0.437, -0.430], [0.453, -0.451],
-    [0.514, -0.451], [0.497, -0.465], [0.407, -0.486], [0, -0.490],
+    [0, -0.263], [0.389, -0.263], [0.446, -0.252], [0.586, -0.252],
+    [0.612, -0.278], [0.612, -0.435], [0.582, -0.473], [0.483, -0.485],
+    [0, -0.490],
   ]
-  const outline = [...right, ...right.slice(1, -1).reverse().map(([x, z]) => [-x, z])]
-  p.rings('silver', [
-    [2.428, 1.00, 0.012], [2.481, 1.00, 0], [2.489, 0.985, 0.004],
-  ].map(([y, scale, lift]) => outline.map(([x, z]): Point => [x * scale, y, z + lift])), 28)
+  const outline = [
+    ...right, ...right.slice(1, -1).reverse().map(([x, z]) => [-x, z]),
+  ].map(([x, z]) => new Vector2(x, z))
+  const pocket = (inset: number) => {
+    const left = 0.430 + inset, right = 0.592 - inset
+    const top = -0.282 - inset, bottom = -0.459 + inset
+    const cut = 0.012 - inset / 2
+    return [
+      [left + cut, top], [right - cut, top], [right, top - cut], [right, bottom + cut],
+      [right - cut, bottom], [left + cut, bottom], [left, bottom + cut], [left, top - cut],
+    ].map(([x, z]) => new Vector2(x, z))
+  }
+  const mirror = (loop: Vector2[]) => loop.map(({ x, y }) => new Vector2(-x, y)).reverse()
+  const width = outline.length
+  const faceY = tracks ? 2.505 : 2.489
+  const edgeY = tracks ? 2.499 : 2.481
+  // At nominal size the turned, rocked belt stays aft of the thin outer
+  // jambs. Step their backs forward while the middle seats on the bumper.
+  const backY = (x: number) => tracks ? 2.428 + Math.max(0, Math.abs(x) - 0.420) * 0.36 : 2.428
+  const points: Point[] = [
+    ...outline.map(({ x, y }): Point => [x, backY(x), y + 0.010]),
+    ...outline.map(({ x, y }): Point => [x, edgeY, y]),
+    ...outline.map(({ x, y }): Point => [x * 0.994, faceY, y + 0.004]),
+  ]
+  const faces: number[][] = [], roles: string[] = []
+  const face = (ids: number[], role = 'silver') => {
+    faces.push(ids)
+    roles.push(role)
+  }
+  const bridge = (from: number, to: number, count: number) => {
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count
+      face([from + i, from + j, to + j, to + i])
+    }
+  }
+  // Split the back at the middle so each half follows the outboard depth taper.
+  const backRight = outline.slice(0, right.length)
+  const backLeft = outline.slice(right.length - 1).concat(outline[0])
+  for (const [half, start] of [[backRight, 0], [backLeft, right.length - 1]] as const) {
+    for (const [a, b, c] of ShapeUtils.triangulateShape(half.slice(), [])) {
+      face([a, b, c].map(i => (start + i) % width))
+    }
+  }
+  bridge(0, width, width)
+  bridge(width, width * 2, width)
+
+  const boundary = points.slice(width * 2).map(([x, , z]) => new Vector2(x, z))
+  const openings = [pocket(0), mirror(pocket(0))]
+  const beds = [pocket(0.004), mirror(pocket(0.004))]
+  const frontIds = boundary.map((_, i) => width * 2 + i)
+  for (const [side, opening] of openings.entries()) {
+    const bed = beds[side]
+    const start = points.length, count = opening.length
+    frontIds.push(...opening.map((_, i) => start + i))
+    points.push(...opening.map(({ x, y }): Point => [x, faceY, y]))
+    // Bound the triangulated back by the line from the centre to the outer edge.
+    points.push(...bed.map(({ x, y }): Point => [x, tracks ? 2.432 + Math.abs(x) * 0.113 : 2.459, y]))
+    bridge(start, start + count, count)
+    face(bed.map((_, i) => start + count + i), 'matte')
+  }
+  for (const [a, b, c] of ShapeUtils.triangulateShape(boundary, openings)) {
+    face([a, c, b].map(i => frontIds[i]))
+  }
+  p.surface(roles, points, faces, 28)
 }
 
 /** An upright shackle with two seated legs and a slightly forward-raked bottom. */

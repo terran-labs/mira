@@ -166,6 +166,7 @@ export class OmegaBody {
     this.object.name = this.is6x6 ? 'omega-6x6' : 'omega'
 
     const paint = this.paint = craftMaterial('paint', options.paint ?? OMEGA_COLOURS.paint, { roughness: 0.72, metalness: 0.25 }); paint.name = 'paint'
+    paint.userData.satinPaint = true
     const trim = this.trim = craftMaterial('trim', OMEGA_COLOURS.trim, { roughness: 0.6, metalness: 0.2 }); trim.name = 'trim'
     // Interior cabin surfaces (dashboard, console) share trim's colour without sharing its surfaceId
     // in the merged box body, so markRideInterior excludes only the cabin and never exterior trim (#653).

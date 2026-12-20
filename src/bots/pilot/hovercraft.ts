@@ -19,10 +19,12 @@
 import * as THREE from 'three/webgpu'
 import { hoverSubMode } from '../../../shared/previewParams'
 import type { InputState } from '../../core/Input'
+import type { RAPIER } from '../../core/physics'
 import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
+import { createSharkSwimPilot } from './sharkSwim'
 
 /** Tuning, shared by every hovercraft pilot. Values a lead might put on sliders. */
 export const hovercraftPilotTuning = {
@@ -73,13 +75,14 @@ const HALF_PI = Math.PI * 0.5
 /** Positive means turn right. Forward is -Z; positive rotation about +Y turns left. */
 const headingError = (fx: number, fz: number, dx: number, dz: number) => Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
 
-export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
+export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?: RAPIER.World): Pilot {
   const profile: NavProfile = { maxGrade: .38, liquid: 'surface', flies: false, roadCost: .6, cruiseAltitude: 0 }
   const status: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   const normal = new THREE.Vector3()
   let best = Infinity, goalX = NaN, goalZ = NaN
   let holding = false
   let wasSub = vehicle.wingsOpen, subCooldown = 0
+  const swim = createSharkSwimPilot(vehicle, terrain, world)
   // Back off state. `tryBest` and `tryTime` measure the current attempt only, so a retry that
   // starts further away than the best ever distance still gets a fair try.
   let backOff = 0, backOffX = 0, backOffZ = 0, tryBest = Infinity, tryTime = 0
@@ -116,6 +119,12 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
 
     status.flipped = upY < .3
     status.airborne = vehicle.wheelsGrounded === 0
+
+    if (swim.drive(goal, input, subLatch, p, v, fx, fz, status, dt)) {
+      wasSub = vehicle.wingsOpen
+      subCooldown = tune.subCooldown
+      return status
+    }
 
     const dx = goal.x - p.x, dz = goal.z - p.z
     const distSq = dx * dx + dz * dz
@@ -263,6 +272,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   }
 
   function reset(): void {
+    swim.reset()
     best = Infinity; goalX = NaN; goalZ = NaN; holding = false; backOff = 0; tryBest = Infinity; tryTime = 0
     status.stuckFor = 0; status.airborne = false; status.flipped = false
   }
