@@ -81,6 +81,7 @@ import { carrySeamShift, resetSeamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
+import { SierraOutcroppings } from './SierraOutcroppings'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
@@ -248,6 +249,9 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.marsRocks.obstacles()) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
+    for (const o of this.sierraOutcroppings?.obstacles() ?? []) {
+      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
+    }
     this.fauna = createSierraFauna(
       this.game,
       (x, z) => this.sampler.heightAt(x, z),
@@ -284,6 +288,8 @@ export class ProceduralTerrain implements Terrain {
   readonly succulents: SucculentGroves
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
+  /** Monumental 3D instanced Yosemite granite outcroppings on Alpine revision 1 (#762). */
+  readonly sierraOutcroppings: SierraOutcroppings
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
@@ -292,6 +298,7 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleCaves = false
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
+  private staticObstacleOutcroppings = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
   private landmarksArches = false
@@ -456,6 +463,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
+    this.sierraOutcroppings = game.add(new SierraOutcroppings(game.scene, game.world, this.sampler, game.camera, true), 'Sierra granite outcroppings')
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
@@ -627,6 +635,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.succulents.syncColliders(px, pz, otherBodies)
     this.marsRocks.syncColliders(px, pz, otherBodies)
+    this.sierraOutcroppings.syncColliders(px, pz, otherBodies)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
     this.partBodies.length = 0
     this.partBodies.push(f.player.body, ...otherBodies)
@@ -1089,6 +1098,7 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.rebuild()
       this.succulents.rebuild()
       this.marsRocks.rebuild()
+      this.sierraOutcroppings.rebuild()
       this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
@@ -1765,12 +1775,14 @@ export class ProceduralTerrain implements Terrain {
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
+    const outcroppingsOn = this.sierraOutcroppings.active
     if (
       this.version === this.staticObstacleVer
       && archesOn === this.staticObstacleArches
       && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
       && marsRocksOn === this.staticObstacleMarsRocks
+      && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = []
     const m = this.data.monument
@@ -1826,12 +1838,17 @@ export class ProceduralTerrain implements Terrain {
       const rocks = this.marsRocks.obstacles()
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
     }
+    if (outcroppingsOn) {
+      const outcrops = this.sierraOutcroppings.obstacles()
+      for (let i = 0; i < outcrops.length; i++) obs.push(outcrops[i])
+    }
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
     this.staticObstacleArches = archesOn
     this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn
     this.staticObstacleMarsRocks = marsRocksOn
+    this.staticObstacleOutcroppings = outcroppingsOn
     return obs
   }
 
@@ -1864,6 +1881,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches.setDrawDistance(objFar)
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
+    this.sierraOutcroppings.setDrawDistance(wideDraw)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
     this.look.setDetail(quality.detail)
@@ -2023,6 +2041,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.grottos)
     this.game.remove(this.succulents)
     this.game.remove(this.marsRocks)
+    this.game.remove(this.sierraOutcroppings)
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()
