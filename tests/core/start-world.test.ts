@@ -66,7 +66,8 @@ describe('ordinary Alpine world version', () => {
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
     expect(worldSeed.value).toBe(seed)
     const world = encodeWorld()
-    expect(world).toContain('terrain.alpineRelief=4')
+    expect(world).toContain('terrain.alpineRevision=1')
+    expect(world).not.toContain('terrain.alpineRelief=4')
     params.set('sun.dayLength', 0, 'preset')
     applyPlanet('desert', 81, { source: 'preset' })
     expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
@@ -76,7 +77,7 @@ describe('ordinary Alpine world version', () => {
       expect(p.value).toBe(desert.values[id] ?? p.def.default)
     }
     applyStartWorld(new URLSearchParams({ world }), none)
-    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
     expect(worldSeed.value).toBe(seed)
   })
 
@@ -174,9 +175,12 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    applyStartWorld(new URLSearchParams({ room, world: twin }), none)
+    expect(twin).toBe(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=1`)
+    const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
+    applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)
-    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value, id).toBe(value)
+    expect(resumesLegacyAlpineHost(room, seed)).toBe(false)
   })
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
