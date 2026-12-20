@@ -12,7 +12,7 @@ import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, 
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../../creatures/rig'
 import {
-  absorbCreatureShieldLaser, createCreatureShieldState, createShieldBounce, stepCreatureShield,
+  absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
 } from '../../creatures/shield'
 import { CreatureShieldVisual } from '../../creatures/shieldVisual'
@@ -20,7 +20,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
-import { DISTURBANCE_LASER, onDisturbance } from '../../disturbance'
+import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { muleDeer, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 export { sierraCover } from './cover'
@@ -73,6 +73,9 @@ interface Shielded {
   shieldState: CreatureShieldState
   shieldVisual?: CreatureShieldVisual
   shieldRadius: number
+  shieldRx: number
+  shieldRy: number
+  shieldRz: number
   shieldOffsetY: number
 }
 interface Deer extends Watcher, Shielded {
@@ -226,11 +229,16 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       registerAcrossWater(contact,'above')
       return contact
     })
+    const isBuck = kind === 'buck', isFawn = kind === 'fawn'
     return {
       member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:poses()*36,
       shieldState: createCreatureShieldState(),
-      shieldRadius: Math.max(.95, 1.55 * member.spec.scale),
-      shieldOffsetY: .85 * member.spec.scale,
+      // Tight silhouette-hugging ellipsoid just beyond the animal's physical body and antlers.
+      shieldRadius: isBuck ? .86 : isFawn ? .54 : .78,
+      shieldRx: isBuck ? .96 : isFawn ? .58 : .86,
+      shieldRy: isBuck ? .88 : isFawn ? .50 : .74,
+      shieldRz: isBuck ? .58 : isFawn ? .36 : .52,
+      shieldOffsetY: (isBuck ? .82 : .74) * member.spec.scale,
     }
   })
   const deerRange = mobile ? 60 : 110
@@ -264,12 +272,17 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       patch.scale.set(member.spec.species.radius*.9,1,member.spec.species.radius*.42)
       root.add(patch)
       registerAcrossWater(patch,'above')
+      const s = member.spec.scale
+      const [sRad, sRx, sRy, sRz, sOffY] = kind === 'beaver'
+        ? [.48, .54, .32, .34, .24]
+        : kind === 'chipmunk'
+          ? [.20, .22, .18, .16, .11]
+          : [.27 * s, .30 * s, .25 * s, .22 * s, .16 * s]
       small.push({
         ...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
-        shieldRadius: Math.max(.55, member.spec.species.radius * member.spec.scale * 2.15 + .25),
-        shieldOffsetY: Math.max(.18, member.spec.species.radius * member.spec.scale * .72),
+        shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetY: sOffY,
       })
     }
   }
@@ -318,8 +331,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     actors.push({
       root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       shieldState: createCreatureShieldState(),
-      shieldRadius: .95,
-      shieldOffsetY: .12,
+      shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetY: .10,
     })
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
@@ -343,10 +355,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const shieldVehicleCooldowns = new Map<number, number>()
   const fallbackSpeed = (id: number) => calm.get(id)?.speed ?? 0
   const hideShield = (s: Shielded) => {
-    if (s.shieldVisual) { s.shieldVisual.mesh.visible = false; s.shieldVisual.morph.visible = false }
+    if (s.shieldVisual) s.shieldVisual.mesh.visible = false
   }
   const syncShield = (
-    target: Shielded, x: number, y: number, z: number, naturalEscape: boolean,
+    target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
     dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean,
   ) => {
     if (!(faunaShield.value > 0)) { hideShield(target); return }
@@ -355,9 +367,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns)) {
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
-    if (seconds < target.shieldState.activeUntil || target.shieldVisual?.mesh.visible) {
+    if (target.shieldState.pulseSeq > 0 && (seconds < target.shieldState.activeUntil + 1.0 || target.shieldVisual?.mesh.visible)) {
       const visual = target.shieldVisual ??= new CreatureShieldVisual(scene)
-      visual.update(dt, seconds, target.shieldState, shieldActor.x, shieldActor.y, shieldActor.z, target.shieldRadius, cheap)
+      visual.update(dt, seconds, target.shieldState, shieldActor.x, shieldActor.y, shieldActor.z,
+        target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
     }
   }
   // The swimming beaver uses its natural defensive state (a calm dive) when shots land nearby
@@ -386,6 +399,23 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       absorbCreatureShieldLaser(animal.shieldState, shieldActor, x, y, z, radius, last)
     }
   })
+  // Intercept live in-flight laser bolts passing directly through a protected animal's tight shell,
+  // lighting up the exact entry spot facing the shooter even when the bolt doesn't hit nearby ground.
+  let shotDt = 1 / 60, shotNow = 0
+  const scanActiveShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+    for (const deer of herd) {
+      if (!deer.root.visible) continue
+      shieldActor.x = deer.pose.x; shieldActor.y = deer.pose.y + deer.shieldOffsetY; shieldActor.z = deer.pose.z
+      shieldActor.radius = deer.shieldRadius; shieldActor.naturalEscape = false
+      absorbCreatureShieldShot(deer.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
+    }
+    for (const animal of small) {
+      if (!animal.root.visible) continue
+      shieldActor.x = animal.pose.x; shieldActor.y = animal.pose.y + animal.shieldOffsetY; shieldActor.z = animal.pose.z
+      shieldActor.radius = animal.shieldRadius; shieldActor.naturalEscape = false
+      absorbCreatureShieldShot(animal.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
+    }
+  }
   function update(seconds: number) {
     const dt = seconds-last
     last = seconds
@@ -421,6 +451,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       // Settled means staying within a metre of where it stopped; a parked vehicle rocking
       // on its springs is still settled.
       if (Math.hypot(person.x-was.ax,person.z-was.az) > 1) { was.ax = person.x; was.az = person.z; was.since = seconds }
+    }
+    if (dt > 0 && faunaShield.value > 0) {
+      shotDt = dt; shotNow = seconds
+      forEachActiveShot(scanActiveShot)
     }
     for (const deer of herd) {
       const { member, root, pose, phase } = deer
@@ -467,7 +501,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         hideShield(deer)
         continue
       }
-      syncShield(deer,pose.x,pose.y,pose.z,false,dt,seconds,vehicles,mobile || distance > 55*55)
+      syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,seconds,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
@@ -568,7 +602,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { animal.quietSince = undefined; hideShield(animal); continue }
-      syncShield(animal,pose.x,pose.y,pose.z,false,dt,seconds,vehicles,mobile || distance > 40*40)
+      syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,seconds,vehicles,mobile || distance > 40*40)
       // Like the deer, a small animal looks up at a quiet visitor or slow explorer while standing.
       let curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
       if (pose.moving) animal.quietSince = undefined
@@ -650,7 +684,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       // The swimming beaver's natural defensive state is diving underwater; once submerged
       // (depth >= 0.85) it is safe without a force field, while a fast vehicle barrelling into
       // it on the surface still gets bounced off a temporary planetary bubble.
-      if (root.visible) syncShield(actor,root.position.x,root.position.y,root.position.z,depth >= .85,dt,seconds,vehicles,mobile || distance > 45*45)
+      if (root.visible) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,depth >= .85,dt,seconds,vehicles,mobile || distance > 45*45)
       else hideShield(actor)
     }
     batch.sync()
