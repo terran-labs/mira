@@ -64,8 +64,10 @@ function grilleHousing(p: StockParts) {
   frontQuad(p, 'gloss', previous, 0.568, 0.108, 0.142, 2.418)
 }
 
-function lights(p: StockParts, hybrid: boolean) {
+function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
   const bar = 0.143
+  // The front track at full bump and rock passes below the fog lens.
+  const lowerBezelLift = tracks ? 0.017 : 0
   const flush = (side: number, y: number) => [side * (xPlan(y) - (xPlan(y) > 0.571 ? dIn(bar) : 0)), y]
   const corner = [2.15, 2.2, 2.25, 2.3, 2.35, 2.41].map((y) => flush(1, y))
   planSweep(
@@ -140,8 +142,12 @@ function lights(p: StockParts, hybrid: boolean) {
       -0.13 + dz,
     ]
     const turn: Point = [0, 0, -side * Math.atan2(0.52, 0.85)]
-    for (const dz of [-0.045, 0.045]) p.box('gloss', [0.21, 0.022, 0.014], at(0.006, 0, dz), 0, turn)
-    for (const dx of [-0.098, 0.098]) p.box('gloss', [0.014, 0.022, 0.104], at(0.006, dx, 0), 0, turn)
+    for (const dz of [-0.045 + lowerBezelLift, 0.045]) {
+      p.box('gloss', [0.21, 0.022, 0.014], at(0.006, 0, dz), 0, turn)
+    }
+    for (const dx of [-0.098, 0.098]) {
+      p.box('gloss', [0.014, 0.022, 0.104 - lowerBezelLift], at(0.006, dx, lowerBezelLift / 2), 0, turn)
+    }
     p.box('matte', [0.19, 0.008, 0.076], at(-0.004, 0, 0), 0, turn)
     p.box('fog', [0.15, 0.01, 0.034], at(0.002, 0, 0), 0.003, turn)
   }
@@ -459,11 +465,11 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   }
 }
 
-function buildStockFront(hybrid: boolean) {
+function buildStockFront(hybrid: boolean, tracks: boolean) {
   const parts = new StockParts(true)
   const dashboard = new StockParts(true)
   const structure = new StockParts(true)
-  lights(parts, hybrid)
+  lights(parts, hybrid, tracks)
   greenhouse(parts, hybrid)
   if (hybrid) interiorMirror(parts)
   else interior(parts, dashboard, structure)
@@ -878,6 +884,6 @@ function rearReceiver(p: StockParts, rear: number, hybrid: boolean) {
   p.surface(roles, points, faces, 30)
 }
 
-export function buildStockHardware(hybrid = false) {
-  return [...buildStockFront(hybrid), buildStockRear(hybrid)]
+export function buildStockHardware(hybrid = false, tracks = false) {
+  return [...buildStockFront(hybrid, hybrid && tracks), buildStockRear(hybrid)]
 }

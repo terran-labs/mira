@@ -50,7 +50,7 @@ async function hybridShape(build: number, baseUrl: string, variantUrl: string): 
   const sculpt = await import('./omegaAsset').then(module => module.loadOmegaAsset(baseUrl, variantUrl))
   const base = new Group()
   base.name = 'omega-hybrid-source'
-  const [front, rear] = buildStockHardware(true)
+  const [front, rear] = buildStockHardware(true, build === 2)
   if (!front || !rear) throw new Error('Omega hybrid is missing retained hardware')
   rear.add(...sculpt.rear.children.slice())
   sculpt.cabin.name = 'omega-cabin-detail-source'
