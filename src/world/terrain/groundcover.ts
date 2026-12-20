@@ -3102,7 +3102,9 @@ export class GroundCover implements System {
     this.puddleTerrain = data
     if (glacial && this.budget.density > 0) prepareSierraRootContacts(data)
     this.treeLine = sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : data.layout.summitHeight * 0.3
-    shadeTint.value.setHex(flora.shade)
+    // On the lake world the ground under dense turf takes a dry straw tint rather than darkening,
+    // so the gaps between mats read as more turf, not dark soil (#762).
+    shadeTint.value.setHex(glacial ? 0xc4bc90 : flora.shade)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
@@ -3136,6 +3138,9 @@ export class GroundCover implements System {
     const edgeScale = edgePeriod / data.size
     const underAmount = sierraUndergrowth.value
     const tundraAmount = coverTundra.value
+    // The waterline drifts reach six metres up the bank where the level affords the undergrowth
+    // (cover.undergrowth 0.7 and up), four on phone Medium.
+    const edgeRise = coverUndergrowth.value >= 0.7 ? 1.8 : 1.3
     // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
     // grass gathers into continuous patches with bare soil only between some of them.
     const swardPeriod = Math.max(1, Math.round(data.size / 6))
@@ -3186,24 +3191,27 @@ export class GroundCover implements System {
               // 4 m inland (1.1 m above it on the gentle bank toe), in seeded drifts some twenty to
               // thirty metres long with open lanes to the water between them.
               const rise = ground.y - sea
-              if (shore.open || rise > 1.3 || shore.gravel > 0.92) return 0
+              if (shore.open || rise > edgeRise || shore.gravel > 0.92) return 0
               const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
               // About three fifths of the shore in drifts, the rest open lanes to the water.
               const drift = smoothstep(-0.22, 0.05, lane)
               if (drift <= 0) return 0
               // Only where open water lies within about 5 m.
               const wet = sea - 0.05
-              if (!(this.heightAtBound(x + 5, z) < wet || this.heightAtBound(x - 5, z) < wet
-                || this.heightAtBound(x, z + 5) < wet || this.heightAtBound(x, z - 5) < wet)) return 0
+              if (!(this.heightAtBound(x + 7, z) < wet || this.heightAtBound(x - 7, z) < wet
+                || this.heightAtBound(x, z + 7) < wet || this.heightAtBound(x, z - 7) < wet)) return 0
               const heart = 0.7 + 0.3 * smoothstep(0.05, 0.3, lane)
-              const chance = Math.min(0.95, 0.95 * drift * heart * underAmount * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
+              // Masses at the water thinning up the bank, about six metres inland at most.
+              const inland = 1 - 0.7 * smoothstep(0.9, edgeRise, rise)
+              const chance = Math.min(0.95, 0.97 * drift * heart * inland * underAmount * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
               if (unit(hash, 22) >= chance) return 0
               // Sedge right at the water and on gravel; ferns massing just above it.
               // Gravel above 0.75 carries sedge only.
               const sedge = shore.gravel > 0.75 || unit(hash, 6) < 0.25 + 0.55 * (1 - smoothstep(0.25, 0.7, rise)) + 0.4 * shore.gravel
               plant.shape = sedge ? 1 : 0
               const r = unit(hash, 2)
-              const scale = sedge ? 0.95 + 0.4 * r : 1.1 + 0.4 * r
+              // Large, overlapping ferns, so a drift reads as one mass across the water.
+              const scale = sedge ? 1.1 + 0.4 * r : 1.35 + 0.4 * r
               if (!sierraDryFootprint(this.heightAtBound, x, z, (sedge ? 0.15 : 0.3) * scale, sea + 0.12, frame)) return 0
               plant.scale = scale
               setTint(plant, sedge ? 0xeeeedc : floor.dry > 0.5 ? 0xf0ecca : 0xe2f2d6, 0.16, hash)
@@ -3220,7 +3228,7 @@ export class GroundCover implements System {
                 const turf = Math.min(0.88, zone.tundra * underAmount * (0.8 - 0.62 * zone.scour + 0.12 * zone.lee) * patch)
                 if (unit(hash, 22) >= turf) return 0
                 plant.shape = 1
-                plant.scale = 0.9 + 0.45 * unit(hash, 2)
+                plant.scale = 1.3 + 0.5 * unit(hash, 2)
                 setTint(plant, zone.scour > 0.5 ? 0xf2e8d0 : unit(hash, 6) < 0.5 ? 0xf0ecdc : 0xe4eed6, 0.16, hash)
                 return 0
               }
@@ -3245,7 +3253,8 @@ export class GroundCover implements System {
               // Up high, near the camera, the mat is the heath and sedge turf (#762).
               const heath = zone.tundra > 0.05 && unit(hash, 8) < zone.tundra
               plant.shape = heath ? 1 : 0
-              plant.scale = heath ? 1.0 + 0.3 * unit(hash, 2) : (0.75 + 0.5 * unit(hash, 2)) * (0.7 + 0.3 * cover)
+              // Wide mats, so the same number of them closes the turf near the camera.
+              plant.scale = heath ? 1.45 + 0.4 * unit(hash, 2) : (1.05 + 0.5 * unit(hash, 2)) * (0.75 + 0.25 * cover)
               setTint(plant, heath ? (unit(hash, 6) < 0.5 ? 0xf0ecdc : 0xe4eed6) : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.18, hash)
               return 0
             }
