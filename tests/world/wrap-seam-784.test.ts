@@ -5,8 +5,9 @@
  * an edge. Two things used to show it:
  *  - the ground cover replanted its whole treadmill over about four frames, so the grass and the
  *    ground's shading under it vanished at every crossing;
- *  - the ground's shading noise read the unwrapped world position, so the rock, soil and snow
- *    breakup under the whole view changed at the moment of the shift and stayed changed.
+ *  - the ground's shading patterns read the unwrapped world position, so the rock, soil and snow
+ *    breakup under the whole view changed at the moment of the shift and stayed changed. They now
+ *    read it plus the seam shift (seamShift.ts), which the crossing moves back by the tile.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -14,10 +15,10 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { GroundCover } from '../../src/world/terrain/groundcover'
-import { ClipmapField } from '../../src/world/terrain/clipmapField'
-import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { tileCells, tileFrequencyShift } from '../../src/world/terrain/tileNoise'
-import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import * as THREE_CORE from 'three'
+import { SEAM_SHIFT_LIMIT, carrySeamShift, resetSeamShift, seamShift } from '../../src/world/terrain/seamShift'
 
 /** Every plant drawn: (x + dx, z, scale). */
 function plants(scene: THREE.Scene, dx = 0): number[][] {
@@ -102,34 +103,37 @@ describe('the world seam (#784)', () => {
     expectSamePlants(plants(fresh), plants(scene))
   })
 
-  it('shades the ground with noise that repeats with the tile, in WGSL and GLSL', () => {
-    // A frequency becomes a whole number of cells per tile; the slowest fields move most.
-    expect(tileCells(2048, 0.09)).toBe(184)
-    expect(tileFrequencyShift(2048, 0.7)).toBeLessThan(0.001)
-    for (const look of [0, 2]) {
-      const field = new ClipmapField()
-      const ground = createTerrainMaterial(field.nodes())
-      ground.setLook(look, look === 0, look === 0, look === 2 ? 50 : 1e6)
-      ground.setLavaBanks()
-      ground.setRoads([], 2048, [{ x: 0, z: 0 }])
-      const geo = new THREE.PlaneGeometry(4, 4, 2, 2)
-      const n = geo.getAttribute('position').count
-      geo.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(n), 1))
-      geo.setAttribute('road', new THREE.BufferAttribute(new Float32Array(n), 1))
-      try {
-        for (const [Builder, lang] of [[THREE.WGSLNodeBuilder, 'wgsl'], [THREE.GLSLNodeBuilder, 'glsl']] as const) {
-          const { vertex, fragment } = buildStages(new THREE.Mesh(geo, ground.material), Builder)
-          expect(shaderScopeErrors(vertex, fragment, lang), `look ${look} ${lang}`).toEqual([])
-          for (const stage of [vertex, fragment]) {
-            // No noise of the unwrapped world position is left in the ground's shading.
-            expect(stage, `look ${look} ${lang}`).not.toMatch(/mx_perlin|mx_hash_int|simplex3F16/)
-          }
-          expect(fragment, `look ${look} ${lang}`).toMatch(/tileNoise/)
-        }
-      } finally {
-        ground.dispose()
-        geo.dispose()
-      }
+  it('moves the shading patterns back by every tile the camera is carried, and holds the shift within its limit', () => {
+    const size = 2048
+    const shift = seamShift.value as THREE_CORE.Vector2
+    resetSeamShift()
+    // A point seen at x before the crossing is drawn at x - size after it: x + shift must not change.
+    const x = 1020
+    const before = x + shift.x
+    expect(carrySeamShift(-size, 0, size)).toBe(false)
+    expect(x - size + shift.x).toBe(before)
+    // Back over the same seam: the shift returns, it never grows.
+    expect(carrySeamShift(size, 0, size)).toBe(false)
+    expect(shift.x).toBe(0)
+    // One way, round the world: held within the limit, where 32-bit precision still resolves the finest grain.
+    let resets = 0
+    for (let i = 0; i < 3 * SEAM_SHIFT_LIMIT; i++) if (carrySeamShift(-size, 0, size)) resets++
+    expect(Math.abs(shift.x)).toBeLessThanOrEqual(SEAM_SHIFT_LIMIT * size)
+    expect(resets).toBe(2)
+    resetSeamShift()
+  })
+
+  it('reads every ground shading noise at the shifted position, never the raw world position', () => {
+    // The bug: a pattern of `p` (positionWorld) or of another material's `at` changes at every
+    // crossing. Only slowNoise's own body reads `at`, and every caller passes it a shifted point.
+    const offenders: string[] = []
+    for (const file of ['src/world/terrain/material.ts', 'src/world/terrain/lavaBanks.ts', 'src/world/terrain/sierraStone.ts']) {
+      const lines = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8').split('\n')
+      lines.forEach((line, i) => {
+        if (/const slowNoise = /.test(lines[i - 1] ?? '') || /const slowNoise = /.test(lines[i - 2] ?? '')) return
+        if (/mx_noise_float\(\s*(?:vec3\(\s*)?(?:p|at)\.(?:mul|x|add)/.test(line)) offenders.push(`${file}:${i + 1}`)
+      })
     }
+    expect(offenders).toEqual([])
   })
 })
