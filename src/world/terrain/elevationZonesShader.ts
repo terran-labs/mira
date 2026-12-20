@@ -329,9 +329,13 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
           // catches more or less sun), crevices of varying width, and a few darker cells of gravel fill. Never a
           // radial gradient inside a block: that reads as a dimple, not a stone.
           const c = vec3(stoneCells(xz, float(2.1)))
-          const crevice = smoothstep(c.z.mul(0.1).add(0.05), c.z.mul(0.15).add(0.22), c.y)
-          const facet = mix(float(0.5), c.z.mul(0.55).add(0.68), step(0.2, c.z))
-          gaps.assign(mix(float(1), crevice.mul(facet), near))
+          // Crevices broken along their length (a noise gate) and only half as dark, so the cell net never draws as
+          // continuous paving lines; the blocks read by their own facet brightness. Relief per block would need the
+          // normal; colour alone is kept subtle.
+          const breakup = smoothstep(-0.2, 0.35, mx_noise_float(xz.mul(0.9).add(vec2(11.3, 2.9))))
+          const crevice = mix(float(1), smoothstep(c.z.mul(0.1).add(0.05), c.z.mul(0.15).add(0.22), c.y), breakup)
+          const facet = mix(float(0.62), c.z.mul(0.5).add(0.72), step(0.2, c.z))
+          gaps.assign(mix(float(1), crevice.mul(0.45).add(0.55).mul(facet), near))
         } else {
           // Lean tiers: one noise tap, softer.
           const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
