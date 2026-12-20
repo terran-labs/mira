@@ -3138,6 +3138,9 @@ export class GroundCover implements System {
     const edgeScale = edgePeriod / data.size
     const underAmount = sierraUndergrowth.value
     const tundraAmount = coverTundra.value
+    // The waterline drifts reach six metres up the bank where the level affords the undergrowth
+    // (cover.undergrowth 0.7 and up), four on phone Medium.
+    const edgeRise = coverUndergrowth.value >= 0.7 ? 1.8 : 1.3
     // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
     // grass gathers into continuous patches with bare soil only between some of them.
     const swardPeriod = Math.max(1, Math.round(data.size / 6))
@@ -3188,7 +3191,7 @@ export class GroundCover implements System {
               // 4 m inland (1.1 m above it on the gentle bank toe), in seeded drifts some twenty to
               // thirty metres long with open lanes to the water between them.
               const rise = ground.y - sea
-              if (shore.open || rise > 1.8 || shore.gravel > 0.92) return 0
+              if (shore.open || rise > edgeRise || shore.gravel > 0.92) return 0
               const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
               // About three fifths of the shore in drifts, the rest open lanes to the water.
               const drift = smoothstep(-0.22, 0.05, lane)
@@ -3199,7 +3202,7 @@ export class GroundCover implements System {
                 || this.heightAtBound(x, z + 7) < wet || this.heightAtBound(x, z - 7) < wet)) return 0
               const heart = 0.7 + 0.3 * smoothstep(0.05, 0.3, lane)
               // Masses at the water thinning up the bank, about six metres inland at most.
-              const inland = 1 - 0.7 * smoothstep(0.9, 1.8, rise)
+              const inland = 1 - 0.7 * smoothstep(0.9, edgeRise, rise)
               const chance = Math.min(0.95, 0.97 * drift * heart * inland * underAmount * (1 - 0.5 * smoothstep(0.5, 0.92, shore.gravel)))
               if (unit(hash, 22) >= chance) return 0
               // Sedge right at the water and on gravel; ferns massing just above it.
