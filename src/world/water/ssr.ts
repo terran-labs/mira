@@ -1,0 +1,108 @@
+/**
+ * Screen-space reflections on the water (#762, the owner's reference frame).
+ *
+ * The water already takes a copy of the frame's colour and depth as it stands when the water
+ * draws (refraction.ts, core/midPassCopy.ts: one copy each a frame, shared by every reader). The
+ * reflected ray, bent by the ripples, is marched through that depth: where it passes behind
+ * something drawn above the water (a tree on the bank, a boulder, a peak, a cloud bank), that
+ * pixel of the copy is what the water mirrors. Real crowns and rocks then reflect as themselves,
+ * broken by the ripples, instead of as the sky or the shore landscape traced from the bed height
+ * map (calmOptics.ts), which remain the fallback wherever the march finds nothing.
+ *
+ * No extra render pass: it only reads the copies refraction already makes, on WebGPU at Medium
+ * and above (refraction.ts). Twelve steps growing from 1.5 m to 600 m with a per-pixel jitter
+ * so the steps never read as bands, then four halvings of the first bracket. A hit counts only if
+ * the scene point lies just behind the ray (within a thickness that grows with distance), above
+ * the water's own height, and no nearer the camera than this pixel of water (a hull or the near
+ * bank must not smear across the reflection). Its weight fades at the screen's edges, where the
+ * ray turns back toward the camera, and toward the end of the march.
+ */
+import {
+  If, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, float, fract, getScreenPosition,
+  getViewPosition, min, screenCoordinate, smoothstep, vec2, vec4, dot,
+} from 'three/tsl'
+import { defineParam } from '../../../shared/params'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/** Screen-space reflections on: 1, off: 0 (before and after comparisons, `?water.ssr=0`). */
+export const waterSsr = defineParam<number>({
+  id: 'water.ssr', label: 'Screen-space reflections', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
+/** Steps of the march and its range, metres. */
+export const SSR_STEPS = 12
+const SSR_START = 1.5
+const SSR_END = 600
+const SSR_GROWTH = Math.pow(SSR_END / SSR_START, 1 / (SSR_STEPS - 1))
+/** Halvings of the first bracket that holds a hit. */
+const SSR_REFINE = 4
+/** Depth 1 is the far plane: the sky behind everything, never a hit. */
+const SKY_DEPTH = 1
+
+/**
+ * March the reflected ray `dir` (view space, unit) from `origin` (view space) through the copied
+ * depth. Returns the copied colour where it hits and its confidence in w (0: nothing found).
+ * `surfaceY` is the water surface's world height at this pixel.
+ */
+export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth: N): N {
+  const out = vec4(0).toVar()
+  // Interleaved gradient noise on the pixel grid: each pixel starts its march at its own phase.
+  const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))))
+  const jitter = ign.mul(0.4).add(0.8).toVar()
+  const found = float(0).toVar()
+  const near = float(0).toVar()
+  const far = float(0).toVar()
+  const sceneAt = (t: N) => {
+    const point = origin.add(dir.mul(t)).toVar()
+    const uv = getScreenPosition(point, cameraProjectionMatrix).toVar()
+    return { point, uv }
+  }
+  // Is the scene, along this sample's line of sight, just in front of the ray at t?
+  const hitAt = (t: N) => {
+    const result = float(0).toVar()
+    const { point, uv } = sceneAt(t)
+    If(point.z.lessThan(-0.1).and(uv.x.greaterThan(0)).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1)), () => {
+      const sampled = depth.sample(uv).level(float(0)).r.toVar()
+      If(sampled.lessThan(SKY_DEPTH), () => {
+        const scene = getViewPosition(uv, sampled, cameraProjectionMatrixInverse).toVar()
+        const ahead = scene.z.sub(point.z)
+        const thickness = t.mul(0.08).add(0.6)
+        If(ahead.greaterThan(0).and(ahead.lessThan(thickness)).and(scene.z.lessThan(origin.z.add(0.5))), () => {
+          const worldY = cameraWorldMatrix.mul(vec4(scene, 1)).y
+          If(worldY.greaterThan(surfaceY.add(0.15)), () => { result.assign(1) })
+        })
+      })
+    })
+    return result
+  }
+  let previous: N = float(0)
+  for (let i = 0; i < SSR_STEPS; i++) {
+    const t = float(SSR_START * Math.pow(SSR_GROWTH, i)).mul(jitter).toVar()
+    const last = previous
+    If(found.lessThan(0.5), () => {
+      If(hitAt(t).greaterThan(0.5), () => {
+        found.assign(1)
+        near.assign(last)
+        far.assign(t)
+      })
+    })
+    previous = t
+  }
+  If(found.greaterThan(0.5), () => {
+    for (let i = 0; i < SSR_REFINE; i++) {
+      const mid = near.add(far).mul(0.5).toVar()
+      If(hitAt(mid).greaterThan(0.5), () => { far.assign(mid) }).Else(() => { near.assign(mid) })
+    }
+    const { uv } = sceneAt(far)
+    const edge = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus()))
+    // A ray turning back toward the camera leaves the screen through what is in front of it.
+    const away = smoothstep(0.05, -0.25, dir.z)
+    const reach = float(1).sub(smoothstep(SSR_END * 0.45, SSR_END, far))
+    const confidence = smoothstep(0, 0.07, edge).mul(away).mul(reach)
+    out.assign(vec4(colour.sample(uv).level(float(0)).rgb, confidence))
+  })
+  return out
+}

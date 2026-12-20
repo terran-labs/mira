@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
+  abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
@@ -47,7 +47,8 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
-import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
+import { refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
+import { traceReflection, waterSsr } from './ssr'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -1877,6 +1878,43 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
         })
       }
     }()
+  }
+  // Screen-space reflections (ssr.ts, #762): where the reflected ray, bent by the ripples, passes
+  // behind something drawn above the water, the water mirrors that pixel of the frame copy
+  // instead of the sky (or a calm lake's traced shore). Compiled only beside the refraction
+  // copies (desktop WebGPU from Medium; phones draw mobileSea.ts), switched by water.ssr.
+  {
+    const ssrOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (Number(waterSsr.value) > 0.5 ? 1 : 0))
+    const ssrStrength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
+    const reflectNormal = calm ? lakeNormal : surfaceNormal
+    const copies = sceneCopyNodes()
+    const baseModel = material.setupLightingModel
+    material.setupLightingModel = function withScreenReflections(this: unknown, builder: THREE.NodeBuilder) {
+      const model = (baseModel as (this: unknown, b: THREE.NodeBuilder) => THREE.LightingModel).call(this, builder) as THREE.LightingModel & { indirect(b: THREE.NodeBuilder): void }
+      const inner = model.indirect.bind(model)
+      model.indirect = (b: THREE.NodeBuilder) => {
+        inner(b)
+        if (!refractInGraph) return
+        const { indirectSpecular } = (b.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
+        If(faceDirection.greaterThan(0).and(waterSceneCopy.greaterThan(0.5)).and(ssrOn.greaterThan(0.5)), () => {
+          const cosine = reflectNormal.dot(toEye).clamp(0, 1).toVar()
+          const rayWorld = reflectNormal.mul(cosine.mul(2)).sub(toEye).normalize().toVar()
+          If(rayWorld.y.greaterThan(0.002), () => {
+            const rayView = cameraViewMatrix.mul(vec4(rayWorld, 0)).xyz.normalize()
+            const surfaceY = cameraWorldMatrix.mul(vec4(positionView, 1)).y
+            const hit = traceReflection(positionView, rayView, surfaceY, copies.colour, copies.depth).toVar()
+            If(hit.w.greaterThan(0.001), () => {
+              const fresnel = calm
+                ? calm.fresnel(cosine, depth, float(1))
+                : float(0.02).add(float(1).sub(cosine).pow(5).mul(0.98))
+              const gain = ssrStrength.mul(fresnel).mul(float(1).sub(foamOpacity))
+              indirectSpecular.assign(mix(indirectSpecular, hit.rgb.mul(gain), hit.w))
+            })
+          })
+        })
+      }
+      return model
+    } as typeof material.setupLightingModel
   }
   material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the

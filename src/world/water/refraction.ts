@@ -114,6 +114,17 @@ export function refractionOn(renderer: GateRenderer, d: CopyDevice = copyDevice(
 /** The frame copies, made only when the render call refracts (shared nodes: core/midPassCopy.ts). */
 const refractGate = (renderer: THREE.Renderer) => refractionOn(renderer as never)
 
+/**
+ * The frame's colour and depth copies for another reader in the same water material (the
+ * screen-space reflections, ssr.ts). The copies are shared per render call, so reading them here
+ * as well adds no copy and no pass break.
+ */
+export function sceneCopyNodes(): { colour: GatedViewportTexture; depth: GatedViewportDepthTexture } {
+  const colour = new GatedViewportTexture(); colour.gate = refractGate
+  const depth = new GatedViewportDepthTexture(); depth.gate = refractGate
+  return { colour, depth }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
