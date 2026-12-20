@@ -229,16 +229,14 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
 const cellHash = (g: any) => sin(vec2(g.dot(vec2(127.1, 311.7)), g.dot(vec2(269.5, 183.3)))).mul(43758.5453).fract()
 
 /**
- * Broken stones (#762): jittered cells `size` metres across at `at`. Returns vec4(distance to the cell's own point,
- * distance to the border with the next cell, both in metres, the cell's random number, and which side of its block
- * the point is on, -1..1 toward a fixed light direction, so each block can be lit on one face and shadowed on the
- * other). Nine cells, no texture.
+ * Broken stones (#762): jittered cells `size` metres across at `at`. Returns vec3(distance to the cell's own point,
+ * distance to the border with the next cell, both in metres, and the cell's random number). Nine cells, no texture.
  */
 const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
   const cellAt = vec2(at).div(size).toVar()
   const cell = floor(cellAt).toVar()
   const fr = cellAt.sub(cell).toVar()
-  const f1 = float(9).toVar(), f2 = float(9).toVar(), id = float(0).toVar(), side = float(0).toVar()
+  const f1 = float(9).toVar(), f2 = float(9).toVar(), id = float(0).toVar()
   // Each loop needs its own WGSL variable name: destructuring ({ i: j }) only renames the JS binding, and two loops both
   // named `i` shadow each other, so only the three diagonal neighbours were ever visited.
   const namedLoop = Loop as unknown as (range: object, body: (v: Record<string, GroundNode>) => void) => void
@@ -251,14 +249,12 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
       const d2 = r.dot(r).toVar()
       f2.assign(min(f2, max(f1, d2)))
       id.assign(select(d2.lessThan(f1), h.x, id))
-      // From the block's centre toward this point, against the light (r points from the point to the centre).
-      side.assign(select(d2.lessThan(f1), r.negate().dot(vec2(0.6, 0.8)).div(max(d2.sqrt(), float(1e-4))), side))
       f1.assign(min(f1, d2))
     })
   })
   const near: GroundNode = f1.sqrt().toVar()
-  return vec4(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id, side)
-}, { at: 'vec2', size: 'float', return: 'vec4' })
+  return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
+}, { at: 'vec2', size: 'float', return: 'vec3' })
 
 /**
  * Talus and scree (#762): broken granite below the walls and on the bare ground of the alpine band, readable at
@@ -326,20 +322,16 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       // Stones while a metre covers several pixels (to about 100 m on a desktop at fov 50), whatever the distance.
       // Blocks while two metres cover several pixels (about 150 m on a desktop at fov 50), whatever the distance.
       const near = seen(2).mul(float(1).sub(smoothstep(160, 220, vec3(p).sub(vec3(eye)).length()))).toVar()
-      const lit = float(0).toVar()
       const gaps = float(1).toVar()
       If(near.greaterThan(0.001), () => {
         if (cells) {
-          // Angular talus blocks about two metres across (1.5 to 3 m as the cells jitter), each its own tone, lit on
-          // one face and shadowed on the other, with dark crevices between: rock-fall debris that reads at 40 to 80 m.
-          // Rubble, not paving: most cells hold one block, rounded and sized by the cell's own number (about 1.3 to
-          // 2.3 m across), sitting in darker gravel and fines; a quarter of cells hold only gravel.
-          const c = vec4(stoneCells(xz, float(2.1)))
-          const radius = c.z.mul(0.46).add(0.66)
-          const block = float(1).sub(smoothstep(radius.mul(0.72), radius, c.x)).mul(smoothstep(0.03, 0.14, c.y))
-            .mul(step(0.25, c.z)).toVar()
-          gaps.assign(mix(float(1), mix(float(0.42), c.z.mul(0.4).add(0.72), block), near))
-          lit.assign(c.w.mul(near).mul(block))
+          // Packed angular blocks: each cell one block, its face a flat facet of its own brightness (as a tilted face
+          // catches more or less sun), crevices of varying width, and a few darker cells of gravel fill. Never a
+          // radial gradient inside a block: that reads as a dimple, not a stone.
+          const c = vec3(stoneCells(xz, float(2.1)))
+          const crevice = smoothstep(c.z.mul(0.1).add(0.05), c.z.mul(0.15).add(0.22), c.y)
+          const facet = mix(float(0.5), c.z.mul(0.55).add(0.68), step(0.2, c.z))
+          gaps.assign(mix(float(1), crevice.mul(facet), near))
         } else {
           // Lean tiers: one noise tap, softer.
           const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
@@ -352,8 +344,6 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       col.assign(mix(vec3(0.14, 0.14, 0.12), vec3(0.58, 0.56, 0.52).mul(fresh), tone).mul(mix(float(0.22), float(1), gaps)))
       // Runnels: the dark grooves between streaks, where finer debris and water run.
       col.assign(col.mul(float(1).sub(runnels.mul(0.45))))
-      // Sunlit and shadowed faces of the blocks.
-      col.assign(col.mul(float(1).add(lit.mul(0.5))))
       // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
       col.assign(mix(col, vec3(0.34, 0.33, 0.24), smoothstep(0.35, 0.8, blocks).mul(float(1).sub(steep)).mul(0.35)))
     })
