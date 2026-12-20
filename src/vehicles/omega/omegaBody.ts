@@ -31,6 +31,7 @@ import {
 import { createOmegaGlassBatch } from './omegaGlassBatch'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { trimTint } from '../skins/trimTint'
+import { addOmegaInstrumentGeometry, OmegaInstruments } from './omegaInstruments'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
@@ -151,6 +152,7 @@ export class OmegaBody {
   private readonly farRoof = new T.Group()
   private poseDistantRoof: readonly [(open: number) => void, (open: number) => void] | null = null
   private current: 0 | 1 | 2 = 0
+  private instruments?: OmegaInstruments
 
   constructor(options: OmegaOptions = {}) {
     this.is6x6 = Boolean(options.is6x6)
@@ -511,11 +513,17 @@ export class OmegaBody {
       // The dashboard fascia follows the hull fade. Its materials also occur
       // on cabin details that Ride hides, so mount it after the material split.
       const fascia = baseScene.getObjectByName('omega-dashboard-fascia')
-      if (fascia) parts.add(bakeGlbNode(fascia, bodyMap, fascia.name))
+      let finishInstruments: ReturnType<typeof addOmegaInstrumentGeometry> = undefined
+      if (fascia) {
+        const dashboard = bakeGlbNode(fascia, bodyMap, fascia.name)
+        finishInstruments = addOmegaInstrumentGeometry(dashboard, palette.screen, palette.matte)
+        parts.add(dashboard)
+      }
       if (tub) parts.add(bakeGlbNode(tub, bodyMap, tub.name))
       shade(parts, true)
       shade(cabin, false)
       mergeStatic(parts, true)
+      finishInstruments?.(parts)
       mergeStatic(cabin, true)
       for (const part of [...cabin.children]) {
         part.name = cabinBatchName
@@ -524,6 +532,7 @@ export class OmegaBody {
       return parts
     })
     body.name = 'omega-body'
+    this.instruments = OmegaInstruments.mount(body)
     // Cached stock draws restore mesh names and materials, so set the Ride flag
     // on both fresh and cached mounts.
     body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
@@ -817,6 +826,12 @@ export class OmegaBody {
     this.steering.rotation.z = this.driver.pose.wheel
     // The sculpted wheel turns the same way by the same angle, about its own column.
     this.glb?.steer.quaternion.setFromAxisAngle(STEERING_AXIS, this.driver.pose.wheel)
+  }
+
+  get instrumentsVisible(): boolean { return this.current === 0 && this.instruments !== undefined }
+
+  updateInstruments(speed: number, drive: number): void {
+    this.instruments?.update(speed, drive)
   }
 
   /** 0 a closed SUV, 1 the four roof panels off and stowed. */
