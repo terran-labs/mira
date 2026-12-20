@@ -43,6 +43,8 @@ import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
+import { levelsDownTo } from './rtin/rtinMesh'
+import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
@@ -61,7 +63,7 @@ import { type TerrainData, generateTerrain } from './generate'
 import { glacialFieldPhases } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
-import { requestTerrain } from './terrainWorkerClient'
+import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { type TerrainMaterial, createTerrainMaterial } from './material'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -786,16 +788,9 @@ export class ProceduralTerrain implements Terrain {
   whenReady(): Promise<void> { return this.built }
 
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
-  private readonly prepared = new Map<string, { data: TerrainData; seam: number; ms: number }>()
+  private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
-  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
-
-  /**
-   * Start generating a world off the main thread before it is asked for: the shell calls this
-   * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
-   * A later rebuild for the same seed and settings uses the result instead of generating.
-   */
   /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
   terrainWorker(): Worker | null {
     if (this.worker === undefined) {
@@ -803,7 +798,14 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.worker
   }
+  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
 
+  /**
+   * Start generating a world off the main thread before it is asked for: the shell calls this
+   * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
+   * A later rebuild for the same seed and settings uses the result instead of generating.
+   * The worker builds the far RTIN chunks in the same job (#762), so they arrive with the heights.
+   */
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings()): Promise<void> {
     const key = ProceduralTerrain.key(seed, settings)
     if (this.prepared.has(key)) return Promise.resolve()
@@ -814,14 +816,16 @@ export class ProceduralTerrain implements Terrain {
       const worker = this.terrainWorker()
       if (!worker) return Promise.resolve()
       longFrames.event('terrain.worker.request')
+      const rtinFinest = Number(rtinFinest_.value) || 1
+      const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
-          this.prepared.set(key, result)
+          this.prepared.set(key, { ...result, rtinFinest })
         } else if ('broken' in result) {
           console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
           if (this.worker === worker) { worker.terminate(); this.worker = null }
@@ -943,6 +947,8 @@ export class ProceduralTerrain implements Terrain {
         this.syncSurfBreaks(ready.data)
         this.lastSeamCorrection = ready.seam
         this.lastGenerateMs = ready.ms
+        // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
+        if (ready.rtin) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
