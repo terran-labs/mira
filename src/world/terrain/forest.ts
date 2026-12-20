@@ -35,7 +35,7 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
 
-import { ZONE_BANDS, zoneTop } from './elevationZones'
+import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
@@ -311,6 +311,8 @@ export const forestPass: TerrainPass = {
     const hideWillow = zoned && SIERRA_BANK_WILLOW_HIDDEN
     const top = zoned ? zoneTop(data) : L.summitHeight
     const zoneFloor = top * ZONE_BANDS.montane * 0.7
+    // Highest ground that stays below the subalpine band whatever its aspect and noise (treeElevation's lifts).
+    const lowBandTop = top * (ZONE_BANDS.subalpine - ZONE_ASPECT * 0.6 - 0.05)
     // Trees thin out toward the tree line, well below the snow.
     const treeLine = zoned ? sierraZoneTreeCeiling(top) : sierra ? SIERRA_TREE_LINE : ascent ? alpineCanopyLine(data) : L.summitHeight * 0.3
     const lake = data.lava.lake
@@ -411,6 +413,10 @@ export const forestPass: TerrainPass = {
           bank = sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
+            // Startup (#762): where the ground is too low to reach the subalpine band even on a shaded slope at the
+            // noise's top, the band can only thin the grove's stand (valley and montane densities are at most 1), so
+            // a roll the plain stand already fails needs no survey. Exact: the same trees as surveying first.
+            if (y < lowBandTop && roll >= stand * cover && pick >= SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover) continue
             zoneSite = sierraZoneSite((qx, qz) => s.heightAt(qx, qz), x, y, z, top, maskSeed)
             stand = sierraZoneStand(stand, zoneSite, x, z, maskSeed)
           }

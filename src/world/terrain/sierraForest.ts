@@ -375,7 +375,9 @@ export function sierraIsletGroveSites(heightAt: (x: number, z: number) => number
 /** The ground round a candidate tree: its zone, how sheltered it is (0 exposed .. 1 hollow) and its slope. */
 export interface SierraZoneSite { point: ZonePoint; shelter: number; slope: number }
 
-const RING = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+// Four ring taps for zone shelter (#762 startup: eight cost most of the survey), on the diagonals so a valley running
+// along either world axis still reads as a hollow.
+const RING = [[D, D], [-D, D], [-D, -D], [D, -D]] as const
 
 /**
  * Survey the ground round a candidate: slope and how much it faces north (shade) from heights 6 m out, shelter from
