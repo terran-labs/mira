@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -98,6 +98,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'freeze', name: 'freeze', value: '1', values: '`1`', label: 'Quality governor frozen', note: 'Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed.', live: true, group: 'Governor', row: true },
   { key: 'uiFlat', name: 'ui', value: 'flat', values: '`flat`', label: 'Flat interface glass', note: 'Flat interface glass for this visit. The saved choice is kept.', live: true, group: 'Interface', row: true },
   { key: 'blank', name: 'blank', value: '1', values: '`1`', label: 'Blank frame counter on screen', note: 'Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser.', live: true, group: 'Recorder', row: true },
+  { key: 'airVolume0', name: 'airVolume', value: '0', values: '`0`', label: 'Per-pixel air on small things', note: 'Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume.', live: false, group: 'Graphics', row: true },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
   { key: 'hitchTrace', name: 'hitchTrace', value: '1', values: '`1`', label: 'Detailed hitch tracing', note: 'Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON.', live: false, group: 'Recorder', row: true },
   { key: 'frameProbe', name: 'frameProbe', value: '1', values: '`1`', label: 'Black frame probe on screen', note: 'Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer.', live: false, group: 'Recorder', row: true },

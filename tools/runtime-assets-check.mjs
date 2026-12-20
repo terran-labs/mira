@@ -51,7 +51,17 @@ export const ALLOWLIST = [
   // so it is not parsed as text inside the main script (tools/rapier-wasm.mjs).
   { kind: 'wasm', pattern: /^\/assets\/rapier_wasm3d_bg-[\w-]+\.wasm$/, why: 'Rapier physics engine, code, loaded from its own file', term: 'permanent' },
   { kind: 'image', type: 'other', pattern: /^\/brand\/mira3-install1-(apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/, why: 'install icon fetched by the browser from the index.html link tag, not by the game', term: 'permanent' },
+  // Permanent. Option C (#783): lazy-loaded, in-house build-generated, texture-free,
+  // quantized + EXT_meshopt_compression vehicle geometry GLBs (validated by build-size-check.mjs).
+  { kind: 'model', pattern: /^\/assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/, why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
 ]
+
+/**
+ * Maximum unpacked byte size for the tiny inline WebAssembly kernel inside three's
+ * `meshopt_decoder.module.js` (8,475 B base / 12,273 B SIMD; zero .wasm file ships in dist/).
+ * Large inlined binaries (Draco 285 KB, Rapier 3 MB) remain strictly forbidden.
+ */
+export const MESHOPT_DECODER_MAX_WASM_BYTES = 16 * 1024
 
 /** Kinds that fail the gate unless allowed. */
 export const BINARY_KINDS = new Set(['audio', 'image', 'video', 'model', 'font'])
@@ -110,8 +120,14 @@ export function attributeStreams(decodes, network) {
   return decodes
 }
 
+export function isAllowedMeshoptWasm(record) {
+  return record.kind === 'wasm' && record.source === 'buffer' && !record.path
+    && typeof record.bytes === 'number' && record.bytes > 0 && record.bytes <= MESHOPT_DECODER_MAX_WASM_BYTES
+}
+
 export function wasmViolation(record) {
   if (record.kind !== 'wasm' || record.source === 'module') return false
+  if (isAllowedMeshoptWasm(record)) return false
   return record.source === 'buffer' || !allowed(record)
 }
 

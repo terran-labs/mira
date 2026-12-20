@@ -85,6 +85,8 @@ export interface FlashSwitches {
   textures16: boolean
   shadowOnce: boolean
   shadowEvery2: boolean
+  /** The small things' air read per pixel instead of from the air volume (#771). */
+  airVolume0: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
   gfx: number | undefined
   diag: boolean
@@ -139,6 +141,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     textures16: on(q, 'textures', '16'),
     shadowOnce: on(q, 'shadowUpdate', 'once'),
     shadowEvery2: on(q, 'shadowUpdate', '2'),
+    airVolume0: on(q, 'airVolume', '0'),
     gfx: graphicsOverride(search),
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
@@ -184,6 +187,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.textures16) out.push('textures=16')
   if (s.shadowOnce) out.push('shadowUpdate=once')
   if (s.shadowEvery2) out.push('shadowUpdate=2')
+  if (s.airVolume0) out.push('airVolume=0')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.diag) out.push('diag=1')
   if (s.webgl) out.push('webgl=1')

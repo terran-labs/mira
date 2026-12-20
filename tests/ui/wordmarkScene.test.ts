@@ -7,6 +7,7 @@ import {
   wordmarkCurvature, wordmarkDissolveFront, wordmarkDrawnShare, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
   wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
+import { ORIGINAL_HOLOGRAM } from '../../src/ui/brand/hologramReveal'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
 import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { selectPitch } from '../../src/ui/galaxy/cameraRest'
@@ -338,12 +339,16 @@ describe('wordmark in space', () => {
     for (const c of [5, 20, 40]) expect(at(0.3, c)).toBeCloseTo(at(1, c), 12)
     // Nothing drawn, nothing to keep clear.
     expect(wordmarkGlobeWipe(mark, under(50), wordmarkDrawnShare(0))).toBe(1)
-    // The drawn share has room for the ragged edge, seam and sparks: any height the plane dissolve can
-    // still cover at any wipe, with the grain pushing its edge down as far as it goes, is inside it.
+    // The drawn share matches the mean-grain letterform cutoff of the wide uMarkWipe dissolve: any
+    // height the mean dissolve still covers is inside it, while dissolved lower letters clear globes (#747, #780).
     for (let w = 0; w <= 1.0001; w += 0.05) {
-      const lowestDrawn = 0.5 - wordmarkDrawnShare(w)
+      const clamped = Math.min(1, w)
+      const lowestDrawn = 0.5 - wordmarkDrawnShare(clamped)
+      const wipeFront = ORIGINAL_HOLOGRAM.front.to + (ORIGINAL_HOLOGRAM.front.from - ORIGINAL_HOLOGRAM.front.to) * (1 - clamped)
       for (let y = -0.5; y <= 0.5; y += 0.01) {
-        if (planeDissolveAtHeight(y - wordmarkDissolveFront(w), 1) > 0) expect(y, `wipe ${w.toFixed(2)}`).toBeGreaterThanOrEqual(lowestDrawn - 1e-9)
+        const wipeV = (y - FIELD_BOUNDS[1]) / FIELD_BOUNDS[3]
+        const wipeDist = wipeV - wipeFront
+        if (clamped > 0 && wipeDist > ORIGINAL_HOLOGRAM.floor) expect(y, `wipe ${clamped.toFixed(2)}`).toBeGreaterThanOrEqual(lowestDrawn - 1e-9)
       }
     }
   })
@@ -359,10 +364,9 @@ describe('wordmark in space', () => {
 
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
     const halfBand = logoPlaneFade.value
-    // Fully solid while above the galactic plane (including resting 20 deg, 10 deg, and low 3 deg views).
+    // Fully solid at and above +halfBand (including resting 20 deg and 10 deg views).
     expect(planeWipeAtHeight(Math.sin(20 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(Math.sin(10 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
-    expect(planeWipeAtHeight(Math.sin(3 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(halfBand * 16, 16, halfBand)).toBe(1)
     // Passes cleanly through 0.5 right as the letters cross y = 0, and reaches 0 below (-halfBand).
     expect(planeWipeAtHeight(0, 16, halfBand)).toBeCloseTo(0.5, 6)

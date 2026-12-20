@@ -1809,8 +1809,9 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
     return out
   })()
   material.colorNode = vGlowTint.mul(core)
-  // Unfogged (additive): it dims with the water as the hull beside it does (issue 501).
-  return fadeGlowWithWater(material, 'additive')
+  // Unfogged (additive): it dims with the water as the hull beside it does (issue 501),
+  // and fades inline in Ride view so Jet/Hovercraft/Tank never clone a separate Ride glow shader (#782).
+  return applyInlineRideFade(fadeGlowWithWater(material, 'additive'), 'additive')
 }
 const GLOW_GAIN = 3
 /** The vehicle's accent, per object; a model shown alone falls back to the colour it was authored with. */

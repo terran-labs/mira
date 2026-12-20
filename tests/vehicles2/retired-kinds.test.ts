@@ -56,7 +56,9 @@ describe('the retired classic buggy',()=>{
   expect(prepareResume(new URLSearchParams('vehicle=jet'),storage)).toBeNull()
  })
  it('ships no model files in public/',()=>{
-  // The deployed build copies public/ verbatim. Authoring references belong in tools/models/.
+  // The deployed build copies public/ verbatim. Raw authoring controls belong in tools/models/;
+  // Option C (#783) compressed vehicle GLBs live under src/vehicles/<kind>/meshes/ and are
+  // emitted via Vite ?url imports to hashed assets/vehicles/ paths, never copied from public/.
   const walk=(dir:URL):string[]=>existsSync(dir)?readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(new URL(`${e.name}/`,dir)):[new URL(e.name,dir).pathname]):[]
   expect(walk(new URL('public/',root)).filter(f=>/\.(glb|gltf|fbx|obj|blend|bin)$/i.test(f))).toEqual([])
  })

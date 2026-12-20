@@ -26,7 +26,7 @@
  * against the sun and worlds by its real depth, then drifts back to its place.
  */
 import { defineParam } from '../../../shared/params'
-import { hologramCoverage, hologramFront } from './hologramReveal'
+import { ORIGINAL_HOLOGRAM, hologramCoverage, hologramFront } from './hologramReveal'
 import { HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR, HOLOGRAM_TOP as MARK_PLANE_DISSOLVE_TOP } from './hologramReveal'
 import { FIELD_BOUNDS, FIELD_GLSL } from './wordmarkField'
 import { wordmarkContours } from './wordmarkMesh'
@@ -117,11 +117,12 @@ export const logoSpring = defineParam({ id: 'lobby.logo.spring', lobbyGroup: 'Mi
 export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: 'Mira name', label: 'Name follow: damping ratio (1 settles without bouncing past)', group: 'Lobby logo', scope: 'client', default: 1, min: 0.5, max: 1.5, step: 0.01 })
 export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.66, min: 0.05, max: 1, step: 0.01 })
 /**
- * How far below the galactic plane the name is gone, as the sine of the camera's tilt (#747, the
- * owner, 16 December 2026: it should dissolve slowly as the view approaches and crosses the plane).
- * 0.05 is about 2.9 degrees under it.
+ * How far below the galactic plane the name is gone, as the sine of the camera's tilt (#747, #780:
+ * the raised lobby name dissolves gradually through the galactic plane on the wide original
+ * hologram). 0.12 is about 6.9 degrees under it, symmetric with logoPlaneFadeTop (7 degrees) so
+ * the dissolve centres right on the galactic plane (0 degrees).
  */
-export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: gone below the plane (sine of tilt)', group: 'Lobby logo', scope: 'client', default: 0.05, min: 0.01, max: 0.25, step: 0.005 })
+export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: gone below the plane (sine of tilt)', group: 'Lobby logo', scope: 'client', default: 0.12, min: 0.01, max: 0.25, step: 0.005 })
 /**
  * The camera elevation, in degrees above the galactic plane, at which the name is fully solid
  * again (#747, the owner, 16 December 2026: it should dissolve only "when I rotate down towards and
@@ -218,10 +219,14 @@ export function wordmarkVisibleAbovePlane(p: Placement, view: View, sunScreenY =
 export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number): number {
   if (!wordmarkVisibleAbovePlane(p, view, sunScreenY)) return 0
   const elevation = view.eye[1] / Math.max(1e-6, len3(view.eye))
-  // Solid above logoPlaneFadeTop; the sweep runs down through the plane and is gone planeFade under it.
+  // Solid above logoPlaneFadeTop; sweeps gradually through the plane and clears planeFade under it.
+  // Uses the original blended ease (planeWipeAtHeight) so mid-dissolve does not rush through the letters.
   const full = Math.sin(logoPlaneFadeTop.value * Math.PI / 180)
   const clear = -logoPlaneFade.value
-  return hermiteJs(elevation, clear, 1 / (full - clear))
+  const raw = (elevation - clear) / (full - clear)
+  if (raw <= 1e-12) return 0
+  if (raw >= 1 - 1e-12) return 1
+  return 0.5 * raw + 0.5 * (raw * raw * (3 - 2 * raw))
 }
 
 export interface WordmarkDisc { x: number; y: number; radius: number }
@@ -242,11 +247,17 @@ export function followWordmarkAnchor(current: number, target: number, elapsed: n
 /** The same sweep clears the whole mark as a globe approaches, independent of draw depth. */
 /**
  * The share of the projected box, from its top, that the plane dissolve can still draw at plane wipe
- * `planeWipe` (#747). The box spans local y -0.5 to 0.5; the shader draws nothing below the frontier
- * plus HOLOGRAM_CLEAR, which leaves room under the frontier for its ragged edge, seam and sparks.
+ * `planeWipe` (#747, #780). The box spans local y -0.5 to 0.5; at mean grain the wide holographic
+ * dissolve (`uMarkWipe` / ORIGINAL_HOLOGRAM) draws no letterform below `wipeFront + floor` in field
+ * UV, so globes passing under already-dissolved lower letters do not clear the remaining upper mark.
  */
 export function wordmarkDrawnShare(planeWipe: number): number {
-  const lowest = Math.max(-0.5, wordmarkDissolveFront(Number.isFinite(planeWipe) ? planeWipe : 1) + MARK_PLANE_DISSOLVE_CLEAR)
+  const w = Number.isFinite(planeWipe) ? Math.max(0, Math.min(1, planeWipe)) : 1
+  if (w <= 0) return 0
+  if (w >= 1) return 1
+  const { front, floor } = ORIGINAL_HOLOGRAM
+  const wipeFront = front.to + (front.from - front.to) * (1 - w)
+  const lowest = Math.max(-0.5, FIELD_BOUNDS[1] + (wipeFront + floor) * FIELD_BOUNDS[3])
   return Math.max(0, Math.min(1, 0.5 - lowest))
 }
 
@@ -642,7 +653,7 @@ export const WORDMARK_SCENE_GLSL = `
 ${FIELD_GLSL}
 uniform int uMarkMode; // 1 behind the sun, 2 in front of it, 3 and up lit by the shafts (see placeWordmark)
 uniform vec4 uMarkShape; uniform vec4 uMarkShape2;  // Shape: kind, radius, bearing, size; offset, flip, axisX, axisZ
-uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe, uMarkPlaneFront;
+uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe;
 ${STUDY_PITCH_GLSL}
 vec3 markHit(vec3 eye, vec3 dir) {
   vec3 n = cross(uMarkRight, uMarkUp); float den = dot(dir, n);

@@ -25,6 +25,7 @@ import { atmoLive } from '../../src/world/sky/planetaryAtmo'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { shaderScopeErrors } from '../lib/shaderScope'
+import { airVolumeOf } from '../../src/world/weather/airVolume'
 
 // Observe generation of the transmitted RGB operand, rather than presence of a
 // fog texture or a function declaration elsewhere in the shader.
@@ -45,7 +46,7 @@ function buildSharedScene(
   f16: boolean,
   liquid: 'water' | 'lava',
   observeAir?: (object: T.Object3D) => void,
-): { vs: string; fs: string; usesFogBankMap: boolean }[] {
+): { vs: string; fs: string; usesFogBankMap: boolean; usesAirVolume: boolean }[] {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -79,6 +80,7 @@ function buildSharedScene(
     }
   }
   scene.fogNode = weatherFog(haze)
+  const volumeTexture = airVolumeOf(haze)?.target.texture
   const uw = new Underwater({ scene, camera } as unknown as Game, terrain)
   const parents = meshes.map(mesh => mesh.parent)
   scene.add(...meshes, sky)
@@ -93,9 +95,10 @@ function buildSharedScene(
       b.lightsNode = new T.LightsNode().setLights([sky])
       b.fogNode = scene.fogNode
       b.build()
-      const usesFogBankMap = b.getBindings().some(group =>
-        group.bindings.some(binding => binding.texture === fogBankTexture))
-      return { vs: b.vertexShader, fs: b.fragmentShader, usesFogBankMap }
+      const bound = (texture: T.Texture | undefined) => Boolean(texture) && b.getBindings().some(group =>
+        group.bindings.some(binding => binding.texture === texture))
+      // Shared air arrives either per pixel (the fog bank map is bound) or from the air volume (#771).
+      return { vs: b.vertexShader, fs: b.fragmentShader, usesFogBankMap: bound(fogBankTexture), usesAirVolume: bound(volumeTexture) }
     })
   } finally {
     scene.remove(...meshes)
@@ -210,11 +213,15 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
 
       // Unrelated liquid or material textures cannot satisfy this check.
       for (const shaders of [wgsls, glsls]) {
-        for (const shader of shaders.slice(0, -1)) expect(shader.usesFogBankMap).toBe(true)
-        expect(shaders.at(-1)?.usesFogBankMap).toBe(false)
+        for (const shader of shaders.slice(0, -1)) expect(shader.usesFogBankMap || shader.usesAirVolume).toBe(true)
+        expect(shaders.at(-1)?.usesFogBankMap || shaders.at(-1)?.usesAirVolume).toBe(false)
+        // The water surface keeps the per-pixel air; every small thing reads the volume (#771).
+        expect(shaders[3].usesFogBankMap).toBe(true)
+        expect(shaders[3].usesAirVolume).toBe(false)
+        for (const i of [0, 1, 2, 4, 5, 6, 7, 8, 9]) expect(shaders[i].usesAirVolume, `reader ${i}`).toBe(true)
       }
       const additive = wgsls.at(-2)!
-      expect(wgsls[1].fs).toContain('aerialLightF16')
+      expect(wgsls[1].fs).not.toContain('aerialLightF16')
       expect(additive.fs).not.toContain('aerialLightF16')
       if (process.env.MIRA_REPORT_FOG_SHADER_BYTES) {
         console.log(`curved sprite WGSL bytes: alpha=${Buffer.byteLength(wgsls[1].fs)}, additive=${Buffer.byteLength(additive.fs)}`)
@@ -257,8 +264,9 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
         'near Buggy': near, 'far Buggy': far, 'pooled smoke': smoke.mesh, 'additive trail': trail.mesh,
       }
       const transmitted = new Set<T.Object3D>()
-      buildSharedScene(Object.values(draws), T.WGSLNodeBuilder, true, 'lava', object => transmitted.add(object))
-      for (const [label, draw] of Object.entries(draws)) expect(transmitted.has(draw), label).toBe(true)
+      const shaders = buildSharedScene(Object.values(draws), T.WGSLNodeBuilder, true, 'lava', object => transmitted.add(object))
+      // Each draw takes the air's transmittance in its own shader or from the air volume (#771).
+      Object.entries(draws).forEach(([label, draw], i) => expect(transmitted.has(draw) || shaders[i].usesAirVolume, label).toBe(true))
     } finally {
       trail.dispose()
       smoke.dispose()

@@ -8,6 +8,7 @@ import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, li
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
 import { modeChoices } from '../modeAvailability'
+import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes'
 /**
  * The world inspector: every property of the world and of your own settings, in play, as a
  * stack of frosted glass cards down the right edge. One card per logical section; inside an
@@ -226,8 +227,9 @@ interface RowChoices {
 }
 
 /** "Mode (0 tag, 1 hill)" or "Glass: 0 Clear, 1 Frosted" gives a name and named choices. */
-export function choicesOf(def: PropertyDef): { name: string; options: { value: number; label: string; glyph?: string }[] } | null {
+export function choicesOf(def: PropertyDef): RowChoices | null {
   if (def.id === 'game.mode') return { name: 'Mode', options: modeChoices }
+  if (def.id === 'camera.mode') return { name: 'Camera', options: CAMERA_MODE_CHOICES, selected: normalizeCameraMode }
   // The frame-rate cap: 30, 60, 90 or the display's maximum (0), as the owner asked on 4 December 2026.
   if (def.id === 'gfx.frameCap') return { name: 'Frame rate cap', options: [{ value: 30, label: '30' }, { value: 60, label: '60' }, { value: 90, label: '90' }, { value: 0, label: 'Max' }] }
   if (typeof def.default !== 'number' || def.min === undefined || def.max === undefined || def.step !== 1) return null
@@ -1255,10 +1257,13 @@ export class Inspector {
         button.addEventListener('click', () => params.set(def.id, option.value, 'local')); seg.append(button)
       }
       if (hasGlyph) seg.classList.add('has-icons')
-      format = value => choices.options.find(option => option.value === Math.round(Number(value)))?.label ?? show(value, def)
+      format = value => {
+        const selected = choices.selected?.(Number(value)) ?? Math.round(Number(value))
+        return choices.options.find(option => option.value === selected)?.label ?? show(value, def)
+      }
       row.classList.add('is-choice'); row.append(label, seg)
       sync = value => {
-        const selected = explicitChoices?.selected?.(Number(value)) ?? Math.round(Number(value))
+        const selected = choices.selected?.(Number(value)) ?? Math.round(Number(value))
         for (const button of seg.querySelectorAll<HTMLElement>('button')) {
           const on = Number(button.dataset.value) === selected
           button.classList.toggle('is-on', on)

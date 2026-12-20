@@ -168,4 +168,20 @@ describe('resume validation', () => {
     } finally { session.dispose() }
   })
 
+  it('normalizes legacy saved cameraMode 2 into unified Orbit (0) while preserving Ride (1), Stationary (3), and Roam (4) (#777)', async () => {
+    const { camMode } = await import('../../src/core/ChaseCamera')
+    const cases: readonly [number, number][] = [[0, 0], [1, 1], [2, 0], [3, 3], [4, 4]]
+    try {
+      for (const [savedMode, expectedMode] of cases) {
+        params.set(camMode.def.id, 1)
+        const s = { ...saved(), cameraMode: savedMode }
+        const restored = prepareResume(new URLSearchParams(), { getItem: () => JSON.stringify(s) })
+        expect(restored?.cameraMode).toBe(savedMode)
+        expect(camMode.value, `savedMode=${savedMode}`).toBe(expectedMode)
+      }
+    } finally {
+      params.set(camMode.def.id, 0)
+    }
+  })
+
 })

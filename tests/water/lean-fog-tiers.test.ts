@@ -182,8 +182,15 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
         ['vehicle-glsl', vehGlsl, 'glsl'],
       ] as const) {
         expect(shaderScopeErrors(st.vertex, st.fragment, lang), label).toEqual([])
-        expect(st.usesFogBankMap, label).toBe(true)
+        // Tagged materials read their air from the air volume (#771); the volume reads the banks.
+        expect(st.usesFogBankMap, label).toBe(label.startsWith('full'))
       }
+      // The volume readers carry none of the air graph that slowed a phone's level change (#771).
+      for (const st of [vehF16, vehF32, fxF16, fxF32, underF16, underF32]) {
+        expect(st.fragment).not.toContain('aerialLightF16')
+        expect(st.fragment).not.toContain('hazeTransmittance')
+      }
+      expect(fullPhysF16.fragment).toContain('aerialLightF16')
 
       // 'underwater' and 'vehicle' keep underwater seabed caustics + Beer-Lambert extinction; 'fx' omits caustics.
       expect(underF16.fragment).toContain('applyCausticF16')
@@ -191,11 +198,11 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       expect(fxF16.fragment).not.toContain('applyCausticF16')
       expect(underF16.fragment.length).toBeGreaterThan(fxF16.fragment.length)
 
-      // On dry worlds all three tags use exactly the same air as the untagged material.
+      // On dry worlds every tag takes the same air as the untagged material, read from the volume.
       for (const mesh of [fullMesh, underMesh, vehMesh, fxMesh]) {
         const dry = buildWithFog(mesh, THREE.WGSLNodeBuilder, true, null)
         expect(shaderScopeErrors(dry.vertex, dry.fragment, "wgsl")).toEqual([])
-        expect(dry.usesFogBankMap).toBe(true)
+        expect(dry.usesFogBankMap).toBe(mesh === fullMesh)
       }
     } finally {
       geo.dispose()
@@ -280,7 +287,8 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
         for (const [label, mesh] of [['cave-rock', caveMesh], ['architectural-solid', archMesh]] as const) {
           const shader = buildWithFog(mesh, THREE.WGSLNodeBuilder, true, 'water')
           expect(shaderScopeErrors(shader.vertex, shader.fragment, 'wgsl'), label).toEqual([])
-          expect(shader.usesFogBankMap, label).toBe(true)
+          // Cave walls keep the per-pixel air; a monument reads the air volume (#771).
+          expect(shader.usesFogBankMap, label).toBe(label === 'cave-rock')
           expect(shader.fragment).toContain('applyCausticF16')
         }
       } finally {

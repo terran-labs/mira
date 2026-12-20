@@ -1299,13 +1299,13 @@ export function cloudVolumeStrata(
                 radiance.addAssign(l.rgb.mul(transmission))
                 transmission.mulAssign(float(1).sub(l.a))
               }
-              Loop(3, ({ i: stage }) => {
+              Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'stage' } as never, ({ stage }: N) => {
                 If(stage.equal(1), () => {
                   behind(vec4(inlineDeck.rgb.mul(cloudOpacityNode(inlineDeck.a, seenFrom).div(inlineDeck.a.max(1e-5))), cloudOpacityNode(inlineDeck.a, seenFrom)))
                 }).Else(() => {
                   const isFront = stage.equal(0).toVar()
                   If(isFront.or(transmission.greaterThan(0.02)), () => {
-                    Loop(2, ({ i: si }) => {
+                    Loop({ start: 0, end: 2, type: 'int', condition: '<', name: 'si' } as never, ({ si }: N) => {
                       const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
                       If(wantMid, () => {
                         const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
@@ -1521,7 +1521,7 @@ export function cloudVolumeStrata(
           const gather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55).toVar()
           const stepIndex = float(0).toVar()
           const along = start.toVar()
-          Loop(marchStepsU, () => {
+          Loop({ start: 0, end: marchStepsU, type: 'int', condition: '<', name: 'marchStep' } as never, () => {
             // What is left to see through is under a fiftieth: nothing behind shows.
             If(transmission.lessThan(0.02), () => { Break() })
             const u = stepIndex.add(jitter).mul(invMarchStepsU).toVar()
@@ -1559,7 +1559,7 @@ export function cloudVolumeStrata(
                   const thin = rho.lessThan(0.015).toVar()
                   const deep = transmission.lessThanEqual(0.25).toVar()
                   const tapCount = select(thin, int(1), select(deep, int(2), int(3))).toVar()
-                  Loop(tapCount, ({ i: ti }) => {
+                  Loop({ start: 0, end: tapCount, type: 'int', condition: '<', name: 'ti' } as never, ({ ti }: N) => {
                     const off = select(thin, v1, select(ti.equal(0), v0, select(ti.equal(1), v1, v2)))
                     const share = select(thin, float(s0 + s1 + s2), select(ti.equal(0), float(s0), select(ti.equal(1), float(s1), float(s2))))
                     gathered.addAssign(sampleDensityCoarse(point.add(off), float(0)).x.mul(share))
@@ -1571,7 +1571,7 @@ export function cloudVolumeStrata(
                   const [[v0, s0], [v1, s1]] = lightTapVecs
                   const both = rho.greaterThanEqual(0.015).and(transmission.greaterThan(0.25)).toVar()
                   const tapCount = select(both, int(2), int(1)).toVar()
-                  Loop(tapCount, ({ i: ti }) => {
+                  Loop({ start: 0, end: tapCount, type: 'int', condition: '<', name: 'ti' } as never, ({ ti }: N) => {
                     const off = select(ti.equal(0), v0, v1)
                     const share = select(both, select(ti.equal(0), float(s0), float(s1)), float(s0 + s1))
                     gathered.addAssign(sampleDensityCoarse(point.add(off), float(0)).x.mul(share))
@@ -1674,13 +1674,13 @@ export function cloudVolumeStrata(
           // Stage 1: volumetric low deck march (emitted once in WGSL).
           // Stage 2: shells behind the deck (mid then cirrus when camera is below, if transmission > 0.02).
           const hasShells = midHits!.or(cirrusHits!).toVar()
-          Loop(3, ({ i: stage }) => {
+          Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'stage' } as never, ({ stage }: N) => {
             If(stage.equal(1), () => {
               runDeck()
             }).Else(() => {
               const isFront = stage.equal(0).toVar()
               If(hasShells.and(isFront.or(transmission.greaterThan(0.02))), () => {
-                Loop(2, ({ i: si }) => {
+                Loop({ start: 0, end: 2, type: 'int', condition: '<', name: 'si' } as never, ({ si }: N) => {
                   const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
                   If(wantMid, () => {
                     const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
