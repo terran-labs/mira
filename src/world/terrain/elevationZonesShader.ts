@@ -3,7 +3,7 @@
  * granite shading can read them instead of repeating the bands), where snow and glacial ice lie, and their colour.
  * Live client settings tune only how the ground looks; tree placement reads the fixed bands in elevationZones.ts.
  */
-import { Fn, If, Loop, float, floor, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, float, floor, max, min, mix, mx_noise_float, select, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
@@ -332,10 +332,14 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
         if (cells) {
           // Angular talus blocks about two metres across (1.5 to 3 m as the cells jitter), each its own tone, lit on
           // one face and shadowed on the other, with dark crevices between: rock-fall debris that reads at 40 to 80 m.
+          // Rubble, not paving: most cells hold one block, rounded and sized by the cell's own number (about 1.3 to
+          // 2.3 m across), sitting in darker gravel and fines; a quarter of cells hold only gravel.
           const c = vec4(stoneCells(xz, float(2.1)))
-          const crevice = smoothstep(0.08, 0.3, c.y)
-          gaps.assign(mix(float(1), crevice.mul(c.z.mul(0.45).add(0.65)), near))
-          lit.assign(c.w.mul(near).mul(crevice))
+          const radius = c.z.mul(0.46).add(0.66)
+          const block = float(1).sub(smoothstep(radius.mul(0.72), radius, c.x)).mul(smoothstep(0.03, 0.14, c.y))
+            .mul(step(0.25, c.z)).toVar()
+          gaps.assign(mix(float(1), mix(float(0.42), c.z.mul(0.4).add(0.72), block), near))
+          lit.assign(c.w.mul(near).mul(block))
         } else {
           // Lean tiers: one noise tap, softer.
           const stones = mx_noise_float(xz.mul(1.05).add(vec2(5.3, float(fine).mul(0.25))))
@@ -349,7 +353,7 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
       // Runnels: the dark grooves between streaks, where finer debris and water run.
       col.assign(col.mul(float(1).sub(runnels.mul(0.45))))
       // Sunlit and shadowed faces of the blocks.
-      col.assign(col.mul(float(1).add(lit.mul(0.35))))
+      col.assign(col.mul(float(1).add(lit.mul(0.5))))
       // A little lichen on stones that have lain longest: the gentle fell-field more than live scree.
       col.assign(mix(col, vec3(0.34, 0.33, 0.24), smoothstep(0.35, 0.8, blocks).mul(float(1).sub(steep)).mul(0.35)))
     })
