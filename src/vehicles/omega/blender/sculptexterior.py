@@ -346,16 +346,21 @@ def side_panel(size, traces, side, name, start, end, handle=None, front=False,
                  + list(reversed(rings[0][1:-1])))
     inset = base.loop([(x - side * .042, y, z) for x, y, z in
                        (base.points[i] for i in perimeter)])
-    # A triangulated back follows the same grids; the side elevation is concave
-    # around the opening, so closing it with a single planar polygon is unsafe.
+    # Follow the arch and belt at full resolution. Between their inner rails,
+    # the hidden back only needs one face per station and the full end returns.
     backing = dict(zip(perimeter, inset))
+    inner_rows = (1, len(fractions) - 2)
     for ring in rings[1:-1]:
-        interior = ring[1:-1]
+        interior = [ring[j] for j in inner_rows]
         backing.update(zip(interior, base.loop(
             [(x - side * .042, y, z) for x, y, z in (base.points[i] for i in interior)])))
-    for a, b in zip(rings, rings[1:]):
-        for j in range(len(fractions) - 1):
-            base.face([backing[i] for i in (a[j], a[j + 1], b[j + 1], b[j])], "matte")
+    low, high = inner_rows
+    for i, (a, b) in enumerate(zip(rings, rings[1:])):
+        first = a[low:high + 1] if i == 0 else [a[low], a[high]]
+        last = b[low:high + 1] if i == len(rings) - 2 else [b[low], b[high]]
+        for face in ((a[0], a[low], b[low], b[0]), first + last[::-1],
+                     (a[high], a[-1], b[-1], b[high])):
+            base.face([backing[j] for j in face], "matte")
     base.band(perimeter, inset, "matte")
     base.emit("body", name)
 
@@ -369,12 +374,12 @@ def side_panel(size, traces, side, name, start, end, handle=None, front=False,
             [(side * (x + dx), y + dy, z + dz)
              for dy, dz in chamfered_rect(w, h, .009)]
             for w, h, dx in section
-        ], ("matte", "gloss", "paint"))
+        ], ("matte", "paint", "paint"))
 
 
 def door_pull(solid, side, opening):
     corners = [solid.points[i] for i in opening]
-    centre = tuple(sum(p[axis] for p in corners) / 4 for axis in range(3))
+    centre = tuple(sum(p[axis] for p in corners) / len(corners) for axis in range(3))
     loops = [opening]
     for width, height, depth in ((.98, .86, .003), (.89, .68, .010), (.77, .54, .033)):
         loops.append(solid.loop([
@@ -382,7 +387,7 @@ def door_pull(solid, side, opening):
              mix(centre[1], y, width), mix(centre[2], z, height))
             for x, y, z in corners
         ]))
-    for a, b, role in zip(loops, loops[1:], ("paint", "paint", "gloss")):
+    for a, b, role in zip(loops, loops[1:], ("paint", "gloss", "matte")):
         solid.band(a, b, role)
     solid.face(loops[-1], "matte")
 
@@ -501,7 +506,7 @@ def wheel_surround(size, trace, side, name, front):
             )
         ])
     sweep("body", name + "_flare", rings,
-          ("matte", "gloss", "gloss", "gloss", "accent", "accent", "matte", "matte", "matte"))
+          ("matte", "matte", "gloss", "matte", "matte", "matte", "matte", "matte", "matte"))
 
     # A deep, black roof for each wheel well. Raise the inboard return clear
     # of the swept tyre crown before it reaches the frame.
@@ -521,7 +526,7 @@ def tread_pad(group, name, cx, cy, z, half_x, half_y, axis="x"):
     loft(group, name, [plate(half_x - .006, half_y - .006, -.012),
                        plate(half_x, half_y, -.005),
                        plate(half_x - .008, half_y - .008, 0)],
-         ("accent", "gloss", "matte"))
+         ("matte", "matte", "matte"))
     # Local cast rubber ribs stop inside the chamfer; their own short facets
     # make them show up even on the lowest material tier.
     along, across = (half_y, half_x) if axis == "x" else (half_x, half_y)
@@ -552,8 +557,8 @@ def rocker(size, traces, side, name):
             (1.113, -.532), (1.100, -.558), (1.064, -.568), (.820, -.551),
         )])
     sweep("body", name + "_rock_slider", rings, (
-        "matte", "accent", "gloss", "accent", "matte", "matte", "gloss",
-        "accent", "gloss", "matte", "matte", "matte",
+        "matte", "matte", "gloss", "matte", "matte", "matte", "matte",
+        "matte", "matte", "matte", "matte", "matte",
     ))
 
     for i, (a, b) in enumerate(((start + .105, (start + end) * .5 - .053),
@@ -607,7 +612,7 @@ def underbody(size):
                       (w - .027, y, z + .008), (w, y, z + .060),
                       (w - .028, y, z + .125), (-w + .028, y, z + .125)])
     sweep("body", "undertray", rings,
-          ("matte", "accent", "matte", "accent", "matte", "matte", "matte", "matte"))
+          ("matte",) * 8)
 
 
 def tailgate():
@@ -635,56 +640,42 @@ def tailgate():
 
 
 def spare():
-    # Horizontal tooling rows let the wide recessed shelf have its own sharp
-    # upper edge, scooped lower wall, and dark top/bottom cap breaks.
+    # The painted dish rolls away from its crown into a dark radial shoulder.
+    # The lower shelf and camera recess are cut directly into the dish.
     radius = .429
-    cols = (-1, -.95, -.83, -.64, -.45, -.17, 0,
-            .17, .45, .64, .83, .95, 1)
+    cols = (-1, -.95, -.83, -.64, -.45, -.12, 0,
+            .12, .45, .64, .83, .95, 1)
     rows = (
-        (-.994, -.306, 0, "gloss"),
-        (-.957, -.335, 0, "gloss"),
-        (-.882, -.344, 0, "gloss"),
-        (-.793, -.348, .004, "paint"),
-        (-.694, -.349, .007, "paint"),
-        (-.507, -.348, .030, "paint"),
-        (-.352, -.348, .060, "paint"),
-        (-.219, -.349, .090, "paint"),
-        (-.128, SPARE_REAR_DEPTH, .108, "paint"),
-        (-.071, SPARE_REAR_DEPTH, .087, "matte"),
-        (-.040, -.349, .020, "paint"),
-        (-.010, -.349, .000, "paint"),
-        (.216, -.349, 0, "paint"),
-        (.331, -.349, 0, "paint"),
-        (.445, -.348, 0, "paint"),
-        (.666, -.348, 0, "gloss"),
-        (.793, -.345, 0, "gloss"),
-        (.926, -.334, 0, "gloss"),
-        (.994, -.306, 0, "gloss"),
+        (-.994, -.311, 0), (-.957, -.326, 0), (-.882, -.334, 0),
+        (-.793, -.339, 0), (-.694, -.342, .004), (-.507, -.345, .021),
+        (-.352, -.347, .047), (-.219, -.349, .070), (-.128, -.350, .077),
+        (-.071, -.350, .056), (-.032, -.350, .026), (.025, SPARE_REAR_DEPTH, 0),
+        (.216, SPARE_REAR_DEPTH, 0), (.331, -.348, 0), (.445, -.344, 0),
+        (.666, -.340, 0), (.793, -.336, 0), (.926, -.326, 0), (.994, -.311, 0),
     )
     solid = Solid()
     rings = []
-    for height, depth, scoop, _ in rows:
+    for height, depth, scoop in rows:
         span = radius * sqrt(1 - height ** 2)
         points = []
         for u in cols:
             fade = clamp((.95 - abs(u)) / .40)
             shelf = fade * fade * (3 - 2 * fade)
-            split = clamp((.61 - abs(u)) / .23)
-            centre_cut = .027 * split if height == -.793 else -.031 * split if height == .666 else 0
-            # The shelf is widest just below its upper edge. Its ends fade
-            # into the face along a short rim carried by the last two columns.
-            points.append((span * u, GATE + depth + scoop * shelf,
-                           SPARE_HEIGHT + radius * height + centre_cut))
+            roll = .022 * u * u * (1 - height * height)
+            points.append((span * u, GATE + depth + roll + scoop * shelf,
+                           SPARE_HEIGHT + radius * height))
         rings.append(solid.loop(points))
 
+    camera_row = 10
+    centre_col = len(cols) // 2
     for i, (a, b) in enumerate(zip(rings, rings[1:])):
         for j in range(len(cols) - 1):
-            role = rows[i][3]
-            if role == "matte" and max(abs(cols[j]), abs(cols[j + 1])) > .8:
-                role = "paint"
-            solid.face((a[j], b[j], b[j + 1], a[j + 1]), role, smooth=role != "matte")
-            if rows[i][0] == -.010 and max(abs(cols[j]), abs(cols[j + 1])) <= .83:
-                solid.crease(a[j], a[j + 1])
+            if i == camera_row and j in (centre_col - 1, centre_col):
+                continue
+            solid.face((a[j], b[j], b[j + 1], a[j + 1]), "paint", smooth=True)
+    a, b = rings[camera_row:camera_row + 2]
+    camera_pocket(solid, a[centre_col - 1:centre_col + 2]
+                  + b[centre_col - 1:centre_col + 2][::-1])
     perimeter = ([r[0] for r in rings] + rings[-1][1:]
                  + [r[-1] for r in reversed(rings[:-1])]
                  + list(reversed(rings[0][1:-1])))
@@ -692,14 +683,17 @@ def spare():
     for r, depth in ((.440, -.298), (.447, -.278), (.447, -.168),
                      (.440, -.086), (.406, -.045), (.361, -.014)):
         band = []
-        for i in perimeter:
+        for station, i in enumerate(perimeter):
             x, _, z = solid.points[i]
             dz = z - SPARE_HEIGHT
-            scale = r / hypot(x, dz)
+            # Shallow moulded relief on the visible sidewall. Keep its
+            # maximum radius on the two neighboring full-radius rails.
+            texture = .0016 * (station % 2) if depth == -.086 else 0
+            scale = (r - texture) / hypot(x, dz)
             band.append((x * scale, GATE + depth, SPARE_HEIGHT + dz * scale))
         shoulders.append(solid.loop(band))
     for i, (a, b) in enumerate(zip(shoulders, shoulders[1:])):
-        solid.band(a, b, "gloss" if i < 2 else "matte", smooth=True)
+        solid.band(a, b, "gloss" if i == 0 else "matte", smooth=True)
     for a, b in zip(perimeter, perimeter[1:] + perimeter[:1]):
         solid.crease(a, b)
     solid.face(reversed(shoulders[-1]), "matte")
@@ -712,14 +706,22 @@ def spare():
                             (.123, .149, .035))
     ], ("matte", "gloss"))
 
-    # Finger space under the shelf, with the pull recessed well ahead of the
-    # surrounding face so the shelf reads as a scoop from outside the truck.
-    loft("rear", "spare_recess_pull", [
-        [(x, GATE + depth, SPARE_HEIGHT - .079 + z)
-         for x, z in chamfered_rect(w, h, .012)]
-        for w, h, depth in ((.090, .024, -.259), (.087, .021, -.276),
-                            (.078, .017, -.287))
-    ], ("gloss", "matte"))
+
+def camera_pocket(solid, opening):
+    outline = [solid.points[i] for i in opening]
+    mid = tuple(sum(point[axis] for point in outline) / len(outline) for axis in range(3))
+    previous = opening
+    for width, height, depth, role in (
+        (.88, .91, .003, "paint"), (.55, .74, .025, "matte"),
+        (.40, .57, .027, "matte"),
+    ):
+        loop = solid.loop([
+            (mix(mid[0], x, width), mix(mid[1], y, height) + depth, mix(mid[2], z, height))
+            for x, y, z in outline
+        ])
+        solid.band(previous, loop, role, smooth=role == "paint")
+        previous = loop
+    solid.face(previous, "gloss")
 
 
 def rear_bumper(size, trace):
@@ -735,8 +737,8 @@ def rear_bumper(size, trace):
                 (.043, -.342), (.067, -.397), (.126, -.428), (.191, -.379),
             )])
         sweep("rear", name + "_center_step", rings,
-              ("matte", "gloss", "gloss", "accent", "matte", "accent",
-               "gloss", "matte", "matte", "matte"))
+              ("matte", "gloss", "matte", "matte", "matte", "matte",
+               "matte", "matte", "matte", "matte"))
         tread_pad("rear", name + "_bumper_tread", sign * .376, rear + .087,
                   -.168, .172, .052, axis="y")
 
@@ -776,8 +778,8 @@ def rear_bumper(size, trace):
                 section.append((sign * (x + dx), y, z + .038 * t * max(0, -z / .44)))
             rings.append(corner.loop(section))
 
-        roles = ("matte", "gloss", "accent", "accent", "accent",
-                 "gloss", "accent", "matte", "matte", "matte")
+        roles = ("matte", "gloss", "matte", "matte", "matte",
+                 "matte", "matte", "matte", "matte", "matte")
         corner.face(rings[0], "matte")
         for i, (a, b) in enumerate(zip(rings, rings[1:])):
             for j, role in enumerate(roles):
@@ -797,7 +799,7 @@ def rear_bumper(size, trace):
 def reflector(solid, outer, side):
     centre = tuple(sum(solid.points[i][axis] for i in outer) / 4 for axis in range(3))
     a = outer
-    for scale, setback, role in ((.90, .003, "accent"), (.74, .011, "gloss"),
+    for scale, setback, role in ((.90, .003, "matte"), (.74, .011, "gloss"),
                                   (.69, .014, "matte")):
         b = solid.loop([(mix(centre[0], x, scale) - side * setback * .69,
                          mix(centre[1], y, scale) + setback * .70,
