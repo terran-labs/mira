@@ -51,6 +51,22 @@ const fullScreen = /*@__PURE__*/ vec4(
 
 let rendererState: unknown
 
+/** Off-centre shift, in NDC, below which two projections share one fill: a cell is 1/16 of NDC across. */
+const JITTER_TOLERANCE = 0.01
+/**
+ * The same projection but for a sub-pixel off-centre jitter (elements 8 and 9: TAAU's view
+ * offset on the scene pass, absent on Ride view's hull pass), which moves the view by far less
+ * than a cell. A real change of field of view, aspect or near plane still refills.
+ */
+function sameProjection(a: THREE.Matrix4, b: THREE.Matrix4): boolean {
+  const x = a.elements, y = b.elements
+  for (let i = 0; i < 16; i++) {
+    if (i === 8 || i === 9) { if (Math.abs(x[i] - y[i]) > JITTER_TOLERANCE) return false }
+    else if (x[i] !== y[i]) return false
+  }
+  return true
+}
+
 /**
  * What the volumes did, for tools and Diagnostics (window.mira.airVolume): fills so far, the
  * fills and distinct cameras in the last frame, and the volume last made.
@@ -155,7 +171,7 @@ export class AirVolume {
   fill(renderer: THREE.WebGPURenderer | null, camera: THREE.Camera | null, frame: number, force = false): void {
     if (!renderer || !camera) return
     if (!force && frame === this.filledFrame && camera === this.filledCamera
-      && this.filledView.equals(camera.matrixWorldInverse) && this.filledProjection.equals(camera.projectionMatrix)) return
+      && this.filledView.equals(camera.matrixWorldInverse) && sameProjection(this.filledProjection, camera.projectionMatrix)) return
     this.filledFrame = frame; this.filledCamera = camera
     this.filledView.copy(camera.matrixWorldInverse); this.filledProjection.copy(camera.projectionMatrix)
     rendererState = THREE.RendererUtils.resetRendererState(renderer, rendererState as never)

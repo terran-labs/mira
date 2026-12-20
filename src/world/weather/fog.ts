@@ -671,6 +671,7 @@ export function usesAirVolume(material: N): boolean {
   if (!ud || ud.airVolume === false) return false
   // The set the cheap fog tiers covered before #743: tagged props and vehicles, and every unlit
   // sprite, ribbon, beam and point (particles, sparks, smoke, spray, glows).
+  // (PointsNodeMaterial extends SpriteNodeMaterial, so the points test only names it.)
   return ud.leanFog === 'vehicle' || ud.leanFog === 'fx' || ud.leanFog === 'underwater'
     || Boolean(material.isSpriteNodeMaterial || material.isMeshBasicNodeMaterial || material.isMeshBasicMaterial || material.isPointsNodeMaterial)
 }
