@@ -129,8 +129,10 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
       // the two triangles of a diamond share, so they split together and the mesh stays conforming;
       // then raised to the children's. Martini's own midpoint error is not a bound on sheer walls
       // (measured 8.5 to 12 m at an 8 m level on Sierra), this is.
+      const numParentTri = numTri - numSmallest
+      const numPropagateTri = numParentTri - (numSmallest >> 1)
       errors.fill(0)
-      for (let i = numTri - 1; i >= 0; i--) {
+      for (let i = numParentTri - 1; i >= 0; i--) {
         const ax = coords[i * 4], ay = coords[i * 4 + 1], bx = coords[i * 4 + 2], by = coords[i * 4 + 3]
         const mx = (ax + bx) >> 1, my = (ay + by) >> 1
         const cx = mx + my - ay, cy = my + ax - mx
@@ -139,7 +141,9 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         const e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
           ? Infinity : triangleError(local, size, ax, ay, bx, by, cx, cy)
         if (e > errors[mid]) errors[mid] = e
-        if (i < numSmallest) continue
+        // Only triangles with i < numPropagateTri have splittable children whose midpoints land on
+        // integer grid nodes; propagating from them keeps Martini's hierarchy monotonic (0 T-junctions).
+        if (i >= numPropagateTri) continue
         const lc = ((ay + cy) >> 1) * size + ((ax + cx) >> 1), rc = ((by + cy) >> 1) * size + ((bx + cx) >> 1)
         errors[mid] = Math.max(errors[mid], errors[lc], errors[rc])
       }
@@ -230,7 +234,8 @@ function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array,
     positions[v * 3] = x * cell; positions[v * 3 + 1] = local[y * size + x]; positions[v * 3 + 2] = y * cell
     frame[v * 4] = n[0]; frame[v * 4 + 1] = n[1]; frame[v * 4 + 2] = n[2]; frame[v * 4 + 3] = FULL_SHARE
   }
-  const depth = bound * 2 + 2
+  // Drop skirts below the worst vertical step across an adjacent 2x-coarser chunk (bound + 2*bound).
+  const depth = bound * 4 + 4
   const out = tris.slice()
   let s = baseCount
   for (const [a, b] of border) {

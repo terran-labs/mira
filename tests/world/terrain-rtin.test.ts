@@ -74,6 +74,35 @@ describe('far terrain RTIN chunks (#762)', () => {
     })
   }
 
+  it('produces a conforming mesh with zero interior T-junction edges at every level (#762)', () => {
+    const data = world('alpine', 373048)
+    const build = buildRtinChunks(data)
+    const span = CHUNK_CELLS * data.cell
+    for (const chunk of build.chunks) {
+      for (const level of chunk.levels) {
+        const p = level.positions, idx = level.indices
+        const edges = new Set<string>()
+        for (let t = 0; t < idx.length; t += 3) {
+          const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+          const area = Math.abs((p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[b + 2] - p[a + 2]) * (p[c] - p[a]))
+          if (area < 1e-6) continue
+          const pts = [[p[a], p[a + 2]], [p[b], p[b + 2]], [p[c], p[c + 2]]]
+          for (let e = 0; e < 3; e++) {
+            const [ax, az] = pts[e], [bx, bz] = pts[(e + 1) % 3]
+            if ((ax === bx && (ax === 0 || ax === span)) || (az === bz && (az === 0 || az === span))) continue
+            edges.add(`${ax},${az}->${bx},${bz}`)
+          }
+        }
+        let unmatched = 0
+        for (const k of edges) {
+          const [u, v] = k.split('->')
+          if (!edges.has(`${v}->${u}`)) unmatched++
+        }
+        expect(unmatched, `chunk ${chunk.ci},${chunk.cj} bound ${level.bound}m interior T-junctions`).toBe(0)
+      }
+    }
+  })
+
   it('draws a chunk image over every point of the camera\'s half-tile square, across the wrap', () => {
     // The tile's chunk grid along one axis; any eye; every point of [eye - size/2, eye + size/2]
     // lies in some drawn image, and no two images of one chunk are drawn at the same place.
