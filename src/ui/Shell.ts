@@ -3866,14 +3866,6 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
-      enterBase: recipe => {
-        if (this.selectedBiome?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||
-            this.openingPublicWorld || this.biomeEntryPending || this.dropping) return
-        // The directory lists occupied worlds. A planet's standard room can
-        // be empty, so use its normal galaxy drop without claiming a new room.
-        banner.close(false)
-        this.tapWorld(recipe)
-      },
       newWorld: recipe => {
         const selected = this.selectedBiome
         if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||

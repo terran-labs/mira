@@ -16,6 +16,10 @@ export const lobbyZoom = defineParam({ ...P, id: 'lobby.zoom', lobbyGroup: 'Came
 /** The same on a phone held upright, where the wordmark and the inner planets must stay on screen. */
 export const lobbyZoomPortrait = defineParam({ ...P, id: 'lobby.zoomPortrait', lobbyGroup: 'Camera', label: 'Lobby default zoom on a portrait phone', default: 0.68, min: 0.4, max: 1.5, step: 0.01 })
 export const detailsPanShare = defineParam({ ...P, id: 'lobby.detailsPanShare', lobbyGroup: 'Camera', label: 'Galaxy pan as a share of the open details panel height', default: 0.12, min: 0, max: 0.3, step: 0.01 })
+/** Minimum upward shift of the Sun and system when a bottom planet banner is open (share of screen height, #779). */
+export const detailsLiftMin = defineParam({ ...P, id: 'lobby.detailsLiftMin', lobbyGroup: 'Camera', label: 'Galaxy minimum upward shift when a planet card is open (share of screen height)', default: 0.22, min: 0, max: 0.35, step: 0.01 })
+/** Seconds for lobby camera framing, selection, and pan transitions to settle within 1% on a C2 spring (#779). */
+export const cameraEaseTime = defineParam({ ...P, id: 'lobby.cameraEaseTime', lobbyGroup: 'Camera', label: 'Lobby camera: seconds to glide smoothly between views', default: 1.55, min: 0.4, max: 4, step: 0.05 })
 /** Seconds without input before the view starts back to its default. */
 export const returnDelay = defineParam({ ...P, id: 'lobby.returnDelay', lobbyGroup: 'Camera', label: 'Lobby view: seconds before it returns to rest', default: 4, min: 0, max: 60, step: 0.5 })
 /**
@@ -60,9 +64,10 @@ export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)
 
 /** Make room for the details card without pushing the globes into the wordmark or safe area. */
 export function lobbyDetailsPan(height: number, panelTop: number, sceneTop: number, sceneBottom: number,
-  usableTop: number, markHeight: number, sideRail: boolean): number {
+  usableTop: number, markHeight: number, sideRail: boolean, alreadyLifted = 0): number {
   const breathingRoom = Math.max(0, height - panelTop) * detailsPanShare.value
-  const panelClearance = sideRail ? 0 : sceneBottom + 16 - panelTop
+  const desiredLift = sideRail ? 0 : Math.max(0, height * detailsLiftMin.value - Math.max(0, alreadyLifted))
+  const panelClearance = sideRail ? 0 : Math.max(sceneBottom + 24 - panelTop, desiredLift)
   // The name sits halfway from the upper inset to the highest visible limb.
   const headroom = sceneTop - usableTop - markHeight - 12
   return Math.max(0, Math.min(headroom, Math.max(breathingRoom, panelClearance)))
