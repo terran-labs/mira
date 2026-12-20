@@ -32,7 +32,7 @@ import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { trimTint } from '../skins/trimTint'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
-export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff160f } as const
+export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
 
 /** The body's size, metres: length, width and height of the 4x4, how much longer the 6x6 is, and the ground under the origin. */
 export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: -0.95, wheelRadius: 0.47, wheelWidth: 0.34, track: 0.93 } as const
@@ -65,14 +65,15 @@ export interface OmegaLodWheels { radius: number; width: number; hubX: number; h
 export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaLodWheels }
 /**
  * Headlamp, tail lamp, and roof clearance marker light (#537).
- * The headlamp DRL clears the HDR bloom threshold in daylight. The tail guide
- * runs dimmer so braking still leaves the dark recess and pale blade visible.
+ * HEAD_DRL (~13.5) clears the HDR bloom threshold in daylight; TAIL_IDLE (8.5) and AMBER_MARKER
+ * (6.5) cast tasteful ruby/amber halos at dusk, night, and dark underwater depths through the
+ * chroma-aware soft knee; TAIL_BRAKE (18.0) flares noticeably brighter and wider when braking.
  */
 export const OMEGA_LAMP_EMISSIVE = {
   headDrl: 13.5,
   headGlow: 16.5,
-  tailIdle: 3.2,
-  tailBrake: 7.2,
+  tailIdle: 8.5,
+  tailBrake: 18.0,
   amberMarker: 6.5,
 } as const
 const HEAD_DRL = OMEGA_LAMP_EMISSIVE.headDrl
@@ -80,6 +81,9 @@ const HEAD_GLOW = OMEGA_LAMP_EMISSIVE.headGlow
 const TAIL_IDLE = OMEGA_LAMP_EMISSIVE.tailIdle
 const TAIL_BRAKE = OMEGA_LAMP_EMISSIVE.tailBrake
 const AMBER_MARKER = OMEGA_LAMP_EMISSIVE.amberMarker
+const TAIL_GUIDE_GLOW = 0xff160f
+const TAIL_GUIDE_IDLE = 3.2
+const TAIL_GUIDE_BRAKE = 7.2
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
@@ -123,6 +127,7 @@ export class OmegaBody {
   private readonly hook: T.MeshStandardMaterial
   private readonly head: T.MeshStandardMaterial
   private readonly tail: T.MeshStandardMaterial
+  private tailGuideLevel = 0
   /** The close build's parts, and the two distant builds (PATTERN.md rule 4). The sculpted meshes replace both (attachGlb). */
   private near: T.Object3D[]
   private far: readonly [T.Group, T.Group]
@@ -417,16 +422,17 @@ export class OmegaBody {
       const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
       const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER }); amber.name = 'amber'
-      // The red returns and reflectors only catch scene light. The perimeter
-      // uses the separate tail material driven by setLights.
+      // The returns and reflectors only catch scene light. The guide has a
+      // dark lens colour even when its red emitter is off.
       const ruby = craftMaterial('trim', 0x580b15, { roughness: 0.25, metalness: 0.12 }); ruby.name = 'ruby'
-      const tailblade = craftMaterial('trim', 0xb5ae9c, { roughness: 0.36 }); tailblade.name = 'tailblade'
+      const tailguide = craftMaterial('lamp', 0x33090e, { roughness: 0.24, glow: TAIL_GUIDE_GLOW, glowStrength: 1 }); tailguide.name = 'tailguide'
+      tailguide.emissive.multiplyScalar(this.tailGuideLevel)
       // A door mirror's face: bright, reflective metal.
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, lodTyre: this.lodTyre, wheel,
-        trimlight, bronze, screen, mirror, ruby, tailblade,
+        trimlight, bronze, screen, mirror, ruby, tailguide,
       }
       this.applyTrim()
     }
@@ -471,7 +477,7 @@ export class OmegaBody {
     // Static tailgate spare tyre uses lodTyre so Omega's merged body reuses pooled merged16|p while
     // rolling wheels keep full procedural tyre bump via glbMaterial('tyre') (#151).
     const bodyMap = (name: string) => name === 'tyre' ? this.lodTyre : map(name)
-    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
+    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber, this.palette!.tailguide])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => {
       if (o instanceof T.Mesh) {
         const lit = !unlit.has(o.material as T.Material)
@@ -770,8 +776,10 @@ export class OmegaBody {
     const dark = Math.max(night, headLevel)
     const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
     this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)
-    if (this.palette?.amber) {
+    this.tailGuideLevel = braking ? TAIL_GUIDE_BRAKE : headlights ? TAIL_GUIDE_IDLE * dark : 0
+    if (this.palette) {
       this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
+      this.palette.tailguide.emissive.setHex(TAIL_GUIDE_GLOW).multiplyScalar(this.tailGuideLevel)
     }
   }
 

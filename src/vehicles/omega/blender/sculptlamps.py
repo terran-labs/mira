@@ -25,8 +25,8 @@ ROLES = {
     "matte": "tail_pocket",
     "gloss": "tail_lens",
     "ruby": "tail_reflectors",
-    "tail": "tail_perimeter",
-    "tailblade": "tail_blade",
+    "tailguide": "tail_perimeter",
+    "silver": "tail_blade",
 }
 
 
@@ -197,11 +197,11 @@ def _optics(face):
     rings = [_guide_loop(inset, depth) for inset, depth in (
         (0, 0.001), (0.002, 0.011), (0.0085, 0.014), (0.015, 0.011), (0.017, 0.001),
     )]
-    for role, a, b in zip(("ruby", "tail", "ruby", "ruby", "ruby"), rings, rings[1:] + rings[:1]):
+    for role, a, b in zip(("ruby", "tailguide", "ruby", "ruby", "ruby"), rings, rings[1:] + rings[:1]):
         _band(face, role, a, b)
 
-    _inlay(face, "tailblade", _rect(0.800, 0.808, 0.155, 0.378), 0.001, 0.009)
-    _inlay(face, "tailblade", _rect(0.777, 0.831, 0.117, 0.128), 0.001, 0.008)
+    _inlay(face, "silver", _rect(0.800, 0.808, 0.155, 0.378), 0.001, 0.009)
+    _inlay(face, "silver", _rect(0.777, 0.831, 0.117, 0.128), 0.001, 0.008)
 
     # A separate side retroreflector follows the corner without brake emission.
     u = SIDE_START - 0.035
