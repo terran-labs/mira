@@ -36,7 +36,7 @@ def mesh(name, points, faces, smooth=(), uv=None):
     bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, data))
 
 
-def loft(name, rings, smooth=False):
+def loft(name, rings, smooth=False, join_coincident=False):
     width = len(rings[0])
     sides = [
         (start + i, start + (i + 1) % width,
@@ -46,8 +46,17 @@ def loft(name, rings, smooth=False):
     ]
     first = tuple(reversed(range(width)))
     last = tuple(range((len(rings) - 1) * width, len(rings) * width))
-    mesh(name, [p for ring in rings for p in ring], [*sides, first, last],
-         range(len(sides)) if smooth else ())
+    points = [p for ring in rings for p in ring]
+    faces = [*sides, first, last]
+    if join_coincident:
+        # The rear shoulder rings end at the original floor vertices up front.
+        # Share those vertices so the transition closes with triangles.
+        unique = list(dict.fromkeys(points))
+        index_of = {point: i for i, point in enumerate(unique)}
+        faces = [tuple(dict.fromkeys(index_of[points[i]] for i in face)) for face in faces]
+        mesh(name, unique, [face for face in faces if len(face) >= 3])
+    else:
+        mesh(name, points, faces, range(len(sides)) if smooth else ())
 
 
 def corners(width, height, bevel):
@@ -90,25 +99,55 @@ def grip(name, points, up, radius):
     loft(name, rings, smooth=True)
 
 
-def structure(rear, behemoth=False):
+def tub_liner(build_id):
     # A folded sill joins a sealed footwell at the front and a shallow cargo pan
     # at the back. The inner floor is the cap of the last ring.
-    liner = []
-    for half, back, front, z, front_half in [
-        (0.790, rear, 1.07, -0.546, 0.560),
-        (0.790, rear, 1.07, 0.439, 0.790),
-        (0.766, rear + 0.022, 1.046, 0.435, 0.766),
-        (0.744, rear + 0.071, 0.980, -0.522, 0.538),
-    ]:
+    behemoth = build_id == "behemoth"
+    leviathan = build_id == "leviathan"
+    rear = -3.58 if leviathan else -2.28
+    # Measured sweep extents, in Blender Y (forward positive). Leviathan's
+    # aft and middle envelopes meet, so both use a single long recess.
+    before, start, end, recess = {
+        "standard": (-0.99, -1.13, None, 0.500),
+        "behemoth": (-0.81, -0.94, None, 0.550),
+        "tracks": (-0.67, -0.77, None, 0.535),
+        "leviathan": (-1.01, -1.13, -3.35, 0.610),
+    }[build_id]
+
+    def ring(half, back, front, z, front_half, rear_half, shoulder=None):
+        # Right side from tail to nose. Match its stations on the other side.
+        lower = z if shoulder is None else shoulder
+        tail_half = rear_half if end is None else half
+        side = [(tail_half, back, lower)]
+        if end is not None:
+            side.append((rear_half, end, lower))
+        side.extend([(rear_half, start, lower), (half, before, z)])
         if behemoth:
-            # Taper both lower front corners behind the steered tire. The
-            # matching upper rings retain the full-width sill and cap the floor.
-            plan = [(-half, back), (half, back), (half, 0.70),
-                    (front_half, front), (-front_half, front), (-half, 0.70)]
-        else:
-            plan = [(-half, back), (half, back), (half, front), (-half, front)]
-        liner.append([(x, y, z) for x, y in plan])
-    loft("tub__cabin__liner", liner)
+            side.append((half, 0.70, z))
+        side.append((front_half, front, z))
+        return side + [(-x, y, height) for x, y, height in reversed(side)]
+
+    outer = (0.790, rear, 1.07, -0.546, 0.560 if behemoth else 0.790)
+    inner = (0.744, rear + 0.071, 0.980, -0.522, 0.538 if behemoth else 0.744)
+    outer_side = [ring(*outer, recess)]
+    inner_side = [ring(*inner, recess - 0.027)]
+    has_shoulder = build_id in ("standard", "tracks")
+    if has_shoulder:
+        # Hold the lower width through the deeper inward swing at mid-height,
+        # then flare to the sill. The forward floor vertices are shared.
+        outer_side.append(ring(*outer, recess, shoulder=-0.230))
+        inner_side.append(ring(*inner, recess - 0.027, shoulder=-0.225))
+    loft("tub__cabin__liner", [
+        *outer_side,
+        ring(0.790, rear, 1.07, 0.439, 0.790, 0.790),
+        ring(0.766, rear + 0.022, 1.046, 0.435, 0.766, 0.766),
+        *reversed(inner_side),
+    ], join_coincident=has_shoulder)
+
+
+def structure(build_id):
+    behemoth = build_id == "behemoth"
+    tub_liner(build_id)
 
     toe_profile = [
         (0.974, -0.525, 0.560), (1.084, -0.525, 0.560),
@@ -362,7 +401,7 @@ def build(build_id: str):
     """Link the interior in the active scene, leaving stock greenhouse and rigs separate."""
     if build_id not in {"standard", "behemoth", "tracks", "leviathan"}:
         raise ValueError(f"Unknown Omega build: {build_id}")
-    structure(-3.58 if build_id == "leviathan" else -2.28, behemoth=build_id == "behemoth")
+    structure(build_id)
     dashboard()
     console()
     doors_and_header()
