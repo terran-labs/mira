@@ -1520,6 +1520,8 @@ class Layer {
   get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0)) }
   /** Slots where something grows, drawn or not (for diagnostics). */
   get planted(): number { return this.activeCount }
+  /** The layer's floor form or kind, so diagnostics can name it. */
+  get name(): string { return this.spec.forestFloor ?? (this.spec.shade ? 'grass' : this.kind) }
 
   /** Filter planet-wide clearance lists once per treadmill block shift instead of per grass cell. */
   private refreshNearClearances(lowX: number, lowZ: number): void {
@@ -2841,11 +2843,12 @@ export class GroundCover implements System {
   }
 
   /** How many plants each layer draws now, and whether every layer has caught up with the camera. */
-  stats(): { drawn: number[]; near: number[]; shapes: number[][]; planted: number[]; settled: boolean } {
+  stats(): { drawn: number[]; near: number[]; shapes: number[][]; planted: number[]; names: string[]; settled: boolean } {
     return {
       drawn: this.layers.map((l) => l.drawn), near: this.layers.map((l) => l.drawnNear),
       shapes: this.layers.map((l) => l.drawnByShape),
       planted: this.layers.map((l) => l.planted),
+      names: this.layers.map((l) => l.name),
       settled: this.layers.every((l) => l.settled),
     }
   }
@@ -3140,9 +3143,8 @@ export class GroundCover implements System {
     const tundraAmount = coverTundra.value
     // The waterline drifts reach six metres up the bank where the level affords the undergrowth
     // (cover.undergrowth 0.7 and up), four on phone Medium.
-    const edgeRise = coverUndergrowth.value >= 0.7 ? 1.8 : 1.3
-    // The waterline grid is 0.6 m; below High it keeps the 0.8 m grid's density, (0.6 / 0.8) squared.
-    const edgeDensity = coverUndergrowth.value >= 0.7 ? 1 : 0.5625
+    // The waterline grid is 0.6 m; below High it is thinned below the 0.8 m grid's density, so phone
+    // Medium's bank count does not rise.
     // Sward patches (#762): a six-metre field shared by the short sward and the taller clumps, so
     // grass gathers into continuous patches with bare soil only between some of them.
     const swardPeriod = Math.max(1, Math.round(data.size / 6))
@@ -3193,6 +3195,9 @@ export class GroundCover implements System {
               // 4 m inland (1.1 m above it on the gentle bank toe), in seeded drifts some twenty to
               // thirty metres long with open lanes to the water between them.
               const rise = ground.y - sea
+              // Read when planting: the level's row may land after the world is rebuilt.
+              const full = coverUndergrowth.value >= 0.7
+              const edgeRise = full ? 1.8 : 1.3, edgeDensity = full ? 1 : 0.2
               if (shore.open || rise > edgeRise || shore.gravel > 0.92) return 0
               const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
               // About three fifths of the shore in drifts, the rest open lanes to the water.
