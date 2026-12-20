@@ -40,7 +40,7 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor } from './conifers/riparianPlanting'
 export { riparianKindFor } from './conifers/riparianPlanting'
 import { ConiferForest, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
-import { coniferAtlas, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
+import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 
@@ -894,7 +894,14 @@ export class Trees implements System {
    */
   private paintConiferAtlas(): THREE.DataTexture {
     // Painted in the tree prep worker while the terrain generated, when it got there (coniferPrep.ts).
-    const texture = coniferAtlas(1, takePreparedAtlas() ?? undefined)
+    // While it is still working, a one-texel stand-in: settleConiferAtlas fills in the real levels
+    // before anything is drawn with it (a texture's image may change freely before its first upload).
+    const prepared = takePreparedAtlas()
+    if (!prepared && conifersPrepPending(!!coniferDeepCrowns.value)) {
+      this.atlasAwaitingPrep = true
+      return coniferAtlas(1, [{ data: new Uint8Array([60, 90, 60, 0]), width: 1, height: 1 }])
+    }
+    const texture = coniferAtlas(1, prepared ?? undefined)
     if (coniferAtlasRes() === 2 && typeof Worker !== 'undefined') {
       try {
         const worker = new Worker(new URL('./conifers/coniferAtlasWorker.ts', import.meta.url), { type: 'module' })
@@ -1067,10 +1074,22 @@ export class Trees implements System {
   /** Conifer slots waiting for the tree prep worker (rebuild). */
   private deferredConifers?: number[]
 
+  /** The atlas is a stand-in until the prep worker answers (paintConiferAtlas). */
+  private atlasAwaitingPrep = false
+
+  /** Put the real needle atlas into the stand-in: the worker's levels if they came, painted here if not. */
+  private settleConiferAtlas(): void {
+    if (!this.atlasAwaitingPrep || !this.coniferAtlasTexture) return
+    this.atlasAwaitingPrep = false
+    replaceAtlasLevels(this.coniferAtlasTexture as THREE.DataTexture, takePreparedAtlas() ?? coniferAtlasLevels(1))
+  }
+
   /** Plant the forest held for the prep worker: with its result if it came, on this thread if not. */
   private plantDeferredConifers(force: boolean): void {
+    if (!force && conifersPrepPending(!!coniferDeepCrowns.value)) return
+    this.settleConiferAtlas()
     const slots = this.deferredConifers
-    if (!slots || (!force && conifersPrepPending(!!coniferDeepCrowns.value))) return
+    if (!slots) return
     this.deferredConifers = undefined
     this.plantConifers(slots)
     this.cullDirty = true
