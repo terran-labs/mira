@@ -1,4 +1,4 @@
-import { Fn, If, Loop, cameraPosition, color, dot, exp, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraPosition, color, dot, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
@@ -102,18 +102,6 @@ export function sierraStone(
     })
     return out
   })().toVar()
-}
-
-/**
- * The face's own across-slope coordinate (#762): a world axis, x for faces looking along z and
- * z for faces looking along x, blended in a narrow band near the diagonal. Continuous, but on a
- * curved dome it folds back on itself and mirrors a pattern into chevrons, so the stain, joint
- * and ledge fields cross-fade two projections instead. Only the (disabled) facets read it.
- */
-function acrossSlope(at: GroundNode, up: GroundNode): GroundNode {
-  const n = vec3(up)
-  const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
-  return mix(float(at.x), float(at.z), smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))))
 }
 
 /**
@@ -284,70 +272,70 @@ export function graniteBlock(p: GroundNode, up: GroundNode, phase: GroundNode, f
   })()
 }
 
-// A cheap hash of a cell's corner, as the zone's broken stones use (elevationZonesShader.ts).
-const facetHash = (g: GroundNode) => sin(vec2(vec2(g).dot(vec2(127.1, 311.7)), vec2(g).dot(vec2(269.5, 183.3)))).mul(43758.5453).fract()
-
 /**
- * Smooth Voronoi facets on the face plane: every cell is a flat facet with its own tilt and
- * tone, and its border blends to its neighbours over `edge` (in cells), so a facet edge is
- * crisp where the pixels resolve it and never a single-pixel step. An online softmin over the
- * nine nearby cells, in one pass. Declared with a layout, so it is emitted once in WGSL however
- * many scales call it. Returns vec3(tilt across, tilt up, tone).
+ * Smooth value noise with its analytic gradient (#762): vec3(value 0 to 1, d/dx, d/dy) at `uv`,
+ * from an integer hash of the four lattice corners and a quintic fade, so the gradient is
+ * continuous everywhere: no cells, no screen derivatives. A layout function, emitted once.
  */
-const facetCells = Fn(([uv, edge]: [GroundNode, GroundNode]) => {
+const smoothNoise = Fn(([uv]: [GroundNode]) => {
   const cell = floor(vec2(uv)).toVar()
-  const fr = vec2(uv).sub(cell).toVar()
-  const k = float(1.5).div(max(float(edge), 0.02)).toVar()
-  const least = float(1e4).toVar(), weight = float(0).toVar(), sum = vec3(0).toVar()
-  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
-      const off = vec2(float(i), float(j))
-      const h = facetHash(cell.add(off)).toVar()
-      const r = off.add(h.mul(0.7).add(0.15)).sub(fr)
-      const d2 = r.dot(r).toVar()
-      If(d2.lessThan(least), () => {
-        const rescale = exp(least.sub(d2).negate().mul(k))
-        sum.mulAssign(rescale); weight.mulAssign(rescale); least.assign(d2)
-      })
-      const w = exp(d2.sub(least).negate().mul(k))
-      const t = facetHash(cell.add(off).add(vec2(17.3, 41.9)))
-      sum.addAssign(vec3(t.x.sub(0.5), t.y.sub(0.5), h.y.sub(0.5)).mul(w))
-      weight.addAssign(w)
-    })
-  })
-  return sum.div(max(weight, 1e-4))
-}, { uv: 'vec2', edge: 'float', return: 'vec3' })
+  const f = vec2(uv).sub(cell).toVar()
+  const corner = (dx: number, dy: number) => hash(cell.x.add(dx + 32768).toUint().mul(65537)
+    .add(cell.y.add(dy + 32768).toUint().mul(2654435761)))
+  const a = corner(0, 0).toVar(), b = corner(1, 0).toVar(), c = corner(0, 1).toVar(), d = corner(1, 1).toVar()
+  const u = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar()
+  const du = f.mul(f).mul(f.mul(f.sub(2)).add(1)).mul(30)
+  const k = a.sub(b).sub(c).add(d).toVar()
+  const value = a.add(b.sub(a).mul(u.x)).add(c.sub(a).mul(u.y)).add(k.mul(u.x).mul(u.y))
+  const grad = du.mul(vec2(b.sub(a).add(k.mul(u.y)), c.sub(a).add(k.mul(u.x))))
+  return vec3(value, grad.x, grad.y)
+}, { uv: 'vec2', return: 'vec3' })
 
 /**
- * Angular rock facets on close granite (#762): spall planes about 7 m and 2 m across, each tilted
- * its own way, so sunlit and shaded facets break a wall into plates. The tilt is analytic, added
- * to the normal directly rather than through screen-derivative bumps, and every layer fades by
- * the pixel's footprint along all three axes: a layer whose facets span fewer than about ten
- * pixels draws nothing, and facet edges always blend over at least two pixels. Gentle ground and
- * anything past about 220 m costs nothing.
- * Returns vec4(tilt across the slope, tilt up it, tone, how much is drawn).
+ * Weathered granite grain on close rock (#762): two octaves of smooth noise about 2 m and 0.6 m
+ * across, stretched a little along the rock's horizontal ledges and vertical fractures. Their
+ * analytic gradient tilts the normal directly, so the surface is never flat-shaded and never
+ * combs at a grazing view; each octave fades out by the pixel's footprint along all three axes
+ * before its period drops under about four pixels. The low ground of the coarse octave holds a
+ * little crevice shade; the fine one carries a faint mineral speckle.
+ * Returns vec4(height slope across the slope, height slope up it, albedo change, how much is drawn).
  */
-export function graniteFacets(p: GroundNode, up: GroundNode, phase: GroundNode,
+export function graniteGrain(p: GroundNode, up: GroundNode, phase: GroundNode,
   dpx: GroundNode, dpy: GroundNode): GroundNode {
   return Fn(() => {
     const out = vec4(0).toVar()
-    const slope = float(1).sub(vec3(up).y).toVar()
-    const reach = float(1).sub(smoothstep(160, 220, cameraPosition.sub(p).length()))
+    const slope = float(1).sub(vec3(up).y)
+    const reach = float(1).sub(smoothstep(80, 140, cameraPosition.sub(p).length()))
     const on = smoothstep(0.15, 0.3, slope).mul(reach).toVar()
     If(on.greaterThan(0.001), () => {
       const at = vec3(p).add(vec3(phase).mul(61)).toVar()
-      const uv = vec2(acrossSlope(at, up), at.y).toVar()
+      // A pure world axis across the slope, fading out at the diagonal where it changes: a
+      // blended axis folds on curved domes into chevrons.
+      const n = vec3(up)
+      const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
+      const share = nx.div(max(nx.add(nz), 0.0001)).toVar()
+      const seam = smoothstep(0, 0.12, share.sub(0.5).abs())
+      const uv = vec2(select(share.greaterThan(0.5), at.z, at.x), at.y).toVar()
       const per = (axis: 'x' | 'y' | 'z') => max(float(vec3(dpx)[axis]).abs(), float(vec3(dpy)[axis]).abs())
       const pixel = max(max(per('x'), per('y')), per('z')).max(1e-4).toVar()
-      const layer = (size: number, salt: number, amount: number) => {
-        const shown = smoothstep(10, 24, float(size).div(pixel))
-        const edge = max(float(0.04), pixel.mul(2 / size))
-        return vec3(facetCells(uv.div(size).add(salt), edge)).mul(shown).mul(amount)
+      // An octave `across` by `tall` metres: its gradient in height per metre, faded by footprint.
+      // Its lattice is turned by `turn` radians so value noise's square grid never lines up
+      // with the wall; the gradient is turned back so the light stays exact.
+      const octave = (across: number, tall: number, height: number, salt: number, turn: number) => {
+        const c = Math.cos(turn), sn = Math.sin(turn)
+        const shown = smoothstep(4, 10, float(Math.min(across, tall)).div(pixel)).toVar()
+        const q = uv.div(vec2(across, tall)).toVar()
+        const nv = vec3(smoothNoise(vec2(q.x.mul(c).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(c))).add(salt))).toVar()
+        const back = vec2(nv.y.mul(c).add(nv.z.mul(sn)), nv.z.mul(c).sub(nv.y.mul(sn)))
+        return { shown, value: nv.x, slope: back.div(vec2(across, tall)).mul(height).mul(shown) }
       }
-      const big = layer(7, 0, 0.7).toVar()
-      const small = layer(2, 59.3, 0.4).toVar()
-      const sum = big.add(small)
-      out.assign(vec4(sum.x, sum.y.mul(0.8), sum.z.mul(0.25), on).mul(vec4(on, on, on, 1)))
+      const coarse = octave(1.6, 2.4, 0.35, 0, 0.4)
+      const fine = octave(0.5, 0.7, 0.08, 71.3, -0.65)
+      const crevice = smoothstep(0.4, 0.05, coarse.value).mul(coarse.shown).mul(0.18)
+      const speckle = fine.value.sub(0.5).mul(fine.shown).mul(0.1)
+      const drawn = on.mul(seam).toVar()
+      const g = coarse.slope.add(fine.slope).mul(drawn)
+      out.assign(vec4(g.x, g.y, speckle.sub(crevice).mul(drawn), drawn))
     })
     return out
   })()
@@ -379,7 +367,7 @@ export function graniteFacets(p: GroundNode, up: GroundNode, phase: GroundNode,
 export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode, broad: GroundNode,
   mid: GroundNode, footprint: GroundNode, rich: boolean, fineField: GroundNode = float(0),
   dpx: GroundNode = vec3(0), dpy: GroundNode = vec3(0), closeRock = true,
-  facets: GroundNode | null = null): GroundNode {
+  grain: GroundNode | null = null): GroundNode {
   return Fn(() => {
     const out = vec4(1, 1, 1, 0).toVar()
     const up = vec3(normal)
@@ -529,8 +517,8 @@ export function graniteFace(p: GroundNode, normal: GroundNode, phase: GroundNode
         .mul(mix(vec3(1), vec3(0.78, 0.8, 0.7), lichen))
         .mul(mix(vec3(1), vec3(1.32, 1.3, 1.26), vein))
         .mul(close.xyz)
-        // Each spall facet weathers a shade paler or darker than its neighbours.
-        .mul(facets ? float(1).add(vec4(facets).z) : float(1))
+        // Close grain: shade in its crevices and a faint mineral speckle.
+        .mul(grain ? float(1).add(vec4(grain).z) : float(1))
       // Relief in metres: a step at each lip, a groove at each joint.
       // Exfoliation steps read on domes and slabs; sheer walls keep only a faint lip.
       const dome = smoothstep(0.1, 0.25, slope).mul(float(1).sub(smoothstep(0.5, 0.75, slope)).mul(0.75).add(0.25))
