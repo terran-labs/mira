@@ -41,6 +41,15 @@ const SSR_GROWTH = Math.pow(SSR_END / SSR_START, 1 / (SSR_STEPS - 1))
 const SSR_REFINE = 4
 /** Depth 1 is the far plane: the sky behind everything, never a hit. */
 const SKY_DEPTH = 1
+/** Most a hit may lie in front of the ray, metres. */
+const SSR_MAX_THICKNESS = 60
+/**
+ * Hits fade out with distance from the camera and with height over the water, so cloud banks and
+ * far haze reflect through the sky fallback smoothly instead of as cut-outs, while a lake's
+ * nearest peaks (a few hundred metres up, within a kilometre) still mirror.
+ */
+const FADE_DISTANCE: [number, number] = [700, 1100]
+const FADE_HEIGHT: [number, number] = [450, 700]
 
 /**
  * March the reflected ray `dir` (view space, unit) from `origin` (view space) through the copied
@@ -53,6 +62,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))))
   const jitter = ign.mul(0.3).add(0.85).toVar()
   const found = float(0).toVar()
+  const hitFade = float(1).toVar()
   const near = float(0).toVar()
   const far = float(0).toVar()
   const sceneAt = (t: N) => {
@@ -71,10 +81,16 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
       If(sampled.lessThan(SKY_DEPTH), () => {
         const scene = getViewPosition(uv, sampled, cameraProjectionMatrixInverse).toVar()
         const ahead = scene.z.sub(point.z)
-        const thickness = slack.mul(1.25).add(0.6)
+        // Capped: at the far steps an uncapped slack (some 300 m) let a ray grazing the horizon
+        // 'hit' any far pixel along its path, a hard-edged pale patch on the Archipelago sea.
+        const thickness = slack.mul(1.25).add(0.6).min(SSR_MAX_THICKNESS)
         If(ahead.greaterThan(0).and(ahead.lessThan(thickness)).and(scene.z.lessThan(origin.z.add(0.5))), () => {
           const worldY = cameraWorldMatrix.mul(vec4(scene, 1)).y
-          If(worldY.greaterThan(surfaceY.add(0.15)), () => { result.assign(1) })
+          If(worldY.greaterThan(surfaceY.add(0.15)), () => {
+            result.assign(1)
+            hitFade.assign(float(1).sub(smoothstep(FADE_DISTANCE[0], FADE_DISTANCE[1], scene.length()))
+              .mul(float(1).sub(smoothstep(FADE_HEIGHT[0], FADE_HEIGHT[1], worldY.sub(surfaceY)))))
+          })
         })
       })
     })
@@ -103,7 +119,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     // A ray turning back toward the camera leaves the screen through what is in front of it.
     const away = smoothstep(0.05, -0.25, dir.z)
     const reach = float(1).sub(smoothstep(SSR_END * 0.45, SSR_END, far))
-    const confidence = smoothstep(0, 0.07, edge).mul(away).mul(reach)
+    const confidence = smoothstep(0, 0.07, edge).mul(away).mul(reach).mul(hitFade)
     out.assign(vec4(colour.sample(uv).level(float(0)).rgb, confidence))
   })
   return out

@@ -118,14 +118,25 @@ export const calmLakeOptics = {
     const edge = smoothstep(0.025, 0.56, depth)
     return float(0.0204).add(float(1).sub(cosine.clamp(0, 1)).pow(4.4).mul(grazingGain.sub(0.0204)).mul(edge))
   },
+  /**
+   * Share of the sky's reflection a calm lake keeps (#762, pass 2). The capture is mirrored at
+   * full strength (surface.ts), and in the reference the lake's open water reads as dark glass
+   * with the bed through it, not a pale silver-blue veil: the banks' trees and hills hide much of
+   * the sky a lake would see, which the traced shore only partly accounts for. Only the sky term
+   * is scaled; the traced shore and the screen-space reflections keep their full weight.
+   */
+  skyGlare: 0.72,
   body(body: N, depth: N, foam: N): N {
     // The recipe's low body scatter keeps the bed clear. Lift green in the water that
     // does scatter, with a little less lift in the deeper basin and none on white foam.
     // #762: the reference lake is dark blue-green in depth and clear over the bed in the shallows;
     // the former 1.8 to 2.2 times green lift read as milky turquoise. Keep only a slight green.
+    // Pass 2: the body itself darker and richer, deep forest green-teal over the shallows and
+    // slate in open depth, never pale cyan (the reference, against the pass 1 frames).
     const shallows = smoothstep(0.04, 0.34, depth).mul(float(1).sub(smoothstep(1.4, 5, depth)))
     const gain = mix(vec3(1.0, 1.06, 1.02), vec3(1.0, 1.12, 1.04), shallows)
-    return vec3(body).mul(mix(gain, vec3(1), foam))
+    const tint = mix(vec3(0.74, 0.8, 0.9), vec3(0.72, 0.9, 0.8), shallows)
+    return vec3(body).mul(mix(gain.mul(tint), vec3(1), foam))
   },
   /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */
   landscape(p: N, ray: N, sample: (xz: N) => N, sun: N, light: N, mobile: boolean,

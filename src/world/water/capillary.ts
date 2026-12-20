@@ -22,20 +22,29 @@ export const waterCapillary = defineParam<number>({
 })
 
 /** Wavelength (m), slope amplitude and turn off the wind (radians) of each octave. */
-export const CAPILLARY_OCTAVES: readonly { wavelength: number; slope: number; turn: number }[] = [
-  { wavelength: 0.18, slope: 0.05, turn: 0.32 },
-  { wavelength: 0.45, slope: 0.065, turn: -0.41 },
-  { wavelength: 1.1, slope: 0.075, turn: 0.14 },
+export interface CapillaryOctave { wavelength: number; slope: number; turn: number }
+/**
+ * Pass 2 (#762): stronger and closer to across the wind than pass 1 (slopes 0.05 to 0.075, turns
+ * up to 0.41 rad), so the foreground's open water and its reflected trees break into dense
+ * horizontal streaks as the reference's do.
+ */
+export const CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
+  { wavelength: 0.18, slope: 0.085, turn: 0.18 },
+  { wavelength: 0.45, slope: 0.1, turn: -0.24 },
+  { wavelength: 1.1, slope: 0.11, turn: 0.08 },
 ]
+/** The phone's share (mobileSea.ts): the longest octave alone, within its shader budget. */
+export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [CAPILLARY_OCTAVES[2]]
 
 /**
  * The capillary slope (d height / dx, d height / dz) at world `xz`, for a wind toward `wind`
  * (unit, xz), at `time` seconds, on a pixel `footprint` metres across, scaled by `calm` (0 none,
  * 1 a calm lake's whole set) and `gain` (water.capillary).
  */
-export function capillarySlope(xz: N, wind: N, time: N, footprint: N, calm: N, gain: N): N {
+export function capillarySlope(xz: N, wind: N, time: N, footprint: N, calm: N, gain: N,
+  octaves: readonly CapillaryOctave[] = CAPILLARY_OCTAVES): N {
   const out = vec2(0).toVar()
-  for (const { wavelength, slope, turn } of CAPILLARY_OCTAVES) {
+  for (const { wavelength, slope, turn } of octaves) {
     const c = Math.cos(turn), s = Math.sin(turn)
     const dir = vec2(wind.x.mul(c).sub(wind.y.mul(s)), wind.x.mul(s).add(wind.y.mul(c))).toVar()
     const k = (2 * Math.PI) / wavelength
