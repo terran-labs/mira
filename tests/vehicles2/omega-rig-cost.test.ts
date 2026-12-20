@@ -1,10 +1,30 @@
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
+import { omegaHybridVariant, omegaVariant } from '../../src/vehicles/omega/omegaVariant'
 import { OmegaWheels, POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { releaseVehicleGeometry } from '../../src/vehicles/skins/geometryLifetime'
 import { setRole, wrapTrackScroll } from '../../src/vehicles/skins/showroom'
 import { mountTrackPodCorner, updateTrackPodAnim } from '../../src/vehicles/trackPod'
 import { stockTrackPod } from '../../src/vehicles/tracks/stockTrackPod'
+
+it('keeps the cached Behemoth wheel attached when assembling the hybrid variant', () => {
+  const generated = omegaVariant(1)
+  const generatedWheel = generated.getObjectByName('omega-wheel')!
+  const hybrid = omegaHybridVariant(1, new T.Group())
+  const hybridWheel = hybrid.getObjectByName('omega-wheel')!
+
+  expect(omegaVariant(1)).toBe(generated)
+  expect(omegaVariant(1).getObjectByName('omega-wheel')).toBe(generatedWheel)
+  expect(generatedWheel.parent).toBe(generated)
+  expect(hybridWheel.parent).toBe(hybrid)
+  expect(hybridWheel).not.toBe(generatedWheel)
+  const isTyre = (part: T.Object3D): part is T.Mesh =>
+    part instanceof T.Mesh && !Array.isArray(part.material) && part.material.name === 'tyre'
+  const generatedTyre = generatedWheel.children.find(isTyre)
+  const hybridTyre = hybridWheel.children.find(isTyre)
+  expect(generatedTyre).toBeDefined()
+  expect(hybridTyre?.geometry).toBe(generatedTyre?.geometry)
+})
 
 it('renders each compact Omega pod at its contact pose with independent reversing belts and sprockets', () => {
   const full = stockTrackPod()
