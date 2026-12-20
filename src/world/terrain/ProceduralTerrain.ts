@@ -76,6 +76,7 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
+import { carrySeamShift, resetSeamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
@@ -304,6 +305,7 @@ export class ProceduralTerrain implements Terrain {
     // An Alpine boot world's trees: the prep worker paints and grows meanwhile; the forest is
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
+    resetSeamShift()
     this.data = this.generate()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
@@ -584,6 +586,10 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.seam.wrap')
       f.player.shiftBy(dx, dz)
       f.camera?.shift(dx, dz)
+      // The ground cover follows the camera: carry it too rather than replant it, and move the
+      // ground's shading patterns back by the tile so none of them changes (#784).
+      this.cover.shiftTile(dx, dz)
+      if (carrySeamShift(dx, dz, size)) longFrames.event('terrain.seam.shadeReset')
     }
     const px = p.x + dx
     const pz = p.z + dz
@@ -972,6 +978,8 @@ export class ProceduralTerrain implements Terrain {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
     } else this.data = this.generate()
+    // Another world, or this one at another size: its patterns start where its positions say.
+    if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.sampler.data = this.data
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
