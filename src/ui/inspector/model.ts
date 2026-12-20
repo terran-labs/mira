@@ -128,7 +128,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     },
     // Sound, Camera and Controls live here, in the renamed card (the owner, 25 November 2026).
     { title: 'Sound', groups: ['Audio', 'Adaptive score'] },
-    { title: 'Camera', groups: ['Camera'] },
+    { title: 'Camera', leadIds: ['camera.mode', 'camera.autoFollow'], groups: ['Camera'] },
     { title: 'Controls', groups: ['Input', 'Daydream'], flat: true },
     { title: 'Network', groups: ['Network'] },
   ] }),

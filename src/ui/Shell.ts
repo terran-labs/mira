@@ -96,7 +96,7 @@ import { Vector3 } from 'three/webgpu'
 import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
-import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
+import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -449,7 +449,7 @@ export class Shell implements System {
   private activeVehicleConfig = vehicleConfigFor(this.choice, this.choice.vehicleKind)
   private readonly toastStack: ToastStack
   private toastParamUnsub?: () => void
-  private lastCamModeToast = Math.round(camMode.value)
+  private lastCamModeToast = normalizeCameraMode(camMode.value)
   private lastHeadlightsToast = Boolean(headlightsEnabled.value)
   private readonly vehicleToastState = { vehicle: null as Vehicle | null, wings: false, zorbed: false, hover: false, roofOpen: false }
   readonly touch: TouchControls
@@ -625,7 +625,7 @@ export class Shell implements System {
     this.toastParamUnsub = params.onChange((id, _value, source) => {
       if (!this.started || this.transitioning || source === 'preset') return
       if (id === camMode.def.id) {
-        const mode = Math.round(camMode.value)
+        const mode = normalizeCameraMode(camMode.value)
         if (mode !== this.lastCamModeToast) {
           this.lastCamModeToast = mode
           this.toast(cameraModeToastText(mode), { key: 'camera', durationMs: 2600 })
@@ -2894,7 +2894,7 @@ export class Shell implements System {
       currentWorldName() + " · " + currentPlanet().label,
       "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
         " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
-      "Camera " + (["chase", "ride", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
+      "Camera " + cameraModeName(camMode.value).toLowerCase() + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
       "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
       "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
       "Camera medium: " + (lens ? lens.kind ?? "air" : "unavailable") + (lens?.kind ? " · depth " + lens.depth.toFixed(1) : ""),
@@ -5522,7 +5522,7 @@ export class Shell implements System {
     this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.setJetThrottleLatch(hover?.kind === 'jet' && !hover.zorbed ? hover.throttleLatchState : null)
     this.touch.update()
-    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
+    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, normalizeCameraMode(camMode.value), this.game.camera.fov)
     const now = performance.now()
     this.updateSkyTooltip(now)
     const mapAdmin = confirmedMapAdmin()

@@ -2,6 +2,7 @@ import type { VehicleKind } from '../vehicles'
 import type { Input } from '../core/Input'
 import type { GearControls, GearRack } from '../weapons/Gear'
 import { params } from '../../shared/params'
+import { CAMERA_MODE, normalizeCameraMode } from '../core/cameraModes'
 import './touch-stick.css'
 import { persistHandedness, touchCameraGestures, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
 import { CameraGestures } from './cameraGestures'
@@ -129,8 +130,11 @@ const gearButtonLabels: Partial<Record<string, GearButtonLabel>> = {
 
 /** How long the reticle and the camera aim outlast the lift, ms: a release shot still goes where it pointed. */
 export const TAG_FADE_MS = 150
-/** Pinch adjusts chase and orbit distance or cockpit magnification. */
-const zoomableCamera = (): boolean => { const mode = Math.round(Number(params.get('camera.mode')?.value ?? 0)); return mode === 0 || mode === 1 || mode === 2 }
+/** Pinch adjusts orbit distance or cockpit magnification. */
+const zoomableCamera = (): boolean => {
+  const mode = normalizeCameraMode(Number(params.get('camera.mode')?.value ?? 0))
+  return mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride
+}
 export class TouchControls {
   readonly element = document.createElement('div')
   private readonly abort = new AbortController()

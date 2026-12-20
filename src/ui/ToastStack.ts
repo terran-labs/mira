@@ -5,6 +5,8 @@
  * and full desktop/phone safe-area compatibility.
  */
 
+import { cameraModeName } from '../core/cameraModes'
+
 export interface ToastOptions {
   /** Stable replacement key (e.g. 'camera', 'headlights', 'vehicle'); updates existing item in place. */
   key?: string
@@ -33,13 +35,9 @@ const KEYED_DEFAULT_DURATION_MS = 2800
 const LEAVE_FADE_MS = 320
 const MAX_VISIBLE_TOASTS = 3
 
-const CAMERA_MODE_LABELS: readonly string[] = ['Chase', 'Ride', 'Orbit', 'Stationary', 'Roam']
-
 /** Human-readable toast text for a camera mode switch (`C` key or settings). */
 export function cameraModeToastText(mode: number): string {
-  const index = Math.round(mode)
-  const label = CAMERA_MODE_LABELS[index] ?? 'Chase'
-  return `Switched camera to ${label}`
+  return `Switched camera to ${cameraModeName(mode)}`
 }
 
 /** Human-readable toast text for a headlights toggle. */

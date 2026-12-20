@@ -34,6 +34,8 @@ export interface ParamDef<T extends ParamValue = ParamValue> {
   step?: number
   /** Numeric settings backed by discrete resources. Snap presets and local edits alike. */
   choices?: readonly [number, ...number[]]
+  /** Optional legacy numeric aliases applied before clamping and choice snapping. */
+  aliases?: Readonly<Record<number, number>>
   /** Apply when the slider is released, not while dragging (e.g. terrain regeneration). */
   deferred?: boolean
   /** Synced and saved like any other, but no settings panel shows it: bookkeeping, not a knob. */
@@ -74,6 +76,10 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
   if (typeof def.default === 'boolean') return Boolean(raw)
   let n = Number(raw)
   if (!Number.isFinite(n)) n = def.default as number
+  if (def.aliases) {
+    const rounded = Math.round(n)
+    if (Object.prototype.hasOwnProperty.call(def.aliases, rounded)) n = def.aliases[rounded]
+  }
   const min = def.min, max = def.max
   if (min !== undefined && max !== undefined) {
     // Some original Mars Explorer sliders run high to low, so order the bounds first.
