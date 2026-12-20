@@ -622,9 +622,10 @@ def front_bumper(size):
                 fore += max(0, bound + .010 - fore) * clamp((abs(x) - .550) / .130)
             ring.append((lateral, fore, height))
         rings.append(ring)
+    # A narrow highlight on the upper roll defines the edge of the satin fascia.
     sweep("body", "front_step_and_fog_cheeks", rings,
-          ("matte", "gloss", "accent", "gloss", "matte", "gloss",
-           "accent", "accent", "matte", "matte", "matte"))
+          ("matte", "gloss", "matte", "matte", "matte", "matte",
+           "matte", "matte", "matte", "matte", "matte"))
 
 
 def underbody(size):
