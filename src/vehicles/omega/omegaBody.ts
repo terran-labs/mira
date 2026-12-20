@@ -510,6 +510,9 @@ export class OmegaBody {
         if (o instanceof T.Mesh && !Array.isArray(o.material) && cabinMaterials.has(o.material)) details.push(o)
       })
       for (const detail of details) cabin.add(detail)
+      // Authored cabin details keep the Ride hide rule regardless of their material.
+      const sculptCabin = baseScene.getObjectByName('omega-cabin-detail-source')
+      if (sculptCabin) cabin.add(bakeGlbNode(sculptCabin, bodyMap, sculptCabin.name))
       // The dashboard fascia follows the hull fade. Its materials also occur
       // on cabin details that Ride hides, so mount it after the material split.
       const fascia = baseScene.getObjectByName('omega-dashboard-fascia')

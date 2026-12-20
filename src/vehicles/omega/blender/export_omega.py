@@ -1,12 +1,10 @@
 """Build the four geometry-only Omega assets.
 
-Run with Blender background and factory startup, passing --output-dir and the
-path to gltfpack 1.3 after Blender's -- separator.
-Use --manifest only when installing validated assets into the game's public tree.
+Run with Blender background and factory startup, passing the path to gltfpack
+1.3 after Blender's -- separator. Use --output-dir to stage assets elsewhere.
 """
 
 import argparse
-import hashlib
 import importlib
 import json
 from math import isfinite
@@ -22,49 +20,58 @@ import bpy
 
 
 BUILDS = ("standard", "behemoth", "tracks", "leviathan")
-MODULES = ("sculptexterior", "sculptcabin", "sculptlamps")
-GROUPS = {"body", "rear", "cabin", "tub", "dash", "steering"}
+BASE_PARTS = {"sculptcabin": {"cabin", "dash", "steering"}, "sculptlamps": {"rear"}}
+VARIANT_PARTS = {"sculptexterior": {"body", "rear"}, "sculptcabin": {"tub"}}
 ROLES = set(
     "paint accent gloss matte silver glass head amber fog tail cabin seat tyre "
-    "wheel trimlight bronze screen mirror ruby tailblade".split()
+    "wheel trimlight bronze screen mirror ruby tailguide".split()
 )
 NODE = re.compile(r"(body|rear|cabin|tub|dash|steering)__([a-z]+)__(?!_)[a-zA-Z0-9_]+")
 ANCHOR = re.compile(r"anchor__([a-zA-Z][a-zA-Z0-9_]*)")
 SCREEN = "dash__screen__driver"
 LIMIT = 250 * 1024
+TOTAL_LIMIT = round(1.2 * 1024 * 1024)
 MESHOPT = "EXT_meshopt_compression"
 QUANTIZED = "KHR_mesh_quantization"
 
 
-def sculpt(build_id, raw_path):
+def sculpt(build_id, parts, raw_path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for module in MODULES:
+    anchors, names, previous, selected = {}, set(), set(), []
+    for module, wanted in parts.items():
         importlib.import_module(module).build(build_id)
-    bpy.context.view_layer.update()
-    bpy.ops.object.select_all(action="DESELECT")
+        bpy.context.view_layer.update()
+        objects = set(bpy.context.scene.objects)
+        groups = set()
+        for obj in sorted(objects - previous, key=lambda item: item.name):
+            if obj.type == "EMPTY":
+                marker = ANCHOR.fullmatch(obj.name)
+                if marker:
+                    x, y, z = obj.matrix_world.translation
+                    if not all(isfinite(value) for value in (x, y, z)):
+                        raise ValueError(f"{build_id}: non-finite anchor {obj.name}")
+                    anchors[marker[1]] = [x, z, -y]
+                elif obj.name.startswith("anchor__"):
+                    raise ValueError(f"{build_id}: invalid or duplicated anchor {obj.name}")
+                continue
+            if obj.type != "MESH":
+                raise ValueError(f"{build_id}: unexpected {obj.type} object {obj.name}")
+            tag = NODE.fullmatch(obj.name)
+            if not tag or tag[2] not in ROLES:
+                raise ValueError(f"{build_id}: invalid or duplicated mesh name {obj.name}")
+            if tag[1] in wanted:
+                selected.append(obj)
+                names.add(obj.name)
+                groups.add(tag[1])
+        if groups != wanted:
+            raise ValueError(f"{build_id}: {module} is missing groups {sorted(wanted - groups)}")
+        previous = objects
+    if "sculptlamps" in parts and SCREEN not in names:
+        raise ValueError(f"{build_id}: missing driver screen")
 
-    anchors, names, groups = {}, set(), set()
-    for obj in bpy.context.scene.objects:
-        if obj.type == "EMPTY":
-            marker = ANCHOR.fullmatch(obj.name)
-            if marker:
-                x, y, z = obj.matrix_world.translation
-                if not all(isfinite(value) for value in (x, y, z)):
-                    raise ValueError(f"{build_id}: non-finite anchor {obj.name}")
-                anchors[marker[1]] = [x, z, -y]
-            elif obj.name.startswith("anchor__"):
-                raise ValueError(f"{build_id}: invalid or duplicated anchor {obj.name}")
-            continue
-        if obj.type != "MESH":
-            raise ValueError(f"{build_id}: unexpected {obj.type} object {obj.name}")
-        tag = NODE.fullmatch(obj.name)
-        if not tag or tag[2] not in ROLES:
-            raise ValueError(f"{build_id}: invalid or duplicated mesh name {obj.name}")
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in selected:
         obj.select_set(True)
-        names.add(obj.name)
-        groups.add(tag[1])
-    if groups != GROUPS or SCREEN not in names:
-        raise ValueError(f"{build_id}: missing groups {sorted(GROUPS - groups)} or driver screen")
 
     result = bpy.ops.export_scene.gltf(
         filepath=str(raw_path),
@@ -146,8 +153,7 @@ def validate(path, expected_names):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gltfpack", default="gltfpack")
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parent.parent / "meshes")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     packer = shutil.which(args.gltfpack)
     if not packer:
@@ -157,17 +163,26 @@ def main():
     with tempfile.TemporaryDirectory(prefix="omega-export-") as tmp:
         staging = Path(tmp)
         raw = staging / "unpacked.glb"
-        anchors, revisions, assets = {}, {}, []
-        for build_index, build_id in enumerate(BUILDS):
-            anchors[build_id], names = sculpt(build_id, raw)
-            packed = staging / f"omega-{build_id}.glb"
+        anchors, assets = {}, []
+        exports = [("base", "standard", BASE_PARTS)]
+        exports.extend((build, build, VARIANT_PARTS) for build in BUILDS)
+        base_anchors = {}
+        for asset_id, build_id, parts in exports:
+            markers, names = sculpt(build_id, parts, raw)
+            if asset_id == "base":
+                base_anchors = markers
+            else:
+                anchors[build_id] = {**base_anchors, **markers}
+            packed = staging / f"omega-{asset_id}.glb"
             # Preserve the UVs on the driver screen without introducing a material or texture.
             subprocess.run([packer, "-i", str(raw), "-o", str(packed),
                             "-ce", "ext", "-kn", "-kv", "-vtf"], check=True, timeout=60)
             validate(packed, names)
-            revisions[build_index] = hashlib.sha256(packed.read_bytes()).hexdigest()[:16]
             assets.append(packed)
 
+        total = sum(asset.stat().st_size for asset in assets)
+        if total > TOTAL_LIMIT:
+            raise ValueError(f"Omega assets total {total} B, over the {TOTAL_LIMIT} B fleet limit")
         anchor_file = staging / "anchors.json"
         anchor_file.write_text(json.dumps({
             "schemaVersion": 1,
@@ -177,12 +192,6 @@ def main():
         args.output_dir.mkdir(parents=True, exist_ok=True)
         for asset in [*assets, anchor_file]:
             shutil.copyfile(asset, args.output_dir / asset.name)
-        if args.manifest:
-            args.manifest.write_text(
-                "// Generated by blender/export_omega.py.\n"
-                "export const OMEGA_ASSET_REVISIONS: Readonly<Partial<Record<number, string>>> = "
-                + json.dumps(revisions, indent=2) + "\n", encoding="utf-8",
-            )
 
 
 if __name__ == "__main__":

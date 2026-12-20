@@ -36,6 +36,18 @@ export function loadOmegaGlb(url: string): Promise<GLTF> {
   return loadMeshoptGlb(url)
 }
 
+// Hybrid assets name their showroom material in the node, independently of glTF materials.
+const assetName = /^(body|rear|cabin|tub|dash|steering)__([a-z]+)__(?!_)[a-zA-Z0-9_]+$/
+const assetRoles = new Set<string>(OMEGA_GLB_MATERIALS)
+
+export function omegaAssetNode(name: string) {
+  const match = assetName.exec(name)
+  if (!match) return null
+  const [, group, role] = match
+  if (!assetRoles.has(role)) throw new Error(`Unknown Omega material ${role} on ${name}`)
+  return { group, role }
+}
+
 export interface OmegaGlbNodes {
   body: T.Object3D
   sharedFront?: T.Object3D

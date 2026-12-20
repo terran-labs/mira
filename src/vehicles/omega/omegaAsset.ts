@@ -1,10 +1,12 @@
 import * as T from 'three/webgpu'
+import { loadMeshoptGlb } from '../skins/meshoptGlb'
 import { omegaAssetNode } from './omegaGlb'
 
 const groups = ['body', 'rear', 'cabin', 'tub', 'dash', 'steering'] as const
 type Sculpt = Record<typeof groups[number], T.Group>
 
 const materials = new Map<string, T.MeshStandardMaterial>()
+const sources = new Map<string, Promise<Sculpt>>()
 
 /** Prepare a plain source geometry for the stock mount and its static draw packing. */
 function bakeGeometry(source: T.Mesh) {
@@ -60,28 +62,29 @@ function sculptGroups(scene: T.Group): Sculpt {
     mesh.name = named.name
     sculpt[key.group as keyof Sculpt].add(mesh)
   })
-  for (const group of groups) {
-    if (!sculpt[group].children.length) throw new Error(`Omega sculpt has no ${group} meshes`)
-  }
   return sculpt
 }
 
-/** Decoding stays off the startup path. The stock mount owns copies of all mounted geometry. */
-export async function loadOmegaAsset(url: string): Promise<Sculpt> {
-  const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
-    import('three/addons/loaders/GLTFLoader.js'),
-    import('three/addons/libs/meshopt_decoder.module.js'),
-  ])
-  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url)
-  try {
-    return sculptGroups(scene)
-  } finally {
-    const resources = new Set<T.BufferGeometry | T.Material>()
-    scene.traverse(node => {
-      if (!(node instanceof T.Mesh)) return
-      resources.add(node.geometry)
-      for (const material of Array.isArray(node.material) ? node.material : [node.material]) resources.add(material)
+function loadSource(url: string): Promise<Sculpt> {
+  let pending = sources.get(url)
+  if (!pending) {
+    pending = loadMeshoptGlb(url).then(({ scene }) => sculptGroups(scene)).catch(err => {
+      sources.delete(url)
+      throw err
     })
-    for (const resource of resources) resource.dispose()
+    sources.set(url, pending)
   }
+  return pending
+}
+
+/** Keep decoded sources immutable. Each build owns the nodes it installs in the stock mount. */
+export async function loadOmegaAsset(baseUrl: string, variantUrl: string): Promise<Sculpt> {
+  const [base, variant] = await Promise.all([loadSource(baseUrl), loadSource(variantUrl)])
+  const sculpt = Object.fromEntries(groups.map(group => {
+    const node = new T.Group()
+    node.add(...[...base[group].children, ...variant[group].children].map(part => part.clone()))
+    if (!node.children.length) throw new Error(`Omega sculpt has no ${group} meshes`)
+    return [group, node]
+  })) as Sculpt
+  return sculpt
 }

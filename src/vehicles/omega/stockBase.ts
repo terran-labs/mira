@@ -3,7 +3,6 @@ import { buildHybridBody, buildStockBody } from './stockBody'
 import { buildStockHardware } from './stockHardware'
 import { buildOmegaDistant, buildStockMovingParts } from './stockMovingParts'
 import { stockSpec } from './stockShell'
-import { OMEGA_ASSET_REVISIONS } from './omegaAssetManifest'
 import { omegaGlbNodes } from './omegaGlb'
 
 let shared: Group | undefined
@@ -41,22 +40,27 @@ export function stockOmegaBase(): Group {
 type Shape = [Group, Group | null]
 const builds = ['standard', 'behemoth', 'tracks', 'leviathan'] as const
 const hybridShapes = new Map<number, Promise<Shape>>()
+// An unexported source checkout has no URL modules and uses the stock generator.
+const assetUrls: Record<string, () => Promise<string>> = typeof window === 'undefined' ? {} : import.meta.glob<string>('./meshes/omega-*.glb', {
+  query: '?url&no-inline',
+  import: 'default',
+})
 
-async function hybridShape(build: number, url: string): Promise<Shape> {
-  const sculpt = await import('./omegaAsset').then(module => module.loadOmegaAsset(url))
+async function hybridShape(build: number, baseUrl: string, variantUrl: string): Promise<Shape> {
+  const sculpt = await import('./omegaAsset').then(module => module.loadOmegaAsset(baseUrl, variantUrl))
   const base = new Group()
   base.name = 'omega-hybrid-source'
   const [front, rear] = buildStockHardware(true)
   if (!front || !rear) throw new Error('Omega hybrid is missing retained hardware')
-  front.add(...sculpt.cabin.children.slice())
   rear.add(...sculpt.rear.children.slice())
+  sculpt.cabin.name = 'omega-cabin-detail-source'
   sculpt.dash.name = 'omega-dashboard-fascia'
   sculpt.tub.name = 'omega-cabin-tub'
   sculpt.steering.name = 'omega-steering'
   const movingParts = omegaMovingParts()
     .filter(node => node.name !== sculpt.steering.name)
     .map(node => node.clone())
-  base.add(front, rear, sculpt.dash, sculpt.tub, sculpt.steering, ...movingParts)
+  base.add(front, rear, sculpt.cabin, sculpt.dash, sculpt.tub, sculpt.steering, ...movingParts)
 
   let delta: Group | null = null
   if (build === 1 || build === 2 || build === 3) {
@@ -70,15 +74,17 @@ async function hybridShape(build: number, url: string): Promise<Shape> {
 
 /** Resolve the whole shape before mounting. A later truck can retry a failed request. */
 export async function loadOmegaShape(build: number): Promise<Shape> {
-  const revision = OMEGA_ASSET_REVISIONS[build]
-  if (revision && typeof window !== 'undefined') {
-    const url = `${import.meta.env.BASE_URL}models/omega/omega-${builds[build]}.glb?v=${revision}`
+  const baseUrl = assetUrls['./meshes/omega-base.glb']
+  const variantUrl = assetUrls[`./meshes/omega-${builds[build]}.glb`]
+  if (baseUrl && variantUrl && typeof window !== 'undefined') {
     let pending = hybridShapes.get(build)
     if (!pending) {
-      pending = hybridShape(build, url).catch(err => {
-        hybridShapes.delete(build)
-        throw err
-      })
+      pending = Promise.all([baseUrl(), variantUrl()])
+        .then(([base, variant]) => hybridShape(build, base, variant))
+        .catch(err => {
+          hybridShapes.delete(build)
+          throw err
+        })
       hybridShapes.set(build, pending)
     }
     try {

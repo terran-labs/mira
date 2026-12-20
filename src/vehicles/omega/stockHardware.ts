@@ -144,7 +144,7 @@ function frontRecoveryLoop(p: StockParts, cx: number) {
   }), 38)
 }
 
-function greenhouse(p: StockParts) {
+function greenhouse(p: StockParts, hybrid: boolean) {
   const hood = [
     [1.12, 0.495],
     [1.3, 0.488],
@@ -265,7 +265,9 @@ function greenhouse(p: StockParts) {
       Math.atan2(dx, dz),
       0,
     ])
-    for (const y of [0.05, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(0.145)), y, 0.145], 0.004)
+    if (!hybrid) {
+      for (const y of [0.05, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(0.145)), y, 0.145], 0.004)
+    }
   }
 }
 
@@ -420,7 +422,7 @@ function buildStockFront(hybrid: boolean) {
   const dashboard = new StockParts(true)
   const structure = new StockParts(true)
   lights(parts)
-  greenhouse(parts)
+  greenhouse(parts, hybrid)
   if (hybrid) interiorMirror(parts)
   else interior(parts, dashboard, structure)
   const group = parts.build()
