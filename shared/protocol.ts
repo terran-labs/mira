@@ -14,6 +14,7 @@ import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
+import type { CreatureEventWire } from './creatureEvents'
 
 export { MAX_WORLD_VEHICLES }
 
@@ -509,7 +510,7 @@ export type ClientMessage =
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
       /** A named Alpine world proposal. Only a room with no established world may adopt it. */
       alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
@@ -622,6 +623,12 @@ export type ClientMessage =
    * Optional for older peers: an older room ignores the type, an older client never sends it.
    */
   | { type: 'chat'; text: string; bot?: number }
+  /**
+   * An animal's trip off its round, proposed by the client of the person (or bot) it concerns
+   * (shared/creatureEvents.ts). Sent only to a room whose welcome carries `creatures`: an older
+   * room counts the type as malformed.
+   */
+  | { type: 'creature'; e: CreatureEventWire }
 
 export type TagEvent =
   | 'default' | 'ram' | 'laser' | 'score' | 'leave' | 'lock' | 'host' | 'mute' | 'eject'
@@ -668,6 +675,11 @@ export type ServerMessage =
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
       canReport?: true
+      /**
+       * Animal trips still playing (shared/creatureEvents.ts), so a newcomer sees what everyone
+       * else sees. Present, even empty, only from a room that accepts `creature` records.
+       */
+      creatures?: CreatureEventWire[]
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
@@ -725,6 +737,8 @@ export type ServerMessage =
   | { type: 'chat-refused'; reason: 'rate' | 'off' | 'muted'; wait?: number }
   /** Result of a player report (#249): sent only back to the reporter. */
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
+  /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
+  | { type: 'creature'; e: CreatureEventWire }
 
 export const MAX_JSON_BYTES = 8192
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation

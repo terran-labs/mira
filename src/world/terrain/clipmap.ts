@@ -13,6 +13,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
+import { rtinDrawn, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -34,6 +35,8 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.update(data)
   }
   const lattice = createClipmapLattice()
+  // Inset meshes share this material and so this vertex layout (clipmapField.ts, insetFrame); rings carry zeros.
+  const insetFrameZero = new T.BufferAttribute(new Float32Array(lattice.grid.count * 4), 4)
   const rings: T.Mesh[] = []
   const cutover = new ClipmapCutover()
   let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
@@ -47,6 +50,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     while (rings.length < levels + 4 * tiles * tiles) {
       const geometry = new T.BufferGeometry()
       geometry.setAttribute('position', lattice.grid)
+      geometry.setAttribute('insetFrame', insetFrameZero)
       geometry.setIndex(lattice.index)
       // Covered preparation can warm every object's bindings with one parked triangle.
       geometry.setDrawRange(0, 3)
@@ -92,6 +96,13 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     radius = cutover.radius
     field.morphBand.value.set(cutover.start, cutover.end)
     field.maxMorphStep.value = cap ? cap / 2 : 1e10
+    // Far terrain (#762, rtin/): the rings stop at the grid's own spacing, where they are exact; the
+    // last of them does not morph toward a coarser lattice that is no longer drawn, and there is no
+    // apron. Error-bounded chunks draw everything beyond.
+    // Only once the chunks are built (the terrain worker may still be on them): until then the
+    // rings reach the horizon as before.
+    const farMode = rtinOn.value > 0.5 && rtinDrawn.ready
+    if (farMode) field.maxMorphStep.value = data.cell / 2
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
     field.setMicroGain(finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0)
@@ -112,10 +123,11 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     group.userData.morphStart = cutover.start
     const half = data.size / 2, ranges = lattice.rings.get(radius)!
     const previous = drawnCount
+    let nearReach = 0
     drawnCount = ringCount = apronStep = 0
     for (let step = finest; ; step *= 2) {
       const covered = (radius - 2) * step >= half
-      if (!covered && step > field.maxMorphStep.value) {
+      if (!farMode && !covered && step > field.maxMorphStep.value) {
         // The terminal grid has no coarser parent. Align its hole to the child's
         // snapped edge, then extend at this exact spacing to both wrap boundaries.
         apronStep = step
@@ -138,8 +150,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const range = ranges[trim]
       place(step, snapRing(cx, step), snapRing(cz, step), range.start, range.count)
       ringCount++
-      if (covered) break
+      if (covered || (farMode && step >= data.cell)) { nearReach = (radius - 2) * step; break }
     }
+    field.farOn.value = farMode ? 1 : 0
+    field.farReach.value = farMode ? nearReach : 0
     for (let i = drawnCount; i < previous; i++) {
       rings[i].visible = false
       rings[i].geometry.setDrawRange(0, 3)

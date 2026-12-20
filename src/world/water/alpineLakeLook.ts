@@ -4,6 +4,7 @@ import { curveInverseRadius } from '../curve'
 import { fogLayersOf } from '../weather/fog'
 import { airFogOf } from './underwater'
 import { liquidDaylightNode } from './daylight'
+import { gustBandsAtWind, seaWindDir } from './seaDetail'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL nodes
@@ -40,7 +41,8 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
     .add(glacialStone(base.add(vec2(1, 1)), point, patch)).toVar()
   const matrix = mix(color(0x343a33), color(0x4a463a), patch)
   const slate = color(0x3e413b)
-  const granite = color(0x777062)
+  // #762: wet granite, near the bed's own cobbles. The dry 0x777062 read as pale dots under clear water.
+  const granite = color(0x4d4a41)
   const cover = stones.x.min(1).toVar()
   const mineral = mix(matrix, slate, cover).add(granite.rgb.sub(slate.rgb).mul(stones.y.div(stones.x.max(1))))
   const grit = sin(dot(warped, vec2(97, 61))).mul(sin(dot(warped, vec2(-72, 113)).add(bend.x.mul(3))))
@@ -51,9 +53,47 @@ function glacialGravel(bed: Node<'vec2'>, distance: Node<'float'>, viewHeight: N
 }
 
 export const sierraLakeLook = {
-  extinction: 0.49,
+  // #762: 0.49 left the submerged shelves so clear that the terrain's 4 m planes read through
+  // the water; absorption now takes over a little sooner while the margin stays clear.
+  extinction: 0.6,
+  /**
+   * The Sierra lake is drawn as a 'sea' surface, so it inherits the ocean's spill foam, roll lines
+   * and wind caps. A calm mountain lake has none of those (#762, the owner's reference): keep only
+   * a faint trace, enough for a lap at a sandy edge, and none of the pale curves and blotches.
+   */
+  foamKeep: 0.12,
+  /**
+   * Highest specular roughness on the lake, by the wind's gust bands (0 calm, 1 ruffled). Ripples
+   * too fine to resolve add slope variance with distance, but never more than the ripples have:
+   * a lake under a light breeze has a slope spread of about 0.1 to 0.2 (Cox and Munk), not the
+   * far sea's. Unbounded, the whole basin seen from above became one white sheet; a single low
+   * cap made it one blown disc (#762). Bounded by the gusts, calm slicks mirror the sun small and
+   * sharp while ruffled bands spread it into a broad, dimmer glitter, so it breaks into patches.
+   * At 0.24 a ruffled band under the sun still read as a white sheet from above; 0.16 keeps it glitter.
+   */
+  /**
+   * The sea's gust bands, curved and broken for the lake (#762). The sea's two straight sine bands
+   * drew a ruled edge across the sun's glitter on a lake 200 m across. Here their coordinates are
+   * warped by slow crossing sines (about 40 m of bend over 120 to 230 m), and a third slow field
+   * fades them in and out along their length. Sines, not noise: a few ALU on phones. The sea keeps
+   * gustBandsAt unchanged; only the Sierra lake's two call sites use this.
+   */
+  gustAt(xz: N): N {
+    const along = xz.x.mul(seaWindDir.x).add(xz.y.mul(seaWindDir.y)).toVar()
+    const across = xz.y.mul(seaWindDir.x).sub(xz.x.mul(seaWindDir.y)).toVar()
+    const bendAlong = sin(across.mul(0.027).add(1.3)).mul(26).add(sin(along.mul(0.019).sub(across.mul(0.011)).add(4.1)).mul(17))
+    const bendAcross = sin(along.mul(0.031).add(across.mul(0.008)).add(2.2)).mul(22)
+    const bands = gustBandsAtWind(along.add(bendAlong), across.add(bendAcross))
+    const fade = sin(along.mul(0.016).add(across.mul(0.023)).add(0.7)).mul(0.5).add(0.5)
+    return bands.mul(mix(float(0.45), float(1), fade))
+  },
+  roughnessCeiling(gust: N): N {
+    return mix(float(0.07), float(0.16), smoothstep(0.15, 0.85, gust))
+  },
   reflectionNormal(normal: N, depth: N, gust: N, ripples: N): N {
-    const strength = mix(float(0.48), float(1.16), smoothstep(0.1, 2.1, depth))
+    // #762: the reference's reflections break into fine horizontal ripple streaks; at the
+    // earlier 0.48 to 1.16 they read as soft, slow swells.
+    const strength = mix(float(0.75), float(1.85), smoothstep(0.1, 2.1, depth))
       .mul(mix(float(0.74), float(1.24), gust))
     const slope = normal.xz.sub(ripples.mul(normal.y)).mul(strength).toVar()
     return vec3(slope.x, normal.y, slope.y).normalize().toVar()
@@ -73,8 +113,10 @@ export const sierraLakeLook = {
   body(body: N, depth: N, foam: N): N {
     // The recipe's low body scatter keeps the bed clear. Lift green in the water that
     // does scatter, with a little less lift in the deeper basin and none on white foam.
+    // #762: the reference lake is dark blue-green in depth and clear over the bed in the shallows;
+    // the former 1.8 to 2.2 times green lift read as milky turquoise. Keep only a slight green.
     const shallows = smoothstep(0.04, 0.34, depth).mul(float(1).sub(smoothstep(1.4, 5, depth)))
-    const gain = mix(vec3(1.17, 1.76, 1.28), vec3(1.28, 2.20, 1.47), shallows)
+    const gain = mix(vec3(1.0, 1.06, 1.02), vec3(1.0, 1.12, 1.04), shallows)
     return vec3(body).mul(mix(gain, vec3(1), foam))
   },
   /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */
@@ -98,6 +140,7 @@ export const sierraLakeLook = {
       const through = float(1).toVar()
       const range = float(0).toVar()
       const woods = float(0).toVar()
+      const bright = float(0).toVar()
       const height = float(0).toVar()
       for (const [i, legacyDepth] of depths.entries()) {
         const shift = shoreDepths[i] - legacyDepth
@@ -109,6 +152,8 @@ export const sierraLakeLook = {
         const d = (i === refineStep ? mix(fixed, bankProbe.x, bankProbe.y.mul(refine)) : fixed).toVar()
         const point = p.xz.add(ray.xz.mul(d))
         const pair = vec2(sample(point)).toVar()
+        // Crown height is the magnitude; a negative one is a riparian broadleaf (sierraCanopyBed.ts).
+        const crownTop = pair.y.abs()
         const h = pair.x.sub(p.y).toVar()
         if (i < refineStep) If(refine.greaterThan(0), () => {
           if (i > 0) If(bankProbe.y.equal(0).and(previous.y.lessThan(0)).and(h.greaterThan(0)), () => {
@@ -130,12 +175,13 @@ export const sierraLakeLook = {
         const bankFeather = i === refineStep ? mix(float(shoreFeather), d.mul(0.012).add(0.8), bankProbe.y.mul(refine)) : float(shoreFeather)
         const feather = mix(float(1.2 + legacyDepth * 0.022), bankFeather, shore).toVar()
         const land = smoothstep(feather.negate(), feather, clearance).mul(dry).toVar()
-        const crown = smoothstep(0.28, 3.3, pair.y)
-          .mul(smoothstep(feather.negate(), feather, clearance.add(pair.y)))
+        const crown = smoothstep(0.28, 3.3, crownTop)
+          .mul(smoothstep(feather.negate(), feather, clearance.add(crownTop)))
           .mul(dry).mul(0.90).toVar()
         const hit = crown.add(land.mul(float(1).sub(crown))).toVar()
         const seen = through.mul(hit).toVar()
         woods.addAssign(through.mul(crown))
+        bright.addAssign(through.mul(crown).mul(pair.y.lessThan(0).select(float(1), float(0))))
         range.addAssign(seen.mul(d))
         height.addAssign(seen.mul(h.max(0)))
         through.mulAssign(float(1).sub(hit))
@@ -151,7 +197,9 @@ export const sierraLakeLook = {
       const granite = mix(color(0x7a7b74), color(0xb8b4a8), mottle)
       const rock = smoothstep(6, 95, altitude).toVar()
       const stone = mix(bankTone, granite, rock)
-      const foliage = mix(color(0x3c5439), color(0x708058), mottle.mul(float(1).sub(shore.mul(0.25))))
+      const darkFoliage = mix(color(0x3c5439), color(0x708058), mottle.mul(float(1).sub(shore.mul(0.25))))
+      // Aspen, cottonwood and willow crowns on the bank reflect sunlit yellow-green.
+      const foliage = mix(darkFoliage, mix(color(0x6d8e3a), color(0xa3bb5a), mottle), bright.div(woods.max(1e-3)).clamp(0, 1))
       const albedo = mix(stone, foliage, woods.mul(invCover).clamp(0, 1))
       const slopeNormal = vec3(ray.x.negate().mul(rock), mix(float(0.95), float(0.49), rock), ray.z.negate().mul(rock)).normalize()
       const direct = light.mul(slopeNormal.dot(sun).max(0).mul(1 / Math.PI))
@@ -197,7 +245,7 @@ export const sierraLakeLook = {
           .mul(float(1).sub(foam))
         If(glacial.greaterThan(0.5), () => {
           const mineral = glacialGravel(bed, distance, eye.y)
-          out.assign(mix(body, mineral, share.mul(0.43)))
+          out.assign(mix(body, mineral, share.mul(0.24)))
         }).Else(() => {
           const warp = vec2(sin(bed.y.mul(1.9)), sin(bed.x.mul(1.47))).mul(0.18)
           const lattice = bed.add(warp).mul(vec2(4.3, 3.4)).toVar()

@@ -98,6 +98,10 @@ import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat, filterName, nameFiltered,
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
+import {
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
+  creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+} from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -198,6 +202,11 @@ export interface RoomSnapshot {
 
 interface Player {
   alpineRelief4?: true
+  /**
+   * The highest terrain generation revision this client can build for its world's biome (hello.terrainRevision;
+   * 0 when absent). Only Alpine is versioned so far (terrain.alpineRevision, #762).
+   */
+  terrainRevision?: number
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
   populationKey?: string
@@ -379,6 +388,16 @@ const SHOVE_SPEED_MEMORY_MS = 500
  * defaults and the next player to join brings their world, as into an empty room.
  */
 export const IDLE_RESET_MS = 5 * 60_000
+/** The Alpine terrain revision (#762, shared/previewParams.ts alpineRevisionParam). */
+const REVISION_ID = 'terrain.alpineRevision'
+/** A non-negative integer revision, 0 for anything else. */
+function cleanRevision(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+/** The terrain revision a hello says its client can build (0 for clients from before the field). */
+export function terrainRevisionOf(msg: { terrainRevision?: unknown }): number {
+  return cleanRevision(msg.terrainRevision)
+}
 export const LEFT_RESET_MS = 15_000
 const ACTIVE_STATE_MS = 5000
 const JOIN_GRACE_MS = 10_000
@@ -443,6 +462,20 @@ export class Room {
   private readonly reportSenderBuckets = new Map<string, { bucket: ChatBucket; at: number }>()
   /** Vehicles the host simulates, by bot id. */
   private readonly bots = new Map<number, Player>()
+  /**
+   * Animal trips the room accepted (shared/creatureEvents.ts), by animal, until their end. A
+   * trip whose person left stops `blocking` new ones for its animal at once, but is still
+   * handed to newcomers until it ends, since every client present is still playing it.
+   */
+  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
+  /**
+   * Per animal, whose trip it last took and the room second until which that person may not
+   * claim it again (CREATURE_TRIP_LIMITS cooldown). One entry per real animal at most, since a
+   * record names only animals in CREATURE_PLAN_SHAPES; expired ones are swept at most once a
+   * second (`cooledAt`, room seconds) and read as absent until then.
+   */
+  private readonly cooldowns = new Map<number, { who: number; until: number }>()
+  private cooledAt = -Infinity
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
   private it = 0
@@ -802,6 +835,9 @@ export class Room {
         if (actor) this.onCharge(peer, actor, msg.c)
         break
       }
+      case 'creature':
+        this.onCreature(player, msg.e)
+        break
       case 'voice-join':
         this.voice.join(peer, player, msg.listen)
         break
@@ -901,6 +937,7 @@ export class Room {
     this.endCarry(player)
     // Nor is it there to be pulled or carried: its vehicle is frozen where it was last seen.
     this.releaseTiesTo(player.info.id)
+    this.releaseCreatures(player.info.id)
     if (player.info.id === this.host) this.clearBots()
     if (wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
@@ -994,6 +1031,7 @@ export class Room {
     this.endCarry(player)
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
+    this.releaseCreatures(player.info.id)
     if (wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
       this.activeAt = this.now()
@@ -1350,11 +1388,22 @@ export class Room {
       peer.close(4000, 'protocol')
       return
     }
+    // A world built at a later terrain revision than this client knows would give it different ground and
+    // scenery. A world this join creates afresh is stamped at the client's revision instead (stampRevision).
+    const clientRevision = terrainRevisionOf(msg)
+    const keepsStoredWorld = !(bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra))
+    if (keepsStoredWorld && clientRevision < this.storedRevision()) {
+      this.sendTo(peer, { type: 'error', message: 'protocol update required for this terrain revision' })
+      this.pending.delete(peer)
+      peer.close(4000, 'protocol')
+      return
+    }
     // Proved afresh on every hello, a rejoin included: a held place does not pass the role on.
     const role = this.roleFor(msg.creator)
     if (held) {
       const [key, player] = held
       player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
+      player.terrainRevision = clientRevision
       if (aid && !player.populationKey) player.populationKey = sha256Hex(`lobby-browser:${aid}`)
       player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
@@ -1427,6 +1476,8 @@ export class Room {
         const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
         for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
       }
+      // A world created by this join is stamped no later than the creating client can build.
+      if (!alpine) this.stampRevision(clientRevision)
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode
@@ -1459,6 +1510,7 @@ export class Room {
     }
     const player = this.newPlayer(info)
     player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
+    player.terrainRevision = clientRevision
     player.aid = aid
     if ((msg as { auto?: unknown }).auto === 1) player.automated = true
     player.shareLocation = msg.shareLocation !== false
@@ -1513,6 +1565,7 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      creatures: this.liveCreatures(),
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -1524,6 +1577,8 @@ export class Room {
     else {
       // Frozen clients discard a whole welcome above 8192 characters. Deliver the
       // local seat first, followed by the remaining state using messages they know.
+      // Only current clients read animals' trips, and they all take the large welcome.
+      delete welcome.creatures
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -1688,6 +1743,7 @@ export class Room {
     this.dropCord(bot)
     this.endCarry(bot)
     this.releaseTiesTo(id)
+    this.releaseCreatures(id)
     this.bots.delete(id)
     delete this.scores[id]
     this.broadcast({ type: 'leave', id })
@@ -1814,7 +1870,9 @@ export class Room {
     // Older sliders would clamp 4 to 3 and disagree with the saved room.
     const sierra = ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const writesSierra = id === 'terrain.alpineRelief' && next === sierra && this.values.get('terrain.kind') === KIND_ALPINE
-    const incompatible = (writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()
+    // Nobody may raise the terrain revision past what every player here can build.
+    const revisionTooHigh = id === REVISION_ID && Number(this.validateParam(id, raw) ?? 0) > this.lowestRevision()
+    const incompatible = ((writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()) || revisionTooHigh
     if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
@@ -2193,6 +2251,83 @@ export class Room {
       player.chargeAt = now
     }
     this.broadcast({ type: 'charge', from: player.info.id, c }, peer)
+  }
+
+  /**
+   * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it
+   * concerns, or from the host for a bot it drives, while that person or bot is here, with a
+   * start near the room's clock and the animal free; then relayed to everyone, the sender
+   * included, which is the sender's signal to play it. Anything else is dropped without a word:
+   * a refused trip is simply never seen.
+   */
+  private onCreature(player: Player, raw: unknown): void {
+    const e = decodeCreatureEvent(raw)
+    if (!e || player.heldUntil) return
+    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
+    const now = this.now() / 1000
+    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return
+    if (!this.creatureWithin(e)) return
+    for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
+    if (now - this.cooledAt >= 1) {
+      this.cooledAt = now
+      for (const [key, held] of this.cooldowns) if (held.until <= now) this.cooldowns.delete(key)
+    }
+    const key = creatureKey(e)
+    if (this.creatures.get(key)?.blocking) return
+    // Every map here holds at most one entry per real animal. Bounds per person: a few trips
+    // at once, and no claiming the same animal again straight after its last trip for you.
+    let mine = 0
+    for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
+    if (mine >= CREATURE_LIVE_PER_PERSON) return
+    const held = this.cooldowns.get(key)
+    if (held && held.who === e.who && held.until > now) return
+    this.creatures.set(key, { e, blocking: true })
+    this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
+    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+  }
+
+  /**
+   * The person or bot a trip concerns is reporting now, from where a trip to this target could
+   * have started (CREATURE_TRIP_LIMITS reach); a visitor is waiting quietly, and a bot is never a
+   * visitor. This refuses claims whose target is far from the claimant.
+   *
+   * Known limit: position and speed are the claimant's own report, and the room compares the
+   * trip's target with the claimant, never with the animal, whose seat the room does not know.
+   * So a player anywhere can mark a deer busy by naming a target beside itself. Clients will not
+   * play such a trip (it does not rebuild from the animal's real seat), but the deer is blocked
+   * for synced trips for up to one trip length, and one player can keep the three deer from
+   * others a little over half the time (two colluders, all the time). Others then see no synced
+   * visits and still get their own unsynced step aside. The real defence is the bound: at most
+   * one entry per real animal, so no memory, CPU or relay growth and no lock-out of the room.
+   * Closing the rest needs the room to know animal seats.
+   */
+  private creatureWithin(e: CreatureEvent): boolean {
+    const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
+    const st = actor?.lastState
+    if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
+    const limits = CREATURE_TRIP_LIMITS[e.kind]
+    // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
+    const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
+    if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
+    const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
+    const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
+    return gap <= limits.reach + speed * limits.reachSeconds
+  }
+
+  /** Trips still playing, for a newcomer's welcome. */
+  private liveCreatures() {
+    const now = this.now() / 1000
+    const out = []
+    for (const [key, live] of this.creatures) {
+      if (live.e.end <= now) this.creatures.delete(key)
+      else out.push(encodeCreatureEvent(live.e))
+    }
+    return out
+  }
+
+  /** Person or bot `id` is gone: its animals are free for anyone else's trip at once. */
+  private releaseCreatures(id: number): void {
+    for (const live of this.creatures.values()) if (live.e.who === id) live.blocking = false
   }
 
   /** Tell everyone a player's cord is gone: it stretched out of reach, or its owner dropped out. */
@@ -2841,6 +2976,24 @@ export class Room {
     return Object.fromEntries([...Object.keys(ALPINE_SIERRA_SETTINGS), sunDayLength.def.id].map(id => [id, this.values.get(id)]))
   }
 
+  /** The terrain revision this room's world was created at (0 when never stamped). */
+  private storedRevision(): number {
+    return cleanRevision(this.values.get(REVISION_ID))
+  }
+
+  /** The highest terrain revision every player here can build. */
+  private lowestRevision(): number {
+    let lowest = Infinity
+    for (const player of this.players.values()) lowest = Math.min(lowest, player.terrainRevision ?? 0)
+    return lowest === Infinity ? cleanRevision(ALPINE_SIERRA_SETTINGS[REVISION_ID]) : lowest
+  }
+
+  /** Lower a freshly created world's revision to what its creator can build (never raise it). */
+  private stampRevision(clientRevision: number): void {
+    const stored = this.storedRevision()
+    if (stored > clientRevision) this.storeParam(REVISION_ID, clientRevision)
+  }
+
   private allPlayersSupportSierra(): boolean {
     for (const player of this.players.values()) if (player.alpineRelief4 !== true) return false
     return true
@@ -2894,6 +3047,9 @@ export class Room {
     }
     for (const [id, value] of keepHostParams) this.storeParam(id, value)
     this.resetRound()
+    // A new world has other animals on other routes: no trip from the old one carries over.
+    this.creatures.clear()
+    this.cooldowns.clear()
     this.koth.zone = null
     this.locked = false
     this.activeLeft = false

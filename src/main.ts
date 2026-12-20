@@ -57,8 +57,11 @@ import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
+import { setActiveShots } from './world/disturbance'
+import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
-import { BOT_ID_BASE } from '../shared/protocol'
+import { BOT_ID_BASE, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -961,6 +964,66 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The people in the room, for anything on land that must treat every player alike (#762).
+  const landPeople: WorldPerson[] = []
+  setWorldPeople(() => {
+    landPeople.length = 0
+    const p = slot.current.body.translation()
+    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
+    if (net) for (const [id, r] of net.remotes) {
+      if (isBotId(id)) continue
+      const q = r.vehicle.body.translation()
+      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+    }
+    return landPeople
+  })
+  // Every vehicle, bots included: an animal makes room for anything that passes close and fast,
+  // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
+  const landVehicles: WorldPerson[] = []
+  const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
+    v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
+  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
+    const p = v.body.translation(), vel = v.body.linvel()
+    const radius = vehicleRadiusOf(v)
+    const entry = landVehicles[idx]
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+  }
+  setWorldVehicles(() => {
+    let n = 0
+    pushVehicle(n++, net?.id ?? 0, slot.current)
+    if (net) for (const [id, r] of net.remotes) pushVehicle(n++, id, r.vehicle)
+    // Bots this client drives are not among the remotes. A non-host drives none (its manager is
+    // remote and empty); the host's and an offline game's carry the ids the room knows them by.
+    bots.vehicles.forEach((bot, i) => pushVehicle(n++, BOT_ID_BASE + i, bot))
+    landVehicles.length = n
+    return landVehicles
+  })
+  // In a room, an animal's trip is proposed by whoever it concerns and played by all from the
+  // room's record (world/creatures/events.ts); with no room, each client decides as before.
+  setCreatureRoom({
+    active: () => Boolean(net?.creaturesAgreed),
+    speaksFor: id => Boolean(net?.speaksFor(id)),
+    send: e => net?.sendCreature(e),
+  })
+  const bounceVel = { x: 0, y: 0, z: 0 }
+  const bounceSpin = { x: 0, y: 0, z: 0 }
+  setVehicleDeflector((id, vx, vy, vz, wx, wy, wz) => {
+    if (!Number.isFinite(vx + vy + vz + wx + wy + wz)) return false
+    const v = id === (net?.id ?? 0) ? slot.current : isBotId(id) ? bots.vehicles[id - BOT_ID_BASE] : undefined
+    if (!v || v.body.isKinematic()) return false
+    const clampLin = (c: number) => Math.max(-32, Math.min(32, c))
+    const clampW = (w: number) => Math.max(-6, Math.min(6, w))
+    bounceVel.x = clampLin(vx); bounceVel.y = Math.max(-16, Math.min(16, vy)); bounceVel.z = clampLin(vz)
+    v.body.setLinvel(bounceVel, true)
+    const curW = v.body.angvel()
+    bounceSpin.x = clampW(curW.x + clampW(wx))
+    bounceSpin.y = clampW(curW.y + clampW(wy))
+    bounceSpin.z = clampW(curW.z + clampW(wz))
+    v.body.setAngvel(bounceSpin, true)
+    return true
+  })
+  setActiveShots(fn => net?.lasers?.forEachActiveShot(fn))
   // Phone home and study links share one local visit slot. The slot is cheap to keep in Game;
   // the flight and craft modules load only when a player asks to see one.
   ufoSession = game.add(phoneHome.mount({

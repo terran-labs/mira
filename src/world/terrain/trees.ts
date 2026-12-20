@@ -17,7 +17,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
-import { useRoughEnvironment } from './vegBlend'
+import { usePlantIrradiance, useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
@@ -31,9 +31,41 @@ import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, s
 import { SceneryCatalog } from './sceneryCatalog'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
-import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
+import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive, sierraHeadlandWillowHeight } from './sierraForest'
+import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
+import { ZONE_WIND } from './elevationZones'
+import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
+import { riparianKindFor } from './conifers/riparianPlanting'
+export { riparianKindFor } from './conifers/riparianPlanting'
+import { ConiferForest, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
+import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
+import { willowShrub } from './conifers/broadleafTree'
+
+/** Half the yaw that turns local +x (a krummholz's lean and flag) to the Alpine wind's downwind direction. */
+const KRUM_WIND_HALF_YAW = -Math.atan2(ZONE_WIND[1], ZONE_WIND[0]) / 2
+
+/**
+ * A krummholz's turn, the same for its drawing and its collider. In Alpine worlds it
+ * flags downwind with ZONE_WIND (elevationZones.ts), as the snow drifts do; elsewhere it
+ * keeps its old fixed lean.
+ */
+function krumHalfYaw(hash: number, alpine: boolean): number {
+  const jitter = ((hash & 255) / 255 - 0.5) * 0.48
+  return (alpine ? KRUM_WIND_HALF_YAW : -0.33) + jitter
+}
+
+/**
+ * Needle atlas resolution. 1 (1024 square) everywhere: a 2048 atlas painted in a worker was
+ * measured at 6 m on 19 December 2026 and showed no visible gain for 22 MB against 5.5 MB
+ * (issue 762), so it is off. Return 2 to bring it back: the worker paints it and it is adopted
+ * behind the loading cover (paintConiferAtlas, adoptFinerAtlas).
+ */
+function coniferAtlasRes(): 1 | 2 {
+  return 1
+}
 
 /** Patches per side of the world. */
 const PATCHES = 8
@@ -340,98 +372,6 @@ function alpineConifer(species: number, near: boolean): THREE.BufferGeometry {
   return geometry
 }
 
-/** Thin willow stems carry small individual leaves through the shore layer. */
-function sierraWillow(): THREE.BufferGeometry {
-  const tree = new Builder(), bark = C(0x69614c), leaf = C(0x688760), tipColor = C(0x97a886)
-  for (let i = 0; i < 7; i++) {
-    const angle = i * 2.39996323, h = 0.77 + 0.13 * (i % 5)
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const root = V(dx * 0.06, -0.10, dz * 0.06), fork = V(dx * 0.24, h * 0.58, dz * 0.24)
-    const end = V(dx * 0.61, h, dz * 0.61)
-    tree.tube(root, fork, 0.024, 0.014, 3, bark, bark).tube(fork, end, 0.014, 0.002, 3, bark, bark)
-    for (const side of [-1, 1]) {
-      const branch = fork.clone().lerp(end, side > 0 ? 0.25 : 0.60)
-      const off = angle + side * 0.73
-      const tip = branch.clone().add(V(Math.cos(off) * 0.34, 0.19, Math.sin(off) * 0.34))
-      tree.tube(branch, tip, 0.008, 0.001, 3, bark, bark)
-      for (let j = 0; j < 6; j++) {
-        const from = branch.clone().lerp(tip, 0.21 + j * 0.143)
-        const a = off + (j % 2 ? 1 : -1) * (0.74 + 0.09 * j)
-        const length = 0.17 - 0.011 * j, width = length * 0.31
-        const d = V(Math.cos(a), -0.33, Math.sin(a)), normal = V(-d.z, 0.19 * side, d.x)
-        const center = from.clone().addScaledVector(d, length * 0.44), point = from.clone().addScaledVector(d, length)
-        const l = center.clone().addScaledVector(normal, width), r = center.clone().addScaledVector(normal, -width)
-        tree.tri(from, l, r, leaf, tipColor, true).tri(l, point, r, leaf, tipColor, true)
-      }
-    }
-  }
-  return tree.build()
-}
-
-/** Narrow folded blades overlap along forked stems, with openings between the crowns. */
-function glacialWillowGeometry(): THREE.BufferGeometry {
-  const mesh = new Builder()
-  const bark = C(0x56523d), twig = C(0x7c7750)
-  const interior = C(0x354f36), leaf = C(0x768d50), fresh = C(0xbac58b)
-  const top = SIERRA_CROWN_HEIGHT.willow + FOOT_SINK[SPECIES.bush]
-  const radius = SIERRA_WILLOW_RADIUS / 1.15 // Instance girth includes up to 15% variation.
-  const blade = (from: THREE.Vector3, a: number, lift: number, size: number, bits: number, sun: number, leader = false) => {
-    const r = (bits & 255) / 255, phase = ((bits >>> 8) & 255) / 255
-    const length = Math.min(size, radius - Math.hypot(from.x, from.z))
-    const axis = V(Math.cos(a), lift, Math.sin(a)).normalize()
-    const across = V(-Math.sin(a), 0, Math.cos(a)).applyAxisAngle(axis, (r - 0.5) * 1.66)
-    const tip = from.clone().addScaledVector(axis, length)
-    tip.y = leader ? top : Math.min(top, tip.y)
-    const middle = from.clone().lerp(tip, 0.46), width = length * (0.27 + 0.07 * phase)
-    const l = middle.clone().addScaledVector(across, width)
-    const rEdge = middle.clone().addScaledVector(across, -width * 0.83)
-    const ridge = middle.clone().add(V(0, width * 0.40, 0))
-    l.y = Math.min(top, l.y)
-    rEdge.y = Math.min(top, rEdge.y)
-    ridge.y = Math.min(top, ridge.y)
-    const tone = interior.clone().lerp(leaf, 0.25 + 0.52 * r)
-    const lit = tone.clone().lerp(fresh, sun + 0.16 * phase)
-    mesh.tri(from, ridge, l, tone, lit, true).tri(l, ridge, tip, tone, lit, true)
-    mesh.tri(from, rEdge, ridge, tone, tone, true).tri(ridge, rEdge, tip, lit, tone, true)
-  }
-  const limbs = [[1.26, 0.58], [0.93, 0.88], [1.09, 0.81], [0.82, 0.97], [1.15, 0.76]] as const
-  for (let i = 0; i < limbs.length; i++) {
-    const [height, reach] = limbs[i]
-    const angle = 0.32 + i * 2.39996323
-    const root = V(0.08 * Math.cos(angle), -0.12, 0.08 * Math.sin(angle))
-    const elbow = V(0.34 * reach * Math.cos(angle), 0.56 * height, 0.34 * reach * Math.sin(angle))
-    const stemTip = V(reach * Math.cos(angle - 0.19), height, reach * Math.sin(angle - 0.19))
-    mesh.tube(root, elbow, 0.038, 0.020, 3, bark, bark)
-    mesh.tube(elbow, stemTip, 0.020, 0.0035, 3, bark, twig)
-    for (const side of [-1, 1]) {
-      const upper = side === 1
-      const fork = elbow.clone().lerp(stemTip, upper ? 0.72 : 0.26)
-      const azimuth = angle + side * (upper ? 0.57 : 0.98)
-      const arm = upper ? 0.40 : 0.51
-      const shoot = fork.clone().add(V(Math.cos(azimuth) * arm, upper ? 0.15 : -0.02, Math.sin(azimuth) * arm))
-      mesh.tube(fork, shoot, 0.014, 0.002, 3, bark, twig)
-      for (const hand of [-1, 1]) {
-        const join = fork.clone().lerp(shoot, hand < 0 ? 0.51 : 0.75)
-        const heading = azimuth + hand * (upper ? 0.59 : 0.71)
-        const reach = hand < 0 ? 0.21 : 0.27
-        const end = join.clone().add(V(Math.cos(heading) * reach, hand < 0 ? -0.09 : 0.11, Math.sin(heading) * reach))
-        mesh.tube(join, end, 0.009, 0, 3, twig, twig)
-        // Leaves on each fork overlap lengthwise, then fan out at the tips.
-        for (let j = 0; j < 3; j++) {
-          const bits = hash2(i * 6 + j, side * (hand < 0 ? 17 : 31), 762)
-          const phase = (bits & 255) / 255
-          const from = join.clone().lerp(end, 0.19 + j * 0.26)
-          const a = heading + (j === 1 ? -hand : hand) * (0.49 - 0.105 * j + 0.18 * phase)
-          const lift = (upper ? 0.17 : -0.18) + (hand < 0 ? -0.18 : 0.18) + (phase - 0.5) * 0.43
-          blade(from, a, lift, 0.32 + 0.15 * phase - 0.035 * j, bits, upper ? 0.29 : 0.09, upper && i === 0 && hand === 1 && j === 2)
-        }
-      }
-    }
-    blade(stemTip, angle - 0.19, -0.11, 0.26, hash2(i, 41, 762), 0.23)
-  }
-  return mesh.build()
-}
-
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
@@ -599,6 +539,14 @@ export class Trees implements System {
   /** Spatial 8x8 index of tree slots that carry a solid stem collider, for O(local) syncColliders. */
   private stemBuckets: Int32Array[] = []
   private drawDistance = 1600
+  /** Alpine conifers drawn per tree with hero, mid and impostor levels (issue 762). */
+  private conifers?: ConiferForest
+  private coniferAtlasTexture?: THREE.DataTexture
+  private atlasWorker?: Worker
+  private finerAtlas?: AtlasLevels
+  private coniferMaterial?: THREE.MeshStandardNodeMaterial
+  private shrubMaterial?: THREE.MeshStandardNodeMaterial
+  private renderer?: () => THREE.WebGPURenderer | undefined
   /** Plants currently planted. */
   count = 0
 
@@ -639,7 +587,10 @@ export class Trees implements System {
     const key = (variant + tier) * SPECIES_COUNT + species
     let g = this.geometries.get(key)
     if (!g) {
-      g = glacialWillow ? glacialWillowGeometry() : sierra && !canopy ? sierraWillow() : treeShape(species, canopy, sierra, glacial)
+      // Alpine bank willows are generated leafy shrubs (broadleafTree.ts), not folded blades.
+      g = sierra && species === SPECIES.bush && !canopy
+        ? willowShrub(1, SIERRA_CROWN_HEIGHT.willow + FOOT_SINK[SPECIES.bush], SIERRA_WILLOW_RADIUS / 1.15)
+        : treeShape(species, canopy, sierra, glacial)
       this.geometries.set(key, g)
     }
     return g
@@ -674,7 +625,13 @@ export class Trees implements System {
     }
   }
 
+  /** The renderer the far conifers' impostors are baked with, behind the loading cover. */
+  setRenderer(renderer: () => THREE.WebGPURenderer | undefined): void {
+    this.renderer = renderer
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
     if (!this.canopyWarmMeshes) return
     for (const mesh of this.canopyWarmMeshes) {
       this.camera.getWorldDirection(mesh.position).multiplyScalar(4).add(this.camera.position)
@@ -706,6 +663,7 @@ export class Trees implements System {
     const legacySlots = detailed && !ascent && !sierra ? PATCHES * PATCHES * speciesCount : 0
     const buckets = new Array<number[] | undefined>(legacySlots + renderPatches * renderPatches * speciesCount)
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+    const conifers: number[] = []
     for (let i = 0; i < this.count; i++) {
       const base = i * TREE_STRIDE
       const x = trees[base]
@@ -715,15 +673,27 @@ export class Trees implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
       let slot = pIdx * speciesCount + sp
+      if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
+      // Alpine conifers, and the small bank broadleaf (an alder there), draw per tree.
+      if (sierra && (treeUsesCanopy(data, sp) || sp === SPECIES.broadleaf)) {
+        conifers.push(i)
+        continue
+      }
       if (ascent || sierra || treeUsesCanopy(data, sp)) {
         const rx = Math.min(renderPatches - 1, Math.max(0, Math.floor((x + half) * renderCell)))
         const rz = Math.min(renderPatches - 1, Math.max(0, Math.floor((z + half) * renderCell)))
         slot = legacySlots + (rz * renderPatches + rx) * speciesCount + sp
       }
       ;(buckets[slot] ??= []).push(i)
-      if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
+    // While the tree prep worker is still painting and growing (coniferPrep.ts), the forest waits
+    // for it: the covered entry or the first update plants it. Otherwise plant now, as before.
+    this.deferredConifers = undefined
+    if (conifers.length) {
+      if (conifersPrepPending(!!coniferDeepCrowns.value)) this.deferredConifers = conifers
+      else this.plantConifers(conifers)
+    }
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const p = new THREE.Vector3()
@@ -735,7 +705,7 @@ export class Trees implements System {
       const list = buckets[b]
       if (!list) continue
       const species = b % speciesCount
-      const material = species === SPECIES.crystal ? this.glow : this.material
+      const material = species === SPECIES.crystal ? this.glow : sierra && species === SPECIES.bush ? this.shrubMaterialFor() : this.material
       const isCanopy = treeUsesCanopy(data, species)
       const glacialWillow = glacial && species === SPECIES.bush
       const geometry = this.geometryFor(species, isCanopy ? 'far' : undefined, sierra && (isCanopy || species === SPECIES.bush), glacial)
@@ -849,8 +819,141 @@ export class Trees implements System {
     markStaticCurveTree(this.group)
   }
 
+  /** Hand Alpine conifers to the per-tree forest with the planting's own pose, scale and tint. */
+  private plantConifers(slots: readonly number[]): void {
+    const started = performance.now()
+    const data = this.sampler.data, trees = data.trees
+    const planted: PlantedConifer[] = []
+    const sierra = sierraForestActive(data)
+    const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+    for (const i of slots) {
+      const base = i * TREE_STRIDE
+      const species = trees[base + 4], s = trees[base + 3]
+      const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
+      const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
+      const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
+      let kind: ConiferKind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+      let yaw = halfYaw * 2
+      // Riparian broadleaves (Track 1): drawing only, see riparianKindFor.
+      if (sierra) {
+        const pick = riparianKindFor(kind, s, h, trees[base], trees[base + 1], trees[base + 2], frame, this.sampler)
+        if (pick) { kind = pick.kind; if (pick.yaw !== undefined) yaw = pick.yaw }
+      }
+      planted.push({
+        x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw,
+        girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20, trees[base + 1]),
+      })
+    }
+    this.coniferAtlasTexture ??= this.paintConiferAtlas()
+    const prepare = (material: THREE.MeshStandardNodeMaterial) => {
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      usePlantIrradiance(material)
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, 'instance')
+    }
+    // Built once per tree system: a rebuild of the world reuses its pipeline. One material for
+    // hero and mid trees (the impostor fade inside it); phones leave the bark bump out, at
+    // their pixel size it is invisible and it adds three texture reads.
+    if (!this.coniferMaterial) {
+      const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
+      prepare(material)
+      this.coniferMaterial = material
+    }
+    this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
+    // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
+    const prep = conifersPrepTiming
+    console.info(`[conifers] planted ${planted.length} in ${Math.round(performance.now() - started)} ms on the main thread; `
+      + `atlas ${prep.fromWorker.atlas ? 'from' : 'not from'} the worker, variants ${prep.fromWorker.variants ? 'from' : 'not from'} it`
+      + (prep.paintMs !== undefined ? ` (worker paint ${Math.round(prep.paintMs)} ms, grow ${Math.round(prep.growMs ?? 0)} ms)` : ''))
+    this.conifers.group.matrixAutoUpdate = false
+    this.group.add(this.conifers.group)
+    this.conifers.group.updateMatrixWorld(true)
+  }
+
+  /** The leafy bank shrub's material: the conifer sprays with the springs' bending. */
+  private shrubMaterialFor(): THREE.MeshStandardNodeMaterial {
+    if (!this.shrubMaterial) {
+      this.coniferAtlasTexture ??= this.paintConiferAtlas()
+      // No bark relief: a 1.5 m willow's stems are too thin for it to show.
+      const material = coniferMaterial(this.coniferAtlasTexture, { relief: 0 })
+      material.name = 'Bank shrub leaves'
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      usePlantIrradiance(material)
+      material.positionNode = landChainPosition()
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, 'instance')
+      this.shrubMaterial = material
+    }
+    return this.shrubMaterial
+  }
+
+  /**
+   * The 1024 atlas now, on this thread (about 0.2 s), and where the level asks for it the
+   * 2048 atlas in a worker (about a second), adopted at the next covered draw. If it is not
+   * ready before play, the session keeps 1024: nothing is uploaded in view.
+   */
+  private paintConiferAtlas(): THREE.DataTexture {
+    // Painted in the tree prep worker while the terrain generated, when it got there (coniferPrep.ts).
+    // While it is still working, a one-texel stand-in: settleConiferAtlas fills in the real levels
+    // before anything is drawn with it (a texture's image may change freely before its first upload).
+    const prepared = takePreparedAtlas()
+    if (!prepared && conifersPrepPending(!!coniferDeepCrowns.value)) {
+      this.atlasAwaitingPrep = true
+      return coniferAtlas(1, [{ data: new Uint8Array([60, 90, 60, 0]), width: 1, height: 1 }])
+    }
+    const texture = coniferAtlas(1, prepared ?? undefined)
+    if (coniferAtlasRes() === 2 && typeof Worker !== 'undefined') {
+      try {
+        const worker = new Worker(new URL('./conifers/coniferAtlasWorker.ts', import.meta.url), { type: 'module' })
+        this.atlasWorker = worker
+        worker.onmessage = (event: MessageEvent<{ levels: AtlasLevels }>) => {
+          if (this.atlasWorker !== worker) return
+          this.finerAtlas = event.data.levels
+          worker.terminate()
+          this.atlasWorker = undefined
+        }
+        worker.onerror = () => { worker.terminate(); if (this.atlasWorker === worker) this.atlasWorker = undefined }
+        worker.postMessage({ res: 2 })
+      } catch {
+        this.atlasWorker = undefined
+      }
+    }
+    return texture
+  }
+
+  /** Behind the cover only: swap in the finer paint and rebake the impostors from it. */
+  private adoptFinerAtlas(): void {
+    const levels = this.finerAtlas
+    if (!levels || !this.coniferAtlasTexture) return
+    this.finerAtlas = undefined
+    replaceAtlasLevels(this.coniferAtlasTexture as THREE.DataTexture, levels)
+    this.conifers?.unbake()
+    console.info(`[conifers] adopted the ${levels[0].width} px needle atlas painted in a worker`)
+  }
+
+  /** Bake the far conifers once the renderer exists, behind the cover. */
+  private bakeConifers(): void {
+    const renderer = this.renderer?.()
+    if (!this.conifers || this.conifers.baked || !renderer) return
+    // Ten variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+    const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
+    this.conifers.bake(renderer, frame, material => {
+      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      usePlantIrradiance(material)
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material)
+    }, coniferImpostorViews.value <= 2 ? 2 : 3)
+    // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
+    console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
+    this.cullDirty = true
+  }
+
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
   prepareCoveredDraw(): void {
+    // The forest must exist before the covered draw: plant it now, worker or not.
+    this.plantDeferredConifers(true)
+    this.adoptFinerAtlas()
+    this.bakeConifers()
     for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
     this.cullDirty = true
   }
@@ -894,6 +997,7 @@ export class Trees implements System {
     this.lastX = px
     this.lastZ = pz
     const { trees, treeOriginalSlots, size, seed } = this.sampler.data
+    const sierraWorld = sierraForestActive(this.sampler.data)
     const half = size * 0.5
     const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
@@ -944,7 +1048,7 @@ export class Trees implements System {
           const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
           const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
           const angle = species === SPECIES.alpineKrum
-            ? 2 * (-0.33 + ((hash & 255) * inv255 - 0.5) * 0.48)
+            ? 2 * krumHalfYaw(hash, sierraWorld)
             : (hash & 255) * twoPiOver255
           axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
           pos.x = x + axis.x * 0.5
@@ -967,7 +1071,33 @@ export class Trees implements System {
     }
   }
 
+  /** Conifer slots waiting for the tree prep worker (rebuild). */
+  private deferredConifers?: number[]
+
+  /** The atlas is a stand-in until the prep worker answers (paintConiferAtlas). */
+  private atlasAwaitingPrep = false
+
+  /** Put the real needle atlas into the stand-in: the worker's levels if they came, painted here if not. */
+  private settleConiferAtlas(): void {
+    if (!this.atlasAwaitingPrep || !this.coniferAtlasTexture) return
+    this.atlasAwaitingPrep = false
+    replaceAtlasLevels(this.coniferAtlasTexture as THREE.DataTexture, takePreparedAtlas() ?? coniferAtlasLevels(1))
+  }
+
+  /** Plant the forest held for the prep worker: with its result if it came, on this thread if not. */
+  private plantDeferredConifers(force: boolean): void {
+    if (!force && conifersPrepPending(!!coniferDeepCrowns.value)) return
+    this.settleConiferAtlas()
+    const slots = this.deferredConifers
+    if (!slots) return
+    this.deferredConifers = undefined
+    this.plantConifers(slots)
+    this.cullDirty = true
+  }
+
   update(): void {
+    // Planted as soon as the worker has answered (or failed, or passed its deadline).
+    this.plantDeferredConifers(false)
     const patches = this.patches
     const nPatches = patches.length
     if (nPatches === 0) return
@@ -1005,6 +1135,17 @@ export class Trees implements System {
       }
     }
     if (!changed) return
+    if (this.conifers) {
+      // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
+      const forestProfile = resolvedQualityProfile()
+      const forestDetail = qualityBudget(forestProfile).detail
+      const shadowLevel = shadowQuality.value
+      this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
+        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value, band: 15,
+        shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
+        far: Math.min(drawDist, (forestProfile === 'mobile' ? 760 : 1050) * forestDetail),
+      })
+    }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
     this.lastCanopyShadow = canopyShadow
@@ -1150,6 +1291,11 @@ export class Trees implements System {
     }
   }
 
+  private frustumFor(): THREE.Frustum {
+    this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    return this.frustum.setFromProjectionMatrix(this.projScreen)
+  }
+
   private chainFor(species: number): ChainShape {
     let c = this.chains.get(species)
     if (!c) {
@@ -1172,6 +1318,9 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.conifers?.dispose()
+    this.conifers = undefined
+    this.deferredConifers = undefined
     this.canopyView = undefined
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
@@ -1207,5 +1356,10 @@ export class Trees implements System {
     this.geometries.clear()
     this.material.dispose()
     this.glow.dispose()
+    this.coniferMaterial?.dispose()
+    this.shrubMaterial?.dispose()
+    this.coniferAtlasTexture?.dispose()
+    this.atlasWorker?.terminate()
   }
 }
+

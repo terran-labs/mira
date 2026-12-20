@@ -204,17 +204,26 @@ const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
 const PULSE_EASE = 7
 
-type PulseListener = (ball: ZorbBall, centre: THREE.Vector3) => void
+type PulseListener = (ball: ZorbBall | null, centre: THREE.Vector3) => void
 const pulseListeners = new Set<PulseListener>()
 const pulseCentreScratch = new THREE.Vector3()
 /**
  * Called on every hop's pulse, on every client that sees it (the owner, remote copies and
- * bots alike), with the ball and its world centre. For a future pulse sound; nothing listens
- * yet. Returns the unsubscribe function.
+ * bots alike), with the ball (or null for a standalone planetary wildlife shield) and its
+ * world centre. Returns the unsubscribe function.
  */
 export function onZorbPulse(listener: PulseListener): () => void {
   pulseListeners.add(listener)
   return () => pulseListeners.delete(listener)
+}
+
+/**
+ * Emit a standalone Zorb elastic pulse sound at `centre` (used by planetary wildlife shields
+ * so they share the exact same synthesized audio cue without owning a `ZorbBall`).
+ */
+export function emitZorbPulse(centre: THREE.Vector3): void {
+  pulseCentreScratch.copy(centre)
+  for (const listener of pulseListeners) listener(null, pulseCentreScratch)
 }
 
 /**
@@ -1265,11 +1274,18 @@ const SCROLL_RATE = 0.1 * Math.PI
 /** Noise frequency on the unit direction, about the feature size of the 4x tiled Plasma.png. */
 const PATTERN_SCALE = 3.2
 
-interface ShieldData {
+export interface ShieldData {
   tint: THREE.Color; alpha: number; contact: number; contactDir: THREE.Vector3
   /** Active Energy Grapple outer-shell contact intensity and outward unit direction (#515). */
   tether?: number
   tetherDir?: THREE.Vector3
+  /**
+   * When 1, only the localized energy patch around `tetherDir` is visible and the rest of the
+   * shell is completely invisible (used by tight planetary wildlife shields). Default 0 (full Zorb).
+   */
+  impactOnly?: number
+  /** Cosine radius of the expanding impact shock ring when `impactOnly` is 1 (sweeps 0.98 -> 0.58). */
+  impactRing?: number
   /** The morph shell (`zorbMorph` mode of `shieldMaterial`): how much of the shell has unfolded, 0 to 1. */
   fold?: number
   /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
@@ -1353,7 +1369,10 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
   const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
-  const tether = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.tether ?? 0)
+  const tether = uniform(0).onObjectUpdate(({ object }) => {
+    const d = shieldData(object)
+    return d?.impactOnly ? -(d.impactRing ?? 0.95) : (d?.tether ?? 0)
+  })
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
@@ -1523,7 +1542,9 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           })
           out.assign(vec3(pat.x, strengthVal, wHalf))
         }).Else(() => {
+          const mask = float(1).toVar()
           const patch = float(0).toVar()
+          const tetherPatch = float(0).toVar()
           // Skip ground-contact dot/smoothstep on airborne/hopping zorbs and the 96.5% of the sphere away from contactDir.
           If(contact.greaterThan(0.001), () => {
             const cd = dot(dir, contactDir).toVar()
@@ -1531,9 +1552,15 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
               patch.assign(zorbHermite(cd, 0.93, 1 / 0.07).mul(contact))
             })
           })
-          // Glowing outer-shell energy contact field and soft ring where an Energy Grapple tether anchors (#515).
-          const tetherPatch = float(0).toVar()
-          If(tether.greaterThan(0.001), () => {
+          // Grapple tether anchor (tether > 0, #515) OR invisible planetary wildlife impact pulse
+          // (tether < 0, where -tether encodes the expanding shock-ring cosine from 0.98 down to 0.58).
+          If(tether.lessThan(-0.001), () => {
+            const td = dot(dir, tetherDir).toVar()
+            const m = clamp(td.sub(0.22).mul(1.5), 0, 1).toVar()
+            mask.assign(m.mul(m))
+            const rd = td.add(tether).mul(18).toVar()
+            tetherPatch.assign(m.mul(1.45).add(exp(rd.mul(rd).negate()).mul(2.3)))
+          }).ElseIf(tether.greaterThan(0.001), () => {
             const td = dot(dir, tetherDir).toVar()
             If(td.greaterThan(0.91), () => {
               const core = zorbHermite(td, 0.91, 1 / 0.09).toVar()
@@ -1549,7 +1576,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           const rimGlow = ramp.mul(ramp).mul(0.28).mul(luminous)
           If(isCheap.greaterThan(0.5), () => {
             // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-            out.assign(vec3(0, ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
+            out.assign(vec3(tetherPatch.mul(0.35), ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.75)).mul(mask).mul(alpha), wHalf))
           }).Else(() => {
             // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
             // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
@@ -1560,9 +1587,9 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             const b2 = base.mul(base).toVar()
             const ridge = b2.mul(b2).mul(base).toVar()
             const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
-            // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
-            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
-            out.assign(vec3(0, marble.mul(ramp).add(rimGlow).add(totalPatch).mul(alpha), wHalf))
+            // Where the ball meets the ground, a grapple tether, or a wildlife shield impact, the ridges brighten into an energy field.
+            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(1.0).add(0.65)))
+            out.assign(vec3(tetherPatch.mul(0.35), marble.mul(ramp).add(rimGlow).add(totalPatch).mul(mask).mul(alpha), wHalf))
           })
         })
       })
@@ -1623,6 +1650,16 @@ function releaseShared(): void {
   if (!shared || --shared.users > 0) return
   shared.shield.dispose(); shared.geometry.dispose()
   shared = null
+}
+
+/** Shared warmed Zorb shield material and unit sphere geometry, for planetary wildlife shields. */
+export function acquireZorbShieldShared(): { shield: THREE.MeshBasicNodeMaterial; geometry: THREE.SphereGeometry } {
+  return acquireShared()
+}
+
+/** Release a lease obtained from `acquireZorbShieldShared`. */
+export function releaseZorbShieldShared(): void {
+  releaseShared()
 }
 
 /** Real shield layout for local and remote Zorbs (shield + morph unified in one pipeline). Keep one

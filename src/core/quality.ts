@@ -164,11 +164,18 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.fallMist': [0, 0.45, D, D, D, D],
   // The sea's chop and fine ripples (surface.ts): weak phones keep the swell and its sheen only.
   'water.detail': [false, false, true, true, true, true],
+  // Fine ripple streaks in the Alpine lake's reflections (surface.ts, issue 762): one more noise per
+  // near lake pixel, so High and up only. The phone path never draws them.
+  'water.lakeStreaks': [0, 0, 0, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near
   // shape from Medium; bubble rings thin at Medium.
+  // Land animals (issue 762, src/world/terrain/sierraFauna/): each animal's draw distance is
+  // scaled by the level, and the shade under each planted hoof is drawn from High.
+  'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
+  'fauna.detail': [0, 0, 0, 1, 1, 1],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -185,6 +192,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.lodRadius': [32, 32, 48, 64, 80, 96],
   'terrain.lodMaxStep': [0, 0, 64, 32, 16, 16],
   'terrain.lodBias': [D, D, D, D, D, D],
+  // Far terrain (#762, src/world/terrain/rtin/): the finest error level kept, metres, and the
+  // most a chunk's shape may be off on screen, pixels.
+  'terrain.rtinFinest': [2, 2, 1, 1, 1, 1],
+  'terrain.rtinPixels': [D, D, D, D, D, D],
   'terrain.autoDetail': [D, D, D, D, D, D],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0.65, 1],
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
@@ -280,14 +291,35 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // change of level builds nothing.
   'lava.bankRocks': [0, 0, 0.6, D, D, D],
   'lava.bankEmbers': [0, 0, 0.5, D, D, D],
+  // Alpine lake shore granite (src/world/terrain/SierraShoreStones.ts, issue 762): solid boulders
+  // draw at every level; this is the share of the other boulders, wading stones and cobbles, and
+  // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
+  // level builds nothing.
+  'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],
   'cover.reach': [0, 0.45, 0.6, 0.8, 1, 1],
   'cover.detail': [0, 12, 18, 24, 24, 40],
+  // Alpine conifers (issue 762): full-detail trees nearest the camera, mesh trees out to the
+  // mid reach, baked impostors beyond (src/world/terrain/conifers/coniferForest.ts).
+  'trees.coniferHeroReach': [0, 16, 22, 28, 32, 40],
+  'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
+  'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
+  'trees.coniferDeepCrowns': [true, true, true, true, true, true],
+  'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
+  // Ferns, low shrubs and forest litter (#762, only the glacial Alpine lake grows them): on top
+  // of the flowers row, none at Low.
+  'cover.undergrowth': [0, 0, 1, 1, 1, 1],
+  // Where cover starts to thin with distance on the glacial Alpine lake (#762), as a share of reach.
+  'cover.lakeThin': [0.5, 0.5, 0.62, 0.7, 0.72, 0.72],
+  // Subalpine and tree-limit turf, cushions and willow on the Alpine lake world (#762), on top of
+  // the undergrowth row.
+  'cover.tundra': [0, 0, 1, 1, 1, 1],
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
@@ -318,6 +350,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
+  'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
@@ -325,6 +358,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
+  // Phones keep 8 and 4 m far terrain to Medium and add 2 m from High, at 3 px (the Alpine lead,
+  // 19 December 2026): with culling about 15 far draws at Medium.
+  'terrain.rtinFinest': [4, 4, 4, 2, 2, 2],
+  'terrain.rtinPixels': [3, 3, 3, 3, 3, 3],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
@@ -368,10 +405,26 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
+  'terrain.sierraShoreStones': [0.2, 0.3, 0.38, 0.6, 0.85, D],
+  'terrain.sierraShoreNear': [0, 10, 20, 30, 45, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
+  // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
+  'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
+  'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
+  // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
+  // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
+  'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
+  // Phones keep the hero conifer at its earlier triangle count.
+  'trees.coniferDeepCrowns': [false, false, false, false, false, false],
+  // Two baked views per distant conifer pixel on phones: four texture reads instead of six
+  // (Pixel 11 Pro run 3, Medium GPU over budget).
+  'trees.coniferImpostorViews': [2, 2, 2, 2, 2, 2],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
+  'cover.undergrowth': [0, 0, 0.42, 0.7, 0.85, 1],
+  'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],
+  'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.

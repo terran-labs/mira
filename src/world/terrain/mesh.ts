@@ -25,6 +25,7 @@ import { defineParam } from '../../../shared/params'
 import { horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { INSET_SURFACE_ROAD_CLEAR } from './terrainInsets'
 import { refineCliffs, type CliffDetail } from './cliffSubdivision'
 
 export const cliffSubdiv = defineParam<number>({
@@ -50,7 +51,7 @@ const CLIFF_FLIP_GRAD_SQ = 1 / (CLIFF_FLIP_NY * CLIFF_FLIP_NY) - 1
 /** Minimum metre advantage needed to flip a cliff diagonal, keeping planar cells Rapier-exact. */
 const CLIFF_FLIP_HYST = 0.15
 /** Minimum distance from any road centreline before diagonal adaptation is permitted. */
-const CLIFF_ROAD_CLEAR = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+const CLIFF_ROAD_CLEAR = INSET_SURFACE_ROAD_CLEAR
 /** Minimum floor references for RMS+peak chunk error calibration across worlds. */
 const MIN_REF_ERR1 = 0.8
 const MIN_REF_ERR2 = 2.0
@@ -208,6 +209,7 @@ function fillChunk(
   cells: number,
   level0Index: THREE.BufferAttribute,
   flipped: Uint8Array,
+  holes: Uint8Array | null = null,
 ): ChunkMetrics {
   const n = data.resolution
   const h = data.heights
@@ -332,6 +334,20 @@ function fillChunk(
       }
     }
   }
+  // Terrain insets (#762): cells an inset draws itself are left out of the full level (collapsed to
+  // one point), so the hidden pit neither doubles its surface nor casts shadows. Coarser levels are
+  // drawn only far out and keep every cell.
+  if (holes) {
+    const whole = n - 1
+    for (let z = 0; z < cells; z++) {
+      const row = (z0 + z) * whole + x0
+      for (let x = 0; x < cells; x++) {
+        if (!holes[row + x]) continue
+        const k = (z * cells + x) * 6
+        idxArr[k + 1] = idxArr[k + 2] = idxArr[k + 3] = idxArr[k + 4] = idxArr[k + 5] = idxArr[k]
+      }
+    }
+  }
   level0Index.needsUpdate = true
 
   pos.needsUpdate = true
@@ -393,16 +409,22 @@ interface Chunk {
   topAngle: number
 }
 
-export function createTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
+/**
+ * `holes`: the inset hole cells of `data` (terrainInsets.ts insetHoleCells), left out of the full
+ * level; pass them only where the insets' own surfaces are drawn. Recomputed for a new world by
+ * `holesFor` on update.
+ */
+export function createTerrainMeshes(data: TerrainData, material: THREE.Material, holesFor?: (data: TerrainData) => Uint8Array | null): TerrainMeshes {
   const spanStart = longFrames.start()
   try {
-    return buildTerrainMeshes(data, material)
+    return buildTerrainMeshes(data, material, holesFor)
   } finally {
     longFrames.end('terrain.mesh.create', spanStart)
   }
 }
 
-function buildTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
+function buildTerrainMeshes(data: TerrainData, material: THREE.Material, holesFor?: (data: TerrainData) => Uint8Array | null): TerrainMeshes {
+  let holes = holesFor ? holesFor(data) : null
   const group = new THREE.Group()
   group.name = 'terrain'
   group.matrixAutoUpdate = false
@@ -441,7 +463,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const flipped = new Uint8Array(cells * cells)
       const x0 = cx * cells
       const z0 = cz * cells
-      const metrics = fillChunk(base, data, x0, z0, cells, level0Index, flipped)
+      const metrics = fillChunk(base, data, x0, z0, cells, level0Index, flipped, holes)
       const chunk: Chunk = {
         source: data,
         x0,
@@ -616,10 +638,11 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       for (const _ of this.updateSteps(next)) { /* One chunk per step. */ }
     },
     *updateSteps(next) {
+      holes = holesFor ? holesFor(next) : null
       for (const ch of chunks) {
         const spanStart = longFrames.start()
         try {
-          const metrics = fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells, ch.level0Index, ch.flipped)
+          const metrics = fillChunk(ch.base, next, ch.x0, ch.z0, ch.cells, ch.level0Index, ch.flipped, holes)
           ch.err1 = metrics.err1
           ch.source = next
           applyDetail(ch)

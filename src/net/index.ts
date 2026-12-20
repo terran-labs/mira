@@ -18,6 +18,9 @@ import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 import { resumesLegacyAlpineHost } from '../core/startWorld'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { alpineRevisionParam } from '../../shared/previewParams'
+/** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
+const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
@@ -69,6 +72,8 @@ import { Yoink } from '../weapons/yoink/Yoink'
 import { BigRed } from '../weapons/BigRed'
 import { RemoteCharges } from '../weapons/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../weapons/pester/Pesters'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../weapons/pester/params'
 import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../weapons/bigRedParams'
@@ -369,6 +374,8 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
+  private roomCreatures = false
   /** The room accepts player reports (its welcome announced `canReport: true`). */
   private roomCanReport = false
   /** Pending report-result callbacks keyed by target player id. */
@@ -786,7 +793,7 @@ export class NetClient implements System {
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
@@ -1031,6 +1038,21 @@ export class NetClient implements System {
 
   get connected(): boolean {
     return this.conn.state === 'open' && this.welcomed
+  }
+
+  /** A room that accepts animals' trips is connected. */
+  get creaturesAgreed(): boolean {
+    return this.connected && this.roomCreatures
+  }
+
+  /** This client speaks for `id` to the room: it is ours, or a bot we drive as host. */
+  speaksFor(id: number): boolean {
+    return id === this.id || (isBotId(id) && this.isHost)
+  }
+
+  /** Propose an animal's trip; it plays here only once the room relays it back. */
+  sendCreature(e: CreatureEvent): void {
+    if (this.creaturesAgreed) this.send({ type: 'creature', e: encodeCreatureEvent(e) })
   }
 
   get isHost(): boolean {
@@ -2679,6 +2701,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomCreatures = Array.isArray(msg.creatures)
+        resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
         this.uiDirty = true
         this.chargeAim.reset()
@@ -2790,6 +2814,11 @@ export class NetClient implements System {
           if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }
         break
+      case 'creature': {
+        const e = decodeCreatureEvent(msg.e)
+        if (e) receiveCreatureEvent(e)
+        break
+      }
       case 'charge':
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
@@ -2851,6 +2880,8 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        // The room forgot the old world's animal trips with it.
+        resetCreatureEvents()
         this.zoneTimer = 0
         this.mapTimer = 0
         this.onGame({ type: 'game', game: msg.game })

@@ -1,0 +1,347 @@
+/**
+ * Far conifers as baked impostors (issue 762).
+ *
+ * Every tree variant's hero mesh is rendered once, behind the loading cover, from an 8 x 8
+ * grid of directions over the upper hemisphere (a hemi-octahedral map), into one shared
+ * atlas: colour with coverage, and the crown normal in the tree's own frame. A far tree is
+ * then one camera-facing quad that shows the frame nearest its view direction and is lit
+ * by the scene from the baked normal, so it shades like the mesh it stands in for and its
+ * outline is the hero's outline. All far trees of every variant are one draw.
+ *
+ * Near the mid level's reach the impostor dissolves in with a screen-door dither that the
+ * mid mesh mirrors, so the hand-over has no pop and no sorting.
+ */
+import * as THREE from 'three/webgpu'
+import {
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
+  normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
+  length, log2, varyingProperty, round, positionPrevious,
+} from 'three/tsl'
+import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
+import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
+
+export const IMPOSTOR_GRID = 8
+
+export interface ImpostorVariant {
+  /** Bounding radius about `centerY` at unit scale, the half width of a frame. */
+  radius: number
+  centerY: number
+  /** Block origin in the atlas, in blocks. */
+  col: number
+  row: number
+}
+
+export interface ImpostorAtlas {
+  color: THREE.Texture
+  normal: THREE.Texture
+  variants: ImpostorVariant[]
+  cols: number
+  rows: number
+  frame: number
+  bakeMs: number
+  dispose(): void
+}
+
+/** Direction for a hemi-octahedral cell centre (cx, cy in 0..1). */
+export function hemiOctDecode(cx: number, cy: number): THREE.Vector3 {
+  const u = cx * 2 - 1, v = cy * 2 - 1
+  const px = (u + v) / 2, pz = (u - v) / 2
+  const y = 1 - Math.abs(px) - Math.abs(pz)
+  return new THREE.Vector3(px, y, pz).normalize()
+}
+
+/** Cell coordinates in 0..1 for an upper hemisphere direction. */
+export function hemiOctEncode(d: THREE.Vector3): [number, number] {
+  const y = Math.max(0, d.y)
+  const s = Math.abs(d.x) + y + Math.abs(d.z)
+  const px = d.x / s, pz = d.z / s
+  return [(px + pz + 1) / 2, (px - pz + 1) / 2]
+}
+
+/**
+ * Render every geometry from IMPOSTOR_GRID^2 directions into a colour and a normal atlas.
+ * `foliage` is the live material's atlas texture: the bake uses the same sprays.
+ */
+export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.BufferGeometry[], sprays: THREE.Texture,
+  frame: number): ImpostorAtlas {
+  const t0 = performance.now()
+  const n = IMPOSTOR_GRID
+  // Two rows of blocks for up to eight variants, three rows beyond, keeping the atlas compact.
+  const cols = Math.ceil(geometries.length / (geometries.length > 8 ? 3 : 2))
+  const rows = Math.ceil(geometries.length / cols)
+  const width = cols * n * frame, height = rows * n * frame
+  const make = (srgb: boolean) => {
+    const target = new THREE.RenderTarget(width, height, { depthBuffer: true, generateMipmaps: true })
+    target.texture.minFilter = THREE.LinearMipmapLinearFilter
+    target.texture.magFilter = THREE.LinearFilter
+    if (srgb) target.texture.colorSpace = THREE.SRGBColorSpace
+    return target
+  }
+  const colorTarget = make(true), normalTarget = make(false)
+  colorTarget.texture.name = 'Conifer impostor colour'
+  normalTarget.texture.name = 'Conifer impostor normal'
+
+  const colour = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
+  const tex = texture(sprays, uv())
+  colour.colorNode = tex.rgb.mul(vertexColor())
+  colour.opacityNode = tex.a
+  colour.alphaTest = CONIFER_ALPHA_CUTOFF
+  const normals = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
+  // Crown normal in two channels and the foliage weight in the third, so impostors light
+  // their bark and sprays as the meshes do.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
+  normals.opacityNode = texture(sprays, uv()).a
+  normals.alphaTest = CONIFER_ALPHA_CUTOFF
+
+  const scene = new THREE.Scene()
+  const variants: ImpostorVariant[] = []
+  const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), shift = new THREE.Matrix4(), place = new THREE.Matrix4()
+  const meshes: THREE.InstancedMesh[] = []
+  geometries.forEach((geometry, i) => {
+    geometry.computeBoundingBox()
+    const box = geometry.boundingBox!
+    const centerY = (box.min.y + box.max.y) / 2
+    // A sphere round the vertical centre that holds every vertex.
+    const pos = geometry.getAttribute('position')
+    let radius = 0
+    for (let k = 0; k < pos.count; k++) radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
+    const col = i % cols, row = Math.floor(i / cols)
+    variants.push({ radius, centerY, col, row })
+    const mesh = new THREE.InstancedMesh(geometry, colour, n * n)
+    for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
+      const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
+      const { right, up } = frameBasis(d)
+      // Rows of the rotation are the frame's right, up and view: the view direction maps to +z.
+      basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
+      shift.makeTranslation(0, -centerY, 0)
+      const cell = frame / (2 * radius)
+      place.makeTranslation((col * n + fx + 0.5) * frame, (row * n + fy + 0.5) * frame, 0)
+      m.copy(place).multiply(new THREE.Matrix4().makeScale(cell, cell, cell)).multiply(basis).multiply(shift)
+      mesh.setMatrixAt(fy * n + fx, m)
+    }
+    mesh.frustumCulled = false
+    meshes.push(mesh)
+    scene.add(mesh)
+  })
+  const depth = Math.max(...variants.map(v => v.radius)) * frame
+  const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
+  camera.position.z = depth * 2
+  camera.updateProjectionMatrix()
+
+  const previous = renderer.getRenderTarget()
+  const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
+  const autoClear = renderer.autoClear
+  renderer.autoClear = true
+  // Clear colour is the mean foliage tone so filtered edges never pull in black.
+  renderer.setClearColor(0x2c4630, 0)
+  renderer.setRenderTarget(colorTarget)
+  renderer.render(scene, camera)
+  for (const mesh of meshes) mesh.material = normals
+  renderer.setClearColor(0x808000, 0)
+  renderer.setRenderTarget(normalTarget)
+  renderer.render(scene, camera)
+  renderer.setRenderTarget(previous)
+  renderer.setClearColor(clear, clearAlpha)
+  renderer.autoClear = autoClear
+  for (const mesh of meshes) mesh.dispose()
+  colour.dispose()
+  normals.dispose()
+  return {
+    color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: performance.now() - t0,
+    dispose() { colorTarget.dispose(); normalTarget.dispose() },
+  }
+}
+
+export function frameBasis(d: THREE.Vector3): { right: THREE.Vector3; up: THREE.Vector3 } {
+  const ref = Math.abs(d.y) > 0.999 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0)
+  const right = new THREE.Vector3().crossVectors(ref, d).normalize()
+  const up = new THREE.Vector3().crossVectors(d, right).normalize()
+  return { right, up }
+}
+
+/** Uniforms the forest drives each frame. */
+export interface ImpostorUniforms {
+  /** Where impostors finish fading in, and the band they fade over (metres). */
+  near: { value: number }
+  band: { value: number }
+  /** World size for the wrap, 0 for none. */
+  worldSize: { value: number }
+  /** Trees further than this are not drawn. */
+  far: { value: number }
+}
+
+/**
+ * Per instance: `tree` = (x, y, z, yaw) at the foot, `form` = (girth, height, variant, tint).
+ * The geometry is one quad, all instances.
+ */
+export function impostorGeometry(capacity: number): THREE.InstancedBufferGeometry {
+  const g = new THREE.InstancedBufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.setAttribute('tree', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4))
+  g.setAttribute('form', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4))
+  g.instanceCount = 0
+  return g
+}
+
+/** Screen-door threshold for dithered hand-overs, stable per pixel. */
+export const ditherThreshold = Fn(() => {
+  // Interleaved gradient noise (Jimenez 2014): evenly spread thresholds, so a half-faded
+  // tree reads as an even screen of needles rather than clumped white noise.
+  const p = floor(screenCoordinate.xy)
+  return fract(fract(p.x.mul(0.06711056).add(p.y.mul(0.00583715))).mul(52.9829189))
+})
+
+/** Octahedral encoding of a unit normal into two channels, y up (bake). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const octEncode = (Fn as any)(([n]: [any]) => {
+  const s = abs(n.x).add(abs(n.y)).add(abs(n.z))
+  const a = n.x.div(s), b = n.z.div(s)
+  const sa = a.greaterThanEqual(0).select(float(1), float(-1)), sb = b.greaterThanEqual(0).select(float(1), float(-1))
+  const fa = (float(1) as any).sub(abs(b)).mul(sa), fb = (float(1) as any).sub(abs(a)).mul(sb)
+  return n.y.lessThan(0).select(vec2(fa, fb), vec2(a, b))
+})
+
+/** The inverse of octEncode (impostor). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const octDecode = (Fn as any)(([e]: [any]) => {
+  const y = (float(1) as any).sub(abs(e.x)).sub(abs(e.y))
+  const sx = e.x.greaterThanEqual(0).select(float(1), float(-1)), sz = e.y.greaterThanEqual(0).select(float(1), float(-1))
+  const x = y.lessThan(0).select((float(1) as any).sub(abs(e.y)).mul(sx), e.x)
+  const z = y.lessThan(0).select((float(1) as any).sub(abs(e.x)).mul(sz), e.y)
+  return normalize(vec3(x, y, z))
+})
+
+/**
+ * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
+ * heaviest of those three, renormalised: four texture reads instead of six, for phones;
+ * trees.coniferImpostorViews in the quality table).
+ */
+export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3): THREE.MeshStandardNodeMaterial {
+  const n = IMPOSTOR_GRID
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
+  material.name = 'Conifer impostors'
+  const tree = attribute('tree', 'vec4'), form = attribute('form', 'vec4')
+  const near = uniform(uniforms.near.value).onRenderUpdate(() => uniforms.near.value)
+  const band = uniform(uniforms.band.value).onRenderUpdate(() => uniforms.band.value)
+  const worldSize = uniform(uniforms.worldSize.value).onRenderUpdate(() => uniforms.worldSize.value)
+  const far = uniform(uniforms.far.value).onRenderUpdate(() => uniforms.far.value)
+  // Variant table as constants: radius, centre height and block per variant index.
+  const table = atlas.variants
+  const pick = (f: (v: ImpostorVariant) => number) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let node: any = float(f(table[0]))
+    for (let i = 1; i < table.length; i++) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
+    return node
+  }
+  const radius = pick(v => v.radius), centerY = pick(v => v.centerY)
+  const col = pick(v => v.col), row = pick(v => v.row)
+
+  // Three baked views round the true direction, blended by barycentric weight, so the
+  // image turns smoothly as you pass instead of snapping every 22 degrees.
+  const uvA = varyingProperty('vec2', 'vImpostorUVA')
+  const uvB = varyingProperty('vec2', 'vImpostorUVB')
+  const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
+  const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
+  const fade = varyingProperty('float', 'vImpostorFade')
+  const yawV = varyingProperty('float', 'vImpostorYaw')
+  const level = varyingProperty('float', 'vImpostorLevel')
+  const tint = varyingProperty('float', 'vImpostorTint')
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  material.positionNode = Fn((_: unknown[], builder: any) => {
+    const girth = form.x, height = form.y, yaw = tree.w
+    const base = tree.xyz.toVar()
+    // Draw each tree at the image nearest the camera across the world's seam.
+    If(worldSize.greaterThan(0), () => {
+      base.x.addAssign(worldSize.mul(round(cameraPosition.x.sub(base.x).div(worldSize))))
+      base.z.addAssign(worldSize.mul(round(cameraPosition.z.sub(base.z).div(worldSize))))
+    })
+    const center = base.add(vec3(0, centerY.mul(height), 0))
+    const toCam = cameraPosition.sub(center).toVar()
+    const dist = length(toCam)
+    // View direction in the tree's unit frame: undo its yaw and its stretch.
+    const c = cos(yaw), s = sin(yaw)
+    const local = vec3(c.mul(toCam.x).sub(s.mul(toCam.z)), toCam.y, s.mul(toCam.x).add(c.mul(toCam.z)))
+    const d = normalize(local.div(vec3(girth, height, girth))).toVar()
+    d.y.assign(max(d.y, 0.02))
+    const sum = abs(d.x).add(d.y).add(abs(d.z))
+    const px = d.x.div(sum), pz = d.z.div(sum)
+    // Continuous grid position, cell centres at whole numbers; the quad of four cells round
+    // it splits into two triangles, and the one it falls in names three views and weights.
+    const g = clamp(vec2(px.add(pz).add(1).mul(0.5), px.sub(pz).add(1).mul(0.5)).mul(n).sub(0.5), 0, n - 1).toVar()
+    const c0 = clamp(g.floor(), 0, n - 2), f = g.sub(c0).clamp(0, 1)
+    const upper = f.x.add(f.y).greaterThan(1)
+    const cellA = upper.select(c0.add(vec2(1, 1)), c0)
+    const cellB = c0.add(vec2(1, 0)), cellC = c0.add(vec2(0, 1))
+    const wA = upper.select(f.x.add(f.y).sub(1), float(1).sub(f.x).sub(f.y))
+    const wB = upper.select(float(1).sub(f.y), f.x)
+    const wC = upper.select(float(1).sub(f.x), f.y)
+    // The billboard faces the camera, upright, stretched with the instance.
+    const view = normalize(toCam)
+    const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
+    const right = normalize(cross(ref, view))
+    const up = normalize(cross(view, right))
+    const corner = positionLocal.xy
+    const world = center.add(right.mul(corner.x.mul(radius).mul(girth))).add(up.mul(corner.y.mul(radius).mul(height)))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const frameUV = (cell: any) => {
+      const xy = vec2(col, row).mul(n).add(cell).add(corner.mul(0.5).add(0.5)).div(vec2(atlas.cols * n, atlas.rows * n))
+      // Render target rows run top down when sampled.
+      return vec2(xy.x, xy.y.oneMinus())
+    }
+    if (views === 3) {
+      uvA.assign(frameUV(cellA))
+      uvB.assign(frameUV(cellB))
+      uvC!.assign(frameUV(cellC))
+      weights.assign(vec3(wA, wB, wC))
+    } else {
+      // Two views: drop the lightest of the three and share its weight out between the others.
+      const dropA = wA.lessThan(wB).and(wA.lessThan(wC)), dropB = wB.lessThanEqual(wA).and(wB.lessThan(wC))
+      const first = dropA.select(cellB, cellA), second = dropA.or(dropB).select(cellC, cellB)
+      const w1 = dropA.select(wB, wA), w2 = dropA.or(dropB).select(wC, wB)
+      const total = w1.add(w2).max(1e-4)
+      uvA.assign(frameUV(first))
+      uvB.assign(frameUV(second))
+      weights.assign(vec2(w1.div(total), w2.div(total)))
+    }
+    // Beyond the draw distance the quad collapses to nothing (fade below every dither threshold).
+    fade.assign(dist.greaterThan(far).select(float(-1), clamp(dist.sub(near).div(band), 0, 1)))
+    yawV.assign(yaw)
+    tint.assign(form.w)
+    // Texels per pixel, for keeping the outline as full in small mips as at full size.
+    const pixels = radius.mul(height).mul(2).div(dist).mul(400)
+    level.assign(max(float(0), log2(float(atlas.frame).div(max(pixels, 1)))))
+    // The motion vectors see the quad where it is drawn now. A billboard turns with the
+    // camera, but slowly at the distances impostors are drawn, so this keeps its history.
+    if (builder.needsPreviousData()) positionPrevious.assign(world)
+    return world
+  })()
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const blend = (map: THREE.Texture): any => {
+    const two = texture(map, uvA).mul(weights.x).add(texture(map, uvB).mul(weights.y))
+    return uvC ? two.add(texture(map, uvC).mul((weights as any).z)) : two
+  }
+  const colorTex = blend(atlas.color)
+  const normalTex = blend(atlas.normal)
+  // The meshes' instance tint, warm-shifted as coniferForest.ts sets it.
+  material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
+  // Mips average coverage away; give it back so a far crown stays solid.
+  // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
+  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(float(1).add(level.mul(0.15))))
+  material.alphaTest = CONIFER_ALPHA_CUTOFF
+  material.alphaToCoverage = true
+  material.normalNode = Fn(() => {
+    const local = octDecode(normalTex.xy.mul(2).sub(1))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c: any = cos(yawV), s: any = sin(yawV)
+    // Rotate back by the instance yaw (inverse of the rotation applied to the view above).
+    const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
+    return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
+  })()
+  useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false)
+  return material
+}
