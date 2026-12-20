@@ -63,12 +63,13 @@ export class OmegaLinkage {
     // inner edges seat inside the shock body, which closes the visible profile.
     const shock = new T.CylinderGeometry(0.55, 0.55, 1, 6, 1, false).translate(0, 0.5, 0)
     const spring: T.BufferGeometry[] = [shock]
+    const pitch = 0.1, halfWidth = 0.044
     for (let k = 0; k < 6; k++) {
-      const y = 0.25 + k * 0.1
+      const y = 0.25 + k * pitch
       spring.push(new T.LatheGeometry([
-        new T.Vector2(0.53, y - 0.16),
+        new T.Vector2(0.53, y - halfWidth),
         new T.Vector2(1.16, y),
-        new T.Vector2(0.53, y + 0.16),
+        new T.Vector2(0.53, y + halfWidth),
       ], 6))
     }
     const mergedSpring = mergeGeometries(spring)!
