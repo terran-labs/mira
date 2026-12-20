@@ -234,8 +234,8 @@ def dashboard():
         box(f"dash__seat__shelf_rib_{i}", (0.495, 0.673, 0.361 + i * 0.012),
             (0.462, 0.006, 0.004))
 
-    # Driver and centre stack share the same rake. Their backing hoods
-    # extend forward from the glass, leaving a shadow line inside the bezels.
+    # Driver and centre stack share the same rake. A short brow wraps each
+    # bezel and drops into its cowl mount at the original forward station.
     for kind, x, y, z, width, height in [
         ("driver", -0.45, 0.4795, 0.435, 0.246, 0.092),
         ("centre", 0.006, 0.496, 0.409, 0.332, 0.145),
@@ -243,11 +243,15 @@ def dashboard():
         def at(u, d, v):
             return (x + u, y + 0.25 * v + d, z + v)
 
-        pocket(f"dash__seat__{kind}_hood", at, [
-            (0.211, width + 0.100, height + 0.053, 0.020),
-            (0.015, width + 0.077, height + 0.060, 0.018),
-            (-0.011, width + 0.060, height + 0.042, 0.012),
-            (0.013, width + 0.026, height + 0.014, 0.006),
+        loft(f"dash__seat__{kind}_hood", [
+            [at(u, depth - 0.25 * rise, v + rise) for u, v in corners(w, h, bevel)]
+            for depth, w, h, bevel, rise in [
+                (0.211, width + 0.025, height * 0.52, 0.012, -0.035),
+                (0.085, width + 0.041, height + 0.005, 0.014, -0.016),
+                (0.015, width + 0.052, height + 0.060, 0.015, 0),
+                (-0.011, width + 0.045, height + 0.036, 0.010, 0),
+                (0.013, width + 0.026, height + 0.014, 0.006, 0),
+            ]
         ])
         pocket(f"dash__gloss__{kind}_bezel", at, [
             (0.016, width + 0.034, height + 0.024, 0.006),
@@ -270,11 +274,31 @@ def dashboard():
         (-0.573, 0.468, 0.389), (-0.327, 0.468, 0.389),
         (-0.327, 0.491, 0.481), (-0.573, 0.491, 0.481),
     ], [(0, 1, 2, 3)], uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
-    box("dash__gloss__switch_tray", (0.006, 0.516, 0.286), (0.353, 0.089, 0.042), 0.011)
+
+    def switch_face(u, depth, v):
+        return (0.006 + u, 0.471 + depth + 0.33 * v, 0.282 + v)
+
+    pocket("dash__gloss__switch_tray", switch_face, [
+        (0.089, 0.353, 0.052, 0.009), (0.012, 0.368, 0.052, 0.010),
+        (-0.002, 0.355, 0.042, 0.008), (0.021, 0.331, 0.030, 0.005),
+    ])
     for i in range(6):
+        x = (i - 2.5) * 0.046
         role = "bronze" if i == 2 else "seat"
-        box(f"cabin__{role}__rocker_{i}", (0.006 + (i - 2.5) * 0.051, 0.466, 0.288),
-            (0.038, 0.024, 0.016), 0.004)
+        loft(f"cabin__{role}__rocker_{i}", [
+            [switch_face(x + u, depth, v) for u, v in corners(width, height, 0.004)]
+            for depth, width, height in [(0.023, 0.042, 0.022), (-0.011, 0.039, 0.019)]
+        ])
+        mesh(f"cabin__trimlight__rocker_mark_{i}", [
+            switch_face(x + u, -0.0125, v + 0.002)
+            for u, v in corners(0.014, 0.003, 0)
+        ], [(0, 1, 2, 3)], uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
+    for label, side in SIDES:
+        loft(f"cabin__bronze__switch_dial_{label}", [
+            [switch_face(side * 0.157 + radius * cos(i * tau / 8), depth,
+                         radius * sin(i * tau / 8)) for i in range(8)]
+            for depth, radius in [(0.024, 0.0145), (-0.013, 0.0115)]
+        ])
     for label, side in SIDES:
         x = side * 0.785
         def vent(u, d, v):
