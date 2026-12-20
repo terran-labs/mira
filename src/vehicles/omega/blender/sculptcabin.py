@@ -457,13 +457,46 @@ def steering():
             next_j = (j + 1) % section
             faces.append((first + j, following + j, following + next_j, first + next_j))
     mesh("steering__seat__wheel_rim", points, faces, range(len(faces)))
-    box("steering__gloss__wheel_boss", (0, -0.007, 0.007), (0.135, 0.126, 0.057), 0.022, wheel)
-    box("steering__seat__wheel_boss_pad", (0, 0.004, 0.036), (0.088, 0.093, 0.009), 0.014, wheel)
+
+    # The padded face follows the shell's outline. Seat its lower rail behind
+    # the gloss shoulder to leave a narrow seam and one continuous front pad.
+    hub_outline = (
+        (-1, -.32), (-.83, -.77), (-.48, -.99), (.48, -.99), (.83, -.77), (1, -.32),
+        (1, .42), (.82, .80), (.44, 1), (-.44, 1), (-.82, .80), (-1, .42),
+    )
+
+    def hub_profile(sections):
+        return [[wheel(u * half_width, centre + v * half_height, depth)
+                 for u, v in hub_outline]
+                for half_width, half_height, centre, depth in sections]
+
+    loft("steering__gloss__wheel_boss", hub_profile([
+        (.060, .049, -.009, -.026), (.077, .057, -.008, .005),
+        (.068, .049, -.004, .027),
+    ]), smooth=True)
+    loft("steering__seat__wheel_boss_pad", hub_profile([
+        (.065, .046, -.004, .024), (.061, .043, -.004, .033),
+    ]), smooth=True)
     box("steering__cabin__steering_column", (0, 0, -0.171), (0.061, 0.061, 0.320), 0.010, wheel)
-    box("steering__silver__lower_spoke", (0, -0.109, -0.004), (0.047, 0.112, 0.021), 0.012, wheel)
+    loft("steering__silver__lower_spoke", [
+        [wheel(u, end, depth + d) for u, d in corners(width, thickness, bevel)]
+        for end, width, thickness, depth, bevel in [
+            (-.045, .064, .030, .005, .010), (-.107, .046, .024, -.002, .008),
+            (-.168, .040, .018, -.009, .006),
+        ]
+    ], smooth=True)
     for label, side in SIDES:
-        box(f"steering__silver__spoke_{label}", (side * 0.104, -0.012, -0.003),
-            (0.119, 0.059, 0.021), 0.013, wheel)
+        # The first section seats in the hub, the second backs the thumb pad,
+        # and the third slips into the rim with a gradual rake and taper.
+        loft(f"steering__silver__spoke_{label}", [
+            [wheel(side * end, height + v, depth + d)
+             for v, d in corners(width, thickness, bevel)]
+            for end, height, width, thickness, depth, bevel in [
+                (.048, -.008, .058, .030, .008, .010),
+                (.110, -.011, .058, .023, .004, .009),
+                (.168, -.019, .043, .018, -.008, .006),
+            ]
+        ], smooth=True)
         box(f"steering__matte__thumb_pad_{label}", (side * 0.093, 0.004, 0.010),
             (0.047, 0.062, 0.014), 0.008, wheel)
         for i, v in enumerate((-0.017, 0.017)):
