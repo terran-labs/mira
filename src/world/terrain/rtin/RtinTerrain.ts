@@ -21,7 +21,7 @@ import { horizonState, markStaticCurveTree } from '../../curve'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
-import { CHUNK_CELLS, RTIN_LEVELS, type RtinBuild, type RtinChunk, buildRtinChunks } from './rtinMesh'
+import { CHUNK_CELLS, type RtinBuild, type RtinChunk, buildRtinChunks, levelsDownTo } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
@@ -83,6 +83,8 @@ export class RtinTerrain implements System {
   private requested = 0
   /** The finest bound the held meshes were built down to (terrain.rtinFinest at the build). */
   private builtFinest = 0
+  /** Chunks the terrain worker built with the world's heights (ProceduralTerrain.prepare), for rebuild. */
+  private offered: { build: RtinBuild; finest: number; data: unknown } | null = null
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly box = new THREE.Box3()
@@ -120,6 +122,11 @@ export class RtinTerrain implements System {
     this.stats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
   }
 
+  /** Chunks built by the terrain worker together with `data`'s heights: the next rebuild takes them. */
+  offer(build: RtinBuild, finest: number, data: unknown): void {
+    this.offered = { build, finest, data }
+  }
+
   /**
    * Build the chunks for the current terrain: in the terrain worker when there is one (the build
    * arrives a few hundred milliseconds later, while the near rings still draw to the horizon), else
@@ -130,9 +137,16 @@ export class RtinTerrain implements System {
     if (!this.materialOf() || rtinOn.value <= 0.5) return
     // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
     const finest = finestWanted()
-    const kept = RTIN_LEVELS.filter(b => b >= finest)
-    const levels = kept.length ? kept : [RTIN_LEVELS[0]]
+    const levels = levelsDownTo(finest)
     const data = this.sampler.data
+    // Built with these heights in the worker's terrain job: no second request, nothing to wait for.
+    const offered = this.offered
+    this.offered = null
+    if (offered && offered.data === data && offered.finest === finest) {
+      this.requested = finest
+      this.adopt(offered.build, finest, true)
+      return
+    }
     // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
     const holes = insetHoleCells(data)
     const generation = this.generation

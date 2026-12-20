@@ -27,6 +27,12 @@ export const RTIN_LEVELS: readonly number[] = [8, 4, 2, 1]
 /** `insetFrame.w` for every vertex: the atlas's full share (clipmapField.ts packs share + 2 * ao code). */
 const FULL_SHARE = 1 + 2 * 255
 
+/** The levels from the coarsest down to `finest` metres (terrain.rtinFinest): at least the coarsest. */
+export function levelsDownTo(finest: number): number[] {
+  const kept = RTIN_LEVELS.filter(b => b >= finest)
+  return kept.length ? kept : [RTIN_LEVELS[0]]
+}
+
 export interface RtinLevel {
   bound: number
   /** Metres from the chunk's corner (x0, 0, z0), xyz. */
