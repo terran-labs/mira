@@ -1,16 +1,12 @@
 import { ShapeUtils, Vector2 } from 'three/webgpu'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, xPlan } from './stockShell'
-import { glassX, planSweep, stockCrown } from './stockTrim'
+import { CARGO_SAIL_BELT_Y, glassX, planSweep, stockCrown } from './stockTrim'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Z, REAR_GLASS_WIPER_Y } from './omegaGlb'
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const steps = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1))
 const sides = [-1, 1]
-const quarterTop = (y: number) => {
-  const t = Math.max(0, Math.min(1, (-1 - y) / 0.32))
-  return mix(0.465, 0.53, t * t * (3 - 2 * t))
-}
 
 function lights(p: StockParts) {
   const bar = 0.143
@@ -226,19 +222,10 @@ function greenhouse(p: StockParts, hybrid: boolean) {
       [-0.275, stockCrown(-0.275) - 0.09],
       [-0.275, 0.457],
     ])
-    slab([
-      [-0.96, stockCrown(-0.96) - 0.09],
-      ...steps(7).map((t) => {
-        const y = mix(-0.985, -1.335, t)
-        return [y, quarterTop(y) - 0.008]
-      }),
-      [-1.335, stockCrown(-1.335) - 0.09],
-    ])
     p.rings(
       'gloss',
       steps(13).map((t) => {
-        const y = mix(0.82, -1.34, t),
-          z = y > -0.99 ? 0.465 : quarterTop(y)
+        const y = mix(0.82, CARGO_SAIL_BELT_Y, t), z = 0.465
         return [
           [0, -0.008],
           [0.048, -0.008],

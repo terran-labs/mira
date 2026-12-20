@@ -15,6 +15,8 @@ export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
 export const stockCrown = stockSpec.crown
 /** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
 export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
+/** Rear end of the door belt seal at the forward edge of the C-pillar. */
+export const CARGO_SAIL_BELT_Y = -1.016
 type Section = readonly (readonly [number, number])[]
 function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
   const spoiler = spec.rear + 0.345,
@@ -557,14 +559,55 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
   parts.box('silver', [2 * bellyWidth, 2.07 - rear - 0.34, 0.028], [0, (2.07 + rear + 0.34) / 2, -0.605], 0.008)
 }
 
-function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+function cargoSail(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  // The forward edge clears the rear door's drop glass. The aft edge pulls
+  // forward into the roof, leaving a broad foot that rolls into the quarter.
+  const frontRoofY = -0.983, rearRoofY = -1.243
+  const frontTop = stockCrown(frontRoofY), rearTop = spec.crown(rearRoofY)
+  const rows = [
+    { front: -1.006, rear: -1.514, frontZ: 0.439, rearZ: 0.496, flare: 0.044 },
+    { front: CARGO_SAIL_BELT_Y, rear: -1.473, frontZ: 0.487, rearZ: 0.534, flare: 0.024 },
+    { front: -1.001, rear: -1.395, frontZ: 0.545, rearZ: 0.562, flare: 0.014 },
+    { front: -0.997, rear: -1.343, frontZ: 0.665, rearZ: 0.671, flare: 0.012 },
+    { front: frontRoofY, rear: rearRoofY, frontZ: frontTop - 0.115, rearZ: rearTop - 0.115, flare: 0.012 },
+    { front: frontRoofY, rear: rearRoofY, frontZ: frontTop - 0.09, rearZ: rearTop - 0.09, flare: 0.010 },
+  ]
+  const points = rows.flatMap(({ front, rear, frontZ, rearZ, flare }): Point[] => [
+    [side * (glassX(frontZ) + flare), front, frontZ],
+    [side * (glassX(rearZ) + flare), rear, rearZ],
+    [side * (glassX(rearZ) - 0.026), rear, rearZ],
+    [side * (glassX(frontZ) - 0.026), front, frontZ],
+  ])
+  const faces: number[][] = [], roles: string[] = []
+  const face = (role: string, loop: number[]) => {
+    roles.push(role)
+    faces.push(side > 0 ? loop : loop.reverse())
+  }
+  face('paint', [0, 1, 2, 3])
+  for (let row = 0; row < rows.length - 1; row++) {
+    const role = row === rows.length - 2 ? 'gloss' : 'paint'
+    for (let corner = 0; corner < 4; corner++) {
+      const a = row * 4 + corner, b = row * 4 + (corner + 1) % 4
+      face(role, [a, a + 4, b + 4, b])
+    }
+  }
+  const last = points.length - 1
+  face('gloss', [last, last - 1, last - 2, last - 3])
+  parts.surface(roles, points, faces, 36)
+
+  // The cargo pane seats against the aft return, inside the painted face.
+  // Use the same edge stations so the pane never extends behind the sail.
   const quarter = spec.rear + 0.395
   const quarterGlass = [
-    [-1.32, 0.534],
-    ...[-1.31, (-1.31 + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, spec.crown(y) - 0.115]),
+    ...rows.slice(1, -1).map(({ rear, rearZ }) => [rear, rearZ]),
+    ...[(rearRoofY + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, spec.crown(y) - 0.115]),
     [quarter - 0.01, 0.534],
   ].map(([y, z]): Point => [side * glassX(z), y, z])
   parts.polygon('glass', side > 0 ? quarterGlass : quarterGlass.reverse())
+}
+
+function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  cargoSail(parts, spec, side)
 
   const armLength = Math.max(0.08, spec.hubX - spec.wheelHalfWidth - 0.02 - 0.5)
   if (spec.build !== 2)
