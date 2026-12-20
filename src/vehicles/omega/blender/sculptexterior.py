@@ -517,7 +517,40 @@ def wheel_surround(size, trace, side, name, front):
         liner.append([(side * u, y, z + dz) for u, dz in
                       ((x - .035, .018), (x - .125, .028), (.485, .074),
                        (.485, .113), (x - .147, .051), (x - .044, .043))])
-    sweep("body", name + "_liner", liner, ("matte",) * 6)
+    if not (front and size == SIZES["standard"]):
+        sweep("body", name + "_liner", liner, ("matte",) * 6)
+        return
+
+    # Fold the inboard wall down across the crown. The lower leg tucks
+    # toward the frame where a larger tyre can swing farther inward.
+    solid = Solid()
+    sections = []
+    for ring in liner:
+        section = solid.loop(ring)
+        lower, upper = ring[2], ring[3]
+        y = lower[1]
+        drop = clamp((y - 1.25) / .13) * clamp((1.97 - y) / .15)
+        if drop > 0:
+            fold = solid.loop([
+                (lower[0], y, mix(lower[2], -.025, drop)),
+                (side * mix(.485, .350, drop), y, mix(lower[2], -.150, drop)),
+                (side * mix(.485, .330, drop), y, mix(upper[2], -.150, drop)),
+            ])
+        else:
+            # Reuse the original return edge at the ends of the fold.
+            fold = [section[2], section[2], section[3]]
+        section[3:3] = fold
+        sections.append(section)
+
+    solid.face(tuple(dict.fromkeys(sections[0])), "matte")
+    for a, b in zip(sections, sections[1:]):
+        for i in range(len(a)):
+            j = (i + 1) % len(a)
+            face = tuple(dict.fromkeys((a[i], a[j], b[j], b[i])))
+            if len(face) >= 3:
+                solid.face(face, "matte")
+    solid.face(tuple(dict.fromkeys(reversed(sections[-1]))), "matte")
+    solid.emit("body", name + "_liner")
 
 
 def tread_pad(group, name, cx, cy, z, half_x, half_y, axis="x"):
