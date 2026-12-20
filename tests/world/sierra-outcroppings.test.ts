@@ -1,21 +1,26 @@
 /**
- * Monumental 3D instanced Yosemite granite outcroppings (#762, src/world/terrain/SierraOutcroppings.ts).
+ * Spherical full-planet 3D instanced granite outcroppings (#762, TerrainOutcroppings.ts + SierraOutcroppings.ts).
  *
  * Invariants:
- *  - Revision 0 worlds plant 0 outcroppings and keep heights/trees bit-for-bit identical.
+ *  - Revision 0 Alpine worlds plant 0 outcroppings and keep heights/trees bit-for-bit identical.
+ *  - Non-Alpine biomes with no registered recipe stay inactive with zero lazy asset/material work.
  *  - All 4 sculpted archetype geometries (desktop and mobile) have finite positions, smooth welded
  *    normals, finite AO in [0, 1], and clean indexed topology.
- *  - Across seeds 373048, 1, 4242, 90210: deterministic placement with zero floating skirts,
- *    zero water/pad/road/animal-home/shelter-mouth/shelter-sightline overlap.
- *  - Mobile uses 1 shared material (`leanFog === 'fx'`, `#771 AirVolume`), uniform shadow flags
- *    (1 WebGPU pipeline), <= 8 draw calls, <= 14,000 triangles, and clean WGSL validation.
+ *  - Across seeds 373048, 1, 4242, 90210: deterministic full-planet (2,048 x 2,048 m) coverage
+ *    spanning all 4 quadrants AND the far side / antipode (> 900 m from lake.centre), with zero
+ *    floating skirts and zero water/pad/road/animal-home/shelter-mouth/shelter-sightline overlap.
+ *  - Spherical horizon + frustum culling actively compacts `mesh.count` well below planet total,
+ *    keeping <= 4 draw calls, 1 mobile AirVolume WebGPU pipeline, <= 14k visible tris on Phone
+ *    Medium, and clean WGSL validation (both KTX2 PBR and procedural fallback, f32 & f16).
+ *  - Far-side solid outcroppings are indexed into `SolidObstacleGrid` for bots & Daydream.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { wrapDelta } from '../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import { qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
+import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
@@ -27,10 +32,12 @@ import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/terrain/sierraFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
 import {
-  OUTCROP_ARCHETYPES, OUTCROP_SKIRT_LOCAL_Y, SierraOutcroppings,
+  OUTCROP_ARCHETYPES, OUTCROP_SKIRT_LOCAL_Y, SIERRA_OUTCROP_RECIPE, SierraOutcroppings,
   buildOutcropGeometry, createOutcropMaterial, plantSierraOutcroppings,
   type OutcropArchetype,
 } from '../../src/world/terrain/SierraOutcroppings'
+import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
 import { currentTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
 import { validateShaderMesh } from '../lib/shaderScope'
 
@@ -51,7 +58,7 @@ function segmentDist2D(
   return Math.hypot(apx - abx * t, apz - abz * t)
 }
 
-describe('Sierra monumental granite outcroppings (#762)', () => {
+describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
   it('builds finite, smoothly welded indexed geometry for all 4 archetypes (desktop & mobile)', () => {
     for (const mobile of [false, true]) {
       for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
@@ -91,8 +98,33 @@ describe('Sierra monumental granite outcroppings (#762)', () => {
     }
   })
 
+  it('stays inactive with zero lazy material creation on non-Alpine biomes (biome-agnostic engine)', () => {
+    applyPlanet('volcanic', 1, { nameSeed: 1, fresh: true })
+    const data = generateTerrain(1, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
+    let materialBuilt = false
+    const spyRecipe = {
+      ...SIERRA_OUTCROP_RECIPE,
+      createMaterial() {
+        materialBuilt = true
+        return SIERRA_OUTCROP_RECIPE.createMaterial()
+      },
+    }
+    const sys = new TerrainOutcroppings(scene, fakeWorld, sampler, camera, [spyRecipe], true)
+    try {
+      expect(sys.active).toBe(false)
+      expect(sys.stats.total).toBe(0)
+      expect(materialBuilt).toBe(false)
+    } finally {
+      sys.dispose()
+    }
+  })
+
   it.each([373048, 1, 4242, 90210])(
-    'places grounded, non-overlapping outcroppings clear of water, pad, roads, wildlife and shelter on seed %i',
+    'covers all 4 quadrants + antipode (> 900 m) with grounded, non-overlapping outcroppings on seed %i',
     seed => {
       const s = alpineSettings(seed, 1)
       const data = generateTerrain(seed, s)
@@ -101,8 +133,11 @@ describe('Sierra monumental granite outcroppings (#762)', () => {
       const items = plantSierraOutcroppings(data, sampler)
       const again = plantSierraOutcroppings(data, sampler)
       expect(items).toEqual(again)
-      expect(items.length).toBeGreaterThanOrEqual(24)
+      expect(items.length).toBeGreaterThanOrEqual(110)
+      expect(items.length).toBeLessThanOrEqual(180)
 
+      const quadrants = [0, 0, 0, 0]
+      let farSide = 0
       const homes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(frame, g))
       const caverns = data.caverns ?? []
       const D = Math.SQRT1_2
@@ -112,20 +147,31 @@ describe('Sierra monumental granite outcroppings (#762)', () => {
 
       for (const it of items) {
         expect(Number.isFinite(it.x) && Number.isFinite(it.y) && Number.isFinite(it.z)).toBe(true)
+        expect(it.topY).toBeGreaterThan(it.y)
+
+        const qIdx = (it.x >= 0 ? 1 : 0) + (it.z >= 0 ? 2 : 0)
+        quadrants[qIdx]++
+        const distFromLake = Math.hypot(
+          wrapDelta(it.x, frame.lake.centre.x, data.size),
+          wrapDelta(it.z, frame.lake.centre.z, data.size),
+        )
+        if (distFromLake > 900) farSide++
+
         // Strictly clear of spawn pad (+15 m beyond keepOut).
         const padDist = Math.hypot(wrapDelta(it.x, frame.pad.x, data.size), wrapDelta(it.z, frame.pad.z, data.size))
         expect(padDist, `pad dist at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeGreaterThanOrEqual(frame.pad.keepOut + 15 + it.radius - 1e-4)
 
-        // Strictly clear of lake water and zero floating skirt across the full 8-point footprint.
+        // Strictly clear of lake water and zero floating skirt across the full outer flared skirt rim (1.26x).
         let minGround = sampler.heightAt(it.x, it.z)
         expect(minGround).toBeGreaterThanOrEqual(2.2)
+        const rimR = Math.max(it.sx, it.sz) * 1.26
         for (const [dx, dz] of compass) {
-          const h = sampler.heightAt(it.x + dx * it.radius * 1.04, it.z + dz * it.radius * 1.04)
+          const h = sampler.heightAt(it.x + dx * rimR, it.z + dz * rimR)
           expect(h).toBeGreaterThanOrEqual(2.0)
           if (h < minGround) minGround = h
         }
         const skirtBottom = it.y + OUTCROP_SKIRT_LOCAL_Y * it.sy
-        expect(skirtBottom, `floating skirt at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeLessThanOrEqual(minGround - 1.0)
+        expect(skirtBottom, `floating skirt at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeLessThanOrEqual(minGround - 1.8)
 
         // Strictly clear of roads.
         for (const road of data.roads) {
@@ -146,43 +192,87 @@ describe('Sierra monumental granite outcroppings (#762)', () => {
           expect(sight, 'shelter sightline').toBeGreaterThanOrEqual(it.radius + 20)
         }
       }
+
+      // Full-planet spherical distribution: every quadrant and far side (> 900 m) strongly populated.
+      for (let q = 0; q < 4; q++) expect(quadrants[q], `quadrant ${q}`).toBeGreaterThanOrEqual(12)
+      expect(farSide, 'far-side > 900 m from lake.centre').toBeGreaterThanOrEqual(18)
     },
   )
 
-  it('uses 1 mobile AirVolume material, uniform shadow flags, <= 8 draws, <= 14k tris, and clean WGSL', () => {
+  it('spherically horizon-culls visible counts, stays within mobile GPU/pipeline budgets, and indexes far-side solid obstacles', () => {
     const prevProfile = qualityProfile.value
     const prevF16 = shaderF16Enabled.value
     params.set(qualityProfile.def.id, 1) // mobile
     const s = alpineSettings(373048, 1)
     const data = generateTerrain(373048, s)
     const sampler = new HeightSampler(data)
+    const frame = sierraBasinFrame(data)
     const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera()
+    const camera = new THREE.PerspectiveCamera(58, 390 / 844, 0.2, 2400)
     const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
     const system = new SierraOutcroppings(scene, fakeWorld, sampler, camera, true)
     try {
       expect(system.active).toBe(true)
-      expect(system.material.name).toBe('Sierra granite outcroppings')
-      expect(system.material.userData.leanFog).toBe('fx')
-      expect(system.stats.drawCalls).toBeGreaterThan(0)
-      expect(system.stats.drawCalls).toBeLessThanOrEqual(8)
-      expect(system.stats.triangles).toBeLessThanOrEqual(14_000)
+      expect(system.material?.name).toBe('Sierra granite outcroppings')
+      expect(system.material?.userData.leanFog).toBe('fx')
+      expect(system.stats.total).toBeGreaterThanOrEqual(110)
 
+      // Opening lake pose: spherical horizon + frustum culling actively cuts visible count well below total.
+      camera.position.set(frame.view.eye.x, frame.nearShore.y + 2, frame.view.eye.z)
+      camera.lookAt(
+        frame.view.eye.x + frame.view.dirX * 300,
+        frame.nearShore.y + 40,
+        frame.view.eye.z + frame.view.dirZ * 300,
+      )
+      camera.updateProjectionMatrix()
+      camera.updateMatrixWorld(true)
+      updateCurve(camera.position, data.size)
+      system.refreshVisibility()
+
+      expect(system.stats.visible).toBeGreaterThan(0)
+      expect(system.stats.visible).toBeLessThan(Math.floor(system.stats.total * 0.55))
+      expect(system.stats.drawCalls).toBeGreaterThan(0)
+      expect(system.stats.drawCalls).toBeLessThanOrEqual(4)
+      expect(system.stats.visibleTriangles).toBeLessThanOrEqual(14_000)
+
+      // Antipode pose (~1,024 m across the spherical world): far-side outcroppings come into view!
+      const antiX = wrapCoord(frame.lake.centre.x + data.size * 0.5, data.size)
+      const antiZ = wrapCoord(frame.lake.centre.z + data.size * 0.5, data.size)
+      const antiY = sampler.heightAt(antiX, antiZ)
+      camera.position.set(antiX, antiY + 35, antiZ)
+      camera.lookAt(antiX + 200, antiY + 25, antiZ + 200)
+      camera.updateMatrixWorld(true)
+      updateCurve(camera.position, data.size)
+      system.refreshVisibility()
+      expect(system.stats.visible).toBeGreaterThan(0)
+      expect(system.stats.visible).toBeLessThan(Math.floor(system.stats.total * 0.65))
+      expect(system.stats.visibleTriangles).toBeLessThanOrEqual(14_000)
+
+      // Uniform shadow flags & single shared material across all archetype meshes.
       const meshes: THREE.InstancedMesh[] = []
       system.group.traverse(o => { if (o instanceof THREE.InstancedMesh) meshes.push(o) })
-      expect(meshes.length).toBe(system.stats.drawCalls)
+      expect(meshes.length).toBeLessThanOrEqual(4)
       for (const m of meshes) {
         expect(m.material).toBe(system.material)
         expect(m.receiveShadow).toBe(true)
         expect(m.castShadow).toBe(false)
       }
 
-      // Hook check for incoming KTX2 PBR array.
-      const dummyTex = new THREE.Texture()
-      system.setPbrRockArray(dummyTex)
-      expect(system.material.userData.pbrRockArray).toBe(dummyTex)
-      system.setPbrRockArray(null)
-      dummyTex.dispose()
+      // Far-side solid outcroppings are indexed into SolidObstacleGrid for bots & Daydream.
+      const obs = system.obstacles()
+      const farSolid = obs.find(o => Math.hypot(
+        wrapDelta(o.x, frame.lake.centre.x, data.size),
+        wrapDelta(o.z, frame.lake.centre.z, data.size),
+      ) > 900)
+      expect(farSolid, 'far-side solid outcropping obstacle').toBeDefined()
+      const grid = buildSolidObstacleGrid(data, true, undefined, obs)
+      let foundFar = false
+      grid.forEachNear(farSolid!.x, farSolid!.z, 12, (ox, oz, r) => {
+        if (Math.hypot(wrapDelta(ox, farSolid!.x, data.size), wrapDelta(oz, farSolid!.z, data.size)) < 0.5 && r >= farSolid!.radius * 0.9) {
+          foundFar = true
+        }
+      })
+      expect(foundFar).toBe(true)
 
       // Validate WGSL shader on both KTX2 PBR (pbrRocks=1) and procedural fallback (pbrRocks=0), f32 & f16.
       const prevPbr = terrainPbrRocks.value

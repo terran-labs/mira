@@ -1,91 +1,66 @@
 /**
- * Monumental 3D instanced Yosemite granite outcroppings for Alpine revision 1 (#762).
+ * Alpine Yosemite granite outcropping recipe (`SIERRA_OUTCROP_RECIPE`) and `SierraOutcroppings`
+ * adapter over Mira's biome-agnostic spherical `TerrainOutcroppings` engine (#762).
  *
- * A 4 m heightfield alone cannot express overhanging granite brows, sheer vertical buttress
- * spurs or bold rock crags bursting out of forested hillsides. This system builds four
- * sculpted, smoothly welded granite archetypes (zero flat-faceted low-poly triangles,
- * docs/ART-STYLE.md) sharing ONE world-space triplanar TSL material:
+ * Builds four sculpted, smoothly welded granite archetypes (zero flat-faceted low-poly
+ * triangles, docs/ART-STYLE.md) sharing ONE world-space triplanar TSL material (live-wired
+ * into the shared 1-binding 8-layer Alpine KTX2 PBR array with procedural fallback):
  *
- *   0 — Tall buttress rib / spire spur (25–65 m tall, jutting out of steep valley walls)
- *   1 — Blocky Yosemite monolith / tabular crag (18–45 m wide, stepped snow-holding crown)
- *   2 — Hillside granite outcrop shelf (12–28 m wide, bursting out of forested slopes)
- *   3 — Low angular cliff shoulder / talus bastion (15–35 m wide, wall-to-treeline anchor)
+ *   0 — Broad buttress rib / cliff promontory (steep valley & far-side massif walls)
+ *   1 — Blocky Yosemite monolith / stepped tabular crag (flanks & upper shoulders)
+ *   2 — Hillside granite outcrop shelf / hogback (drivable forested slopes & meadows)
+ *   3 — Low angular cliff shoulder / talus bastion (wall-to-treeline transition)
  *
- * Performance & pipeline discipline:
- *   - Strictly gated to Alpine revision >= 1 (`isGlacialLandform`); revision 0 builds nothing.
- *   - 1 shared material (`Sierra granite outcroppings`), `leanFog = 'fx'` on mobile (#771
- *     AirVolume so Medium -> High veil never recompiles), uniform `receiveShadow = true`,
- *     `castShadow = false` on mobile -> strictly 1 WebGPU pipeline on mobile.
- *   - 4 `InstancedMesh` draws total (<= 8 draw budget), <= 11k triangles on Phone Medium
- *     (<= 14k budget), zero extra sampled texture bindings, and a `setPbrRockArray(tex)` hook
- *     ready to plug into the incoming 8-layer KTX2 PBR array.
- *   - Streamed Rapier cylinder colliders strictly for ground-level drivable-zone outcrops.
+ * Full-planet 2,048 x 2,048 m coverage:
+ *   - Strictly gated to Alpine revision >= 1 (`isGlacialLandform`); revision 0 returns `[]`.
+ *   - Band A preserves opening-view cliff framing across the lake; Band B frames near-valley
+ *     hillsides; Band C stratifies across the ENTIRE `[-size/2, size/2)` wrapping planet
+ *     (12 x 12 shuffled cells) so all 4 quadrants, the backdrop range, cross range, far-side
+ *     massifs and antipode (~1,024–1,448 m from the lake) carry grounded monumental granite
+ *     outcroppings (~140–180 total, spherically horizon-culled by `TerrainOutcroppings`).
  */
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, color, float, max, mix, normalView, normalWorld,
   positionView, positionWorld, smoothstep as nodeSmoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
-import RAPIER from '@dimforge/rapier3d-compat'
-import type { System } from '../../core/Game'
+import type RAPIER from '@dimforge/rapier3d-compat'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { fastNoise3 } from '../../core/shaderF16'
-import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { applyCurve, markStaticCurveTree } from '../curve'
-import { freezeMatrix } from '../staticMatrix'
-import type { TerrainStaticObstacle } from '../Terrain'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { applyCurve } from '../curve'
 import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import { TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2, lerp, perlin, smoothstep, subSeed } from './noise'
-import { distanceToPolylineCapped } from './raster'
-import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import {
   ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange,
   pbrOutcropSurface, pbrPackVersion, pbrRocksActive,
 } from './pbrTerrainPacks'
+import { distanceToPolylineCapped } from './raster'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { isGlacialLandform } from './sierraBasin'
 import { sierraBasinFrame } from './sierraBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from './sierraFauna/species'
 import { SIERRA_SMALL_GROUPS } from './sierraFauna/speciesSmall'
 import { sierraWildlifeClear } from './sierraForest'
+import {
+  OUTCROP_ARCHETYPES, TerrainOutcroppings,
+  type OutcropArchetype, type OutcropMaterialBundle as CoreOutcropMaterialBundle,
+  type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
+} from './TerrainOutcroppings'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
-export type OutcropArchetype = 0 | 1 | 2 | 3
-export const OUTCROP_ARCHETYPES = 4
-/** Maximum total outcroppings planted across the 2048 m Alpine tile. */
-export const OUTCROP_MAX_INSTANCES = 52
+export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats }
+export type SierraOutcropping = TerrainOutcropping
+
+/** Planet-wide cap across the 2,048 x 2,048 m spherical Alpine world (horizon-culled per frame). */
+export const OUTCROP_MAX_INSTANCES = 180
 /** Local Y of the deep flared buried skirt base (guarantees zero floating even on steep 55-deg walls). */
 export const OUTCROP_SKIRT_LOCAL_Y = -0.75
-
-export interface SierraOutcropping {
-  x: number
-  y: number
-  z: number
-  sx: number
-  sy: number
-  sz: number
-  yaw: number
-  pitch: number
-  roll: number
-  radius: number
-  archetype: OutcropArchetype
-  solid: boolean
-  footMinY: number
-  footMaxY: number
-  skirtBottomY: number
-}
-
-export interface OutcropStats {
-  total: number
-  byArchetype: [number, number, number, number]
-  solid: number
-  drawCalls: number
-  triangles: number
-}
 
 const TAU = Math.PI * 2
 const D = Math.SQRT1_2
@@ -111,10 +86,8 @@ function easePlaneCut(
  * formation (`computeVertexNormals()` across shared vertices, zero flat facets).
  *
  * Vertical rings align naturally with horizontal exfoliation benches, overhanging brows,
- * flat snow-holding top crowns and a deep flared buried skirt (`y = -0.50`).
- *
- * Per-vertex `aOutcropAo` encodes base contact AO (0 at buried skirt -> 1 on upper rock)
- * multiplied by recessed vertical dihedral crevice darkening.
+ * angular stepped granite crowns and a deep flared buried skirt (`y = -0.75`).
+ * Per-vertex `aOutcropAo` encodes base contact AO multiplied by vertical dihedral crevice darkening.
  */
 export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false): THREE.BufferGeometry {
   const segs = mobile ? 14 : 16
@@ -136,39 +109,32 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
 
   for (let r = 0; r < rings; r++) {
     const v = ringV[r]
-    // Normalized height 0 at base (v=-0.50) to 1 at crown (v=1.0).
     const h01 = Math.max(0, Math.min(1, (v - OUTCROP_SKIRT_LOCAL_Y) / (1 - OUTCROP_SKIRT_LOCAL_Y)))
-    // Normalized above-ground height 0 at v=0 to 1 at v=1.
     const above = Math.max(0, v)
 
-    // Base radial taper & horizontal exfoliation bench ledges per archetype.
-    // Every outcrop spreads broadly at ground level (v=0) and tapers asymmetrically upward into
+    // Broad spreading bedrock apron at ground level (v=0) tapering asymmetrically upward into
     // stepped, glacially plucked granite crags (never vertical-sided marshmallows or flat cubes).
     let radialProfile: number
     let ledgeCrevice = 0
     if (archetype === 0) {
-      // 0: Broad Yosemite buttress rib / cliff promontory: wide flaring bedrock apron tapering into ribbed sheer spur.
       const baseSpread = 1 + 0.48 * (1 - smoothstep(-0.75, 0.32, v))
       const step1 = 0.16 * smoothstep(0.44, 0.56, above)
       const upperTaper = 1 - 0.44 * smoothstep(0.54, 1.0, above)
       radialProfile = baseSpread * (0.96 - step1) * upperTaper
       ledgeCrevice = smoothstep(0.40, 0.48, above) * (1 - smoothstep(0.48, 0.58, above)) * 0.30
     } else if (archetype === 1) {
-      // 1: Blocky Yosemite monolith / stepped tabular crag: broad talus apron, stepped mid-bench, angular bevelled crown.
       const baseSpread = 1 + 0.42 * (1 - smoothstep(-0.75, 0.28, v))
       const midStep = 0.20 * smoothstep(0.42, 0.52, above)
       const upperTaper = 1 - 0.36 * smoothstep(0.58, 1.0, above)
       radialProfile = baseSpread * (0.98 - midStep) * upperTaper
       ledgeCrevice = smoothstep(0.38, 0.45, above) * (1 - smoothstep(0.45, 0.55, above)) * 0.30
     } else if (archetype === 2) {
-      // 2: Hillside granite outcrop shelf (roche moutonnee / exfoliated hogback): wide spreading base tapering to a canted ridge.
       const baseSpread = 1 + 0.54 * (1 - smoothstep(-0.75, 0.36, v))
       const midStep = 0.14 * smoothstep(0.38, 0.50, above)
       const topTaper = 1 - 0.50 * smoothstep(0.48, 1.0, above)
       radialProfile = baseSpread * (0.96 - midStep) * topTaper
       ledgeCrevice = smoothstep(0.34, 0.42, above) * (1 - smoothstep(0.42, 0.52, above)) * 0.24
     } else {
-      // 3: Low angular cliff shoulder / talus bastion: wide terraced rock shoulder tapering into a jagged twin-stepped crag.
       const baseSpread = 1 + 0.52 * (1 - smoothstep(-0.75, 0.34, v))
       const plinthStep = 0.24 * smoothstep(0.34, 0.46, above)
       const upperTaper = 1 - 0.42 * smoothstep(0.52, 1.0, above)
@@ -176,7 +142,6 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       ledgeCrevice = smoothstep(0.30, 0.38, above) * (1 - smoothstep(0.38, 0.48, above)) * 0.28
     }
 
-    // Angular tapered granite ridge crests (never flat boxy plateaus or boxy cubes).
     const capPinch = r === rings - 1 ? (archetype === 0 ? 0.38 : archetype === 1 ? 0.50 : archetype === 2 ? 0.40 : 0.42) : 1.0
 
     for (let s = 0; s < segs; s++) {
@@ -184,12 +149,10 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       const ca = Math.cos(a)
       const sa = Math.sin(a)
 
-      // Elongated angular granite planform (fractured rib/hogback, never a round tube or square block).
       const boxiness = archetype === 1 ? 0.32 : archetype === 0 ? 0.26 : archetype === 3 ? 0.30 : 0.24
       const linf = Math.max(Math.abs(ca), Math.abs(sa), 0.52)
       const blockR = 1 + boxiness * (1 / linf - 1)
 
-      // Vertical dihedral ribs & deep recessed fracture chimneys running cleanly up the rock face.
       const ribFreq = archetype === 0 ? 3 : archetype === 1 ? 4 : 3
       const twist = v * (archetype === 0 ? 0.18 : 0.12)
       const ribWave = Math.sin(a * ribFreq + twist + archetype * 1.1)
@@ -197,7 +160,6 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       const ribPeak = 0.15 * (1 - Math.abs(ribWave)) - 0.06
       const cleft = Math.max(0, -ribWave - 0.30) * 0.28 + Math.max(0, -ribSub - 0.40) * 0.16
 
-      // Organic weathered granite contour modulation.
       const warp = 0.12 * perlin(ca * 1.45 + v * 0.75 + 3.2, sa * 1.45 - v * 0.55 + 1.9, seed)
         + 0.05 * perlin(ca * 3.1 - v * 1.2, sa * 3.1 + v * 1.4, seed + 17)
 
@@ -207,11 +169,8 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       let pz = sa * rad
       let py = v
 
-      // Archetype-specific asymmetric Yosemite geology: sheer glacially plucked front (+z),
-      // long sloping exfoliation back (-z) merging naturally into the mountainside, and stepped angular crowns!
       const upper = smoothstep(0.18, 1.0, above)
       if (archetype === 0) {
-        // Buttress rib: sheer ribbed front (+z) rising to an angular notched shoulder, sloping back (-z) into cliff.
         pz += 0.14 * smoothstep(0.10, 0.75, above)
         const asymmetricRidge = 0.14 * Math.max(0, sa) - 0.24 * Math.max(0, -sa) + 0.12 * Math.sin(a * 2 + 0.6)
         py += asymmetricRidge * upper
@@ -219,14 +178,12 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
         ;[px, py, pz] = easePlaneCut(px, py, pz, -0.74, 0.36, 0.56, 0.76, 0.18)
         ;[px, py, pz] = easePlaneCut(px, py, pz, 0.08, 0.76, -0.64, 0.72, 0.20)
       } else if (archetype === 1) {
-        // Stepped Yosemite monolith crag: twin-level asymmetric granite crown (higher peak on +x, lower bench on -x).
         const stepShoulder = (ca > -0.1 ? 0.06 : -0.18 * smoothstep(-0.1, -0.65, ca)) - 0.18 * Math.max(0, -sa)
         py += stepShoulder * upper
         ;[px, py, pz] = easePlaneCut(px, py, pz, 0.78, 0.30, 0.54, 0.82, 0.18)
         ;[px, py, pz] = easePlaneCut(px, py, pz, -0.76, 0.34, -0.55, 0.80, 0.18)
         ;[px, py, pz] = easePlaneCut(px, py, pz, 0.12, 0.28, 0.95, 0.78, 0.18)
       } else if (archetype === 2) {
-        // Hillside granite outcrop shelf (hogback / roche moutonnee): steep fractured nose (+x/+z), long sloping ramp back (-x/-z).
         pz += 0.12 * smoothstep(0.08, 0.70, above)
         const hogback = 0.18 * ca + 0.14 * sa - 0.26 * Math.max(0, -ca) - 0.20 * Math.max(0, -sa)
         py += hogback * upper
@@ -234,7 +191,6 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
         ;[px, py, pz] = easePlaneCut(px, py, pz, -0.64, 0.58, 0.50, 0.72, 0.20)
         ;[px, py, pz] = easePlaneCut(px, py, pz, 0.62, 0.42, 0.66, 0.80, 0.18)
       } else {
-        // Talus bastion / cliff shoulder: broad sloping rock apron with a dramatic asymmetric split crag ridge.
         const splitCleft = Math.exp(-(((ca + 0.22 * sa) / 0.26) ** 2)) * smoothstep(0.32, 1.0, above)
         const slopeBack = 0.12 * sa - 0.28 * Math.max(0, -sa) + 0.10 * ca
         py += (slopeBack - 0.20 * splitCleft) * upper
@@ -242,7 +198,6 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
         ;[px, py, pz] = easePlaneCut(px, py, pz, -0.68, 0.48, -0.55, 0.76, 0.20)
       }
 
-      // Allow broader flared base while keeping upper reach bounded for collider/spacing accuracy.
       const maxReach = v <= 0.05 ? 1.24 : 1.12
       const reach = Math.hypot(px, pz)
       if (reach > maxReach) {
@@ -256,14 +211,12 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       positions[idx * 3 + 1] = py
       positions[idx * 3 + 2] = pz
 
-      // Per-vertex grounding AO & crevice occlusion.
       const baseAo = smoothstep(-0.22, 0.30, v)
       const creviceAo = 1 - Math.min(0.42, cleft * 1.45 + ledgeCrevice)
       ao[idx] = Math.max(0, Math.min(1, baseAo * creviceAo * (0.85 + 0.15 * h01)))
     }
   }
 
-  // Top crown cap vertex: average of the top ring with slight archetype crown lift.
   let tx = 0, ty = 0, tz = 0
   const topStart = (rings - 1) * segs
   for (let s = 0; s < segs; s++) {
@@ -277,13 +230,11 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
   positions[topCapIdx * 3 + 2] = tz / segs
   ao[topCapIdx] = 1.0
 
-  // Bottom skirt closure vertex.
   positions[botCapIdx * 3] = 0
   positions[botCapIdx * 3 + 1] = OUTCROP_SKIRT_LOCAL_Y
   positions[botCapIdx * 3 + 2] = 0
   ao[botCapIdx] = 0.0
 
-  // Side wall quads (outward CCW winding).
   for (let r = 0; r < rings - 1; r++) {
     const r0 = r * segs
     const r1 = (r + 1) * segs
@@ -296,12 +247,10 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       indices.push(a, c, b, a, d, c)
     }
   }
-  // Top crown cap fan.
   for (let s = 0; s < segs; s++) {
     const sNext = (s + 1) % segs
     indices.push(topStart + s, topCapIdx, topStart + sNext)
   }
-  // Bottom closure fan (keeps volume watertight).
   for (let s = 0; s < segs; s++) {
     const sNext = (s + 1) % segs
     indices.push(sNext, botCapIdx, s)
@@ -316,8 +265,7 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
   return geo
 }
 
-export interface OutcropMaterialBundle {
-  material: THREE.MeshStandardNodeMaterial
+export interface OutcropMaterialBundle extends CoreOutcropMaterialBundle {
   snowLine: { value: number }
   zoneTop: { value: number }
   pbrRockArray: THREE.Texture | null
@@ -326,9 +274,9 @@ export interface OutcropMaterialBundle {
 
 /**
  * Single shared world-space triplanar Sierra granite material for all 4 monumental outcropping
- * archetypes. Zero sampled texture bindings today (procedural fallback matching sierraStone.ts),
- * with a clean `setPbrRockArray(tex)` hook ready for the incoming 8-layer KTX2 PBR array.
- * Uses `#771 AirVolume` (`leanFog = 'fx'`) on mobile so Medium -> High veil stays fast.
+ * archetypes. Uses the shared 1-binding 8-layer Alpine KTX2 PBR array (Layers 0/1/4/5) with
+ * live procedural fallback when `terrain.pbrRocks=0`, and `#771 AirVolume` (`leanFog = 'fx'`)
+ * on mobile so Medium -> High veil stays fast.
  */
 export function createOutcropMaterial(): OutcropMaterialBundle {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
@@ -345,19 +293,15 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
   const distance = cameraPosition.distance(p).toVarying('vSierraOutcropDistance')
   const near = float(1).sub(nodeSmoothstep(24, 115, distance))
 
-  // Macro Yosemite granite plate variation: cool pale silver granite to warm sunlit feldspar.
   const macro = fastNoise3(p.mul(0.032)).mul(0.5).add(0.5).toVar()
   const mid = fastNoise3(p.mul(0.145)).mul(0.5).add(0.5).toVar()
-  // Vertical Yosemite water-runoff / drainage streaks on steep rock faces.
   const streakField = fastNoise3(p.mul(vec3(0.088, 0.013, 0.088)).add(macro.mul(1.4))).mul(0.5).add(0.5)
   const steep = float(1).sub(nodeSmoothstep(0.45, 0.82, ny))
   const drainage = nodeSmoothstep(0.56, 0.88, streakField).mul(steep)
 
-  // Slanted horizontal exfoliation bands & weathered fracture seams.
   const strata = fastNoise3(p.mul(vec3(0.038, 0.16, 0.038)).add(mid.mul(0.65))).mul(0.5).add(0.5)
   const fissure = nodeSmoothstep(0.68, 0.90, fastNoise3(p.mul(vec3(0.28, 0.58, 0.28))).mul(0.5).add(0.5))
 
-  // Close-up crystalline mineral grain (skipped beyond 115 m for zero distance shimmer, #431).
   const grain = Fn(() => {
     const g = float(0.5).toVar()
     If(distance.lessThan(115), () => {
@@ -367,18 +311,15 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
   })().toVar()
   const feldsparGlint = nodeSmoothstep(0.62, 0.84, grain).mul(near)
 
-  // Granite albedo matching sierraStone.ts (0.25..0.38 linear reflectance, bright sunlit Yosemite stone).
   const paleGranite = mix(color(0x9b9b98), color(0xb0a99d), macro)
   const midGranite = mix(color(0x696b6e), color(0x7c7870), mid)
   const rockTone = mix(midGranite, paleGranite, strata.mul(0.55).add(mid.mul(0.45)))
-  // Slight upward crown brightening and crisp dark drainage streaks & fissures.
   const weathered = rockTone
     .mul(float(1).add(nodeSmoothstep(0.25, 0.85, ny).mul(0.13)))
     .mul(float(1).sub(drainage.mul(0.36)))
     .mul(float(1).sub(fissure.mul(0.38)))
   const speckled = mix(weathered, color(0xd8d3c9), feldsparGlint.mul(0.08))
 
-  // Restrained mountain lichen on sheltered lower-elevation ledges below snowline.
   const belowSnow = float(1).sub(nodeSmoothstep(snowLine.sub(50), snowLine.add(25), p.y))
   const lichen = nodeSmoothstep(0.58, 0.80, mid.add(strata.sub(0.5).mul(0.25)))
     .mul(nodeSmoothstep(0.22, 0.72, ny))
@@ -386,14 +327,12 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
     .mul(0.14)
   const dryRock = mix(speckled, color(0x686e56), lichen)
 
-  // Grounded base contact AO + subtle soil/talus creep right at the buried root below snowline.
   const seam = nodeSmoothstep(0.0, 1.0, outcropAo.add(mid.sub(0.5).mul(0.12)))
   const underShade = float(0.66).add(float(0.34).mul(nodeSmoothstep(-0.35, 0.45, ny)))
   const aoFactor = float(0.34).add(seam.mul(underShade).mul(0.66))
   const footSoil = float(1).sub(nodeSmoothstep(0.02, 0.24, outcropAo)).mul(belowSnow).mul(0.38)
   const grounded = mix(dryRock, color(0x3a382d), footSoil).mul(aoFactor)
 
-  // Crisp snow / high-altitude frost resting on flat upward ledges & monolith crowns above snowline.
   const lee = nW.x.mul(0.49).sub(nW.z.mul(0.87))
   const drift = p.y.sub(snowLine).div(max(float(120), zoneTopU))
     .add(lee.mul(0.035))
@@ -409,7 +348,6 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
     float(1),
   )
 
-  // Close-up granite fissure & stratification normal relief (fades cleanly by 115 m).
   const relief = grain.sub(0.5).mul(0.018).sub(fissure.mul(0.052)).add(strata.sub(0.5).mul(0.024)).mul(near).toVar()
   const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
   const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
@@ -425,8 +363,6 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
     return out
   })()
 
-  // Live-switchable shared Alpine 8-layer KTX2 PBR array (Layers 0/1/4/5, zero extra VRAM/bindings)
-  // with instant procedural fallback when terrain.pbrRocks=0 or ?pbrRocks=0.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let pbrNodes: { colorNode: any; roughnessNode: any; normalNode: any } | null = null
   const applyMode = () => {
@@ -469,6 +405,11 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
     snowLine,
     zoneTop: zoneTopU,
     pbrRockArray: null,
+    syncTerrain(data: TerrainData) {
+      const top = zoneTop(data)
+      zoneTopU.value = top
+      snowLine.value = top * ZONE_BANDS.snow
+    },
     setPbrRockArray(tex: THREE.Texture | null) {
       bundle.pbrRockArray = tex
       material.userData.pbrRockArray = tex
@@ -488,7 +429,7 @@ function segmentDist2D(
   return Math.hypot(apx - abx * t, apz - abz * t)
 }
 
-/** Build a spatial hash over tree trunks so lower/mid-slope outcrops avoid poking trees through rock. */
+/** Spatial hash over tree trunks so lower/mid-slope outcrops avoid poking trunks through rock. */
 function buildTreeGrid(trees: Float32Array, size: number) {
   const cell = 32
   const buckets = new Map<number, number[]>()
@@ -522,8 +463,8 @@ function buildTreeGrid(trees: Float32Array, size: number) {
 }
 
 /**
- * Deterministic seeded placement of monumental 3D granite outcroppings for Alpine revision 1.
- * Strictly returns `[]` for revision 0 and all non-Alpine worlds.
+ * Deterministic full-planet (2,048 x 2,048 m wrapping sphere) placement of monumental 3D granite
+ * outcroppings for Alpine revision 1. Strictly returns `[]` for revision 0 and non-Alpine worlds.
  */
 export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSampler): SierraOutcropping[] {
   if (!isGlacialLandform(data)) return []
@@ -574,7 +515,7 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
       }
     }
 
-    // Keep clear of the carved lakeside shelter mouth, pit AND its opening-view sightline!
+    // Keep clear of the carved lakeside shelter mouth, pit AND its opening-view sightline.
     if (nearCavern(data, x, z, radius + 30)) return null
     for (const c of caverns) {
       if (Math.hypot(wrapDelta(x, c.centreX, size), wrapDelta(z, c.centreZ, size)) < c.clearRadius + radius + 30) return null
@@ -599,22 +540,22 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
       if (Math.hypot(wrapDelta(x, arch.x, size), wrapDelta(z, arch.z, size)) < arch.halfSpan + arch.pierRadius + radius + 12) return null
     }
 
-    // Keep outcroppings nicely spaced so silhouettes read boldly without colliding meshes.
+    // Keep outcroppings cleanly spaced so silhouettes read boldly without overlapping meshes.
     for (let i = 0; i < out.length; i++) {
       const o = out[i]
-      const minGap = (o.radius + radius) * 1.05 + (archetype <= 1 && o.archetype <= 1 ? 20 : 12)
+      const minGap = (o.radius + radius) * 1.02 + (archetype <= 1 && o.archetype <= 1 ? 16 : 10)
       if (Math.hypot(wrapDelta(x, o.x, size), wrapDelta(z, o.z, size)) < minGap) return null
     }
 
-    // Sample terrain height and slope.
     const centerY = sampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(centerY) || centerY < minY || centerY > maxY) return null
     if (normal.y < minNy || normal.y > maxNy) return null
 
-    // Sample full 8-point perimeter footprint: verify dry land (zero water overlap) & compute exact skirt seating.
+    // Full 8-point perimeter check at the TRUE outer flared skirt rim (1.26 * max(sx,sz)):
+    // guarantees dry land (zero water overlap) & zero exposed bottom edge even on steep flanks.
     let footMinY = centerY
     let footMaxY = centerY
-    const footR = radius * 1.04
+    const footR = Math.max(sx, sz) * 1.26
     for (let k = 0; k < COMPASS.length; k++) {
       const [dx, dz] = COMPASS[k]
       const h = sampler.heightAt(x + dx * footR, z + dz * footR)
@@ -623,42 +564,36 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
       if (h > footMaxY) footMaxY = h
     }
 
-    // Reject extreme vertical knife-edges where the downhill skirt could expose or the core would vanish.
+    // Reject sheer near-vertical walls where the downhill skirt could expose from below.
     const slopeSpan = footMaxY - footMinY
-    if (slopeSpan > sy * 1.45) return null
+    if (slopeSpan > sy * 0.95) return null
 
-    // Seat deeply into the terrain so skirtBottomY = y - 0.75*sy is strictly below footMinY - 0.18*sy (never floats!).
-    const y = Math.min(centerY + sy * 0.08, footMinY + sy * 0.56)
+    // Deeply grounded skirt: skirtBottomY = y - 0.75 * sy <= footMinY - 0.27 * sy (strictly underground everywhere!).
+    const y = Math.min(centerY, footMinY + sy * 0.48)
     const skirtBottomY = y + OUTCROP_SKIRT_LOCAL_Y * sy
-    if (skirtBottomY > footMinY - 1.2) return null
+    if (skirtBottomY > footMinY - 2.0) return null
 
-    // Ensure the rock face rises boldly above the center and downhill ground while allowing its back shoulder
-    // to merge naturally into the uphill mountainside (so outcrops erupt out of slopes instead of sitting on top).
     const exposedAboveCenter = (y + sy * 0.88) - centerY
     const exposedAboveUphill = (y + sy * 0.88) - footMaxY
-    if (exposedAboveCenter < sy * 0.42 || exposedAboveUphill < -sy * 0.18) return null
+    if (exposedAboveCenter < sy * 0.36 || exposedAboveUphill < -sy * 0.20) return null
 
-    // Keep trees out of lower/mid-elevation outcrop cores while letting conifers hug the outer skirt edge.
+    // Keep conifer trunks clear of lower/mid-slope outcrop cores while letting trees hug the outer skirt.
     if (checkTrees && centerY < treeLineCeiling + 15 && !treeClear(x, z, radius * 0.62)) return null
 
-    // Subtle organic tilt aligned gently toward slope normal (never tipping over).
     const pitch = Math.max(-0.14, Math.min(0.14, normal.z * 0.16))
     const roll = Math.max(-0.14, Math.min(0.14, -normal.x * 0.16))
-
-    // Solid physics colliders strictly for ground-level drivable-zone outcrops.
-    const solid = (archetype === 2 || archetype === 3) && centerY < 130 && normal.y >= 0.56
+    const solid = (archetype === 2 || archetype === 3) && centerY < 145 && normal.y >= 0.56
+    const topY = y + sy * 1.06
 
     const item: SierraOutcropping = {
       x, y, z, sx, sy, sz, yaw, pitch, roll, radius, archetype, solid,
-      footMinY, footMaxY, skirtBottomY,
+      footMinY, footMaxY, skirtBottomY, topY,
     }
     out.push(item)
     return item
   }
 
-  // --- Band A: Opening-view Yosemite cliff framing spurs & monoliths (14 targets across left/center/right walls) ---
-  // Sweep rays across the lake from the arrival eye so EVERY seed gets broad, blocky granite
-  // buttress spurs and tabular monoliths anchored on the mid-to-upper valley walls (never thin thumbs on the skyline).
+  // --- Band A: Opening-view Yosemite cliff framing spurs & monoliths (up to 14 targets across the lake) ---
   const framingAngles = [
     -0.82, -0.68, -0.54, -0.40, -0.26, -0.14, -0.02, 0.10,
     0.22, 0.35, 0.48, 0.62, 0.76, -0.46, 0.30, 0.04,
@@ -670,460 +605,133 @@ export function plantSierraOutcroppings(data: TerrainData, sampler: HeightSample
     const rx = viewDirX * ca + viewRightX * sa
     const rz = viewDirZ * ca + viewRightZ * sa
     const arch: OutcropArchetype = (i % 2 === 0) ? 0 : 1
-    // March outward from across the lake (240 m to 860 m) to find a commanding mid-wall shoulder/face.
     const startD = 240 + unit(bits, 6) * 70
     for (let dist = startD; dist <= 860; dist += 24) {
       const px = viewEye.x + rx * dist
       const pz = viewEye.z + rz * dist
       const h = sampler.heightAndNormalAt(px, pz, normal)
-      if (h < 34 || h > top * 0.68 || normal.y < 0.28 || normal.y > 0.85) continue
+      if (h < 34 || h > top * 0.68 || normal.y < 0.48 || normal.y > 0.86) continue
       const sy = arch === 0 ? lerp(28, 48, unit(bits, 10)) : lerp(22, 38, unit(bits, 10))
       const sx = arch === 0 ? lerp(16, 25, unit(bits, 16)) : lerp(16, 24, unit(bits, 16))
       const sz = arch === 0 ? lerp(14, 22, unit(bits, 20)) : lerp(14, 22, unit(bits, 20))
-      // Face the spur's prow toward the valley / arrival eye.
       const yaw = Math.atan2(-rx, -rz) + (unit(bits, 22) - 0.5) * 0.55
-      if (tryPlace(px, pz, arch, sx, sy, sz, yaw, 32, top * 0.72, 0.26, 0.86, false)) break
+      if (tryPlace(px, pz, arch, sx, sy, sz, yaw, 32, top * 0.72, 0.48, 0.86, false)) break
     }
   }
 
-  // --- Band B: 360-degree valley wall & upper-flank crags (12 targets around surrounding cirque walls) ---
-  const wallTarget = out.length + 12
-  for (let i = 0; i < 64 && out.length < wallTarget; i++) {
-    const bits = hash2(i, 202, seed)
-    const ang = (i / 64) * TAU + (unit(bits, 0) - 0.5) * 0.14
-    const dist = lerp(300, Math.min(920, half - 90), unit(bits, 6))
-    const px = lakeC.x + Math.cos(ang) * dist
-    const pz = lakeC.z + Math.sin(ang) * dist
-    const arch: OutcropArchetype = (bits & 1) === 0 ? 0 : 1
-    const sy = arch === 0 ? lerp(26, 46, unit(bits, 10)) : lerp(20, 36, unit(bits, 10))
-    const sx = arch === 0 ? lerp(15, 24, unit(bits, 15)) : lerp(15, 23, unit(bits, 15))
-    const sz = sx * lerp(0.78, 1.12, unit(bits, 21))
-    const yaw = Math.atan2(lakeC.x - px, lakeC.z - pz) + (unit(bits, 22) - 0.5) * 0.9
-    tryPlace(px, pz, arch, sx, sy, sz, yaw, 38, top * 0.72, 0.28, 0.86, false)
-  }
-
-  // --- Band C: Treeline-to-wall angular cliff shoulders & talus bastions (12 targets) ---
-  const bastionTarget = Math.min(OUTCROP_MAX_INSTANCES - 12, out.length + 12)
-  for (let i = 0; i < 110 && out.length < bastionTarget; i++) {
-    const bits = hash2(i, 303, seed)
-    const ang = i < 28
-      ? Math.atan2(viewDirZ, viewDirX) + (unit(bits, 2) - 0.5) * 2.1
-      : (i / 110) * TAU + (unit(bits, 2) - 0.5) * 0.12
-    const dist = lerp(155, 620, unit(bits, 8))
-    const px = lakeC.x + Math.cos(ang) * dist
-    const pz = lakeC.z + Math.sin(ang) * dist
-    const sx = lerp(14, 24, unit(bits, 12))
-    const sy = lerp(14, 24, unit(bits, 17))
-    const sz = sx * lerp(0.62, 0.90, unit(bits, 21))
-    const yaw = Math.atan2(lakeC.x - px, lakeC.z - pz) + (unit(bits, 4) - 0.5) * 0.9
-    tryPlace(px, pz, 3, sx, sy, sz, yaw, 16, 130, 0.42, 0.90, true)
-  }
-
-  // --- Band D: Forested lower-to-mid hillside granite outcrop shelves (drivable, bursting out of slopes) ---
-  // Search both near-valley framing flanks and general forested slopes, using a small spiral
-  // around each candidate to nestle cleanly into natural forest clearings without overlapping trunks.
-  for (let i = 0; i < 140 && out.length < OUTCROP_MAX_INSTANCES; i++) {
+  // --- Band B: Near-valley framing hillside shelves & treeline bastions around the opening lake ---
+  const nearTarget = Math.min(OUTCROP_MAX_INSTANCES, out.length + 14)
+  for (let i = 0; i < 42 && out.length < nearTarget; i++) {
     const bits = hash2(i, 404, seed)
-    // First 36 probes bias toward flanks visible from pad/lake/shore; remainder sweeps the full valley floor.
-    const ang = i < 36
-      ? Math.atan2(viewDirZ, viewDirX) + (unit(bits, 0) - 0.5) * 2.5
-      : (i / 140) * TAU + (unit(bits, 0) - 0.5) * 0.25
-    const dist = i < 36 ? lerp(88, 340, unit(bits, 6)) : lerp(88, 480, unit(bits, 6))
+    const ang = Math.atan2(viewDirZ, viewDirX) + (unit(bits, 0) - 0.5) * 2.5
+    const dist = lerp(88, 360, unit(bits, 6))
     const baseX = lakeC.x + Math.cos(ang) * dist
     const baseZ = lakeC.z + Math.sin(ang) * dist
-    // Elongated low-slung granite hogback shelves (width ~1.8-2.4x height) erupting out of hillsides.
     const sx = lerp(10.5, 18.0, unit(bits, 11))
     const sy = lerp(7.5, 13.5, unit(bits, 16))
     const sz = sx * lerp(0.58, 0.85, unit(bits, 21))
-    // Face the steep fractured nose broadly downhill / toward the valley so the back slopes into the hill.
     const yaw = Math.atan2(lakeC.x - baseX, lakeC.z - baseZ) + (unit(bits, 2) - 0.5) * 1.1
-    // Try center + 6 tight clearing offsets to nestle cleanly between conifer trunks.
     for (let s = 0; s < 7; s++) {
       const rOff = s === 0 ? 0 : 7 + s * 3.5
       const aOff = s * 2.39996 + unit(bits, 14) * TAU
-      const px = baseX + Math.cos(aOff) * rOff
-      const pz = baseZ + Math.sin(aOff) * rOff
-      if (tryPlace(px, pz, 2, sx, sy, sz, yaw, 6.0, 82, 0.54, 0.94, true)) break
+      if (tryPlace(baseX + Math.cos(aOff) * rOff, baseZ + Math.sin(aOff) * rOff, 2, sx, sy, sz, yaw, 6.0, 82, 0.54, 0.94, true)) break
+    }
+  }
+
+  // --- Band C: Full-planet 2,048 x 2,048 m stratified spherical coverage ---
+  // Covers ALL 4 quadrants, the closed backdrop chain, cross range, far-side massifs, ridgelines,
+  // forested flanks, and the exact antipode (~1,024–1,448 m from lake.centre).
+  const gridN = 14
+  const cellSpan = size / gridN
+  const cells: { gx: number; gz: number; key: number }[] = []
+  for (let gz = 0; gz < gridN; gz++) {
+    for (let gx = 0; gx < gridN; gx++) {
+      cells.push({ gx, gz, key: hash2(gx + 17, gz + 53, seed + 911) })
+    }
+  }
+  cells.sort((a, b) => a.key - b.key)
+
+  // Three passes over the stratified planet grid so every quadrant & antipode hits ~140-175
+  // strictly on grounded shoulders/slopes (normal.y >= 0.48, zero floating skirts).
+  for (let pass = 0; pass < 3 && out.length < OUTCROP_MAX_INSTANCES; pass++) {
+    const passLimit = pass === 0 ? Math.min(OUTCROP_MAX_INSTANCES, 130) : OUTCROP_MAX_INSTANCES
+    for (let ci = 0; ci < cells.length && out.length < passLimit; ci++) {
+      const { gx, gz } = cells[ci]
+      const x0 = -half + gx * cellSpan
+      const z0 = -half + gz * cellSpan
+
+      for (let probe = 0; probe < 12; probe++) {
+        const bits = hash2(ci * 13 + probe, pass * 71 + 303, seed)
+        const px = x0 + (0.12 + 0.76 * unit(bits, 0)) * cellSpan
+        const pz = z0 + (0.12 + 0.76 * unit(bits, 10)) * cellSpan
+        const h = sampler.heightAndNormalAt(px, pz, normal)
+        if (!Number.isFinite(h) || h < 6.0 || h > top * 0.74) continue
+
+        // Face the steep fractured nose broadly downhill along the slope normal so the sloped back
+        // merges naturally into any mountain wall or hillside anywhere on the 2,048 m sphere.
+        const slopeLen = Math.hypot(normal.x, normal.z)
+        const downhillYaw = slopeLen > 0.06
+          ? Math.atan2(normal.x, normal.z)
+          : unit(bits, 20) * TAU
+        const yaw = downhillYaw + (unit(bits, 22) - 0.5) * 0.9
+
+        const roll = unit(bits, 4)
+        let placed: SierraOutcropping | null = null
+        if (h >= 38 && normal.y >= 0.48 && normal.y <= 0.88) {
+          // High cliff shoulders, far-side massifs & backdrop ranges: buttress spurs & monolith crags.
+          const arch: OutcropArchetype = roll < 0.52 ? 0 : 1
+          const sy = arch === 0 ? lerp(26, 46, unit(bits, 8)) : lerp(20, 36, unit(bits, 8))
+          const sx = arch === 0 ? lerp(15, 24, unit(bits, 14)) : lerp(15, 23, unit(bits, 14))
+          const sz = sx * lerp(0.76, 1.08, unit(bits, 18))
+          placed = tryPlace(px, pz, arch, sx, sy, sz, yaw, 34, top * 0.74, 0.48, 0.88, false)
+        } else if (h >= 16 && h <= 135 && normal.y >= 0.50 && normal.y <= 0.92 && roll < 0.55) {
+          // Mid-elevation treeline shoulders: broad angular talus bastions (solid when drivable).
+          const sx = lerp(13.5, 22.5, unit(bits, 8))
+          const sy = lerp(13.5, 23.0, unit(bits, 14))
+          const sz = sx * lerp(0.62, 0.90, unit(bits, 18))
+          placed = tryPlace(px, pz, 3, sx, sy, sz, yaw, 15, 135, 0.50, 0.92, true)
+        } else if (h >= 6.0 && h <= 88 && normal.y >= 0.56 && normal.y <= 0.96) {
+          // Lower-to-mid forested hillsides & valley slopes: drivable hogback granite shelves.
+          const sx = lerp(10.0, 17.5, unit(bits, 8))
+          const sy = lerp(7.5, 13.0, unit(bits, 14))
+          const sz = sx * lerp(0.58, 0.85, unit(bits, 18))
+          placed = tryPlace(px, pz, 2, sx, sy, sz, yaw, 6.0, 88, 0.56, 0.96, true)
+        }
+        if (placed) break
+      }
     }
   }
 
   return out
 }
 
-const STREAM_ACTIVATE_R = 190
-const STREAM_PRUNE_R = 240
-const STREAM_STEP = 8
-const MOVER_ACTIVATE_R = 100
-const MOVER_PRUNE_R = 135
-const MOVER_POLL_TICKS = 15
-
-interface SolidOutcropSpec {
-  x: number
-  y: number
-  z: number
-  halfH: number
-  radius: number
-  collider: RAPIER.Collider | null
-  wx: number
-  wz: number
+/** Alpine revision >= 1 Yosemite granite recipe for `TerrainOutcroppings`. */
+export const SIERRA_OUTCROP_RECIPE: OutcropRecipe = {
+  id: 'alpine-sierra-granite',
+  groupName: 'sierra-granite-outcroppings',
+  meshPrefix: 'sierra-outcrop',
+  matches: (data: TerrainData) => isGlacialLandform(data),
+  plant: plantSierraOutcroppings,
+  buildGeometry: buildOutcropGeometry,
+  createMaterial: createOutcropMaterial,
 }
 
-interface ArchetypeBatch {
-  mesh: THREE.InstancedMesh
-  items: SierraOutcropping[]
-  wrappedX: Float64Array
-  wrappedZ: Float64Array
-}
+/** Registered biome outcropping recipes; future biomes append here without changing core engine code. */
+export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [SIERRA_OUTCROP_RECIPE]
 
-export class SierraOutcroppings implements System {
-  readonly group = new THREE.Group()
-  private geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry] | null = null
-  private matBundle: OutcropMaterialBundle | null = null
-  private batches: ArchetypeBatch[] = []
-  private solidSpecs: SolidOutcropSpec[] = []
-  private solidObstaclesList: TerrainStaticObstacle[] = []
-  private size = 0
-  private lastWrapX = NaN
-  private lastWrapZ = NaN
-  private syncX = NaN
-  private syncZ = NaN
-  private moverSyncTick = 0
-  private lastMoverCount = 0
-  private moverCoords = new Float64Array(0)
-  private readonly syncPos = { x: 0, y: 0, z: 0 }
-  private readonly matScratch = new THREE.Matrix4()
-  private readonly quatScratch = new THREE.Quaternion()
-  private readonly eulerScratch = new THREE.Euler()
-  private readonly posScratch = new THREE.Vector3()
-  private readonly scaleScratch = new THREE.Vector3()
-  private lastActive = false
-  stats: OutcropStats = { total: 0, byArchetype: [0, 0, 0, 0], solid: 0, drawCalls: 0, triangles: 0 }
-
+/**
+ * Thin Alpine/default adapter over `TerrainOutcroppings` so existing imports and tests keep working
+ * while running on the biome-agnostic spherical engine.
+ */
+export class SierraOutcroppings extends TerrainOutcroppings {
   constructor(
-    private readonly scene: THREE.Scene,
-    private readonly world: RAPIER.World,
-    private readonly sampler: HeightSampler,
-    private readonly camera: THREE.Camera,
-    private readonly streamColliders = false,
+    scene: THREE.Scene,
+    world: RAPIER.World,
+    sampler: HeightSampler,
+    camera: THREE.Camera,
+    streamColliders = false,
+    recipes: readonly OutcropRecipe[] = DEFAULT_OUTCROP_RECIPES,
   ) {
-    this.group.name = 'sierra-granite-outcroppings'
-    freezeMatrix(this.group)
-    this.scene.add(this.group)
-    this.rebuild()
-  }
-
-  private ensureAssets(): {
-    geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
-    matBundle: OutcropMaterialBundle
-  } {
-    if (!this.geometries) {
-      const mobile = resolvedQualityProfile() === 'mobile'
-      this.geometries = [
-        buildOutcropGeometry(0, mobile),
-        buildOutcropGeometry(1, mobile),
-        buildOutcropGeometry(2, mobile),
-        buildOutcropGeometry(3, mobile),
-      ]
-    }
-    if (!this.matBundle) this.matBundle = createOutcropMaterial()
-    return { geometries: this.geometries, matBundle: this.matBundle }
-  }
-
-  get active(): boolean {
-    return this.lastActive
-  }
-
-  get material(): THREE.MeshStandardNodeMaterial {
-    return this.ensureAssets().matBundle.material
-  }
-
-  /** Hook for plugging in the 1-binding 8-layer KTX2 PBR rock array once merged. */
-  setPbrRockArray(tex: THREE.Texture | null): void {
-    this.ensureAssets().matBundle.setPbrRockArray(tex)
-  }
-
-  obstacles(): readonly TerrainStaticObstacle[] {
-    return this.solidObstaclesList
-  }
-
-  setDrawDistance(_distance: number): void {
-    // Monumental cliff outcroppings stay visible across the entire Alpine valley (no pop-in).
-  }
-
-  rebuild(): void {
-    this.clear()
-    const data = this.sampler.data
-    this.size = data.size
-    const items = plantSierraOutcroppings(data, this.sampler)
-    this.lastActive = items.length > 0
-    if (!items.length) return
-
-    const { geometries, matBundle } = this.ensureAssets()
-    const top = zoneTop(data)
-    matBundle.zoneTop.value = top
-    matBundle.snowLine.value = top * ZONE_BANDS.snow
-
-    const buckets: [SierraOutcropping[], SierraOutcropping[], SierraOutcropping[], SierraOutcropping[]] = [[], [], [], []]
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i]
-      buckets[it.archetype].push(it)
-      if (it.solid) {
-        this.addSolidCollider(it)
-        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: it.radius * 0.88 + 0.6, topY: it.y + it.sy * 0.92 })
-      }
-    }
-
-    const mobile = resolvedQualityProfile() === 'mobile'
-    let totalTris = 0
-    for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
-      const list = buckets[arch]
-      if (!list.length) continue
-      const geo = geometries[arch]
-      const mesh = new THREE.InstancedMesh(geo, matBundle.material, list.length)
-      mesh.name = `sierra-outcrop-${arch}`
-      // Uniform shadow flags across all 4 archetypes: strictly 1 WebGPU pipeline on mobile.
-      mesh.receiveShadow = true
-      mesh.castShadow = !mobile
-      const wrappedX = new Float64Array(list.length)
-      const wrappedZ = new Float64Array(list.length)
-      for (let i = 0; i < list.length; i++) {
-        const it = list[i]
-        wrappedX[i] = it.x
-        wrappedZ[i] = it.z
-        this.writeInstanceMatrix(mesh, i, it, it.x, it.z)
-      }
-      mesh.instanceMatrix.needsUpdate = true
-      mesh.computeBoundingSphere()
-      freezeMatrix(mesh)
-      this.group.add(mesh)
-      this.batches.push({ mesh, items: list, wrappedX, wrappedZ })
-      const triPerInst = (geo.index ? geo.index.count : geo.getAttribute('position').count) / 3
-      totalTris += triPerInst * list.length
-    }
-
-    this.stats = {
-      total: items.length,
-      byArchetype: [buckets[0].length, buckets[1].length, buckets[2].length, buckets[3].length],
-      solid: this.solidSpecs.length,
-      drawCalls: this.batches.length,
-      triangles: Math.round(totalTris),
-    }
-    this.lastWrapX = NaN
-    this.lastWrapZ = NaN
-    markStaticCurveTree(this.group)
-  }
-
-  private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: SierraOutcropping, wx: number, wz: number): void {
-    this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
-    this.quatScratch.setFromEuler(this.eulerScratch)
-    this.matScratch.compose(
-      this.posScratch.set(wx, it.y, wz),
-      this.quatScratch,
-      this.scaleScratch.set(it.sx, it.sy, it.sz),
-    )
-    mesh.setMatrixAt(i, this.matScratch)
-  }
-
-  private addSolidCollider(it: SierraOutcropping): void {
-    // Simple upright cylinder collider covering the core granite mass (fast, zero snagging).
-    const r = Math.max(1.5, Math.min(it.sx, it.sz) * 0.78)
-    const halfH = Math.max(1.5, it.sy * 0.56)
-    const cy = it.y + it.sy * 0.24
-    if (this.streamColliders) {
-      this.solidSpecs.push({ x: it.x, y: cy, z: it.z, halfH, radius: r, collider: null, wx: NaN, wz: NaN })
-      return
-    }
-    const desc = RAPIER.ColliderDesc.cylinder(halfH, r)
-      .setTranslation(it.x, cy, it.z)
-      .setFriction(0.85)
-      .setRestitution(0.12)
-    const collider = this.world.createCollider(desc)
-    this.solidSpecs.push({ x: it.x, y: cy, z: it.z, halfH, radius: r, collider, wx: it.x, wz: it.z })
-  }
-
-  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
-    if (!this.solidSpecs.length) return
-    const size = this.size
-    const pos = this.syncPos
-
-    if (!this.streamColliders) {
-      if (Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP) return
-      this.syncX = px
-      this.syncZ = pz
-      for (let i = 0; i < this.solidSpecs.length; i++) {
-        const s = this.solidSpecs[i]
-        const wx = nearestImage(s.x, px, size)
-        const wz = nearestImage(s.z, pz, size)
-        if (wx === s.wx && wz === s.wz) continue
-        s.wx = wx
-        s.wz = wz
-        if (s.collider && s.collider.isValid()) {
-          pos.x = wx; pos.y = s.y; pos.z = wz
-          s.collider.setTranslation(pos)
-        }
-      }
-      return
-    }
-
-    const moved = !(Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)
-    const moverCount = movers?.length ?? 0
-    if (!moved) {
-      if (moverCount === 0) {
-        if (this.lastMoverCount === 0) return
-        this.lastMoverCount = 0
-        this.moverSyncTick = 0
-      } else if (moverCount === this.lastMoverCount) {
-        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
-        this.moverSyncTick = 0
-      } else {
-        this.lastMoverCount = moverCount
-        this.moverSyncTick = 0
-      }
-    } else {
-      this.syncX = px
-      this.syncZ = pz
-      this.moverSyncTick = 0
-      this.lastMoverCount = moverCount
-    }
-
-    let activeMovers = 0
-    if (movers && moverCount > 0) {
-      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
-      for (let i = 0; i < moverCount; i++) {
-        const m = movers[i]
-        if (!m.isValid()) continue
-        const t = m.translation()
-        this.moverCoords[activeMovers * 2] = t.x
-        this.moverCoords[activeMovers * 2 + 1] = t.z
-        activeMovers++
-      }
-    }
-
-    const actSq = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
-    const pruneSq = STREAM_PRUNE_R * STREAM_PRUNE_R
-    const mActSq = MOVER_ACTIVATE_R * MOVER_ACTIVATE_R
-    const mPruneSq = MOVER_PRUNE_R * MOVER_PRUNE_R
-
-    for (let i = 0; i < this.solidSpecs.length; i++) {
-      const s = this.solidSpecs[i]
-      const wx = nearestImage(s.x, px, size)
-      const wz = nearestImage(s.z, pz, size)
-      const pd2 = (wx - px) * (wx - px) + (wz - pz) * (wz - pz)
-      let tx = wx, tz = wz, keep = false
-
-      if (s.collider !== null) {
-        if (pd2 <= pruneSq) keep = true
-        else if (activeMovers > 0) {
-          for (let j = 0; j < activeMovers; j++) {
-            const mx = this.moverCoords[j * 2], mz = this.moverCoords[j * 2 + 1]
-            const mwx = nearestImage(s.x, mx, size), mwz = nearestImage(s.z, mz, size)
-            if ((mwx - mx) * (mwx - mx) + (mwz - mz) * (mwz - mz) <= mPruneSq) {
-              tx = mwx; tz = mwz; keep = true; break
-            }
-          }
-        }
-        if (!keep) {
-          if (s.collider.isValid()) this.world.removeCollider(s.collider, true)
-          s.collider = null; s.wx = NaN; s.wz = NaN
-        } else if (tx !== s.wx || tz !== s.wz) {
-          s.wx = tx; s.wz = tz
-          if (s.collider.isValid()) {
-            pos.x = tx; pos.y = s.y; pos.z = tz
-            s.collider.setTranslation(pos)
-          }
-        }
-      } else {
-        if (pd2 <= actSq) keep = true
-        else if (activeMovers > 0) {
-          for (let j = 0; j < activeMovers; j++) {
-            const mx = this.moverCoords[j * 2], mz = this.moverCoords[j * 2 + 1]
-            const mwx = nearestImage(s.x, mx, size), mwz = nearestImage(s.z, mz, size)
-            if ((mwx - mx) * (mwx - mx) + (mwz - mz) * (mwz - mz) <= mActSq) {
-              tx = mwx; tz = mwz; keep = true; break
-            }
-          }
-        }
-        if (keep) {
-          const desc = RAPIER.ColliderDesc.cylinder(s.halfH, s.radius)
-            .setTranslation(tx, s.y, tz)
-            .setFriction(0.85)
-            .setRestitution(0.12)
-          s.collider = this.world.createCollider(desc)
-          s.wx = tx; s.wz = tz
-        }
-      }
-    }
-  }
-
-  /** Re-wrap outcroppings to nearest tile image only when the camera travels > 64 m. */
-  update(): void {
-    if (!this.batches.length || this.size <= 0) return
-    const camX = this.camera.position.x
-    const camZ = this.camera.position.z
-    if (Math.abs(camX - this.lastWrapX) < 64 && Math.abs(camZ - this.lastWrapZ) < 64) return
-    this.lastWrapX = camX
-    this.lastWrapZ = camZ
-
-    const size = this.size
-    for (let b = 0; b < this.batches.length; b++) {
-      const batch = this.batches[b]
-      let dirty = false
-      for (let i = 0; i < batch.items.length; i++) {
-        const it = batch.items[i]
-        const wx = nearestImage(it.x, camX, size)
-        const wz = nearestImage(it.z, camZ, size)
-        if (wx === batch.wrappedX[i] && wz === batch.wrappedZ[i]) continue
-        batch.wrappedX[i] = wx
-        batch.wrappedZ[i] = wz
-        this.writeInstanceMatrix(batch.mesh, i, it, wx, wz)
-        dirty = true
-      }
-      if (dirty) {
-        batch.mesh.instanceMatrix.needsUpdate = true
-        batch.mesh.computeBoundingSphere()
-      }
-    }
-  }
-
-  /** One mesh for covered shader precompile (all 4 archetypes share 1 material & 1 pipeline). */
-  *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.batches.length) yield this.batches[0].mesh
-  }
-
-  precompileQualityMeshes(): Iterable<THREE.Mesh> {
-    return this.precompileMeshes()
-  }
-
-  private clear(): void {
-    for (let i = 0; i < this.solidSpecs.length; i++) {
-      const c = this.solidSpecs[i].collider
-      if (c && c.isValid()) this.world.removeCollider(c, true)
-    }
-    this.solidSpecs = []
-    this.solidObstaclesList = []
-    this.syncX = NaN
-    this.syncZ = NaN
-    this.moverSyncTick = 0
-    this.lastMoverCount = 0
-    for (let i = 0; i < this.batches.length; i++) {
-      this.group.remove(this.batches[i].mesh)
-      this.batches[i].mesh.dispose()
-    }
-    this.batches = []
-    this.lastActive = false
-    this.stats = { total: 0, byArchetype: [0, 0, 0, 0], solid: 0, drawCalls: 0, triangles: 0 }
-  }
-
-  dispose(): void {
-    this.clear()
-    if (this.geometries) {
-      for (let i = 0; i < this.geometries.length; i++) this.geometries[i].dispose()
-      this.geometries = null
-    }
-    if (this.matBundle) {
-      this.matBundle.material.dispose()
-      this.matBundle = null
-    }
-    this.group.parent?.remove(this.group)
+    super(scene, world, sampler, camera, recipes, streamColliders)
   }
 }

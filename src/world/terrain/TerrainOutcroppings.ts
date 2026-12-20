@@ -1,0 +1,589 @@
+/**
+ * Biome-agnostic spherical instanced 3D outcropping engine (#762).
+ *
+ * Any biome supplies an `OutcropRecipe` (archetype geometry builders, shared material/PBR
+ * pack binding, deterministic planet-wide placement) while this core engine owns:
+ *   - Lazy per-recipe geometry/material lifecycle (zero GPU/network work on non-matching
+ *     biomes or in the lobby).
+ *   - Full-planet wrapping (`nearestImage`) across the `[-size/2, size/2)` toroidal sphere.
+ *   - Zero-allocation spherical horizon culling (`overHorizon`) and curve-drop padded
+ *     frustum compaction (`mesh.count = visibleCount`), keeping strictly <= 4 draw calls,
+ *     1 mobile WebGPU pipeline (`leanFog = 'fx'`, uniform shadow flags), and bounded
+ *     triangles even with 150-180 planet-wide outcroppings.
+ *   - Streamed Rapier cylinder colliders strictly for ground-level `solid` outcroppings
+ *     and bot/Daydream obstacle entries (`obstacles()` -> `SolidObstacleGrid`).
+ */
+import * as THREE from 'three/webgpu'
+import RAPIER from '@dimforge/rapier3d-compat'
+import type { System } from '../../core/Game'
+import { effectiveFarObjectCap } from '../../core/captureLimits'
+import { resolvedQualityProfile } from '../../core/quality'
+import { nearestImage } from '../../../shared/wrap'
+import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
+import { freezeMatrix } from '../staticMatrix'
+import type { TerrainStaticObstacle } from '../Terrain'
+import type { TerrainData } from './generate'
+import type { HeightSampler } from './sampler'
+
+export type OutcropArchetype = 0 | 1 | 2 | 3
+export const OUTCROP_ARCHETYPES = 4
+
+export interface TerrainOutcropping {
+  x: number
+  y: number
+  z: number
+  sx: number
+  sy: number
+  sz: number
+  yaw: number
+  pitch: number
+  roll: number
+  radius: number
+  archetype: OutcropArchetype
+  solid: boolean
+  footMinY: number
+  footMaxY: number
+  skirtBottomY: number
+  /** Highest world Y of the outcrop crown, used for conservative spherical horizon culling. */
+  topY: number
+}
+
+export interface OutcropMaterialBundle {
+  material: THREE.MeshStandardNodeMaterial
+  /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
+  syncTerrain?(data: TerrainData): void
+  /** Optional hook for binding a biome KTX2 PBR texture array. */
+  setPbrRockArray?(tex: THREE.Texture | null): void
+}
+
+export interface OutcropRecipe {
+  readonly id: string
+  readonly groupName: string
+  readonly meshPrefix: string
+  matches(data: TerrainData): boolean
+  plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
+  buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
+  createMaterial(): OutcropMaterialBundle
+}
+
+export interface OutcropStats {
+  total: number
+  visible: number
+  byArchetype: [number, number, number, number]
+  visibleByArchetype: [number, number, number, number]
+  solid: number
+  drawCalls: number
+  triangles: number
+  visibleTriangles: number
+}
+
+const STREAM_ACTIVATE_R = 190
+const STREAM_PRUNE_R = 240
+const STREAM_STEP = 8
+const MOVER_ACTIVATE_R = 100
+const MOVER_PRUNE_R = 135
+const MOVER_POLL_TICKS = 15
+
+/** Close shadow-caster frustum bypass radius on desktop so side shadows never pop in/out. */
+const DESKTOP_SHADOW_KEEP_SQ = 220 * 220
+/** Default maximum horizontal draw distance (metres) when curved horizon does not clip sooner. */
+const DEFAULT_DRAW_DISTANCE = 1350
+/** Camera movement threshold (m) before re-compacting visible instances. */
+const CULL_MOVE_STEP = 6
+/** Camera forward-dot threshold (~5 deg turn) before re-compacting visible instances. */
+const CULL_TURN_DOT = 0.996
+
+interface SolidOutcropSpec {
+  x: number
+  y: number
+  z: number
+  halfH: number
+  radius: number
+  collider: RAPIER.Collider | null
+  wx: number
+  wz: number
+}
+
+interface RecipeAssets {
+  geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
+  matBundle: OutcropMaterialBundle
+}
+
+interface ArchetypeBatch {
+  archetype: OutcropArchetype
+  mesh: THREE.InstancedMesh
+  items: TerrainOutcropping[]
+  triPerInst: number
+}
+
+export class TerrainOutcroppings implements System {
+  readonly group = new THREE.Group()
+  private readonly recipeAssets = new Map<string, RecipeAssets>()
+  private activeRecipe: OutcropRecipe | null = null
+  private batches: ArchetypeBatch[] = []
+  private solidSpecs: SolidOutcropSpec[] = []
+  private solidObstaclesList: TerrainStaticObstacle[] = []
+  private size = 0
+  private drawDistance = DEFAULT_DRAW_DISTANCE
+  private lastCamX = NaN
+  private lastCamY = NaN
+  private lastCamZ = NaN
+  private lastFwdX = NaN
+  private lastFwdY = NaN
+  private lastFwdZ = NaN
+  private lastInvR = NaN
+  private lastEyeAngle = NaN
+  private cullDirty = true
+  private syncX = NaN
+  private syncZ = NaN
+  private moverSyncTick = 0
+  private lastMoverCount = 0
+  private moverCoords = new Float64Array(0)
+  private readonly syncPos = { x: 0, y: 0, z: 0 }
+  private readonly matScratch = new THREE.Matrix4()
+  private readonly quatScratch = new THREE.Quaternion()
+  private readonly eulerScratch = new THREE.Euler()
+  private readonly posScratch = new THREE.Vector3()
+  private readonly scaleScratch = new THREE.Vector3()
+  private readonly fwdScratch = new THREE.Vector3()
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly box = new THREE.Box3()
+  private lastActive = false
+  stats: OutcropStats = emptyStats()
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly world: RAPIER.World,
+    private readonly sampler: HeightSampler,
+    private readonly camera: THREE.Camera,
+    private readonly recipes: readonly OutcropRecipe[],
+    private readonly streamColliders = false,
+  ) {
+    this.group.name = 'terrain-outcroppings'
+    freezeMatrix(this.group)
+    this.scene.add(this.group)
+    this.rebuild()
+  }
+
+  get active(): boolean {
+    return this.lastActive
+  }
+
+  get material(): THREE.MeshStandardNodeMaterial | null {
+    const recipe = this.activeRecipe ?? this.recipes[0]
+    return recipe ? this.ensureRecipeAssets(recipe).matBundle.material : null
+  }
+
+  /** Forward optional biome PBR array hook to the active (or first registered) recipe material. */
+  setPbrRockArray(tex: THREE.Texture | null): void {
+    const recipe = this.activeRecipe ?? this.recipes[0]
+    if (!recipe) return
+    this.ensureRecipeAssets(recipe).matBundle.setPbrRockArray?.(tex)
+  }
+
+  obstacles(): readonly TerrainStaticObstacle[] {
+    return this.solidObstaclesList
+  }
+
+  setDrawDistance(distance: number): void {
+    const next = Math.max(260, effectiveFarObjectCap(DEFAULT_DRAW_DISTANCE, distance))
+    if (next !== this.drawDistance) {
+      this.drawDistance = next
+      this.cullDirty = true
+    }
+  }
+
+  private ensureRecipeAssets(recipe: OutcropRecipe): RecipeAssets {
+    let assets = this.recipeAssets.get(recipe.id)
+    if (!assets) {
+      const mobile = resolvedQualityProfile() === 'mobile'
+      assets = {
+        geometries: [
+          recipe.buildGeometry(0, mobile),
+          recipe.buildGeometry(1, mobile),
+          recipe.buildGeometry(2, mobile),
+          recipe.buildGeometry(3, mobile),
+        ],
+        matBundle: recipe.createMaterial(),
+      }
+      this.recipeAssets.set(recipe.id, assets)
+    }
+    return assets
+  }
+
+  rebuild(): void {
+    this.clear()
+    const data = this.sampler.data
+    this.size = data.size
+    const recipe = this.recipes.find(r => r.matches(data)) ?? null
+    this.activeRecipe = recipe
+    if (!recipe) return
+
+    const items = recipe.plant(data, this.sampler)
+    this.lastActive = items.length > 0
+    if (!items.length) return
+
+    this.group.name = recipe.groupName
+    const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
+    matBundle.syncTerrain?.(data)
+
+    const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      buckets[it.archetype].push(it)
+      if (it.solid) {
+        this.addSolidCollider(it)
+        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: it.radius * 0.88 + 0.6, topY: it.y + it.sy * 0.92 })
+      }
+    }
+
+    const mobile = resolvedQualityProfile() === 'mobile'
+    let totalTris = 0
+    for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
+      const list = buckets[arch]
+      if (!list.length) continue
+      const geo = geometries[arch]
+      const mesh = new THREE.InstancedMesh(geo, matBundle.material, list.length)
+      mesh.name = `${recipe.meshPrefix}-${arch}`
+      // Uniform shadow flags across all archetypes: strictly 1 WebGPU pipeline on mobile.
+      mesh.receiveShadow = true
+      mesh.castShadow = !mobile
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i]
+        this.writeInstanceMatrix(mesh, i, it, it.x, it.z)
+      }
+      mesh.count = list.length
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.computeBoundingSphere()
+      freezeMatrix(mesh)
+      this.group.add(mesh)
+      const triPerInst = Math.round((geo.index ? geo.index.count : geo.getAttribute('position').count) / 3)
+      totalTris += triPerInst * list.length
+      this.batches.push({ archetype: arch as OutcropArchetype, mesh, items: list, triPerInst })
+    }
+
+    const byArchetype: [number, number, number, number] = [
+      buckets[0].length, buckets[1].length, buckets[2].length, buckets[3].length,
+    ]
+    this.stats = {
+      total: items.length,
+      visible: items.length,
+      byArchetype,
+      visibleByArchetype: [...byArchetype] as [number, number, number, number],
+      solid: this.solidSpecs.length,
+      drawCalls: this.batches.length,
+      triangles: totalTris,
+      visibleTriangles: totalTris,
+    }
+    this.cullDirty = true
+    markStaticCurveTree(this.group)
+  }
+
+  private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: TerrainOutcropping, wx: number, wz: number): void {
+    this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
+    this.quatScratch.setFromEuler(this.eulerScratch)
+    this.matScratch.compose(
+      this.posScratch.set(wx, it.y, wz),
+      this.quatScratch,
+      this.scaleScratch.set(it.sx, it.sy, it.sz),
+    )
+    mesh.setMatrixAt(i, this.matScratch)
+  }
+
+  private addSolidCollider(it: TerrainOutcropping): void {
+    const r = Math.max(1.5, Math.min(it.sx, it.sz) * 0.78)
+    const halfH = Math.max(1.5, it.sy * 0.56)
+    const cy = it.y + it.sy * 0.24
+    if (this.streamColliders) {
+      this.solidSpecs.push({ x: it.x, y: cy, z: it.z, halfH, radius: r, collider: null, wx: NaN, wz: NaN })
+      return
+    }
+    const desc = RAPIER.ColliderDesc.cylinder(halfH, r)
+      .setTranslation(it.x, cy, it.z)
+      .setFriction(0.85)
+      .setRestitution(0.12)
+    const collider = this.world.createCollider(desc)
+    this.solidSpecs.push({ x: it.x, y: cy, z: it.z, halfH, radius: r, collider, wx: it.x, wz: it.z })
+  }
+
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!this.solidSpecs.length) return
+    const size = this.size
+    const pos = this.syncPos
+
+    if (!this.streamColliders) {
+      if (Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP) return
+      this.syncX = px
+      this.syncZ = pz
+      for (let i = 0; i < this.solidSpecs.length; i++) {
+        const s = this.solidSpecs[i]
+        const wx = nearestImage(s.x, px, size)
+        const wz = nearestImage(s.z, pz, size)
+        if (wx === s.wx && wz === s.wz) continue
+        s.wx = wx
+        s.wz = wz
+        if (s.collider && s.collider.isValid()) {
+          pos.x = wx; pos.y = s.y; pos.z = wz
+          s.collider.setTranslation(pos)
+        }
+      }
+      return
+    }
+
+    const moved = !(Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const m = movers[i]
+        if (!m.isValid()) continue
+        const t = m.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
+    const actSq = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
+    const pruneSq = STREAM_PRUNE_R * STREAM_PRUNE_R
+    const mActSq = MOVER_ACTIVATE_R * MOVER_ACTIVATE_R
+    const mPruneSq = MOVER_PRUNE_R * MOVER_PRUNE_R
+
+    for (let i = 0; i < this.solidSpecs.length; i++) {
+      const s = this.solidSpecs[i]
+      const wx = nearestImage(s.x, px, size)
+      const wz = nearestImage(s.z, pz, size)
+      const pd2 = (wx - px) * (wx - px) + (wz - pz) * (wz - pz)
+      let tx = wx, tz = wz, keep = false
+
+      if (s.collider !== null) {
+        if (pd2 <= pruneSq) keep = true
+        else if (activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = this.moverCoords[j * 2], mz = this.moverCoords[j * 2 + 1]
+            const mwx = nearestImage(s.x, mx, size), mwz = nearestImage(s.z, mz, size)
+            if ((mwx - mx) * (mwx - mx) + (mwz - mz) * (mwz - mz) <= mPruneSq) {
+              tx = mwx; tz = mwz; keep = true; break
+            }
+          }
+        }
+        if (!keep) {
+          if (s.collider.isValid()) this.world.removeCollider(s.collider, true)
+          s.collider = null; s.wx = NaN; s.wz = NaN
+        } else if (tx !== s.wx || tz !== s.wz) {
+          s.wx = tx; s.wz = tz
+          if (s.collider.isValid()) {
+            pos.x = tx; pos.y = s.y; pos.z = tz
+            s.collider.setTranslation(pos)
+          }
+        }
+      } else {
+        if (pd2 <= actSq) keep = true
+        else if (activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = this.moverCoords[j * 2], mz = this.moverCoords[j * 2 + 1]
+            const mwx = nearestImage(s.x, mx, size), mwz = nearestImage(s.z, mz, size)
+            if ((mwx - mx) * (mwx - mx) + (mwz - mz) * (mwz - mz) <= mActSq) {
+              tx = mwx; tz = mwz; keep = true; break
+            }
+          }
+        }
+        if (keep) {
+          const desc = RAPIER.ColliderDesc.cylinder(s.halfH, s.radius)
+            .setTranslation(tx, s.y, tz)
+            .setFriction(0.85)
+            .setRestitution(0.12)
+          s.collider = this.world.createCollider(desc)
+          s.wx = tx; s.wz = tz
+        }
+      }
+    }
+  }
+
+  /** Force an immediate spherical horizon + frustum compaction on the next or current frame. */
+  refreshVisibility(): void {
+    this.cullDirty = true
+    this.update()
+  }
+
+  /**
+   * Spherical horizon + curve-drop frustum compaction: wraps each planet-wide outcropping to its
+   * nearest tile image, culls everything over the curved horizon or outside the padded view
+   * frustum, compacts visible matrices into slots 0..visibleCount-1, and updates `mesh.count`.
+   * Zero per-frame heap allocations; keeps <= 4 draw calls.
+   */
+  update(): void {
+    if (!this.batches.length || this.size <= 0) return
+    const cam = this.camera
+    const camX = cam.position.x
+    const camY = cam.position.y
+    const camZ = cam.position.z
+    const hs = horizonState()
+
+    cam.getWorldDirection(this.fwdScratch)
+    const fx = this.fwdScratch.x
+    const fy = this.fwdScratch.y
+    const fz = this.fwdScratch.z
+
+    const movedSq = (camX - this.lastCamX) ** 2 + (camY - this.lastCamY) ** 2 + (camZ - this.lastCamZ) ** 2
+    const turnDot = fx * this.lastFwdX + fy * this.lastFwdY + fz * this.lastFwdZ
+    const horizonChanged = hs.invR !== this.lastInvR || Math.abs(hs.eyeAngleMargin - this.lastEyeAngle) > 0.004
+    if (!this.cullDirty && !horizonChanged && movedSq < CULL_MOVE_STEP * CULL_MOVE_STEP && turnDot >= CULL_TURN_DOT) {
+      return
+    }
+
+    this.cullDirty = false
+    this.lastCamX = camX
+    this.lastCamY = camY
+    this.lastCamZ = camZ
+    this.lastFwdX = fx
+    this.lastFwdY = fy
+    this.lastFwdZ = fz
+    this.lastInvR = hs.invR
+    this.lastEyeAngle = hs.eyeAngleMargin
+
+    // Build frustum when the camera has a real projection matrix (tests with bare cameras skip frustum safely).
+    const useFrustum = cam.projectionMatrix.elements[0] !== 0
+    if (useFrustum) {
+      this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
+
+    const size = this.size
+    const curved = hs.invR > 0
+    const inv2R = curved ? 0.5 / hs.R : 0
+    const maxDist = this.drawDistance
+    const pad = 26
+
+    let totalVis = 0
+    let totalVisTris = 0
+    let activeDraws = 0
+    const visByArch: [number, number, number, number] = [0, 0, 0, 0]
+
+    for (let b = 0; b < this.batches.length; b++) {
+      const batch = this.batches[b]
+      const mesh = batch.mesh
+      const items = batch.items
+      const keepCloseShadows = mesh.castShadow
+      let vis = 0
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]
+        const wx = nearestImage(it.x, camX, size)
+        const wz = nearestImage(it.z, camZ, size)
+        const dx = wx - camX
+        const dz = wz - camZ
+        const d2 = dx * dx + dz * dz
+        const limit = maxDist + it.radius
+        if (d2 > limit * limit) continue
+
+        // Exact conservative spherical horizon test: hides everything behind the curved planet.
+        if (curved && overHorizon(wx, wz, it.radius + 10, it.topY + 6)) continue
+
+        // Curve-drop padded frustum test (preserving close desktop shadow casters so side shadows never pop).
+        if (useFrustum && (!keepCloseShadows || d2 >= DESKTOP_SHADOW_KEEP_SQ)) {
+          const hdx = wx - hs.x
+          const hdz = wz - hs.z
+          const farCorner = Math.hypot(hdx, hdz) + it.radius
+          const drop = inv2R > 0 ? Math.min(hs.R, farCorner * farCorner * inv2R) : 0
+          const rPad = it.radius + pad
+          this.box.min.set(wx - rPad, it.skirtBottomY - drop - pad, wz - rPad)
+          this.box.max.set(wx + rPad, it.topY + pad, wz + rPad)
+          if (!this.frustum.intersectsBox(this.box)) continue
+        }
+
+        this.writeInstanceMatrix(mesh, vis++, it, wx, wz)
+      }
+
+      mesh.count = vis
+      mesh.visible = vis > 0
+      if (vis > 0) {
+        mesh.instanceMatrix.needsUpdate = true
+        activeDraws++
+      }
+      visByArch[batch.archetype] = vis
+      totalVis += vis
+      totalVisTris += vis * batch.triPerInst
+    }
+
+    this.stats.visible = totalVis
+    this.stats.visibleByArchetype = visByArch
+    this.stats.visibleTriangles = totalVisTris
+    this.stats.drawCalls = activeDraws
+  }
+
+  /** One mesh for covered shader precompile (all archetypes share 1 material & 1 pipeline). */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.batches.length) yield this.batches[0].mesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  private clear(): void {
+    for (let i = 0; i < this.solidSpecs.length; i++) {
+      const c = this.solidSpecs[i].collider
+      if (c && c.isValid()) this.world.removeCollider(c, true)
+    }
+    this.solidSpecs = []
+    this.solidObstaclesList = []
+    this.syncX = NaN
+    this.syncZ = NaN
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
+    for (let i = 0; i < this.batches.length; i++) {
+      this.group.remove(this.batches[i].mesh)
+      this.batches[i].mesh.dispose()
+    }
+    this.batches = []
+    this.activeRecipe = null
+    this.lastActive = false
+    this.cullDirty = true
+    this.stats = emptyStats()
+  }
+
+  dispose(): void {
+    this.clear()
+    for (const assets of this.recipeAssets.values()) {
+      for (let i = 0; i < assets.geometries.length; i++) assets.geometries[i].dispose()
+      assets.matBundle.material.dispose()
+    }
+    this.recipeAssets.clear()
+    this.group.parent?.remove(this.group)
+  }
+}
+
+function emptyStats(): OutcropStats {
+  return {
+    total: 0,
+    visible: 0,
+    byArchetype: [0, 0, 0, 0],
+    visibleByArchetype: [0, 0, 0, 0],
+    solid: 0,
+    drawCalls: 0,
+    triangles: 0,
+    visibleTriangles: 0,
+  }
+}
