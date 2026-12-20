@@ -10,7 +10,9 @@ import type { RawMesh } from './coniferTree'
 type Variants = { base: RawMesh; detail: RawMesh | null }[]
 interface Result { deep: boolean; levels: AtlasLevels; variants: Variants; paintMs: number; growMs: number }
 
-let job: { deep: boolean; done: Promise<void>; result?: Result } | undefined
+let job: { deep: boolean; done: Promise<void>; result?: Result; settled?: boolean } | undefined
+/** Past this the planting stops waiting for the worker and does the work itself. */
+const PREP_DEADLINE_MS = 4000
 /** What the last prep took in the worker, for the startup log. */
 export const conifersPrepTiming: { paintMs?: number; growMs?: number; fromWorker: { atlas: boolean; variants: boolean } } = { fromWorker: { atlas: false, variants: false } }
 
@@ -28,7 +30,9 @@ export function prefetchConiferPrep(deep: boolean): Promise<void> {
   console.info(`[conifers] prep worker started (${deep ? 'layered' : 'plain'} crowns)`)
   const current: NonNullable<typeof job> = { deep, done: Promise.resolve() }
   const started = performance.now()
-  current.done = new Promise<void>(resolve => {
+  current.done = new Promise<void>(settle => {
+    const resolve = () => { current.settled = true; settle() }
+    setTimeout(resolve, PREP_DEADLINE_MS)
     worker.onmessage = (event: MessageEvent<Result>) => {
       current.result = event.data
       conifersPrepTiming.paintMs = event.data.paintMs
@@ -67,4 +71,9 @@ export function takePreparedVariants(deep: boolean): Variants | null {
   result.variants = undefined as unknown as Variants
   conifersPrepTiming.fromWorker.variants = true
   return variants
+}
+
+/** True while a worker for this crown style is still working and inside its deadline: the planting may wait for it. */
+export function conifersPrepPending(deep: boolean): boolean {
+  return !!job && job.deep === deep && !job.settled && !job.result
 }

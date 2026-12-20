@@ -36,7 +36,7 @@ import { sierraBasinFrame, type SierraBasinFrame } from './sierraBasinFrame'
 import { isGlacialBasin } from './sierraBasin'
 import { sierraTreeGeometry } from './sierraTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
-import { conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
+import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
 import { riparianKindFor } from './conifers/riparianPlanting'
 export { riparianKindFor } from './conifers/riparianPlanting'
 import { ConiferForest, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
@@ -687,7 +687,13 @@ export class Trees implements System {
       ;(buckets[slot] ??= []).push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
-    if (conifers.length) this.plantConifers(conifers)
+    // While the tree prep worker is still painting and growing (coniferPrep.ts), the forest waits
+    // for it: the covered entry or the first update plants it. Otherwise plant now, as before.
+    this.deferredConifers = undefined
+    if (conifers.length) {
+      if (conifersPrepPending(!!coniferDeepCrowns.value)) this.deferredConifers = conifers
+      else this.plantConifers(conifers)
+    }
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const p = new THREE.Vector3()
@@ -937,6 +943,8 @@ export class Trees implements System {
 
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
   prepareCoveredDraw(): void {
+    // The forest must exist before the covered draw: plant it now, worker or not.
+    this.plantDeferredConifers(true)
     this.adoptFinerAtlas()
     this.bakeConifers()
     for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
@@ -1056,7 +1064,21 @@ export class Trees implements System {
     }
   }
 
+  /** Conifer slots waiting for the tree prep worker (rebuild). */
+  private deferredConifers?: number[]
+
+  /** Plant the forest held for the prep worker: with its result if it came, on this thread if not. */
+  private plantDeferredConifers(force: boolean): void {
+    const slots = this.deferredConifers
+    if (!slots || (!force && conifersPrepPending(!!coniferDeepCrowns.value))) return
+    this.deferredConifers = undefined
+    this.plantConifers(slots)
+    this.cullDirty = true
+  }
+
   update(): void {
+    // Planted as soon as the worker has answered (or failed, or passed its deadline).
+    this.plantDeferredConifers(false)
     const patches = this.patches
     const nPatches = patches.length
     if (nPatches === 0) return
@@ -1279,6 +1301,7 @@ export class Trees implements System {
     this.patches = []
     this.conifers?.dispose()
     this.conifers = undefined
+    this.deferredConifers = undefined
     this.canopyView = undefined
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {

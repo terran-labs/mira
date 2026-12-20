@@ -294,6 +294,9 @@ export class ProceduralTerrain implements Terrain {
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
+    // An Alpine boot world's trees: the prep worker paints and grows meanwhile; the forest is
+    // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
+    if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     this.data = this.generate()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
