@@ -12,8 +12,6 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'world.grottos': 0,
   'water.thermalVents': 0,
   'terrain.snowLine': 0.64,
-  // Keep the far shore above the horizon on a small planet.
-  'world.curve': 0.03,
   'sun.timeOfDay': 9.2,
   'sun.ambient': 0.48,
   // #762: at 0.26 sunlit granite sat in the AgX tone map's shoulder and bleached
