@@ -14,7 +14,7 @@
  * (OmegaBody.glbMaterial), so nothing from the file but its shape is used.
  */
 import * as T from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
 /** Rear hardware shift (+Z in game frame) applied to `omega-shared-rear` and `omega-drop-glass-back` on 6x6 Leviathan. */
 export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
@@ -31,16 +31,28 @@ export const STEERING_PIVOT: readonly [number, number, number] = [-0.45, 0.36, -
 export const STEERING_AXIS = new T.Vector3(0, Math.sin(0.42), Math.cos(0.42)).normalize()
 
 const glbCache = new Map<string, Promise<GLTF>>()
-let loader: GLTFLoader | null = null
 /** One fetch and parse per file, shared by every truck; a failed load is forgotten so a later truck retries. */
 export function loadOmegaGlb(url: string): Promise<GLTF> {
   let pending = glbCache.get(url)
   if (!pending) {
-    loader ??= new GLTFLoader()
-    pending = loader.loadAsync(url).catch(err => { glbCache.delete(url); throw err })
+    pending = import('three/addons/loaders/GLTFLoader.js')
+      .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(url))
+      .catch(err => { glbCache.delete(url); throw err })
     glbCache.set(url, pending)
   }
   return pending
+}
+
+// Hybrid assets name their semantic material in the node, independent of glTF materials.
+const assetName = /^(body|rear|cabin|tub|dash|steering)__([a-z]+)__(?!_)[a-zA-Z0-9_]+$/
+const assetRoles = new Set<string>([...OMEGA_GLB_MATERIALS, 'ruby', 'tailblade'])
+
+export function omegaAssetNode(name: string) {
+  const match = assetName.exec(name)
+  if (!match) return null
+  const [, group, role] = match
+  if (!assetRoles.has(role)) throw new Error(`Unknown Omega material ${role} on ${name}`)
+  return { group, role }
 }
 
 export interface OmegaGlbNodes {

@@ -638,6 +638,7 @@ export class OmegaBody {
     const steer = new T.Group(); steer.name = 'omega-steering'; steer.position.set(...STEERING_PIVOT); steer.add(steerParts)
 
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
+    close.userData.omegaHybrid = baseScene.name === 'omega-hybrid-source'
     close.add(body, drop, roof, steer)
     if (frontRoofBar) close.add(frontRoofBar)
     const closedGlassGate = new T.Group()

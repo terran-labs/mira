@@ -25,3 +25,11 @@ export function buildStockBody(spec = stockSpec, panels = buildShellPanels(spec)
   body.add(...panels)
   return body
 }
+
+/** Keep roof sockets, fixed quarter glass and suspension links with the sculpted shell. */
+export function buildHybridBody(spec: typeof stockSpec, body: T.Group): T.Group {
+  const trim = buildStockTrim(spec, true)
+  trim.add(...body.children.slice())
+  trim.name = 'omega-body'
+  return trim
+}

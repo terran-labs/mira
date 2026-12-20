@@ -466,8 +466,7 @@ function rearBumperCorner(parts: StockParts, spec: OmegaShapeSpec, side: number)
 }
 
 function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
-  const { rear, axles, arches } = spec,
-    quarter = rear + 0.395
+  const { rear, axles, arches } = spec
   const tracks = spec.build === 2,
     offroad = spec.build === 1
   const right = tracks
@@ -552,27 +551,36 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
       if (y1 + 0.22 < sy && sy < y0 - 0.22) {
         parts.box('matte', [0.12, 0.36, 0.022], [side * 1.05, sy, -0.513], 0.006)
       }
-    const quarterGlass = [
-      [-1.32, 0.534],
-      ...[-1.31, (-1.31 + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, spec.crown(y) - 0.115]),
-      [quarter - 0.01, 0.534],
-    ].map(([y, z]): Point => [side * glassX(z), y, z])
-    parts.polygon('glass', side > 0 ? quarterGlass : quarterGlass.reverse())
-
-    const armLength = Math.max(0.08, spec.hubX - spec.wheelHalfWidth - 0.02 - 0.5)
-    if (!tracks)
-      for (const y of axles)
-        for (const dy of [-0.11, 0.11]) {
-          parts.box('silver', [armLength, 0.05, 0.04], [side * (0.5 + armLength / 2), y + dy, spec.restHub - 0.09])
-        }
+    fixedGlassAndLinks(parts, spec, side)
   }
   const bellyWidth = Math.min(0.54, Math.min(spec.wellDepth(true), spec.wellDepth(false)) - 0.05)
   parts.box('silver', [2 * bellyWidth, 2.07 - rear - 0.34, 0.028], [0, (2.07 + rear + 0.34) / 2, -0.605], 0.008)
 }
 
-export function buildStockTrim(spec: OmegaShapeSpec = stockSpec) {
+function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  const quarter = spec.rear + 0.395
+  const quarterGlass = [
+    [-1.32, 0.534],
+    ...[-1.31, (-1.31 + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, spec.crown(y) - 0.115]),
+    [quarter - 0.01, 0.534],
+  ].map(([y, z]): Point => [side * glassX(z), y, z])
+  parts.polygon('glass', side > 0 ? quarterGlass : quarterGlass.reverse())
+
+  const armLength = Math.max(0.08, spec.hubX - spec.wheelHalfWidth - 0.02 - 0.5)
+  if (spec.build !== 2)
+    for (const y of spec.axles)
+      for (const dy of [-0.11, 0.11]) {
+        parts.box('silver', [armLength, 0.05, 0.04], [side * (0.5 + armLength / 2), y + dy, spec.restHub - 0.09])
+      }
+}
+
+export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
   fixedRoof(parts, spec)
-  runningGear(parts, spec)
+  if (hybrid) {
+    for (const side of [-1, 1]) fixedGlassAndLinks(parts, spec, side)
+  } else {
+    runningGear(parts, spec)
+  }
   return parts.build()
 }

@@ -1,11 +1,19 @@
 import { Group, type Object3D } from 'three/webgpu'
 import { omegaBehemothWheel } from './behemothWheel'
 import { omegaVariantSpec } from './omegaVariantSpec'
-import { buildShellPanels, buildStockBody } from './stockBody'
+import { buildHybridBody, buildShellPanels, buildStockBody } from './stockBody'
 import { buildOmegaDistant } from './stockMovingParts'
 
 type Variant = 1 | 2 | 3
 const sources = new Map<Variant, Group>()
+
+export function omegaHybridVariant(build: Variant, body: Group): Group {
+  const spec = omegaVariantSpec(build)
+  const scene = new Group()
+  scene.add(buildHybridBody(spec, body), ...buildOmegaDistant(spec))
+  if (build === 1) scene.add(omegaBehemothWheel())
+  return scene
+}
 
 function chassis(spec: ReturnType<typeof omegaVariantSpec>) {
   return { panels: buildShellPanels(spec), distant: buildOmegaDistant(spec) }

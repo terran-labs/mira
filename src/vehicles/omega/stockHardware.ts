@@ -298,6 +298,12 @@ function pillarTrim(p: StockParts, side: number) {
   for (const t of [0.119, 0.149, 0.179]) panel('cabin', t, t + 0.009, 0.4, 0.61, 0.006, 0.011)
 }
 
+function interiorMirror(p: StockParts) {
+  // Hang the mirror ahead of the I-bar's straight-down release path.
+  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.693, stockCrown(0.693) - 0.1])
+  p.box('matte', [0.04, 0.026, 0.062], [0, 0.702, stockCrown(0.702) - 0.047], 0.004)
+}
+
 function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   const floor = -0.525,
     top = 0.457,
@@ -384,10 +390,7 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
   p.box('cabin', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
   p.box('cabin', [0.2, 0.55, 0.25], [0, -1.05, -0.16])
-  // Hang the mirror from the windshield header, ahead of the I-bar's
-  // straight-down release path.
-  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.693, stockCrown(0.693) - 0.1])
-  p.box('matte', [0.04, 0.026, 0.062], [0, 0.702, stockCrown(0.702) - 0.047], 0.004)
+  interiorMirror(p)
   for (const side of sides) {
     for (const [y, l] of [
       [0.05, 0.92],
@@ -411,15 +414,17 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   }
 }
 
-function buildStockFront() {
+function buildStockFront(hybrid: boolean) {
   const parts = new StockParts(true)
   const dashboard = new StockParts(true)
   const structure = new StockParts(true)
   lights(parts)
   greenhouse(parts)
-  interior(parts, dashboard, structure)
+  if (hybrid) interiorMirror(parts)
+  else interior(parts, dashboard, structure)
   const group = parts.build()
   group.name = 'omega-shared-front'
+  if (hybrid) return [group]
   const fascia = dashboard.build()
   fascia.name = 'omega-dashboard-fascia'
   const tub = structure.build()
@@ -427,7 +432,7 @@ function buildStockFront() {
   return [group, fascia, tub]
 }
 
-function buildStockRear() {
+function buildStockRear(hybrid: boolean) {
   const p = new StockParts()
   const rear = -2.495,
     gate = rear + 0.105,
@@ -439,12 +444,14 @@ function buildStockRear() {
   p.box('matte', [1.435, 0.024, 0.025], [0, gate - 0.005, 0.519], 0.005)
   p.box('gloss', [1.48, 0.039, 0.023], [0, spoiler + 0.054, 0.842], 0.006)
   p.box('gloss', [1.48, 0.04, 0.075], [0, spoiler + 0.02, 0.87])
-  p.box('accent', [1.14, 0.06, 0.18], [0, gate + 0.02, -0.18])
-  p.box('gloss', [0.035, 0.032, 0.16], [-0.62, gate - 0.018, 0.22], 0.01)
-  for (const z of [0.02, 0.4]) p.box('gloss', [0.1, 0.036, 0.05], [0.64, gate - 0.018, z], 0.012)
+  if (!hybrid) {
+    p.box('accent', [1.14, 0.06, 0.18], [0, gate + 0.02, -0.18])
+    p.box('gloss', [0.035, 0.032, 0.16], [-0.62, gate - 0.018, 0.22], 0.01)
+    for (const z of [0.02, 0.4]) p.box('gloss', [0.1, 0.036, 0.05], [0.64, gate - 0.018, z], 0.012)
+  }
 
   for (const side of sides) {
-    const browSeat = tailAssembly(p, side, gate, end)
+    const browSeat = tailAssembly(hybrid ? null : p, side, gate, end)
     p.rings(
       'gloss',
       steps(7).map((t) => {
@@ -480,24 +487,14 @@ function buildStockRear() {
       40,
     )
   }
-  p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
-  rearTread(p, rear)
-  for (const side of sides) {
-    // Roll the outboard end forward and down into the corner skin before
-    // their outer faces cross.
-    p.rings('gloss', [0.55, 0.65, 0.81, 0.85, 0.875].map((x) => {
-      const roll = Math.max(0, (x - 0.81) / 0.065)
-      const tuck = Math.max(0, x - 0.67) * 0.31 + 0.022 * roll
-      return [[0.01, -0.238], [0.003, -0.198], [0.034 + 0.011 * roll, -0.181],
-        [0.125, -0.186], [0.132, -0.243]].map(([y, z]): Point => [side * x, rear + tuck + y, z - 0.018 * roll])
-    }), 35)
-    for (const x of [0.62, 0.69, 0.75, 0.80]) {
-      p.box('matte', [0.027, 0.064, 0.008], [side * x, rear + 0.071 + Math.max(0, x - 0.67) * 0.31, -0.18], 0, [0, 0, side * 0.2])
-    }
+  if (!hybrid) {
+    p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
+    rearTread(p, rear)
+    rearCornerSteps(p, rear)
   }
   rearReceiver(p, rear)
   p.box('gloss', [0.03, 0.06, 0.06], [0.32, rear + 0.01, -0.36], 0.008)
-  p.box('silver', [1.02, 0.05, 0.12], [0, rear + 0.05, -0.44], 0.018, [0.35, 0, 0])
+  if (!hybrid) p.box('silver', [1.02, 0.05, 0.12], [0, rear + 0.05, -0.44], 0.018, [0.35, 0, 0])
   for (const k of [-1, 0, 1]) p.box('tail', [0.085, 0.035, 0.022], [k * 0.2, spoiler + 0.04, stockCrown(spoiler + 0.04) - 0.004], 0.006)
   const fy = spoiler + 0.22
   const fin = [
@@ -512,11 +509,29 @@ function buildStockRear() {
     0.008,
   )
   p.box('tail', [0.52, 0.026, 0.022], [0, spoiler - 0.03, stockCrown(spoiler) - 0.045], 0.006)
-  spareCover(p, gate)
-  p.box('gloss', [0.2, 0.05, 0.3], [0, gate - 0.01, 0.285], 0.01)
+  if (!hybrid) {
+    spareCover(p, gate)
+    p.box('gloss', [0.2, 0.05, 0.3], [0, gate - 0.01, 0.285], 0.01)
+  }
   const group = p.build()
   group.name = 'omega-shared-rear'
   return group
+}
+
+function rearCornerSteps(p: StockParts, rear: number) {
+  for (const side of sides) {
+    // Roll the outboard end forward and down into the corner skin before
+    // their outer faces cross.
+    p.rings('gloss', [0.55, 0.65, 0.81, 0.85, 0.875].map((x) => {
+      const roll = Math.max(0, (x - 0.81) / 0.065)
+      const tuck = Math.max(0, x - 0.67) * 0.31 + 0.022 * roll
+      return [[0.01, -0.238], [0.003, -0.198], [0.034 + 0.011 * roll, -0.181],
+        [0.125, -0.186], [0.132, -0.243]].map(([y, z]): Point => [side * x, rear + tuck + y, z - 0.018 * roll])
+    }), 35)
+    for (const x of [0.62, 0.69, 0.75, 0.80]) {
+      p.box('matte', [0.027, 0.064, 0.008], [side * x, rear + 0.071 + Math.max(0, x - 0.67) * 0.31, -0.18], 0, [0, 0, side * 0.2])
+    }
+  }
 }
 
 /** One closed housing, with a dark shoulder and a painted face that rolls into its dish. */
@@ -560,7 +575,7 @@ type LensPoint = readonly [u: number, z: number]
 type LensSurface = (u: number, z: number, depth: number) => Point
 
 /** Rounded housing contours across the rear face, corner and side reflector. */
-function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
+function tailAssembly(p: StockParts | null, side: number, gate: number, end: number) {
   const bend = 0.856
   const cornerWidth = xPlan(end) + quarterBulge(end) - dIn(0.252)
   const radius = cornerWidth - bend
@@ -598,6 +613,13 @@ function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
     const clearance = mix(Math.max(0, width - dIn(z) - x) * wrap, join * wrap * wrap * (3 - 2 * wrap), brow)
     return [side * (x + clearance + depth * sin), y - depth * cos, z]
   }
+  const browSeat = (fraction: number): Point => {
+    const u = mix(sideStart + 0.024, 0.793, fraction)
+    const [x, y, z] = map(u, 0.474 + browRise(u), -0.020)
+    // Keep the seal outboard of the .70 m dropping rear glass.
+    return [Math.max(0.722, Math.abs(x)), y, z]
+  }
+  if (!p) return browSeat
   // The outer moulding seats against the painted quarter and rolls into the
   // black pillar. The top and bottom of the optical pocket stay dark.
   const unit = (t: number) => Math.max(0, Math.min(1, t))
@@ -709,12 +731,7 @@ function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
     [u, 0.363], [u, 0.149],
   ]
   opticalGuide(p, side, map, reflector, 0.012, 0.003)
-  return (fraction: number): Point => {
-    const u = mix(sideStart + 0.024, 0.793, fraction)
-    const [x, y, z] = map(u, 0.474 + browRise(u), -0.020)
-    // Keep the seal outboard of the .70 m dropping rear glass.
-    return [Math.max(0.722, Math.abs(x)), y, z]
-  }
+  return browSeat
 }
 
 /** Inset the diffuser face to expose the polished edge of the moulded guide. */
@@ -805,6 +822,6 @@ function rearReceiver(p: StockParts, rear: number) {
   p.surface(roles, points, faces, 30)
 }
 
-export function buildStockHardware() {
-  return [...buildStockFront(), buildStockRear()]
+export function buildStockHardware(hybrid = false) {
+  return [...buildStockFront(hybrid), buildStockRear(hybrid)]
 }
