@@ -2,7 +2,7 @@
 
 Operational playbook for Mira's coordinator, builders, reviewers, and release executor. Active engineering invariants live in `AGENTS.md`; chronological owner decisions and history live in `ops/DECISIONS.md`.
 
-Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) triages owner feedback, assigns work, tracks unshipped branches, and accepts results; the **Orchestrator** merges to `main` and runs releases (`ops/RELEASE.md`). GitHub issues are the sole backlog (`ops/BACKLOG.md` and `ops/LANES.md` are history, though `ops/LANES.md` remains a fair guide for area file fences).
+Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) triages owner feedback, assigns work, tracks unshipped branches, and accepts results; the **Orchestrator** merges to `main` and runs releases (`ops/RELEASE.md`). GitHub issues are the sole backlog (`ops/archive/BACKLOG.md` and `ops/archive/LANES.md` are historical, though `ops/archive/LANES.md` remains a fair guide for area file fences).
 
 ## 1. Coordinator triage, delegation, and global Question Cards
 

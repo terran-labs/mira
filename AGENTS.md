@@ -1,16 +1,22 @@
 # Agent instructions for Mira
 
-Active engineering rules and hard gates for every agent working on Mira. Chronological owner decisions, quotes, and experiment records live in `ops/DECISIONS.md`.
+Active engineering rules and hard gates for every agent working on Mira. Chronological owner decisions, quotes, and experiment records live in `ops/DECISIONS.md`. Structural hygiene is enforced on every PR by `tests/core/agents-docs-hygiene.test.ts`.
 
-## Reference map
+## Scoped instructions and reference map
 
-- **Coordination, GitHub storytelling, unshipped branches, machine load, safety, weekly update:** `ops/PROTOCOL.md`
-- **Releases, stage checks, paired baselines:** `ops/RELEASE.md`, `ops/RELEASE-PERFORMANCE.md`
-- **Art style, creatures, FX, 3-variant previews:** `docs/ART-STYLE.md`, `.claude/skills/mira-art-style/SKILL.md`
-- **Performance budgets, device benches, PR reporting:** `docs/PERFORMANCE-STANDARDS.md`, `.claude/skills/mira-performance/SKILL.md`
-- **Vehicle roles, cockpits, LODs, anchors, tires:** `src/vehicles/PATTERN.md`
-- **Player digests and daily release summaries:** `release-notes/README.md`
-- **Decision log and experiment history:** `ops/DECISIONS.md`
+Read the matching domain guide or skill before editing files in that area:
+
+- **UI and UX (`src/ui/`):** `src/ui/AGENTS.md`
+- **Vehicles (`src/vehicles/`):** `src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`
+- **World, fog, water, creatures (`src/world/`):** `src/world/AGENTS.md`
+- **Art style and visual craft:** `docs/ART-STYLE.md`, `.claude/skills/mira-art-style/SKILL.md`
+- **Performance budgets and device benches:** `docs/PERFORMANCE-STANDARDS.md`, `.claude/skills/mira-performance/SKILL.md`
+- **GitHub storytelling and unshipped tracking:** `ops/PROTOCOL.md`, `.claude/skills/mira-github-story/SKILL.md`
+- **Releases, player digests, weekly updates:** `ops/RELEASE.md`, `ops/RELEASE-PERFORMANCE.md`, `release-notes/README.md`, `.claude/skills/mira-release-notes/SKILL.md`
+- **Coordination, machine load, safety:** `ops/PROTOCOL.md`
+- **Decision log and experiment history:** `ops/DECISIONS.md` (archived early snapshots live in `ops/archive/`)
+
+Keep a single root `AGENTS.md` (do not add `CLAUDE.md` or `GEMINI.md` shims that risk double injection).
 
 ## 1. Procedural-first assets and build gates
 
@@ -21,10 +27,7 @@ Active engineering rules and hard gates for every agent working on Mira. Chronol
 - **Zero binary asset loads in ordinary play.** Game and lab generate vehicle meshes at run time (`tests/ops/no-bitmaps.test.ts`, `tools/check-shipped-assets.mjs`). Retained originals never authorise runtime fetches. Curated Welcome/About WebP stills load strictly after deliberate About entry, with zero requests beforehand (lazy loading alone does not qualify).
 - **Build size and zero media (`tools/build-size-check.mjs`).** Never ship video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`. Hard limits: `<= 21.0 MiB` raw / `<= 8.2 MiB` gzip deployed `dist/` (excl. `.map` and frozen `v/`), `0` video binaries or GLBs, `<= 250 KiB` per non-share-card image.
 - **No third-party reference meshes in git.** Keep external `.glb`, `.fbx`, `.blend`, or downloaded models strictly in `/tmp/`; never commit or cite them.
-- **Vehicle contracts (`src/vehicles/PATTERN.md`):**
-  - *Anchor sync (Rule 9):* geometry or cabin changes update cameras, `noseLocal`, `towHitchLocal`, ports, lamps, hubs, and cockpit cutouts in the same change.
-  - *Generic liquid FX:* derive splashes, spray, wakes, ripples, wet sheen, and liquid audio from `Vehicle.getWaterWheels`, collider bounds, mass, beam, wet footprint, and `liquidAir`, never vehicle kind or wheel count (`tests/water/vehicle-water-fx.test.ts`).
-  - *Option A Hybrid tires (Rule 10):* smooth crown + unified procedural `tyre` TSL shader with zero 3D crown lug stacking; heavy off-road outer-shoulder lugs only; smooth LOD1/LOD2 (`tests/vehicles2/fleet-tire-standard.test.ts`).
+- **Vehicle contracts (`src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`):** sync all anchors on geometry/cabin changes (Rule 9), derive liquid FX generically from `Vehicle.getWaterWheels` and collider/mass bounds (`tests/water/vehicle-water-fx.test.ts`), and follow Option A Hybrid tires (Rule 10, `tests/vehicles2/fleet-tire-standard.test.ts`).
 
 ## 2. Testing: test what must stay true, report what is tuned
 
@@ -47,48 +50,25 @@ Non-violent exploration game: never move, reset, or respawn a player's vehicle b
 
 Diagnostic URL switches ship in every production release and stay permanently; never strip one when its bug closes. Read once at start, no-op when absent, report in copied Diagnostics, and add a switch for every new device-specific gate. Canonical lists: `FIELD_SWITCHES` (`src/core/fieldSwitches.ts`) and lobby switches (`src/ui/brand/wordmarkFlags.ts`).
 
-## 5. Rendering, water, art style, and filming
+## 5. Rendering, UX, performance, and living documents
 
 ### Distance fog and occlusion
 
-Every world surface and effect at the same point on a sight line takes the same air.
+Every world surface and effect at the same point on a sight line evaluates shared air via `src/world/weather/atmosphere.ts` once per segment (refraction undoes sampled air), keeps base air parity across lite/full/fallback/LOD paths, composites by actual blend state, and hides occluded geometry via depth/culling/geometry rather than thicker fog. Full checklist and review/test rules live in `src/world/AGENTS.md`.
 
-- Evaluate shared air via `src/world/weather/atmosphere.ts` with terrain's depth, height, and sight-line conventions (haze, aerial scattering, horizon veil, fog banks), once per segment (refraction undoes sampled air).
-- Keep base air parity across lite (volumetrics off), full graph, fallbacks, instancing, and LOD transitions.
-- Composite by blend state (normal alpha keeps coverage; premultiplied RGB weights scatter by coverage; additive uses transmission only; custom blends attenuate emission and weight scatter by replacement coverage; empty sprites contribute nothing; bypassed fog hooks including emissive fire apply shared air explicitly).
-- Occlude behind terrain via depth, culling, and geometry, never thicker fog. Verify with matched lite/full desktop and phone frames (foreground occluder, motion/LOD clip) plus non-tuning regression tests.
+- **Water transparency draw order (`src/world/AGENTS.md`):** register every new transparent world mesh via `registerAcrossWater`, `attachWaterHalf`, or `userData.waterSortExempt = '<reason>'` (and unregister in `dispose`); never substitute `renderOrder >= WATER_RENDER_ORDER`. Held by `tests/water/transparent-water-sort-736.test.ts` and dev console warnings.
+- **Art style, creatures, and filming (`src/world/AGENTS.md`, `mira-art-style`):** crisp bevels for sci-fi structures; smooth normals for natural rock and creatures (manta bar); 3 visual previews (`publish_preview` with `variantSet`) for major lava, fire/smoke FX, cockpit, and morph reworks; preroll captures before frame 1 and verify from the first-second trace.
+- **UX (`src/ui/AGENTS.md`):** shared smoked-glass chrome, `CARD_CLOSE`, blocking modals hide the right rail, scroll-revealed header hairlines via `mountScrollBoundaryFades`, zero slide animations or layout jumps.
+- **Performance and living documents (`docs/PERFORMANCE-STANDARDS.md`, `mira-performance`, `docs/living-docs.json`):** run `node tools/living-docs.mjs report` before changing meshes, shaders, passes, quality presets, governor, startup, or bundles; gate via `PRESET_TABLE` + `shared/params.ts`; build nothing in view (`tools/gl-error-probe.mjs`); use discrete per-object LODs; measure at matched thermal state and report bytes, TTFF, and frame cost in PRs; update governed living docs and run `node tools/living-docs.mjs sync` in the same change (settled facts and sourced measurements only).
 
-### Water transparency and refraction draw order
-
-Water renders at `WATER_RENDER_ORDER` (-2) without writing depth. Register every new transparent world mesh in the same change (and `unregisterAcrossWater` in `dispose`): `'below'`, `'above'`, `'origin'` or `'auto'` (`src/world/water/acrossSurface.ts`); `attachWaterHalf` (`src/world/water/sideOfSurface.ts`) for batches spanning both sides; vehicle parts auto-sorted by `WaterEffects`; or `mesh.userData.waterSortExempt = '<reason>'` for overlays/sky. Never substitute `renderOrder >= WATER_RENDER_ORDER`. Held by `waterSortOf`, `tests/water/transparent-water-sort-736.test.ts`, `tests/water/underwater-fx-refraction.test.ts`, and dev console warnings (fix every warning before handoff).
-
-### Art style, creatures, and filming
-
-- **Art style (`docs/ART-STYLE.md`, `mira-art-style`):** crisp bevels for sci-fi structures; never flat-faceted low-poly natural rock or marine life. Major lava, fire/smoke FX, cockpit, and morph reworks obey Section 7 cutout bans and ship 3 previews (`publish_preview` with `variantSet`) for owner sign-off.
-- **Creatures (`docs/ART-STYLE.md` Section 4):** match the manta bar (smooth form, discrete far LOD, never displace `positionLocal` or double-multiply `instanceColor` on `InstancedMesh`, one night-gated `bioGlow.ts` colour per kind, deterministic non-violent motion, scorch-mark traces, day/dusk/night desktop + phone frames beside a manta).
-- **Filming and captures:** preroll before frame 1 so vehicles live organically in the scene (parked settled >= 1 s; moving at steady speed with FX established). Verify from the first-second trace before review; disclose rigidly locked cameras.
-
-## 6. UX principles (`src/ui/`)
-
-- Use shared smoked-glass chrome (`card-chrome.css`, `theme-halo.css`, `glass.css`), generous padding, `button.card-close` + `CARD_CLOSE` (`src/ui/cardClose.ts`), and existing domain controls/SVG icons.
-- Blocking modals hide the right inspector, tooltip, and FPS meter (opacity 0, 24 px right shift, pointer-events off; respect reduced motion). Review desktop and phone frames before acceptance.
-- **Scroll-revealed header rules:** never draw a fixed `--rule` border between a fixed header and vertical scroller. Use an `::after` hairline (`opacity: var(--scroll-rule-opacity, 0)`) hidden at `scrollTop <= 0.5 px` and fading over `16 px` in `120 ms ease-out` (instant under reduced motion) via `data-scroll-header-rule`, `data-scroll-header-body` (if non-adjacent), and `mountScrollBoundaryFades` (`src/ui/scrollBoundaryFade.ts`). Keep static dividers unchanged.
-- **Motion and controls:** no slide animations; nothing already on screen jumps when another element appears. Put adjustable knobs on `shared/params.ts`.
-
-## 7. Performance standards and living documents
-
-- **Performance (`docs/PERFORMANCE-STANDARDS.md`, `mira-performance`):** read the standard and run `node tools/living-docs.mjs report` before changing meshes, shaders, passes, quality levels, governor, startup, or bundles. Gate features via `PRESET_TABLE` (`src/core/quality.ts`) + `shared/params.ts` (never branch on level number). Build nothing in view (`tools/gl-error-probe.mjs`). Use discrete per-object LODs (never thin one mesh by level). Measure at matched thermal state on the target device class and report bytes, TTFF, and frame cost in PRs (`ops/RELEASE-PERFORMANCE.md`).
-- **Living documents (`docs/living-docs.json`):** update governed docs in the same change and run `node tools/living-docs.mjs sync` for code-derived tables (never hand-edit generated blocks; checked by `tools/living-docs.test.mjs` and `tools/release.sh`). State only settled facts and sourced measurements (device, date, source), never proposals or open questions.
-
-## 8. Workflow, releases, safety, and reporting
+## 6. Workflow, releases, safety, and reporting
 
 Full operational playbooks live in `ops/PROTOCOL.md` and `ops/RELEASE.md`. Non-negotiables:
 
-- **Backlog and branches:** GitHub issues are the only backlog (`ops/BACKLOG.md` and `ops/LANES.md` are history). State labels: `ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` at creation for Factory-ready issues. Include the issue number in every branch name (`fix/586-...`), push daily, and repeat `Closes #<n>` per issue on PRs/merges to `main`.
-- **GitHub storytelling (`ops/PROTOCOL.md` Section 2):** record owner feedback first in exact words with original media. One named editor per change posts meaningful discoveries, design shifts, and matched evidence via `gh issue comment --attach` (never local paths or committed evidence images). Standalone PRs; read rendered output before acceptance.
-- **Zero lost work (`ops/PROTOCOL.md` Section 3):** every unmerged branch sits in one of 5 explicit states and is swept via `node tools/unshipped-report.mjs` at session start, handoff, and pre-beta. Acceptance requires verifying remote tip, diff, and frames.
+- **Backlog and branches:** GitHub issues are the only backlog. State labels: `ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` at creation for Factory-ready issues. Include the issue number in every branch name (`fix/586-...`), push daily, and repeat `Closes #<n>` per issue on PRs/merges to `main`.
+- **GitHub storytelling and unshipped tracking (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first in exact words with original media; one named editor per change posts discoveries and matched evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; read rendered output before acceptance; sweep unmerged branches via `node tools/unshipped-report.mjs`.
 - **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical feature defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
-- **Player release notes (`release-notes/README.md`):** digests (`release-notes/player/v*.md`) open with `< 70` char summary + 2 to 5 bullets (`node tools/release-notes.mjs check <version>`). Release days carry `release-notes/days/YYYY-MM-DD.md` (1 to 3 plain paragraphs, player impact, Terran Labs/Freed voice, no jargon, no banned words in `tools/lib/public-words.mjs`, no em/en dashes or double hyphens). List delta since prior release/beta only.
+- **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, Terran Labs/Freed voice, player impact, delta only, no banned words in `tools/lib/public-words.mjs`).
 - **Owner-only gates (explicit approval each time):** production releases, staging Worker crowd tests, committing images to the repo/README, editing/publishing the studio website, rewriting pushed history.
-- **Machine, foreman triage, and safety (`ops/PROTOCOL.md` Sections 1, 4, 6):** run heavy jobs via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (max 3 heavy builders; check `uptime` and `tools/heavy.sh status`; hold heavy jobs for releases/measurements). Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps. Keep the coordinator unblocked with zero `schedule()` waits and use global Question Cards (`update_questions`) for owner decisions.
+- **Machine, foreman triage, and safety (`ops/PROTOCOL.md`):** run heavy jobs via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (max 3 heavy builders; check `uptime` and `tools/heavy.sh status`; hold heavy jobs for releases/measurements). Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps. Keep the coordinator unblocked with zero `schedule()` waits and use global Question Cards (`update_questions`) for owner decisions.
 - **Reporting and prose:** lead with the point; distinguish proposed, built, tested, accepted, on beta, and live; count from result lines; correct errors immediately. Prefix agent-written GitHub issues, comments, and PRs with `(AI Generated)` (never on release notes or internal agent messages). Never use em dashes, en dashes, or double hyphens in prose.
