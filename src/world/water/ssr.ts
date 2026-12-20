@@ -51,7 +51,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   const out = vec4(0).toVar()
   // Interleaved gradient noise on the pixel grid: each pixel starts its march at its own phase.
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))))
-  const jitter = ign.mul(0.4).add(0.8).toVar()
+  const jitter = ign.mul(0.3).add(0.85).toVar()
   const found = float(0).toVar()
   const near = float(0).toVar()
   const far = float(0).toVar()
@@ -60,8 +60,10 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     const uv = getScreenPosition(point, cameraProjectionMatrix).toVar()
     return { point, uv }
   }
-  // Is the scene, along this sample's line of sight, just in front of the ray at t?
-  const hitAt = (t: N) => {
+  // Is the scene, along this sample's line of sight, just in front of the ray at t, by no more
+  // than `slack`? The slack is the step that reached t: a ray stepping 20 m at a time must not
+  // pass through a crown between two samples (the stipple of the first frames).
+  const hitAt = (t: N, slack: N) => {
     const result = float(0).toVar()
     const { point, uv } = sceneAt(t)
     If(point.z.lessThan(-0.1).and(uv.x.greaterThan(0)).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1)), () => {
@@ -69,7 +71,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
       If(sampled.lessThan(SKY_DEPTH), () => {
         const scene = getViewPosition(uv, sampled, cameraProjectionMatrixInverse).toVar()
         const ahead = scene.z.sub(point.z)
-        const thickness = t.mul(0.08).add(0.6)
+        const thickness = slack.mul(1.25).add(0.6)
         If(ahead.greaterThan(0).and(ahead.lessThan(thickness)).and(scene.z.lessThan(origin.z.add(0.5))), () => {
           const worldY = cameraWorldMatrix.mul(vec4(scene, 1)).y
           If(worldY.greaterThan(surfaceY.add(0.15)), () => { result.assign(1) })
@@ -83,7 +85,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     const t = float(SSR_START * Math.pow(SSR_GROWTH, i)).mul(jitter).toVar()
     const last = previous
     If(found.lessThan(0.5), () => {
-      If(hitAt(t).greaterThan(0.5), () => {
+      If(hitAt(t, t.sub(last)).greaterThan(0.5), () => {
         found.assign(1)
         near.assign(last)
         far.assign(t)
@@ -94,7 +96,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   If(found.greaterThan(0.5), () => {
     for (let i = 0; i < SSR_REFINE; i++) {
       const mid = near.add(far).mul(0.5).toVar()
-      If(hitAt(mid).greaterThan(0.5), () => { far.assign(mid) }).Else(() => { near.assign(mid) })
+      If(hitAt(mid, far.sub(near)).greaterThan(0.5), () => { far.assign(mid) }).Else(() => { near.assign(mid) })
     }
     const { uv } = sceneAt(far)
     const edge = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus()))
