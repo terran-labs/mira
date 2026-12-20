@@ -24,7 +24,7 @@ import {
   patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 import {
-  waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
+  waterChop, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
   waterShoreFade, waterShoreFoam, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
@@ -41,6 +41,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { alpineLakeLook, sierraLakeLook } from './alpineLakeLook'
 import { createSierraCanopyBed } from './sierraCanopyBed'
+import { undersideRippleSlope, undersideShade } from './underside'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -153,7 +154,6 @@ export interface MobileSeaHelpers {
   waterNoise3DFn: (v: N) => THREE.Node<'float'>
   callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => THREE.Node<'vec3'>
   swellSlotF16: N
-  waterUndersideF16: N
   waterBodyLiftedF16: N
   chopLostBase: THREE.Node<'vec2'>
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
@@ -164,7 +164,7 @@ export interface MobileSeaHelpers {
 export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
-    callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
+    callChopSlot, swellSlotF16, waterBodyLiftedF16,
     chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt,
   } = helpers
 
@@ -410,9 +410,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
   const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
-  const innerCos = () => Math.cos((waterUnderTirAngle.value - waterUnderWindowSoftness.value) * Math.PI / 180)
-  const invUnderWindowSpan = () => 1 / Math.max(1e-4, innerCos() - Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
-  const invUnderWindow = uniform(invUnderWindowSpan()).setGroup(renderGroup).onRenderUpdate(invUnderWindowSpan)
+  // The underside's ripples and the least half-width of Snell's window's edge, as a cosine (#785).
+  const chopStrength = uniform(waterChop.value).setGroup(renderGroup).onRenderUpdate(() => waterChop.value)
+  const underMinEdge = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
+    Math.sin((waterUnderTirAngle.value * Math.PI) / 180) * (waterUnderWindowSoftness.value * Math.PI) / 180)
   const capParamsVec = new THREE.Vector4(0.68, 1 / 0.26, 0.55, 1 / 0.29)
   const capParams = uniform(capParamsVec).setGroup(renderGroup).onRenderUpdate(() => {
     const w = currentSeaDetailSnapshot().windStrength
@@ -827,39 +828,18 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         out.assign(vec4(rgb, alpha))
       })
     }).Else(() => {
-      // Underwater underside: Snell's window + total internal reflection.
-      // On the underside only: add compact non-orthogonal
-      // capillary wave slope perturbation (~0.54-1.24 m) so overhead Snell's-window ripple patches
-      // stay crisp without paying for CHOP[4..7] or extra 3D noise above water (#445).
-      const underFade = invHermite(dist, 12, 1 / 32).mul(resolved(0.85)).mul(detailOn).toConst()
-      const underNormal = vec3(upNormal).toVar()
-      If(underFade.greaterThan(0.001), () => {
-        const t1 = seaNoiseTime.mul(2.15), t2 = seaNoiseTime.mul(3.05)
-        const phase = vec3(4.9, -2.4, 6.8).mul(p.x).add(vec3(1.3, 7.6, -9.4).mul(p.z))
-          .add(vec3(t1.negate(), t2, t2.mul(-1.25)))
-        const ripple = cos(phase).mul(vec3(0.095, 0.08, 0.055)).toConst()
-        const usx = sx.add(ripple.x.mul(0.96).sub(ripple.y.mul(0.30)).add(ripple.z.mul(0.58)).mul(underFade)).toConst()
-        const usz = sz.add(ripple.x.mul(0.26).add(ripple.y.mul(0.95)).sub(ripple.z.mul(0.81)).mul(underFade)).toConst()
-        underNormal.assign(vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1))))
-      })
-      if (f16) {
-        const under = (waterUndersideF16({
-          toCam, invDist, upNormal: underNormal, underTirCos, invUnderWindow,
-          shallowCol: shallowColour, deepCol: deepColour, dayLight: liquidDaylightNode,
-        }) as N).toConst()
-        const alpha = mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)
-        out.assign(vec4(under.rgb, alpha))
-      } else {
-        const lookUp = viewDir.negate().toConst()
-        const cosUp = lookUp.dot(underNormal).toConst()
-        const win = hermite(cosUp, underTirCos, invUnderWindow).toConst()
-        const edgeGlow = hermite(cosUp, underTirCos.sub(0.2), 1 / 0.22).mul(float(1).sub(win))
-        const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
-        const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
-        const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode) as N
-        const alpha = mix(float(1), underWindowOpacity, win).mul(inWaterSurface) as N
-        out.assign(vec4(belowCol, alpha))
-      }
+      // Underwater underside (#785, underside.ts): the waves' normal plus the underside's own
+      // ripples, Snell's window from the critical angle with exact Fresnel, the refracted sky
+      // inside it and the water below mirrored outside. Shared with the full surface.
+      const rip = undersideRippleSlope(p, seaNoiseTime, { x: sx, z: sz }, rippleStrength, chopStrength, footprint).toConst()
+      const usx = sx.add(rip.x), usz = sz.add(rip.y)
+      const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
+      const under = (undersideShade({
+        lookUp: viewDir.negate(), normal: underNormal,
+        critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
+        sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
+      }) as N).toConst()
+      out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
     })
     return out
   })().toVar('mobileSeaResult')

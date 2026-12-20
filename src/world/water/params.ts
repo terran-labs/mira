@@ -123,15 +123,21 @@ export const waterAltitudeBreakup = defineParam({
 export const waterUnderWindowOpacity = defineParam({
   ...P, id: 'water.underWindowOpacity', label: 'Upward window opacity', default: 0.06, min: 0, max: 0.9, step: 0.01,
 })
-/** Measured from the wave normal. 48.6 degrees is water to air; 66 is the wider default. */
+/**
+ * Snell's window's half-angle, measured from the rippled surface normal: 48.6 degrees is water to
+ * air, the critical angle (#785; it was a wider 66 with a soft painted ring, which the owner found
+ * "ridiculously regular"). Red and blue leave at slightly different angles (underside.ts).
+ */
 export const waterUnderTirAngle = defineParam({
-  ...P, id: 'water.underTirAngle', label: 'Underwater window angle (deg)', default: 66, min: 45, max: 82, step: 0.1,
+  ...P, id: 'water.underTirAngle', label: 'Underwater window angle (deg)', default: 48.6, min: 45, max: 82, step: 0.1,
 })
+/** The least half-width of the window's edge; a far or rippled edge is as soft as one pixel needs (#785). */
 export const waterUnderWindowSoftness = defineParam({
-  ...P, id: 'water.underWindowSoftness', label: 'Window edge softness (deg)', default: 4, min: 0.1, max: 12, step: 0.1,
+  ...P, id: 'water.underWindowSoftness', label: 'Window edge softness (deg)', default: 0.8, min: 0.1, max: 12, step: 0.1,
 })
+/** How far the sky through Snell's window bends with the underside's ripples (#785: 0.55 left it nearly straight). */
 export const waterUnderDistortion = defineParam({
-  ...P, id: 'water.underDistortion', label: 'Upward refraction strength', default: 0.55, min: 0, max: 2, step: 0.05,
+  ...P, id: 'water.underDistortion', label: 'Upward refraction strength', default: 1.1, min: 0, max: 2, step: 0.05,
 })
 
 /**
