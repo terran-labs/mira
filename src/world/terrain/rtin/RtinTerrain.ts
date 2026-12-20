@@ -20,7 +20,6 @@ import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
-import { drawnHeights } from '../caves/drawnHeights'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
 import { CHUNK_CELLS, RTIN_LEVELS, type RtinBuild, type RtinChunk, buildRtinChunks } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
@@ -133,10 +132,9 @@ export class RtinTerrain implements System {
     const finest = finestWanted()
     const kept = RTIN_LEVELS.filter(b => b >= finest)
     const levels = kept.length ? kept : [RTIN_LEVELS[0]]
-    // Drawn heights: a shelter's hill over its cavity, as the clipmap draws it (caves/drawnHeights.ts).
-    const data = { ...this.sampler.data, heights: drawnHeights(this.sampler.data) }
+    const data = this.sampler.data
     // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
-    const holes = insetHoleCells(this.sampler.data)
+    const holes = insetHoleCells(data)
     const generation = this.generation
     this.requested = finest
     const worker = this.workerOf()
