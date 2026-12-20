@@ -105,18 +105,6 @@ export function sierraStone(
 }
 
 /**
- * The face's own across-slope coordinate (#762): a world axis, x for faces looking along z and
- * z for faces looking along x, blended in a narrow band near the diagonal. Continuous, but on a
- * curved dome it folds back on itself and mirrors a pattern into chevrons, so the stain, joint
- * and ledge fields cross-fade two projections instead. Only the (disabled) facets read it.
- */
-function acrossSlope(at: GroundNode, up: GroundNode): GroundNode {
-  const n = vec3(up)
-  const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
-  return mix(float(at.x), float(at.z), smoothstep(0.36, 0.64, nx.div(max(nx.add(nz), 0.0001))))
-}
-
-/**
  * The granite's sheet-joint field (#762): a 2D noise on the face's own plane (across by a world
  * axis, down by height), shifted by the world's seeded phase. Its zero contour is a joint;
  * positive just above one. graniteFace draws its crack lines and plate sides from it, and the
@@ -299,9 +287,14 @@ const facetCells = Fn(([uv, edge]: [GroundNode, GroundNode]) => {
   const fr = vec2(uv).sub(cell).toVar()
   const k = float(1.5).div(max(float(edge), 0.02)).toVar()
   const least = float(1e4).toVar(), weight = float(0).toVar(), sum = vec3(0).toVar()
-  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
-      const off = vec2(float(i), float(j))
+  // Name both loop variables: two nested Loop() calls each default to `i`, and the inner one
+  // then shadows the outer in WGSL, so only the diagonal neighbours were ever visited.
+  // three's runtime reads `name`; its typings do not list it yet.
+  const namedLoop = Loop as unknown as (range: object, body: (v: Record<string, GroundNode>) => void) => void
+  const span = (name: string) => ({ start: -1, end: 2, type: 'int', condition: '<', name })
+  namedLoop(span('fj'), ({ fj }) => {
+    namedLoop(span('fi'), ({ fi }) => {
+      const off = vec2(float(fi), float(fj))
       const h = facetHash(cell.add(off)).toVar()
       const r = off.add(h.mul(0.7).add(0.15)).sub(fr)
       const d2 = r.dot(r).toVar()
@@ -336,7 +329,13 @@ export function graniteFacets(p: GroundNode, up: GroundNode, phase: GroundNode,
     const on = smoothstep(0.15, 0.3, slope).mul(reach).toVar()
     If(on.greaterThan(0.001), () => {
       const at = vec3(p).add(vec3(phase).mul(61)).toVar()
-      const uv = vec2(acrossSlope(at, up), at.y).toVar()
+      // A pure world axis across the slope (a blended one folds on domes into chevrons), with
+      // the facets fading out approaching the diagonal where the axis changes.
+      const n = vec3(up)
+      const nx = float(n.x).mul(n.x), nz = float(n.z).mul(n.z)
+      const share = nx.div(max(nx.add(nz), 0.0001)).toVar()
+      const seam = smoothstep(0, 0.12, share.sub(0.5).abs()).toVar()
+      const uv = vec2(select(share.greaterThan(0.5), at.z, at.x), at.y).toVar()
       const per = (axis: 'x' | 'y' | 'z') => max(float(vec3(dpx)[axis]).abs(), float(vec3(dpy)[axis]).abs())
       const pixel = max(max(per('x'), per('y')), per('z')).max(1e-4).toVar()
       const layer = (size: number, salt: number, amount: number) => {
@@ -347,7 +346,8 @@ export function graniteFacets(p: GroundNode, up: GroundNode, phase: GroundNode,
       const big = layer(7, 0, 0.7).toVar()
       const small = layer(2, 59.3, 0.4).toVar()
       const sum = big.add(small)
-      out.assign(vec4(sum.x, sum.y.mul(0.8), sum.z.mul(0.25), on).mul(vec4(on, on, on, 1)))
+      const drawn = on.mul(seam)
+      out.assign(vec4(sum.x.mul(drawn), sum.y.mul(0.8).mul(drawn), sum.z.mul(0.12).mul(drawn), drawn))
     })
     return out
   })()

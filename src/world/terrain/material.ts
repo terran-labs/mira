@@ -2063,9 +2063,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
   let leanMobile = wantLeanMobile()
   // Close granite facets (#762) are compiled for every desktop level and for phones from High up.
-  // Off until the facet Voronoi is debugged: its first build drew axis-aligned squares (#762).
-  // Meant for every desktop level and phones from High up:
-  // !(resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 2)
+  // Close granite facets (#762): off. They now draw real irregular facets, but flat-shaded facets
+  // read as low-poly patches, which docs/ART-STYLE.md rules out on natural rock. When a design
+  // passes, the gate is High and up on desktop and phone alike (6.4 KB of WGSL there):
+  // Math.round(qualityLevel.value) >= 3
   const wantFacetRock = () => false
   let facetRock = wantFacetRock()
   let curCloseGrain: GroundNode = makeCloseGrain(!leanMobile)
@@ -3250,8 +3251,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const fc = vec4(curGraniteFacets)
       const nW = vec3(surfaceNormal).normalize().toVar()
       const sx = nW.x.mul(nW.x), sz = nW.z.mul(nW.z)
-      const toZ = smoothstep(0.36, 0.64, sx.div(max(sx.add(sz), 0.0001)))
-      const acrossDir = vec3(float(1).sub(toZ), 0, toZ).normalize()
+      // The facets' across axis: z for faces looking along x, x otherwise (graniteFacets).
+      const toZ = select(sx.div(max(sx.add(sz), 0.0001)).greaterThan(0.5), float(1), float(0))
+      const acrossDir = vec3(float(1).sub(toZ), 0, toZ)
       const tilt = acrossDir.mul(fc.x).add(vec3(0, 1, 0).mul(fc.y))
         .mul(vec4(ascentStone).w).mul(uCliffRelief.mul(2.5)).toVar()
       const tangent = tilt.sub(nW.mul(nW.dot(tilt)))
