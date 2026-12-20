@@ -103,6 +103,7 @@ def tub_liner(build_id):
     # A folded sill joins a sealed footwell at the front and a shallow cargo pan
     # at the back. The inner floor is the cap of the last ring.
     behemoth = build_id == "behemoth"
+    tracks = build_id == "tracks"
     leviathan = build_id == "leviathan"
     rear = -3.58 if leviathan else -2.28
     # Measured sweep extents, in Blender Y (forward positive). Leviathan's
@@ -114,7 +115,7 @@ def tub_liner(build_id):
         "leviathan": (-1.01, -1.13, -3.35, 0.610),
     }[build_id]
 
-    def ring(half, back, front, z, front_half, rear_half, shoulder=None):
+    def ring(half, back, front, z, front_half, rear_half, shoulder=None, front_shoulder=None):
         # Right side from tail to nose. Match its stations on the other side.
         lower = z if shoulder is None else shoulder
         tail_half = rear_half if end is None else half
@@ -124,19 +125,37 @@ def tub_liner(build_id):
         side.extend([(rear_half, start, lower), (half, before, z)])
         if behemoth:
             side.append((half, 0.70, z))
-        side.append((front_half, front, z))
+        if tracks:
+            # The rocked pod reaches behind the toe board. Recess the front
+            # edge alone, leaving the full-width floor behind the pedal bay.
+            front_half, front_z = (front_half, z) if front_shoulder is None else front_shoulder
+            side.extend([(half, 0.57, z), (front_half, 0.65, front_z)])
+        else:
+            front_z = z
+        side.append((front_half, front, front_z))
         return side + [(-x, y, height) for x, y, height in reversed(side)]
 
-    outer = (0.790, rear, 1.07, -0.546, 0.560 if behemoth else 0.790)
-    inner = (0.744, rear + 0.071, 0.980, -0.522, 0.538 if behemoth else 0.744)
+    front_outer, front_inner = {
+        "behemoth": (0.560, 0.538),
+        "tracks": (0.530, 0.511),
+    }.get(build_id, (0.790, 0.744))
+    outer = (0.790, rear, 1.07, -0.546, front_outer)
+    inner = (0.744, rear + 0.071, 0.980, -0.522, front_inner)
     outer_side = [ring(*outer, recess)]
     inner_side = [ring(*inner, recess - 0.027)]
+    if tracks:
+        # Keep the lower chamfer below the pedal. The narrowest part is at
+        # floor level, where the rear edge of the pod swings farther inboard.
+        outer_side.append(ring(*outer, recess, front_shoulder=(0.568, -0.400)))
+        inner_side.append(ring(*inner, recess - 0.027, front_shoulder=(0.557, -0.398)))
     has_shoulder = build_id in ("standard", "tracks")
     if has_shoulder:
         # Hold the lower width through the deeper inward swing at mid-height,
         # then flare to the sill. The forward floor vertices are shared.
-        outer_side.append(ring(*outer, recess, shoulder=-0.230))
-        inner_side.append(ring(*inner, recess - 0.027, shoulder=-0.225))
+        outer_side.append(ring(*outer, recess, shoulder=-0.230,
+                               front_shoulder=(0.568, -0.150) if tracks else None))
+        inner_side.append(ring(*inner, recess - 0.027, shoulder=-0.225,
+                               front_shoulder=(0.557, -0.150) if tracks else None))
     loft("tub__cabin__liner", [
         *outer_side,
         ring(0.790, rear, 1.07, 0.439, 0.790, 0.790),
@@ -146,17 +165,27 @@ def tub_liner(build_id):
 
 
 def structure(build_id):
-    behemoth = build_id == "behemoth"
     tub_liner(build_id)
 
-    toe_profile = [
-        (0.974, -0.525, 0.560), (1.084, -0.525, 0.560),
-        (1.110, 0.348, 0.775), (0.762, 0.278, 0.775),
-    ]
-    loft("tub__matte__toe_board", [
-        [(side * (half if behemoth else 0.775), y, z) for y, z, half in toe_profile]
-        for side in (-1, 1)
-    ])
+    if build_id == "tracks":
+        loft("tub__matte__toe_board", [
+            [(-half, back, back_z), (half, back, back_z),
+             (half, front, front_z), (-half, front, front_z)]
+            for half, back, back_z, front, front_z in [
+                (0.542, 0.974, -0.525, 1.084, -0.525),
+                (0.557, 0.878, -0.160, 1.095, -0.160),
+                (0.775, 0.762, 0.278, 1.110, 0.348),
+            ]
+        ])
+    else:
+        lower_half = 0.560 if build_id == "behemoth" else 0.775
+        loft("tub__matte__toe_board", [
+            [(side * half, y, z) for y, z, half in [
+                (0.974, -0.525, lower_half), (1.084, -0.525, lower_half),
+                (1.110, 0.348, 0.775), (0.762, 0.278, 0.775),
+            ]]
+            for side in (-1, 1)
+        ])
     # Meet the fixed windscreen sill while keeping the dash clear of the door slots.
     loft("dash__matte__windscreen_cowl", [
         [(x, rear_y, 0.298), (x, 1.118, 0.337),
