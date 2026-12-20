@@ -57,7 +57,7 @@ function across(part: PodPart, at: P2, minX: number, maxX: number, radius: numbe
   part.tube([minX, ...at], [maxX, ...at], radius, sides)
 }
 
-function boltCircle(part: PodPart, at: P2, x: number, radius: number, count: number, phase: number, head: number, sides = 6) {
+function boltCircle(part: PodPart, at: P2, x: number, radius: number, count: number, phase: number, head: number) {
   for (let k = 0; k < count; k++) {
     const a = phase + (k * TAU) / count
     part.lathe(
@@ -69,7 +69,7 @@ function boltCircle(part: PodPart, at: P2, x: number, radius: number, count: num
       ],
       at[0] + radius * Math.cos(a),
       at[1] + radius * Math.sin(a),
-      sides,
+      6,
       Math.PI / 6
     )
   }
@@ -94,12 +94,11 @@ function sprocket(phase: number, compact: boolean) {
     ],
     0,
     0,
-    compact ? 8 : 16
+    compact ? 6 : 16
   )
-  boltCircle(part, [0, 0], 0.184, 0.043, 5, 0, 0.0058, compact ? 3 : 6)
+  if (!compact) boltCircle(part, [0, 0], 0.184, 0.043, 5, 0, 0.0058)
 
-  // Two toothed rings straddle the row of horns. A bar across each tooth
-  // gap drives the belt, with its angular position taken from the belt seam.
+  // Two toothed rings straddle the row of horns, phased to the belt seam.
   const teeth = 10,
     pitch = TAU / teeth,
     ring: P2[] = []
@@ -115,14 +114,21 @@ function sprocket(phase: number, compact: boolean) {
   }
   part.plate(ring, [], 0.02, 0.048, 0)
   part.plate(ring, [], -0.048, -0.02, 0)
-  for (let i = 0; i < teeth; i++) {
-    const a = phase + i * pitch
-    across(part, [0.124 * Math.cos(a), 0.124 * Math.sin(a)], -0.044, 0.044, 0.0085, 3)
+  if (!compact) {
+    for (let i = 0; i < teeth; i++) {
+      const a = phase + i * pitch
+      across(part, [0.124 * Math.cos(a), 0.124 * Math.sin(a)], -0.044, 0.044, 0.0085, 3)
+    }
   }
   return part.build()
 }
 
-function clevis(part: PodPart, top: P2, pin: P2, gap: number, thick = 0.01, wide = 0.022, chamfer = 0.002, n = 3) {
+function clevis(part: PodPart, top: P2, pin: P2, gap: number, thick = 0.01, wide = 0.022, chamfer = 0.002, n = 3, compact = false) {
+  if (compact) {
+    // A closed block retains the joint and its span at this scale.
+    part.plate(capsule(top, pin, wide * 0.9, wide * 0.75, 1), [], -gap - thick, gap + thick, 0)
+    return
+  }
   const ear = capsule(top, pin, wide * 0.9, wide * 0.75, n)
   part.plate(ear, [], gap, gap + thick, chamfer)
   part.plate(ear, [], -gap - thick, -gap, 0)
@@ -188,7 +194,7 @@ function carrier(compact: boolean) {
   const xa = plateInner - 0.008,
     xb = plateOuter + 0.006
   part.lathe(
-    [
+    compact ? [[0.047, xa], [0.066, xa], [0.084, xb], [0.047, xb]] : [
       [0.047, xa],
       [0.066, xa],
       [0.066, xb - 0.004],
@@ -211,11 +217,11 @@ function carrier(compact: boolean) {
     ],
     0,
     0,
-    6,
+    compact ? 4 : 6,
     0,
     true
   )
-  boltCircle(part, [0, 0], xb, 0.0715, 5, 0.26, 0.0055, compact ? 3 : 6)
+  if (!compact) boltCircle(part, [0, 0], xb, 0.0715, 5, 0.26, 0.0055)
 
   for (const [y, z, r] of [
     [...trail, 0.032],
@@ -230,17 +236,17 @@ function carrier(compact: boolean) {
       ],
       y,
       z,
-      compact ? 6 : 12
+      compact ? 4 : 12
     )
   }
   for (const y of tandems) {
-    across(part, [y, chordZ], -plateInner - 0.001, plateInner + 0.001, 0.016, 6)
-    clevis(part, [y, chordZ], [y, pivotZ], 0.015, 0.01, 0.022, compact ? 0 : 0.002, compact ? 2 : 3)
+    across(part, [y, chordZ], -plateInner - 0.001, plateInner + 0.001, 0.016, compact ? 4 : 6)
+    clevis(part, [y, chordZ], [y, pivotZ], 0.015, 0.01, 0.022, 0.002, 3, compact)
   }
-  across(part, springTop, -plateInner - 0.001, plateInner + 0.001, 0.015, 6)
-  clevis(part, springTop, alongSpring(springTop, 0.03), 0.012, 0.008, 0.018, 0, 2)
+  across(part, springTop, -plateInner - 0.001, plateInner + 0.001, 0.015, compact ? 4 : 6)
+  clevis(part, springTop, alongSpring(springTop, 0.03), 0.012, 0.008, 0.018, 0, 2, compact)
 
-  const arm = capsule(armPivot, lead, 0.03, 0.028, compact ? 3 : 5)
+  const arm = capsule(armPivot, lead, 0.03, 0.028, compact ? 2 : 5)
   part.plate(arm, [], armInner, armOuter, compact ? 0 : 0.004)
   part.plate(arm, [], -armOuter, -armInner, 0)
   part.lathe(
@@ -251,11 +257,11 @@ function carrier(compact: boolean) {
       [0, armOuter + 0.007]
     ],
     ...lead,
-    compact ? 6 : 12
+    compact ? 4 : 12
   )
   const yoke = alongSpring(springLow, 0.03)
-  across(part, yoke, -armInner - 0.001, armInner + 0.001, 0.014, 8)
-  clevis(part, yoke, springLow, 0.012, 0.008, 0.018, 0, 2)
+  across(part, yoke, -armInner - 0.001, armInner + 0.001, 0.014, compact ? 4 : 8)
+  clevis(part, yoke, springLow, 0.012, 0.008, 0.018, 0, 2, compact)
   return part.build()
 }
 
@@ -264,6 +270,20 @@ function wheel(part: PodPart, at: P2, radius: number, side: number, idler: boole
     width = 0.1,
     d = (depth: number) => x - side * depth
   const cap = 0.24 * radius
+  if (compact) {
+    // Keep the full rubber diameter and a dished metal face on the visible side.
+    const outerIdler = side > 0 && idler
+    const profile: P2[] = outerIdler ? [
+      [0, d(-0.004)], [0.76 * radius, d(0)], [radius, d(0.01)],
+      [radius, d(width - 0.008)], [0, d(width)]
+    ] : [
+      [0, d(side < 0 ? 0 : -0.003)], [radius, d(side < 0 ? 0.006 : 0.011)],
+      [radius, d(width)], [0, d(width)]
+    ]
+    part.lathe(profile, ...at, outerIdler ? 10 : 6, 0, false,
+      outerIdler ? [rotor, tyre, tyre, rotor] : [rotor, tyre, rotor])
+    return
+  }
   if (side < 0) {
     part.lathe(
       [
@@ -274,17 +294,14 @@ function wheel(part: PodPart, at: P2, radius: number, side: number, idler: boole
         [0, d(width)]
       ],
       ...at,
-      compact ? 4 : 10,
+      10,
       0,
       false,
       [rotor, tyre, tyre, rotor]
     )
   } else if (idler) {
     part.lathe(
-      compact ? [
-        [0, d(-0.004)], [cap, d(-0.004)], [0.76 * radius, d(-0.002)],
-        [radius, d(0.01)], [radius, d(width - 0.008)], [0, d(width)]
-      ] : [
+      [
         [0, d(-0.004)],
         [cap, d(-0.004)],
         [cap, d(0.016)],
@@ -295,18 +312,15 @@ function wheel(part: PodPart, at: P2, radius: number, side: number, idler: boole
         [0, d(width)]
       ],
       ...at,
-      compact ? 8 : 24,
+      24,
       0,
       false,
-      compact ? [rotor, rotor, tyre, tyre, rotor] : [rotor, rotor, rotor, rotor, tyre, tyre, rotor]
+      [rotor, rotor, rotor, rotor, tyre, tyre, rotor]
     )
-    boltCircle(part, at, d(0.0135), 0.4 * radius, 3, 0.5, 0.0065, compact ? 3 : 6)
+    boltCircle(part, at, d(0.0135), 0.4 * radius, 3, 0.5, 0.0065)
   } else {
     part.lathe(
-      compact ? [
-        [0, d(-0.003)], [cap, d(-0.003)], [0.74 * radius, d(-0.001)],
-        [radius, d(0.011)], [radius, d(width)], [0, d(width)]
-      ] : [
+      [
         [0, d(-0.003)],
         [cap, d(-0.003)],
         [cap * 1.15, d(0.012)],
@@ -316,10 +330,10 @@ function wheel(part: PodPart, at: P2, radius: number, side: number, idler: boole
         [0, d(width)]
       ],
       ...at,
-      compact ? 6 : 20,
+      20,
       0,
       false,
-      compact ? [rotor, rotor, tyre, tyre, rotor] : [rotor, rotor, rotor, tyre, tyre, rotor]
+      [rotor, rotor, rotor, tyre, tyre, rotor]
     )
   }
 }
@@ -327,6 +341,10 @@ function wheel(part: PodPart, at: P2, radius: number, side: number, idler: boole
 function coilover(part: PodPart, compact: boolean) {
   const pos = (t: number): P3 => [0, ...alongSpring(springTop, t)]
   for (const eye of [springTop, springLow]) {
+    if (compact) {
+      across(part, eye, -0.0145, 0.0145, 0.013, 4)
+      continue
+    }
     part.lathe(
       [
         [0.006, -0.011],
@@ -342,11 +360,11 @@ function coilover(part: PodPart, compact: boolean) {
     across(part, eye, -0.0145, 0.0145, 0.0064, 4)
   }
   const join = spring.length * 0.17 + 0.11
-  part.tube(pos(0.01), pos(join), 0.016, 8)
-  part.tube(pos(join), pos(spring.length - 0.01), 0.0065, 6)
+  part.tube(pos(0.01), pos(join), 0.016, compact ? 4 : 8)
+  part.tube(pos(join), pos(spring.length - 0.01), 0.0065, compact ? 4 : 6)
   const start = 0.045,
     end = spring.length - 0.04
-  for (const t of [start, end]) part.tube(pos(t - 0.003), pos(t + 0.003), 0.03, 6)
+  for (const t of [start, end]) part.tube(pos(t - 0.003), pos(t + 0.003), 0.03, compact ? 4 : 6)
 
   const turns = 4.5,
     steps = Math.floor(turns * (compact ? 4 : 7)),
@@ -380,8 +398,8 @@ function runningGear(compact: boolean) {
     wheel(part, lead, 0.125, side, true, compact)
     wheel(part, trail, 0.115, side, true, compact)
   }
-  across(part, trail, -plateOuter - 0.006, plateOuter + 0.008, 0.018, 8)
-  across(part, lead, -armOuter - 0.004, armOuter + 0.004, 0.016, 8)
+  across(part, trail, -plateOuter - 0.006, plateOuter + 0.008, 0.018, compact ? 4 : 8)
+  across(part, lead, -armOuter - 0.004, armOuter + 0.004, 0.016, compact ? 4 : 8)
   for (const side of [1, -1]) {
     const pin = side * (plateInner - 0.002),
       head = side * (armOuter + 0.008)
@@ -393,7 +411,7 @@ function runningGear(compact: boolean) {
         [0, head]
       ],
       ...armPivot,
-      6,
+      compact ? 4 : 6,
       Math.PI / 6
     )
   }
@@ -416,41 +434,15 @@ function runningGear(compact: boolean) {
       compact
     )
     part.plate(rocker, [], -0.01, 0.01, compact ? 0 : 0.0025)
-    for (const side of [1, -1]) {
-      const inner = side * 0.0105,
-        outer = side * 0.0145
-      part.lathe(
-        [
-          [0.0085, inner],
-          [0.018, inner],
-          [0.018, outer],
-          [0.0085, outer]
-        ],
-        py,
-        pivotZ,
-        6,
-        0,
-        true
-      )
+    // On the compact rocker one closed, broad-headed pivot replaces the
+    // overlapping rings and stepped pin.
+    if (compact) {
+      across(part, [py, pivotZ], -0.03, 0.031, 0.018, 6)
+    } else {
+      rockerPivot(part, py)
     }
-    part.lathe(
-      [
-        [0, -0.03],
-        [0.01, -0.03],
-        [0.01, -0.025],
-        [0.008, -0.025],
-        [0.008, 0.025],
-        [0.014, 0.025],
-        [0.014, 0.031],
-        [0, 0.031]
-      ],
-      py,
-      pivotZ,
-      6,
-      Math.PI / 6
-    )
     for (const y of [a, b]) {
-      across(part, [y, bogieZ], -0.042, 0.042, 0.014, 6)
+      across(part, [y, bogieZ], -0.042, 0.042, 0.014, compact ? 4 : 6)
       for (const side of [1, -1]) wheel(part, [y, bogieZ], bogieRadius, side, false, compact)
     }
   }
@@ -458,7 +450,43 @@ function runningGear(compact: boolean) {
   return part.build()
 }
 
-function antiRotationLink() {
+function rockerPivot(part: PodPart, py: number) {
+  for (const side of [1, -1]) {
+    const inner = side * 0.0105,
+      outer = side * 0.0145
+    part.lathe(
+      [
+        [0.0085, inner],
+        [0.018, inner],
+        [0.018, outer],
+        [0.0085, outer]
+      ],
+      py,
+      pivotZ,
+      6,
+      0,
+      true
+    )
+  }
+  part.lathe(
+    [
+      [0, -0.03],
+      [0.01, -0.03],
+      [0.01, -0.025],
+      [0.008, -0.025],
+      [0.008, 0.025],
+      [0.014, 0.025],
+      [0.014, 0.031],
+      [0, 0.031]
+    ],
+    py,
+    pivotZ,
+    6,
+    Math.PI / 6
+  )
+}
+
+function antiRotationLink(compact: boolean) {
   const part = new PodPart('Track_Struts', 'CyberAccent')
   const y = -0.17,
     z = -0.035,
@@ -471,12 +499,13 @@ function antiRotationLink() {
       [y + 0.022, z + 0.028],
       [y - 0.022, z + 0.028]
     ],
-    0.01
+    0.01,
+    compact
   )
   part.plate(bracket, [], anchor[0], -plateOuter + 0.001, 0)
   const lerp = (t: number): P3 => [anchor[0] + (eye[0] - anchor[0]) * t, y + (eye[1] - y) * t, z + (eye[2] - z) * t]
-  part.tube(anchor, lerp(0.55), 0.011, 6)
-  part.tube(lerp(0.5), eye, 0.0055, 6)
+  part.tube(anchor, lerp(0.55), 0.011, compact ? 4 : 6)
+  part.tube(lerp(0.5), eye, 0.0055, compact ? 4 : 6)
   part.lathe(
     [
       [0.006, eye[0] - 0.008],
@@ -486,7 +515,7 @@ function antiRotationLink() {
     ],
     eye[1],
     eye[2],
-    6,
+    compact ? 4 : 6,
     -Math.PI / 2,
     true
   )
@@ -494,5 +523,5 @@ function antiRotationLink() {
 }
 
 export function buildPodHardware(sprocketPhase: number, compact = false) {
-  return [carrier(compact), runningGear(compact), sprocket(sprocketPhase, compact), antiRotationLink()]
+  return [carrier(compact), runningGear(compact), sprocket(sprocketPhase, compact), antiRotationLink(compact)]
 }
