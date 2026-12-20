@@ -24,7 +24,7 @@ import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import {
   deepenWordmark, wordmarkDrawnShare, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
-  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkDissolveFront, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
+  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH,
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_TOP,
   MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
@@ -2019,11 +2019,9 @@ const vec3 SPACE = vec3(0.004, 0.008, 0.039);
 const vec3 WARM = vec3(1.0, 0.77, 0.5);
 const vec3 ACCENT_B = vec3(0.56, 0.48, 1.0);
 vec4 mapAt(int i, vec2 uv) { return i == uCloseIndex ? texture(uClose, uv) : texture(uMaps, vec3(uv, float(i))); }
-float lobbyMarkPlaneHeight(float height, float markY, float front) {
-  float projected = mix(${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)},
+float lobbyMarkPlaneHeight(float height) {
+  return mix(${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)},
     height / ${LOBBY_MARK_PLANE_APPROACH.toFixed(3)});
-  // Feed the original plane mask a frontier in the same wordmark units, independent of the raised layout.
-  return min(projected, markY - front);
 }
 // Where a point in space lands on screen, in the same units as q below. z is depth.
 vec3 toScreen(vec3 p) { vec3 d = p - uEye; float z = dot(d, uForward); return vec3(dot(d, uRight), dot(d, uUp), z) / vec3(max(z, 0.0001) * uTan, max(z, 0.0001) * uTan, 1.0); }
@@ -2139,7 +2137,7 @@ void main() {
   if (uMarkMode >= 4${import.meta.env.DEV ? ' && uMarkStudyPlane > 0.0' : ''}) {
     vec3 ePlaneN = uUp - uForward * (sunP.y * uTan);
     float ePlaneDen = max(dot(uMarkUp, ePlaneN), 1e-5);
-    earlyAbovePlane = lobbyMarkPlaneHeight(dot(earlyAt - uEye, ePlaneN) / ePlaneDen, markAt.y, uMarkPlaneFront);
+    earlyAbovePlane = lobbyMarkPlaneHeight(dot(earlyAt - uEye, ePlaneN) / ePlaneDen);
   }
   bool earlyInMark = uMarkMode > 0 && markAt.z > 0.0
     && all(greaterThanEqual(earlyMarkUv, vec2(0.0))) && all(lessThanEqual(earlyMarkUv, vec2(1.0)))
@@ -2406,7 +2404,7 @@ void main() {
       if (uMarkMode >= 4${import.meta.env.DEV ? ' && uMarkStudyPlane > 0.0' : ''}) {
         vec3 planeN = uUp - uForward * (sunP.y * uTan);
         float planeDen = max(dot(uMarkUp, planeN), 1e-5);
-        abovePlane = lobbyMarkPlaneHeight(dot(at - uEye, planeN) / planeDen, markAt.y, uMarkPlaneFront);
+        abovePlane = lobbyMarkPlaneHeight(dot(at - uEye, planeN) / planeDen);
       }
       if (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
       // The original, time-driven hologram (bbc8e56), restored for #747: drifting two-octave grain, a
@@ -2423,7 +2421,8 @@ void main() {
         holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
       }
       if (wipeW < 0.999) {
-        // Arrival dissolve when returning from a world (backFromWorld reveal.mark: 0 -> 1).
+        // Wide, gradual holographic dissolve for the raised lobby mark's plane/globe sweep and
+        // return-from-world arrival (43d9998ce / 64cc59c94 / #780; matched by hologramBand.ts).
         float wipeV = clamp(markUv.y, 0.0, 1.0);
         wipeActive = sin(wipeW * 3.14159265);
         float wipeFront = mix(-0.30, 1.30, 1.0 - wipeW);
@@ -2664,7 +2663,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkPlaneFront', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -4164,8 +4163,8 @@ export class Galaxy {
     // The wordmark's field is baked (first, and if drawn much larger) before the frame starts.
     // When the crisp pass draws the letters at full DPR, the main pass only needs the soft outer
     // halo (HALO_FIELD_DENSITY = 64, 9x fewer texels); a later non-crisp frame upgrades cleanly.
-    if (mark.placement && (mark.wipe > 0 || this.logo!.distanceField!.density === 0)) {
-      this.logo!.distanceField!.ensure(mark.pixelsPerUnit, null, crisp || mark.wipe <= 0 ? HALO_FIELD_DENSITY : undefined)
+    if (mark.placement && (visibleWipe > 0 || this.logo!.distanceField!.density === 0)) {
+      this.logo!.distanceField!.ensure(mark.pixelsPerUnit, null, crisp || visibleWipe <= 0 ? HALO_FIELD_DENSITY : undefined)
     }
     gl.useProgram(this.program); this.upload(gl)
     // Pack per-world uniform arrays once into reusable typed scratch buffers (shared by main and crisp passes).
@@ -4268,8 +4267,7 @@ export class Galaxy {
         // 0 to 1 drives the wipe, and the opacity stays whole. The opening keeps its fade.
         const backFromWorld = (this.returnTo !== null && !this.returnTo.framing) || this.returning !== null
         gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
-        gl.uniform1f(u.uMarkWipe, backFromWorld ? reveal.mark : 1)
-        gl.uniform1f(u.uMarkPlaneFront, wordmarkDissolveFront(mark.wipe))
+        gl.uniform1f(u.uMarkWipe, (backFromWorld ? reveal.mark : 1) * visibleWipe)
         if (import.meta.env.DEV) {
           const pitch = p.pitch ?? 0
           gl.uniform2f(u.uMarkStudyPitch, Math.sin(pitch), Math.cos(pitch))
