@@ -777,8 +777,8 @@ interface ArchetypeBatch {
 
 export class SierraOutcroppings implements System {
   readonly group = new THREE.Group()
-  private readonly geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
-  private readonly matBundle: OutcropMaterialBundle
+  private geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry] | null = null
+  private matBundle: OutcropMaterialBundle | null = null
   private batches: ArchetypeBatch[] = []
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -809,16 +809,24 @@ export class SierraOutcroppings implements System {
     this.group.name = 'sierra-granite-outcroppings'
     freezeMatrix(this.group)
     this.scene.add(this.group)
-
-    const mobile = resolvedQualityProfile() === 'mobile'
-    this.geometries = [
-      buildOutcropGeometry(0, mobile),
-      buildOutcropGeometry(1, mobile),
-      buildOutcropGeometry(2, mobile),
-      buildOutcropGeometry(3, mobile),
-    ]
-    this.matBundle = createOutcropMaterial()
     this.rebuild()
+  }
+
+  private ensureAssets(): {
+    geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
+    matBundle: OutcropMaterialBundle
+  } {
+    if (!this.geometries) {
+      const mobile = resolvedQualityProfile() === 'mobile'
+      this.geometries = [
+        buildOutcropGeometry(0, mobile),
+        buildOutcropGeometry(1, mobile),
+        buildOutcropGeometry(2, mobile),
+        buildOutcropGeometry(3, mobile),
+      ]
+    }
+    if (!this.matBundle) this.matBundle = createOutcropMaterial()
+    return { geometries: this.geometries, matBundle: this.matBundle }
   }
 
   get active(): boolean {
@@ -826,12 +834,12 @@ export class SierraOutcroppings implements System {
   }
 
   get material(): THREE.MeshStandardNodeMaterial {
-    return this.matBundle.material
+    return this.ensureAssets().matBundle.material
   }
 
   /** Hook for plugging in the 1-binding 8-layer KTX2 PBR rock array once merged. */
   setPbrRockArray(tex: THREE.Texture | null): void {
-    this.matBundle.setPbrRockArray(tex)
+    this.ensureAssets().matBundle.setPbrRockArray(tex)
   }
 
   obstacles(): readonly TerrainStaticObstacle[] {
@@ -850,9 +858,10 @@ export class SierraOutcroppings implements System {
     this.lastActive = items.length > 0
     if (!items.length) return
 
+    const { geometries, matBundle } = this.ensureAssets()
     const top = zoneTop(data)
-    this.matBundle.zoneTop.value = top
-    this.matBundle.snowLine.value = top * ZONE_BANDS.snow
+    matBundle.zoneTop.value = top
+    matBundle.snowLine.value = top * ZONE_BANDS.snow
 
     const buckets: [SierraOutcropping[], SierraOutcropping[], SierraOutcropping[], SierraOutcropping[]] = [[], [], [], []]
     for (let i = 0; i < items.length; i++) {
@@ -869,8 +878,8 @@ export class SierraOutcroppings implements System {
     for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
       const list = buckets[arch]
       if (!list.length) continue
-      const geo = this.geometries[arch]
-      const mesh = new THREE.InstancedMesh(geo, this.matBundle.material, list.length)
+      const geo = geometries[arch]
+      const mesh = new THREE.InstancedMesh(geo, matBundle.material, list.length)
       mesh.name = `sierra-outcrop-${arch}`
       // Uniform shadow flags across all 4 archetypes: strictly 1 WebGPU pipeline on mobile.
       mesh.receiveShadow = true
@@ -1107,8 +1116,14 @@ export class SierraOutcroppings implements System {
 
   dispose(): void {
     this.clear()
-    for (let i = 0; i < this.geometries.length; i++) this.geometries[i].dispose()
-    this.matBundle.material.dispose()
+    if (this.geometries) {
+      for (let i = 0; i < this.geometries.length; i++) this.geometries[i].dispose()
+      this.geometries = null
+    }
+    if (this.matBundle) {
+      this.matBundle.material.dispose()
+      this.matBundle = null
+    }
     this.group.parent?.remove(this.group)
   }
 }

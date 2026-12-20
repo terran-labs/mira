@@ -238,6 +238,11 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
   }
   rt.stats = stats
   ;(globalThis as Record<string, unknown>).__miraPbrRocksStats = stats
+  ;(globalThis as Record<string, unknown>).__miraTerrainPbrState = () => ({
+    active: pbrRocksActive(packId),
+    version: rt.version,
+    stats: rt.stats,
+  })
 
   const job = (async () => {
     try {

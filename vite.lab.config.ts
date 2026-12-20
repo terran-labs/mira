@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
+import { terrainBasisTranscoder } from './tools/terrain-basis.mjs'
 
 // Build the two Lab documents separately so their renderer, styles and specimen
 // registry can never become dependencies of the game's startup chunks.
@@ -41,7 +42,7 @@ export default defineConfig({
       },
     },
   },
-  plugins: [rapierWasmAsset({ preload: false }), {
+  plugins: [rapierWasmAsset({ preload: false }), terrainBasisTranscoder({ emit: false }), {
     name: 'frozen-creation-documents',
     generateBundle: {
       order: 'post',
