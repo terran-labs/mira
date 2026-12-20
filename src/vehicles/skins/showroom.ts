@@ -81,6 +81,10 @@ export const paintMetallic = defineParam({
   id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
+export const paintOmegaSatin = defineParam({
+  id: 'paint.omegaSatin', label: 'Omega satin paint (overrides metallic finish)', group: 'Vehicle paint',
+  scope: 'client', default: true,
+})
 /** The metallic base's own roughness and metalness, under the coat (#549/#551 Option B, dialed up #678). */
 const METALLIC_BASE = { roughness: .26, metalness: .68 }
 /** The coat over it: near a mirror. */
@@ -1126,7 +1130,7 @@ const safeNorm3 = Fn(([v]: [N]) => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))
 function scaleCellOf(s: Standard, role: SurfaceRole): number {
   return s.userData.noScales === true ? 0 : LOOK[role].cell
 }
-interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number }
+interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number; satin: boolean }
 const surfaceMetaCache = new WeakMap<readonly Standard[], SurfaceMeta[]>()
 function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMeta[] {
   let meta = surfaceMetaCache.get(list)
@@ -1137,7 +1141,11 @@ function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMet
     const cell = scaleCellOf(s, role)
     const isPhys = s instanceof T.MeshPhysicalMaterial
     const own = isPhys || role === 'trim' || role === 'lamp'
-    return { role, own, isPhys, look, cell, invCell: cell > 0 ? 1 / cell : 0, flake: role === 'paint' || role === 'accent' ? 1 : 0 }
+    return {
+      role, own, isPhys, look, cell, invCell: cell > 0 ? 1 / cell : 0,
+      flake: role === 'paint' || role === 'accent' ? 1 : 0,
+      satin: role === 'paint' && s.userData.satinPaint === true,
+    }
   })
   surfaceMetaCache.set(list, meta)
   return meta
@@ -1289,21 +1297,25 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const list = (object ? paintFor(object)?.sources : undefined) ?? sources
       const meta = surfaceMetaFor(list, object?.name || meshName)
       const count = Math.min(list.length, MERGED_PALETTE_SLOTS)
+      const satinEnabled = paintOmegaSatin.value
       for (let i = 0; i < count; i++) {
         const s = list[i], md = meta[i], lk = md.look
-        const metal = tier >= 2 && isMetallicPaint(s, md.role)
+        // Satin uses the source's plain response. Keep the original graph and change only
+        // the drawn slot, so a cached material can serve both finishes in the same frame.
+        const satin = satinEnabled && md.satin
+        const metal = !satin && tier >= 2 && isMetallicPaint(s, md.role)
         const m = i >> 2, o = (i & 3) << 2
         const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
-        cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
+        cre[o + 3] = metal ? METALLIC_BASE.roughness : (satin || md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
-        eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
+        eme[o + 3] = metal ? METALLIC_BASE.metalness : (satin || md.own ? s.metalness : lk.metalness)
         if (ctMats) {
           const cte = ctMats[m].elements
-          cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
+          cte[o] = satin ? 0 : metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
           cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
-          cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
+          cte[o + 2] = satin ? 0 : md.flake; cte[o + 3] = metal ? 1 : 0
         }
         sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
