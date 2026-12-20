@@ -1,11 +1,14 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { initPhysics } from '../../src/core/physics'
+import { Omega } from '../../src/vehicles/omega/Omega'
 import {
   addOmegaInstrumentGeometry, OMEGA_INSTRUMENT_TRIANGLES, OmegaInstruments, omegaInstrumentReading,
 } from '../../src/vehicles/omega/omegaInstruments'
 import { mergeStatic, mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { stockDraws } from '../../src/vehicles/skins/stockDraws'
 import { IMPERIAL, METRIC } from '../../src/ui/units'
+import { harness } from './harness'
 
 function dashboard() {
   const screen = new T.MeshStandardMaterial(), matte = new T.MeshStandardMaterial()
@@ -30,6 +33,23 @@ function dashboard() {
 }
 
 describe('Omega instrument strip', () => {
+  it('clears the previous wheel drive reading when Zorb takes over', async () => {
+    await initPhysics()
+    const h = harness()
+    const omega = new Omega(h.game, h.terrain, new T.Vector3(0, 2, 0), 0, 0)
+    try {
+      omega.isLocal = false
+      omega['instrumentDrive'] = 0.5
+      omega.input.zorb = true
+      h.step(omega)
+      expect(omega.zorbed).toBe(true)
+      expect(omega['instrumentDrive']).toBe(0)
+    } finally {
+      omega.dispose()
+      h.world.free()
+    }
+  })
+
   it('matches HUD units and quantizes a bounded drive reading', () => {
     expect(omegaInstrumentReading(20, 0.546, METRIC)).toEqual({ speed: 72, drive: 55, imperial: false })
     expect(omegaInstrumentReading(-20, 1.4, IMPERIAL)).toEqual({ speed: 45, drive: 100, imperial: true })

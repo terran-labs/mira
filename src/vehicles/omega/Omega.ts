@@ -678,6 +678,7 @@ export class Omega extends Vehicle {
     this.landedThisStep = false
     if (this.zorbed) {
       // In the ball the wheels hang and nothing is driven.
+      this.instrumentDrive = 0
       this.handbrake = false
       this.creep = false
       this.airReach = 0
