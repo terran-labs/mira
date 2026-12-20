@@ -149,6 +149,35 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
       p.box('gloss', [0.014, 0.022, 0.104 - lowerBezelLift], at(0.006, dx, lowerBezelLift / 2), 0, turn)
     }
     p.box('matte', [0.19, 0.008, 0.076], at(-0.004, 0, 0), 0, turn)
+    if (tracks) {
+      // Compact matte mounting hanger (+12 tris/side, +24 total) tying the fog bezel back and up
+      // into the relieved Tracks upper bumper shelf (#789). Bottom stays at z >= -0.092 (+85 mm
+      // above the -0.177 full-bump/rock belt crown) and all rear corners bury 17..23 mm inside the bumper.
+      const hangerPoints: Point[] = [
+        at(-0.002, -side * 0.085, 0.038),
+        at(-0.002, side * 0.040, 0.038),
+        at(-0.002, side * 0.040, 0.051),
+        at(-0.002, -side * 0.085, 0.051),
+        at(-0.076, -side * 0.085, 0.044),
+        at(-0.056, side * 0.030, 0.052),
+        at(-0.026, side * 0.038, 0.074),
+        at(-0.042, -side * 0.085, 0.074),
+      ]
+      const hangerFaces = [
+        [3, 2, 1, 0],
+        [4, 5, 6, 7],
+        [7, 6, 2, 3],
+        [1, 5, 4, 0],
+        [2, 6, 5, 1],
+        [4, 7, 3, 0],
+      ]
+      p.surface(
+        'matte',
+        hangerPoints,
+        side < 0 ? hangerFaces.map(([a, b, c, d]) => [a, d, c, b]) : hangerFaces,
+        25,
+      )
+    }
     p.box('fog', [0.15, 0.01, 0.034], at(0.002, 0, 0), 0.003, turn)
   }
   p.box('gloss', [0.92, 0.028, 0.018], [0, 2.412, 0.015])
