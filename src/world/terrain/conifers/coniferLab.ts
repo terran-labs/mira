@@ -259,7 +259,13 @@ async function main() {
   })
   await renderer.renderAsync(scene, camera)
   await renderer.renderAsync(scene, camera)
+  let impostorWGSL: { vertex: number; fragment: number } | null = null
+  if (impostors.instanceCount) {
+    const shader = await renderer.debug.getShaderAsync(scene, camera, impostorMesh)
+    impostorWGSL = { vertex: shader.vertexShader?.length ?? 0, fragment: shader.fragmentShader?.length ?? 0 }
+  }
   ;(window as unknown as { __conifer: unknown }).__conifer = {
+    impostorWGSL,
     form, seed, view, light, heroTriangles: tris(hero), midTriangles: tris(mid),
     boughs: skeleton.boughs.length, bakeMs: Math.round(bakeMs), allBakeMs: Math.round(allBakeMs), atlasMs: Math.round(atlasMs), heroMs: Math.round(t2 - t1), midMs: Math.round(t3 - t2),
   }

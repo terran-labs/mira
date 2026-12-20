@@ -205,9 +205,9 @@ export class ConiferForest {
         mesh.frustumCulled = false
         mesh.castShadow = shadow
         mesh.receiveShadow = true
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
         mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
-        mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage)
+        mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
         this.group.add(mesh)
         return mesh
       }
