@@ -588,6 +588,12 @@ def front_bumper(size):
         tangent = sqrt(size.radius**2 + half_width**2 - tangent_height**2)
 
     path = [(-x, y) for x, y in half] + [(0, FRONT_BUMPER_FACE_Y)] + list(reversed(half))
+    roles = ("matte", "gloss", "matte", "matte", "matte", "matte",
+             "matte", "matte", "matte", "matte", "matte")
+    # The belt crown is about -.177 at full bump and rock. Split the cap
+    # above it so triangulation cannot bridge the upper fog shelf to the
+    # tucked lower return through the belt.
+    track_split = -.155
     rings = []
     for x, y in path:
         cheek = clamp((abs(x) - .56) / .48)
@@ -609,23 +615,41 @@ def front_bumper(size):
             lateral = x * scale
             fore = y + depth - setback * fold
             height = z + rise * cheek
-            if size.tracks and abs(x) > .550:
+            if not size.tracks and abs(x) > .550:
+                bound = FRONT_AXLE + tangent - (height - bump - tangent_height) * tangent_height / tangent
+                fore += max(0, bound + .010 - fore) * clamp((abs(x) - .550) / .130)
+            ring.append((lateral, fore, height))
+        if size.tracks:
+            for index in (len(ring) - 1, 4):
+                a, b = ring[index], ring[(index + 1) % len(ring)]
+                t = (track_split - a[2]) / (b[2] - a[2])
+                ring.insert(index + 1, (mix(a[0], b[0], t), mix(a[1], b[1], t), track_split))
+            if abs(x) > .550:
                 # At fore f, the inner edge of the yawed belt is
                 # hub_x - half_width / cos(yaw) - (f - axle) * tan(yaw).
                 # Rock about the axle leaves that belt-width plane intact.
                 cos_yaw, tan_yaw = .965926, .267949  # 15 degrees
-                inside = .970 - .195 / cos_yaw - (fore - FRONT_AXLE) * tan_yaw - .010
-                relief = profile(((-.165, 1), (-.100, 0)), height)
-                lateral = mix(lateral, max(-inside, min(lateral, inside)), relief)
-            elif not size.tracks and abs(x) > .550:
-                bound = FRONT_AXLE + tangent - (height - bump - tangent_height) * tangent_height / tangent
-                fore += max(0, bound + .010 - fore) * clamp((abs(x) - .550) / .130)
-            ring.append((lateral, fore, height))
+                for index, (lateral, fore, height) in enumerate(ring):
+                    inside = .970 - .195 / cos_yaw - (fore - FRONT_AXLE) * tan_yaw - .010
+                    relief = profile(((track_split, 1), (-.100, 0)), height)
+                    lateral = mix(lateral, max(-inside, min(lateral, inside)), relief)
+                    ring[index] = (lateral, fore, height)
         rings.append(ring)
     # A narrow highlight on the upper roll defines the edge of the satin fascia.
-    sweep("body", "front_step_and_fog_cheeks", rings,
-          ("matte", "gloss", "matte", "matte", "matte", "matte",
-           "matte", "matte", "matte", "matte", "matte"))
+    if size.tracks:
+        solid = Solid()
+        sections = [solid.loop(ring) for ring in rings]
+        split_roles = roles[:5] + (roles[4],) + roles[5:] + (roles[-1],)
+        for a, b in zip(sections, sections[1:]):
+            for i, role in enumerate(split_roles):
+                j = (i + 1) % len(a)
+                solid.face((a[i], a[j], b[j], b[i]), role)
+        for end in (sections[0], sections[-1]):
+            solid.face([*end[:6], end[-1]], "matte")
+            solid.face(end[5:], "matte")
+        solid.emit("body", "front_step_and_fog_cheeks")
+    else:
+        sweep("body", "front_step_and_fog_cheeks", rings, roles)
 
 
 def underbody(size):
