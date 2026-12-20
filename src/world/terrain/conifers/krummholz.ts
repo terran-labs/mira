@@ -20,7 +20,7 @@ import { clampRadius, leafCard, limb, shell, type Crown } from './broadleafTree'
 
 export type KrummholzLevel = 'base' | 'detail' | 'hero'
 
-const STEMS = 12, BASE_STEMS = 7, CAP = 22, FLAGS = 10
+const STEMS = 12, BASE_STEMS = 9, CAP = 22, FLAGS = 10
 
 export function krummholzMat(seed: number, level: KrummholzLevel, stem: { height: number; lean: number }, limit: number): BufferGeometry {
   const baseOn = level !== 'detail', detailOn = level !== 'base'
@@ -75,7 +75,7 @@ export function krummholzMat(seed: number, level: KrummholzLevel, stem: { height
     const z = crown.center.z + Math.sin(a) * r * crown.radius.z * 0.85
     const y = crown.center.y + crown.radius.y * Math.sqrt(Math.max(0, 1 - r * r)) * 0.8 - 0.15
     const dir = norm(v3(Math.cos(a + 1.2) + 0.4, lerp(-0.1, 0.25, random()), Math.sin(a + 1.2)))
-    const size = lerp(0.9, 1.3, random()) * (base ? 1.35 : 1)
+    const size = lerp(0.9, 1.3, random()) * (base ? 1.45 : 1)
     const roll = (random() - 0.5) * 0.5, tone = lerp(0.85, 1.05, random())
     if (base ? baseOn : detailOn) leafCard(out, crown, 'fir', v3(x, y, z), dir, size, size * 0.55, roll, 0.15, tone)
   }
@@ -84,18 +84,17 @@ export function krummholzMat(seed: number, level: KrummholzLevel, stem: { height
   const top = stem.height + 0.25
   const leader = (t: number): Vec => v3(stem.lean * t * (top / stem.height), top * t, 0)
   if (baseOn) limb(out, crown, [leader(0), leader(0.5), leader(1)], 0.07, 0.015, 'fir')
-  // Flag: dense sprays on the lee side all the way up the exposed leader. Even flags are
-  // the base, enlarged; odd flags and every flag's crossing spray are detail.
+  // Flag: dense sprays on the lee side all the way up the exposed leader. Every flag's first
+  // spray is base (a bare leader reads as a dead stick from afar); the crossing sprays are detail.
   for (let k = 0; k < FLAGS; k++) {
     const random = stream(3, k)
-    const base = k % 2 === 0
     const t = lerp(0.32, 0.98, k / (FLAGS - 1))
     const az = (random() - 0.5) * 1.3
-    const reach = lerp(0.85, 1.3, random()) * (1.15 - 0.55 * t) * (base ? 1.15 : 1)
+    const reach = lerp(0.85, 1.3, random()) * (1.15 - 0.55 * t)
     const dir = norm(v3(Math.cos(az), lerp(-0.25, 0.05, random()), Math.sin(az)))
     const roll = (random() - 0.5) * 0.8
     const tone0 = lerp(0.8, 1, random()), tone1 = lerp(0.75, 0.95, random())
-    if (base ? baseOn : detailOn) leafCard(out, crown, 'fir', leader(t), dir, reach, reach * 0.6, roll, 0.25, tone0)
+    if (baseOn) leafCard(out, crown, 'fir', leader(t), dir, reach, reach * 0.6, roll, 0.25, tone0)
     if (detailOn) leafCard(out, crown, 'fir', leader(t), dir, reach * 0.85, reach * 0.5, roll + 1.4, 0.3, tone1)
   }
 
