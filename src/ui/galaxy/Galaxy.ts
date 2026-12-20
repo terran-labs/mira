@@ -40,7 +40,8 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
@@ -3118,6 +3119,42 @@ export class Galaxy {
   /** A new selection's scene bottom still waits for the first frame that can fit its card (#747). */
   private sceneBottomPending = false
   private pendingEase?: { yaw: number; pitch: number; distance: number }
+  /** Build a velocity-preserving C2 critically damped spring toward `to` (#779). */
+  private makeFramingSpring(to: { yaw: number; pitch: number; distance: number }): {
+    to: { yaw: number; pitch: number; distance: number }
+    spring: { yaw: C2State; pitch: C2State; logDist: C2State; target: [C2State, C2State, C2State] }
+  } {
+    const omega = c2Omega(cameraEaseTime.value)
+    const targetYaw = this.yaw + turn(this.yaw, to.yaw)
+    const targetLogDist = Math.log(Math.max(1e-3, to.distance))
+    const prev = this.returnTo?.framing ? this.returnTo.spring : undefined
+    const curLogDist = Math.log(Math.max(1e-3, this.reach))
+    const yawState = prev
+      ? { value: this.yaw, velocity: prev.yaw.velocity, acceleration: prev.yaw.acceleration }
+      : { value: this.yaw, velocity: this.swingYaw.viewSpeed, acceleration: 0 }
+    const pitchState = prev
+      ? { value: this.pitch, velocity: prev.pitch.velocity, acceleration: prev.pitch.acceleration }
+      : { value: this.pitch, velocity: this.swingPitch.viewSpeed, acceleration: 0 }
+    const distState = prev
+      ? { value: curLogDist, velocity: prev.logDist.velocity, acceleration: prev.logDist.acceleration }
+      : c2Rest(curLogDist)
+    const targetStates: [C2State, C2State, C2State] = prev
+      ? [
+          c2Redirect({ value: this.target[0], velocity: prev.target[0].velocity, acceleration: prev.target[0].acceleration }, 0, omega),
+          c2Redirect({ value: this.target[1], velocity: prev.target[1].velocity, acceleration: prev.target[1].acceleration }, 0, omega),
+          c2Redirect({ value: this.target[2], velocity: prev.target[2].velocity, acceleration: prev.target[2].acceleration }, 0, omega),
+        ]
+      : [c2Rest(this.target[0]), c2Rest(this.target[1]), c2Rest(this.target[2])]
+    return {
+      to: { ...to, yaw: targetYaw },
+      spring: {
+        yaw: c2Redirect(yawState, targetYaw, omega),
+        pitch: c2Redirect(pitchState, to.pitch, omega),
+        logDist: c2Redirect(distState, targetLogDist, omega),
+        target: targetStates,
+      },
+    }
+  }
   /**
    * Ease to a pose keeping the name lit (frameName's ease). Reduced motion jumps there. Not
    * during a flight, the opening or another return: those write the view themselves.
@@ -3130,7 +3167,8 @@ export class Galaxy {
     this.pendingEase = undefined
     this.handled = performance.now(); this.wake = 2
     if (this.reduced?.matches) { this.applyPose(to); this.target = [0, 0, 0]; this.reach = to.distance; this.markRig.pose = null; return }
-    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to: { ...to }, target: [...this.target], reach: this.reach, framing: true }
+    const { to: resolved, spring } = this.makeFramingSpring(to)
+    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to: resolved, target: [...this.target], reach: this.reach, framing: true, spring }
   }
   /** Apply the current graphics level and host thermal policy to ladder floor, render scale, and crisp pass. */
   syncQuality(): void {
@@ -3172,7 +3210,15 @@ export class Galaxy {
    * own the centre eases per frame, and on a slow device it was still sliding back to the sun
    * when the name began to fade in.
    */
-  private returnTo: { start: number; from: { yaw: number; pitch: number; distance: number }; to: { yaw: number; pitch: number; distance: number }; target: Vec; reach: number; framing?: true } | null = null
+  private returnTo: {
+    start: number
+    from: { yaw: number; pitch: number; distance: number }
+    to: { yaw: number; pitch: number; distance: number }
+    target: Vec
+    reach: number
+    framing?: true
+    spring?: { yaw: C2State; pitch: C2State; logDist: C2State; target: [C2State, C2State, C2State] }
+  } | null = null
   /**
    * Bring the name into view behind a lobby sheet (Welcome, Updates): the view eases to the
    * arrival tilt and distance (arrivalPose) from wherever the player had swiped, keeping their
@@ -3187,7 +3233,8 @@ export class Galaxy {
     if (Math.abs(to.pitch - this.pitch) < 1e-3 && Math.abs(to.distance / this.distance - 1) < 1e-3 && this.target[0] * this.target[0] + this.target[1] * this.target[1] + this.target[2] * this.target[2] < 1e-6) return
     this.handled = performance.now(); this.wake = 2
     if (this.reduced?.matches) { this.applyPose(to); this.target = [0, 0, 0]; this.reach = to.distance; this.markRig.pose = null; return }
-    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to, target: [...this.target], reach: this.reach, framing: true }
+    const { to: resolved, spring } = this.makeFramingSpring(to)
+    this.returnTo = { start: this.present.now, from: { yaw: this.yaw, pitch: this.pitch, distance: this.distance }, to: resolved, target: [...this.target], reach: this.reach, framing: true, spring }
   }
   /** True while frameName's ease runs: a sheet over the galaxy follows the name until it ends. */
   get framingName(): boolean { return !!this.returnTo?.framing }
@@ -3215,7 +3262,7 @@ export class Galaxy {
     this.restSpeed = { pitch: 0, zoom: 0 }
   }
   /** One frame of returnHome's ease; true while it runs. */
-  private stepReturn(): boolean {
+  private stepReturn(elapsed: number): boolean {
     if (this.pendingEase) {
       if (this.drag?.moved) this.pendingEase = undefined
       else if (!this.drag && this.pointers.size === 0 && !this.returnTo) this.easeTo(this.pendingEase)
@@ -3223,6 +3270,39 @@ export class Galaxy {
     const r = this.returnTo
     if (!r) return false
     if (this.drag || this.pointers.size > 0) { this.endReturn(); return false }
+    if (r.framing && r.spring) {
+      const dt = Math.min(0.25, Math.max(0, elapsed))
+      const omega = c2Omega(cameraEaseTime.value)
+      const s = r.spring
+      const targetLogDist = Math.log(Math.max(1e-3, r.to.distance))
+      s.yaw = c2SpringStep(s.yaw, r.to.yaw, omega, dt)
+      s.pitch = c2SpringStep(s.pitch, r.to.pitch, omega, dt)
+      s.logDist = c2SpringStep(s.logDist, targetLogDist, omega, dt)
+      s.target = [
+        c2SpringStep(s.target[0], 0, omega, dt),
+        c2SpringStep(s.target[1], 0, omega, dt),
+        c2SpringStep(s.target[2], 0, omega, dt),
+      ]
+      const done = c2Settled(s.yaw, r.to.yaw, 1e-4, 4e-4)
+        && c2Settled(s.pitch, r.to.pitch, 1e-4, 4e-4)
+        && c2Settled(s.logDist, targetLogDist, 4e-4, 1e-3)
+        && c2Settled(s.target[0], 0, 1e-3, 4e-3)
+        && c2Settled(s.target[1], 0, 1e-3, 4e-3)
+        && c2Settled(s.target[2], 0, 1e-3, 4e-3)
+      if (done) {
+        this.applyPose(r.to)
+        this.target = [0, 0, 0]
+        this.reach = r.to.distance
+        this.endReturn()
+      } else {
+        const distance = Math.exp(s.logDist.value)
+        this.applyPose({ yaw: s.yaw.value, pitch: s.pitch.value, distance })
+        this.target = [s.target[0].value, s.target[1].value, s.target[2].value]
+        this.reach = distance
+      }
+      this.wake = 2
+      return true
+    }
     const t = Math.min(1, (this.present.now - r.start) / (r.framing ? FRAME_MS : RETURN_MS))
     const pose = homeward(r.from, r.to, t), e = t >= 1 ? 1 : smootherstep(t)
     this.applyPose(pose)
@@ -3697,17 +3777,41 @@ export class Galaxy {
     // as well, they ran ahead of it: the first frame after the climb out of a world pulled the
     // view from the world's air to four times as far in one step (issue 89).
     const carried = this.returnTo !== null
-    const ease = perFrame(this.chosen >= 0 ? 0.08 : 0.06, this.step)
-    if (!carried) this.target = [mix(this.target[0], goal[0], ease), mix(this.target[1], goal[1], ease), mix(this.target[2], goal[2], ease)]
     const wantDistance = this.chosen >= 0 ? places[this.chosen].radius * (this.diving ? 1.03 : 3.1) : this.distance
-    if (!carried) this.reach = mix(this.reach, wantDistance, perFrame(this.diving ? 0.075 : this.chosen >= 0 ? 0.05 : 0.12, this.step))
+    const dt = Math.min(0.25, Math.max(0, this.step))
+    if (carried || this.flight || this.reduced.matches) {
+      if (!carried && !this.flight && this.reduced.matches) {
+        this.target = [goal[0], goal[1], goal[2]]
+        this.reach = wantDistance
+      }
+      this.targetSpring = [c2Rest(this.target[0]), c2Rest(this.target[1]), c2Rest(this.target[2])]
+      this.reachLogSpring = c2Rest(Math.log(Math.max(1e-3, this.reach)))
+    } else {
+      const targetOmega = this.chosen >= 0 ? 5.2 : 6.0
+      const ts = this.targetSpring ?? (this.targetSpring = [c2Rest(this.target[0]), c2Rest(this.target[1]), c2Rest(this.target[2])])
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(ts[i].value - this.target[i]) > 1e-4) ts[i] = c2Rest(this.target[i])
+        ts[i] = c2SpringStep(ts[i], goal[i], targetOmega, dt)
+        if (c2Settled(ts[i], goal[i], 1e-4, 4e-4)) ts[i] = c2Rest(goal[i])
+      }
+      this.target = [ts[0].value, ts[1].value, ts[2].value]
+      const reachOmega = this.diving ? 5.4 : this.chosen >= 0 ? 5.0 : 8.5
+      const curLog = Math.log(Math.max(1e-3, this.reach))
+      const wantLog = Math.log(Math.max(1e-3, wantDistance))
+      let rs = this.reachLogSpring ?? c2Rest(curLog)
+      if (Math.abs(rs.value - curLog) > 1e-4) rs = c2Rest(curLog)
+      rs = c2SpringStep(rs, wantLog, reachOmega, dt)
+      if (c2Settled(rs, wantLog, 3e-4, 1e-3)) rs = c2Rest(wantLog)
+      this.reachLogSpring = rs
+      this.reach = Math.exp(rs.value)
+    }
     const latitude = this.face(places)
     if (this.flight) {
-      // The drop, by the clock: across to the world in the first three quarters, round to its
-      // lit side on the way, and in toward its air the whole time, faster at the end. The
-      // dive's light rises over the last third.
+      // The drop, by the clock: across to the world in the first four fifths, round to its
+      // lit side on the way, and in toward its air on a C2 smootherstep. The dive's light
+      // rises over the last third.
       const f = this.flight, now = this.present.now, raw = Math.max(0, Math.min(1, (now - f.start) / f.duration)), t = f.reverse ? 1 - raw : raw
-      const travel = smootherstep(t / 0.75), close = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+      const travel = smootherstep(t / 0.80), close = smootherstep(t)
       this.target = [mix(f.from[0], goal[0], travel), mix(f.from[1], goal[1], travel), mix(f.from[2], goal[2], travel)]
       this.reach = Math.exp(mix(Math.log(f.reach), Math.log(wantDistance), close))
       this.yaw = f.yaw + turn(f.yaw, this.facing) * travel; this.pitch = mix(f.pitch, latitude, travel)
@@ -3723,7 +3827,11 @@ export class Galaxy {
     const tdx = this.target[0] - goal[0], tdy = this.target[1] - goal[1], tdz = this.target[2] - goal[2]
     const settleTol = 0.01 * wantDistance
     this.settled = Math.abs(this.reach - wantDistance) < settleTol && tdx * tdx + tdy * tdy + tdz * tdz < settleTol * settleTol
-    if (this.settled && this.holding) { this.target = goal; this.reach = wantDistance }
+    if (this.settled && this.holding) {
+      this.target = goal; this.reach = wantDistance
+      this.targetSpring = [c2Rest(goal[0]), c2Rest(goal[1]), c2Rest(goal[2])]
+      this.reachLogSpring = c2Rest(Math.log(Math.max(1e-3, wantDistance)))
+    }
     if (!this.flight) {
       this.dive = Math.max(0, this.dive - 1.5 * this.step)
       if (this.dive <= 0 && this.chosen < 0) this.diveLook = null
@@ -3735,6 +3843,16 @@ export class Galaxy {
     tan: VIEW_TAN }
   }
   private reach = 13
+  private targetSpring?: [C2State, C2State, C2State]
+  private reachLogSpring?: C2State
+  private faceYawSpring?: C2State
+  private facePitchSpring?: C2State
+  private framingSpring?: [C2State, C2State, C2State]
+  private compressionSpring?: C2State
+  private detailsPanSpring?: C2State
+  private lensSpring?: C2State
+  private liftSpring?: C2State
+  private framingMoving = false
   /** Seconds since the last drawn frame, for the eases. */
   private step = 1 / 30
   /** Where the camera settles round a chosen world: an angle, a quarter turn off the sun. */
@@ -3856,8 +3974,27 @@ export class Galaxy {
     }
     const { facing, latitude } = approach(Math.atan2(-at[0], -at[2]), spin, this.yaw, this.facingSide)
     this.facing = facing
-    const share = perFrame(0.07, this.step)
-    if (!this.drag) { const y = turn(this.yaw, this.facing), p = latitude - this.pitch; this.yaw += y * share; this.pitch += p * share; this.facingSettled = Math.abs(y) < 0.003 && Math.abs(p) < 0.003 }
+    if (!this.drag) {
+      if (this.reduced.matches) {
+        this.yaw = this.facing; this.pitch = latitude
+        this.faceYawSpring = c2Rest(this.yaw); this.facePitchSpring = c2Rest(this.pitch)
+        this.facingSettled = true
+      } else {
+        const dt = Math.min(0.25, Math.max(0, this.step))
+        const targetYaw = this.yaw + turn(this.yaw, this.facing)
+        let ys = this.faceYawSpring ?? c2Rest(this.yaw)
+        let ps = this.facePitchSpring ?? c2Rest(this.pitch)
+        if (Math.abs(ys.value - this.yaw) > 1e-4) ys = c2Rest(this.yaw)
+        if (Math.abs(ps.value - this.pitch) > 1e-4) ps = c2Rest(this.pitch)
+        ys = c2SpringStep(ys, targetYaw, 5.0, dt)
+        ps = c2SpringStep(ps, latitude, 5.0, dt)
+        this.yaw = ys.value; this.pitch = ps.value
+        this.faceYawSpring = ys; this.facePitchSpring = ps
+        this.facingSettled = c2Settled(ys, targetYaw, 0.003, 0.01) && c2Settled(ps, latitude, 0.003, 0.01)
+      }
+    } else {
+      this.faceYawSpring = c2Rest(this.yaw); this.facePitchSpring = c2Rest(this.pitch)
+    }
     return latitude
   }
   private readingController = false
@@ -3874,7 +4011,7 @@ export class Galaxy {
     if (!stillNow || this.drag !== null || !this.swingResting) qualityFrame(now)
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
-    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
+    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.framingMoving || !this.settled || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33, frameCapMs())) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
@@ -3926,9 +4063,26 @@ export class Galaxy {
     const landscapeOverview = compactLandscape && !behindVeil && !this.opening && !this.editing &&
       this.chosen < 0 && !this.flight && !this.diving
     const lensGoal = landscapeOverview ? 1 : 0
+    const frameOmega = c2Omega(cameraEaseTime.value)
+    const frameDt = Math.min(0.25, Math.max(0, elapsed))
     // The lens change belongs to opening/closing the overview, not to orbit speed.
-    const lensMoves = !snapBannerFit && !this.reduced.matches && !behindVeil && Math.abs(this.landscapeLens - lensGoal) > 0.001
-    this.landscapeLens = lensMoves ? mix(this.landscapeLens, lensGoal, perFrame(0.2, elapsed)) : lensGoal
+    let lensMoves = false
+    if (snapBannerFit || this.reduced.matches || behindVeil) {
+      this.landscapeLens = lensGoal
+      this.lensSpring = c2Rest(lensGoal)
+    } else {
+      let ls = this.lensSpring ?? c2Rest(this.landscapeLens)
+      if (Math.abs(ls.value - this.landscapeLens) > 1e-4) ls = c2Rest(this.landscapeLens)
+      if (c2Settled(ls, lensGoal, 0.0005, 0.002)) {
+        this.landscapeLens = lensGoal
+        this.lensSpring = c2Rest(lensGoal)
+      } else {
+        ls = c2SpringStep(ls, lensGoal, frameOmega, frameDt)
+        this.landscapeLens = Math.max(0, Math.min(1, ls.value))
+        this.lensSpring = ls
+        lensMoves = true
+      }
+    }
     const view = this.landscapeLens > 0
       ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
       : liveView
@@ -3937,9 +4091,9 @@ export class Galaxy {
     const fitBanner = fitOverview && fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
-    // On the automatic portrait card, the name's real ink above the Sun at the pose the view settles
-    // on (#747): the selected pitch and distance, with the frozen rise. Not the trailing rig.
-    const cardMark = fitBanner && !compactLandscape && this.selectedBiome !== undefined && this.selectionPose
+    // On desktop and portrait cards, the name's real ink above the Sun at the settled selection pose
+    // (#747, #779) prevents top-edge clipping as the solar system slides up for the banner.
+    const cardMark = fitOverview && !compactLandscape && this.selectedBiome !== undefined && this.selectionPose
       ? this.selectedMarkAbove(frame[2])?.(this.selectionPose.pitch) : undefined
     const fitAt = (detailsTop: number | undefined, at: ReturnType<typeof poseView> = view) => {
       const bottom = compactLandscape ? fitBottom : detailsTop
@@ -3972,11 +4126,11 @@ export class Galaxy {
     // still drawn at the tap. The same fit, details pan and name reserve as the frame's own goal, at the
     // selected pose; reported once, so the card does not step up when the ease lands (#747).
     if (this.sceneBottomPending) {
-      // Eligible: the portrait card layout, whether or not the card's fitting top is measured yet.
-      // Ready: measured, so the frame's own fit can be evaluated at the selected pose.
-      const eligible = fitOverview && !compactLandscape && this.hostWidth <= 650 && this.hostHeight > this.hostWidth
+      // Eligible: desktop or portrait bottom card layout, whether or not the card's top is measured yet.
+      // Ready: measured, so the frame's own fit can be evaluated at the selected landing pose once (#747, #779).
+      const eligible = fitOverview && !compactLandscape
       const pose = this.selectionPose
-      this.settlePendingSceneBottom(eligible, pose && fitPortraitCard && appliedTop !== undefined ? () => {
+      this.settlePendingSceneBottom(eligible, pose && appliedTop !== undefined ? () => {
         const landing = fitAt(appliedTop, poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN))
         const pan = landing.details?.pan ?? 0
         return { framing: pan > 0 ? [landing.fitted[0], landing.fitted[1] + pan / this.hostHeight, landing.fitted[2]] : landing.fitted, compression: landing.compression }
@@ -3986,36 +4140,59 @@ export class Galaxy {
     const frameGoal: Readonly<Vec> = extraPan > 0 ? [fittedFrame[0], fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]] : fittedFrame
     const detailsPanGoal = fitOverview && bannerTop !== undefined
       ? extraPan + (compactLandscape ? 0 : Math.max(0, (fittedFrame[1] - frame[1]) * this.hostHeight)) : 0
-    const framingMoves = !snapBannerFit && !behindVeil && !this.reduced.matches && (Math.abs(this.orbitCompression - compressionGoal) > 0.001 ||
-      Math.abs(this.detailsPanShown - detailsPanGoal) > 0.05 ||
-      this.framing.some((v, i) => Math.abs(v - frameGoal[i]) > 0.001))
+    const snapFraming = snapBannerFit || behindVeil || this.reduced.matches
+    let framingMoves = false
+    if (snapFraming) {
+      this.framing = [frameGoal[0], frameGoal[1], frameGoal[2]]
+      this.orbitCompression = compressionGoal
+      this.detailsPanShown = detailsPanGoal
+      this.framingSpring = [c2Rest(frameGoal[0]), c2Rest(frameGoal[1]), c2Rest(frameGoal[2])]
+      this.compressionSpring = c2Rest(compressionGoal)
+      this.detailsPanSpring = c2Rest(detailsPanGoal)
+    } else {
+      const fs = this.framingSpring ?? (this.framingSpring = [c2Rest(this.framing[0]), c2Rest(this.framing[1]), c2Rest(this.framing[2])])
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(fs[i].value - this.framing[i]) > 1e-4) fs[i] = c2Rest(this.framing[i])
+        if (c2Settled(fs[i], frameGoal[i], 0.0004, 0.002)) fs[i] = c2Rest(frameGoal[i])
+        else { fs[i] = c2SpringStep(fs[i], frameGoal[i], frameOmega, frameDt); framingMoves = true }
+      }
+      this.framing = [fs[0].value, fs[1].value, fs[2].value]
+      let cs = this.compressionSpring ?? c2Rest(this.orbitCompression)
+      if (Math.abs(cs.value - this.orbitCompression) > 1e-4) cs = c2Rest(this.orbitCompression)
+      if (c2Settled(cs, compressionGoal, 0.0004, 0.002)) cs = c2Rest(compressionGoal)
+      else { cs = c2SpringStep(cs, compressionGoal, frameOmega, frameDt); framingMoves = true }
+      this.compressionSpring = cs
+      this.orbitCompression = cs.value
+      let ds = this.detailsPanSpring ?? c2Rest(this.detailsPanShown)
+      if (Math.abs(ds.value - this.detailsPanShown) > 0.05) ds = c2Rest(this.detailsPanShown)
+      if (c2Settled(ds, detailsPanGoal, 0.05, 0.5)) ds = c2Rest(detailsPanGoal)
+      else { ds = c2SpringStep(ds, detailsPanGoal, frameOmega, frameDt); framingMoves = true }
+      this.detailsPanSpring = ds
+      this.detailsPanShown = ds.value
+    }
+    this.framingMoving = framingMoves || lensMoves
     // How far the framing still is from its goal, for the selected view's heading choice.
     const framingLag = framingMoves ? Math.max(Math.abs(this.orbitCompression - compressionGoal),
       Math.abs(this.detailsPanShown - detailsPanGoal) / Math.max(1, this.hostHeight),
       ...this.framing.map((v, i) => Math.abs(v - frameGoal[i]))) : 0
-    const frameEase = framingMoves ? perFrame(0.18, elapsed) : 1
-    this.framing = this.framing.map((v, i) => mix(v, frameGoal[i], frameEase)) as Vec
-    // On the automatic portrait card the fit reserves the name's ink at the tilt the view settles on.
-    // While the selection's ease is still steeper the name, drawn at the live tilt (its rig follows the
-    // ease exactly), stands higher over the Sun: lower the Sun and the name together, as far as the
-    // settled fit allows and never into the card (lobbyInkSunFloor). The goal, the compression and the
-    // search's inputs are untouched; the view lands on its goal (#747).
-    // Only during the selection's own framing ease: settled, the live tilt is the reserved one. The
-    // framing itself is stored and eases on from wherever this leaves it, so ending the ease is continuous.
+    // On desktop and portrait bottom cards, while the selection's ease is still steeper the name
+    // stands higher over the Sun: lower the Sun and name together just enough to keep the star tip
+    // clear of the top inset (lobbyInkSunFloor), converging exactly on the settled goal (#747, #779).
     const markFrame = this.markFrame
-    if (this.returnTo?.framing && cardMark !== undefined && fitPortraitCard && appliedTop !== undefined && !behindVeil &&
+    if (this.returnTo?.framing && cardMark !== undefined && fitOverview && !compactLandscape && appliedTop !== undefined && !behindVeil &&
       markFrame && markFrame.mode > 0) {
       const live = markInkAbove(markFrame, markFrame.correction + this.overviewMarkRise, view, this.hostWidth, this.hostHeight, this.framing[2])
       if (live > cardMark) {
         const depth = Math.max(0.001, -dot(view.eye, view.forward))
         const rise = dot(view.eye, view.up) / (depth * view.tan) * Math.min(this.hostWidth, this.hostHeight) / 2
         const sunAt = (f: Readonly<Vec>) => this.hostHeight * (1 - f[1]) + rise * f[2]
-        const sun = sunAt(this.framing), floor = lobbyInkSunFloor(sun, sunAt(frameGoal), fitTop, appliedTop - 6, live, cardMark)
-        if (floor > sun) this.framing = [this.framing[0], this.framing[1] - (floor - sun) / this.hostHeight, this.framing[2]]
+        const sun = sunAt(this.framing), floor = lobbyInkSunFloor(sun, sunAt(frameGoal), fitTop + 14, appliedTop - 6, live, cardMark)
+        if (floor > sun) {
+          this.framing = [this.framing[0], this.framing[1] - (floor - sun) / this.hostHeight, this.framing[2]]
+          if (this.framingSpring) this.framingSpring[1].value = this.framing[1]
+        }
       }
     }
-    this.orbitCompression = mix(this.orbitCompression, compressionGoal, frameEase)
-    this.detailsPanShown = mix(this.detailsPanShown, detailsPanGoal, frameEase)
     // The banner fit's inputs as this frame used them (fitAt), for the heading choice to model per view.
     const fitBottomUsed = compactLandscape ? fitBottom : appliedTop
     const bannerFit = fitBanner && fitBottomUsed !== undefined ? { frame, top: fitTop, bannerTop: fitBottomUsed, pan: extraPan } : undefined
@@ -4342,7 +4519,7 @@ export class Galaxy {
     if (this.selectedBiome !== undefined) {
       // A drag re-fits the portrait frame as it goes: the card holds still until the view rests
       // again on the selected world's framing, or the screen itself changes size.
-      const sceneFit = restingSceneFit(fitPortraitCard && appliedTop !== undefined && !this.selectionManual,
+      const sceneFit = restingSceneFit(fitOverview && !compactLandscape && appliedTop !== undefined && !this.selectionManual,
         { framing: frameGoal, compression: compressionGoal }, { framing: this.framing, compression: this.orbitCompression })
       const key = sceneBottomKeyOf(width, height, sceneFit.framing, sceneFit.compression)
       const rest = this.selectionPose ?? this.overviewHome
@@ -4534,9 +4711,11 @@ export class Galaxy {
       sceneBottom = Math.max(sceneBottom, centre + disc.limb)
     }
     const markHeight = this.options.logo?.()?.box.height ?? 0
-    let pan = lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail)
-    // The pan lifts the Sun and the name together: never past the name's real ink (#747).
-    if (markAbove !== undefined) pan = Math.min(pan, Math.max(0, sun.y - markAbove - top))
+    const alreadyLifted = Math.max(0, (frame[1] - lobbyFrameY(width, height)) * height)
+    let pan = lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail, alreadyLifted)
+    // The pan lifts the Sun and the name together: never past the name's real ink (#747, #779).
+    const topPad = sideRail ? 0 : 14
+    if (markAbove !== undefined) pan = Math.min(pan, Math.max(0, sun.y - markAbove - (top + topPad)))
     return { pan, bottom: sceneBottom - pan }
   }
   private frameForBanner(frame: Readonly<Vec>, places: readonly OrbitPlace[], view: ReturnType<typeof poseView>,
@@ -4690,8 +4869,21 @@ export class Galaxy {
     // A panel open: the name eases up and a little smaller (liftPlacement), and back on close.
     const liftGoal = this.markLift > 0 ? 1 : 0
     // (Not `held`: behind a panel the galaxy holds still, and the name must still glide there.)
-    this.liftShown = this.reduced.matches ? liftGoal : this.liftShown + (liftGoal - this.liftShown) * (1 - Math.exp(-Math.max(0, elapsed) / 0.16))
-    if (Math.abs(this.liftShown - liftGoal) < 0.002) this.liftShown = liftGoal
+    if (this.reduced.matches) {
+      this.liftShown = liftGoal
+      this.liftSpring = c2Rest(liftGoal)
+    } else {
+      let ls = this.liftSpring ?? c2Rest(this.liftShown)
+      if (Math.abs(ls.value - this.liftShown) > 1e-3) ls = c2Rest(this.liftShown)
+      if (c2Settled(ls, liftGoal, 0.001, 0.004)) {
+        this.liftShown = liftGoal
+        this.liftSpring = c2Rest(liftGoal)
+      } else {
+        ls = c2SpringStep(ls, liftGoal, 7.5, Math.min(0.25, Math.max(0, elapsed)))
+        this.liftShown = Math.max(0, Math.min(1, ls.value))
+        this.liftSpring = ls
+      }
+    }
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
@@ -4969,10 +5161,13 @@ export class Galaxy {
     // So does an ease still waiting for the tap's finger to lift (pendingEase), so it does not undo the
     // turn the view followed while the finger was down.
     const ease = this.returnTo
-    if (followTurn !== 0 && ease?.framing) { ease.from.yaw += followTurn; ease.to.yaw += followTurn }
+    if (followTurn !== 0 && ease?.framing) {
+      ease.from.yaw += followTurn; ease.to.yaw += followTurn
+      if (ease.spring) ease.spring.yaw.value += followTurn
+    }
     if (followTurn !== 0 && this.pendingEase) this.pendingEase = { ...this.pendingEase, yaw: this.pendingEase.yaw + followTurn }
     // Returning to the fresh-load view after leaving a world writes the view itself.
-    if (this.stepReturn()) return
+    if (this.stepReturn(elapsed)) return
     // A flight or the settle round a chosen world writes the view itself; adopt() hands it over.
     this.adopt()
     // Left alone, the view drifts very slowly round, aim and view together.
