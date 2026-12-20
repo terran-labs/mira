@@ -415,6 +415,16 @@ function onChain(c: Chain, x: number, z: number) {
   // vertex along a bend. On a flank those creases read as an even comb of folds, so blend
   // the segments within CHAIN_BLEND of the nearest with a polynomial smooth minimum.
   const nearestD = Math.sqrt(best)
+  let second = Infinity, ties = 0
+  for (let k = 0; k < count; k++) {
+    const dk = segmentDistances[k]
+    if (dk === best) { if (++ties > 1) second = best }
+    else if (dk < second) second = dk
+  }
+  if (!(Math.sqrt(second) - nearestD < CHAIN_BLEND)) {
+    nearest.d = nearestD; nearest.s = s; nearest.side = side; nearest.lean = lean
+    return nearest
+  }
   let d = nearestD, self = false
   for (let k = 0; k < count; k++) {
     if (!self && segmentDistances[k] === best) { self = true; continue }
@@ -1022,7 +1032,9 @@ export function makeGlacialLandform(seed: number, frame?: SierraBasinFrame, stre
       // checked again across the closing point of a closed range.
       const fs = c.features
       const station = c.closed ? ((bend % length) + length) % length : bend
-      for (const base of c.closed ? [station, station - length, station + length] : [station]) {
+      // Three images of the station on a closed range, one on an open one: no array per sample.
+      for (let image3 = c.closed ? -1 : 0; image3 <= (c.closed ? 1 : 0); image3++) {
+        const base = station + image3 * length
         let lo = 0, hi = fs.length
         while (lo < hi) { const mid = (lo + hi) >> 1; if (fs[mid].at < base - 230) lo = mid + 1; else hi = mid }
         for (let q = lo; q < fs.length && fs[q].at <= base + 230; q++) {
