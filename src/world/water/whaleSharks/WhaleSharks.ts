@@ -302,6 +302,15 @@ export class WhaleSharks {
   mapPositions(fi: number) {
     return familyPositions(this.lastPlan, fi, this.clock.t, this.curiousAt.get(fi) ?? null)
   }
+  /** Live physics pose, including the room's curious visit target. */
+  encounterPose(fi: number, mi: number, out: WhaleSharkPose): WhaleSharkPose | null {
+    if (!this.lastPlan.families[fi]?.members[mi]) return null
+    return whaleSharkPose(this.lastPlan, fi, mi, this.physicsTime(), out, this.curiousAt.get(fi) ?? null)
+  }
+
+  /** One extra collider interest for the host's active creature encounter. */
+  encounterInterest: { key: number; position: { x: number; y: number; z: number } } | null = null
+
   /** A copy of member `mi` of family `fi`'s pose at room time `t`, for captures and checks. */
   poseAt(fi: number, mi: number, t: number): WhaleSharkPose {
     return { ...whaleSharkPose(this.lastPlan, fi, mi, t, newPose(), null) }
@@ -433,16 +442,22 @@ export class WhaleSharks {
         for (let mi = 0; mi < fam.members.length; mi++) {
           const p = whaleSharkPose(plan, fi, mi, t, this.pose, this.curiousAt.get(fi) ?? null)
           const d = Math.hypot(wrapDelta(eye.x, p.x, plan.size), p.y - eye.y, wrapDelta(eye.z, p.z, plan.size))
-          if (d < BODY_REACH) this.drawn.push({ fi, mi, dist: d })
+          const interest = this.encounterInterest
+          const forBot = interest?.key === sharkKey(fi, mi) && Math.hypot(
+            wrapDelta(interest.position.x, p.x, plan.size), p.y - interest.position.y,
+            wrapDelta(interest.position.z, p.z, plan.size),
+          ) < 40
+          if (forBot || d < BODY_REACH) this.drawn.push({ fi, mi, dist: forBot ? -1 : d })
         }
       }
       this.drawn.sort((p, q) => p.dist - q.dist || p.fi - q.fi || p.mi - q.mi)
-      for (const { fi, mi } of this.drawn) {
+      for (const { fi, mi, dist } of this.drawn) {
         const m = plan.families[fi].members[mi]
         const p = whaleSharkPose(plan, fi, mi, t, this.pose, this.curiousAt.get(fi) ?? null)
         // Bodies live at the eye's image of the shark, as the drawing does.
-        const dx = wrapDelta(eye.x, p.x, plan.size), dz = wrapDelta(eye.z, p.z, plan.size)
-        p.x = eye.x + dx; p.z = eye.z + dz
+        const image = dist === -1 ? this.encounterInterest?.position ?? eye : eye
+        const dx = wrapDelta(image.x, p.x, plan.size), dz = wrapDelta(image.z, p.z, plan.size)
+        p.x = image.x + dx; p.z = image.z + dz
         if (!bodies.place({ family: fi, member: mi, adult: m.adult, length: m.length }, p)) break
       }
     }

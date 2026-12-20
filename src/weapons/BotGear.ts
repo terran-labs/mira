@@ -5,6 +5,7 @@ import type { CordWire, YoinkWire } from '../../shared/protocol'
 import type { Game } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { BotGearAction, BotGearOption } from '../bots/gear'
+import type { CreatureTarget, CreatureTow } from '../bots/play/CreatureEncounter'
 import { Bungee, type BungeeHooks } from './bungee/Bungee'
 import { noseWorld } from './nose'
 import { Yoink, type YoinkHooks } from './yoink/Yoink'
@@ -55,16 +56,18 @@ export class BotGear {
   /** Metres above the target's centre to aim at (see BotGearAction.aimUp). */
   private aimUp = 0
   private slack = false
+  private creatureShot: { key: number; fired: boolean } | null = null
 
   constructor(private readonly game: Game, readonly id: number, readonly vehicle: Vehicle, private readonly hooks: BotGearHooks) {
     const common = {
       self: () => id, vehicleOf: hooks.vehicleOf, owns: hooks.owns,
       lagOf: hooks.lagOf, wrapSize: hooks.wrapSize, control: () => this.control,
     }
+    const requiredMover = () => this.creatureShot?.key
+    const movers = botWhaleSharkMovers(requiredMover)
     this.bungee = new Bungee(game, {
       ...common, idOfBody: hooks.idOfBody, now: hooks.now, surface: hooks.surface,
-      // Bots do not grapple whale sharks (#717): their hook passes through every one.
-      movers: () => botWhaleSharkMovers,
+      movers: () => movers, requiredMover,
       reportInterval: 0.5,
       inHand: () => this.selected === 'bungee', send: cord => hooks.sendCord(id, cord), cue: hooks.cue,
       severedBy: hooks.severedBy,
@@ -83,7 +86,7 @@ export class BotGear {
   act(action: BotGearAction): void {
     if (action.phase === 'cancel') { this.cancel(); return }
     if (!this.valid(this.vehicle) || !this.valid(action.target)) { this.cancel(); return }
-    if (this.selected !== action.gear) this.cancel()
+    if (this.creatureShot || this.selected !== action.gear) this.cancel()
     this.selected = action.gear
     this.target = action.target
     this.aimUp = action.aimUp ?? 0
@@ -94,6 +97,35 @@ export class BotGear {
     if (action.gear === 'bungee' && action.phase === 'release') this.bungee.letGo()
     if (action.gear === 'pester' && action.phase === 'press' && this.game.time >= this.nextPester) {
       if (this.hooks.launchPester(this.id, action.target, this.control.direction)) this.nextPester = this.game.time + pesterCooldown.value
+    }
+  }
+
+  tryCreatureTow(tail: NonNullable<CreatureTarget['tail']>): CreatureTow | null {
+    if (!bungeeAllowed.value || this.active || this.creatureShot || !this.valid(this.vehicle)) return null
+    const from = noseWorld(this.vehicle, this.aimFromScratch)
+    const wrap = this.hooks.wrapSize()
+    const nearest = (value: number, ref: number) => wrap ? value - Math.round((value - ref) / wrap) * wrap : value
+    const dx = nearest(tail.position.x, from.x) - from.x
+    const dy = tail.position.y - from.y
+    const dz = nearest(tail.position.z, from.z) - from.z
+    const distance = Math.hypot(dx, dy, dz)
+    if (!Number.isFinite(distance) || distance < 0.1 || distance > bungeeLength.value) return null
+
+    const shot = this.creatureShot = { key: tail.key, fired: false }
+    this.selected = 'bungee'
+    this.target = null
+    this.control.direction[0] = dx / distance
+    this.control.direction[1] = dy / distance
+    this.control.direction[2] = dz / distance
+    this.control.fire = true
+    return {
+      state: () => {
+        if (this.creatureShot !== shot || !bungeeAllowed.value) return 'off'
+        const cord = this.bungee.mine
+        if (cord?.mover?.key === shot.key && !cord.hook) return 'attached'
+        return !shot.fired || cord?.hook ? 'pending' : 'off'
+      },
+      release: () => { if (this.creatureShot === shot) this.cancel() },
     }
   }
 
@@ -141,6 +173,10 @@ export class BotGear {
     if (selected && !isBotGearAllowed(selected)) this.cancel()
     if (this.target) this.aim()
     this.bungee.fixedUpdate(dt)
+    if (this.creatureShot) {
+      this.creatureShot.fired = true
+      this.control.fire = false
+    }
     this.yoink.fixedUpdate(dt)
     this.red.fixedUpdate(dt)
   }
@@ -149,6 +185,7 @@ export class BotGear {
 
   cancel(): void {
     this.control.fire = false
+    this.creatureShot = null
     this.selected = null
     this.target = null
     this.slack = false
@@ -164,6 +201,7 @@ export class BotGear {
    */
   reset(): void {
     this.control.fire = false
+    this.creatureShot = null
     this.selected = null
     this.target = null
     this.slack = false

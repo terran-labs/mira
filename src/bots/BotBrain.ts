@@ -15,7 +15,7 @@ import { roadWaypoint, type RoadTerrain, type RoadPoint } from './navigation'
 import type { Mind } from './mind/Mind'
 import { SolidAvoidBuffer, solidAvoidMargin } from './mind/obstacleSteer'
 import { GROUND_PROFILE } from './pilot/ground'
-import type { Navigator } from './pilot/types'
+import type { DriveGoal, Navigator, Pilot } from './pilot/types'
 import { hashString, seededRandom } from './random'
 import { gameGear, intercept as interceptSkill, ramming, skill } from './skills'
 import { interceptPoint, pincerOffset } from './tactics'
@@ -84,6 +84,16 @@ export type BrainDirective =
 
 export class BotBrain implements System {
   directive: BrainDirective | null = null
+  encounterPilot: Pilot | null = null
+  creatureGoal: DriveGoal | null = null
+  private drivingCreatureGoal = false
+
+  get freeForCreature(): boolean {
+    return this.vehicle.kind === 'hovercraft' && this.encounterPilot !== null && !this.remote &&
+      !this.directive && !this.raceGoal && !this.match && !this.holdRecovery &&
+      this.trouble.stuck < 3 && this.trouble.flipped === 0 &&
+      p.canDrive.value && p.topThrottle.value > 0
+  }
   /** Seconds this brain has run: the clock directives count against. */
   clock = 0
   /** While true the old self-rescue (a teleport to a pad) waits: someone is coming to help. */
@@ -458,7 +468,7 @@ export class BotBrain implements System {
   fixedUpdate(dt: number) {
     if (this.remote) { this.clearZorb(); this.gear?.cancel(); return }
     this.drive(dt)
-    this.gear?.step(dt, this.target, this.vehicle.input, this.mayUseGear(), p.canDrive.value)
+    if (!this.drivingCreatureGoal) this.gear?.step(dt, this.target, this.vehicle.input, this.mayUseGear(), p.canDrive.value)
   }
   private clearZorb(): void {
     this.zorbUntil = 0
@@ -625,6 +635,21 @@ export class BotBrain implements System {
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.
     if (this.targetTime >= 2 || !this.target?.body.isValid()) { this.selectTarget(); this.targetTime = 0 }
     const canDrive = p.canDrive.value, canMove = canDrive && p.topThrottle.value > 0
+    const creature = this.creatureGoal
+    if (creature && this.freeForCreature && this.encounterPilot) {
+      if (!this.drivingCreatureGoal) { this.clearZorb(); this.gear?.cancel(); this.mind?.reset() }
+      this.drivingCreatureGoal = true
+      const status = this.encounterPilot.drive(creature, input, dt)
+      input.y *= p.topThrottle.value
+      this.immobileTime = status.stuckFor
+      this.flippedTime = status.flipped ? dt : 0
+      return
+    }
+    if (this.drivingCreatureGoal) {
+      this.drivingCreatureGoal = false
+      this.mind?.reset()
+      this.moodTime = 0
+    }
     // A rescue under way (a 'control' directive) outranks a race: a tow is not dropped mid-pull.
     if (this.directive?.kind === 'control' && this.mind && canMove && this.steerByDirective(dt, input)) return
     if (this.raceGoal && this.mind && canMove) {
