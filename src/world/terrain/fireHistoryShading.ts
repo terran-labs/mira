@@ -29,7 +29,7 @@ type Node = any
 /** Strength of Fire's history layer: 0 keeps today's ground; 1 replaces the old veins with the history in full. */
 export const terrainFireHistory = defineParam({
   group: 'Terrain', scope: 'client', default: 0, min: 0, max: 1, step: 0.01,
-  id: 'terrain.fireHistory', label: 'Fire: eruption history in the ground (trial)',
+  id: 'terrain.fireHistory', label: 'Volcanic eruption history in the ground (trial)',
 })
 
 /** Deposit colours (sRGB hex). Ash is the only light one; glass and basalt read as two different blacks. */
