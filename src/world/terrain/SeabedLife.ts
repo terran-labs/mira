@@ -3108,9 +3108,17 @@ export class SeabedLife implements System {
       // Chimneys share cobbleMat and exact stone vertex attributes with seabed-cobbles.
       yield this.chimneys.mesh
       for (const mesh of this.ensureWarmMeshes()) yield mesh
+      if (thermalVents.value > 0 && !isGlacialBasin(data)) {
+        for (const mesh of this.ventFauna.precompileMeshes()) yield mesh
+      }
       return
     }
-    if (this.sites.length > 0) yield this.chimneys.mesh
+    if (this.sites.length > 0) {
+      yield this.chimneys.mesh
+      if (thermalVents.value > 0) {
+        for (const mesh of this.ventFauna.precompileMeshes()) yield mesh
+      }
+    }
     const seen = new Set<string>()
     for (const entry of this.patches) {
       if (seen.has(entry.mesh.name)) continue
