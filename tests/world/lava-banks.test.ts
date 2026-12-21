@@ -110,8 +110,8 @@ describe('the rolling field', () => {
     field.setSources(sources)
     params.set(lavaBankStyle.def.id, 1)
     const whole = field.update(0, 0, 1)
-    // The initial upload populates both resolutions in the one terrain fragment binding.
-    expect(field.texture.image.depth).toBe(2)
+    // The initial upload populates both bank resolutions in the shared 3-layer array binding (layer 2 holds optional Fire history, #685/#772).
+    expect(field.texture.image.depth).toBe(3)
     expect([...field.texture.layerUpdates]).toEqual([0, 1])
     field.texture.clearLayerUpdates()
     expect(field.update(1, 1, 1)).toBe(0)
@@ -140,7 +140,7 @@ describe('the rolling field', () => {
     field.setSources(sources)
     params.set(lavaBankStyle.def.id, 1)
     const layerLen = 256 * 256 * 4
-    const gpuMirror = new Uint16Array(layerLen * 2)
+    const gpuMirror = new Uint16Array(layerLen * field.texture.image.depth)
     let uploadedBytes = 0
     let lastVersion = -1
     const fakeTex = { id: 'bank-array' }
