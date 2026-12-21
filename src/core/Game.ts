@@ -1706,7 +1706,7 @@ export class Game {
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
         const submit = () => {
           drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
-          if (!this.postChain && (this.holdDraws || this.applyingQuality)) warmRideHullDirectFallback(this.renderer)
+          if (!this.postChain && !vehicleRoot) warmRideHullDirectFallback(this.renderer)
         }
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
           if (batch) batch.run(discover, submit)
@@ -2320,10 +2320,7 @@ export class Game {
     for (const system of this.systems) system.prepareCoveredDraw?.()
     for (const system of this.systems) system.prepareWorldDraw?.()
     if (phase === 'catch-up') {
-      batch.run(true, () => {
-        drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
-        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
-      })
+      batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
       if (batch.pendingCount === 0) return null
       recordStartupPhase('frame 1 straggler pipelines requested asynchronously', start, `${batch.pendingCount} pipelines`)
       return batch.ready().then(ok => {
@@ -2349,19 +2346,13 @@ export class Game {
       const masks = omit.map(o => o.layers.mask)
       for (const o of omit) o.layers.disableAll()
       try {
-        batch.run(true, () => {
-          drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
-          if (!this.postChain && groupIndex === 0) warmRideHullDirectFallback(this.renderer)
-        })
+        batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
       } finally {
         for (let i = 0; i < omit.length; i++) omit[i].layers.mask = masks[i]
       }
     }
     if (activeGroups.length <= 1) {
-      batch.run(true, () => {
-        drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
-        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
-      })
+      batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
       if (!batch.needsConfirmation) return null
       recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start)
       return batch.ready().then(ok => {
