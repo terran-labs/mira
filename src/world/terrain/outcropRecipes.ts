@@ -44,16 +44,16 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { HERO_CLIFF_SKIRT_LOCAL_Y } from './heroCliffKit'
-import { homeIn, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
+import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
-import { sierraWildlifeClear } from './forestLayout'
+import { freshwaterLakesOf, isMultiLakeWorld, sierraWildlifeClear } from './forestLayout'
 import {
   OUTCROP_ARCHETYPES,
   type OutcropArchetype, type OutcropMaterialBundle as CoreOutcropMaterialBundle,
   type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import { hasGlacialLandform } from './worldTraits'
+import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
 
@@ -660,22 +660,55 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   const seed = subSeed(data.seed, 7629)
   const size = data.size
   const half = size * 0.5
-  const frame = sierraBasinFrame(data)
+  const basinMode = usesGlacialBasinPasses(data)
+  const multiLake = !basinMode && isMultiLakeWorld(data)
+  const freshwaterLakes = multiLake ? freshwaterLakesOf(data) : []
+  const basinFrame = basinMode ? sierraBasinFrame(data) : undefined
+  const faunaFrame = basinFrame ?? multiLakeFaunaFrame(data, sampler)
   const top = zoneTop(data)
   const treeLineCeiling = top * ZONE_BANDS.krummholz
   const treeClear = buildTreeGrid(data.trees, size)
-  const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(frame, g))
+  const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(faunaFrame, g))
   const caverns = data.caverns ?? []
   const out: TerrainOutcropping[] = []
   const assemblyIds: number[] = []
   const normal = { x: 0, y: 1, z: 0 }
 
-  const padMinDist = Math.max(frame.pad.keepOut + 15, frame.pad.radius)
-  const viewEye = frame.view.eye
-  const viewDirX = frame.view.dirX, viewDirZ = frame.view.dirZ
+  const primaryLake = freshwaterLakes.find(l => l.primary) ?? freshwaterLakes[0]
+  const pad = basinFrame ? basinFrame.pad : faunaFrame.pad
+  const padMinDist = Math.max(pad.keepOut + 15, pad.radius)
+  const lakeC = basinFrame
+    ? basinFrame.lake.centre
+    : (primaryLake ? { x: primaryLake.x, z: primaryLake.z } : faunaFrame.lake.centre)
+  let viewEye: { x: number; z: number }
+  let viewDirX: number
+  let viewDirZ: number
+  if (basinFrame) {
+    viewEye = basinFrame.view.eye
+    viewDirX = basinFrame.view.dirX
+    viewDirZ = basinFrame.view.dirZ
+  } else {
+    viewEye = { x: pad.x, z: pad.z }
+    const vdx = wrapDelta(pad.x, lakeC.x, size)
+    const vdz = wrapDelta(pad.z, lakeC.z, size)
+    const vLen = Math.hypot(vdx, vdz) || 1
+    viewDirX = vdx / vLen
+    viewDirZ = vdz / vLen
+  }
   const viewRightX = -viewDirZ, viewRightZ = viewDirX
-  const lakeC = frame.lake.centre
+  const spawns = data.layout.spawns
   let nextAssemblyId = 1
+
+  /** True when point `(px, pz)` at ground height `h` sits dry above any freshwater lake surface. */
+  function isDryPoint(px: number, pz: number, h: number): boolean {
+    if (!Number.isFinite(h) || h < 2.2) return false
+    for (let li = 0; li < freshwaterLakes.length; li++) {
+      const fl = freshwaterLakes[li]
+      const d = Math.hypot(wrapDelta(px, fl.x, size), wrapDelta(pz, fl.z, size))
+      if (d < fl.radius + 4 && h < fl.elevation + 2.2) return false
+    }
+    return true
+  }
 
   function tryPlace(
     rawX: number, rawZ: number,
@@ -693,11 +726,18 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const radius = Math.max(sx, sz) * 1.12
 
     // Keep clear of spawn pad (+15 m beyond keepOut, and clear of the full 53 m arrival shelf).
-    if (Math.hypot(wrapDelta(x, frame.pad.x, size), wrapDelta(z, frame.pad.z, size)) < padMinDist + radius) return null
-    // Keep foreground eye, inlet and pad-to-lake sightline corridor clean.
-    if (Math.hypot(wrapDelta(x, frame.nearShore.x, size), wrapDelta(z, frame.nearShore.z, size)) < 36 + radius) return null
-    if (Math.hypot(wrapDelta(x, frame.inlet.x, size), wrapDelta(z, frame.inlet.z, size)) < 38 + radius) return null
-    if (!sierraWildlifeClear(x, z, radius + 4, frame)) return null
+    if (Math.hypot(wrapDelta(x, pad.x, size), wrapDelta(z, pad.z, size)) < padMinDist + radius) return null
+    if (multiLake) {
+      for (let si = 0; si < spawns.length; si++) {
+        if (Math.hypot(wrapDelta(x, spawns[si].x, size), wrapDelta(z, spawns[si].z, size)) < padMinDist + radius) return null
+      }
+      if (Math.hypot(wrapDelta(x, faunaFrame.inlet.x, size), wrapDelta(z, faunaFrame.inlet.z, size)) < 28 + radius) return null
+    } else if (basinFrame) {
+      // Keep foreground eye, inlet and pad-to-lake sightline corridor clean.
+      if (Math.hypot(wrapDelta(x, basinFrame.nearShore.x, size), wrapDelta(z, basinFrame.nearShore.z, size)) < 36 + radius) return null
+      if (Math.hypot(wrapDelta(x, basinFrame.inlet.x, size), wrapDelta(z, basinFrame.inlet.z, size)) < 38 + radius) return null
+      if (!sierraWildlifeClear(x, z, radius + 4, basinFrame)) return null
+    }
 
     // Keep clear of every animal home & foraging reach.
     for (const h of animalHomes) {
@@ -743,18 +783,20 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
 
     const centerY = sampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(centerY) || centerY < minY || centerY > maxY) return null
+    if (!isDryPoint(x, z, centerY)) return null
     if (normal.y < minNy || normal.y > maxNy) return null
 
     // Full 8-point perimeter check at the TRUE outer skirt rim (1.06x for normalized [-1..1] hero
     // cliff monoliths, 1.26x for flared procedural hillside outcrops): guarantees dry land (zero
-    // water overlap) & zero exposed bottom edge even on steep 55-deg flanks.
+    // water overlap with sea or any elevated inland lake) & zero exposed bottom edge even on steep flanks.
     let footMinY = centerY
     let footMaxY = centerY
     const footR = Math.max(sx, sz) * (archetype <= 1 ? 1.06 : 1.26)
     for (let k = 0; k < COMPASS.length; k++) {
       const [dx, dz] = COMPASS[k]
-      const h = sampler.heightAt(x + dx * footR, z + dz * footR)
-      if (!Number.isFinite(h) || h < 2.2) return null
+      const rx = x + dx * footR, rz = z + dz * footR
+      const h = sampler.heightAt(rx, rz)
+      if (!isDryPoint(rx, rz, h)) return null
       if (h < footMinY) footMinY = h
       if (h > footMaxY) footMaxY = h
     }
@@ -845,6 +887,9 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   // --- Band A: Contiguous opening-view Yosemite cliff-wall assemblies across the lake ---
   // Compose interlocking 3-to-5-slab sheer walls along left, center, and right far-shore massifs.
   const wallAngles = [-0.66, -0.34, -0.06, 0.26, 0.58, -0.82, 0.78]
+  const wallMinY = multiLake ? (primaryLake?.elevation ?? 10) + 18 : 32
+  const wallMinNy = multiLake ? 0.36 : 0.44
+  const wallMaxNy = multiLake ? 0.90 : 0.86
   let bandACount = 0
   for (let i = 0; i < wallAngles.length && bandACount < 22; i++) {
     const bits = hash2(i, 101, seed)
@@ -852,24 +897,47 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const ca = Math.cos(ang), sa = Math.sin(ang)
     const rx = viewDirX * ca + viewRightX * sa
     const rz = viewDirZ * ca + viewRightZ * sa
-    const startD = 250 + unit(bits, 6) * 65
+    const startD = (multiLake ? 190 : 250) + unit(bits, 6) * 65
     for (let dist = startD; dist <= 860; dist += 24) {
       const px = viewEye.x + rx * dist
       const pz = viewEye.z + rz * dist
       const h = sampler.heightAndNormalAt(px, pz, normal)
-      if (h < 32 || h > top * 0.68 || normal.y < 0.44 || normal.y > 0.86) continue
+      if (h < wallMinY || h > top * 0.72 || normal.y < wallMinNy || normal.y > wallMaxNy) continue
       const yaw = Math.atan2(-rx, -rz) + (unit(bits, 22) - 0.5) * 0.32
       const wingPairs: 1 | 2 = i < 3 ? 2 : 1
-      const added = placeWallAssembly(px, pz, yaw, bits, wingPairs, 28, top * 0.72)
+      const added = placeWallAssembly(px, pz, yaw, bits, wingPairs, wallMinY - 4, top * 0.74)
       if (added > 0) {
         bandACount += added
         break
       }
     }
   }
+  // On multi-lake worlds, also frame steep mountain backdrops behind secondary distributed lakes/tarns.
+  if (multiLake && freshwaterLakes.length > 1) {
+    let secAdded = 0
+    for (let li = 0; li < freshwaterLakes.length && secAdded < 14; li++) {
+      const fl = freshwaterLakes[li]
+      if (fl.primary || fl.radius < 45) continue
+      for (let a = 0; a < 8 && secAdded < 14; a++) {
+        const bits = hash2(li * 19 + a, 211, seed)
+        const ang = (a / 8) * TAU + (unit(bits, 0) - 0.5) * 0.35
+        const rx = Math.cos(ang), rz = Math.sin(ang)
+        for (let dist = fl.radius + 55; dist <= fl.radius + 260; dist += 28) {
+          const px = fl.x + rx * dist
+          const pz = fl.z + rz * dist
+          const h = sampler.heightAndNormalAt(px, pz, normal)
+          if (h < fl.elevation + 20 || h > top * 0.74 || normal.y < 0.36 || normal.y > 0.90) continue
+          const yaw = Math.atan2(-rx, -rz)
+          const added = placeWallAssembly(px, pz, yaw, bits, 1, fl.elevation + 14, top * 0.74)
+          if (added > 0) { secAdded += added; break }
+        }
+      }
+    }
+  }
 
   // --- Band B: Near-valley framing hillside shelves & treeline bastions around the opening lake ---
   const nearTarget = Math.min(OUTCROP_MAX_INSTANCES, out.length + 14)
+  const nearMinY = multiLake ? (primaryLake?.elevation ?? 10) + 4.5 : 6.0
   for (let i = 0; i < 42 && out.length < nearTarget; i++) {
     const bits = hash2(i, 404, seed)
     const ang = Math.atan2(viewDirZ, viewDirX) + (unit(bits, 0) - 0.5) * 2.5
@@ -883,7 +951,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     for (let s = 0; s < 7; s++) {
       const rOff = s === 0 ? 0 : 7 + s * 3.5
       const aOff = s * 2.39996 + unit(bits, 14) * TAU
-      if (tryPlace(baseX + Math.cos(aOff) * rOff, baseZ + Math.sin(aOff) * rOff, 2, sx, sy, sz, yaw, 6.0, 82, 0.54, 0.94, true)) break
+      if (tryPlace(baseX + Math.cos(aOff) * rOff, baseZ + Math.sin(aOff) * rOff, 2, sx, sy, sz, yaw, nearMinY, Math.max(82, nearMinY + 75), 0.54, 0.94, true)) break
     }
   }
 
@@ -923,7 +991,9 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
 
         const roll = unit(bits, 4)
         let placed = false
-        if (h >= 38 && normal.y >= 0.44 && normal.y <= 0.88) {
+        const towerMaxY = multiLake ? 165 : 135
+        const shelfMaxY = multiLake ? 115 : 88
+        if (h >= 38 && normal.y >= (multiLake ? 0.36 : 0.44) && normal.y <= (multiLake ? 0.90 : 0.88) && (!multiLake || roll >= 0.36 || h > shelfMaxY)) {
           // Compose interlocking 3-slab sheer cliff assemblies on major far-side massifs, plus bold monoliths.
           if (pass === 0 && farWallAssemblies < 10 && roll < 0.34 && out.length <= OUTCROP_MAX_INSTANCES - 3) {
             if (placeWallAssembly(px, pz, yaw, bits, 1, 34, top * 0.74) > 0) {
@@ -936,20 +1006,20 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
             const sy = arch === 0 ? lerp(32, 58, unit(bits, 8)) : lerp(26, 48, unit(bits, 8))
             const sx = arch === 0 ? lerp(17, 27, unit(bits, 14)) : lerp(17, 26, unit(bits, 14))
             const sz = sx * lerp(0.76, 1.04, unit(bits, 18))
-            placed = Boolean(tryPlace(px, pz, arch, sx, sy, sz, yaw, 34, top * 0.74, 0.46, 0.88, false))
+            placed = Boolean(tryPlace(px, pz, arch, sx, sy, sz, yaw, 34, top * 0.74, multiLake ? 0.38 : 0.46, multiLake ? 0.90 : 0.88, false))
           }
-        } else if (h >= 16 && h <= 135 && normal.y >= 0.50 && normal.y <= 0.92 && roll < 0.55) {
+        } else if (h >= 16 && h <= towerMaxY && normal.y >= 0.50 && normal.y <= 0.92 && roll < 0.55) {
           // Mid-elevation treeline shoulders: craggy cliff towers & talus bastions (solid when drivable).
           const sx = lerp(13.5, 22.5, unit(bits, 8))
           const sy = lerp(15.0, 26.0, unit(bits, 14))
           const sz = sx * lerp(0.62, 0.90, unit(bits, 18))
-          placed = Boolean(tryPlace(px, pz, 3, sx, sy, sz, yaw, 15, 135, 0.50, 0.92, true))
-        } else if (h >= 6.0 && h <= 88 && normal.y >= 0.56 && normal.y <= 0.96) {
+          placed = Boolean(tryPlace(px, pz, 3, sx, sy, sz, yaw, 15, towerMaxY, 0.50, 0.92, true))
+        } else if (h >= 6.0 && h <= shelfMaxY && normal.y >= 0.56 && normal.y <= 0.96) {
           // Lower-to-mid forested hillsides & valley slopes: drivable hogback granite shelves.
           const sx = lerp(10.0, 17.5, unit(bits, 8))
           const sy = lerp(7.5, 13.0, unit(bits, 14))
           const sz = sx * lerp(0.58, 0.85, unit(bits, 18))
-          placed = Boolean(tryPlace(px, pz, 2, sx, sy, sz, yaw, 6.0, 88, 0.56, 0.96, true))
+          placed = Boolean(tryPlace(px, pz, 2, sx, sy, sz, yaw, 6.0, shelfMaxY, 0.56, 0.96, true))
         }
         if (placed) break
       }

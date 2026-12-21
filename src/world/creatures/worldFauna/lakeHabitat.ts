@@ -126,7 +126,7 @@ function findDeepPatch(
   const dx = lake.centre.x - inlet.x, dz = lake.centre.z - inlet.z
   const len = Math.hypot(dx, dz) || 1
   const px = -dz / len, pz = dx / len
-  for (const f of [0.22, 0.36, 0.50, 0.64, 0.78]) {
+  for (const f of [0.22, 0.36, 0.50, 0.64, 0.78, 0.92, 1.0]) {
     for (const side of [0, 8, -8, 15, -15]) {
       const at = { x: inlet.x + dx * f + px * side, z: inlet.z + dz * f + pz * side }
       if (ok(at)) return at
@@ -229,7 +229,7 @@ export function resolveFreshwaterHabitat(
   swimCenter: Vec2XZ | undefined,
   supplied?: FreshwaterHabitatAnchors,
 ): ResolvedFreshwaterHabitat {
-  const frameWaterY = (frame.lake as { waterY?: number }).waterY
+  const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
   const waterY = supplied?.waterY !== undefined && Number.isFinite(supplied.waterY)
     ? supplied.waterY
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
@@ -282,6 +282,10 @@ export function resolveFreshwaterHabitat(
       land, frame, waterY, 2.0, 6.8,
       [[-8, -32], [10, -34], [-12, -40], [8, -44], [0, -48], [14, -30]],
       used, 10,
+    ) ?? findDeepPatch(
+      land, frame, waterY, 1.4, 4.2,
+      [[-6, -24], [6, -24], [0, -30]],
+      used, 6,
     )
     if (spot) {
       otterHome = { x: spot.x, z: spot.z, radius: 7.5 }
@@ -349,8 +353,12 @@ export function resolveFreshwaterHabitat(
     land, frame, waterY, 1.5, 5.5,
     [[2, -46], [-12, -48], [16, -44], [0, -56]],
     used, 9,
+  ) ?? findDeepPatch(
+    land, frame, waterY, 1.2, 3.6,
+    [[0, -28], [6, -32], [-6, -32]],
+    used, 5,
   )
-  const loonHome = loonSpot ? { x: loonSpot.x, z: loonSpot.z, radius: 9.0 } : undefined
+  const loonHome = loonSpot ? { x: loonSpot.x, z: loonSpot.z, radius: frame.lake.radius < 60 ? 5.5 : 9.0 } : undefined
 
   return {
     waterY,
@@ -534,7 +542,7 @@ export function evaluateRiverOtterPose(
   const surfY = surface(x, z)
   const sY = Number.isFinite(surfY) ? surfY : 0
   const floorY = land(x, z)
-  const fY = Number.isFinite(floorY) ? floorY : -2.2
+  const fY = Number.isFinite(floorY) ? floorY : sY - 2.2
 
   // Undulating underwater swim depth: weaves over and under log elevation while staying clear of the bed.
   const swimDepth = 1.15 + 0.55 * Math.sin(theta * 2.0 + 0.8)
@@ -555,7 +563,7 @@ export function evaluateRiverOtterPose(
       const targetX = guest.x + Math.cos(orbitA) * 2.9
       const targetZ = guest.z + Math.sin(orbitA) * 2.9
       const targetFloor = land(targetX, targetZ)
-      const targetY = clamp(guest.y + 0.4, (Number.isFinite(targetFloor) ? targetFloor : -3) + 0.45, sY - 0.45)
+      const targetY = clamp(guest.y + 0.4, (Number.isFinite(targetFloor) ? targetFloor : sY - 3) + 0.45, sY - 0.45)
       x = lerp(x, targetX, curiousBlend * 0.55)
       z = lerp(z, targetZ, curiousBlend * 0.55)
       y = lerp(y, targetY, curiousBlend * 0.55)
@@ -705,7 +713,7 @@ export function evaluateDivingLoonPose(
   const surfY = surface(x, z)
   const sY = Number.isFinite(surfY) ? surfY : 0
   const floorY = land(x, z)
-  const fY = Number.isFinite(floorY) ? floorY : -3.0
+  const fY = Number.isFinite(floorY) ? floorY : sY - 3.0
 
   // Dive down cleanly ~1.8 m below surface while keeping 0.55 m clearance above the lake bed.
   const deepY = Math.max(fY + 0.55, sY - 2.1)

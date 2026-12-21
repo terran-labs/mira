@@ -223,6 +223,29 @@ describe('Production Hybrid Hero Cliff Kit (#762)', () => {
           }
         }
       }
+
+      // Alpine rev 2 multi-lake world also upgrades cleanly to Hybrid Hero Cliffs within <= 4 draws & <= 14k mobile tris.
+      const rev2Data = generateTerrain(373048, { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, landlocked: 0 })
+      const rev2Sampler = new HeightSampler(rev2Data)
+      const rev2Scene = new THREE.Scene()
+      const rev2Sys = new TerrainOutcroppings(rev2Scene, fakeWorld, rev2Sampler, camera, DEFAULT_OUTCROP_RECIPES, true)
+      try {
+        expect(rev2Sys.active).toBe(true)
+        rev2Sys.applyHeroCliffKit(kit)
+        expect(rev2Sys.stats.heroKitActive).toBe(true)
+        const sp = rev2Data.layout.spawns[0]
+        const prim = rev2Data.inlandLakes!.find(l => l.primary)!
+        camera.position.set(sp.x, rev2Sampler.heightAt(sp.x, sp.z) + 4, sp.z)
+        camera.lookAt(prim.x, prim.surface + 20, prim.z)
+        camera.updateMatrixWorld(true)
+        updateCurve(camera.position, rev2Data.size)
+        rev2Sys.refreshVisibility()
+        expect(rev2Sys.stats.drawCalls).toBeGreaterThan(0)
+        expect(rev2Sys.stats.drawCalls).toBeLessThanOrEqual(4)
+        expect(rev2Sys.stats.visibleTriangles).toBeLessThanOrEqual(14_000)
+      } finally {
+        rev2Sys.dispose()
+      }
     } finally {
       sys.dispose()
       face.geo.dispose()

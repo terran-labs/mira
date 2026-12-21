@@ -6,18 +6,82 @@
 import type { GroupSpec, SpeciesSpec } from '../plan'
 import { sierraBasinFrame, type SierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { defaultTerrainSettings } from '../../terrain/settings'
+import type { TerrainData } from '../../terrain/generate'
+import type { HeightSampler } from '../../terrain/sampler'
+import { freshwaterLakesOf } from '../../terrain/forestLayout'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 
 /**
- * What the fauna reads from the basin frame (sierraBasinFrame.ts). Every home below is a
- * frame-local point, today's fixed coordinates, sent through `toWorld`; at revision 0 the frame
- * is the identity, so every saved world keeps its animals exactly where they were.
+ * What the fauna reads from the basin frame (sierraBasinFrame.ts) or a multi-lake world's
+ * primary pad-side lake (`multiLakeFaunaFrame`). Every home below is a frame-local point,
+ * sent through `toWorld`; at revision 0 the frame is the identity, so every saved world keeps
+ * its animals exactly where they were.
  */
-export type FaunaFrame = Pick<SierraBasinFrame, 'origin' | 'toWorld' | 'toLocal' | 'dirToWorld' | 'pad' | 'inlet' | 'lake'>
+export type FaunaFrame = Pick<SierraBasinFrame, 'origin' | 'toWorld' | 'toLocal' | 'dirToWorld' | 'pad' | 'inlet' | 'lake'> & {
+  /** Settled water surface elevation (m) for this frame's lake (0 on rev 0-1 basin frames). */
+  readonly waterY?: number
+}
 
 let identity: FaunaFrame | undefined
 /** The revision 0 frame: local is world. Built once, by the frame module itself. */
 export function identityFaunaFrame(): FaunaFrame {
   return identity ??= sierraBasinFrame({ seed: 0, settings: { ...defaultTerrainSettings(), alpineRevision: 0 }, size: 2048 })
+}
+
+/**
+ * Build a surface-relative `FaunaFrame` anchored to the primary pad-side freshwater lake on
+ * multi-lake worlds (Alpine rev >= 2), so deer, small shore residents, beaver, otters, pond
+ * turtles, and the diving loon inhabit the real elevated lake shore beside the arrival pad.
+ */
+export function multiLakeFaunaFrame(data: TerrainData, sampler: HeightSampler): FaunaFrame {
+  const lakes = freshwaterLakesOf(data)
+  const primary = lakes.find(l => l.primary) ?? lakes[0]
+  if (!primary) return sierraBasinFrame(data)
+  const size = data.size
+  const sp = data.layout.spawns[0] ?? { x: 0, z: 0, dirX: 0, dirZ: 1 }
+  const dx = wrapDelta(sp.x, primary.x, size)
+  const dz = wrapDelta(sp.z, primary.z, size)
+  const dist = Math.hypot(dx, dz) || 1
+  const ux = dx / dist, uz = dz / dist // unit vector from pad into primary lake (local -z)
+  const rx = -uz, rz = ux              // right-hand tangent along the shore (local +x)
+  const lakeX = sp.x + dx
+  const lakeZ = sp.z + dz
+
+  // Walk from the pad toward the lake center to find the exact dry shoreline crossing.
+  let shoreDist = Math.max(30, dist - primary.radius * 0.72)
+  for (let d = 28; d < dist; d += 2) {
+    if (sampler.heightAt(sp.x + ux * d, sp.z + uz * d) < primary.elevation) {
+      shoreDist = Math.max(28, d - 2)
+      break
+    }
+  }
+  const shoreX = sp.x + ux * shoreDist
+  const shoreZ = sp.z + uz * shoreDist
+  // Local origin sits ~10 m inland from the waterline (between pad and shore) so local z = -10
+  // is the water's edge, local z > -10 is dry meadow, and local z < -10 is open lake water.
+  const originDist = Math.max(26, shoreDist - 10)
+  const originX = wrapCoord(sp.x + ux * originDist, size)
+  const originZ = wrapCoord(sp.z + uz * originDist, size)
+  // Express lake centre & inlet continuously relative to wrapped origin.
+  const lakeRelX = originX + wrapDelta(originX, lakeX, size)
+  const lakeRelZ = originZ + wrapDelta(originZ, lakeZ, size)
+  const shoreRelX = originX + wrapDelta(originX, shoreX, size)
+  const shoreRelZ = originZ + wrapDelta(originZ, shoreZ, size)
+
+  return {
+    origin: { x: originX, z: originZ },
+    waterY: primary.elevation,
+    toWorld: (p) => ({ x: originX + rx * p.x - ux * p.z, z: originZ + rz * p.x - uz * p.z }),
+    dirToWorld: (d) => ({ x: rx * d.x - ux * d.z, z: rz * d.x - uz * d.z }),
+    toLocal: (w) => {
+      const vx = wrapDelta(originX, w.x, size)
+      const vz = wrapDelta(originZ, w.z, size)
+      return { x: vx * rx + vz * rz, z: -(vx * ux + vz * uz) }
+    },
+    pad: { x: sp.x, z: sp.z, dirX: sp.dirX, dirZ: sp.dirZ, radius: 26, keepOut: 26 },
+    inlet: { x: shoreRelX + ux * 8, z: shoreRelZ + uz * 8, flowX: ux, flowZ: uz },
+    lake: { centre: { x: lakeRelX, z: lakeRelZ }, outline: [], radius: primary.radius },
+  }
 }
 
 /** A group's home: its frame-local centre carried into the world, radius unchanged. */

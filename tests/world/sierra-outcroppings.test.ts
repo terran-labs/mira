@@ -29,6 +29,7 @@ import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
+import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
 import {
@@ -325,4 +326,40 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       params.set(qualityProfile.def.id, prevProfile)
     }
   })
+
+  it.each([373048, 1])('frames rev-2 multi-lake walls with Path B Hero Cliffs + Path A hillsides across all 4 quadrants and zero submerged rocks on seed %i', (seed) => {
+    const s = { ...alpineSettings(seed, 2), landlocked: 0 }
+    const data = generateTerrain(seed, s)
+    const sampler = new HeightSampler(data)
+    const lakes = freshwaterLakesOf(data)
+    const primary = lakes.find(l => l.primary)!
+    const items = plantAlpineOutcroppings(data, sampler)
+
+    expect(items.length).toBeGreaterThanOrEqual(80)
+    expect(items.length).toBeLessThanOrEqual(180)
+    const heroCount = items.filter(it => it.archetype <= 1).length
+    const procCount = items.filter(it => it.archetype >= 2).length
+    expect(heroCount, `seed ${seed} Path B Hero Cliff Massifs`).toBeGreaterThanOrEqual(16)
+    expect(procCount, `seed ${seed} Path A hillside outcrops`).toBeGreaterThanOrEqual(20)
+
+    const quadrants = [0, 0, 0, 0]
+    let farSide = 0
+    for (const it of items) {
+      quadrants[(it.x >= 0 ? 1 : 0) + (it.z >= 0 ? 2 : 0)]++
+      const distPrimary = Math.hypot(wrapDelta(it.x, primary.x, data.size), wrapDelta(it.z, primary.z, data.size))
+      if (distPrimary > 850) farSide++
+      // Strictly clear of every distributed freshwater lake (never submerged in an elevated lake!).
+      for (const l of lakes) {
+        const d = Math.hypot(wrapDelta(it.x, l.x, data.size), wrapDelta(it.z, l.z, data.size))
+        if (d < l.radius + 4) {
+          expect(sampler.heightAt(it.x, it.z), `seed ${seed} outcrop clear of lake ${l.id}`).toBeGreaterThanOrEqual(l.elevation + 2.0)
+        }
+      }
+      // Deeply grounded skirt on every rev-2 outcropping.
+      const skirtLocalY = it.archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+      expect(it.y + skirtLocalY * it.sy).toBeLessThanOrEqual(it.footMinY - 1.8)
+    }
+    for (let q = 0; q < 4; q++) expect(quadrants[q], `seed ${seed} quadrant ${q}`).toBeGreaterThanOrEqual(10)
+    expect(farSide, `seed ${seed} far-side coverage`).toBeGreaterThanOrEqual(15)
+  }, 60_000)
 })

@@ -8,7 +8,8 @@ import { riparianKindFor } from '../terrain/conifers/riparianPlanting'
 import type { TerrainData } from '../terrain/generate'
 import type { WaterBed } from './bed'
 
-export type CanopyWorld = Pick<TerrainData, 'size' | 'trees' | 'settings'> & Partial<Pick<TerrainData, 'seed' | 'treeOriginalSlots'>>
+export type CanopyWorld = Pick<TerrainData, 'size' | 'trees' | 'settings'>
+  & Partial<Pick<TerrainData, 'seed' | 'treeOriginalSlots' | 'inlandLakes' | 'lava' | 'waterBodies'>>
 
 function crownAt(dx: number, dz: number, inverseRadius2: number): number {
   return Math.max(0, 1 - (dx * dx + dz * dz) * inverseRadius2)
@@ -62,7 +63,7 @@ export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: bool
       const wrap = (i: number) => ((i % width) + width) % width
       // The tallest crown over each texel decides its sign: a texel's magnitude is its height.
       const tallest = new Float32Array(native.length)
-      const flat = { heightAt: () => 0 }
+      const flat = { heightAt: () => 0, data }
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
         const species = data.trees[i + 4]
         const height = species === SPECIES.alpineKrum ? SIERRA_CROWN_HEIGHT.krum
