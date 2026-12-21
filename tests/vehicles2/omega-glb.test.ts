@@ -284,7 +284,7 @@ describe('Omega sculpted meshes mounted', () => {
     // Bug caught: a covered warm-up with the roof off draws the panels slid away, not in their closed places.
     craft.setRoofOpen(1)
     let homeInWarm = false
-    v.drawCoveredGear(() => { homeInWarm = parts.panels.every((p, i) => p.position.distanceTo(homes[i]) < 1e-9) })
+    v.drawCoveredRunningGear(() => { homeInWarm = parts.panels.every((p, i) => p.position.distanceTo(homes[i]) < 1e-9) })
     expect(homeInWarm).toBe(true)
     expect(parts.panels[0].position.z).toBeGreaterThan(homes[0].z + 1)
     craft.setRoofOpen(0)

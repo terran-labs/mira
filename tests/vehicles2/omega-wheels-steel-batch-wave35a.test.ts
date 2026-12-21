@@ -66,7 +66,7 @@ describe('Wave 35A OmegaWheels steel DynamicMeshBatch deduplication (#151)', () 
 
       const spare = omega.object.getObjectByName('omega-offroad')!
       expect(spare.visible).toBe(false)
-      omega.drawCoveredGear(() => {
+      omega.drawCoveredRunningGear(() => {
         expect(spare.visible).toBe(true)
         const steelDraws: THREE.Mesh[] = []
         spare.traverseVisible(o => {

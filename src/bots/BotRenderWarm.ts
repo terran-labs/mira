@@ -303,14 +303,14 @@ export class BotRenderWarm {
       if (look.distance === near.distance) {
         const record = () => drawCoveredShowroom(vehicle.object, this.game.scene, camera, draw)
         if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(record)
-        else if (vehicle instanceof Omega) vehicle.drawCoveredGear(record)
+        else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(record)
         else drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
           if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
           else if (look === near && vehicle instanceof Cyber) vehicle.drawCoveredParts(draw)
           else draw()
         })
       } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
-      else if (vehicle instanceof Omega) vehicle.drawCoveredGear(draw)
+      else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(draw)
       else draw()
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false

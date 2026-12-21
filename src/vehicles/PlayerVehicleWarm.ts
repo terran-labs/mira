@@ -23,7 +23,7 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
     }
     else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, () => vehicle.drawCoveredParts(draw)))
     else if (vehicle instanceof Cyber) vehicle.drawCoveredParts(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
-    else if (vehicle instanceof Omega) vehicle.drawCoveredGear(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
+    else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     else if (vehicle instanceof Rey) vehicle.drawCoveredParts(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     else draw()
   }
