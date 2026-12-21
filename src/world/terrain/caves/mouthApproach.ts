@@ -13,7 +13,7 @@
  * tests/vehicles2/cave-drive-through-705.test.ts, which drives every vehicle in.
  */
 import type { HeightSampler } from '../sampler'
-import { KIND_ALPINE } from '../settings'
+import { alpineRevision, KIND_ALPINE } from '../settings'
 
 /** Steepest average climb (rise over run) from any point of the approach lane up to the floor. */
 export const MAX_APPROACH_GRADE = 0.44
@@ -53,11 +53,11 @@ export function reachableFloor(
   submerged = false,
 ): number {
   let f = floor
-  // Preserve bit-identical ground for saved pre-Sierra Alpine Ascent rooms (relief < 4).
+  // Preserve bit-identical ground for saved pre-Sierra (relief < 4) and frozen rev-0 / rev-1 Alpine rooms.
   const legacyOrSubmerged = submerged || (
     s.data.settings.kind === KIND_ALPINE
     && Boolean(s.data.settings.alpineAscent)
-    && (s.data.settings.alpineRelief ?? 0) < 4
+    && ((s.data.settings.alpineRelief ?? 0) < 4 || alpineRevision(s.data.settings) < 2)
   )
   const reach = legacyOrSubmerged ? APPROACH_REACH : APPROACH_CLIFF_REACH
   const maxStepDelta = MAX_APPROACH_STEP_SLOPE * 2
