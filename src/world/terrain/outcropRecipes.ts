@@ -745,11 +745,12 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     if (!Number.isFinite(centerY) || centerY < minY || centerY > maxY) return null
     if (normal.y < minNy || normal.y > maxNy) return null
 
-    // Full 8-point perimeter check at the TRUE outer flared skirt rim (1.26 * max(sx,sz)):
-    // guarantees dry land (zero water overlap) & zero exposed bottom edge even on steep flanks.
+    // Full 8-point perimeter check at the TRUE outer skirt rim (1.06x for normalized [-1..1] hero
+    // cliff monoliths, 1.26x for flared procedural hillside outcrops): guarantees dry land (zero
+    // water overlap) & zero exposed bottom edge even on steep 55-deg flanks.
     let footMinY = centerY
     let footMaxY = centerY
-    const footR = Math.max(sx, sz) * 1.26
+    const footR = Math.max(sx, sz) * (archetype <= 1 ? 1.06 : 1.26)
     for (let k = 0; k < COMPASS.length; k++) {
       const [dx, dz] = COMPASS[k]
       const h = sampler.heightAt(x + dx * footR, z + dz * footR)
@@ -762,13 +763,11 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const slopeSpan = footMaxY - footMinY
     if (slopeSpan > sy * 0.95) return null
 
-    // Deeply grounded skirt: hero cliffs (archetype <= 1) normalize down to HERO_CLIFF_SKIRT_LOCAL_Y
-    // (-0.50) while procedural hillside outcrops extend to OUTCROP_SKIRT_LOCAL_Y (-0.75). Seat hero
-    // cliffs lower so BOTH the lazy Hero Cliff Kit and the procedural fallback stay >= 2 m underground
-    // around all 8 perimeter samples on steep 55-deg slopes.
+    // Deeply grounded skirt: both solid-backed Hero Cliff Kit monoliths (HERO_CLIFF_SKIRT_LOCAL_Y = -0.75)
+    // and procedural outcrops (OUTCROP_SKIRT_LOCAL_Y = -0.75) extend down to -0.75, keeping the bottom
+    // rim >= 0.27 * sy strictly underground at every perimeter sample while standing proudly above trees.
     const skirtLocalY = archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
-    const seatLift = archetype <= 1 ? 0.30 : 0.48
-    const y = Math.min(centerY, footMinY + sy * seatLift)
+    const y = Math.min(centerY, footMinY + sy * 0.48)
     const skirtBottomY = y + skirtLocalY * sy
     if (skirtBottomY > footMinY - 2.0) return null
 
@@ -807,8 +806,8 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   ): number {
     const id = nextAssemblyId++
     const coreArch: OutcropArchetype = 0
-    const coreSy = lerp(62, 94, unit(bits, 8))
-    const coreSx = lerp(28, 42, unit(bits, 14))
+    const coreSy = lerp(58, 90, unit(bits, 8))
+    const coreSx = lerp(24, 36, unit(bits, 14))
     const coreSz = coreSx * lerp(0.76, 0.92, unit(bits, 20))
     const core = tryPlace(cx, cz, coreArch, coreSx, coreSy, coreSz, facingYaw, minY, maxY, 0.44, 0.88, false, id)
     if (!core) return 0

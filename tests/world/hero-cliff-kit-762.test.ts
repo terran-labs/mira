@@ -70,10 +70,10 @@ function dummyCliffArrayTexture(): THREE.DataArrayTexture {
 describe('Production Hybrid Hero Cliff Kit (#762)', () => {
   it('ships valid, compact, texture-free meshopt GLBs (LOD0 + mobile LOD1) and 2-layer KTX2 maps under 650 KiB total', async () => {
     const specs = [
-      { file: 'alpine-cliff-face.glb', minTris: 2500, maxTris: 3600 },
-      { file: 'alpine-cliff-wing.glb', minTris: 2000, maxTris: 3000 },
-      { file: 'alpine-cliff-face-lod1.glb', minTris: 600, maxTris: 1000 },
-      { file: 'alpine-cliff-wing-lod1.glb', minTris: 500, maxTris: 900 },
+      { file: 'alpine-cliff-face.glb', minTris: 2800, maxTris: 4000 },
+      { file: 'alpine-cliff-wing.glb', minTris: 2400, maxTris: 3400 },
+      { file: 'alpine-cliff-face-lod1.glb', minTris: 700, maxTris: 1200 },
+      { file: 'alpine-cliff-wing-lod1.glb', minTris: 600, maxTris: 1050 },
     ]
     let totalBytes = 0
 

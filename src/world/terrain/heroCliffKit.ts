@@ -36,8 +36,8 @@ import { useAdaptiveRoughEnvironment } from './vegBlend'
 /** Registered biome Hero Cliff Kit identifiers; append future biomes here. */
 export type HeroCliffKitId = 'alpine'
 
-/** Local Y bottom of normalized Hero Cliff Kit meshes (`[-0.50, +1.00]`). */
-export const HERO_CLIFF_SKIRT_LOCAL_Y = -0.50
+/** Local Y bottom of normalized Hero Cliff Kit meshes (`[-0.75, +1.00]`). */
+export const HERO_CLIFF_SKIRT_LOCAL_Y = -0.75
 
 export interface HeroCliffKitSpec {
   readonly id: HeroCliffKitId

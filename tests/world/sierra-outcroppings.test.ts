@@ -184,10 +184,10 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
         const padDist = Math.hypot(wrapDelta(it.x, frame.pad.x, data.size), wrapDelta(it.z, frame.pad.z, data.size))
         expect(padDist, `pad dist at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeGreaterThanOrEqual(frame.pad.keepOut + 15 + it.radius - 1e-4)
 
-        // Strictly clear of lake water and zero floating skirt across the full outer flared skirt rim (1.26x).
+        // Strictly clear of lake water and zero floating skirt across the true outer skirt rim.
         let minGround = sampler.heightAt(it.x, it.z)
         expect(minGround).toBeGreaterThanOrEqual(2.2)
-        const rimR = Math.max(it.sx, it.sz) * 1.26
+        const rimR = Math.max(it.sx, it.sz) * (it.archetype <= 1 ? 1.06 : 1.26)
         for (const [dx, dz] of compass) {
           const h = sampler.heightAt(it.x + dx * rimR, it.z + dz * rimR)
           expect(h).toBeGreaterThanOrEqual(2.0)
