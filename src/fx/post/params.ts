@@ -134,6 +134,8 @@ export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect 
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
 export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'Full resolution high clouds', group: g, scope: c, default: true, deferred: true })
 export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: true, deferred: true })
+export const postCloudChromaClamp = defineParam({ id: 'post.cloudChromaClamp', label: 'Limit cloud color and brightness separately', group: g, scope: c, default: true, deferred: true })
+export const postCloudAdaptive = defineParam({ id: 'post.cloudAdaptive', label: 'Adapt cloud steps to the visible deck', group: g, scope: c, default: true, deferred: true })
 export const postCloudBeforeTaau = defineParam({ id: 'post.cloudBeforeTaau', label: 'Use depth-aware cloud and mist compositing', group: g, scope: c, default: true, deferred: true })
 export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 /** Issue 709: how far cloud history may stray from this frame's neighbourhood, in standard deviations of it. */
