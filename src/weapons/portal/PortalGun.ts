@@ -1,0 +1,648 @@
+/**
+ * Shared-Room Multiplayer Portal Gun (#37).
+ *
+ * Controls (when Portal Gun is selected in GearRack):
+ *  - Desktop: Primary click / L places Portal A (amber); Secondary click / E places Portal B (cyan);
+ *             R closes your active pair.
+ *  - Touch:   Primary trigger alternates Portal A / B ("Place A/B"); secondary button closes pair.
+ *
+ * Every player in the room can hold at most 1 active A/B pair (bounded strictly by room player
+ * count), rendered in 2 draw calls per pair (0 when none exist), and every vehicle in the room
+ * can drive or fly smoothly through any linked pair with preserved momentum and orientation.
+ */
+import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
+import { params } from '../../../shared/params'
+import type { PortalWire } from '../../../shared/protocol'
+import { nearestImage, wrapCoord } from '../../../shared/wrap'
+import type { Game, System } from '../../core/Game'
+import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { DISTURBANCE_LASER, emitDisturbance } from '../../world/disturbance'
+import type { Terrain } from '../../world/Terrain'
+import { aimFrom } from '../aim'
+import { SparkBatch, type SparkSpec } from '../impact/SparkBatch'
+import { warmGear } from '../warm'
+import { portalAllowed, portalRange } from './params'
+import {
+  PORTAL_COOLDOWN_S,
+  PORTAL_GROUND_NORMAL_Y,
+  PORTAL_MIN_SEPARATION,
+  PORTAL_WALL_CLEARANCE,
+  type PortalPose,
+  type Vec3Tuple,
+  checkPortalCrossing,
+  computePortalPlacement,
+  computePortalTransit,
+  isFiniteVec3,
+  orthonormalPortalFrame,
+} from './portalMath'
+import {
+  PORTAL_COLOR_A,
+  PORTAL_COLOR_B,
+  buildPortalGeometry,
+  createPortalMaterial,
+  type PortalMaterialRig,
+} from './portalMesh'
+
+export interface PortalVehicle {
+  readonly body: RAPIER.RigidBody
+  readonly object: THREE.Object3D
+  readonly kind?: string
+  readonly bottomOffset?: number
+  teleportPose(position: THREE.Vector3, rotation: THREE.Quaternion, linvel: THREE.Vector3, angvel: THREE.Vector3): void
+}
+
+export interface PortalGunHooks {
+  self(): number
+  localVehicle(): PortalVehicle | undefined
+  terrain(): Terrain
+  wrapSize(): number
+  inHand(): boolean
+  /** Send local portal update to the room server. */
+  send?(portal: PortalWire): void
+  /** Snap camera and invalidate temporal history right after local transit. */
+  onTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
+  /** Procedural audio shimmer/whoosh cue. */
+  cue?(name: 'portalPlace' | 'portalTransit', at: THREE.Vector3): void
+}
+
+interface PlacedPortal {
+  readonly owner: number
+  readonly slot: 0 | 1
+  /** Canonical wrapped pose (x, z inside [-wrap/2, wrap/2]). */
+  pose: PortalPose
+  /** Pop-in animation age in seconds. */
+  age: number
+  readonly mesh: THREE.Mesh
+  readonly rig: PortalMaterialRig
+}
+
+interface OwnerPair {
+  a: PlacedPortal | null
+  b: PlacedPortal | null
+}
+
+const TERRAIN_RAY_GROUPS = groups(GROUP_PROJECTILE, GROUP_TERRAIN)
+const PORTAL_SPARK_SPEC: SparkSpec = {
+  life: 0.65,
+  width: 0.14,
+  drag: 3.4,
+  gravity: 0.12,
+  streak: 0.04,
+  normal: { x: 0, y: 1, z: 0 },
+  bounce: 0.35,
+}
+const SPARK_CAP = 128
+
+const _rayOrigin = { x: 0, y: 0, z: 0 }
+const _rayDir = { x: 0, y: 0, z: 1 }
+const _probeRay = new RAPIER.Ray(_rayOrigin, _rayDir)
+const _tmpPos = new THREE.Vector3()
+const _tmpVel = new THREE.Vector3()
+const _tmpAng = new THREE.Vector3()
+const _tmpQuat = new THREE.Quaternion()
+const _tmpMat = new THREE.Matrix4()
+const _tmpRight = new THREE.Vector3()
+const _tmpUp = new THREE.Vector3()
+const _tmpNormal = new THREE.Vector3()
+const _tmpSparkPos = new THREE.Vector3()
+const _tmpSparkVel = new THREE.Vector3()
+const _tmpColor = new THREE.Color()
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+export class PortalGun implements System {
+  private readonly root = new THREE.Group()
+  private readonly pairs = new Map<number, OwnerPair>()
+  private readonly uTime = uniform(0)
+  private readonly geometry: THREE.BufferGeometry
+  private readonly sparks: SparkBatch
+  private readonly warmRigA: PortalMaterialRig
+  private readonly warmRigB: PortalMaterialRig
+  private readonly unbind: (() => void)[] = []
+  private readonly unwarm: () => void
+  private readonly unparam: () => void
+
+  private fireWas = false
+  private nextTouchSlot: 0 | 1 = 0
+  private lastPlaceTime = -Infinity
+  private cooldownUntil = -Infinity
+  private prevVehiclePos = new THREE.Vector3()
+  private hasPrevPos = false
+  private lastVehicleBody = -1
+  private serial = 0.2718281828
+
+  constructor(private readonly game: Game, private readonly hooks: PortalGunHooks) {
+    this.root.name = 'portal-gun-root'
+    this.geometry = buildPortalGeometry()
+    this.warmRigA = createPortalMaterial(0, this.uTime)
+    this.warmRigB = createPortalMaterial(1, this.uTime)
+    this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks')
+    this.sparks.minWidth.value = 0.008
+    this.root.add(this.sparks.mesh)
+    this.game.scene.add(this.root)
+
+    this.unwarm = warmGear(
+      game,
+      [[this.geometry, this.warmRigA.material], [this.geometry, this.warmRigB.material]],
+      undefined,
+      () => [this.sparks.mesh],
+    )
+    this.unparam = params.onChange((id) => {
+      if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
+    })
+
+    if (typeof window !== 'undefined') {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+        if (this.game.input.suspended || !this.hooks.inHand() || !portalAllowed.value) return
+        if (isEditableTarget(e.target)) return
+        if (e.code === 'KeyE') {
+          e.preventDefault()
+          this.placeFromAim(1)
+        } else if (e.code === 'KeyR') {
+          e.preventDefault()
+          this.clearOwn()
+        }
+      }
+      const onPointerDown = (e: PointerEvent) => {
+        if (e.button !== 2 || e.pointerType === 'touch') return
+        if (this.game.input.suspended || !this.hooks.inHand() || !portalAllowed.value) return
+        if (e.target !== this.game.canvas) return
+        e.preventDefault()
+        this.placeFromAim(1)
+      }
+      window.addEventListener('keydown', onKeyDown)
+      this.game.canvas?.addEventListener('pointerdown', onPointerDown)
+      this.unbind.push(() => {
+        window.removeEventListener('keydown', onKeyDown)
+        this.game.canvas?.removeEventListener('pointerdown', onPointerDown)
+      })
+    }
+  }
+
+  /** State for GearRack controls & HUD status. */
+  get state(): 'idle' | 'one' | 'linked' {
+    const own = this.pairs.get(this.hooks.self())
+    if (!own) return 'idle'
+    if (own.a && own.b) return 'linked'
+    if (own.a || own.b) return 'one'
+    return 'idle'
+  }
+
+  /** Which single slot is open when state === 'one', or distance in metres when linked. */
+  get statusDetail(): number {
+    const own = this.pairs.get(this.hooks.self())
+    if (!own) return NaN
+    if (own.a && own.b) {
+      const size = this.hooks.wrapSize()
+      const ax = own.a.pose.p[0], az = own.a.pose.p[2]
+      const bx = size > 0 ? nearestImage(own.b.pose.p[0], ax, size) : own.b.pose.p[0]
+      const bz = size > 0 ? nearestImage(own.b.pose.p[2], az, size) : own.b.pose.p[2]
+      return Math.hypot(bx - ax, own.b.pose.p[1] - own.a.pose.p[1], bz - az)
+    }
+    if (own.a) return -1
+    if (own.b) return -2
+    return NaN
+  }
+
+  /** Number of active rendered portal meshes across all players in the room. */
+  get activeCount(): number {
+    let n = 0
+    for (const pair of this.pairs.values()) {
+      if (pair.a) n++
+      if (pair.b) n++
+    }
+    return n
+  }
+
+  /** Snapshot of an owner's portals (for tests and diagnostics). */
+  getPair(owner = this.hooks.self()): { a: PortalPose | null; b: PortalPose | null } {
+    const pair = this.pairs.get(owner)
+    return { a: pair?.a?.pose ?? null, b: pair?.b?.pose ?? null }
+  }
+
+  /** Touch action: alternate placing Portal A and Portal B. */
+  placeNext(): boolean {
+    const slot = this.nextTouchSlot
+    const ok = this.placeFromAim(slot)
+    if (ok) this.nextTouchSlot = slot === 0 ? 1 : 0
+    return ok
+  }
+
+  /** Place Portal A (0) or B (1) along the current aim ray against GROUP_TERRAIN. */
+  placeFromAim(slot: 0 | 1): boolean {
+    if (!portalAllowed.value) return false
+    if (this.game.time - this.lastPlaceTime < 0.16) return false
+    const vehicle = this.hooks.localVehicle()
+    if (!vehicle) return false
+
+    const range = Math.max(20, Math.min(400, portalRange.value))
+    const aim = aimFrom(this.game, vehicle.body, range)
+    const hit = this.castTerrainRay(aim.o, aim.d, range, vehicle.body)
+    if (!hit) return false
+
+    // Reject underwater or under-lava placement so portals stay on solid dry terrain/pads.
+    const terrain = this.hooks.terrain()
+    const liqY = terrain.liquidHeightAt?.(hit.point.x, hit.point.z)
+    if (liqY !== undefined && Number.isFinite(liqY) && hit.point.y < liqY + 0.15) return false
+
+    const pose = computePortalPlacement(hit.point, hit.normal, aim.d, (x, z) => terrain.heightAt(x, z))
+    // Steep walls require radial clearance so vehicles do not emerge embedded inside a corner.
+    if (hit.normal.y <= PORTAL_GROUND_NORMAL_Y && !this.hasWallClearance(pose, vehicle.body)) return false
+
+    return this.placeLocalPose(slot, pose)
+  }
+
+  /** Place a local portal at an explicit pose (used by placeFromAim and tests/captures). */
+  placeLocalPose(slot: 0 | 1, pose: PortalPose): boolean {
+    if (!portalAllowed.value) return false
+    const canonical = this.canonicalizePose(pose)
+    if (!canonical) return false
+
+    const owner = this.hooks.self()
+    const existing = this.pairs.get(owner)
+    const partner = slot === 0 ? existing?.b : existing?.a
+    if (partner) {
+      const size = this.hooks.wrapSize()
+      const px = size > 0 ? nearestImage(partner.pose.p[0], canonical.p[0], size) : partner.pose.p[0]
+      const pz = size > 0 ? nearestImage(partner.pose.p[2], canonical.p[2], size) : partner.pose.p[2]
+      const sep = Math.hypot(px - canonical.p[0], partner.pose.p[1] - canonical.p[1], pz - canonical.p[2])
+      if (sep < PORTAL_MIN_SEPARATION) return false
+    }
+
+    this.lastPlaceTime = this.game.time
+    this.setPortal(owner, slot, canonical, true)
+    this.hooks.send?.({ slot, p: canonical.p, n: canonical.n, up: canonical.up })
+    return true
+  }
+
+  /** Close the local player's portal pair and broadcast clear. */
+  clearOwn(): void {
+    const owner = this.hooks.self()
+    const pair = this.pairs.get(owner)
+    if (!pair || (!pair.a && !pair.b)) return
+    this.forgetOwner(owner)
+    this.nextTouchSlot = 0
+    this.hooks.send?.({ slot: 'clear' })
+  }
+
+  /** Apply a portal message relayed from the room server (for any player, or welcome replay). */
+  applyRemote(from: number, wire: PortalWire): void {
+    if (!portalAllowed.value && wire.slot !== 'clear') return
+    if (wire.slot === 'clear') {
+      this.forgetOwner(from)
+      return
+    }
+    if (wire.slot !== 0 && wire.slot !== 1) return
+    if (!isFiniteVec3(wire.p) || !isFiniteVec3(wire.n) || !isFiniteVec3(wire.up)) return
+    const canonical = this.canonicalizePose({ p: wire.p, n: wire.n, up: wire.up })
+    if (!canonical) return
+    this.setPortal(from, wire.slot, canonical, false)
+  }
+
+  /** Remove all portals belonging to a disconnected or reset owner. */
+  forgetOwner(owner: number): void {
+    const pair = this.pairs.get(owner)
+    if (!pair) return
+    if (pair.a) this.removePortalMesh(pair.a)
+    if (pair.b) this.removePortalMesh(pair.b)
+    this.pairs.delete(owner)
+  }
+
+  /** Clear every portal in the room (world rebuild / seed switch / portal.allowed = false). */
+  clearAll(): void {
+    for (const owner of [...this.pairs.keys()]) this.forgetOwner(owner)
+    this.nextTouchSlot = 0
+  }
+
+  /** Shift live spark pool and local crossing history across toroidal world seams (`tileshift`). */
+  shift(dx: number, dz: number): void {
+    this.sparks.shift(dx, dz)
+    if (this.hasPrevPos) {
+      this.prevVehiclePos.x += dx
+      this.prevVehiclePos.z += dz
+    }
+    this.syncWorldTransforms()
+  }
+
+  fixedUpdate(_dt: number): void {
+    // Rising-edge primary click / L trigger when Portal Gun is held.
+    const fire = this.hooks.inHand() && this.game.input.state.fire && !this.game.input.suspended
+    if (fire && !this.fireWas && portalAllowed.value) {
+      this.placeFromAim(0)
+    }
+    this.fireWas = fire
+
+    if (!portalAllowed.value || this.pairs.size === 0) {
+      const v = this.hooks.localVehicle()
+      if (v) {
+        const t = v.body.translation()
+        this.prevVehiclePos.set(t.x, t.y, t.z)
+        this.hasPrevPos = true
+        this.lastVehicleBody = v.body.handle
+      }
+      return
+    }
+
+    const vehicle = this.hooks.localVehicle()
+    if (!vehicle) return
+
+    const t = vehicle.body.translation()
+    if (!this.hasPrevPos || this.lastVehicleBody !== vehicle.body.handle) {
+      this.prevVehiclePos.set(t.x, t.y, t.z)
+      this.hasPrevPos = true
+      this.lastVehicleBody = vehicle.body.handle
+      return
+    }
+
+    const currPos = _tmpPos.set(t.x, t.y, t.z)
+    const lv = vehicle.body.linvel()
+    const vel = _tmpVel.set(lv.x, lv.y, lv.z)
+
+    if (this.game.time >= this.cooldownUntil) {
+      const size = this.hooks.wrapSize()
+      let transited = false
+      for (const pair of this.pairs.values()) {
+        if (!pair.a || !pair.b) continue
+        const aImaged = this.imagedPose(pair.a.pose, currPos.x, currPos.z, size)
+        const bImaged = this.imagedPose(pair.b.pose, currPos.x, currPos.z, size)
+        if (checkPortalCrossing(aImaged, this.prevVehiclePos, currPos, vel)) {
+          this.performTransit(vehicle, aImaged, bImaged, pair.a.slot, pair.b.slot)
+          transited = true
+          break
+        }
+        if (checkPortalCrossing(bImaged, this.prevVehiclePos, currPos, vel)) {
+          this.performTransit(vehicle, bImaged, aImaged, pair.b.slot, pair.a.slot)
+          transited = true
+          break
+        }
+      }
+      if (transited) return
+    }
+
+    this.prevVehiclePos.copy(currPos)
+  }
+
+  update(dt: number): void {
+    // Pause-freeze safe (#796): never advance portal vortex shader time when dt <= 0.
+    if (dt > 0) {
+      this.uTime.value += dt
+      this.sparks.clock.value = this.game.time
+      for (const pair of this.pairs.values()) {
+        if (pair.a) pair.a.age = Math.min(1, pair.a.age + dt / 0.22)
+        if (pair.b) pair.b.age = Math.min(1, pair.b.age + dt / 0.22)
+      }
+    }
+    this.sparks.flush()
+    if (this.pairs.size > 0) this.syncWorldTransforms()
+  }
+
+  dispose(): void {
+    for (const fn of this.unbind) fn()
+    this.unbind.length = 0
+    this.unparam()
+    this.unwarm()
+    this.clearAll()
+    this.sparks.dispose()
+    this.geometry.dispose()
+    this.warmRigA.material.dispose()
+    this.warmRigB.material.dispose()
+    this.root.removeFromParent()
+  }
+
+  private performTransit(
+    vehicle: PortalVehicle,
+    entry: PortalPose,
+    exit: PortalPose,
+    entrySlot: 0 | 1,
+    exitSlot: 0 | 1,
+  ): void {
+    const t = vehicle.body.translation()
+    const r = vehicle.body.rotation()
+    const lv = vehicle.body.linvel()
+    const av = vehicle.body.angvel()
+    const terrain = this.hooks.terrain()
+
+    const result = computePortalTransit(
+      entry,
+      exit,
+      t,
+      r,
+      lv,
+      av,
+      vehicle.bottomOffset ?? 0.9,
+      (x, z) => terrain.heightAt(x, z),
+    )
+
+    _tmpPos.set(result.pos.x, result.pos.y, result.pos.z)
+    _tmpQuat.set(result.rot.x, result.rot.y, result.rot.z, result.rot.w).normalize()
+    _tmpVel.set(result.vel.x, result.vel.y, result.vel.z)
+    _tmpAng.set(result.angvel.x, result.angvel.y, result.angvel.z)
+
+    vehicle.teleportPose(_tmpPos, _tmpQuat, _tmpVel, _tmpAng)
+    this.prevVehiclePos.copy(_tmpPos)
+    this.cooldownUntil = this.game.time + PORTAL_COOLDOWN_S
+
+    // Burst sparks + audio + world disturbance at both ends.
+    this.burstSparks(entry, entrySlot, 18)
+    this.burstSparks(exit, exitSlot, 24)
+    emitDisturbance(exit.p[0], exit.p[1], exit.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
+    try { this.hooks.cue?.('portalTransit', _tmpPos) } catch { /* audio cue optional */ }
+
+    if (this.hooks.onTransit) {
+      this.hooks.onTransit(_tmpQuat, _tmpPos)
+    } else {
+      this.game.invalidatePostHistory?.()
+    }
+  }
+
+  private setPortal(owner: number, slot: 0 | 1, pose: PortalPose, localEffect: boolean): void {
+    let pair = this.pairs.get(owner)
+    if (!pair) {
+      pair = { a: null, b: null }
+      this.pairs.set(owner, pair)
+    }
+    const existing = slot === 0 ? pair.a : pair.b
+    if (existing) {
+      existing.pose = pose
+      existing.age = 0.05
+    } else {
+      const rig = createPortalMaterial(slot, this.uTime)
+      const mesh = new THREE.Mesh(this.geometry, rig.material)
+      mesh.name = `portal-${owner}-${slot === 0 ? 'a' : 'b'}`
+      mesh.frustumCulled = true
+      mesh.renderOrder = 6
+      this.root.add(mesh)
+      const created: PlacedPortal = { owner, slot, pose, age: 0.05, mesh, rig }
+      if (slot === 0) pair.a = created
+      else pair.b = created
+    }
+    this.updatePairLinks(pair)
+    this.syncWorldTransforms()
+
+    const vehicle = this.hooks.localVehicle()
+    const refX = vehicle ? vehicle.body.translation().x : pose.p[0]
+    const refZ = vehicle ? vehicle.body.translation().z : pose.p[2]
+    const imaged = this.imagedPose(pose, refX, refZ, this.hooks.wrapSize())
+    this.burstSparks(imaged, slot, localEffect ? 20 : 12)
+    emitDisturbance(imaged.p[0], imaged.p[1], imaged.p[2], 2.2, owner, DISTURBANCE_LASER)
+    if (localEffect) {
+      try {
+        this.hooks.cue?.('portalPlace', _tmpSparkPos.set(imaged.p[0], imaged.p[1], imaged.p[2]))
+      } catch { /* audio cue optional */ }
+    }
+  }
+
+  private removePortalMesh(portal: PlacedPortal): void {
+    portal.mesh.removeFromParent()
+    portal.rig.material.dispose()
+  }
+
+  private updatePairLinks(pair: OwnerPair): void {
+    const linked = pair.a !== null && pair.b !== null ? 1 : 0
+    if (pair.a) {
+      pair.a.rig.uLinked.value = linked
+      this.updateDestinationTint(pair.a, pair.b)
+    }
+    if (pair.b) {
+      pair.b.rig.uLinked.value = linked
+      this.updateDestinationTint(pair.b, pair.a)
+    }
+  }
+
+  private updateDestinationTint(portal: PlacedPortal, dest: PlacedPortal | null): void {
+    if (!dest) {
+      portal.rig.uDestTint.value.copy(portal.slot === 0 ? PORTAL_COLOR_A : PORTAL_COLOR_B).multiplyScalar(0.35)
+      return
+    }
+    // Subtly tint the swirling vortex by destination altitude and partner hue.
+    const altT = Math.max(0, Math.min(1, (dest.pose.p[1] + 20) / 360))
+    const partnerCol = dest.slot === 0 ? PORTAL_COLOR_A : PORTAL_COLOR_B
+    portal.rig.uDestTint.value.setRGB(
+      0.18 + altT * 0.22 + partnerCol.r * 0.25,
+      0.34 + altT * 0.30 + partnerCol.g * 0.22,
+      0.56 + altT * 0.34 + partnerCol.b * 0.25,
+    )
+  }
+
+  private syncWorldTransforms(): void {
+    const vehicle = this.hooks.localVehicle()
+    const refX = vehicle ? vehicle.body.translation().x : this.game.camera.position.x
+    const refZ = vehicle ? vehicle.body.translation().z : this.game.camera.position.z
+    const size = this.hooks.wrapSize()
+
+    for (const pair of this.pairs.values()) {
+      for (const portal of [pair.a, pair.b]) {
+        if (!portal) continue
+        const imaged = this.imagedPose(portal.pose, refX, refZ, size)
+        const frame = orthonormalPortalFrame(imaged.n, imaged.up)
+        _tmpRight.set(frame.right[0], frame.right[1], frame.right[2])
+        _tmpUp.set(frame.up[0], frame.up[1], frame.up[2])
+        _tmpNormal.set(frame.n[0], frame.n[1], frame.n[2])
+        _tmpMat.makeBasis(_tmpRight, _tmpUp, _tmpNormal)
+        portal.mesh.quaternion.setFromRotationMatrix(_tmpMat)
+        portal.mesh.position.set(imaged.p[0], imaged.p[1], imaged.p[2])
+        const s = 1 - Math.pow(1 - Math.max(0.02, Math.min(1, portal.age)), 3)
+        portal.mesh.scale.setScalar(s)
+      }
+    }
+  }
+
+  private canonicalizePose(pose: PortalPose): PortalPose | null {
+    if (!isFiniteVec3(pose.p) || !isFiniteVec3(pose.n) || !isFiniteVec3(pose.up)) return null
+    const size = this.hooks.wrapSize()
+    const frame = orthonormalPortalFrame(pose.n, pose.up)
+    const x = size > 0 ? wrapCoord(pose.p[0], size) : pose.p[0]
+    const z = size > 0 ? wrapCoord(pose.p[2], size) : pose.p[2]
+    return { p: [x, pose.p[1], z], n: frame.n, up: frame.up }
+  }
+
+  private imagedPose(pose: PortalPose, refX: number, refZ: number, size: number): PortalPose {
+    if (!(size > 0)) return pose
+    return {
+      p: [nearestImage(pose.p[0], refX, size), pose.p[1], nearestImage(pose.p[2], refZ, size)],
+      n: pose.n,
+      up: pose.up,
+    }
+  }
+
+  private castTerrainRay(
+    from: THREE.Vector3,
+    dir: THREE.Vector3,
+    range: number,
+    skip: RAPIER.RigidBody,
+  ): { point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    _rayOrigin.x = from.x; _rayOrigin.y = from.y; _rayOrigin.z = from.z
+    _rayDir.x = dir.x; _rayDir.y = dir.y; _rayDir.z = dir.z
+    _probeRay.origin = _rayOrigin
+    _probeRay.dir = _rayDir
+    const hit = this.game.world.castRayAndGetNormal(
+      _probeRay, range, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, TERRAIN_RAY_GROUPS,
+      undefined, skip,
+    )
+    if (!hit) return null
+    const parent = hit.collider.parent()
+    if (parent && !parent.isFixed()) return null
+    const hn = hit.normal
+    return {
+      point: from.clone().addScaledVector(dir, hit.timeOfImpact),
+      normal: new THREE.Vector3(hn.x, hn.y, hn.z).normalize(),
+    }
+  }
+
+  /** Verify 4.2 m radial clearance around wall-mounted portals so vehicles never clip into corners. */
+  private hasWallClearance(pose: PortalPose, skip: RAPIER.RigidBody): boolean {
+    const frame = orthonormalPortalFrame(pose.n, pose.up)
+    const ox = pose.p[0] + frame.n[0] * 0.65
+    const oy = pose.p[1] + frame.n[1] * 0.65
+    const oz = pose.p[2] + frame.n[2] * 0.65
+    const dirs: readonly Vec3Tuple[] = [
+      frame.right,
+      [-frame.right[0], -frame.right[1], -frame.right[2]],
+      frame.up,
+      [-frame.up[0], -frame.up[1], -frame.up[2]],
+    ]
+    for (const d of dirs) {
+      _rayOrigin.x = ox; _rayOrigin.y = oy; _rayOrigin.z = oz
+      _rayDir.x = d[0]; _rayDir.y = d[1]; _rayDir.z = d[2]
+      _probeRay.origin = _rayOrigin
+      _probeRay.dir = _rayDir
+      const hit = this.game.world.castRay(
+        _probeRay, PORTAL_WALL_CLEARANCE, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        TERRAIN_RAY_GROUPS, undefined, skip,
+      )
+      if (hit && hit.timeOfImpact < PORTAL_WALL_CLEARANCE * 0.85) return false
+    }
+    return true
+  }
+
+  private burstSparks(pose: PortalPose, slot: 0 | 1, count: number): void {
+    const frame = orthonormalPortalFrame(pose.n, pose.up)
+    _tmpColor.copy(slot === 0 ? PORTAL_COLOR_A : PORTAL_COLOR_B).multiplyScalar(1.8)
+    this.sparks.clock.value = this.game.time
+    for (let i = 0; i < count; i++) {
+      this.serial = (this.serial + 0.6180339887498949) % 1
+      const a = this.serial * Math.PI * 2
+      const ca = Math.cos(a), sa = Math.sin(a)
+      const rad = 2.8 + (i % 3) * 0.25
+      _tmpSparkPos.set(
+        pose.p[0] + (frame.right[0] * ca + frame.up[0] * sa) * rad,
+        pose.p[1] + (frame.right[1] * ca + frame.up[1] * sa) * rad,
+        pose.p[2] + (frame.right[2] * ca + frame.up[2] * sa) * rad,
+      )
+      const speed = 4 + (i % 5) * 1.4
+      _tmpSparkVel.set(
+        frame.n[0] * speed + (frame.right[0] * ca + frame.up[0] * sa) * 2.5,
+        frame.n[1] * speed + (frame.right[1] * ca + frame.up[1] * sa) * 2.5,
+        frame.n[2] * speed + (frame.right[2] * ca + frame.up[2] * sa) * 2.5,
+      )
+      this.sparks.emit(_tmpSparkPos, _tmpSparkVel, PORTAL_SPARK_SPEC, _tmpColor)
+    }
+  }
+}

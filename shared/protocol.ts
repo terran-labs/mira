@@ -450,6 +450,22 @@ export type YoinkWire =
   | { s: 'fling'; to: number; v: [number, number, number] }
   | { s: 'drop'; to: number }
 
+/**
+ * Shared-room Portal Gun placement or pair close (src/weapons/portal, #37).
+ * Each connected player holds at most one active A/B pair (slot 0 = A amber, slot 1 = B cyan).
+ */
+export type PortalWire =
+  | { slot: 0 | 1; p: [number, number, number]; n: [number, number, number]; up: [number, number, number] }
+  | { slot: 'clear' }
+
+export interface PortalEntryWire {
+  from: number
+  slot: 0 | 1
+  p: [number, number, number]
+  n: [number, number, number]
+  up: [number, number, number]
+}
+
 export interface RaceParticipant {
   id: number
   name: string
@@ -607,6 +623,8 @@ export type ClientMessage =
   | { type: 'cord'; cord: CordWire; bot?: number }
   /** I grabbed, flung or dropped a vehicle with Yoink. */
   | { type: 'yoink'; y: YoinkWire; bot?: number }
+  /** I opened or closed a Portal Gun doorway (#37). Sent only when welcome carries `portalSync`. */
+  | { type: 'portal'; portal: PortalWire }
   /**
    * My Plasma Thunder charge and where it is aimed (shared/chargeAim.ts): a packed aim while
    * charging, -1 when the charge ends. `bot`: the host speaks for a bot it simulates. Sent only
@@ -680,6 +698,10 @@ export type ServerMessage =
        * else sees. Present, even empty, only from a room that accepts `creature` records.
        */
       creatures?: CreatureEventWire[]
+      /** This room relays shared Portal Gun pairs (`portal`, #37). Absent from older rooms. */
+      portalSync?: true
+      /** Active portals currently open in this room, replayed to late joiners (#37). */
+      portals?: PortalEntryWire[]
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
@@ -699,6 +721,8 @@ export type ServerMessage =
   | { type: 'cord'; from: number; cord: CordWire; t: number }
   /** Player `from` used Yoink on vehicle `y.to`. */
   | { type: 'yoink'; from: number; y: YoinkWire }
+  /** Player `from` placed or closed a portal (#37). Older clients ignore it. */
+  | { type: 'portal'; from: number; portal: PortalWire }
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
   | { type: 'race'; race: RaceState | null }

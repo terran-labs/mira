@@ -76,6 +76,7 @@ import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../weapons/pester/Pesters'
+import { PortalGun } from '../weapons/portal/PortalGun'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../weapons/pester/params'
 import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../weapons/bigRedParams'
 import { waterSound } from '../weapons/waterShotLook'
@@ -224,6 +225,8 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
+  onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
   onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
@@ -378,11 +381,14 @@ export class NetClient implements System {
   private roomChargeAim = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
+  /** This room relays shared Portal Gun pairs (`portal`, #37). */
+  private roomPortals = false
   /** The room accepts player reports (its welcome announced `canReport: true`). */
   private roomCanReport = false
   /** Pending report-result callbacks keyed by target player id. */
   private readonly pendingReports = new Map<number, { resolve: (result: ReportResult) => void; timer: ReturnType<typeof setTimeout> }[]>()
   readonly pesters: Pesters
+  readonly portals: PortalGun
   /** Which remote vehicles a round world lets this frame skip (roundCull.ts). */
   private readonly remoteCull = new RoundCull()
   /** Remote players and remote bots, by id. */
@@ -732,7 +738,24 @@ export class NetClient implements System {
         this.send(victim === this.id ? { type: 'hit', shooter, shot } : { type: 'hit', shooter, shot, victim })
       },
     })
-    this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, nameOf: (id) => this.displayName(id) })
+    this.portals = new PortalGun(game, {
+      self: () => this.id,
+      localVehicle: () => this.ctx.player,
+      terrain: () => this.ctx.terrain,
+      wrapSize: () => this.wrapSize,
+      inHand: () => this.gear.current === 'portal',
+      cue: (name, at) => this.gearCue(name, at),
+      onTransit: (rot, pos) => {
+        this.ctx.onPortalTransit?.(rot, pos)
+        this.ctx.game.invalidatePostHistory?.()
+      },
+      send: (portal) => {
+        if (!this.connected || !this.roomPortals) return
+        if (portal.slot === 'clear') this.send({ type: 'portal', portal })
+        else this.send({ type: 'portal', portal: { ...portal, p: this.canonical(portal.p) } })
+      },
+    })
+    this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, portals: this.portals, nameOf: (id) => this.displayName(id) })
     this.bots?.setGear?.(this.botDecisionHooks)
     this.bots?.setCreatureTow?.(this.creatureTowHooks)
     if (this.bots) this.bots.onBotBeforeSwap = (index, oldBot) => {
@@ -881,6 +904,7 @@ export class NetClient implements System {
     g.add(this.yoink, 'Vehicle gear')
     g.add(this.bigRed, 'Vehicle gear')
     g.add(this.pesters, 'Vehicle gear')
+    g.add(this.portals, 'Vehicle gear')
     g.add(this.marker)
     this.seat.start()
     g.add(this.hill)
@@ -1136,6 +1160,7 @@ export class NetClient implements System {
     this.yoink.reset()
     this.bigRed.reset()
     this.pesters.reset()
+    this.portals.clearAll()
     for (const controller of this.botGear.values()) controller.reset()
     // Tell the room each charge just dropped has ended, then forget the others': a new world.
     this.reportCharges()
@@ -1627,6 +1652,7 @@ export class NetClient implements System {
     for (const controller of this.botGear.values()) controller.dispose()
     this.botGear.clear()
     this.remoteCharges.dispose()
+    this.portals.dispose()
     this.closeRoom()
     this.heartbeat.stop()
     for (const id of [...this.remotes.keys()]) this.removeRemote(id)
@@ -1907,7 +1933,10 @@ export class NetClient implements System {
    * fireworks move with it, so a flare stays where it went up. Follows the player's vehicle
    * through a swap.
    */
-  private readonly onTileShift = ({ dx, dz }: { dx: number; dz: number }) => this.lasers.shift(dx, dz)
+  private readonly onTileShift = ({ dx, dz }: { dx: number; dz: number }) => {
+    this.lasers.shift(dx, dz)
+    this.portals.shift(dx, dz)
+  }
   private seamVehicle: Vehicle | null = null
   private followSeam(vehicle: Vehicle): void {
     type Seamed = THREE.Object3D<VehicleObjectEvents>
@@ -2395,6 +2424,7 @@ export class NetClient implements System {
     this.bungee.forget(id)
     this.yoink.forget(id)
     this.pesters.forget(id)
+    this.portals.forgetOwner(id)
     r.disposeEffects()
     if (!r.owned) return
     let leaving: Promise<void> | void = undefined
@@ -2771,6 +2801,13 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        this.roomPortals = msg.portalSync === true
+        this.portals.clearAll()
+        if (Array.isArray(msg.portals)) {
+          for (const entry of msg.portals) {
+            this.portals.applyRemote(entry.from, { slot: entry.slot, p: entry.p, n: entry.n, up: entry.up })
+          }
+        }
         this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
@@ -2861,6 +2898,9 @@ export class NetClient implements System {
       case 'yoink':
         if (this.players.has(msg.from)) (this.botGear.get(msg.from)?.yoink ?? this.yoink).applyRemote(msg.from, msg.y)
         if (msg.y.s === 'grab' || msg.y.s === 'fling') this.onStruck(msg.y.to, msg.from)
+        break
+      case 'portal':
+        if (msg.from !== this.id && this.players.has(msg.from)) this.portals.applyRemote(msg.from, msg.portal)
         break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.

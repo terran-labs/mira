@@ -621,6 +621,11 @@ export class Game {
     this.renderer.setAnimationLoop(this.frameBound)
   }
 
+  /** Reset temporal post-processing history after an instantaneous camera jump (e.g. Portal Gun transit, #37). */
+  invalidatePostHistory(): void {
+    this.postChain?.invalidateHistory?.()
+  }
+
   async ultrashot(): Promise<HTMLCanvasElement | null> {
     if (this.holdDraws || !this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const ratio = this.renderer.getPixelRatio()

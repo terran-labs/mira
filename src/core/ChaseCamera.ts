@@ -1023,6 +1023,26 @@ export class ChaseCamera implements System {
     }) as EventListener, { passive: false })
   }
 
+  /** Snap camera orientation immediately behind a new target rotation (e.g. short portal transit, #37). */
+  snapBehind(rotation?: THREE.Quaternion): void {
+    const q = rotation ?? this.target?.quaternion
+    if (!q) return
+    this.direction.set(-2 * (q.x * q.z + q.w * q.y), -2 * (q.y * q.z - q.w * q.x), -(1 - 2 * (q.x * q.x + q.y * q.y)))
+    this.yaw = Math.atan2(-this.direction.x, -this.direction.z)
+    this.pitch = 0
+    this.shownYaw = this.yaw
+    this.shownPitch = 0
+    this.shownRoll = 0
+    this.lastRotPitch = NaN
+    this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0, 'YXZ'))
+    this.pivotY = NaN
+    this.lift = 0
+    this.narrowHoldTime = 0
+    this.turn[0] = this.turn[1] = 0
+    this.lastManual = -Infinity
+    if (this.target) this.previousPosition.copy(this.target.position)
+  }
+
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || !Number.isFinite(dx) || !Number.isFinite(dy)) return

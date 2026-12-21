@@ -126,6 +126,7 @@ const gearButtonLabels: Partial<Record<string, GearButtonLabel>> = {
   'bungee:reelIn': { text: 'REEL', name: 'Reel in Grapple' },
   'yoink:grab': { text: 'GRAB', name: 'Grab with Yoink' },
   'yoink:fling': { text: 'FLING', name: 'Fling with Yoink on release' },
+  'portal:placeNext': { text: 'PORTAL', name: 'Place portal A or B' },
 }
 
 /** How long the reticle and the camera aim outlast the lift, ms: a release shot still goes where it pointed. */

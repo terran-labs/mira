@@ -1270,6 +1270,11 @@ export abstract class Vehicle implements System {
     this.body.setAngvel(ZERO_VEC, true)
   }
 
+  /** Minimum height of the vehicle centre above ground on flat surfaces (m). */
+  get bottomOffset(): number {
+    return this.zorb.active ? Math.max(0.9, this.zorb.radius + 0.1) : 0.9
+  }
+
   /** Set the exact body and interpolation pose without changing its motion. */
   snapPose(position: THREE.Vector3, rotation: THREE.Quaternion): void {
     this.swapStillSteps = 0
@@ -1279,6 +1284,30 @@ export abstract class Vehicle implements System {
     this.prevPos.copy(position)
     this.currQuat.copy(rotation)
     this.prevQuat.copy(rotation)
+  }
+
+  /**
+   * Momentum-preserving portal transit (#37): moves the body, resets the previous-step ground
+   * sweep anchor (`currPos`/`prevPos`) so short portals never trigger false underground rescue,
+   * clamps cleanly above local terrain height + `bottomOffset`, and applies transformed velocity.
+   */
+  teleportPose(
+    position: THREE.Vector3,
+    rotation: THREE.Quaternion,
+    linvel: THREE.Vector3,
+    angvel: THREE.Vector3,
+  ): void {
+    const safePos = position.clone()
+    const half = this.terrain.size * 0.5
+    if (Math.abs(safePos.x) < half && Math.abs(safePos.z) < half) {
+      const ground = this.terrain.heightAt(safePos.x, safePos.z)
+      if (Number.isFinite(ground)) safePos.y = Math.max(safePos.y, ground + this.bottomOffset)
+    }
+    this.snapPose(safePos, rotation)
+    this.object.position.copy(safePos)
+    this.object.quaternion.copy(rotation)
+    this.body.setLinvel({ x: linvel.x, y: linvel.y, z: linvel.z }, true)
+    this.body.setAngvel({ x: angvel.x, y: angvel.y, z: angvel.z }, true)
   }
 
   getState(): VehicleState {

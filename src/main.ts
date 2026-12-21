@@ -715,6 +715,10 @@ async function main(): Promise<void> {
     let notifyVoice: (() => void) | undefined
     const connection = startNetworking({
       game, terrain, player, audio, bots,
+      onPortalTransit: (exitRot) => {
+        camera.snapBehind(exitRot)
+        game.invalidatePostHistory()
+      },
       nameplates: {
         shell: shell.element,
         visible: () => shell.vehicleLabelsVisible,

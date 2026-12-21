@@ -39,6 +39,7 @@ const GEAR_MARKS: Record<keyof typeof GEAR_LABELS, string> = {
   yoink: '<path d="M12 3v7"/><path d="M8 7l4 3 4-3"/><rect x="6" y="14" width="12" height="6" rx="2"/>',
   red: '<circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6" opacity=".6"/><circle cx="12" cy="12" r="9.5" opacity=".3"/>',
   pester: '<circle cx="7" cy="9" r="1.8"/><circle cx="11" cy="6" r="1.3"/><circle cx="10" cy="12" r="1.5"/><path d="M13 12h4"/><path d="M15 9l4 3-4 3"/>',
+  portal: '<ellipse cx="8" cy="12" rx="4.2" ry="7.2" fill="none" stroke="currentColor" stroke-width="2"/><ellipse cx="16" cy="12" rx="4.2" ry="7.2" fill="none" stroke="currentColor" stroke-width="2" opacity=".7"/>',
 }
 const gearList = (Object.keys(GEAR_LABELS) as (keyof typeof GEAR_LABELS)[]).map(id => `<li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${GEAR_MARKS[id]}</svg><div><strong>${escape(GEAR_LABELS[id])}</strong><span>${escape(GEAR_DESCRIPTIONS[id])}</span></div></li>`).join('')
 
