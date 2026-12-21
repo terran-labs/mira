@@ -58,7 +58,8 @@ import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirIn
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
-import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
+import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
+import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
@@ -1649,7 +1650,13 @@ export function createEnvironment(
     // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
     applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
     const twilightBoost = lightTwilightReadability.value
-    reflections.setGroundBounce(hemi.groundColor, twilightBoost > 0 ? IBL_GROUND_BOUNCE_GAIN * twilightBoost : 0)
+    const marsGroundReflect = marsRealismActive(Number(terrainLookParam?.value ?? 0), terrainMarsRealism.value) && sunDirection.y > 0.02
+      ? 0.85 * Math.min(1, sunDirection.y * 4.5)
+      : 0
+    const bounceGain = twilightBoost > 0
+      ? IBL_GROUND_BOUNCE_GAIN * twilightBoost * (1 + marsGroundReflect * 0.45)
+      : (marsGroundReflect > 0 ? IBL_GROUND_BOUNCE_GAIN * marsGroundReflect : 0)
+    reflections.setGroundBounce(hemi.groundColor, bounceGain, marsGroundReflect)
     updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }

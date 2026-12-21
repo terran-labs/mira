@@ -21,9 +21,10 @@ import { FLORA } from '../../src/world/terrain/flora'
 import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_DUST_ROUGHNESS, MARS_MEGA_FREQ, MARS_MEGA_REACH,
-  MARS_RIPPLE_SLOPE_HI, MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, aeolianCrest, marsRealismActive,
-  marsRippleHeight, marsSurfaceRoughness,
+  MARS_RIPPLE_SLOPE_HI, MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, aeolianCrest, marsJointMask,
+  marsRealismActive, marsRippleHeight, marsStrataStep, marsSurfaceRoughness,
 } from '../../src/world/terrain/marsRegolith'
+import { groundBounceRefreshDue } from '../../src/world/sky/SkyEnvironmentMap'
 import {
   MARS_ROCK_MAX_COUNT, MARS_ROCK_MAX_SOLID, MARS_ROCK_PAD_CLEAR, MARS_ROCK_ROAD_CLEAR,
   MARS_ROCK_SKIRT_DEPTH, MARS_ROCK_SOLID_MIN_RADIUS, plantMarsRocks,
@@ -85,6 +86,32 @@ describe('Martian regolith aeolian ripples and PBR roughness (#486)', () => {
     expect(marsRippleHeight(4, 2, 0.01, MARS_MEGA_REACH + 1, 0.02, 0)).toBe(0)
     expect(marsRippleHeight(4, 2, 0.01, 20, 1 / MARS_MEGA_FREQ, 0)).toBe(0)
     expect(marsRippleHeight(Number.NaN, 0, 0, 10, 0.02, 0)).toBe(0)
+
+    // Stepped sedimentary strata relief and conjugate basalt joints stay finite, bounded, and anti-aliased.
+    let minStep = Infinity, maxStep = -Infinity
+    for (let i = 0; i <= 40; i++) {
+      const s = marsStrataStep(i * 0.1)
+      expect(Number.isFinite(s) && s >= 0 && s <= 1).toBe(true)
+      if (s < minStep) minStep = s
+      if (s > maxStep) maxStep = s
+    }
+    expect(maxStep - minStep).toBeGreaterThan(0.8)
+    expect(marsStrataStep(Number.NaN)).toBe(0.5)
+
+    let maxJoint = 0
+    for (let x = 0; x < 24; x += 0.35) {
+      const j = marsJointMask(x, x * 0.5, 0.2, 0.05)
+      expect(Number.isFinite(j) && j >= 0 && j <= 1).toBe(true)
+      if (j > maxJoint) maxJoint = j
+    }
+    expect(maxJoint).toBeGreaterThan(0.5)
+    // Anti-aliased to 0 once joints fall below pixel footprint.
+    expect(marsJointMask(3, 2, 0.1, 3.0)).toBe(0)
+    expect(marsJointMask(Number.NaN, 0, 0, 0.05)).toBe(0)
+
+    // Mars IBL lower-hemisphere ground bounce replace shift triggers clean refresh after debounce.
+    expect(groundBounceRefreshDue(0.2, 0.1, 0.05, 1.15, 0.2, 0.1, 0.05, 1.15, 0.6, 0.85, 0)).toBe(true)
+    expect(groundBounceRefreshDue(0.2, 0.1, 0.05, 1.15, 0.2, 0.1, 0.05, 1.15, 0.6, 0.85, 0.85)).toBe(false)
   })
 
   it('keeps roughness bounded with matte dusty regolith (~0.92) rougher than exposed basalt (~0.58)', () => {
