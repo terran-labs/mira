@@ -22,6 +22,7 @@
  * motion (Doppler from the speed towards or away from the listener).
  */
 import { noiseBuffer, whiteBuffer } from '../Engine'
+import { clampAudioHz } from '../nyquist'
 import { hash3, unitHash } from '../../world/ufo/motion/rng'
 import type { CraftClassId } from '../../world/ufo/motion/contract'
 import type { MaterialiseLook } from '../../world/ufo/motion/trajectories'
@@ -136,7 +137,7 @@ export class CraftVoice {
     const v = this.voicing = voicing(family, seed)
     this.pan = new StereoPannerNode(ctx)
     this.amp = new GainNode(ctx, { gain: 0 })
-    this.lowpass = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 2000, Q: 0.3 })
+    this.lowpass = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: clampAudioHz(ctx, 2000, 1), Q: 0.3 })
     const body = new GainNode(ctx, { gain: 1 - v.swellDepth / 2 })
     this.swell = new OscillatorNode(ctx, { frequency: v.swellHz })
     const swellDepth = new GainNode(ctx, { gain: v.swellDepth / 2 })
@@ -150,7 +151,7 @@ export class CraftVoice {
       }
     }
     this.noise = new AudioBufferSourceNode(ctx, { buffer: noiseOf(ctx, v.noiseHz > 2000), loop: true })
-    const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: v.noiseHz, Q: v.noiseQ })
+    const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: clampAudioHz(ctx, v.noiseHz, 1), Q: v.noiseQ })
     this.noise.connect(band).connect(new GainNode(ctx, { gain: v.noiseLevel })).connect(body)
     body.connect(this.lowpass).connect(this.amp).connect(this.pan).connect(out)
     const t = ctx.currentTime
@@ -172,9 +173,9 @@ export class CraftVoice {
     const pulse = 0.85 + 0.3 * (Number.isFinite(lights) ? lights : 0.5)
     const g = v.level * this.sp.gain * Math.max(0, Math.min(1, presence)) * pulse * Math.max(0, level)
     this.amp.gain.setTargetAtTime(Number.isFinite(g) ? g : 0, t, 0.08)
-    this.lowpass.frequency.setTargetAtTime(this.sp.cutoff, t, 0.1)
+    this.lowpass.frequency.setTargetAtTime(clampAudioHz(this.ctx, this.sp.cutoff, 1), t, 0.1)
     this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, Number.isFinite(pan) ? pan : 0)), t, 0.1)
-    for (let i = 0; i < this.oscs.length; i++) this.oscs[i].frequency.setTargetAtTime(this.base[i] * this.sp.doppler, t, 0.05)
+    for (let i = 0; i < this.oscs.length; i++) this.oscs[i].frequency.setTargetAtTime(clampAudioHz(this.ctx, this.base[i] * this.sp.doppler, 1), t, 0.05)
   }
 
   dispose(): void {
@@ -258,7 +259,7 @@ export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent,
   const sp = spatial(o.distance, 0, o.size)
   const t0 = ctx.currentTime + 0.01
   const amp = new GainNode(ctx, { gain: Math.max(0, o.level) * sp.gain })
-  const air = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: sp.cutoff, Q: 0.3 })
+  const air = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: clampAudioHz(ctx, sp.cutoff, 1), Q: 0.3 })
   amp.connect(air).connect(out)
   const v = voicing(o.family, o.seed)
   const u = (k: number) => unitHash(o.seed, 1500, k)
@@ -277,9 +278,10 @@ export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent,
   }
   const noise = (start: number, len: number, peak: number, f0: number, f1: number, q: number, attack = 0.01, shape: 'decay' | 'swell' = 'decay') => {
     const src = new AudioBufferSourceNode(ctx, { buffer: noiseOf(ctx, f0 > 1500 || f1 > 1500), loop: true })
-    const bp = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: f0, Q: q })
-    bp.frequency.setValueAtTime(f0, t0 + start)
-    bp.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + start + len)
+    const f0Clamped = clampAudioHz(ctx, f0, 1), f1Clamped = clampAudioHz(ctx, Math.max(20, f1), 1)
+    const bp = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: f0Clamped, Q: q })
+    bp.frequency.setValueAtTime(f0Clamped, t0 + start)
+    bp.frequency.exponentialRampToValueAtTime(f1Clamped, t0 + start + len)
     const g = new GainNode(ctx, { gain: 0 })
     g.gain.setValueAtTime(1e-4, t0 + start)
     if (shape === 'decay') {

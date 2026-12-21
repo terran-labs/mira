@@ -5,6 +5,7 @@ import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParam
 import { omegaSpeed } from '../../shared/omegaParams'
 import { holdGain } from './holdGain'
 import { kRate } from './kRate'
+import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp } from './params'
@@ -355,7 +356,7 @@ export class GameAudio implements System {
    */
   unlock(): Promise<void> {
     if (this.disposed) return Promise.resolve()
-    if (this.context) return this.paused ? Promise.resolve() : this.context.resume()
+    if (this.context) return this.paused || this.silenced ? Promise.resolve() : this.context.resume()
     return this.unlocking ??= this.start().finally(() => { if (!this.context) this.unlocking = undefined })
   }
   private unlocking?: Promise<void>
@@ -454,7 +455,7 @@ export class GameAudio implements System {
     const ceiling=context.createWaveShaper(),curve=new Float32Array(4097)
     for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1,a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.8?a:.8+.15*(1-Math.exp(-(a-.8)/.15)))}
     ceiling.curve=curve;ceiling.oversample=deviceClassSync()!=='desktop'?'none':'2x'
-    this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = 20000
+    this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = clampAudioHz(context, 20000, 1)
     kRate(this.submerge.frequency, this.submerge.Q) // glided on entering and leaving water; see kRate.ts
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
     // Silent until the arrival fade raises it (start). The graph may be built on a clock that is
@@ -567,7 +568,7 @@ export class GameAudio implements System {
   /** The dive's fade, if it can run: every ramp and stop scheduled now. False leaves the plain cut to the caller. */
   private warpLoadingOutput(seconds?: number): boolean {
     const output = this.loadingGain, context = this.context
-    if (!seconds || !(seconds > 0) || !descentWarp.value || !output || !context || this.disposed || this.paused || context.state !== 'running') return false
+    if (!seconds || !(seconds > 0) || !descentWarp.value || !output || !context || this.disposed || this.paused || this.silenced || context.state !== 'running') return false
     const now = output.context.currentTime, end = now + seconds
     const fadeOutStart = Math.max(now, end - .2)
     holdGain(output.gain, now)

@@ -1,4 +1,5 @@
 import { depthRamp } from '../world/water/waterEffectsMath'
+import { clampAudioHz } from './nyquist'
 
 export interface UnderwaterLayerLevels { shrimp: number; whale: number; creak: number }
 
@@ -211,15 +212,15 @@ export class UnderwaterAmbience {
     source.connect(filter)
     filter.type = 'bandpass'
     if (kind === 'bubble') {
-      filter.frequency.setValueAtTime(hz * 1.15, t)
-      filter.frequency.exponentialRampToValueAtTime(hz * 2.2, t + duration)
+      filter.frequency.setValueAtTime(clampAudioHz(ctx, hz * 1.15, 1), t)
+      filter.frequency.exponentialRampToValueAtTime(clampAudioHz(ctx, hz * 2.2, 1), t + duration)
       filter.Q.value = 3.0
     } else if (kind === 'crystal') {
-      filter.frequency.setValueAtTime(hz, t)
+      filter.frequency.setValueAtTime(clampAudioHz(ctx, hz, 1), t)
       filter.Q.value = 4.5
     } else {
-      filter.frequency.setValueAtTime(kind === 'shrimp' ? hz : hz * 3, t)
-      filter.frequency.exponentialRampToValueAtTime(hz * 1.7, t + duration)
+      filter.frequency.setValueAtTime(clampAudioHz(ctx, kind === 'shrimp' ? hz : hz * 3, 1), t)
+      filter.frequency.exponentialRampToValueAtTime(clampAudioHz(ctx, hz * 1.7, 1), t + duration)
       filter.Q.value = kind === 'creak' ? 4 : .75
     }
     filter.connect(envelope).connect(this.bus)

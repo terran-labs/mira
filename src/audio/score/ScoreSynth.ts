@@ -26,6 +26,7 @@ import { worldThemeFor, type WorldTheme } from './WorldThemes'
 import { IdlePlug, TimedPlug } from '../Engine'
 import { holdGain } from '../holdGain'
 import { kRate } from '../kRate'
+import { clampAudioHz } from '../nyquist'
 import { AirLevel } from '../airLevel'
 
 /** The weather sidechain already includes listener transmission. A falling wind must never
@@ -79,7 +80,7 @@ export function whiteNoise(context: BaseAudioContext, seed = 2718): AudioBuffer 
 /** Lowpass that turns the whole mix into what a submerged camera hears. */
 export function applySubmerge(filter: BiquadFilterNode, depth: number, time: number): void {
   const d = unit(depth)
-  filter.frequency.setTargetAtTime(20000 * Math.exp(SUBMERGE_LN * d), time, 0.08)
+  filter.frequency.setTargetAtTime(clampAudioHz(filter, 20000 * Math.exp(SUBMERGE_LN * d), 1), time, 0.08)
   filter.Q.setTargetAtTime(0.7 + 3.2 * d, time, 0.08)
 }
 
@@ -269,7 +270,7 @@ export class ScoreSynth {
     const own = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
     const gain = (value: number, ...to: (AudioNode | AudioParam)[]) => { const g = own(c.createGain()); g.gain.value = value; for (const node of to) g.connect(node as AudioNode); return g }
     const osc = (type: OscillatorType, hz = 110) => { const o = own(c.createOscillator()); o.type = type; o.frequency.value = hz; this.sources.push(o); return o }
-    const filter = (type: BiquadFilterType, hz: number, q = 0.7) => { const f = own(c.createBiquadFilter()); f.type = type; f.frequency.value = hz; f.Q.value = q; return f }
+    const filter = (type: BiquadFilterType, hz: number, q = 0.7) => { const f = own(c.createBiquadFilter()); f.type = type; f.frequency.value = clampAudioHz(c, hz, 1); f.Q.value = q; return f }
     const pan = (value: number, to: AudioNode) => { const p = own(c.createStereoPanner()); p.pan.value = value; p.connect(to); return p }
     const loop = (buffer: AudioBuffer) => { const s = own(c.createBufferSource()); s.buffer = buffer; s.loop = true; this.sources.push(s); return s }
 
@@ -566,8 +567,9 @@ export class ScoreSynth {
     // Added to each voice's own detune, so its tuning and its frequency automation are untouched.
     for (const voice of this.descentVoices()) detune.connect(voice.detune)
     detune.start(now)
-    const filter = c.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = DESCENT_OPEN_HZ; filter.Q.value = DESCENT_Q[0]
-    filter.frequency.setValueAtTime(DESCENT_OPEN_HZ, now); filter.frequency.exponentialRampToValueAtTime(DESCENT_CLOSED_HZ, end)
+    const openHz = clampAudioHz(c, DESCENT_OPEN_HZ, 1), closedHz = clampAudioHz(c, DESCENT_CLOSED_HZ, 1)
+    const filter = c.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = openHz; filter.Q.value = DESCENT_Q[0]
+    filter.frequency.setValueAtTime(openHz, now); filter.frequency.exponentialRampToValueAtTime(closedHz, end)
     filter.Q.setValueAtTime(DESCENT_Q[0], now); filter.Q.linearRampToValueAtTime(DESCENT_Q[1], now + s * DESCENT_Q_PEAK); filter.Q.linearRampToValueAtTime(DESCENT_Q[2], end)
     const gain = c.createGain(); gain.gain.value = 1
     gain.gain.setValueAtTime(1, now); gain.gain.linearRampToValueAtTime(0, end)
@@ -1012,7 +1014,7 @@ export class ScoreSynth {
   /** A noise swell that rises for `seconds` and is cut dead where the next section lands. */
   riser(time: number, seconds: number): void {
     this.riserPlug.wake(time + seconds + 0.4)
-    this.riserFilter.frequency.setValueAtTime(350, time); this.riserFilter.frequency.exponentialRampToValueAtTime(7000, time + seconds)
+    this.riserFilter.frequency.setValueAtTime(clampAudioHz(this.context, 350, 1), time); this.riserFilter.frequency.exponentialRampToValueAtTime(clampAudioHz(this.context, 7000, 1), time + seconds)
     this.riserVca.gain.setValueAtTime(0.0001, time); this.riserVca.gain.exponentialRampToValueAtTime(0.22, time + seconds)
     this.riserVca.gain.setTargetAtTime(0, time + seconds, 0.02)
   }

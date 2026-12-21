@@ -25,6 +25,7 @@
  */
 import { airMotorLoad, IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
+import { clampAudioHz } from './nyquist'
 import { engineVolume, omegaAirWhine, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from './params'
 
 /** What the truck is doing this frame. */
@@ -183,7 +184,7 @@ export class OmegaVoice {
     const gain = (initial = 0): GainNode => { const g = own(context.createGain()); g.gain.value = initial; return g }
     const baseHz = Math.max(12, num(omegaBaseHz.value, HUM_BASE_DEFAULT))
     const q = Math.max(0.5, num(omegaResonance.value, 1.9))
-    this.water = own(context.createBiquadFilter()); this.water.type = 'lowpass'; this.water.Q.value = 0.5; this.water.frequency.value = OPEN_HZ
+    this.water = own(context.createBiquadFilter()); this.water.type = 'lowpass'; this.water.Q.value = 0.5; this.water.frequency.value = clampAudioHz(context, OPEN_HZ, 1)
     this.humFilter = own(context.createBiquadFilter()); this.humFilter.type = 'lowpass'; this.humFilter.Q.value = q; this.humFilter.frequency.value = 135
     // Warm lowpass on the turbine shimmer tones (~780 Hz) so airborne/high-speed shimmer never turns piercing (#670).
     this.whineFilter = own(context.createBiquadFilter()); this.whineFilter.type = 'lowpass'; this.whineFilter.Q.value = 0.7; this.whineFilter.frequency.value = 780
@@ -278,7 +279,7 @@ export class OmegaVoice {
     aim(this.roofGain.gain, mix.roof, 0.04)
     aim(this.roofTone.frequency, mix.roofPitch, 0.05)
     aim(this.servoGain.gain, mix.servo, 0.08)
-    aim(this.water.frequency, mix.cutoff, 0.15)
+    aim(this.water.frequency, clampAudioHz(this.context, mix.cutoff, 1), 0.15)
     this.plug.step(mix.hum + mix.whine + mix.roof + mix.servo + (now < this.latchUntil ? 1 : 0), now)
     return mix
   }
