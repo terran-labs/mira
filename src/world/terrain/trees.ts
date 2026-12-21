@@ -43,6 +43,7 @@ import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCr
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
+import { LOOK_DESERT } from './biomeFlora/desertLayout'
 
 /** Half the yaw that turns local +x (a krummholz's lean and flag) to the Alpine wind's downwind direction. */
 const KRUM_WIND_HALF_YAW = -Math.atan2(ZONE_WIND[1], ZONE_WIND[0]) / 2
@@ -669,6 +670,8 @@ export class Trees implements System {
       const x = trees[base]
       const z = trees[base + 2]
       const sp = Math.min(speciesCount - 1, Math.max(0, trees[base + 4] | 0))
+      // Desert uses the procedural 3-tier BiomeFloraSystem (#802) instead of legacy bare cacti/palms.
+      if (Math.round(data.settings.look) === LOOK_DESERT && (sp === SPECIES.cactus || sp === SPECIES.palm)) continue
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) * invCell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px

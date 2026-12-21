@@ -86,6 +86,7 @@ import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
 import { SucculentGroves } from './SucculentGroves'
+import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { SierraOutcroppings } from './SierraOutcroppings'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
@@ -325,6 +326,8 @@ export class ProceduralTerrain implements Terrain {
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
   private readonly partBodies: RAPIER.RigidBody[] = []
   readonly succulents: SucculentGroves
+  /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
+  readonly biomeFlora: BiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
   /** Monumental 3D instanced Yosemite granite outcroppings on Alpine revision 1 (#762). */
@@ -518,6 +521,8 @@ export class ProceduralTerrain implements Terrain {
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
+    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
+    this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.sierraOutcroppings = game.add(new SierraOutcroppings(game.scene, game.world, this.sampler, game.camera, true), 'Sierra granite outcroppings')
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera), 'Glacial flora')
@@ -694,6 +699,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.syncColliders(px, pz, otherBodies)
     this.grottos.syncColliders(px, pz, otherBodies)
     this.succulents.syncColliders(px, pz, otherBodies)
+    this.biomeFlora.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
     this.sierraOutcroppings.syncColliders(px, pz, otherBodies)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
@@ -1220,6 +1226,7 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.rebuild()
       this.succulents.rebuild()
       this.starBlooms = undefined
+      this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
       this.sierraOutcroppings.rebuild()
       this.glacialFlora.rebuild()
@@ -2069,6 +2076,7 @@ export class ProceduralTerrain implements Terrain {
     this.caves.setDrawDistance(objFar)
     this.grottos.setDrawDistance(wideDraw)
     this.succulents.setDrawDistance(wideDraw)
+    this.biomeFlora.setDrawDistance(wideDraw)
     this.arches.setDrawDistance(objFar)
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
@@ -2234,6 +2242,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.cascadeFerns)
     this.game.remove(this.grottos)
     this.game.remove(this.succulents)
+    this.game.remove(this.biomeFlora)
     this.game.remove(this.marsRocks)
     this.game.remove(this.sierraOutcroppings)
     this.game.remove(this.glacialFlora)
