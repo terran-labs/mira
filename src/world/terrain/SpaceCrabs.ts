@@ -49,6 +49,7 @@ import { seaFrozen } from './seaIce'
 import { hasMarsOceans, worldSeaKind } from './settings'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { registerWildlifeSource } from '../wildlifeRegistry'
 
 /** Unified toggle for procedural beach space crabs (#707). */
 export const worldSpaceCrabs = defineParam<number>({
@@ -909,6 +910,7 @@ export class SpaceCrabs implements System {
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
+  private readonly unregisterWildlife: () => void
   private readonly dummyNormal = new THREE.Vector3()
   private readonly markAt = new THREE.Vector3()
   private readonly markNormal = new THREE.Vector3()
@@ -976,6 +978,24 @@ export class SpaceCrabs implements System {
     this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
       if (id === worldSpaceCrabs.def.id) this.rebuild()
+    })
+    this.unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
+      if (!this.builtEnabled || this.agents.length === 0 || seaFrozen()) return
+      const bounded = refX != null && refZ != null && queryRadius != null
+      const wrap = wrapSize ?? this.groundQuery.size
+      const agents = this.agents
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i]
+        const r = 0.45 * a.scale
+        if (bounded) {
+          const wx = wrap > 0 ? nearestImage(a.x, refX, wrap) : a.x
+          const wz = wrap > 0 ? nearestImage(a.z, refZ, wrap) : a.z
+          const maxR = queryRadius + 3.6
+          const dx = wx - refX, dz = wz - refZ
+          if (dx * dx + dz * dz > maxR * maxR) continue
+        }
+        visit(a.x, a.y, a.z, r, 3.6, `space-crab:${a.colony >= 0 ? a.colony : i}`, 'beach crabs', a.burrowProgress < 0.25)
+      }
     })
     this.rebuild()
   }
@@ -1161,6 +1181,7 @@ export class SpaceCrabs implements System {
   }
 
   dispose(): void {
+    this.unregisterWildlife()
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     for (const u of this.unregisterPrepassSkip) u()

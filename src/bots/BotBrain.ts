@@ -14,6 +14,11 @@ import { DuckFollower, GATHER_RADIUS } from './duck'
 import { roadWaypoint, type RoadTerrain, type RoadPoint } from './navigation'
 import type { Mind } from './mind/Mind'
 import { SolidAvoidBuffer, solidAvoidMargin } from './mind/obstacleSteer'
+import {
+  WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
+  WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
+} from './mind/wildlifeSteer'
+import { wildlifeClearanceRay } from '../world/wildlifeRegistry'
 import { GROUND_PROFILE } from './pilot/ground'
 import type { DriveGoal, Navigator, Pilot } from './pilot/types'
 import { hashString, seededRandom } from './random'
@@ -136,6 +141,7 @@ export class BotBrain implements System {
       const delta = this.rayDelta.set(there.x - here.x, there.y - here.y, there.z - here.z), length = delta.length()
       if (length < 0.01) return false
       delta.multiplyScalar(1 / length)
+      if (!wildlifeClearanceRay(here.x, here.y, here.z, delta.x, delta.y, delta.z, length, undefined, this.terrain.wrapSize)) return false
       this.losRay.origin = here; this.losRay.dir = delta
       return !this.game.world.castRay(this.losRay, length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
     }, (x, z) => isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? this.terrain.normalAt(x, z, this.passNormal).y > 0.85))
@@ -204,6 +210,10 @@ export class BotBrain implements System {
   private readonly waypointScratch: RoadPoint = { x: 0, z: 0 } as RoadPoint
   private readonly solidObs = new SolidAvoidBuffer()
   private readonly trunkMargin: number
+  private readonly wildlifeObs = new WildlifeAvoidBuffer()
+  private readonly wildlifePad: number
+  private readonly wildlifeBrake: number
+  private wildlifeSwerveSide = 1
   private trunkSwerveSide = 1
   private trunkBackTime = 0
   private trunkBackSteer = 0
@@ -233,6 +243,8 @@ export class BotBrain implements System {
     this.random = seededRandom(hashString(`mood:${vehicle.id}:${index}`))
     this.duck = new DuckFollower(vehicle, index)
     this.trunkMargin = solidAvoidMargin(vehicle.kind)
+    this.wildlifePad = wildlifeVehiclePad(vehicle.kind)
+    this.wildlifeBrake = wildlifeBrakePad(vehicle.kind)
   }
 
   /** May a bot stand here: dry, inside the world, not a cliff. */
@@ -507,6 +519,12 @@ export class BotBrain implements System {
     }
     // Snapshot reads (vehicles/bodyState.ts), as in drive: nothing below moves the body.
     const here = this.vehicle.state.translation()
+    // Never roll through native wildlife in a Zorb (#795).
+    this.wildlifeObs.collect(here.x, here.y, here.z, 24, this.wildlifePad, this.terrain.wrapSize)
+    if (this.wildlifeObs.hasWithin(this.clock < this.zorbUntil ? 16 : 22)) {
+      if (this.zorbUntil > 0 || this.vehicle.zorbView) this.clearZorb()
+      return false
+    }
     let haveNormal = false
     if (this.clock >= this.zorbUntil) {
       this.zorbCheckAt = this.clock + 2
@@ -1009,6 +1027,58 @@ export class BotBrain implements System {
         }
       }
     }
+    // Native wildlife personal-space avoidance (#795): steer smoothly wide around wildlife starting
+    // ~14 to 16 m away, decelerate cleanly before ~7 to 8 m, yield without triggering stuck-rescue,
+    // and gently back off if ever spawned or pushed inside an animal's protected bubble.
+    const wildlifeReach = Math.max(15, Math.min(28, speed * 1.5 + 11))
+    this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
+    const wildlifeGuard = this.wildlifeObs.evaluateGuard(this.forward.x, this.forward.z, velocity.x, velocity.z, this.wildlifeBrake)
+    let wildlifeSwerved = false
+    let wildlifeYieldOnly = false
+    if (this.wildlifeObs.count > 0) {
+      trafficLimit = Math.min(trafficLimit, wildlifeGuard.speedLimit)
+      if (!this.backing && !wildlifeGuard.intruding) {
+        const wdx = aimX - here.x, wdz = aimZ - here.z
+        const wDist = Math.sqrt(wdx * wdx + wdz * wdz)
+        if (wDist > 0.5) {
+          const ux = wdx / wDist, uz = wdz / wDist
+          const checkLen = Math.min(wildlifeReach, Math.max(14, wDist))
+          const aimInsideBubble = wDist <= wildlifeReach && this.wildlifeObs.pointInsideProtected(wdx, wdz, 1.0)
+          const pathBlocked = this.wildlifeObs.arcHit(this.forward.x, this.forward.z, ux, uz, checkLen) < Infinity
+          if (aimInsideBubble && wildlifeGuard.nearestMargin < 3.5) {
+            // The player or target itself sits right beside wildlife: hold calmly outside the bubble.
+            wildlifeYieldOnly = true
+            trafficLimit = 0
+          } else if (pathBlocked || aimInsideBubble) {
+            let foundClear = false
+            for (let wi = 1; wi < WILDLIFE_SWERVES.length; wi++) {
+              const swerve = WILDLIFE_SWERVES[wi]
+              const cs = WILDLIFE_SWERVE_COS[wi], sn = WILDLIFE_SWERVE_SIN[wi] * this.wildlifeSwerveSide
+              const cx = ux * cs - uz * sn
+              const cz = ux * sn + uz * cs
+              const probeDist = Math.min(12, checkLen)
+              const px = here.x + cx * probeDist, pz = here.z + cz * probeDist
+              if (!afloat && !isSafeGround(this.terrain, px, pz)) continue
+              if (!afloat && this.navigator && !this.navigator.passable(px, pz, GROUND_PROFILE)) continue
+              if (this.solidObs.count > 0 && this.solidObs.arcHit(this.forward.x, this.forward.z, cx, cz, Math.min(12, checkLen)) < Infinity) continue
+              if (this.wildlifeObs.arcHit(this.forward.x, this.forward.z, cx, cz, checkLen) < Infinity) continue
+              if (swerve < 0) this.wildlifeSwerveSide = -this.wildlifeSwerveSide
+              const stepDist = Math.max(11, Math.min(wDist, 18))
+              aimX = here.x + cx * stepDist
+              aimZ = here.z + cz * stepDist
+              wildlifeSwerved = true
+              trafficLimit = Math.min(trafficLimit, 8.5, wildlifeGuard.speedLimit)
+              foundClear = true
+              break
+            }
+            if (!foundClear && wildlifeGuard.near) {
+              wildlifeYieldOnly = true
+              trafficLimit = 0
+            }
+          }
+        }
+      }
+    }
     this.aimScratch.x = aimX - here.x; this.aimScratch.z = aimZ - here.z
     const error = steeringError(this.forward, this.aimScratch)
     // VhiclBot.cs:35-55 and VehicleBot.js:79-91: wrap yaw, divide by 20 degrees,
@@ -1048,8 +1118,8 @@ export class BotBrain implements System {
         this.immobileTime = 0
       }
       const gain = this.hunting ? Math.max(1, p.aggression.value) : p.aggression.value
-      input.x = this.reversing ? clamp(-rotation) : Math.abs(rotation) < 0.1 ? 0 : clamp(rotation * gain, waypoint || trunkSwerved || distance < 15 ? 1 : 0.6)
-      if (waypoint && !this.reversing && !trunkSwerved) {
+      input.x = this.reversing ? clamp(-rotation) : Math.abs(rotation) < 0.1 ? 0 : clamp(rotation * gain, waypoint || trunkSwerved || wildlifeSwerved || distance < 15 ? 1 : 0.6)
+      if (waypoint && !this.reversing && !trunkSwerved && !wildlifeSwerved) {
         // Four-wheel steering needs a gentle curvature command on narrow roads.
         // Full original pursuit lock makes the buggy circle an eight-metre waypoint.
         const adx = aimX - here.x, adz = aimZ - here.z
@@ -1072,7 +1142,7 @@ export class BotBrain implements System {
       }
       // Told to wait: hold still on the brakes rather than creep forward and brake by turns.
       if (trafficLimit < 0.3 && !this.reversing) { input.y = 0; input.brakes = true }
-      if (duck?.flourish && !this.reversing && !afloat) this.flourish(duck.flourish, duck.flourishTime, input, here, distance)
+      if (duck?.flourish && !this.reversing && !afloat && !wildlifeGuard.near) this.flourish(duck.flourish, duck.flourishTime, input, here, distance)
       // Stop spinning wheels before asking the drivetrain to reverse.
       if (this.reverseBrake > 0) { input.brakes = true; this.reverseBrake = Math.max(0, this.reverseBrake - dt) }
       if (this.backing) {
@@ -1081,6 +1151,10 @@ export class BotBrain implements System {
         const giveWay = duck!.mode === 'give-way', rx = -this.forward.z, rz = this.forward.x
         input.brakes = false; input.y = -p.topThrottle.value * (giveWay ? 1 : 0.5)
         input.x = giveWay ? ((duck!.x - here.x) * rx + (duck!.z - here.z) * rz >= 0 ? 1 : -1) : 0
+        // Never back into a native animal behind us (#795).
+        if (wildlifeGuard.near && (-this.forward.x * wildlifeGuard.awayX - this.forward.z * wildlifeGuard.awayZ) < -0.15) {
+          input.y = 0; input.brakes = true
+        }
       } else if (!afloat && trafficLimit >= 1) {
         // If a chasing bot ever noses right up against a solid trunk, back and swing cleanly off it.
         if (this.trunkBackTime <= 0 && !this.reversing && speed < 2.2 && this.solidObs.count > 0) {
@@ -1099,6 +1173,38 @@ export class BotBrain implements System {
         }
       } else {
         this.trunkBackTime = 0
+      }
+      // Final personal-space override (#795): gently back out if spawned/pushed inside a bubble,
+      // or hold brakes cleanly when yielding so we never crowd wildlife or trigger stuck-rescue.
+      if (wildlifeGuard.intruding) {
+        this.immobileTime = 0; this.strategyTime = 0; this.lastPosition.copy(here)
+        this.trunkBackTime = 0
+        const awayDot = this.forward.x * wildlifeGuard.awayX + this.forward.z * wildlifeGuard.awayZ
+        const closing = -(velocity.x * wildlifeGuard.awayX + velocity.z * wildlifeGuard.awayZ)
+        if (closing > 0.25) {
+          input.y = 0; input.brakes = true; input.x = 0
+        } else if (awayDot < 0.15) {
+          const backX = here.x - this.forward.x * 4.5, backZ = here.z - this.forward.z * 4.5
+          if (afloat || isSafeGround(this.terrain, backX, backZ)) {
+            input.brakes = false
+            input.y = -p.topThrottle.value * 0.45
+            const rx = -this.forward.z, rz = this.forward.x
+            const side = rx * wildlifeGuard.awayX + rz * wildlifeGuard.awayZ
+            input.x = side >= 0 ? 0.6 : -0.6
+          } else {
+            input.y = 0; input.brakes = true
+          }
+        } else {
+          input.brakes = false
+          input.y = p.topThrottle.value * 0.45
+          this.aimScratch.x = wildlifeGuard.awayX; this.aimScratch.z = wildlifeGuard.awayZ
+          const escErr = steeringError(this.forward, this.aimScratch)
+          input.x = clamp(escErr * 1.4, 0.8)
+        }
+      } else if (wildlifeGuard.yielding || wildlifeYieldOnly) {
+        this.immobileTime = 0; this.strategyTime = 0; this.lastPosition.copy(here)
+        this.reversing = false; this.trunkBackTime = 0
+        input.y = 0; input.brakes = true
       }
       // Probe the intended travel direction. Reverse and steer away from water or world edges.
       const direction = this.reversing || this.trunkBackTime > 0 ? -1 : 1
@@ -1123,16 +1229,19 @@ export class BotBrain implements System {
       // VehicleBot.js:118-120 disables driving. Pausing must not trigger a rescue.
       input.brakes = true; this.strategyTime = this.immobileTime = this.liquidTime = this.flippedTime = 0; this.lastPosition.copy(here)
     }
-    // VehicleBot.js:124-126 fires once per second if terrain does not block the target.
+    // VehicleBot.js:124-126 fires once per second if terrain does not block the target
+    // and no native wildlife sits near the beam or target (#795).
     // Weapons consume input.fire; this controller never spawns projectiles itself.
     if (p.canFire.value && this.fireTime >= p.fireInterval.value) {
       const delta = this.rayDelta.set(dx, there.y - here.y, dz), lengthSq = delta.lengthSq()
       if (lengthSq > 1e-4) {
         const length = Math.sqrt(lengthSq)
         delta.multiplyScalar(1 / length)
-        this.losRay.origin = here; this.losRay.dir = delta
-        const hit = this.game.world.castRay(this.losRay, length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
-        if (!hit) { input.fire = true; this.fireTime = 0 }
+        if (wildlifeClearanceRay(here.x, here.y, here.z, delta.x, delta.y, delta.z, length, undefined, this.terrain.wrapSize)) {
+          this.losRay.origin = here; this.losRay.dir = delta
+          const hit = this.game.world.castRay(this.losRay, length, true, undefined, groups(GROUP_PROJECTILE, GROUP_TERRAIN))
+          if (!hit) { input.fire = true; this.fireTime = 0 }
+        }
       }
     }
   }

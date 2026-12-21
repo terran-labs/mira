@@ -18,6 +18,22 @@ export const EVENTS: Pools = {
     pilot: ['I am letting someone else drive for once. This is unsettlingly nice.'],
     intern: ['It is giving me a lift! I was prepared for a much less interesting afternoon.'],
   },
+  'wildlife.watch': {
+    any: [
+      'Pulling over to watch {feature}. Giving them plenty of room.',
+      'Brakes on for {feature}. Look how calm they are.',
+      'Stopping back here to say hello to {feature}.',
+      'Quiet engines, everyone. I found {feature}.',
+    ],
+    inspector: ['Halted at a regulation distance for {feature}. Zero startled hooves on my watch.'],
+    clerk: ['Spotted {feature}. Logging a respectful pause in triplicate.'],
+    pilot: ['Holding short for {feature}. They clearly have right of way here.'],
+    probe: ['Oh! Look at {feature}! Staying right back here so they feel safe.'],
+    marshal: ['Yielding for {feature}. Give them the whole meadow.'],
+    moon: ['Watching {feature}. They seem unbothered by the moon. Good for them.'],
+    auditor: ['Stopping to admire {feature}. Almost as fine as good basalt.'],
+    intern: ['Look! I found {feature}! I stopped well back so I do not crowd them!'],
+  },
   'sight.real.vent': {
     any: [
       'Found {feature}. It is warm and it is not sorry.',
