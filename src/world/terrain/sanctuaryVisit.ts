@@ -5,6 +5,72 @@ const durations = [8, 18, 10, 3, 15, 10]
 const release = 0.8
 const INV_RELEASE = 1 / release
 
+/** Immediate short psychedelic trip triggered by physical contact with a large mushroom (#801). */
+export const MUSHROOM_TRIP_ONSET = 0.35
+export const MUSHROOM_TRIP_PEAK = 3.65
+export const MUSHROOM_TRIP_RELEASE = 1.0
+export const MUSHROOM_TRIP_DURATION = MUSHROOM_TRIP_ONSET + MUSHROOM_TRIP_PEAK + MUSHROOM_TRIP_RELEASE
+const MUSHROOM_TRIP_REFRESH = MUSHROOM_TRIP_PEAK + MUSHROOM_TRIP_RELEASE
+const MUSHROOM_INITIAL_RAMP = 0.08
+const INV_MUSHROOM_ONSET = 1 / MUSHROOM_TRIP_ONSET
+const INV_MUSHROOM_RELEASE = 1 / MUSHROOM_TRIP_RELEASE
+
+function smooth01(t: number): number {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t
+  return c * c * (3 - 2 * c)
+}
+
+export class MushroomTrip {
+  elapsed = 0
+  remaining = 0
+  strength = 0
+  private ramp = 0
+
+  get active(): boolean {
+    return this.remaining > 0
+  }
+
+  /** Trigger a fresh trip or smoothly refresh the peak on re-contact without phase jumps. */
+  trigger(): void {
+    if (this.remaining <= 0) {
+      this.elapsed = 0
+      this.remaining = MUSHROOM_TRIP_DURATION
+      this.ramp = MUSHROOM_INITIAL_RAMP
+      this.strength = smooth01(this.ramp)
+      return
+    }
+    if (this.remaining < MUSHROOM_TRIP_REFRESH) this.remaining = MUSHROOM_TRIP_REFRESH
+  }
+
+  step(dt: number): boolean {
+    if (this.remaining <= 0) {
+      this.elapsed = this.strength = this.ramp = 0
+      return false
+    }
+    if (!(dt > 0)) return true
+    this.elapsed += dt
+    const rem = this.remaining - dt
+    this.remaining = rem > 0 ? rem : 0
+    if (this.remaining === 0) {
+      this.elapsed = this.strength = this.ramp = 0
+      return false
+    }
+    const tail = this.remaining < MUSHROOM_TRIP_RELEASE ? this.remaining * INV_MUSHROOM_RELEASE : 1
+    if (this.ramp < tail) {
+      const next = this.ramp + dt * INV_MUSHROOM_ONSET
+      this.ramp = next < tail ? next : tail
+    } else {
+      this.ramp = tail
+    }
+    this.strength = smooth01(this.ramp)
+    return true
+  }
+
+  reset(): void {
+    this.elapsed = this.remaining = this.strength = this.ramp = 0
+  }
+}
+
 export class SanctuaryVisit {
   private deck: number[] = []
   private previous = -1
@@ -65,8 +131,81 @@ export class SanctuaryVisit {
   }
 }
 
+const mushroomTrips = new Map<number, MushroomTrip>()
+let localMushroomHandle: number | null = null
+/** Read-only live local player trip readout for PostChain.ts (zero allocations). */
+export const localMushroomTrip = { strength: 0, elapsed: 0 }
+
+export function triggerMushroomTrip(bodyHandle: number): void {
+  let trip = mushroomTrips.get(bodyHandle)
+  if (!trip) {
+    trip = new MushroomTrip()
+    mushroomTrips.set(bodyHandle, trip)
+  }
+  trip.trigger()
+  if (bodyHandle === localMushroomHandle) {
+    localMushroomTrip.strength = trip.strength
+    localMushroomTrip.elapsed = trip.elapsed
+  }
+}
+
+export function stepMushroomTrip(bodyHandle: number, dt: number, isLocal: boolean): MushroomTrip | null {
+  if (isLocal) localMushroomHandle = bodyHandle
+  if (mushroomTrips.size === 0) {
+    if (isLocal && (localMushroomTrip.strength !== 0 || localMushroomTrip.elapsed !== 0)) {
+      localMushroomTrip.strength = 0
+      localMushroomTrip.elapsed = 0
+    }
+    return null
+  }
+  const trip = mushroomTrips.get(bodyHandle)
+  if (!trip) {
+    if (isLocal && (localMushroomTrip.strength !== 0 || localMushroomTrip.elapsed !== 0)) {
+      localMushroomTrip.strength = 0
+      localMushroomTrip.elapsed = 0
+    }
+    return null
+  }
+  if (!trip.step(dt)) {
+    mushroomTrips.delete(bodyHandle)
+    if (isLocal) {
+      localMushroomTrip.strength = 0
+      localMushroomTrip.elapsed = 0
+    }
+    return null
+  }
+  if (isLocal) {
+    localMushroomTrip.strength = trip.strength
+    localMushroomTrip.elapsed = trip.elapsed
+  }
+  return trip
+}
+
+export function mushroomTripFor(bodyHandle: number): Readonly<MushroomTrip> | undefined {
+  return mushroomTrips.get(bodyHandle)
+}
+
+export function clearMushroomTrip(bodyHandle: number): void {
+  mushroomTrips.delete(bodyHandle)
+  if (localMushroomHandle === bodyHandle) {
+    localMushroomHandle = null
+    localMushroomTrip.strength = 0
+    localMushroomTrip.elapsed = 0
+  }
+}
+
+export function clearMushroomTrips(): void {
+  mushroomTrips.clear()
+  localMushroomHandle = null
+  localMushroomTrip.strength = 0
+  localMushroomTrip.elapsed = 0
+}
+
 export let sanctuaryVisit = new SanctuaryVisit()
-export function clearSanctuary() { sanctuaryVisit = new SanctuaryVisit() }
+export function clearSanctuary() {
+  sanctuaryVisit = new SanctuaryVisit()
+  clearMushroomTrips()
+}
 params.onChange((id, value) => {
   if (id === 'world.monumentPhenomena' && !value) clearSanctuary()
 })

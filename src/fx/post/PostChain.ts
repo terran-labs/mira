@@ -1,7 +1,7 @@
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
-import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
+import { localMushroomTrip, sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
@@ -625,6 +625,8 @@ export class PostChain {
     invScreenSize: uniform(new THREE.Vector2(1 / 1920, 1 / 1080)),
     xray: uniform(0),
     sanctuaryFlash: uniform(0),
+    /** Mushroom-contact psychedelic trip (strength 0..1, continuous elapsed seconds) (#801). */
+    mushroomTrip: uniform(new THREE.Vector2(0, 0)),
     sunUv: uniform(new THREE.Vector2(0.5, 0.3)),
     sunVis: uniform(0),
     bloom: uniform(0.5),
@@ -1159,6 +1161,7 @@ export class PostChain {
     } else {
       u.sanctuaryFlash.value = 0
     }
+    ;(u.mushroomTrip.value as THREE.Vector2).set(this.covered ? 0 : localMushroomTrip.strength, localMushroomTrip.elapsed)
     // The shaft passes cost nothing while the sun is out of view: their stale contents are
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
     const built = b
@@ -3579,6 +3582,30 @@ export class PostChain {
         const edge = clamp(fwidth(lum).mul(6).add(fwidth(sampleDepthFn(p)).mul(180)), 0, 1)
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
         cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
+      })
+      If(u.mushroomTrip.x.greaterThan(0), () => {
+        const s = u.mushroomTrip.x
+        const phase = u.mushroomTrip.y
+        const q = p.sub(0.5).mul(vec2(max(u.aspect, 1), 1)).toVar()
+        const r = length(q).toVar()
+        const wave = sin(r.mul(5.2).sub(phase.mul(2.6))).mul(0.28).add(sin(p.x.add(p.y).mul(4.2).add(phase.mul(1.8))).mul(0.2))
+        const angle = phase.mul(1.55).add(wave).mul(s)
+        const ca = cos(angle)
+        const sa = sin(angle)
+        const avg = cX.x.add(cX.y).add(cX.z).mul(1 / 3)
+        const crossKC = vec3(cX.z.sub(cX.y), cX.x.sub(cX.z), cX.y.sub(cX.x)).mul(0.57735027)
+        const cRot = cX.mul(ca).add(crossKC.mul(sa)).add(vec3(avg).mul(float(1).sub(ca)))
+        const cSat = clamp(mix(vec3(lum), cRot, float(1).add(s.mul(0.65))), 0, 1)
+        const edge = clamp(fwidth(lum).mul(5.5), 0, 1)
+        const rim = smoothstep(0.26, 0.85, r)
+        const prismPhase = phase.mul(2.1).add(r.mul(3.6))
+        const prism = vec3(
+          cos(prismPhase),
+          cos(prismPhase.add(2.0943951)),
+          cos(prismPhase.add(4.1887902)),
+        ).mul(0.5).add(0.5)
+        const cTrip = clamp(cSat.add(prism.mul(edge.mul(0.3).add(rim.mul(0.16))).mul(s)), 0, 1)
+        cX.assign(mix(cX, cTrip, s))
       })
       // Skip vignette coordinate/radius math when vignette is off, and skip sqrt+smoothstep inside 0.32 radius.
       If(u.vignette.greaterThan(0.001), () => {
