@@ -1,25 +1,4 @@
-/**
- * Deterministic Desert Biome Vegetation Grove Layout (#802).
- *
- * Places lush, sculptural multi-species groves of the 3 approved Desert species:
- *  - Colossal Cathedral Agave (`desert-giant-agave`)
- *  - Towering Sculpted Candelabra / Organ-Pipe Cactus (`desert-colossal-cactus`)
- *  - Socotra Dragon-Blood / Desert Canopy Tree (`desert-dragon-tree`)
- *
- * Design principles:
- *  1. Strictly Desert (`look === LOOK_DESERT`, i.e. 1): zero plants on any other biome.
- *  2. Breathable open sweeping dunes (#763): clusters vegetation into memorable groves tucked
- *     along oasis rims, sandstone rock-margin benches, dune valleys, and one scenic sightline
- *     grove near arrival rather than scattering clutter uniformly across open dunes.
- *  3. Large swaths of non-collider drivable forested corridors (owner requirement, Dec 20):
- *     each grove opens a wide (>= 14 m) curved driving swath through its center, and ~88-92% of
- *     all grove plants (every Cathedral Agave and dense grove flora) carry `solid: false` so any
- *     vehicle drives smoothly through lush groves without snagging. Only rare, widely spaced
- *     landmark trunks (>= 26 m apart, >= 22 m clear of roads/corridors) carry slender colliders.
- *  4. Full structural & water clearances: respects spawn pads, arrival pad, roads, Space Bases
- *     and Desert Sanctuaries + approach ramps (#542), monuments, caves, caverns, arch piers,
- *     rivers, pools, and oasis/sea waterlines.
- */
+/** Keep a curved driving lane through each grove. All vegetation is visual only. */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { archPierPositions } from '../archLayout'
 import { nearCavern } from '../caves/cavernLayout'
@@ -30,20 +9,10 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import type { DesertSpeciesId } from './desertSpecies'
+import type { Species } from './desertSpecies'
 
 /** Desert biome look index (`terrain.look === 1`, `palettes.ts`). */
 export const LOOK_DESERT = 1
-
-/** Variant indices matching `buildDesertVariants()` in `BiomeFloraSystem.ts`. */
-export const DESERT_VARIANT = {
-  agaveBloom: 0,
-  agaveRosette: 1,
-  cactusA: 2,
-  cactusB: 3,
-  dragonA: 4,
-  dragonB: 5,
-} as const
 
 export interface DesertFloraSite {
   readonly x: number
@@ -53,13 +22,8 @@ export interface DesertFloraSite {
   readonly girth: number
   readonly height: number
   readonly tint: number
-  readonly variant: number
-  readonly species: DesertSpeciesId
+  readonly species: Species
   readonly groveId: number
-  /** True only for rare, widely spaced landmark trunks outside driving swaths. */
-  readonly solid: boolean
-  readonly trunkRadius: number
-  readonly trunkHeight: number
 }
 
 export interface DesertGroveCenter {
@@ -73,17 +37,15 @@ export interface DesertGroveCenter {
 export interface DesertFloraLayout {
   readonly sites: readonly DesertFloraSite[]
   readonly groves: readonly DesertGroveCenter[]
-  readonly solidCount: number
-  readonly nonColliderCount: number
 }
 
-const EMPTY_LAYOUT: DesertFloraLayout = { sites: [], groves: [], solidCount: 0, nonColliderCount: 0 }
+const EMPTY_LAYOUT: DesertFloraLayout = { sites: [], groves: [] }
 
 const ROAD_CLEAR = ROAD_FLAT_HALF + 8.5
-const PAD_CLEAR = Math.max(SPAWN_BLEND_RADIUS * 0.65, PAD_VEGETATION_CLEAR + 10)
+const PAD_CLEAR = Math.max(38, SPAWN_BLEND_RADIUS * 0.65, PAD_VEGETATION_CLEAR + 10)
 const GROVE_MIN_SEP = 130
-const SOLID_TRUNK_SEP = 26
 const CORRIDOR_HALF_WIDTH = 7.5 // >= 15 m wide open drivable swath through every grove!
+const spacing = { Sunvault: 7.5, 'Ember Harp': 4.2, Dawnwheel: 3.6, Windbells: 2.1 }
 const MIN_DRY_Y = 2.2
 
 const unit = (h: number, shift = 0): number => ((h >>> shift) & 1023) / 1023
@@ -113,7 +75,7 @@ export function buildDesertFloraLayout(
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
 ): DesertFloraLayout {
-  if (Math.round(data.settings.look) !== LOOK_DESERT) return EMPTY_LAYOUT
+  if (data.settings.look !== LOOK_DESERT) return EMPTY_LAYOUT
 
   const size = data.size
   const half = size * 0.5
@@ -130,6 +92,7 @@ export function buildDesertFloraLayout(
   const exclusions: { x: number; z: number; r2: number }[] = []
   for (const sb of data.spaceBases ?? []) {
     const r = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 10
+    if (sb.featured) exclusions.push({ x: sb.featured.x, z: sb.featured.z, r2: 38 ** 2 })
     exclusions.push({ x: sb.x, z: sb.z, r2: r * r })
   }
   for (const c of data.caves ?? []) {
@@ -229,7 +192,7 @@ export function buildDesertFloraLayout(
     break
   }
 
-  // 2. Summit Oasis & Water-Pool Groves (lush Dragon-Blood + Cathedral Agave + Candelabra rims)
+  // Follow the dry shore of each oasis.
   if (lake) {
     for (let k = 0; k < 4; k++) {
       const h = hash2(k, 23, seed)
@@ -303,12 +266,7 @@ export function buildDesertFloraLayout(
     })
   }
 
-  // Populate each grove with dramatic multi-species clusters + wide open non-collider drivable swaths!
   const sites: DesertFloraSite[] = []
-  const solidPositions: { x: number; z: number }[] = []
-  let solidCount = 0
-  let nonColliderCount = 0
-
   for (let gIdx = 0; gIdx < groves.length; gIdx++) {
     const g = groves[gIdx]
     const cosC = Math.cos(g.corridorAngle)
@@ -335,38 +293,13 @@ export function buildDesertFloraLayout(
       const check = isDryClearSite(x, z)
       if (!check.ok) continue
 
-      // Species mix: lush flanking Dragon-Blood canopies, monumental Cathedral Agaves, towering Candelabra Cacti
+      // Low flowers line the driving lane. Give the taller crowns room behind them.
       const role = unit(h2)
-      let species: DesertSpeciesId
-      let variant: number
-      let scale: number
-      let minSpacing: number
-      let trunkRadius = 0
-      let trunkHeight = 0
-
-      if (role < 0.42) {
-        // Colossal Cathedral Agave (3.5 to 6 m wide architectural rosettes + blooming star-flower spires)
-        species = 'desert-giant-agave'
-        variant = unit(h2, 10) < 0.58 ? DESERT_VARIANT.agaveBloom : DESERT_VARIANT.agaveRosette
-        scale = 0.78 + unit(h2, 20) * 0.36
-        minSpacing = 4.6 * scale
-      } else if (role < 0.72) {
-        // Towering Sculpted Candelabra / Organ-Pipe Cactus (6 to 10 m colossi)
-        species = 'desert-colossal-cactus'
-        variant = unit(h2, 10) < 0.5 ? DESERT_VARIANT.cactusA : DESERT_VARIANT.cactusB
-        scale = 0.76 + unit(h2, 20) * 0.34
-        minSpacing = 4.8 * scale
-        trunkRadius = 0.44 * scale
-        trunkHeight = 5.4 * scale
-      } else {
-        // Socotra Dragon-Blood / Desert Canopy Tree (dramatic dichotomous umbrella canopies)
-        species = 'desert-dragon-tree'
-        variant = unit(h2, 10) < 0.5 ? DESERT_VARIANT.dragonA : DESERT_VARIANT.dragonB
-        scale = 0.84 + unit(h2, 20) * 0.32
-        minSpacing = 6.2 * scale
-        trunkRadius = 0.42 * scale
-        trunkHeight = 4.2 * scale
-      }
+      const species: Species = role < .24 ? 'Windbells' : role < .52 ? 'Dawnwheel'
+        : role < .77 ? 'Ember Harp' : 'Sunvault'
+      const scale = .82 + unit(h2, 20) * .36
+      const minSpacing = spacing[species] * scale
+      if (across < CORRIDOR_HALF_WIDTH + minSpacing * .5) continue
 
       // Avoid crowding within the grove so every architectural silhouette breathes
       let tooClose = false
@@ -382,35 +315,10 @@ export function buildDesertFloraLayout(
       }
       if (tooClose) continue
 
-      // Non-collider drivable corridor philosophy:
-      // All Cathedral Agaves and all dense grove flora stay non-collider (`solid = false`).
-      // Only rare, widely spaced landmark Dragon-Blood or Candelabra trunks far off corridors/roads are solid.
-      let solid = false
-      if (
-        species !== 'desert-giant-agave' &&
-        across >= CORRIDOR_HALF_WIDTH + 9.5 &&
-        roadDistAt(x, z) >= ROAD_CLEAR + 14 &&
-        scale >= 0.96
-      ) {
-        let farFromSolids = true
-        for (let k = 0; k < solidPositions.length; k++) {
-          const dx = wrapDelta(x, solidPositions[k].x, size)
-          const dz = wrapDelta(z, solidPositions[k].z, size)
-          if (dx * dx + dz * dz < SOLID_TRUNK_SEP * SOLID_TRUNK_SEP) {
-            farFromSolids = false
-            break
-          }
-        }
-        if (farFromSolids) {
-          solid = true
-          solidPositions.push({ x, z })
-        }
-      }
-
       const yaw = unit(h, 20) * Math.PI * 2
       const girth = scale * (0.9 + 0.2 * unit(hash2(gIdx, attempt + 503, seed)))
-      const tint = 0.88 + 0.22 * unit(hash2(gIdx, attempt + 701, seed))
-      const sink = species === 'desert-giant-agave' ? 0.12 : 0.26
+      const tint = unit(hash2(gIdx, attempt + 701, seed))
+      const sink = species === 'Sunvault' ? .34 : species === 'Ember Harp' ? .18 : .075
 
       sites.push({
         x,
@@ -420,18 +328,12 @@ export function buildDesertFloraLayout(
         girth,
         height: scale,
         tint,
-        variant,
         species,
         groveId: gIdx,
-        solid,
-        trunkRadius,
-        trunkHeight,
       })
       placedInGrove.push({ x, z, minR: minSpacing })
-      if (solid) solidCount++
-      else nonColliderCount++
     }
   }
 
-  return { sites, groves, solidCount, nonColliderCount }
+  return { sites, groves }
 }

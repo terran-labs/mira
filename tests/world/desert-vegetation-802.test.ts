@@ -1,23 +1,11 @@
-/**
- * Issue #802: Live Desert procedural vegetation integration
- * (`desert-giant-agave`, `desert-colossal-cactus`, `desert-dragon-tree`).
- *
- * Verifies:
- *  - All 3 approved species build finite Hero & Mid interleaved geometries (`<= 8` WebGPU vertex buffers)
- *  - Shared single TSL material compiles cleanly for WGSL & GLSL with unified weatherFog / mobile leanFog,
- *    single-applied instanceColor (#728), 1 sampled atlas texture (#772), and zero TSL loops (#775)
- *  - Deterministic Desert grove placement with clear spawn/arrival pads, roads, Space Base ramps (#542),
- *    water clearance, and large non-collider drivable grove swaths (Dec 20 owner requirement)
- *  - Zero CPU/GPU/collider work on non-Desert worlds (lazy init) and clean `dispose()` on world exit
- */
 import * as THREE from 'three/webgpu'
 import { uniform } from 'three/tsl'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
-import { qualityProfile } from '../../src/core/quality'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { Terrain } from '../../src/world/Terrain'
@@ -31,10 +19,11 @@ import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import {
   BiomeFloraSystem,
-  buildDesertVariants,
   LOOK_DESERT,
 } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
-import { createBiomeFloraAtlas } from '../../src/world/terrain/biomeFlora/biomeFloraAtlas'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { buildDesertVariants } from '../../src/world/terrain/biomeFlora/biomeFloraForest'
+import { desertAtlas } from '../../src/world/terrain/biomeFlora/biomeFloraAtlas'
 import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
 import {
   countVertexBuffers,
@@ -108,59 +97,51 @@ function buildWithDesertFog(
 
 describe('Live Desert procedural vegetation (#802)', () => {
   afterEach(() => {
+    params.set(qualityLevel.def.id, qualityLevel.def.default)
     params.set(qualityProfile.def.id, qualityProfile.def.default)
     applyPlanet('volcanic', 1)
     snapSeaLevel()
   })
 
-  it('builds finite Hero and Mid interleaved geometries for all 3 approved Desert species within WebGPU buffer limits', () => {
+  it('keeps four complete indexed plants inside the triangle and vertex buffer budgets', () => {
     const variants = buildDesertVariants()
-    try {
-      const speciesSeen = new Set(variants.map(v => v.species))
-      expect(speciesSeen).toEqual(
-        new Set(['desert-giant-agave', 'desert-colossal-cactus', 'desert-dragon-tree']),
-      )
-      for (const v of variants) {
-        for (const [label, geo] of [['hero', v.hero], ['mid', v.mid]] as const) {
-          geo.computeBoundingBox()
-          const box = geo.boundingBox!
-          expect(Number.isFinite(box.min.x + box.min.y + box.min.z), `${v.id} ${label} min`).toBe(true)
-          expect(Number.isFinite(box.max.x + box.max.y + box.max.z), `${v.id} ${label} max`).toBe(true)
-          expect(box.max.y, `${v.id} ${label} height`).toBeGreaterThan(2.0)
-          expect(geo.getAttribute('position'), `${v.id} position`).toBeTruthy()
-          expect(geo.getAttribute('normal'), `${v.id} normal`).toBeTruthy()
-          expect(geo.getAttribute('color'), `${v.id} color`).toBeTruthy()
-          expect(geo.getAttribute('uv'), `${v.id} uv`).toBeTruthy()
-          expect(geo.getAttribute('leaf'), `${v.id} leaf`).toBeTruthy()
-          expect(geo.getAttribute('fx'), `${v.id} fx`).toBeTruthy()
-          const inst = new THREE.InstancedMesh(geo, new THREE.MeshBasicNodeMaterial(), 1)
-          inst.setColorAt(0, new THREE.Color(1, 1, 1))
-          const vb = countVertexBuffers(inst)
-          expect(vb.count, `${v.id} ${label} buffers (${vb.names.join(', ')})`).toBeLessThanOrEqual(4)
-          expect(vb.count).toBeLessThanOrEqual(WEBGPU_MAX_VERTEX_BUFFERS)
-          inst.dispose()
+    const mat = new THREE.MeshBasicNodeMaterial()
+    expect(variants.map(v => v.species)).toEqual(['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'])
+    for (const v of variants) {
+      for (const [geo, budget] of [[v.hero, 14000], [v.mid, 3500], [v.far, 550]] as const) {
+        expect(geo.index!.count / 3).toBeLessThanOrEqual(budget)
+        expect(geo.index!.count).toBeGreaterThan(0)
+        expect(geo.boundingSphere!.radius).toBeGreaterThan(0)
+        for (const key of ['position', 'normal', 'color', 'sap', 'uv']) {
+          expect(geo.getAttribute(key).array.every(Number.isFinite)).toBe(true)
         }
-        expect(v.mid.index!.count, `${v.id} mid lighter than hero`).toBeLessThan(v.hero.index!.count)
-      }
-    } finally {
-      for (const v of variants) {
-        v.hero.dispose()
-        v.mid.dispose()
+        const inst = new THREE.InstancedMesh(geo, mat, 1)
+        inst.setColorAt(0, new THREE.Color())
+        expect(countVertexBuffers(inst).count).toBeLessThanOrEqual(WEBGPU_MAX_VERTEX_BUFFERS)
+        inst.dispose()
+        geo.dispose()
       }
     }
+    mat.dispose()
   })
 
-  it('paints a runtime 1024x1024 procedural atlas with coverage-preserving mipmaps', () => {
-    const atlas = createBiomeFloraAtlas('desert', 1)
-    try {
-      expect(atlas.width).toBe(1024)
-      expect(atlas.height).toBe(1024)
-      expect(atlas.bytes).toBeGreaterThan(5_000_000)
-      expect(atlas.bytes).toBeLessThan(6_000_000)
-      expect(atlas.texture.mipmaps.length).toBe(11)
-    } finally {
-      atlas.texture.dispose()
+  it('keeps canopy coverage in the filtered atlas without exceeding one 512px RGBA mip chain', () => {
+    const { atlas, bytes } = desertAtlas(802)
+    expect(bytes).toBeLessThanOrEqual(1398100)
+    expect(atlas.mipmaps).toHaveLength(10)
+    let coverage = 0
+    for (const { data, width } of atlas.mipmaps as unknown as {data: Uint8Array; width: number}[]) {
+      if (width < 32) break
+      let hits = 0
+      for (let y = width / 2; y < width; y++) for (let x = 0; x < width / 2; x++) {
+        if (data[(y * width + x) * 4 + 3] >= 128) hits++
+      }
+      const share = hits * 4 / (width * width)
+      coverage ||= share
+      expect(share).toBeGreaterThan(.25)
+      expect(Math.abs(share - coverage)).toBeLessThan(.08)
     }
+    atlas.dispose()
   })
 
   it('places deterministic Desert groves with clear pads, roads, ramps, water, and large non-collider drivable swaths', () => {
@@ -174,28 +155,20 @@ describe('Live Desert procedural vegetation (#802)', () => {
 
     const layoutA = buildDesertFloraLayout(data, sampler, liquidTop, wet)
     const layoutB = buildDesertFloraLayout(data, sampler, liquidTop, wet)
-    expect(layoutA.sites.length).toBe(layoutB.sites.length)
+    expect(layoutA).toEqual(layoutB)
     expect(layoutA.groves.length).toBeGreaterThanOrEqual(6)
     expect(layoutA.sites.length).toBeGreaterThanOrEqual(100)
 
     const speciesPresent = new Set(layoutA.sites.map(s => s.species))
     expect(speciesPresent).toEqual(
-      new Set(['desert-giant-agave', 'desert-colossal-cactus', 'desert-dragon-tree']),
+      new Set(['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells']),
     )
-
-    // Large swaths of non-collider drivable flora (owner requirement, Dec 20)
-    const nonColliderShare = layoutA.nonColliderCount / layoutA.sites.length
-    expect(nonColliderShare).toBeGreaterThanOrEqual(0.8)
-    for (const s of layoutA.sites) {
-      if (s.species === 'desert-giant-agave') expect(s.solid).toBe(false)
-    }
 
     // Clearances: spawn pads, arrival pad, roads, Space Bases & Desert Sanctuaries + ramps (#542), water
     const half = data.size * 0.5
     const invCell = 1 / data.cell
     const arrival = materializationPointOf(sampler)
     const pads = [...data.layout.spawns, { x: arrival.x, z: arrival.z }]
-    const solidSites = layoutA.sites.filter(s => s.solid)
 
     for (const s of layoutA.sites) {
       expect(Number.isFinite(s.x + s.y + s.z)).toBe(true)
@@ -205,23 +178,21 @@ describe('Live Desert procedural vegetation (#802)', () => {
       expect(data.roadDist[row * data.resolution + col]).toBeGreaterThanOrEqual(ROAD_FLAT_HALF + 8)
       for (const pad of pads) {
         const d = Math.hypot(wrapDelta(s.x, pad.x, data.size), wrapDelta(s.z, pad.z, data.size))
-        expect(d).toBeGreaterThanOrEqual(PAD_VEGETATION_CLEAR + 9)
+        expect(d).toBeGreaterThanOrEqual(Math.max(38, PAD_VEGETATION_CLEAR))
       }
       for (const sb of data.spaceBases ?? []) {
         const d = Math.hypot(wrapDelta(s.x, sb.x, data.size), wrapDelta(s.z, sb.z, data.size))
         expect(d).toBeGreaterThanOrEqual(Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 9)
       }
-    }
-
-    // Rare solid landmark trunks stay widely separated so wide vehicles always drive cleanly between them
-    for (let i = 0; i < solidSites.length; i++) {
-      for (let j = i + 1; j < solidSites.length; j++) {
-        const d = Math.hypot(
-          wrapDelta(solidSites[i].x, solidSites[j].x, data.size),
-          wrapDelta(solidSites[i].z, solidSites[j].z, data.size),
-        )
-        expect(d).toBeGreaterThanOrEqual(25)
+      expect(nearCavern(data, s.x, s.z, 18)).toBe(false)
+      if (data.monument) {
+        const m = data.monument
+        expect(Math.hypot(wrapDelta(s.x, m.x, data.size), wrapDelta(s.z, m.z, data.size))).toBeGreaterThanOrEqual(m.radius + 10)
       }
+      const g = layoutA.groves[s.groveId]
+      const dx = wrapDelta(g.x, s.x, data.size), dz = wrapDelta(g.z, s.z, data.size)
+      const c = Math.cos(g.corridorAngle), d = Math.sin(g.corridorAngle)
+      expect(Math.abs(-dx * d + dz * c - 4.5 * Math.sin(.065 * (dx * c + dz * d)))).toBeGreaterThanOrEqual(7.5)
     }
   })
 
@@ -236,6 +207,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const volcData = sharedTerrain(42, currentTerrainSettings())
     const sampler = new HeightSampler(volcData)
     const sys = new BiomeFloraSystem(scene, world, sampler, camera)
+    sys.update(1)
     expect(sys.active).toBe(false)
     expect(sys.plantCount).toBe(0)
     expect(sys.atlasInfo).toBeNull()
@@ -244,15 +216,27 @@ describe('Live Desert procedural vegetation (#802)', () => {
 
     // Switch to Desert on Desktop: activates with 1 shared material, compiles WGSL & GLSL with unified weatherFog
     params.set(qualityProfile.def.id, 2)
+    params.set(qualityLevel.def.id, 4)
     applyPlanet('desert', 8021)
     snapSeaLevel()
     const desertData = sharedTerrain(8021, currentTerrainSettings())
     sampler.data = desertData
     sys.rebuild()
+    const shell = { classList: { contains: (name: string): boolean => name === 'is-galaxy' } }
+    vi.stubGlobal('document', { querySelector: () => shell })
+    try {
+      sys.update(1)
+      expect(sys.atlasInfo).toBeNull()
+      expect(sys.group.children).toHaveLength(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    shell.classList.contains = name => name === 'is-playing'
+    sys.update(1)
 
     expect(sys.active).toBe(true)
     expect(sys.plantCount).toBeGreaterThan(80)
-    expect(sys.atlasInfo?.width).toBe(1024)
+    expect(sys.atlasInfo?.width).toBe(512)
     const mat = sys.materialHandle!
     expect(mat).toBeTruthy()
     expect(mat.userData.leanFog).toBeUndefined()
@@ -261,16 +245,16 @@ describe('Live Desert procedural vegetation (#802)', () => {
     camera.position.set(firstSite.x, firstSite.y + 4, firstSite.z + 18)
     camera.lookAt(firstSite.x, firstSite.y + 3, firstSite.z)
     camera.updateProjectionMatrix()
-    sys.update()
+    sys.update(1)
     const st = sys.stats()
-    expect(st.hero + st.mid + st.midShadow).toBeGreaterThan(0)
+    expect(st.hero + st.mid).toBeGreaterThan(0)
     expect(st.hero).toBeLessThanOrEqual(14)
 
     // Validate shared TSL material compiles cleanly with unified weatherFog on WGSL and GLSL
-    const variants = buildDesertVariants()
-    const testMesh = new THREE.InstancedMesh(variants[0].hero, mat, 1)
-    testMesh.setColorAt(0, new THREE.Color(1, 0.98, 0.95))
-    try {
+    const meshes = sys.group.children as THREE.InstancedMesh[]
+    expect(new Set(meshes.map(m => m.material))).toEqual(new Set([mat]))
+    const testMesh = meshes[0]
+    {
       expect(validateShaderMesh(testMesh)).toEqual([])
       const wgsl = buildWithDesertFog(testMesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl')).toEqual([])
@@ -279,35 +263,53 @@ describe('Live Desert procedural vegetation (#802)', () => {
       // Texture budget (#772): fragment shader samples only the 1 procedural atlas (+ weatherFog), well under 13
       const sampled = [...wgsl.fragment.matchAll(/var\s+\w+\s*:\s*texture_2d</g)]
       expect(sampled.length).toBeLessThanOrEqual(6)
-    } finally {
-      testMesh.dispose()
-      for (const v of variants) {
-        v.hero.dispose()
-        v.mid.dispose()
-      }
     }
 
-    // Stream rare solid trunk colliders around a solid landmark site, then dispose cleanly
-    const solid = sys.layout().sites.find(s => s.solid)
-    if (solid) {
-      sys.syncColliders(solid.x, solid.z)
-      expect(sys.colliderCount()).toBeGreaterThan(0)
+    const count = world.colliders.len()
+    for (const site of sys.layout().sites) sys.syncColliders(site.x, site.z)
+    expect(world.colliders.len()).toBe(count)
+    const resources = sys['resources']!
+    const daylight = resources.surface.daylight
+    daylight.value = .123
+    sys.update(0)
+    sys.update(-1)
+    expect(daylight.value).toBe(.123)
+    const disposed = vi.fn()
+    const owned = [mat, resources.atlas.atlas, ...meshes, ...meshes.map(m => m.geometry)]
+    mat.addEventListener('dispose', disposed)
+    resources.atlas.atlas.addEventListener('dispose', disposed)
+    for (const mesh of meshes) {
+      mesh.addEventListener('dispose', disposed)
+      mesh.geometry.addEventListener('dispose', disposed)
     }
-
-    // Mobile profile sets leanFog='fx' and respects tighter Hero cap (<= 6)
-    params.set(qualityProfile.def.id, 1)
-    sys.dispose()
-    expect(sys.active).toBe(false)
+    sampler.data = volcData
+    sys.rebuild()
+    expect(disposed).toHaveBeenCalledTimes(owned.length)
+    expect(sys.group.children).toHaveLength(0)
     expect(sys.atlasInfo).toBeNull()
-    expect(sys.materialHandle).toBeUndefined()
-    expect(sys.colliderCount()).toBe(0)
+    expect(sys.stats().drawCalls).toBe(0)
+    sys.dispose()
 
-    const mobileSys = new BiomeFloraSystem(scene, world, sampler, camera)
-    expect(mobileSys.active).toBe(true)
-    expect(mobileSys.materialHandle?.userData.leanFog).toBe('fx')
-    mobileSys.update()
-    expect(mobileSys.stats().hero).toBeLessThanOrEqual(6)
-    mobileSys.dispose()
+    sampler.data = desertData
+    params.set(qualityProfile.def.id, 1)
+    params.set(qualityLevel.def.id, 2)
+    const mobile = new BiomeFloraSystem(scene, world, sampler, camera)
+    mobile.update(1)
+    expect(mobile.materialHandle?.userData.leanFog).toBe('fx')
+    for (const g of mobile.layout().groves) {
+      camera.position.set(g.x, sampler.heightAt(g.x, g.z) + 3, g.z)
+      camera.lookAt(g.x + 10, camera.position.y, g.z)
+      mobile.update(1)
+      const stats = mobile.stats()
+      expect(stats.hero).toBeLessThanOrEqual(6)
+      expect(stats.drawCalls).toBeLessThanOrEqual(12)
+      expect(stats.triangles).toBeLessThanOrEqual(68000)
+      const draws = (mobile.group.children as THREE.InstancedMesh[]).filter(m => m.visible)
+      expect(draws).toHaveLength(stats.drawCalls)
+      expect(draws.reduce((sum, m) => sum + m.count * m.geometry.index!.count / 3, 0)).toBe(stats.triangles)
+    }
+    mobile.dispose()
+    expect(scene.children).toHaveLength(0)
     world.free()
   })
 })
