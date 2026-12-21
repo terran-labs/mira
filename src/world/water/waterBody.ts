@@ -51,6 +51,8 @@ const srgbToLinear = (hex: number): Rgb => {
 
 /** Below this radius (m) a still freshwater body is a pond, not a lake. */
 const POND_RADIUS = 40
+/** A small lake this high (m) is a tarn: a high-country pool under the peaks. */
+const TARN_RADIUS = 80, TARN_ELEVATION = 150
 
 /**
  * The bodies a world has, derived from its sea, lake and pools: the sea (an ocean, or on a
@@ -71,13 +73,14 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
     salinity: 0, shallowColor: GLACIAL_WATER.shallow, deepColor: GLACIAL_WATER.deep, underwaterScatter: GLACIAL_SCATTER, calmness: 1,
   })
   const dry = Number(s.dry) > 0
-  if (!dry && seaKind === 1 && Number.isFinite(sea)) {
+  // A landlocked world has no sea (settings.ts terrainLandlocked): its water is its inland bodies.
+  if (!dry && !s.landlocked && seaKind === 1 && Number.isFinite(sea)) {
     out.push({ id: 'sea', kind: fresh ? 'lake' : 'ocean', elevation: sea, clarity: 0, ...(fresh ? glacial() : marine()) })
   }
   const volcanic = s.kind === KIND_VOLCANIC
   const inland = (id: string, x: number, z: number, radius: number, surface: number): WaterBody => volcanic
     ? { id, kind: 'lava', elevation: surface, center: { x, z }, radius, clarity: 0, ...marine(), salinity: 0, calmness: 1 }
-    : { id, kind: radius < POND_RADIUS ? 'pond' : 'lake', elevation: surface, center: { x, z }, radius, clarity: 0,
+    : { id, kind: radius < POND_RADIUS ? 'pond' : radius < TARN_RADIUS && surface > TARN_ELEVATION ? 'tarn' : 'lake', elevation: surface, center: { x, z }, radius, clarity: 0,
       ...(fresh ? glacial() : { ...marine(), salinity: 0, calmness: 1 }) }
   const lake = data.lava?.lake
   if (lake) out.push(inland('lake', lake.x, lake.z, lake.radius, lake.surface))

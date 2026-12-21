@@ -33,7 +33,7 @@ describe('water bodies (#762)', () => {
 
   it('the glacial basin\'s water is a fresh lake', () => {
     applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
-    const world = { settings: { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 1 }, lava: noLava }
+    const world = { settings: { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 1, landlocked: 0 }, lava: noLava }
     const lake = primaryWaterBody(world, 0, 1)!
     expect(lake.kind).toBe('lake')
     expect(lake.salinity).toBe(0)

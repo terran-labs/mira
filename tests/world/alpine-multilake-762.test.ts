@@ -1,0 +1,72 @@
+/**
+ * Alpine on the core planetary generator, landlocked, with lakes throughout (#762, the owner: "Alpine
+ * needs to run through Mira's unified core planetary generator" and "should probably just have
+ * lakes distributed throughout"). What must stay true:
+ *  - Revision 2 runs the core passes, lakes included; revisions 0 and 1 keep their basin pipeline.
+ *    (A saved world's ground moving under its players.)
+ *  - A revision 2 world has no sea, and 3 to 6 lakes and tarns across the sphere, each 6 to 22 m deep,
+ *    apart from one another, the primary within reach of the pad. (An ocean back; one pond; lakes
+ *    merging; nothing to dive into; arriving with no lake in sight.)
+ *  - No road, tree or arrival pad is under an inland lake. (Drowned roads, trees or players.)
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import { applyPlanet } from '../../src/world/planets'
+import '../../src/world/terrain/settings'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
+import { inlandLakesPass } from '../../src/world/terrain/inlandLakes'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { waterBodiesOf } from '../../src/world/water/waterBody'
+import { wrapDelta } from '../../shared/wrap'
+
+afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
+
+const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: revision >= 2 ? 1 : 0 })
+
+describe('Alpine on the core generator, with lakes (#762)', () => {
+  it('runs the core passes from revision 2 and keeps the basin before it', () => {
+    applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
+    for (const revision of [0, 1]) {
+      const names = passesForWorld({ settings: sierra(revision) }).map(p => p.name)
+      expect(names, `revision ${revision}`).not.toContain(inlandLakesPass.name)
+      expect(names, `revision ${revision}`).toContain('forest')
+      expect(names.length, `revision ${revision}`).toBe(3)
+    }
+    const core = passesForWorld({ settings: sierra(2) }).map(p => p.name)
+    expect(core).toContain(inlandLakesPass.name)
+    expect(core).toContain('roads')
+    expect(core).toContain('caverns')
+  })
+
+  for (const seed of [373048, 1, 4242, 680636]) {
+    it(`gives seed ${seed} lakes and no sea, drowning nothing`, () => {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const data = generateTerrain(seed, sierra(2))
+      const size = data.size
+      const bodies = waterBodiesOf(data, -80, 1)
+      expect(bodies.some(b => b.kind === 'ocean' || !b.center), 'a sea').toBe(false)
+      const lakes = bodies.filter(b => b.kind === 'lake' || b.kind === 'tarn')
+      expect(lakes.length).toBeGreaterThanOrEqual(3)
+      expect(lakes.length).toBeLessThanOrEqual(6)
+      const inland = data.inlandLakes ?? []
+      expect(inland.length).toBeGreaterThanOrEqual(3)
+      const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size))
+      for (const l of inland) {
+        expect(l.depth).toBeGreaterThanOrEqual(6)
+        expect(l.depth).toBeLessThanOrEqual(22)
+        for (const o of inland) if (o !== l) expect(dist(l, o), 'lakes apart').toBeGreaterThan(l.radius + o.radius)
+      }
+      const primary = inland.find(l => l.primary)
+      const pad = data.layout.spawns[0]
+      expect(primary, 'a primary lake').toBeTruthy()
+      expect(dist(primary!, pad)).toBeLessThan(600)
+      // Nothing under an inland lake: its surface over the ground within its radius.
+      const s = new HeightSampler(data)
+      const under = (x: number, z: number) => inland.some(l => dist(l, { x, z }) < l.radius && l.surface > s.heightAt(x, z))
+      expect(under(pad.x, pad.z), 'the pad').toBe(false)
+      for (const r of data.roads) for (const p of r.points) expect(under(p.x, p.z), `road point (${p.x.toFixed(0)}, ${p.z.toFixed(0)})`).toBe(false)
+      for (let i = 0; i < data.trees.length; i += TREE_STRIDE) expect(under(data.trees[i], data.trees[i + 2]), `tree ${i / TREE_STRIDE}`).toBe(false)
+    }, 60_000)
+  }
+})

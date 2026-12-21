@@ -474,7 +474,7 @@ export const alpineValleyPilot = defineParam<number>({
 
 export const alpineAscent = defineParam<number>({
   id: 'terrain.alpineAscent', label: 'Alpine Ascent landscape',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
 })
 
 /**
