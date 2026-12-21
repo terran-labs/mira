@@ -1,5 +1,4 @@
 import * as THREE from 'three/webgpu'
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import alpineFaceLod0Url from '../../assets/terrain/cliffs/alpine-cliff-face.glb?url'
 import alpineWingLod0Url from '../../assets/terrain/cliffs/alpine-cliff-wing.glb?url'
 import alpineFaceLod1Url from '../../assets/terrain/cliffs/alpine-cliff-face-lod1.glb?url'
@@ -7,6 +6,7 @@ import alpineWingLod1Url from '../../assets/terrain/cliffs/alpine-cliff-wing-lod
 import alpineCliffMapsUrl from '../../assets/terrain/cliffs/alpine-cliff-maps.ktx2?url'
 import { loadMeshoptGlb } from '../../vehicles/skins/meshoptGlb'
 import type { HeroCliffKitId } from './heroCliffKit'
+import { getSharedKtx2Loader } from './sharedKtx2Loader'
 
 export interface HeroCliffKitUrls {
   readonly faceLod0Url: string
@@ -91,28 +91,22 @@ async function fetchKtx2Array(
 ): Promise<{ texture: THREE.CompressedArrayTexture; wireBytes: number }> {
   const fullUrl = new URL(assetUrl, window.location.origin).href
   const pathname = new URL(fullUrl).pathname
-  const loader = new KTX2Loader()
-  loader.setTranscoderPath(`${window.location.origin}/assets/terrain/basis/`)
-  loader.detectSupport(renderer)
-  try {
-    const resp = await fetch(fullUrl)
-    if (!resp.ok) throw new Error(`heroCliffKit: ${pathname} returned ${resp.status}`)
-    const buf = await resp.arrayBuffer()
-    const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
-      loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
-    })
-    texture.wrapS = THREE.ClampToEdgeWrapping
-    texture.wrapT = THREE.ClampToEdgeWrapping
-    texture.flipY = false
-    texture.magFilter = THREE.LinearFilter
-    texture.minFilter = THREE.LinearMipmapLinearFilter
-    texture.anisotropy = tier === 'mobile' ? 4 : 8
-    texture.colorSpace = THREE.NoColorSpace
-    texture.needsUpdate = true
-    return { texture, wireBytes: buf.byteLength }
-  } finally {
-    loader.dispose()
-  }
+  const loader = getSharedKtx2Loader(renderer)
+  const resp = await fetch(fullUrl)
+  if (!resp.ok) throw new Error(`heroCliffKit: ${pathname} returned ${resp.status}`)
+  const buf = await resp.arrayBuffer()
+  const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
+    loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
+  })
+  texture.wrapS = THREE.ClampToEdgeWrapping
+  texture.wrapT = THREE.ClampToEdgeWrapping
+  texture.flipY = false
+  texture.magFilter = THREE.LinearFilter
+  texture.minFilter = THREE.LinearMipmapLinearFilter
+  texture.anisotropy = tier === 'mobile' ? 4 : 8
+  texture.colorSpace = THREE.NoColorSpace
+  texture.needsUpdate = true
+  return { texture, wireBytes: buf.byteLength }
 }
 
 /** Lazily fetch, meshopt-decode, and Basis-transcode a biome Hero Cliff Kit. */
