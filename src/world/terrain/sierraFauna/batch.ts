@@ -34,6 +34,16 @@ interface Animal {
 
 const IDENTITY = new THREE.Matrix4()
 
+/** Full-pose bounding ellipsoid in an animal's heading frame (+X forward, +Y up, +Z right), world metres. */
+export interface ShieldEllipsoid {
+  offsetX: number
+  offsetY: number
+  rx: number
+  ry: number
+  rz: number
+  radius: number
+}
+
 function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
   let totalVerts = 0, totalIndices = 0
   for (let bone = 0; bone < parts.length; bone++) {
@@ -187,6 +197,101 @@ export class FaunaBatch {
         part.hidden = hidden
       }
     }
+  }
+
+  /**
+   * Compute a tight, full-enclosure protective ellipsoid in `root`'s heading frame (+X forward,
+   * +Y up, +Z right, in world metres) across all posed near-detail vertices (including raised
+   * heads, antlers, ears, tails, and hooves) plus a comfortable visible margin (#797).
+   */
+  fitEllipsoid(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): ShieldEllipsoid | undefined {
+    const animal = this.animals.find(a => a.root === root)
+    if (!animal) return undefined
+    const nearMeshes = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
+    if (!nearMeshes.length) return undefined
+
+    const invRoot = new THREE.Matrix4()
+    const boneMat = new THREE.Matrix4()
+    const pt = new THREE.Vector3()
+    const poseList = poses && poses.length ? poses : [() => {}]
+    const samples: number[] = []
+    let minX = Infinity, maxX = -Infinity
+    let minY = Infinity, maxY = -Infinity
+    let minZ = Infinity, maxZ = -Infinity
+
+    for (let pIdx = 0; pIdx < poseList.length; pIdx++) {
+      poseList[pIdx]()
+      root.updateMatrixWorld(true)
+      invRoot.copy(root.matrixWorld).invert()
+      const sx = Math.abs(root.scale.x) || 1
+      const sy = Math.abs(root.scale.y) || 1
+      const sz = Math.abs(root.scale.z) || 1
+      const boneCount = animal.parts.length
+      const boneMats: THREE.Matrix4[] = new Array(boneCount)
+      for (let b = 0; b < boneCount; b++) {
+        boneMats[b] = new THREE.Matrix4().multiplyMatrices(invRoot, animal.parts[b].anchor.matrixWorld)
+      }
+      for (const mesh of nearMeshes) {
+        const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+        const skin = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
+        for (let i = 0; i < pos.count; i++) {
+          const b = skin.getX(i)
+          boneMat.copy(b < boneCount ? boneMats[b] : IDENTITY)
+          pt.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(boneMat)
+          const wx = pt.x * sx, wy = pt.y * sy, wz = pt.z * sz
+          samples.push(wx, wy, wz)
+          if (wx < minX) minX = wx; if (wx > maxX) maxX = wx
+          if (wy < minY) minY = wy; if (wy > maxY) maxY = wy
+          if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz
+        }
+      }
+    }
+    if (!samples.length || !Number.isFinite(minX + maxX + minY + maxY + minZ + maxZ)) return undefined
+
+    const offsetX = (minX + maxX) * 0.5
+    const offsetY = (minY + maxY) * 0.5
+    const hx = Math.max(0.08, (maxX - minX) * 0.5)
+    const hy = Math.max(0.08, (maxY - minY) * 0.5)
+    const hz = Math.max(0.08, Math.abs(minZ), Math.abs(maxZ))
+    // Iterative per-axis expansion toward the tightest enclosing ellipsoid so diagonal corners
+    // (such as buck antlers) expand the tightest axis instead of over-inflating height.
+    let rx = hx, ry = hy, rz = hz
+    for (let iter = 0; iter < 32; iter++) {
+      const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
+      let maxQ = 1, bx = 0, by = 0, bz = 0
+      for (let i = 0; i < samples.length; i += 3) {
+        const dx = samples[i] - offsetX, dy = samples[i + 1] - offsetY, dz = samples[i + 2]
+        const q = (dx * invRx) ** 2 + (dy * invRy) ** 2 + (dz * invRz) ** 2
+        if (q > maxQ) { maxQ = q; bx = dx; by = dy; bz = dz }
+      }
+      if (maxQ <= 1.001) break
+      const ux = ((bx * invRx) ** 2) / maxQ
+      const uy = ((by * invRy) ** 2) / maxQ
+      const uz = ((bz * invRz) ** 2) / maxQ
+      const step = 0.55
+      rx *= maxQ ** (step * ux)
+      ry *= maxQ ** (step * uy)
+      rz *= maxQ ** (step * uz)
+    }
+    // Exact final safety pass so zero vertices can ever exceed 1.0 before adding the visible margin.
+    const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
+    let finalQ = 1
+    for (let i = 0; i < samples.length; i += 3) {
+      const dx = (samples[i] - offsetX) * invRx
+      const dy = (samples[i + 1] - offsetY) * invRy
+      const dz = samples[i + 2] * invRz
+      const q = dx * dx + dy * dy + dz * dz
+      if (q > finalQ) finalQ = q
+    }
+    const k = Math.sqrt(finalQ)
+    const pad = margin ?? Math.max(0.14, Math.min(0.16, Math.max(hx, hy) * 0.12))
+    rx = rx * k + pad
+    ry = ry * k + pad
+    rz = rz * k + pad
+    // Keep horizontal quadrupeds sleeker than a vertical egg when body length rivals height.
+    if (hx >= hy * 0.8) rx = Math.max(rx, ry * 1.04)
+    const radius = Math.max(rx * 0.85, rz + 0.12)
+    return { offsetX, offsetY, rx, ry, rz, radius }
   }
 
   /** Hidden meshes for the covered pipeline draw, placed just in front of the camera. */
