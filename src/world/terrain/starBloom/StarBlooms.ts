@@ -81,29 +81,27 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
     return { mesh, pose, count: 0, moved: false, changed: false }
   })
   const translation = new T.Matrix4()
-  let warmMesh: T.InstancedMesh | null = null
   const warmPos = new T.Vector3()
+  const warmScale = new T.Vector3(0.001, 0.001, 0.001)
+  const warmQuat = new T.Quaternion()
   return {
     sites,
     surface,
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
-      if (!warmMesh) {
-        const geometry = bloomGeometry('far')
-        const pose = new T.InstancedBufferAttribute(new Float32Array([0, 0.001, 0, 0]), 4)
-        pose.setUsage(T.StreamDrawUsage)
-        geometry.setAttribute('bloomPose', pose)
-        warmMesh = new T.InstancedMesh(geometry, surface.material, 1)
-        warmMesh.name = 'Mire star-bloom warm-up'
-        warmMesh.receiveShadow = true
-        warmMesh.frustumCulled = false
-        warmMesh.visible = false
-        warmMesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-        scene.add(warmMesh)
-      }
+      // Warm every real LOD tier mesh directly (hero, mid, far) so Three.js WebGPU builds
+      // each RenderObject's WGSLNodeBuilder graph behind the loading cover instead of on
+      // first encounter in play (#408).
       camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
-      warmMesh.setMatrixAt(0, translation.makeTranslation(warmPos.x, warmPos.y, warmPos.z))
-      warmMesh.instanceMatrix.needsUpdate = true
-      yield warmMesh
+      for (const tier of tiers) {
+        if (tier.mesh.count === 0) {
+          tier.mesh.count = 1
+          tier.mesh.setMatrixAt(0, translation.compose(warmPos, warmQuat, warmScale))
+          tier.mesh.instanceMatrix.needsUpdate = true
+          tier.pose.setXYZW(0, 0, 0.001, 0, 0)
+          tier.pose.needsUpdate = true
+        }
+        yield tier.mesh
+      }
     },
     update(dt: number, eye: Vec3Like, player: Vec3Like | undefined, daylight: number) {
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
@@ -148,12 +146,6 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     dispose() {
-      if (warmMesh) {
-        warmMesh.removeFromParent()
-        warmMesh.dispose()
-        warmMesh.geometry.dispose()
-        warmMesh = null
-      }
       for (const { mesh } of tiers) {
         mesh.removeFromParent()
         mesh.dispose()
