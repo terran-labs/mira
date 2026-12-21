@@ -2,23 +2,23 @@
  * Core biome outcropping recipes (`DEFAULT_OUTCROP_RECIPES`) over Mira's biome-agnostic
  * spherical `TerrainOutcroppings` engine (#762).
  *
- * Includes Alpine's granite outcropping recipe (`ALPINE_OUTCROP_RECIPE`), building four
- * sculpted, smoothly welded granite archetypes (zero flat-faceted low-poly triangles,
- * docs/ART-STYLE.md) sharing ONE world-space triplanar TSL material (live-wired into the
- * shared 1-binding 8-layer Alpine KTX2 PBR array with procedural fallback):
+ * Includes Alpine's granite cliff-wall and outcropping recipe (`ALPINE_OUTCROP_RECIPE`),
+ * building four high-detail fractured granite cliff-wall archetypes (~2,112 tris desktop LOD0,
+ * ~528 tris mobile LOD1, smoothly welded with zero flat-faceted low-poly triangles per
+ * docs/ART-STYLE.md) sharing ONE world-space dual-scale KTX2 PBR + weathering TSL material
+ * (+0 extra sampled textures, live procedural fallback):
  *
- *   0: Broad buttress rib / cliff promontory (steep valley & far-side massif walls)
- *   1: Blocky Yosemite monolith / stepped tabular crag (flanks & upper shoulders)
+ *   0: Towering dihedral buttress monolith (deep vertical fault chimneys, 3 stepped ledges)
+ *   1: Sheer exfoliation cliff-wall slab (broad vertical granite sheet, overhanging brow)
  *   2: Hillside granite outcrop shelf / hogback (drivable forested slopes & meadows)
- *   3: Low angular cliff shoulder / talus bastion (wall-to-treeline transition)
+ *   3: Split-chimney cliff tower / wall wing (deep central couloir, stepped flank shoulders)
  *
- * Full-planet 2,048 x 2,048 m coverage:
+ * Contiguous sheer cliff-wall composition + full-planet 2,048 x 2,048 m coverage:
  *   - Strictly gated to Alpine revision >= 1 (`hasGlacialLandform`); revision 0 returns `[]`.
- *   - Band A preserves opening-view cliff framing across the lake; Band B frames near-valley
- *     hillsides; Band C stratifies across the ENTIRE `[-size/2, size/2)` wrapping planet
- *     (12 x 12 shuffled cells) so all 4 quadrants, the backdrop range, cross range, far-side
- *     massifs and antipode (~1,024-1,448 m from the lake) carry grounded monumental granite
- *     outcroppings (~140-180 total, spherically horizon-culled by `TerrainOutcroppings`).
+ *   - Band A composes interlocking 3-to-5-slab sheer granite cliff-wall assemblies across
+ *     far-shore and valley massifs so they read as towering 150-250 m walls rising out of the
+ *     conifers; Band B frames near-valley hillsides; Band C stratifies across the entire
+ *     `[-size/2, size/2)` wrapping planet (all 4 quadrants + antipode, spherically horizon-culled).
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -68,7 +68,23 @@ const COMPASS: readonly [number, number][] = [
 ]
 const unit = (h: number, shift: number) => ((h >>> shift) & 1023) / 1023
 
-/** Smooth planar granite cleavage trim: eases vertices past `planeDist` without sharp low-poly creases. */
+/** Shortest signed angle in [-PI, PI]. */
+function wrapAngle(a: number): number {
+  let r = (a + Math.PI) % TAU
+  if (r < 0) r += TAU
+  return r - Math.PI
+}
+
+/** Smoothly beveled vertical dihedral chimney recess carved into a cliff face. */
+function chimneyCut(angle: number, center: number, halfWidth: number, depth: number): number {
+  const d = Math.abs(wrapAngle(angle - center)) / halfWidth
+  if (d >= 1) return 0
+  // Steep flanked trough with crisp beveled shoulders (zero flat-faceted low-poly pinching).
+  const t = 1 - d
+  return depth * t * t * (1.85 - 0.85 * t)
+}
+
+/** Smooth planar granite cleavage trim: eases vertices past `planeDist` without flat-faceted creases. */
 function easePlaneCut(
   px: number, py: number, pz: number,
   nx: number, ny: number, nz: number,
@@ -80,29 +96,81 @@ function easePlaneCut(
   return [px - nx * cut, py - ny * cut, pz - nz * cut, cut]
 }
 
+interface ChimneySpec {
+  readonly angle: number
+  readonly halfWidth: number
+  readonly depth: number
+  readonly drift: number
+  readonly vMin: number
+  readonly vMax: number
+}
+
+const ARCHETYPE_CHIMNEYS: readonly (readonly ChimneySpec[])[] = [
+  // 0: Towering dihedral buttress monolith — 5 deep vertical fault chimneys across forward & flank faces.
+  [
+    { angle: 0.42, halfWidth: 0.34, depth: 0.34, drift: 0.08, vMin: -0.20, vMax: 0.98 },
+    { angle: 1.48, halfWidth: 0.30, depth: 0.32, drift: -0.07, vMin: -0.15, vMax: 0.96 },
+    { angle: 2.38, halfWidth: 0.36, depth: 0.30, drift: 0.06, vMin: -0.10, vMax: 0.94 },
+    { angle: -1.18, halfWidth: 0.32, depth: 0.28, drift: -0.05, vMin: -0.15, vMax: 0.92 },
+    { angle: -2.28, halfWidth: 0.30, depth: 0.24, drift: 0.07, vMin: 0.05, vMax: 0.92 },
+  ],
+  // 1: Sheer exfoliation cliff-wall slab — crisp vertical dihedral cracks & dramatic fluted ribs.
+  [
+    { angle: 0.86, halfWidth: 0.28, depth: 0.31, drift: 0.05, vMin: -0.18, vMax: 0.98 },
+    { angle: 1.62, halfWidth: 0.26, depth: 0.34, drift: -0.06, vMin: -0.20, vMax: 0.98 },
+    { angle: 2.32, halfWidth: 0.28, depth: 0.29, drift: 0.04, vMin: -0.12, vMax: 0.95 },
+    { angle: -0.58, halfWidth: 0.30, depth: 0.25, drift: -0.05, vMin: 0.0, vMax: 0.90 },
+    { angle: -2.05, halfWidth: 0.32, depth: 0.24, drift: 0.06, vMin: 0.0, vMax: 0.90 },
+  ],
+  // 2: Hillside granite shelf / hogback — stepped oblique joint clefts.
+  [
+    { angle: 0.55, halfWidth: 0.38, depth: 0.24, drift: 0.10, vMin: -0.10, vMax: 0.92 },
+    { angle: 1.95, halfWidth: 0.34, depth: 0.26, drift: -0.08, vMin: -0.10, vMax: 0.94 },
+    { angle: -1.35, halfWidth: 0.36, depth: 0.22, drift: 0.07, vMin: 0.0, vMax: 0.88 },
+  ],
+  // 3: Split-chimney cliff tower / wall wing — massive central couloir + flanking fissures.
+  [
+    { angle: 1.54, halfWidth: 0.36, depth: 0.38, drift: -0.05, vMin: -0.22, vMax: 1.0 },
+    { angle: 0.52, halfWidth: 0.28, depth: 0.27, drift: 0.08, vMin: -0.12, vMax: 0.94 },
+    { angle: 2.58, halfWidth: 0.30, depth: 0.28, drift: -0.06, vMin: -0.10, vMax: 0.94 },
+    { angle: -1.56, halfWidth: 0.34, depth: 0.30, drift: 0.05, vMin: -0.15, vMax: 0.95 },
+  ],
+]
+
 /**
- * Build one of the four sculpted monumental granite archetypes as a smoothly welded radial-ring
- * formation (`computeVertexNormals()` across shared vertices, zero flat facets).
+ * Build one of the four high-detail fractured granite cliff-wall archetypes as a smoothly welded
+ * radial-ring formation (`computeVertexNormals()` across shared vertices, zero flat facets):
+ *   - Desktop LOD0: 44 x 24 = 2,112 triangles (crisp vertical dihedral ribs, deep fault chimneys,
+ *     stepped horizontal exfoliation ledges, fractured blocky crowns).
+ *   - Mobile LOD1:  22 x 12 = 528 triangles (retains key chimneys & ledges inside mobile budgets).
  *
- * Vertical rings align naturally with horizontal exfoliation benches, overhanging brows,
- * angular stepped granite crowns and a deep flared buried skirt (`y = -0.75`).
- * Per-vertex `aOutcropAo` encodes base contact AO multiplied by vertical dihedral crevice darkening.
+ * Bakes two per-vertex attributes:
+ *   - `aOutcropAo`  in [0, 1]: deep cavity AO (0.22-0.38 in chimneys & under ledges vs 1.0 on ribs)
+ *     multiplied by buried base-seam grounding AO.
+ *   - `aOutcropEdge` in [0, 1]: discrete ridge/ledge curvature from welded neighbor Laplacian so
+ *     exposed granite ribs and ledge lips catch crisp warm sunlit edge-wear highlights.
  */
 export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false): THREE.BufferGeometry {
-  const segs = mobile ? 14 : 16
-  // Ring heights from deep buried skirt (-0.75) to sculpted stepped crown (+1.0).
+  const segs = mobile ? 22 : 44
+  // Non-uniform vertical ring spacing clusters extra resolution around horizontal exfoliation ledges
+  // and crown crenellations so overhangs and stepped shelves stay razor-clean without wasted rings.
   const ringV = mobile
-    ? [-0.75, -0.32, 0.0, 0.24, 0.48, 0.72, 0.90, 1.0]
-    : [-0.75, -0.34, 0.0, 0.20, 0.42, 0.60, 0.76, 0.91, 1.0]
+    ? [-0.75, -0.34, 0.0, 0.16, 0.29, 0.43, 0.54, 0.65, 0.76, 0.86, 0.94, 1.0]
+    : [
+        -0.75, -0.44, -0.16, 0.0, 0.09, 0.18, 0.26, 0.31, 0.38, 0.46, 0.53, 0.58,
+        0.64, 0.70, 0.76, 0.80, 0.85, 0.89, 0.93, 0.96, 0.985, 0.995, 0.999, 1.0,
+      ]
   const rings = ringV.length
   const ringVerts = rings * segs
   const vertCount = ringVerts + 2 // +1 top cap center, +1 bottom skirt center
 
   const positions = new Float32Array(vertCount * 3)
   const ao = new Float32Array(vertCount)
+  const edgeWear = new Float32Array(vertCount)
   const indices: number[] = []
 
   const seed = 8762 + archetype * 131
+  const chimneys = ARCHETYPE_CHIMNEYS[archetype]
   const topCapIdx = ringVerts
   const botCapIdx = ringVerts + 1
 
@@ -111,93 +179,148 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
     const h01 = Math.max(0, Math.min(1, (v - OUTCROP_SKIRT_LOCAL_Y) / (1 - OUTCROP_SKIRT_LOCAL_Y)))
     const above = Math.max(0, v)
 
-    // Broad spreading bedrock apron at ground level (v=0) tapering asymmetrically upward into
-    // stepped, glacially plucked granite crags (never vertical-sided marshmallows or flat cubes).
+    // Stepped vertical cliff profiles with sheer lower-to-mid granite sheets, crisp horizontal
+    // exfoliation benches/overhangs, and a deep flared buried skirt (v = -0.75..0).
     let radialProfile: number
-    let ledgeCrevice = 0
+    let ledgeUnderAo = 0
     if (archetype === 0) {
-      const baseSpread = 1 + 0.48 * (1 - smoothstep(-0.75, 0.32, v))
-      const step1 = 0.16 * smoothstep(0.44, 0.56, above)
-      const upperTaper = 1 - 0.44 * smoothstep(0.54, 1.0, above)
-      radialProfile = baseSpread * (0.96 - step1) * upperTaper
-      ledgeCrevice = smoothstep(0.40, 0.48, above) * (1 - smoothstep(0.48, 0.58, above)) * 0.30
+      // Towering dihedral buttress: sheer vertical wall up to 0.78 with 3 crisp exfoliation steps.
+      const baseSpread = 1 + 0.34 * (1 - smoothstep(-0.75, 0.16, v))
+      const ledge1 = 0.09 * smoothstep(0.26, 0.32, above)
+      const brow2 = -0.055 * smoothstep(0.46, 0.54, above) * (1 - smoothstep(0.56, 0.62, above))
+      const ledge2 = 0.13 * smoothstep(0.54, 0.60, above)
+      const ledge3 = 0.12 * smoothstep(0.77, 0.83, above)
+      const upperTaper = 1 - 0.18 * smoothstep(0.78, 1.0, above)
+      radialProfile = baseSpread * (0.98 - ledge1 - ledge2 - ledge3 - brow2) * upperTaper
+      ledgeUnderAo =
+        smoothstep(0.22, 0.28, above) * (1 - smoothstep(0.28, 0.34, above)) * 0.36 +
+        smoothstep(0.49, 0.55, above) * (1 - smoothstep(0.55, 0.62, above)) * 0.46 +
+        smoothstep(0.73, 0.79, above) * (1 - smoothstep(0.79, 0.85, above)) * 0.34
     } else if (archetype === 1) {
-      const baseSpread = 1 + 0.42 * (1 - smoothstep(-0.75, 0.28, v))
-      const midStep = 0.20 * smoothstep(0.42, 0.52, above)
-      const upperTaper = 1 - 0.36 * smoothstep(0.58, 1.0, above)
-      radialProfile = baseSpread * (0.98 - midStep) * upperTaper
-      ledgeCrevice = smoothstep(0.38, 0.45, above) * (1 - smoothstep(0.45, 0.55, above)) * 0.30
+      // Sheer exfoliation granite sheet: broad vertical face with strong mid-wall overhang brow.
+      const baseSpread = 1 + 0.30 * (1 - smoothstep(-0.75, 0.14, v))
+      const brow = 0.065 * smoothstep(0.44, 0.55, above) * (1 - smoothstep(0.57, 0.63, above))
+      const stepMain = 0.17 * smoothstep(0.55, 0.61, above)
+      const stepCrown = 0.11 * smoothstep(0.80, 0.86, above)
+      const upperTaper = 1 - 0.14 * smoothstep(0.82, 1.0, above)
+      radialProfile = baseSpread * (1.0 + brow - stepMain - stepCrown) * upperTaper
+      ledgeUnderAo =
+        smoothstep(0.47, 0.55, above) * (1 - smoothstep(0.56, 0.63, above)) * 0.52 +
+        smoothstep(0.76, 0.82, above) * (1 - smoothstep(0.82, 0.88, above)) * 0.34
     } else if (archetype === 2) {
-      const baseSpread = 1 + 0.54 * (1 - smoothstep(-0.75, 0.36, v))
-      const midStep = 0.14 * smoothstep(0.38, 0.50, above)
-      const topTaper = 1 - 0.50 * smoothstep(0.48, 1.0, above)
-      radialProfile = baseSpread * (0.96 - midStep) * topTaper
-      ledgeCrevice = smoothstep(0.34, 0.42, above) * (1 - smoothstep(0.42, 0.52, above)) * 0.24
+      // Hillside granite outcrop shelf: broader spreading foot, angled tabular step.
+      const baseSpread = 1 + 0.50 * (1 - smoothstep(-0.75, 0.34, v))
+      const midStep = 0.16 * smoothstep(0.38, 0.48, above)
+      const topTaper = 1 - 0.44 * smoothstep(0.50, 1.0, above)
+      radialProfile = baseSpread * (0.97 - midStep) * topTaper
+      ledgeUnderAo = smoothstep(0.33, 0.40, above) * (1 - smoothstep(0.40, 0.50, above)) * 0.34
     } else {
-      const baseSpread = 1 + 0.52 * (1 - smoothstep(-0.75, 0.34, v))
-      const plinthStep = 0.24 * smoothstep(0.34, 0.46, above)
-      const upperTaper = 1 - 0.42 * smoothstep(0.52, 1.0, above)
-      radialProfile = baseSpread * (0.98 - plinthStep) * upperTaper
-      ledgeCrevice = smoothstep(0.30, 0.38, above) * (1 - smoothstep(0.38, 0.48, above)) * 0.28
+      // Split-chimney cliff tower / wall wing: crisp dual-tier vertical pillar.
+      const baseSpread = 1 + 0.38 * (1 - smoothstep(-0.75, 0.22, v))
+      const plinthStep = 0.18 * smoothstep(0.32, 0.40, above)
+      const highStep = 0.14 * smoothstep(0.66, 0.73, above)
+      const upperTaper = 1 - 0.24 * smoothstep(0.72, 1.0, above)
+      radialProfile = baseSpread * (0.99 - plinthStep - highStep) * upperTaper
+      ledgeUnderAo =
+        smoothstep(0.28, 0.35, above) * (1 - smoothstep(0.35, 0.42, above)) * 0.42 +
+        smoothstep(0.62, 0.68, above) * (1 - smoothstep(0.68, 0.75, above)) * 0.36
     }
 
-    const capPinch = r === rings - 1 ? (archetype === 0 ? 0.38 : archetype === 1 ? 0.50 : archetype === 2 ? 0.40 : 0.42) : 1.0
+    // Crisp crown closure across the final 3 rings so tops read as fractured blocky granite shelves,
+    // not pointed cones or puffy domes.
+    const capPinch =
+      r === rings - 1 ? (archetype === 1 ? 0.32 : archetype === 0 ? 0.28 : 0.30)
+      : r === rings - 2 ? (archetype === 1 ? 0.68 : 0.62)
+      : r === rings - 3 ? (archetype === 1 ? 0.88 : 0.84)
+      : 1.0
 
     for (let s = 0; s < segs; s++) {
       const a = (s / segs) * TAU
       const ca = Math.cos(a)
       const sa = Math.sin(a)
 
-      const boxiness = archetype === 1 ? 0.32 : archetype === 0 ? 0.26 : archetype === 3 ? 0.30 : 0.24
-      const linf = Math.max(Math.abs(ca), Math.abs(sa), 0.52)
+      // Blocky architectural granite planform (crisp corner shoulders, broader front wall on arch 1).
+      const boxiness = archetype === 1 ? 0.38 : archetype === 0 ? 0.34 : archetype === 3 ? 0.34 : 0.26
+      const linf = Math.max(Math.abs(ca), Math.abs(sa), 0.50)
       const blockR = 1 + boxiness * (1 / linf - 1)
 
-      const ribFreq = archetype === 0 ? 3 : archetype === 1 ? 4 : 3
-      const twist = v * (archetype === 0 ? 0.18 : 0.12)
-      const ribWave = Math.sin(a * ribFreq + twist + archetype * 1.1)
-      const ribSub = Math.cos(a * (ribFreq + 2) - twist * 1.2 + archetype * 2.3)
-      const ribPeak = 0.15 * (1 - Math.abs(ribWave)) - 0.06
-      const cleft = Math.max(0, -ribWave - 0.30) * 0.28 + Math.max(0, -ribSub - 0.40) * 0.16
+      // Deep carved vertical dihedral chimneys with crisp beveled flanking ribs.
+      let chimneyDepth = 0
+      const chimneyFade = smoothstep(-0.62, -0.08, v)
+      for (let c = 0; c < chimneys.length; c++) {
+        const ch = chimneys[c]
+        const vMask = smoothstep(ch.vMin - 0.12, ch.vMin + 0.08, v) * (1 - smoothstep(ch.vMax - 0.06, ch.vMax + 0.06, v))
+        if (vMask <= 0) continue
+        const center = ch.angle + ch.drift * (v - 0.3)
+        chimneyDepth = Math.max(chimneyDepth, chimneyCut(a, center, ch.halfWidth, ch.depth) * vMask)
+      }
+      chimneyDepth *= chimneyFade
 
-      const warp = 0.12 * perlin(ca * 1.45 + v * 0.75 + 3.2, sa * 1.45 - v * 0.55 + 1.9, seed)
-        + 0.05 * perlin(ca * 3.1 - v * 1.2, sa * 3.1 + v * 1.4, seed + 17)
+      // Secondary crisp vertical flute ribs (sharp ridge peaks between dihedral clefts).
+      const ribFreq = archetype === 1 ? 7 : archetype === 0 ? 6 : 5
+      const ribTwist = v * 0.08
+      const ribWave = Math.sin(a * ribFreq + ribTwist + archetype * 1.37)
+      const ribSharp = 0.085 * (1 - Math.abs(ribWave)) - 0.038
+      const microCleft = Math.max(0, -Math.cos(a * (ribFreq + 4) - ribTwist * 1.4 + archetype * 2.1) - 0.55) * 0.14 * chimneyFade
 
-      const rad = Math.max(0.16, radialProfile * capPinch * blockR * (1 + ribPeak - cleft + warp))
+      // Multi-octave granite fracture displacement (strong vertical fracture bias on cliff walls).
+      const vStretch = archetype <= 1 ? 0.42 : 0.72
+      const warp = 0.095 * perlin(ca * 1.55 + v * vStretch + 3.2, sa * 1.55 - v * vStretch * 0.8 + 1.9, seed)
+        + 0.048 * perlin(ca * 3.6 - v * 0.85, sa * 3.6 + v * 0.95, seed + 17)
+        + (mobile ? 0 : 0.022 * perlin(ca * 7.2 + v * 1.8, sa * 7.2 - v * 1.5, seed + 43))
+
+      const totalRecess = chimneyDepth + microCleft
+      const rad = Math.max(0.14, radialProfile * capPinch * blockR * (1 + ribSharp - totalRecess + warp))
 
       let px = ca * rad
       let pz = sa * rad
       let py = v
 
-      const upper = smoothstep(0.18, 1.0, above)
-      if (archetype === 0) {
-        pz += 0.14 * smoothstep(0.10, 0.75, above)
-        const asymmetricRidge = 0.14 * Math.max(0, sa) - 0.24 * Math.max(0, -sa) + 0.12 * Math.sin(a * 2 + 0.6)
-        py += asymmetricRidge * upper
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.76, 0.34, 0.55, 0.78, 0.18)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.74, 0.36, 0.56, 0.76, 0.18)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.08, 0.76, -0.64, 0.72, 0.20)
-      } else if (archetype === 1) {
-        const stepShoulder = (ca > -0.1 ? 0.06 : -0.18 * smoothstep(-0.1, -0.65, ca)) - 0.18 * Math.max(0, -sa)
-        py += stepShoulder * upper
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.78, 0.30, 0.54, 0.82, 0.18)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.76, 0.34, -0.55, 0.80, 0.18)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.12, 0.28, 0.95, 0.78, 0.18)
-      } else if (archetype === 2) {
-        pz += 0.12 * smoothstep(0.08, 0.70, above)
-        const hogback = 0.18 * ca + 0.14 * sa - 0.26 * Math.max(0, -ca) - 0.20 * Math.max(0, -sa)
-        py += hogback * upper
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.24, 0.82, -0.52, 0.66, 0.18)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.64, 0.58, 0.50, 0.72, 0.20)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.62, 0.42, 0.66, 0.80, 0.18)
-      } else {
-        const splitCleft = Math.exp(-(((ca + 0.22 * sa) / 0.26) ** 2)) * smoothstep(0.32, 1.0, above)
-        const slopeBack = 0.12 * sa - 0.28 * Math.max(0, -sa) + 0.10 * ca
-        py += (slopeBack - 0.20 * splitCleft) * upper
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.68, 0.50, 0.53, 0.78, 0.20)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.68, 0.48, -0.55, 0.76, 0.20)
+      // Broaden slab face along X for Archetype 1 so interlocking cliff walls span wide granite curtains.
+      if (archetype === 1) {
+        px *= 1.16
+        pz *= 0.84
       }
 
-      const maxReach = v <= 0.05 ? 1.24 : 1.12
+      // Asymmetric jagged fractured Yosemite crowns + crisp beveled cleavage planes.
+      const upper = smoothstep(0.16, 1.0, above)
+      const crownJagged =
+        (0.10 * Math.sin(a * 3 + archetype * 1.1) + 0.065 * Math.cos(a * 5 - 0.7) + 0.04 * Math.sin(a * 9 + 0.4))
+        * smoothstep(0.68, 1.0, above) * (1 - chimneyDepth * 1.4)
+
+      if (archetype === 0) {
+        // Forward sheer prow face (+Z) with stepped back shoulder sloping into the mountain massif.
+        pz += 0.12 * smoothstep(0.08, 0.78, above)
+        const ridgeSlope = 0.14 * Math.max(0, sa) - 0.22 * Math.max(0, -sa) + crownJagged
+        py += ridgeSlope * upper
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.82, 0.24, 0.52, 0.82, 0.11)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.80, 0.26, 0.54, 0.80, 0.11)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.06, 0.74, -0.67, 0.76, 0.14)
+      } else if (archetype === 1) {
+        // Monumental vertical exfoliation sheet with crisp stepped tabular crenellations.
+        const stepShoulder = (ca > -0.15 ? 0.08 : -0.14 * smoothstep(-0.15, -0.72, ca)) - 0.16 * Math.max(0, -sa) + crownJagged
+        py += stepShoulder * upper
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.84, 0.22, 0.49, 0.90, 0.10)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.82, 0.24, -0.52, 0.88, 0.10)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.08, 0.18, 0.98, 0.76, 0.11)
+      } else if (archetype === 2) {
+        // Hillside hogback granite bench.
+        pz += 0.12 * smoothstep(0.08, 0.70, above)
+        const hogback = 0.18 * ca + 0.14 * sa - 0.26 * Math.max(0, -ca) - 0.20 * Math.max(0, -sa) + crownJagged * 0.6
+        py += hogback * upper
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.24, 0.82, -0.52, 0.68, 0.15)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.66, 0.56, 0.50, 0.74, 0.16)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.64, 0.40, 0.66, 0.80, 0.15)
+      } else {
+        // Split-chimney cliff tower with dramatic twin spires flanking the central couloir.
+        const splitNotch = chimneyCut(a, 1.54, 0.40, 0.26) * smoothstep(0.30, 1.0, above)
+        const slopeBack = 0.12 * sa - 0.24 * Math.max(0, -sa) + 0.09 * ca + crownJagged
+        py += (slopeBack - splitNotch) * upper
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.74, 0.42, 0.52, 0.80, 0.12)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.74, 0.40, -0.54, 0.78, 0.12)
+      }
+
+      const maxReach = v <= 0.05 ? 1.24 : 1.14
       const reach = Math.hypot(px, pz)
       if (reach > maxReach) {
         const inv = maxReach / reach
@@ -210,9 +333,10 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
       positions[idx * 3 + 1] = py
       positions[idx * 3 + 2] = pz
 
-      const baseAo = smoothstep(-0.22, 0.30, v)
-      const creviceAo = 1 - Math.min(0.42, cleft * 1.45 + ledgeCrevice)
-      ao[idx] = Math.max(0, Math.min(1, baseAo * creviceAo * (0.85 + 0.15 * h01)))
+      // Deep per-vertex cavity AO: 0.22..0.38 inside deep vertical chimneys & under overhang ledges vs 1.0 on exposed ribs.
+      const baseAo = smoothstep(-0.24, 0.26, v)
+      const chimneyAo = 1 - Math.min(0.76, totalRecess * 2.25 + ledgeUnderAo)
+      ao[idx] = Math.max(0, Math.min(1, baseAo * Math.max(0.22, chimneyAo) * (0.88 + 0.12 * h01)))
     }
   }
 
@@ -223,7 +347,7 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
     ty += positions[(topStart + s) * 3 + 1]
     tz += positions[(topStart + s) * 3 + 2]
   }
-  const crownLift = archetype === 0 ? 0.04 : archetype === 1 ? 0.02 : archetype === 2 ? 0.04 : 0.03
+  const crownLift = archetype === 0 ? 0.035 : archetype === 1 ? 0.02 : archetype === 2 ? 0.03 : 0.025
   positions[topCapIdx * 3] = tx / segs
   positions[topCapIdx * 3 + 1] = ty / segs + crownLift
   positions[topCapIdx * 3 + 2] = tz / segs
@@ -257,9 +381,43 @@ export function buildOutcropGeometry(archetype: OutcropArchetype, mobile = false
 
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geo.setAttribute('aOutcropAo', new THREE.BufferAttribute(ao, 1))
   geo.setIndex(indices)
   geo.computeVertexNormals()
+
+  // Bake per-vertex discrete ridge/ledge curvature (`aOutcropEdge` in [0, 1]) directly from the
+  // welded mesh topology so vertical rib corners and horizontal exfoliation ledge lips catch crisp
+  // warm sunlit edge-wear highlights while concave chimneys deepen AO.
+  const norm = geo.getAttribute('normal')
+  for (let r = 0; r < rings; r++) {
+    const rPrev = Math.max(0, r - 1)
+    const rNext = Math.min(rings - 1, r + 1)
+    for (let s = 0; s < segs; s++) {
+      const idx = r * segs + s
+      const sPrev = (s + segs - 1) % segs
+      const sNext = (s + 1) % segs
+      const n0 = r * segs + sPrev
+      const n1 = r * segs + sNext
+      const n2 = rPrev * segs + s
+      const n3 = rNext * segs + s
+      const ax = (positions[n0 * 3] + positions[n1 * 3] + positions[n2 * 3] + positions[n3 * 3]) * 0.25
+      const ay = (positions[n0 * 3 + 1] + positions[n1 * 3 + 1] + positions[n2 * 3 + 1] + positions[n3 * 3 + 1]) * 0.25
+      const az = (positions[n0 * 3 + 2] + positions[n1 * 3 + 2] + positions[n2 * 3 + 2] + positions[n3 * 3 + 2]) * 0.25
+      const dx = positions[idx * 3] - ax
+      const dy = positions[idx * 3 + 1] - ay
+      const dz = positions[idx * 3 + 2] - az
+      const curv = dx * norm.getX(idx) + dy * norm.getY(idx) + dz * norm.getZ(idx)
+      edgeWear[idx] = smoothstep(0.004, 0.055, curv)
+      if (curv < -0.005) {
+        const cavityDark = smoothstep(-0.005, -0.06, curv)
+        ao[idx] = Math.max(0.18, ao[idx] * (1 - 0.36 * cavityDark))
+      }
+    }
+  }
+  edgeWear[topCapIdx] = 0.65
+  edgeWear[botCapIdx] = 0.0
+
+  geo.setAttribute('aOutcropAo', new THREE.BufferAttribute(ao, 1))
+  geo.setAttribute('aOutcropEdge', new THREE.BufferAttribute(edgeWear, 1))
   geo.computeBoundingSphere()
   return geo
 }
@@ -272,10 +430,13 @@ export interface OutcropMaterialBundle extends CoreOutcropMaterialBundle {
 }
 
 /**
- * Single shared world-space triplanar Sierra granite material for all 4 monumental outcropping
- * archetypes. Uses the shared 1-binding 8-layer Alpine KTX2 PBR array (Layers 0/1/4/5) with
- * live procedural fallback when `terrain.pbrRocks=0`, and `#771 AirVolume` (`leanFog = 'fx'`)
- * on mobile so Medium -> High veil stays fast.
+ * Single shared world-space dual-scale KTX2 PBR + weathering granite material for all 4 cliff-wall
+ * archetypes (+0 extra sampled textures, live procedural fallback when `terrain.pbrRocks=0`,
+ * `#771 AirVolume` `leanFog = 'fx'` on mobile).
+ *
+ * Adds non-repeating rotated macro block modulation, vertical dark mineral/water runoff streaks
+ * below horizontal ledges, warm sunlit cream granite vs cool blue-slate shadow chimney contrast,
+ * baked edge-wear highlights (`aOutcropEdge`), and upward-facing snow/lichen shelves (`ny > 0.62`).
  */
 export function createOutcropMaterial(): OutcropMaterialBundle {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
@@ -289,65 +450,80 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
   const nW = normalWorld
   const ny = nW.y
   const outcropAo = attribute('aOutcropAo', 'float')
+  const outcropEdge = attribute('aOutcropEdge', 'float')
   const distance = cameraPosition.distance(p).toVarying('vSierraOutcropDistance')
-  const near = float(1).sub(nodeSmoothstep(24, 115, distance))
+  const near = float(1).sub(nodeSmoothstep(24, 130, distance))
 
-  const macro = fastNoise3(p.mul(0.032)).mul(0.5).add(0.5).toVar()
-  const mid = fastNoise3(p.mul(0.145)).mul(0.5).add(0.5).toVar()
-  const streakField = fastNoise3(p.mul(vec3(0.088, 0.013, 0.088)).add(macro.mul(1.4))).mul(0.5).add(0.5)
-  const steep = float(1).sub(nodeSmoothstep(0.45, 0.82, ny))
-  const drainage = nodeSmoothstep(0.56, 0.88, streakField).mul(steep)
+  // Rotated 37-degree macro coordinates break visible repetition across 200 m sheer cliff walls.
+  const rotX = p.x.mul(0.7986).sub(p.z.mul(0.6018))
+  const rotZ = p.x.mul(0.6018).add(p.z.mul(0.7986))
+  const pRot = vec3(rotX, p.y, rotZ)
 
-  const strata = fastNoise3(p.mul(vec3(0.038, 0.16, 0.038)).add(mid.mul(0.65))).mul(0.5).add(0.5)
-  const fissure = nodeSmoothstep(0.68, 0.90, fastNoise3(p.mul(vec3(0.28, 0.58, 0.28))).mul(0.5).add(0.5))
+  const macro = fastNoise3(pRot.mul(0.026)).mul(0.5).add(0.5).toVar()
+  const mid = fastNoise3(p.mul(0.135)).mul(0.5).add(0.5).toVar()
+  // Vertical dark mineral/water runoff streaks dripping cleanly below horizontal exfoliation ledges.
+  const streakField = fastNoise3(vec3(rotX.mul(0.068), p.y.mul(0.0085), rotZ.mul(0.068)).add(macro.mul(1.3))).mul(0.5).add(0.5)
+  const streakFine = fastNoise3(vec3(p.x.mul(0.21), p.y.mul(0.022), p.z.mul(0.21))).mul(0.5).add(0.5)
+  const steep = float(1).sub(nodeSmoothstep(0.45, 0.78, ny))
+  const drainage = nodeSmoothstep(0.52, 0.84, streakField.mul(0.72).add(streakFine.mul(0.28))).mul(steep)
+
+  const strata = fastNoise3(vec3(rotX.mul(0.036), p.y.mul(0.145), rotZ.mul(0.036)).add(mid.mul(0.65))).mul(0.5).add(0.5)
+  const fissure = nodeSmoothstep(0.66, 0.89, fastNoise3(p.mul(vec3(0.26, 0.54, 0.26))).mul(0.5).add(0.5))
 
   const grain = Fn(() => {
     const g = float(0.5).toVar()
-    If(distance.lessThan(115), () => {
+    If(distance.lessThan(130), () => {
       g.assign(fastNoise3(p.mul(3.4)).mul(0.5).add(0.5))
     })
     return g
   })().toVar()
   const feldsparGlint = nodeSmoothstep(0.62, 0.84, grain).mul(near)
 
-  const paleGranite = mix(color(0x9b9b98), color(0xb0a99d), macro)
-  const midGranite = mix(color(0x696b6e), color(0x7c7870), mid)
-  const rockTone = mix(midGranite, paleGranite, strata.mul(0.55).add(mid.mul(0.45)))
-  const weathered = rockTone
-    .mul(float(1).add(nodeSmoothstep(0.25, 0.85, ny).mul(0.13)))
-    .mul(float(1).sub(drainage.mul(0.36)))
+  // Warm sunlit Yosemite cream granite vs cool blue-slate shadowed dihedral recesses.
+  const chimneyShadow = float(1).sub(nodeSmoothstep(0.24, 0.74, outcropAo))
+  const warmCoolMix = nodeSmoothstep(0.32, 0.84, outcropAo).mul(float(0.65).add(outcropEdge.mul(0.35)))
+
+  const paleGranite = mix(color(0x9b9f9e), color(0xc2b8a8), macro)
+  const midGranite = mix(color(0x5b6472), color(0x827d75), mid)
+  const rockTone = mix(midGranite, paleGranite, strata.mul(0.50).add(mid.mul(0.50)))
+  const contrastRock = rockTone
+    .mul(mix(vec3(0.68, 0.75, 0.88), vec3(1.14, 1.10, 1.03), warmCoolMix))
+    .add(vec3(0.085, 0.080, 0.068).mul(outcropEdge).mul(outcropAo))
+  const weathered = contrastRock
+    .mul(float(1).add(nodeSmoothstep(0.28, 0.86, ny).mul(0.12)))
+    .mul(float(1).sub(drainage.mul(0.42)))
     .mul(float(1).sub(fissure.mul(0.38)))
-  const speckled = mix(weathered, color(0xd8d3c9), feldsparGlint.mul(0.08))
+  const speckled = mix(weathered, color(0xe0dad0), feldsparGlint.mul(0.08))
 
+  // Upward-facing horizontal ledges (ny > 0.62): mountain lichen below snowline, snow above.
   const belowSnow = float(1).sub(nodeSmoothstep(snowLine.sub(50), snowLine.add(25), p.y))
-  const lichen = nodeSmoothstep(0.58, 0.80, mid.add(strata.sub(0.5).mul(0.25)))
-    .mul(nodeSmoothstep(0.22, 0.72, ny))
-    .mul(belowSnow)
-    .mul(0.14)
-  const dryRock = mix(speckled, color(0x686e56), lichen)
+  const shelfUp = nodeSmoothstep(0.60, 0.84, ny)
+  const lichen = nodeSmoothstep(0.42, 0.78, mid.add(strata.sub(0.5).mul(0.3))).mul(shelfUp).mul(belowSnow).mul(0.22)
+  const dryRock = mix(speckled, color(0x5a6846), lichen)
 
-  const seam = nodeSmoothstep(0.0, 1.0, outcropAo.add(mid.sub(0.5).mul(0.12)))
-  const underShade = float(0.66).add(float(0.34).mul(nodeSmoothstep(-0.35, 0.45, ny)))
-  const aoFactor = float(0.34).add(seam.mul(underShade).mul(0.66))
-  const footSoil = float(1).sub(nodeSmoothstep(0.02, 0.24, outcropAo)).mul(belowSnow).mul(0.38)
-  const grounded = mix(dryRock, color(0x3a382d), footSoil).mul(aoFactor)
+  const seam = nodeSmoothstep(0.0, 1.0, outcropAo.add(mid.sub(0.5).mul(0.10)))
+  const underShade = float(0.62).add(float(0.38).mul(nodeSmoothstep(-0.35, 0.45, ny)))
+  const aoFactor = float(0.24).add(seam.mul(underShade).mul(0.76))
+  const footSoil = float(1).sub(nodeSmoothstep(0.02, 0.22, outcropAo)).mul(belowSnow).mul(0.36)
+  const grounded = mix(dryRock, color(0x36362c), footSoil).mul(aoFactor)
+    .mul(mix(vec3(1), vec3(0.82, 0.89, 1.04), chimneyShadow.mul(0.42)))
 
   const lee = nW.x.mul(0.49).sub(nW.z.mul(0.87))
   const drift = p.y.sub(snowLine).div(max(float(120), zoneTopU))
     .add(lee.mul(0.035))
     .add(macro.sub(0.5).mul(0.12))
     .add(mid.sub(0.5).mul(0.05))
-  const snowMask = nodeSmoothstep(-0.045, 0.045, drift).mul(nodeSmoothstep(0.54, 0.84, ny))
+  const snowMask = nodeSmoothstep(-0.045, 0.045, drift).mul(nodeSmoothstep(0.60, 0.86, ny))
   const snowTone = mix(color(0xc5cdd4), color(0xf5f3ea), macro)
   const surface = mix(grounded, snowTone, snowMask)
 
   const procColor = skipInNormalsPrePass(surface, vec3(0.5))
   const procRoughness = skipInNormalsPrePass(
-    max(0.58, float(0.91).sub(feldsparGlint.mul(0.06)).sub(snowMask.mul(0.14))),
+    max(0.56, float(0.91).sub(feldsparGlint.mul(0.06)).sub(drainage.mul(0.08)).sub(snowMask.mul(0.14))),
     float(1),
   )
 
-  const relief = grain.sub(0.5).mul(0.018).sub(fissure.mul(0.052)).add(strata.sub(0.5).mul(0.024)).mul(near).toVar()
+  const relief = grain.sub(0.5).mul(0.018).sub(fissure.mul(0.056)).add(strata.sub(0.5).mul(0.026)).mul(near).toVar()
   const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
   const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
   const n = normalView.toVar()
@@ -369,14 +545,25 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
       void ensureTerrainPbrPackLoaded('alpine')
       if (!pbrNodes) {
         const pbr = pbrOutcropSurface(p, normalWorld, outcropAo, snowLine, zoneTopU)
+        // Layer rotated non-repeating macro fracture variation, vertical dark mineral runoff streaks,
+        // warm sunlit cream vs cool blue-slate chimney contrast, and baked ridge edge-wear on top of
+        // the shared 1-binding KTX2 PBR array (+0 extra sampled textures!).
+        const macroMod = float(0.86).add(macro.mul(0.28))
+        const pbrEnhanced = pbr.colour
+          .mul(macroMod)
+          .mul(mix(vec3(0.72, 0.79, 0.92), vec3(1.13, 1.09, 1.02), warmCoolMix))
+          .mul(float(1).sub(drainage.mul(0.38)))
+          .add(vec3(0.075, 0.070, 0.060).mul(outcropEdge).mul(outcropAo))
+        const pbrShelf = mix(pbrEnhanced, color(0x586644), lichen.mul(0.75))
+
         const nNorm = normalWorld.normalize()
         const delta = pbr.normalDelta
         const tangent = delta.sub(nNorm.mul(nNorm.dot(delta)))
         const viewDelta = cameraViewMatrix.mul(vec4(tangent, 0)).xyz
         pbrNodes = {
-          colorNode: skipInNormalsPrePass(pbr.colour, vec3(0.5)),
-          roughnessNode: skipInNormalsPrePass(pbr.roughness, float(1)),
-          normalNode: normalView.add(viewDelta.mul(0.55)).normalize(),
+          colorNode: skipInNormalsPrePass(pbrShelf, vec3(0.5)),
+          roughnessNode: skipInNormalsPrePass(max(float(0.54), pbr.roughness.sub(drainage.mul(0.06))), float(1)),
+          normalNode: normalView.add(viewDelta.mul(0.62)).normalize(),
         }
       }
       material.colorNode = pbrNodes.colorNode
@@ -462,8 +649,9 @@ function buildTreeGrid(trees: Float32Array, size: number) {
 }
 
 /**
- * Deterministic full-planet (2,048 x 2,048 m wrapping sphere) placement of monumental 3D granite
- * outcroppings for Alpine revision 1. Strictly returns `[]` for revision 0 and non-Alpine worlds.
+ * Deterministic full-planet (2,048 x 2,048 m wrapping sphere) placement of contiguous sheer
+ * granite cliff-wall assemblies and monumental 3D outcroppings for Alpine revision 1.
+ * Strictly returns `[]` for revision 0 and non-Alpine worlds.
  */
 export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
   if (!hasGlacialLandform(data)) return []
@@ -478,6 +666,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(frame, g))
   const caverns = data.caverns ?? []
   const out: TerrainOutcropping[] = []
+  const assemblyIds: number[] = []
   const normal = { x: 0, y: 1, z: 0 }
 
   const padMinDist = Math.max(frame.pad.keepOut + 15, frame.pad.radius)
@@ -485,6 +674,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   const viewDirX = frame.view.dirX, viewDirZ = frame.view.dirZ
   const viewRightX = -viewDirZ, viewRightZ = viewDirX
   const lakeC = frame.lake.centre
+  let nextAssemblyId = 1
 
   function tryPlace(
     rawX: number, rawZ: number,
@@ -494,6 +684,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     minY: number, maxY: number,
     minNy: number, maxNy: number,
     checkTrees: boolean,
+    assemblyId = 0,
   ): TerrainOutcropping | null {
     if (out.length >= OUTCROP_MAX_INSTANCES) return null
     const x = wrapCoord(rawX, size)
@@ -539,10 +730,13 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
       if (Math.hypot(wrapDelta(x, arch.x, size), wrapDelta(z, arch.z, size)) < arch.halfSpan + arch.pierRadius + radius + 12) return null
     }
 
-    // Keep outcroppings cleanly spaced so silhouettes read boldly without overlapping meshes.
+    // Slabs inside the same cliff-wall assembly interlock cleanly (~18% overlap); distinct formations stay cleanly spaced.
     for (let i = 0; i < out.length; i++) {
       const o = out[i]
-      const minGap = (o.radius + radius) * 1.02 + (archetype <= 1 && o.archetype <= 1 ? 16 : 10)
+      const sameWall = assemblyId > 0 && assemblyIds[i] === assemblyId
+      const minGap = sameWall
+        ? (o.radius + radius) * 0.62
+        : (o.radius + radius) * 1.02 + (archetype <= 1 && o.archetype <= 1 ? 16 : 10)
       if (Math.hypot(wrapDelta(x, o.x, size), wrapDelta(z, o.z, size)) < minGap) return null
     }
 
@@ -579,42 +773,92 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     // Keep conifer trunks clear of lower/mid-slope outcrop cores while letting trees hug the outer skirt.
     if (checkTrees && centerY < treeLineCeiling + 15 && !treeClear(x, z, radius * 0.62)) return null
 
-    const pitch = Math.max(-0.14, Math.min(0.14, normal.z * 0.16))
-    const roll = Math.max(-0.14, Math.min(0.14, -normal.x * 0.16))
+    const pitch = Math.max(-0.12, Math.min(0.12, normal.z * 0.14))
+    const roll = Math.max(-0.12, Math.min(0.12, -normal.x * 0.14))
     const solid = (archetype === 2 || archetype === 3) && centerY < 145 && normal.y >= 0.56
-    const topY = y + sy * 1.06
+    const topY = y + sy * 1.08
 
     const item: TerrainOutcropping = {
       x, y, z, sx, sy, sz, yaw, pitch, roll, radius, archetype, solid,
       footMinY, footMaxY, skirtBottomY, topY,
     }
     out.push(item)
+    assemblyIds.push(assemblyId)
     return item
   }
 
-  // --- Band A: Opening-view Yosemite cliff framing spurs & monoliths (up to 14 targets across the lake) ---
-  const framingAngles = [
-    -0.82, -0.68, -0.54, -0.40, -0.26, -0.14, -0.02, 0.10,
-    0.22, 0.35, 0.48, 0.62, 0.76, -0.46, 0.30, 0.04,
-  ]
-  for (let i = 0; i < framingAngles.length && out.length < 14; i++) {
+  /**
+   * Compose a contiguous interlocking 3-to-5-slab sheer granite cliff-wall assembly along the
+   * massif face tangent so slabs knit into one towering 150-250 m Yosemite granite wall.
+   */
+  function placeWallAssembly(
+    cx: number, cz: number,
+    facingYaw: number,
+    bits: number,
+    wingPairs: 1 | 2,
+    minY: number, maxY: number,
+  ): number {
+    const id = nextAssemblyId++
+    const coreArch: OutcropArchetype = unit(bits, 2) < 0.52 ? 0 : 1
+    const coreSy = lerp(52, 84, unit(bits, 8))
+    const coreSx = lerp(22, 34, unit(bits, 14))
+    const coreSz = coreSx * lerp(0.76, 0.94, unit(bits, 20))
+    const core = tryPlace(cx, cz, coreArch, coreSx, coreSy, coreSz, facingYaw, minY, maxY, 0.44, 0.88, false, id)
+    if (!core) return 0
+
+    let placed = 1
+    // Wall tangent perpendicular to facing direction (facing forward = sin(yaw), cos(yaw)).
+    const tx = Math.cos(facingYaw)
+    const tz = -Math.sin(facingYaw)
+    const fx = Math.sin(facingYaw)
+    const fz = Math.cos(facingYaw)
+
+    for (const side of [-1, 1] as const) {
+      let anchor = core
+      for (let w = 1; w <= wingPairs; w++) {
+        const wBits = hash2(id * 17 + w, side > 0 ? 501 : 701, seed)
+        const wingArch: OutcropArchetype = w === 1 ? (coreArch === 0 ? 1 : 0) : 3
+        const falloff = w === 1 ? lerp(0.76, 0.92, unit(wBits, 4)) : lerp(0.58, 0.74, unit(wBits, 4))
+        const wsx = coreSx * falloff
+        const wsy = coreSy * lerp(0.72, 0.94, unit(wBits, 10)) * (w === 1 ? 1 : 0.84)
+        const wsz = wsx * lerp(0.76, 0.96, unit(wBits, 16))
+        const stepAlong = (anchor.radius + Math.max(wsx, wsz) * 1.12) * 0.76
+        const stepBack = (unit(wBits, 22) - 0.55) * 10
+        const wx = anchor.x + tx * side * stepAlong - fx * stepBack
+        const wz = anchor.z + tz * side * stepAlong - fz * stepBack
+        const wingYaw = facingYaw + side * lerp(0.06, 0.24, unit(wBits, 26))
+        const wing = tryPlace(wx, wz, wingArch, wsx, wsy, wsz, wingYaw, minY - 6, maxY, 0.44, 0.90, false, id)
+        if (!wing) break
+        anchor = wing
+        placed++
+      }
+    }
+    return placed
+  }
+
+  // --- Band A: Contiguous opening-view Yosemite cliff-wall assemblies across the lake ---
+  // Compose interlocking 3-to-5-slab sheer walls along left, center, and right far-shore massifs.
+  const wallAngles = [-0.66, -0.34, -0.06, 0.26, 0.58, -0.82, 0.78]
+  let bandACount = 0
+  for (let i = 0; i < wallAngles.length && bandACount < 22; i++) {
     const bits = hash2(i, 101, seed)
-    const ang = framingAngles[i] + (unit(bits, 0) - 0.5) * 0.08
+    const ang = wallAngles[i] + (unit(bits, 0) - 0.5) * 0.06
     const ca = Math.cos(ang), sa = Math.sin(ang)
     const rx = viewDirX * ca + viewRightX * sa
     const rz = viewDirZ * ca + viewRightZ * sa
-    const arch: OutcropArchetype = (i % 2 === 0) ? 0 : 1
-    const startD = 240 + unit(bits, 6) * 70
+    const startD = 250 + unit(bits, 6) * 65
     for (let dist = startD; dist <= 860; dist += 24) {
       const px = viewEye.x + rx * dist
       const pz = viewEye.z + rz * dist
       const h = sampler.heightAndNormalAt(px, pz, normal)
-      if (h < 34 || h > top * 0.68 || normal.y < 0.48 || normal.y > 0.86) continue
-      const sy = arch === 0 ? lerp(28, 48, unit(bits, 10)) : lerp(22, 38, unit(bits, 10))
-      const sx = arch === 0 ? lerp(16, 25, unit(bits, 16)) : lerp(16, 24, unit(bits, 16))
-      const sz = arch === 0 ? lerp(14, 22, unit(bits, 20)) : lerp(14, 22, unit(bits, 20))
-      const yaw = Math.atan2(-rx, -rz) + (unit(bits, 22) - 0.5) * 0.55
-      if (tryPlace(px, pz, arch, sx, sy, sz, yaw, 32, top * 0.72, 0.48, 0.86, false)) break
+      if (h < 32 || h > top * 0.68 || normal.y < 0.44 || normal.y > 0.86) continue
+      const yaw = Math.atan2(-rx, -rz) + (unit(bits, 22) - 0.5) * 0.32
+      const wingPairs: 1 | 2 = i < 3 ? 2 : 1
+      const added = placeWallAssembly(px, pz, yaw, bits, wingPairs, 28, top * 0.72)
+      if (added > 0) {
+        bandACount += added
+        break
+      }
     }
   }
 
@@ -639,7 +883,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
 
   // --- Band C: Full-planet 2,048 x 2,048 m stratified spherical coverage ---
   // Covers ALL 4 quadrants, the closed backdrop chain, cross range, far-side massifs, ridgelines,
-  // forested flanks, and the exact antipode (~1,024–1,448 m from lake.centre).
+  // forested flanks, and the exact antipode (~1,024-1,448 m from lake.centre).
   const gridN = 14
   const cellSpan = size / gridN
   const cells: { gx: number; gz: number; key: number }[] = []
@@ -650,10 +894,9 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   }
   cells.sort((a, b) => a.key - b.key)
 
-  // Three passes over the stratified planet grid so every quadrant & antipode hits ~140-175
-  // strictly on grounded shoulders/slopes (normal.y >= 0.48, zero floating skirts).
+  let farWallAssemblies = 0
   for (let pass = 0; pass < 3 && out.length < OUTCROP_MAX_INSTANCES; pass++) {
-    const passLimit = pass === 0 ? Math.min(OUTCROP_MAX_INSTANCES, 130) : OUTCROP_MAX_INSTANCES
+    const passLimit = pass === 0 ? Math.min(OUTCROP_MAX_INSTANCES, 132) : OUTCROP_MAX_INSTANCES
     for (let ci = 0; ci < cells.length && out.length < passLimit; ci++) {
       const { gx, gz } = cells[ci]
       const x0 = -half + gx * cellSpan
@@ -666,35 +909,41 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
         const h = sampler.heightAndNormalAt(px, pz, normal)
         if (!Number.isFinite(h) || h < 6.0 || h > top * 0.74) continue
 
-        // Face the steep fractured nose broadly downhill along the slope normal so the sloped back
-        // merges naturally into any mountain wall or hillside anywhere on the 2,048 m sphere.
         const slopeLen = Math.hypot(normal.x, normal.z)
         const downhillYaw = slopeLen > 0.06
           ? Math.atan2(normal.x, normal.z)
           : unit(bits, 20) * TAU
-        const yaw = downhillYaw + (unit(bits, 22) - 0.5) * 0.9
+        const yaw = downhillYaw + (unit(bits, 22) - 0.5) * 0.8
 
         const roll = unit(bits, 4)
-        let placed: TerrainOutcropping | null = null
-        if (h >= 38 && normal.y >= 0.48 && normal.y <= 0.88) {
-          // High cliff shoulders, far-side massifs & backdrop ranges: buttress spurs & monolith crags.
-          const arch: OutcropArchetype = roll < 0.52 ? 0 : 1
-          const sy = arch === 0 ? lerp(26, 46, unit(bits, 8)) : lerp(20, 36, unit(bits, 8))
-          const sx = arch === 0 ? lerp(15, 24, unit(bits, 14)) : lerp(15, 23, unit(bits, 14))
-          const sz = sx * lerp(0.76, 1.08, unit(bits, 18))
-          placed = tryPlace(px, pz, arch, sx, sy, sz, yaw, 34, top * 0.74, 0.48, 0.88, false)
+        let placed = false
+        if (h >= 38 && normal.y >= 0.44 && normal.y <= 0.88) {
+          // Compose interlocking 3-slab sheer cliff assemblies on major far-side massifs, plus bold monoliths.
+          if (pass === 0 && farWallAssemblies < 10 && roll < 0.34 && out.length <= OUTCROP_MAX_INSTANCES - 3) {
+            if (placeWallAssembly(px, pz, yaw, bits, 1, 34, top * 0.74) > 0) {
+              farWallAssemblies++
+              placed = true
+            }
+          }
+          if (!placed) {
+            const arch: OutcropArchetype = roll < 0.52 ? 0 : 1
+            const sy = arch === 0 ? lerp(32, 58, unit(bits, 8)) : lerp(26, 48, unit(bits, 8))
+            const sx = arch === 0 ? lerp(17, 27, unit(bits, 14)) : lerp(17, 26, unit(bits, 14))
+            const sz = sx * lerp(0.76, 1.04, unit(bits, 18))
+            placed = Boolean(tryPlace(px, pz, arch, sx, sy, sz, yaw, 34, top * 0.74, 0.46, 0.88, false))
+          }
         } else if (h >= 16 && h <= 135 && normal.y >= 0.50 && normal.y <= 0.92 && roll < 0.55) {
-          // Mid-elevation treeline shoulders: broad angular talus bastions (solid when drivable).
+          // Mid-elevation treeline shoulders: craggy cliff towers & talus bastions (solid when drivable).
           const sx = lerp(13.5, 22.5, unit(bits, 8))
-          const sy = lerp(13.5, 23.0, unit(bits, 14))
+          const sy = lerp(15.0, 26.0, unit(bits, 14))
           const sz = sx * lerp(0.62, 0.90, unit(bits, 18))
-          placed = tryPlace(px, pz, 3, sx, sy, sz, yaw, 15, 135, 0.50, 0.92, true)
+          placed = Boolean(tryPlace(px, pz, 3, sx, sy, sz, yaw, 15, 135, 0.50, 0.92, true))
         } else if (h >= 6.0 && h <= 88 && normal.y >= 0.56 && normal.y <= 0.96) {
           // Lower-to-mid forested hillsides & valley slopes: drivable hogback granite shelves.
           const sx = lerp(10.0, 17.5, unit(bits, 8))
           const sy = lerp(7.5, 13.0, unit(bits, 14))
           const sz = sx * lerp(0.58, 0.85, unit(bits, 18))
-          placed = tryPlace(px, pz, 2, sx, sy, sz, yaw, 6.0, 88, 0.56, 0.96, true)
+          placed = Boolean(tryPlace(px, pz, 2, sx, sy, sz, yaw, 6.0, 88, 0.56, 0.96, true))
         }
         if (placed) break
       }
@@ -704,7 +953,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   return out
 }
 
-/** Alpine revision >= 1 granite outcropping recipe for `TerrainOutcroppings`. */
+/** Alpine revision >= 1 granite cliff-wall & outcropping recipe for `TerrainOutcroppings`. */
 export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
   groupName: 'alpine-granite-outcroppings',
