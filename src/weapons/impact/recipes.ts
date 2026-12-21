@@ -49,14 +49,18 @@ export const RECIPES: Readonly<Record<ImpactSurface, ImpactRecipe>> = {
 /** The parts of the terrain the classifier reads; all optional, as on a test world. */
 export interface SurfaceSource {
   surfaceAt?(x: number, z: number): SurfaceKind
+  /** Inside a cave the floor is rock (#724). */
+  groundAt?(x: number, y: number, z: number): SurfaceKind
   liquidHeightAt?(x: number, z: number): number
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
 }
 
 /** Only a measured liquid entry draws spray. Solid contacts stay at their collision point. */
-export function classifyImpact(point: { x: number; z: number }, onVehicle: boolean, terrain: SurfaceSource | undefined, liquidEntry = false): ImpactSurface {
+export function classifyImpact(point: { x: number; y?: number; z: number }, onVehicle: boolean, terrain: SurfaceSource | undefined, liquidEntry = false): ImpactSurface {
   if (onVehicle) return 'vehicle'
   if (liquidEntry) return terrain?.liquidKindAt?.(point.x, point.z) === 'lava' ? 'lava' : 'water'
+  // Inside a cave the floor is rock (terrain.groundAt, #724).
+  if (point.y !== undefined && terrain?.groundAt) return terrain.groundAt(point.x, point.y, point.z)
   return terrain?.surfaceAt?.(point.x, point.z) ?? 'rock'
 }
 

@@ -63,7 +63,7 @@ export class VehicleSurfaceResponse implements VehicleWetBounceState {
     this.groundHeight = this.terrain.heightAt(p.x, p.z)
     const clearance = Math.max(0, p.y - this.groundHeight)
     this.groundGain = Math.max(0, 1 - clearance / 8)
-    const kind = this.groundGain > 0 && this.terrain.surfaceAt?.(p.x, p.z)
+    const kind = this.groundGain > 0 && (this.terrain.groundAt?.(p.x, this.groundHeight, p.z) ?? this.terrain.surfaceAt?.(p.x, p.z))
     if (!kind) { this.groundGain = 0; return }
     const rgb = groundColour(this.terrain.lookIndex?.() ?? 0, kind)
     this.groundColor.setRGB(rgb[0], rgb[1], rgb[2])

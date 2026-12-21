@@ -311,6 +311,8 @@ export class Caverns implements System {
       retire(entry.far.ground, entry.far.rock)
       if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
+    if (this.findWarm?.parent === this.group) this.group.remove(this.findWarm)
+    if (this.crystalWarm?.parent === this.group) this.group.remove(this.crystalWarm)
     this.entries.length = 0
     this.hasVolcanoChamber = false
     this.placedInvR = NaN
@@ -933,11 +935,19 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // The cave finds' one pipeline, compiled under cover before any cave's near detail builds (#724).
-    if (this.entries.some(e => e.placement.hasCrystals)) yield this.findWarmMesh()
+    // The cave finds' one pipeline, compiled under cover before any cave's near detail builds (#724, #726).
+    // Judged from the world's planned caves, not the entries built so far: with far volumes
+    // deferred only the cave nearest spawn has an entry here, and when it held no crystals the
+    // finds' material was built in play at the first cave that did (#724, phone probe on v26.12.1510).
+    const planned = this.sampler.data.caverns ?? []
+    if (planned.some(c => c.hasCrystals)) yield this.findWarmMesh()
+    // Same covered prewarm for the shared `cavern-crystals` InstancedMesh pipeline used by
+    // coastal grotto / sea-cave sanctums (#726), only when the world plans one.
+    if (planned.some(c => grottoEasterEggPlacement(c) !== null)) yield this.crystalWarmMesh()
   }
 
   private findWarm: THREE.Mesh | null = null
+  private crystalWarm: THREE.InstancedMesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
     if (!this.findMat) this.findMat = createCaveFindMaterial()
@@ -947,11 +957,43 @@ export class Caverns implements System {
       g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3))
       g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9).fill(0.5), 3))
       g.setAttribute('findAttr', new THREE.BufferAttribute(new Float32Array(12), 4))
+      // Indexed like the real finds' geometry, so the warmed pipeline is the one they draw with.
+      g.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2]), 1))
       this.findWarm = new THREE.Mesh(g, this.findMat)
       this.findWarm.name = 'cave-finds-warm'
+      // The covered warm-up draws the scene with each yielded mesh made visible: a mesh outside the
+      // scene is never drawn and warms nothing (#724: the finds were built in view on phone wherever
+      // the first crystal cave loaded in play). Kept in the caves' group, hidden, never culled.
+      this.findWarm.visible = false
+      this.findWarm.frustumCulled = false
     }
+    if (this.findWarm.parent !== this.group) this.group.add(this.findWarm)
     this.findWarm.receiveShadow = resolvedQualityProfile() !== 'mobile'
     return this.findWarm
+  }
+
+  /** A one-triangle InstancedMesh carrying `cavern-crystals` + `crystalAttr` + `instanceColor` (#726). */
+  private crystalWarmMesh(): THREE.InstancedMesh {
+    if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
+    if (!this.crystalWarm) {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3))
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3))
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9).fill(0.5), 3))
+      g.setAttribute('crystalAttr', new THREE.BufferAttribute(new Float32Array(12), 4))
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+      const mesh = new THREE.InstancedMesh(g, this.crystalMat, 1)
+      mesh.setMatrixAt(0, new THREE.Matrix4())
+      mesh.setColorAt(0, new THREE.Color(0.5, 0.5, 0.5))
+      mesh.name = 'cave-crystals-warm'
+      mesh.castShadow = false
+      mesh.visible = false
+      mesh.frustumCulled = false
+      this.crystalWarm = mesh
+    }
+    if (this.crystalWarm.parent !== this.group) this.group.add(this.crystalWarm)
+    this.crystalWarm.receiveShadow = resolvedQualityProfile() !== 'mobile'
+    return this.crystalWarm
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -1046,9 +1088,12 @@ export class Caverns implements System {
     this.crystalMat?.dispose()
     this.findMat?.dispose()
     this.findWarm?.geometry.dispose()
+    this.crystalWarm?.geometry.dispose()
+    this.crystalWarm?.dispose()
     this.crystalMat = null
     this.findMat = null
     this.findWarm = null
+    this.crystalWarm = null
     this.scene.remove(this.group)
   }
 }

@@ -25,9 +25,9 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { caveBounce } from '../../src/world/terrain/caves/caveBounce'
 import { horizonSky } from '../../src/world/sky/horizonSky'
 
-/** The cave level meshes precompileMeshes() yields, without the one-triangle finds warm mesh (#724). */
+/** The cave level meshes precompileMeshes() yields, without the one-triangle crystal warm meshes (#724, #726). */
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
-  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm')
+  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
 }
 
 beforeAll(initPhysics)

@@ -102,6 +102,8 @@ export interface DustTerrain {
   lookIndex?(): number
   alpineRevision?(): number
   isInsideCavernAt?(x: number, y: number, z: number): boolean
+  /** Caverns of every kind and spring hoods (#724); preferred over `isInsideCavernAt` where present. */
+  isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   liquidHeightAt?(x: number, z: number): number
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
 }
@@ -135,7 +137,7 @@ export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: numb
   const ground = terrain.heightAt(x, z)
   // Inside a cave, or standing on something that is not the ground: clean hard rock or a deck.
   let surface: DustSurface | undefined
-  if (terrain.isInsideCavernAt?.(x, y, z)) surface = 'cave'
+  if (terrain.isInsideEnclosureAt ? terrain.isInsideEnclosureAt(x, y, z) : terrain.isInsideCavernAt?.(x, y, z)) surface = 'cave'
   else if (y - ground > DECK_LIFT) surface = 'deck'
   if (surface) {
     out.surface = surface

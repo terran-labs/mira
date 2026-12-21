@@ -999,7 +999,8 @@ export class GameAudio implements System {
     return out
   }
   private groundImpact(position: Position): ImpactKind {
-    const surface = this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
+    // Inside a cave the floor is rock (terrain.groundAt, #724).
+    const surface = this.terrain?.groundAt?.(position.x, position.y, position.z) ?? this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
     return IMPACT_SURFACE[surface]
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
@@ -1085,7 +1086,8 @@ export class GameAudio implements System {
       const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y
       // Heightfield colors do not describe a bridge deck or the surface inside a cave.
       const ground = wet ? undefined : terrain.heightAt?.(x, z)
-      if (ground === undefined || !(Math.abs(y - ground) <= .35) || terrain.isInsideCavernAt?.(x, y, z)) {
+      const inside = terrain.isInsideEnclosureAt ? terrain.isInsideEnclosureAt(x, y, z) : terrain.isInsideCavernAt?.(x, y, z)
+      if (ground === undefined || !(Math.abs(y - ground) <= .35) || inside) {
         this.rollingSample = undefined
       } else if (!previous || previous.x !== x || previous.y !== y || previous.z !== z) {
         const sample = previous ?? (this.rollingSample = { x, y, z })
@@ -1130,7 +1132,7 @@ export class GameAudio implements System {
       slide=Math.abs(velocity.x*rx+velocity.y*ry+velocity.z*rz)
     }
     // The ground colours the tyre scrub; it is looked up only while the body slides.
-    const surface=slide>SLIP_ALLOW?this.terrain?.surfaceAt?.(p.x,p.z):undefined
+    const surface=slide>SLIP_ALLOW?(this.terrain?.groundAt?.(p.x,p.y,p.z)??this.terrain?.surfaceAt?.(p.x,p.z)):undefined
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0

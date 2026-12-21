@@ -407,14 +407,14 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 (`#151`, 13 December 2026; `Caverns.ts`).
 
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
-five crystal clusters a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline
-(`cave-finds`, warmed with the cave materials through `Caverns.precompileMeshes`), built with the
-cave's near detail. Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on
-the mobile profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
-Moon 1 (15 December 2026, script count of generated geometry): 774 triangles a cave at LOD0 and
-300 at LOD1 on average, 248 / 96 a cluster, against 10,566 for the shard scatter before. Volcano
-chambers on cold worlds bake no glow, and on hot worlds the wall glow is limited to the ground near
-a magma pool; neither adds a draw.
+five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`, warmed
+with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.
+Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
+profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
+Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a cave at LOD0
+and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
+2,990 / 224, a cluster 258 / 96 and a quartz seam 489 / 96. Volcano chambers on cold worlds bake no glow, and on hot
+worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
