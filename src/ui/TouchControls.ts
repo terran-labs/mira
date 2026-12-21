@@ -34,7 +34,7 @@ export function bindThrottleButton(
   button.addEventListener('pointerdown', event => {
     if (!enabled() || input.suspended || input.throttleBlocked) return
     event.preventDefault()
-    button.setPointerCapture(event.pointerId)
+    try { button.setPointerCapture(event.pointerId) } catch {}
     if (!pointers.size) {
       input.pressThrottle(direction, event.timeStamp)
       held(true)

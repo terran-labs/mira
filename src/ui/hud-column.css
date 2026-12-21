@@ -402,6 +402,33 @@
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help { left: auto; right: calc(var(--edge-right, 16px) - var(--col-spine, 4px)); padding: 0 var(--col-inset, 24px) 0 0; }
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: auto; right: calc(var(--col-spine, 4px) - 3px - var(--col-inset, 24px)); }
 .mira-shell.has-touch.is-panels .hud-help { display: none; }
+/* Landscape phones (#714): constrain contextual help to stay strictly clear of the speed and
+   altitude readouts (.fh-left / .fh-right, inspector/focus-readouts.css) in both handedness modes. */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .mira-shell.has-touch .hud-help {
+    --col-inset: 14px;
+    --col-key-gap: 6px;
+    --fh-u: max(100vw / 1600, 100vh / 900);
+    --fh-lane: calc(50vw - max(182 * var(--fh-u) + 12px, 100vw / 6));
+    max-width: max(120px, calc(var(--fh-lane) - var(--col-left, 12px) - 96px));
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-auto-rows: auto;
+    row-gap: 4px;
+    font-size: 9.5px;
+    letter-spacing: .07em;
+  }
+  html[data-touch-hand="left"] .mira-shell.has-touch .hud-help {
+    max-width: max(120px, calc(var(--fh-lane) - var(--edge-right, 16px) - 104px));
+  }
+  :root .mira-shell.has-touch .hud-help .hh-row {
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .mira-shell.has-touch .hud-help kbd {
+    font-size: 9px;
+    padding: 1px 4px;
+  }
+}
 
 /* ---------- Minimap: the foot of the column ---------- */
 /* Its ring defines the column's one stroke (--col-stroke): a 1 px line with a tight halo over a

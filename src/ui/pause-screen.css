@@ -160,6 +160,20 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
   html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: 44px; padding: 0; }
   .mira-shell .pause-utility .pause-long { display: none; }
 }
+/* Landscape phones (#714): lay captures in one horizontal row and keep utility/photo compact
+   so PAUSED and Tap to resume stay cleanly centered above the action stack with zero overlap. */
+@media (max-height: 480px) and (min-width: 521px) {
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(184px + var(--edge-bottom, 16px)); }
+  .mira-shell .pause-actions { gap: 6px; }
+  .mira-shell .pause-capture-status { grid-template-rows: 20px; }
+  .mira-shell .pause-captures { display: flex; flex-wrap: nowrap; justify-content: center; gap: 6px; width: auto; }
+  .mira-shell .pause-utility { gap: 6px; }
+  html .mira-shell .pause-actions button {
+    height: 38px; min-height: 38px; padding: 0 12px; gap: 6px; font-size: 11px; letter-spacing: .08em;
+  }
+  html .mira-shell .pause-captures button,
+  html .mira-shell .pause-photo-row .pause-photo { width: auto; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .mira-shell.is-paused .pause-veil { transition: none; }
