@@ -19,6 +19,7 @@ import {
 } from '../../creatures/shield'
 import { CreatureShieldVisual } from '../../creatures/shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
@@ -707,7 +708,19 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     }
     batch.sync()
   }
+  const markPose = newCreaturePose(plan.groups[0]?.members[0]?.spec.species.legs.length ?? 4)
+  const flatGround = () => 0
+  const wildlifeMark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'deer', groupId: SIERRA_DEER_FAMILY.id }
+  const unregisterMarks = registerWildlifeMarkSource(emit => {
+    const t = group.visible ? shown : dayNow()
+    for (let i = 0; i < herd.length; i++) {
+      const p = group.visible ? herd[i].pose : (creaturePose(plan, 0, i, t, flatGround, markPose), markPose)
+      wildlifeMark.x = p.x; wildlifeMark.z = p.z; wildlifeMark.heading = p.yaw
+      emit(wildlifeMark)
+    }
+  })
   function dispose() {
+    unregisterMarks()
     group.removeFromParent()
     if (warming) game.remove(warmUp)
     batch.dispose()
