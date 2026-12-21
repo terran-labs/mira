@@ -46,6 +46,7 @@ import { RtinTerrain } from './rtin/RtinTerrain'
 import { levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
+import { TropicFlora } from './tropicFlora/TropicFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
@@ -281,6 +282,7 @@ export class ProceduralTerrain implements Terrain {
   /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
   readonly rtin: RtinTerrain
   private readonly cascadeFerns: ArchipelagoFerns
+  private readonly tropicFlora: TropicFlora
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
   private readonly caveRock: CaveRock
   /** Mushroom grottos on eligible land. */
@@ -468,6 +470,7 @@ export class ProceduralTerrain implements Terrain {
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
+    this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
@@ -505,6 +508,7 @@ export class ProceduralTerrain implements Terrain {
         this.waterLevelMapBuild++
         clearWaterLevelMap()
         this.ensureWaterLevelMap()
+        this.tropicFlora.rebuild()
       }
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
@@ -520,6 +524,7 @@ export class ProceduralTerrain implements Terrain {
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
+      this.tropicFlora.syncSeaLevel()
     })
   }
 
@@ -1113,6 +1118,7 @@ export class ProceduralTerrain implements Terrain {
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
+      this.tropicFlora.rebuild()
       this.grottos.rebuild()
       this.succulents.rebuild()
       this.marsRocks.rebuild()
@@ -1927,6 +1933,7 @@ export class ProceduralTerrain implements Terrain {
     const wideDraw = Math.max(quality.drawDistance, objFar)
     // Forest out to the level's draw distance: 700 m on the weakest phones, or capture.farObjects when active.
     this.trees.setDrawDistance(objFar)
+    this.tropicFlora.setDrawDistance(objFar)
     this.monument.setDrawDistance(objFar)
     this.spaceBases.setRenderQuality(quality)
     this.spawnPad.setDrawDistance(objFar)
@@ -2096,6 +2103,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.rtin)
     setSkyAccessGrids([], 0)
     this.game.remove(this.cascadeFerns)
+    this.game.remove(this.tropicFlora)
     this.game.remove(this.grottos)
     this.game.remove(this.succulents)
     this.game.remove(this.marsRocks)
