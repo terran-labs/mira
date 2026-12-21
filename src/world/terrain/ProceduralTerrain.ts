@@ -3,6 +3,10 @@
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
 import { zoneTop } from './elevationZones'
+import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
+import { cachedCavity, sampleCavity } from './cavity'
+import { shaderF16Enabled } from '../../core/shaderF16'
+import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
@@ -61,11 +65,11 @@ import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpee
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
-import { glacialFieldPhases } from './glacialFields'
+import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import { type TerrainMaterial, createTerrainMaterial } from './material'
+import { type TerrainMaterial, createTerrainMaterial, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -78,7 +82,7 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
-import { carrySeamShift, resetSeamShift } from './seamShift'
+import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
@@ -171,8 +175,17 @@ export class ProceduralTerrain implements Terrain {
   private readonly surfaceQuery: SurfaceInput = {
     look: 0, slope: 0, height: 0, sea: 0, lavaSea: false,
     snowHeight: 1e6, volcanic: 0, roadDist: 1e6, madeRoad: true, padDist: Infinity,
-    alpineRev: 0, zoneTop: 0,
+    alpineRev: 0, zoneTop: 0, snowCover: undefined, glacialIce: undefined,
   }
+  private readonly snowQuery: TerrainSnowQuery = {
+    x: 0, y: 0, z: 0, seamShiftX: 0, seamShiftZ: 0,
+    nx: 0, ny: 1, nz: 0, look: 0, snowHeight: 1e6, summit: 1, zoneTop: 0,
+    alpineAscent: false, alpineRelief: 0, alpineRev: 0, blendWidth: 0.6,
+    cavity: 0, roadDist: 1e6, useF16: false,
+    zoneSnowOn: 1, zoneSnowLine: 0.42, zoneSnowSoftness: 0.07,
+    zoneSnowAspect: 0.09, zoneSnowHold: 0.45, zoneWindScour: 0.75,
+  }
+  private glacialPhases: GlacialFieldPhases = [0, 0, 0]
   private meshes: TerrainMeshes
   /** The last render quality request, re-applied when the meshes are rebuilt or capture far-object reach changes. */
   private lod: [number, number] | null = null
@@ -714,6 +727,7 @@ export class ProceduralTerrain implements Terrain {
     // fields and Sierra granite faces (#762) both read these seeded phases.
     {
       const phases = glacialFieldPhases(this.data.seed)
+      this.glacialPhases = phases
       this.look.setGlacialField(phases)
       this.clip?.look.setGlacialField(phases)
     }
@@ -819,8 +833,56 @@ export class ProceduralTerrain implements Terrain {
     }
     q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
     const rev = alpineRevision(data.settings)
+    const zt = look === 2 && rev >= 1 ? zoneTop(data) : 0
     q.alpineRev = rev
-    q.zoneTop = look === 2 && rev >= 1 ? zoneTop(data) : 0
+    q.zoneTop = zt
+    if (look === LOOK_GLACIAL) {
+      q.snowCover = 0
+      const land = smoothstep(0, 1, height - q.sea)
+      q.glacialIce = land > 0 ? sampleGlacialField(x, z, size, this.glacialPhases) * land : 0
+    } else {
+      q.glacialIce = undefined
+      const sq = this.snowQuery
+      const shift = seamShift.value as THREE.Vector2
+      const renderer = this.game.renderer as unknown as {
+        backend?: { isWebGPUBackend?: boolean }
+        hasFeature?: (name: string) => boolean
+      } | undefined
+      const useF16 = shaderF16Enabled.value
+        && renderer?.backend?.isWebGPUBackend !== false
+        && typeof renderer?.hasFeature === 'function'
+        && renderer.hasFeature('shader-f16') === true
+      const ascent = alpineLandscapeEnabled(data)
+      const relief = data.settings.alpineRelief ?? 0
+      const needsCavity = look === 2 && ascent && (relief === 4 || relief === 3)
+      const cavityOn = needsCavity && (this.clip?.field.cavity.value ?? 0) > 0.5
+      sq.x = x
+      sq.y = height
+      sq.z = z
+      sq.seamShiftX = shift.x
+      sq.seamShiftZ = shift.y
+      sq.nx = this.surfaceNormal.x
+      sq.ny = this.surfaceNormal.y
+      sq.nz = this.surfaceNormal.z
+      sq.look = look
+      sq.snowHeight = q.snowHeight
+      sq.summit = this.summitHeight()
+      sq.zoneTop = zt
+      sq.alpineAscent = ascent
+      sq.alpineRelief = relief
+      sq.alpineRev = rev
+      sq.blendWidth = terrainBlendWidth.value
+      sq.cavity = cavityOn ? sampleCavity(cachedCavity(data), size, data.cell, x, z) : 0
+      sq.roadDist = q.roadDist
+      sq.useF16 = useF16
+      sq.zoneSnowOn = zoneSnowOn.value
+      sq.zoneSnowLine = zoneSnowLine.value
+      sq.zoneSnowSoftness = zoneSnowSoftness.value
+      sq.zoneSnowAspect = zoneSnowAspect.value
+      sq.zoneSnowHold = zoneSnowHold.value
+      sq.zoneWindScour = zoneWindScour.value
+      q.snowCover = evalTerrainSnowCover(sq)
+    }
     return classifySurface(q)
   }
 

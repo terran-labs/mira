@@ -6,7 +6,7 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, cachedCavity, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
@@ -150,7 +150,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
   const sink = holes ? insetSinkLevels(data) : null
   if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
-    const baked = bakeCavity(data)
+    const baked = cachedCavity(data)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
   return { rgba, relief: top }
@@ -261,7 +261,7 @@ export class ClipmapField {
     const data = this.data
     const rgba = this.atlas.image.data as Float32Array | null | undefined
     if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
-    const baked = bakeCavity(data)
+    const baked = cachedCavity(data)
     for (let i = 0; i < baked.ao.length; i++) {
       rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
     }

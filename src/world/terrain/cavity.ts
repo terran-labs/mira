@@ -106,6 +106,44 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   return { n, ao, cavity }
 }
 
+const CAVITY_CACHE = new WeakMap<object, CavityField>()
+
+/** Bake once per height array and reuse across the clipmap atlas and CPU surface queries (#727). */
+export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  let field = CAVITY_CACHE.get(data.heights)
+  if (!field) {
+    field = bakeCavity(data)
+    CAVITY_CACHE.set(data.heights, field)
+  }
+  return field
+}
+
+/** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */
+export function sampleCavity(field: CavityField, size: number, cell: number, x: number, z: number): number {
+  const n = field.n
+  const half = size * 0.5
+  let wx = x
+  if (wx < -half || wx >= half) { wx = ((wx + half) % size + size) % size - half }
+  let wz = z
+  if (wz < -half || wz >= half) { wz = ((wz + half) % size + size) % size - half }
+  const gx = (wx + half) / cell
+  const gz = (wz + half) / cell
+  const ix0 = Math.floor(gx)
+  const iz0 = Math.floor(gz)
+  const fx = gx - ix0
+  const fz = gz - iz0
+  const x0 = ((ix0 % n) + n) % n
+  const z0 = ((iz0 % n) + n) % n
+  const x1 = x0 + 1 < n ? x0 + 1 : 0
+  const z1 = z0 + 1 < n ? z0 + 1 : 0
+  const c = field.cavity
+  const row0 = z0 * n
+  const row1 = z1 * n
+  const top = c[row0 + x0] + (c[row0 + x1] - c[row0 + x0]) * fx
+  const bot = c[row1 + x0] + (c[row1 + x1] - c[row1 + x0]) * fx
+  return top + (bot - top) * fz
+}
+
 /** The atlas value that carries a volcanic mask with a cell's occlusion and cavity. */
 export function packCavity(volcanic: number, ao: number, cavity: number): number {
   const top = CAVITY_LEVELS - 1
