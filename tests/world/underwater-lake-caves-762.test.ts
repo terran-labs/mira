@@ -111,10 +111,17 @@ describe('Secret underwater lake caves (#762)', () => {
           expect(mesh.receiveShadow).toBe(true)
         }
       }
-      // Strictly existing clipmap + caveRock + cave-finds materials during precompile (zero new pipelines).
-      expect(mats.size).toBeLessThanOrEqual(3)
+      // Strictly existing clipmap + caveRock + cave-finds (#724) + cavern-crystals (#726) materials
+      // during precompile (zero new underwater-lake-cave pipelines).
+      expect(mats.size).toBeLessThanOrEqual(4)
       expect(mats.has(clipMat)).toBe(true)
       expect(mats.has(caveRock.material)).toBe(true)
+      for (const m of mats) {
+        expect(
+          m === clipMat || m === caveRock.material || m.name === 'cave-finds' || m.name === 'cavern-crystals',
+          `unexpected precompiled cavern material: ${m.name}`,
+        ).toBe(true)
+      }
     } finally {
       caverns.dispose()
       caveRock.dispose()

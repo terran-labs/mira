@@ -255,10 +255,10 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
       if (hi <= fMin + 0.15 || lo >= fMax + c.tunnelHeight + 4 || hi >= maxYTop - 1) continue
       const minT = Math.min(pt[a], pt[b], pt[c0], pt[d0])
       const maxT = Math.max(pt[a], pt[b], pt[c0], pt[d0])
-      if (minS - boxPad < s0) s0 = minS - boxPad
-      if (maxS + boxPad > s1) s1 = maxS + boxPad
-      if (minT - boxPad < t0) t0 = minT - boxPad
-      if (maxT + boxPad > t1) t1 = maxT + boxPad
+      if (Math.floor(minS - boxPad) < s0) s0 = Math.floor(minS - boxPad)
+      if (Math.ceil(maxS + boxPad) > s1) s1 = Math.ceil(maxS + boxPad)
+      if (Math.floor(minT - boxPad) < t0) t0 = Math.floor(minT - boxPad)
+      if (Math.ceil(maxT + boxPad) > t1) t1 = Math.ceil(maxT + boxPad)
     }
   }
   const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
@@ -434,14 +434,16 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
     const floorY = floorAt(c, sc)
     if (hillSkin < 0.5) {
-      const nearFloor = liftedFloor && y < floorY + 0.3 && y > floorY - 0.3
+      const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
       const belowFloor = y < floorY - 0.45
       if (nearFloor || belowFloor) {
         const pd = planDistance(c, s, t)
         if (nearFloor && pd < 0) {
-          onFloor = true
           floorVertex[v] = 1
-          skin = 0
+          if (liftedFloor) {
+            onFloor = true
+            skin = 0
+          }
         } else if (belowFloor && pd < 2.5) {
           underFloor = true
         }
