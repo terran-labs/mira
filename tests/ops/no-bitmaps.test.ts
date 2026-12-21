@@ -49,11 +49,12 @@ const aboutPicture = (f: string) =>
   ACTIVE_WELCOME_WEBP.some((id) => f === `public/welcome/${id}-1280.webp`)
 
 /**
- * Biome KTX2 PBR terrain packs (#762, ops/DECISIONS.md): compiled 8-layer compressed texture
- * arrays imported via Vite ?url from src/assets/terrain/*.ktx2 and lazy-loaded only when entering
- * a biome that declares a pack. Validated by tools/check-shipped-assets.mjs and build-size-check.mjs.
+ * Biome KTX2 PBR terrain packs & Hero Cliff Kit normal/AO arrays (#762, ops/DECISIONS.md):
+ * compiled compressed texture arrays imported via Vite ?url from src/assets/terrain/ and
+ * src/assets/terrain/cliffs/, lazy-loaded only when entering a biome that declares them.
+ * Validated by tools/check-shipped-assets.mjs and tools/build-size-check.mjs.
  */
-const terrainPbrPack = (f: string) => /^src\/assets\/terrain\/[a-z0-9-]+\.ktx2$/.test(f)
+const terrainPbrPack = (f: string) => /^src\/assets\/terrain\/(?:cliffs\/)?[a-z0-9-]+\.ktx2$/.test(f)
 
 const tracked = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter((f) => IMAGE.test(f))

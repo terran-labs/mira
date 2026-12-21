@@ -296,8 +296,6 @@ export class ProceduralTerrain implements Terrain {
   readonly outcroppings: TerrainOutcroppings
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
   readonly lakeFloor: LakeFloorScenery
-  /** Dev-only side-by-side Path A vs Path B cliff comparison mount (tree-shaken in production). */
-  private cliffBench: { rebuild(): void; syncColliders(px: number, pz: number): void; update(): void; dispose(): void } | null = null
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
@@ -476,14 +474,8 @@ export class ProceduralTerrain implements Terrain {
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
-    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
+    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, game.renderer), 'Terrain outcroppings')
     this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
-    if (import.meta.env.DEV) {
-      void import('./cliffBenchComparison').then(({ CliffBenchComparison }) => {
-        if (this.disposed) return
-        this.cliffBench = game.add(new CliffBenchComparison(game.scene, game.world, this.sampler, game.camera), 'Cliff bench comparison')
-      })
-    }
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
@@ -657,7 +649,6 @@ export class ProceduralTerrain implements Terrain {
     this.marsRocks.syncColliders(px, pz, otherBodies)
     this.outcroppings.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
-    this.cliffBench?.syncColliders(px, pz)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
     this.partBodies.length = 0
     this.partBodies.push(f.player.body, ...otherBodies)
@@ -1122,7 +1113,6 @@ export class ProceduralTerrain implements Terrain {
       this.marsRocks.rebuild()
       this.outcroppings.rebuild()
       this.lakeFloor.rebuild()
-      this.cliffBench?.rebuild()
       this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
@@ -2100,7 +2090,6 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.grottos)
     this.game.remove(this.succulents)
     this.game.remove(this.marsRocks)
-    if (this.cliffBench) { this.game.remove(this.cliffBench); this.cliffBench = null }
     this.game.remove(this.lakeFloor)
     this.game.remove(this.outcroppings)
     this.game.remove(this.marsPebbles)

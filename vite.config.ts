@@ -1,8 +1,7 @@
 import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -82,44 +81,6 @@ function tweakpaneWithoutBitmap(): Plugin {
   }
 }
 
-/**
- * Dev-only middleware serving temporary benchmark cliff assets strictly from /tmp/mira762-cliff-bench/bench/.
- * Never runs in production builds (apply: 'serve') and ships zero bytes into dist/.
- */
-function cliffBenchAssets(): Plugin {
-  const ROOT = '/tmp/mira762-cliff-bench/bench'
-  const PREFIX = '/__mira_cliff_bench/'
-  const MIME: Record<string, string> = {
-    '.glb': 'model/gltf-binary',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.png': 'image/png',
-    '.ktx2': 'image/ktx2',
-  }
-  return {
-    name: 'mira-cliff-bench-assets',
-    apply: 'serve',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) { next(); return }
-        const pathname = req.url.split('?')[0]
-        if (!pathname.startsWith(PREFIX)) { next(); return }
-        const file = basename(pathname.slice(PREFIX.length))
-        const mime = MIME[extname(file).toLowerCase()]
-        if (!file || !mime) { res.statusCode = 404; res.end(); return }
-        const full = join(ROOT, file)
-        if (!existsSync(full)) { res.statusCode = 404; res.end(); return }
-        const data = readFileSync(full)
-        res.statusCode = 200
-        res.setHeader('Content-Type', mime)
-        res.setHeader('Content-Length', String(data.byteLength))
-        res.setHeader('Cache-Control', 'no-cache')
-        res.end(req.method === 'HEAD' ? undefined : data)
-      })
-    },
-  }
-}
-
 /** Shown in the lobby as the build version: the nearest tag and commit, read at build time. */
 function buildLabel(): string {
   if (process.env.MIRA_RELEASE_VERSION) return process.env.MIRA_RELEASE_VERSION
@@ -180,7 +141,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), cliffBenchAssets(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -198,12 +159,18 @@ export default defineConfig({
     // the entry). The game's code stays one file: split by size, its modules' circular imports
     // ran in the wrong order.
     rolldownOptions: { output: {
-      // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
-      assetFileNames: asset => asset.names.some(name => name.endsWith('.glb'))
-        ? 'assets/vehicles/[name].[hash][extname]'
-        : asset.names.some(name => name.endsWith('.ktx2'))
-          ? 'assets/terrain/[name].[hash][extname]'
-          : 'assets/[name]-[hash][extname]',
+      // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; Hero Cliff Kits (#762) -> assets/terrain/cliffs/;
+      // biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
+      assetFileNames: asset => {
+        const isCliffKit = asset.originalFileNames?.some(n => n.replaceAll('\\', '/').includes('/terrain/cliffs/'))
+          || asset.names.some(n => /-cliff-/.test(n))
+        if (isCliffKit && asset.names.some(n => n.endsWith('.glb') || n.endsWith('.ktx2'))) {
+          return 'assets/terrain/cliffs/[name].[hash][extname]'
+        }
+        if (asset.names.some(name => name.endsWith('.glb'))) return 'assets/vehicles/[name].[hash][extname]'
+        if (asset.names.some(name => name.endsWith('.ktx2'))) return 'assets/terrain/[name].[hash][extname]'
+        return 'assets/[name]-[hash][extname]'
+      },
       codeSplitting: { groups: [
       { name: 'three', test: /node_modules[\\/]three[\\/]/, maxSize: 480_000 },
       { name: 'vendor', test: /node_modules[\\/]/, maxSize: 480_000 },
