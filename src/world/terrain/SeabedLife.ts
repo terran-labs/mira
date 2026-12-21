@@ -604,7 +604,7 @@ export function buildSeabedLifeLayout(
         const chance = 0.86 * depthWeight * smoothstepNum(-0.30, 0.18, clump)
         if (roll >= chance) continue
         const tintShift = unit(hash2(px, pz, pondSeed + 41))
-        const bright = 0.92 + 0.36 * unit(hash2(px, pz, pondSeed + 53))
+        const bright = 0.50 + 0.20 * unit(hash2(px, pz, pondSeed + 53))
         grass.push({
           x,
           y,
@@ -612,9 +612,9 @@ export function buildSeabedLifeLayout(
           yaw: unit(hash2(px, pz, pondSeed + 67)) * Math.PI * 2,
           phase: unit(hash2(px, pz, pondSeed + 79)) * Math.PI * 2,
           scale: 1.05 + 1.25 * unit(hash2(px, pz, pondSeed + 89)),
-          r: bright * (0.38 + 0.20 * tintShift),
-          g: bright * (0.98 + 0.26 * tintShift),
-          b: bright * (0.36 + 0.18 * (1 - tintShift)),
+          r: bright * (0.48 + 0.20 * tintShift),
+          g: bright * (0.86 + 0.18 * tintShift),
+          b: bright * (0.30 + 0.14 * (1 - tintShift)),
         })
         addedPond++
       }

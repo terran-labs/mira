@@ -25,6 +25,7 @@ import { reachableFloor, reachableMouthFloor } from './mouthApproach'
 import { subSeed } from '../noise'
 import { carveCavern } from './cavernLayout'
 import { type CavernPlacement, deriveOpeningParams, floorAt, toWorld } from './cavernShape'
+import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 
 export const SHELTER_NEAR = 180
@@ -330,21 +331,50 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
 }
 
 /**
- * Core cliff-shelter pass: on mountainous worlds with a seeded basin (revision 1 and later) and
- * caves on, survey for a sheer-face site and carve the overhang before the forest is planted so
- * no tree stands in it. Revision 0 worlds are never touched: every saved world keeps its ground.
+ * Core cliff-shelter & underwater lake-cave pass: on mountainous worlds with a seeded basin
+ * (revision 1 and later) and caves on, carve the sheer-face overhang shelter plus 1 to 2 secret
+ * submerged granite lake caves before the forest is planted so no tree stands over any carved pit.
+ * Revision 0 worlds are never touched: every saved world keeps its ground bit-for-bit.
  */
 export const cliffShelterPass: TerrainPass = {
   name: 'cliffShelter',
   run(data: TerrainData): void {
     if (!seededBasin(data) || !data.settings.caves) return
-    // The basin's buttress first (built to be the shelter's wall), else the best surveyed wall.
     const frame = sierraBasinFrame(data)
+    const caverns: CavernPlacement[] = [...(data.caverns ?? [])]
+
+    // 1. Above-water sheer-face rock shelter on the basin buttress (or best surveyed wall).
     const site = buttressShelterSite(data, frame) ?? surveyCliffShelter(data, frame).site
-    if (!site) return
-    const c = shelterPlacement(data, site)
-    if (!c) return
-    carveCavern(data, c)
-    data.caverns = [...(data.caverns ?? []), c]
+    if (site) {
+      const shelter = shelterPlacement(data, site)
+      if (shelter) {
+        carveCavern(data, shelter)
+        caverns.push(shelter)
+      }
+    }
+
+    // 2. Secret submerged underwater lake caves along steep underwater drop-off walls (#762).
+    const avoid = [
+      // Keep clear of the inlet & beaver lodge cove so submerged caves sit along deeper lake walls.
+      { x: frame.inlet.x, z: frame.inlet.z, radius: 42 },
+      ...[SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => {
+        const h = homeIn(frame, g)
+        return { x: h.home.x, z: h.home.z, radius: h.home.radius + h.reach + 16 }
+      }),
+    ]
+    const basin: LakeCaveBasin = {
+      centre: frame.lake.centre,
+      radius: frame.lake.radius,
+      waterY: 0,
+      padKeepOut: { x: frame.pad.x, z: frame.pad.z, radius: frame.pad.keepOut + 36 },
+      avoid,
+    }
+    const lakeCaves = findUnderwaterLakeCaves(data, basin, caverns, 2)
+    for (let i = 0; i < lakeCaves.length; i++) {
+      carveCavern(data, lakeCaves[i])
+      caverns.push(lakeCaves[i])
+    }
+
+    if (caverns.length > (data.caverns?.length ?? 0)) data.caverns = caverns
   },
 }

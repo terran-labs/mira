@@ -45,17 +45,24 @@ describe('the Alpine lakeside shelter (#762)', () => {
   const s = settings(seed, 1)
   const data: TerrainData = generateTerrain(seed, s)
   const plain = generateTerrain(seed, s, { passes: [sierraBasinPass, forestPass] })
-  const shelter = (data.caverns ?? [])[0]
+  const shelter = (data.caverns ?? []).find(c => c.shelter)!
 
   it('carves one shelter on a revision 1 world, only ever down and never into the lake', () => {
-    expect(data.caverns).toHaveLength(1)
+    const shelters = (data.caverns ?? []).filter(c => c.shelter)
+    expect(shelters).toHaveLength(1)
     expect(shelter.profile).toBe('karst-ledge')
+    const n = data.resolution, half = data.size / 2, cell = data.cell
     let lowered = 0
     for (let i = 0; i < data.heights.length; i++) {
       expect(data.heights[i]).toBeLessThanOrEqual(plain.heights[i])
       if (data.heights[i] < plain.heights[i]) {
-        lowered++
-        expect(data.heights[i], `cell ${i}`).toBeGreaterThan(0.5)
+        const ix = i % n, iz = Math.floor(i / n)
+        const wx = -half + ix * cell, wz = -half + iz * cell
+        // Only check cells carved by the above-water shelter (submerged lake caves sit deeper underwater).
+        if (Math.hypot(wrapDelta(wx, shelter.centreX, data.size), wrapDelta(wz, shelter.centreZ, data.size)) <= shelter.clearRadius + 16) {
+          lowered++
+          expect(data.heights[i], `cell ${i}`).toBeGreaterThan(0.5)
+        }
       }
     }
     expect(lowered).toBeGreaterThan(10)
