@@ -25,8 +25,7 @@ import { metalUniforms } from '../brand/wordmarkMetal'
 import {
   deepenWordmark, wordmarkDrawnShare, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
   surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
-  wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER, LOBBY_MARK_PLANE_APPROACH,
-  MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_TOP,
+  wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER,
   MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
@@ -2020,10 +2019,6 @@ const vec3 SPACE = vec3(0.004, 0.008, 0.039);
 const vec3 WARM = vec3(1.0, 0.77, 0.5);
 const vec3 ACCENT_B = vec3(0.56, 0.48, 1.0);
 vec4 mapAt(int i, vec2 uv) { return i == uCloseIndex ? texture(uClose, uv) : texture(uMaps, vec3(uv, float(i))); }
-float lobbyMarkPlaneHeight(float height) {
-  return mix(${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)},
-    height / ${LOBBY_MARK_PLANE_APPROACH.toFixed(3)});
-}
 // Where a point in space lands on screen, in the same units as q below. z is depth.
 vec3 toScreen(vec3 p) { vec3 d = p - uEye; float z = dot(d, uForward); return vec3(dot(d, uRight), dot(d, uUp), z) / vec3(max(z, 0.0001) * uTan, max(z, 0.0001) * uTan, 1.0); }
 // The wordmark standing in space, when lobby.wordmark places it there (src/ui/brand/wordmarkScene.ts).
@@ -2134,15 +2129,15 @@ void main() {
   float earlyWipeW = clamp(uMarkWipe, 0.0, 1.0);
   vec2 earlyMarkUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
   vec3 earlyAt = uEye + ray * markAt.z;
-  float earlyAbovePlane = 10.0;
+  float earlyPlaneHeight = 10.0;
   if (uMarkMode >= 4${import.meta.env.DEV ? ' && uMarkStudyPlane > 0.0' : ''}) {
     vec3 ePlaneN = uUp - uForward * (sunP.y * uTan);
     float ePlaneDen = max(dot(uMarkUp, ePlaneN), 1e-5);
-    earlyAbovePlane = lobbyMarkPlaneHeight(dot(earlyAt - uEye, ePlaneN) / ePlaneDen);
+    earlyPlaneHeight = dot(earlyAt - uEye, ePlaneN) / ePlaneDen;
   }
   bool earlyInMark = uMarkMode > 0 && markAt.z > 0.0
     && all(greaterThanEqual(earlyMarkUv, vec2(0.0))) && all(lessThanEqual(earlyMarkUv, vec2(1.0)))
-    && earlyClear > 0.0 && earlyWipeW > 0.001 && (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}earlyAbovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) && markW < 0.12 && sunDistance < uRevealMark;
+    && earlyClear > 0.0 && earlyWipeW > 0.001 && (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}earlyPlaneHeight > 0.0) && markW < 0.12 && sunDistance < uRevealMark;
   if (!earlyInMark) { color = vec4(0.0); return; }
   float earlyD = wordmarkDistance(markAt.xy);
   float earlyCoverBase = wordmarkCoverage(earlyD, markW) * uMarkOpacity;
@@ -2398,30 +2393,28 @@ void main() {
     bool inMarkBounds = all(greaterThanEqual(markUv, vec2(0.0))) && all(lessThanEqual(markUv, vec2(1.0)));
     if (inMarkBounds && clear > 0.0 && resolved > 0.0 && wipeW > 0.001) {
       vec3 at = uEye + ray * markAt.z;
-      // Exact signed vertical height above the projected horizontal galactic plane line (screen y = sunP.y),
-      // in wordmark units (issue #548): > 0 above the plane (100% solid), 0 dead-on the galactic plane,
-      // < 0 below the plane (dissolves strictly 1:1 as the logo drops across the plane).
-      float abovePlane = 10.0;
+      // Quiet physical galactic-plane floor guard (#420, #780): keeps letters and halo strictly
+      // above the projected horizontal sun line (rawPlaneHeight > 0) during fast downward drags
+      // without firing a second holographic dissolve layer, seam, or sparks on top of uMarkWipe.
+      float planeFloor = 1.0;
       if (uMarkMode >= 4${import.meta.env.DEV ? ' && uMarkStudyPlane > 0.0' : ''}) {
         vec3 planeN = uUp - uForward * (sunP.y * uTan);
         float planeDen = max(dot(uMarkUp, planeN), 1e-5);
-        abovePlane = lobbyMarkPlaneHeight(dot(at - uEye, planeN) / planeDen);
+        float rawPlaneHeight = dot(at - uEye, planeN) / planeDen;
+        planeFloor = hermite(rawPlaneHeight, 0.0, ${(1 / MARK_PLANE_FEATHER).toFixed(4)});
+        ${import.meta.env.DEV ? 'planeFloor = mix(1.0, planeFloor, uMarkStudyPlane);' : ''}
       }
-      if (${import.meta.env.DEV ? 'uMarkStudyPlane < 1.0 || ' : ''}abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
-      // The original, time-driven hologram (bbc8e56), restored for #747: drifting two-octave grain, a
-      // rolling scan, a wide ragged arrival frontier and sparks. The banner plays the same motion
-      // (hologramReveal.ts originalWipeSample).
+      if (planeFloor > 0.0) {
+      // Single unified, time-driven hologram (ORIGINAL_HOLOGRAM / #747 / #780): drifting two-octave
+      // grain, rolling scan, wide ragged frontier and sparks driven solely by uMarkWipe so vertical
+      // camera drags dissolve in one smooth monotonic layer with zero double-layer split or flashes.
       float wipeActive = 0.0, holoScan = 0.0, holoZone = 0.0, wipeMask = 1.0, wipeSeam = 0.0, holoSparks = 0.0;
-      bool needHolo = wipeW < 0.999 || (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)});
-      float holoN2 = 0.0, holoNoise = 0.5;
-      if (needHolo) {
+      if (wipeW < 0.999) {
         float holoN1 = noise(vec3(markAt.xy * vec2(11.0, 15.0), uTime * 0.55));
-        holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
+        float holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
         float holoGrain = holoN1 * 0.62 + holoN2 * 0.38;
         holoScan = 0.5 + 0.5 * sin(markAt.y * 140.0 - uTime * 11.0);
-        holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
-      }
-      if (wipeW < 0.999) {
+        float holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
         // Wide, gradual holographic dissolve for the raised lobby mark's plane/globe sweep and
         // return-from-world arrival (43d9998ce / 64cc59c94 / #780; matched by hologramBand.ts).
         float wipeV = clamp(markUv.y, 0.0, 1.0);
@@ -2435,22 +2428,9 @@ void main() {
         wipeSeam = exp(-(wSeamT * wSeamT)) * wipeActive * wipeFade;
         holoSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
-      if (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}) {
-        // Reuse the original holographic grain and scan as the projected gap closes.
-        float noiseRamp = invHermite(abovePlane, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}, 1.0 / 0.03);
-        float pDist = abovePlane + (holoNoise - 0.5) * ${MARK_PLANE_DISSOLVE_NOISE.toFixed(3)} * noiseRamp;
-        float pZone = invHermite(abs(abovePlane + 0.025), 0.06, 1.0 / 0.05) * noiseRamp;
-        float pMask = hermite(pDist, ${MARK_PLANE_DISSOLVE_BOT.toFixed(3)}, ${(1 / (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_BOT - 0.005)).toFixed(4)}) * mix(1.0, 0.58 + 0.42 * holoScan, pZone);
-        float pSeamT = (abovePlane + 0.012) / 0.022;
-        float pSparkT = (abovePlane + 0.042) / 0.038;
-        float pSeam = exp(-(pSeamT * pSeamT)) * noiseRamp;
-        float pSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(pSparkT * pSparkT)) * noiseRamp;
-        wipeMask *= ${import.meta.env.DEV ? 'mix(1.0, pMask, uMarkStudyPlane)' : 'pMask'};
-        wipeActive = max(wipeActive, noiseRamp${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
-        holoZone = max(holoZone, pZone${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
-        wipeSeam = max(wipeSeam, pSeam${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
-        holoSparks = max(holoSparks, pSparks${import.meta.env.DEV ? ' * uMarkStudyPlane' : ''});
-      }
+      wipeMask *= planeFloor;
+      wipeSeam *= planeFloor;
+      holoSparks *= planeFloor;
 #ifdef MARK_ONLY
       float d = earlyD, cover = earlyCoverBase * wipeMask * resolved * clear;
 #else
