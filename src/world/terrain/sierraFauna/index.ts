@@ -20,6 +20,8 @@ import {
 import { CreatureShieldVisual } from '../../creatures/shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { nearestImage } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
@@ -301,6 +303,10 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   let shown = Number.NaN
   const lane = swimHome(land,frame)
   let ripple: ReturnType<typeof wake> | undefined
+  const waterSurface = (x: number, z: number) => {
+    const y = water?.(x,z) ?? 0
+    return Number.isFinite(y) ? y : 0
+  }
   // The swimmer's plan: open water round its old lane, on the room clock like everything else.
   const swimPlan = lane ? planCreatures({ seed, ground: land, water: 0, clear }, [swimmingBeaverGroup(lane)]) : undefined
   if (lane && swimPlan) {
@@ -314,10 +320,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
     // Ride the same waves the lake draws; where there is none, the settled level.
-    const surface = (x: number, z: number) => {
-      const y = water?.(x,z) ?? 0
-      return Number.isFinite(y) ? y : 0
-    }
+    const surface = waterSurface
     const animate: Pose = (t,curiosity,turn,seconds,depth) => {
       creaturePose(swimPlan,0,0,shown,surface,pose)
       if (surface(pose.x,pose.z) <= land(pose.x,pose.z)) {
@@ -746,7 +749,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     batch.sync()
   }
   const markPose = newCreaturePose(plan.groups[0]?.members[0]?.spec.species.legs.length ?? 4)
-  const flatGround = () => 0
+  const flatGround: Ground = () => 0
   const wildlifeMark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'deer', groupId: SIERRA_DEER_FAMILY.id }
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     const t = group.visible ? shown : dayNow()
@@ -756,8 +759,94 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       emit(wildlifeMark)
     }
   })
+  // Register every Sierra resident with the neutral wildlife registry so bots always keep a
+  // respectful buffer and can admire them peacefully, even when the human camera is far away (#795).
+  const wildlifeScratch = newCreaturePose(4)
+  const SMALL_LABELS = ['cottontails', 'a chipmunk', 'a beaver'] as const
+  const SMALL_BUFFERS = [3.4, 3.4, 3.8] as const
+  const DEER_BUFFER = 5.4
+  const unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
+    if (!(faunaRange.value > 0)) return
+    const bounded = refX != null && refZ != null && queryRadius != null
+    if (bounded) {
+      const ox = wrapSize ? nearestImage(frame.origin.x, refX, wrapSize) : frame.origin.x
+      const oz = wrapSize ? nearestImage(frame.origin.z, refZ, wrapSize) : frame.origin.z
+      const basinReach = 150 + queryRadius
+      const bdx = ox - refX, bdz = oz - refZ
+      if (bdx * bdx + bdz * bdz > basinReach * basinReach) return
+    }
+    const live = group.visible && Number.isFinite(shown)
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    for (let i = 0; i < herd.length; i++) {
+      const deer = herd[i]
+      let px: number, py: number, pz: number
+      if (live && deer.root.visible) {
+        px = deer.pose.x; py = deer.pose.y; pz = deer.pose.z
+      } else {
+        creaturePose(plan, 0, i, t, land, wildlifeScratch)
+        px = wildlifeScratch.x; py = wildlifeScratch.y; pz = wildlifeScratch.z
+      }
+      if (bounded) {
+        const wx = wrapSize ? nearestImage(px, refX, wrapSize) : px
+        const wz = wrapSize ? nearestImage(pz, refZ, wrapSize) : pz
+        const maxR = queryRadius + DEER_BUFFER
+        const dx = wx - refX, dz = wz - refZ
+        if (dx * dx + dz * dz > maxR * maxR) continue
+      }
+      visit(px, py, pz, deer.shieldRadius, DEER_BUFFER, 'sierra-deer', 'mule deer', !deer.trip)
+    }
+    for (let i = 0; i < small.length; i++) {
+      const animal = small[i]
+      if (bounded) {
+        const home = smallSpecs[animal.group].home
+        const hx = wrapSize ? nearestImage(home.x, refX, wrapSize) : home.x
+        const hz = wrapSize ? nearestImage(home.z, refZ, wrapSize) : home.z
+        const homeReach = queryRadius + home.radius + 16
+        if ((hx - refX) ** 2 + (hz - refZ) ** 2 > homeReach * homeReach) continue
+      }
+      let px: number, py: number, pz: number
+      if (live && animal.root.visible) {
+        px = animal.pose.x; py = animal.pose.y; pz = animal.pose.z
+      } else {
+        creaturePose(smallPlan, animal.group, animal.index, t, land, wildlifeScratch)
+        px = wildlifeScratch.x; py = wildlifeScratch.y; pz = wildlifeScratch.z
+      }
+      const buf = SMALL_BUFFERS[animal.group] ?? 3.4
+      if (bounded) {
+        const wx = wrapSize ? nearestImage(px, refX, wrapSize) : px
+        const wz = wrapSize ? nearestImage(pz, refZ, wrapSize) : pz
+        const maxR = queryRadius + buf
+        const dx = wx - refX, dz = wz - refZ
+        if (dx * dx + dz * dz > maxR * maxR) continue
+      }
+      visit(px, py, pz, animal.shieldRadius, buf, `sierra-small:${animal.group}`, SMALL_LABELS[animal.group] ?? 'wildlife', !animal.trip)
+    }
+    for (let i = 0; i < actors.length; i++) {
+      const actor = actors[i]
+      if (!actor.swimmer || actor.dive != null) continue
+      let px: number, py: number, pz: number
+      if (live && actor.root.visible) {
+        px = actor.root.position.x; py = actor.root.position.y; pz = actor.root.position.z
+      } else if (swimPlan) {
+        creaturePose(swimPlan, 0, 0, t, waterSurface, wildlifeScratch)
+        if (waterSurface(wildlifeScratch.x, wildlifeScratch.z) <= land(wildlifeScratch.x, wildlifeScratch.z)) continue
+        px = wildlifeScratch.x; py = wildlifeScratch.y; pz = wildlifeScratch.z
+      } else {
+        continue
+      }
+      if (bounded) {
+        const wx = wrapSize ? nearestImage(px, refX, wrapSize) : px
+        const wz = wrapSize ? nearestImage(pz, refZ, wrapSize) : pz
+        const maxR = queryRadius + 3.8
+        const dx = wx - refX, dz = wz - refZ
+        if (dx * dx + dz * dz > maxR * maxR) continue
+      }
+      visit(px, py, pz, actor.shieldRadius, 3.8, 'sierra-beaver-swim', 'a swimming beaver', true)
+    }
+  })
   function dispose() {
     unregisterMarks()
+    unregisterWildlife()
     group.removeFromParent()
     if (warming) game.remove(warmUp)
     batch.dispose()
@@ -797,7 +886,6 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     target.shieldRadius = fitted.radius
     root.userData.shieldBounds = fitted
   }
-  const flatGround: Ground = () => 0
   shown = 0
   for (let i = 0; i < herd.length; i++) {
     const deer = herd[i]
