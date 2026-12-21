@@ -17,7 +17,7 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
@@ -34,17 +34,39 @@ afterEach(() => {
   params.set(terrainCaves.def.id, terrainCaves.def.default)
 })
 
+/**
+ * Find a world point strictly outside every cavern's pre-warm band (`240 + clearRadius + 60`)
+ * under toroidal wrapping, so leaving-range and distant-player checks never collide with another cavern.
+ */
+function findFarPoint(data: TerrainData): { x: number; z: number } {
+  const caverns = data.caverns ?? []
+  const half = data.size * 0.5
+  let best: { x: number; z: number; clearance: number } | null = null
+  for (let gx = -half; gx < half; gx += 64) {
+    for (let gz = -half; gz < half; gz += 64) {
+      let minClearance = Infinity
+      for (const c of caverns) {
+        const clearance = wrapDistance(gx, gz, c.centreX, c.centreZ, data.size) - (240 + c.clearRadius + 60)
+        if (clearance < minClearance) minClearance = clearance
+      }
+      if (minClearance > 0) return { x: gx, z: gz }
+      if (!best || minClearance > best.clearance) best = { x: gx, z: gz, clearance: minClearance }
+    }
+  }
+  throw new Error(`No point outside all cavern pre-warm bands (best clearance ${best?.clearance.toFixed(1) ?? 'n/a'} m)`)
+}
+
 describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
   it('sliced cavern volume construction matches synchronous buildCavernVolume bit-for-bit', () => {
     applyPlanet('archipelago', 42, { nameSeed: 1 })
     snapSeaLevel()
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(42, currentTerrainSettings()); sealSeam(data)
-    const c = data.caverns![5]
+    const c = data.caverns?.[0]
     expect(c).toBeDefined()
 
-    const sync = buildCavernVolume(data, c, 1)
-    const stepper = createCavernVolumeStepper(data, c, 1)
+    const sync = buildCavernVolume(data, c!, 1)
+    const stepper = createCavernVolumeStepper(data, c!, 1)
     let sliced = null
     let steps = 0
     while (!sliced && steps < 200) {
@@ -130,16 +152,21 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       expect(physics.colliders.len()).toBe(1)
 
       // Leaving urgent approach range before the 1 m upgrade completes releases the temporary 2 m collider cleanly.
+      const far = findFarPoint(data)
       caverns.rebuild()
       caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
       expect(physics.colliders.len()).toBe(1)
-      caverns.syncColliders(c5.centreX + 900, c5.centreZ + 900)
+      caverns.syncColliders(far.x, far.z)
       expect(physics.colliders.len()).toBe(0)
       expect(caverns.hasPendingNearBuild).toBe(false)
 
       // Preempting an in-flight non-urgent slice by jumping to a different cavern's urgent approach
       // attaches its 2 m fallback immediately and starts/drains its 1 m upgrade on the next tick.
-      const other = (data.caverns ?? []).find(c => c !== c5 && wrapDistance(c.centreX, c.centreZ, c5.centreX, c5.centreZ, data.size) > 400)
+      const other = (data.caverns ?? []).find(c => {
+        if (c === c5) return false
+        const ox = c.centreX + c.clearRadius + 10, oz = c.centreZ
+        return (data.caverns ?? []).every(peer => peer === c || wrapDistance(ox, oz, peer.centreX, peer.centreZ, data.size) > 240 + peer.clearRadius + 60)
+      })
       if (other) {
         caverns.rebuild()
         caverns.syncColliders(spawn.x, spawn.z)
@@ -172,17 +199,25 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(42, currentTerrainSettings()); sealSeam(data)
     const ground = new HeightSampler(data)
-    const c0 = data.caverns![0]
-    const c1 = data.caverns![1]
-    const c5 = data.caverns![5]
-    expect(c0 && c1 && c5).toBeTruthy()
+    const all = data.caverns ?? []
+    const far = findFarPoint(data)
+    // Pick 3 mutually separated caverns so bot outer rings and player urgent mouth do not overlap.
+    const picked: typeof all = []
+    for (const cand of all) {
+      if (picked.every(p => wrapDistance(cand.centreX, cand.centreZ, p.centreX, p.centreZ, data.size) > 360)) {
+        picked.push(cand)
+        if (picked.length === 3) break
+      }
+    }
+    expect(picked.length, 'archipelago.42 has 3 separated caverns').toBe(3)
+    const [c0, c1, c2] = picked
 
     const scene = new THREE.Scene()
     const physics = createWorld(9.81)
     const look = createTerrainMaterial()
     const rock = createCaveRock(look)
     const cam = new THREE.PerspectiveCamera()
-    cam.position.set(5000, 30, 5000)
+    cam.position.set(far.x, 30, far.z)
 
     const caverns = new Caverns(scene, physics, ground, cam, look, rock, true, false)
     try {
@@ -190,18 +225,18 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       const bot0 = physics.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(c0.centreX + c0.clearRadius + 100, c0.y + 5, c0.centreZ))
       const bot1 = physics.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(c1.centreX + c1.clearRadius + 100, c1.y + 5, c1.centreZ))
 
-      caverns.syncColliders(5000, 5000, [bot0, bot1])
+      caverns.syncColliders(far.x, far.z, [bot0, bot1])
       expect(caverns.hasPendingNearBuild).toBe(true)
       expect(physics.colliders.len()).toBe(0)
 
       // Player jumps straight to a third cavern's mouth (urgent): player's cavern materializes immediately!
-      caverns.syncColliders(c5.centreX + 15, c5.centreZ, [bot0, bot1])
+      caverns.syncColliders(c2.centreX + 15, c2.centreZ, [bot0, bot1])
       expect(physics.colliders.len()).toBe(1)
 
       // Subsequent ticks drain both distant bot caverns incrementally one at a time.
       let ticks = 0
       while (physics.colliders.len() < 3 && ticks < 240) {
-        caverns.syncColliders(c5.centreX + 15, c5.centreZ, [bot0, bot1])
+        caverns.syncColliders(c2.centreX + 15, c2.centreZ, [bot0, bot1])
         ticks++
       }
       expect(physics.colliders.len()).toBe(3)
