@@ -3728,7 +3728,7 @@ export class Galaxy {
     if (painting && painting.key === key && (painting.relief || !relief)) return
     const queued = this.queue.find(job => job.key === key)
     if (queued) { if (relief) queued.relief = true; return }
-    const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
+    const job = { kind: 'planetMap' as const, key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
     if (first) this.queue.unshift(job); else this.queue.push(job)
     this.next()
   }
@@ -3738,7 +3738,7 @@ export class Galaxy {
     if (!job) { this.worker?.terminate(); this.worker = null; return }
     try {
       if (!this.worker) {
-        const worker = this.worker = new Worker(new URL('../planets/planetMapWorker.ts', import.meta.url), { type: 'module' })
+        const worker = this.worker = new Worker(new URL('../../world/terrain/terrainWorker.ts', import.meta.url), { type: 'module' })
         worker.onmessage = event => {
           if (this.worker !== worker) return
           const { key, data, width, height, site, relief } = event.data
