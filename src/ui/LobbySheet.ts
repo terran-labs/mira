@@ -84,13 +84,13 @@ export class LobbySheet {
   constructor(parent: HTMLElement, private readonly options: LobbySheetOptions) {
     const signal = this.abort.signal, id = `lobby-sheet-${++sheets}`
     this.element.className = `lobby-sheet lobby-sheet-${options.name}`
+    this.element.tabIndex = -1
+    this.element.autofocus = true
     this.element.setAttribute('aria-labelledby', `${id}-title`)
     this.panel.className = 'lobby-sheet-panel'
     const title = document.createElement('h2'); title.id = `${id}-title`; title.className = 'lobby-sheet-title'; title.textContent = options.title
-    // showModal() focuses the dialog's first control and scrolls it into view: in Welcome that
-    // was the carousel's arrow below the screen's edge, which scrolled the whole dialog up 21 px
-    // and lifted the panel into the name (lobby-sheet-name.mjs). The X takes that focus instead.
-    this.close_.autofocus = true
+    // showModal() focuses the dialog itself (tabIndex=-1, autofocus=true) instead of scrolling a
+    // descendant control into view or landing focus on the X close button (#803).
     this.close_.type = 'button'; this.close_.className = 'lobby-sheet-close lobby-close card-close'; this.close_.setAttribute('aria-label', 'Close'); this.close_.dataset.tip = 'Close'
     // The lobby's one close control, the same in Welcome, Updates and Settings (lobby-sheet.css).
     this.close_.innerHTML = CARD_CLOSE
@@ -205,6 +205,7 @@ export class LobbySheet {
     if (!this.element.open) this.element.showModal()
     this.lastLeft = NaN
     this.layout()
+    this.element.scrollTop = 0
     this.body.scrollTop = 0
     // The contents arrive just after the sky starts to darken and the worlds to fade (150 ms),
     // rising a few pixels into place. Reduced motion: a short crossfade, nothing moves.
@@ -212,7 +213,7 @@ export class LobbySheet {
     if (still) this.panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' })
     else if (morph) this.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
     else this.panel.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
-    this.close_.focus({ preventScroll: true })
+    this.element.focus?.({ preventScroll: true })
     // Follow the name while it rises to stand over the panel, so the two stay joined.
     cancelAnimationFrame(this.followRaf)
     const follow = () => {

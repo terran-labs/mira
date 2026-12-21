@@ -64,7 +64,20 @@ function fragmentTextures(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): strin
 const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
 const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
 
-const LOOKS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+const LOOKS: readonly { look: number; ascent?: boolean; relief?: number; label: string }[] = [
+  { look: 0, label: 'look 0' },
+  { look: 1, label: 'look 1' },
+  { look: 2, label: 'look 2' },
+  // #796: Alpine rev-1 KTX2 PBR (relief 4) with lava banks latched from an earlier volcanic world.
+  { look: 2, ascent: true, relief: 4, label: 'look 2 alpine-pbr' },
+  { look: 3, label: 'look 3' },
+  { look: 4, label: 'look 4' },
+  { look: 5, label: 'look 5' },
+  { look: 6, label: 'look 6' },
+  { look: 7, label: 'look 7' },
+  { look: 8, label: 'look 8' },
+  { look: 9, label: 'look 9' },
+]
 
 function groundVariants(prof: 1 | 2, level: QualityLevel) {
   params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
@@ -74,11 +87,14 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
   const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
   const out: { tag: string; beside: number; depth: number }[] = []
   try {
-    for (const look of LOOKS) for (const kind of ['clipmap', 'mesh'] as const) {
+    for (const spec of LOOKS) for (const kind of ['clipmap', 'mesh'] as const) {
+      const { look, ascent = false, relief = 0, label } = spec
       const field = new ClipmapField(); field.setMicroGain(level >= 4 ? 1 : 0)
       const ground = kind === 'clipmap' ? createTerrainMaterial(field.nodes()) : createTerrainMaterial()
-      ground.setLook(look, look === 0, look === 0, look === 2 || look === 4 ? 50 : 1e6)
+      // Latch lava banks via a volcanic world first so non-lava variants prove they never leak bankMap (#796).
+      ground.setLook(0, true, true, 1e6)
       ground.setLavaBanks()
+      ground.setLook(look, look === 0, look === 0, look === 2 || look === 4 ? 50 : 1e6, false, ascent, relief)
       ground.setRoads([], 2048, [{ x: 0, z: 0 }])
       ground.setCoverShade(coverShade)
       const geo = new T.PlaneGeometry(4, 4, 2, 2)
@@ -86,7 +102,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
       geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
       geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
       const t = fragmentTextures(new T.Mesh(geo, ground.material), scene, camera)
-      out.push({ tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} look ${look} ${kind}`, beside: t.filter(x => !x.startsWith('texture_depth')).length, depth: t.filter(x => x.startsWith('texture_depth')).length })
+      out.push({ tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} ${label} ${kind}`, beside: t.filter(x => !x.startsWith('texture_depth')).length, depth: t.filter(x => x.startsWith('texture_depth')).length })
       ground.dispose(); geo.dispose()
     }
   } finally { env.dispose?.() }

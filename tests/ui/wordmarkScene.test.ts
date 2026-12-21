@@ -415,4 +415,49 @@ describe('wordmark portrait illumination and raised placement', () => {
     expect(litNdl).toBeGreaterThan(rawNdl + 0.15)
     expect(litNdl).toBeGreaterThan(0.9)
   })
+
+  it('dissolves the vertical pitch drag in one unified holographic layer with zero secondary seam or flash (#780)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const { originalWipeSample } = await import('../../src/ui/brand/hologramBand')
+    const galaxySrc = readFileSync(resolve(process.cwd(), 'src/ui/galaxy/Galaxy.ts'), 'utf8')
+
+    // The fragment shader must drive the dissolve through uMarkWipe alone, with only a quiet
+    // physical galactic-plane floor guard (no second pMask/pSeam/pSparks layer keyed on abovePlane).
+    expect(galaxySrc).not.toMatch(/\bpSeam\b|\bpSparks\b|\bpMask\b|\blobbyMarkPlaneHeight\b/)
+    expect(galaxySrc).toContain('wipeMask *= planeFloor;')
+    expect(galaxySrc).toContain('wipeSeam *= planeFloor;')
+    expect(galaxySrc).toContain('holoSparks *= planeFloor;')
+
+    // Across a dense vertical downward and upward pitch drag (+20 deg -> -15 deg -> +20 deg),
+    // the unified dissolve mask is strictly monotonic at fixed grain and never re-ignites a
+    // bright seam/halo flash once the letters have dissolved.
+    const tan = 0.62
+    const samples = new Float64Array(36)
+    const restView = poseView({ yaw: 0.6, pitch: 20 * Math.PI / 180, reach: 16.3, target: [0, 0, 0] }, tan)
+    const base = placeWordmark(7, restView, { x: 0, y: 0.5, unit: 0.3 }, 10)
+    const placed = raisePlacement(base, wordmarkRiseToViewY(base, restView, 0.25, ASPECT, samples))
+
+    let prevWipe = 1
+    const vSamples = [0.25, 0.5, 0.75]
+    const prevMask = vSamples.map(() => 1)
+    for (let deg = 20; deg >= -15; deg -= 0.5) {
+      const view = poseView({ yaw: 0.6, pitch: deg * Math.PI / 180, reach: 16.3, target: [0, 0, 0] }, tan)
+      const wipe = lobbyWordmarkWipe(placed, view, 0)
+      expect(wipe, `pitch ${deg} deg monotonic wipe`).toBeLessThanOrEqual(prevWipe + 1e-12)
+      prevWipe = wipe
+      for (const [i, v] of vSamples.entries()) {
+        const { mask, light } = originalWipeSample(0.5, v, 0, wipe)
+        expect(mask, `pitch ${deg} deg v=${v} monotonic mask`).toBeLessThanOrEqual(prevMask[i] + 1e-12)
+        prevMask[i] = mask
+        // Once wipe drops near zero (e.g. -6.8 deg where the old Layer 2 flashed at 145%),
+        // both mask and holographic seam glow must be strictly near zero (zero flash).
+        if (wipe <= 0.08) {
+          expect(mask, `pitch ${deg} deg v=${v} cleared`).toBeLessThan(0.01)
+          expect(light[3], `pitch ${deg} deg v=${v} no residual flash`).toBeLessThan(0.02)
+        }
+      }
+    }
+    expect(prevWipe).toBe(0)
+  })
 })

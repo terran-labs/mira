@@ -1257,6 +1257,7 @@ export class AbyssalFauna {
       }
       return
     }
+    if (!(dt > 0)) return
     if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
     // Minimal draws none; Low half. Above that the slider alone decides.
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]

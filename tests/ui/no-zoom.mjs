@@ -18,7 +18,8 @@ try {
     const context = await browser.newContext({ ...devices[name] }), page = await context.newPage()
     page.on('pageerror', e => errors.push(`${name}: ${e.message}`))
     await page.goto(`${process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'}?room=no-zoom-${Date.now()}`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false', null, { timeout: 120000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.querySelector('.lobby-panels')?.dataset.busy === 'false', null, { timeout: 120000 })
     const viewport = await page.evaluate(() => document.querySelector('meta[name=viewport]').content)
     for (const part of ['maximum-scale=1', 'minimum-scale=1', 'user-scalable=no']) assert.ok(viewport.includes(part), `${name}: viewport has ${part}`)
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction), 'manipulation')

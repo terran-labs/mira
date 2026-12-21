@@ -60,8 +60,13 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     await gear.waitFor({ state: 'visible' })
     const gearBox = await gear.boundingBox()
     if (!compact) {
+      const quickBox = await page.locator('.lobby-quick-controls').boundingBox()
+      const searchBox = await page.locator('.lobby-search').boundingBox()
+      assert.ok(searchBox.width >= 44 && searchBox.height >= 44, `${mode}: search is a 44 px target`)
       assert.ok(muteBox.y + muteBox.height <= gearBox.y, `${mode}: mute is above Settings`)
-      assert.ok(Math.abs(muteBox.x + muteBox.width - gearBox.x - gearBox.width) <= 1)
+      // Search + Mute sit centered as one quick-controls pair above Settings (#747, #791).
+      assert.ok(Math.abs((quickBox.x + quickBox.width / 2) - (gearBox.x + gearBox.width / 2)) <= 2, `${mode}: quick controls centered over Settings`)
+      assert.ok(quickBox.x >= gearBox.x - 1 && quickBox.x + quickBox.width <= gearBox.x + gearBox.width + 1, `${mode}: quick controls stay inside Settings width`)
     }
     assert.ok(gearBox.width >= 44 && gearBox.height >= 44, `${mode}: gear is a 44 px target`)
     assert.equal(await page.locator('.galaxy-links [data-goto=settings]').count(), 0, `${mode}: no SETTINGS text button`)

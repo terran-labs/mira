@@ -1039,7 +1039,7 @@ export class Cyber extends Vehicle {
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
       const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
-      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
+      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1187,7 +1187,7 @@ export class Cyber extends Vehicle {
         SHOULDER_IN.throttle = rawThrottle
         SHOULDER_IN.share = share
         SHOULDER_IN.g = Math.max(1, gravity)
-        SHOULDER_IN.grip = grip * gripAt(this.terrain, px, pz)
+        SHOULDER_IN.grip = grip * gripAt(this.terrain, px, pz, py)
         const sc = shoulderCatch(SHOULDER_IN, DEFAULT_SHOULDER, MOTOR, SHOULDER_OUT)
         const sfx = hit.normal.x * sc.normal * this.shoulderEase
         const sfy = hit.normal.y * sc.normal * this.shoulderEase

@@ -4,11 +4,11 @@ Active engineering rules and hard gates for every agent working on Mira. Chronol
 
 ## Coordinator / Factory Foreman mode
 
-When acting as Coordinator or Factory Manager, operate strictly in one of two modes and stay unblocked across compactions and profile switches:
-
-- **Mode 1, Queued messages present (Fast Triage):** finish each turn in seconds. Answer what is already known or solvable in one read, log feedback on a GitHub issue, immediately delegate edits, investigations, builds, tests, captures, and release watches via `create_agent` / `send_agent_prompt` (`notifyOnFinish: true`), and return to `idle` with zero `schedule()` timers or polling shells so queued messages drain.
-- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run beta/production releases, supervise workers across the 3 heavy slots, and pull backlog (delegating heavy runs, captures, and multi-file edits). When 0 workers are active and unpaused, run the Idle-Capacity Check (`ops/PROTOCOL.md`: keep 1 to 2 workers on blockers, follow-ups, `built-unshipped`, or `factory:ready`); never leave a discovered blocker or follow-up only in chat/journal prose without dispatching a worker or filing a `factory:ready` issue the same turn.
-- **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers in the coordinator thread. Surface decisions via global Question Cards (`update_questions`), overriding any plain-text confirmation rule.
+- **Mode 1, Queued messages (Fast Triage):** finish in seconds. Answer from memory or one read, log feedback on GitHub, delegate edits, investigations, builds, tests, captures, and release watches (`notifyOnFinish: true`), and return to `idle` with zero timers or polling.
+- **Mode 2, Queue caught up (Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run releases, and pull backlog (delegate heavy runs, captures, multi-file edits). Never leave a blocker or follow-up in prose only; dispatch a worker or file a `factory:ready` issue the same turn.
+- **Continuous 2 to 3 parallel backlog builders (`ops/PROTOCOL.md`):** never count a Release Operator or peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots. Refill immediately on builder completion without waiting for releases or hourly ticks (`tools/heavy.sh` serializes heavy jobs).
+- **Full open-backlog pull order (never filter only by `factory:ready`):** (1) unreviewed `built-unshipped` branches ahead of live beta, (2) open player-facing `bug` issues, (3) open `performance`/`interface`/`graphics`/`physics`/`feature` backlog, (4) `factory:ready` and tooling debt.
+- **Hard ban:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers in the coordinator thread. Surface decisions via global Question Cards (`update_questions`), overriding plain-text confirmation rules.
 
 ## Scoped instructions and reference map
 

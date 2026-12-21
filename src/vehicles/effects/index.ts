@@ -410,14 +410,14 @@ class EffectWorld implements System {
   }
   noise(){return effectNoise(this.serial++)}
   puff(p:T.Vector3,strength=1,color:T.Color=dustColor){
-    const n=Math.round((Number(graphicsLevel.value)===0?3:8)*strength)
-    temp.set(p.x,p.y+.32,p.z)
+    const n=Math.round((Number(graphicsLevel.value)===0?2:5)*strength)
+    temp.set(p.x,p.y+.24,p.z)
     for(let i=0;i<n;i++){
       const a=this.noise()*Math.PI*2
-      const life=2.6+this.noise()*.9
-      const birth=.58+this.noise()*.46
-      const grow=(birth*2.6)/life
-      velocity.set(Math.cos(a)*strength*2.2,1.15+this.noise()*1.15,Math.sin(a)*strength*2.2)
+      const life=1.8+this.noise()*.7
+      const birth=.42+this.noise()*.34
+      const grow=(birth*1.7)/life
+      velocity.set(Math.cos(a)*strength*1.8,.85+this.noise()*.85,Math.sin(a)*strength*1.8)
       this.dust.emit(temp,velocity,life,birth,grow,color)
     }
   }
@@ -728,7 +728,7 @@ class VehicleEffects {
     const pose=lampPoseFor(this.vehicle.kind),o=this.vehicle.object
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     const {x,y,z}=coneOrigin
-    if(this.terrain.isInsideCavernAt?.(x,y,z))return 1
+    if(this.terrain.isInsideEnclosureAt?this.terrain.isInsideEnclosureAt(x,y,z):this.terrain.isInsideCavernAt?.(x,y,z))return 1
     return Math.max(night,underwaterAmount(this.lampWaterDepth(x,y,z)))
   }
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
@@ -1063,14 +1063,14 @@ class VehicleEffects {
     const tank=v.kind==='tank'
     if(this.wheeled||tank){
       const wheels=tank?2:this.wheelSlots
-      const dustInterval=1/(18*rateScale)
+      const dustInterval=1/(13*rateScale)
       if(speed<.5){
         for(let i=0;i<wheels;i++)this.endMark(i)
       }else{
         this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.set(-this.q.x,-this.q.y,-this.q.z,this.q.w))
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
-        const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>1.8
+        const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2.5
         const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
         // The mass each tyre carries, for how wide a rut it sinks (treads.ts rutWidth): any wheel count.
         const tyreLoad=((v as unknown as {mass?:number}).mass??0)/Math.max(1,wheels)
@@ -1114,7 +1114,8 @@ class VehicleEffects {
           if(strength<=0)this.endMark(i)
           if(!needsMark&&!dustDue)continue
           // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
-          const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
+          // Inside a cave the floor is rock whatever the hill over it is (terrain.groundAt, #724).
+          const kind=(this.terrain.groundAt?.(wp.x,wp.y,wp.z)??this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
           // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
           // short lived trough (treads.ts wheelMark, issue 331).
           const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal,pressedSnow):DEFAULT_TREAD
@@ -1154,29 +1155,29 @@ class VehicleEffects {
               w.dust.windShare=wind
             }
           }else if(dustDue){
-            // Multi-scale AAA wake dust (#684): compact tyre kick-up cores layered with broader,
-            // longer-lived atmospheric billows that decelerate into the wake and expand 3x..4.5x.
-            // The shared lookup (dustSource.ts, #725): the surface under this wheel says how much
-            // dust and of what colour; cave floors, decks and clean rock give none.
+            // Multi-scale wake dust (#684, #725, #794): compact tyre kick-up cores layered with
+            // restrained atmospheric billows scaled smoothly by speed and slip so low-speed
+            // cruising and lush grass stay crisp while fast desert/volcanic drives hold clear trails.
             const src=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
             const marsPlume=marsReal&&src.surface===kind&&(kind==='dust'||kind==='track'||kind==='sand')
             const ds=src.style,amount=src.amount
             groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
-            const speedFactor=clamp((speed-1.8)*.125,.2,1)
-            const effAmount=amount*(.45+.55*speedFactor+clamp(slip*.12,0,.5))
+            const speedFactor=clamp((speed-2.5)/13,0,1)
+            const slipFactor=clamp((slip-.8)*.14,0,.55)
+            const effAmount=amount*(speedFactor*.65+speedFactor*speedFactor*.35+slipFactor)
             const n=Math.floor(effAmount)+(w.noise()<effAmount%1?1:0),scale=ds.size*(1/.34)
             for(let k=0;k<n;k++){
-              const isBillow=w.noise()<.48
-              const birthSize=(isBillow?(.68+clamp(slip*.07+speed*.011,0,.85)):(.50+clamp(slip*.06+speed*.009,0,.72)))*scale
-              const life=ds.life*(isBillow?(1.15+w.noise()*.35):(.85+w.noise()*.35))
-              const expand=isBillow?(marsPlume?4.4:3.9):(marsPlume?2.8:2.5)
+              const isBillow=w.noise()<.36
+              const birthSize=(isBillow?(.52+clamp(slip*.05+speed*.008,0,.50)):(.38+clamp(slip*.04+speed*.006,0,.40)))*scale
+              const life=ds.life*(isBillow?(.78+w.noise()*.26):(.58+w.noise()*.22))
+              const expand=isBillow?(marsPlume?3.0:2.6):(marsPlume?2.1:1.8)
               const grow=(birthSize*expand)/life
-              const spread=(isBillow?1.15:.75)+slip*.38
-              const riseScale=isBillow?(1.05+w.noise()*1.15):(.75+w.noise()*1.05)
-              const toneJitter=.93+w.noise()*.14
+              const spread=(isBillow?.90:.58)+slip*.30
+              const riseScale=isBillow?(.90+w.noise()*.75):(.62+w.noise()*.65)
+              const toneJitter=.94+w.noise()*.12
               puffDust.setRGB(groundDust.r*toneJitter,groundDust.g*toneJitter,groundDust.b*toneJitter)
-              at.copy(wp).addScaledVector(normal,birthSize*.28)
-              velocity.set(raw.x*-.14+(w.noise()-.5)*spread,ds.rise*riseScale,raw.z*-.14+(w.noise()-.5)*spread)
+              at.copy(wp).addScaledVector(normal,birthSize*.25)
+              velocity.set(raw.x*-.18+(w.noise()-.5)*spread,ds.rise*riseScale,raw.z*-.18+(w.noise()-.5)*spread)
               w.dust.emit(at,velocity,life,birthSize,grow,puffDust)
             }
           }
@@ -1192,11 +1193,11 @@ class VehicleEffects {
         const under=this.surfaceUnder(p,ground,maxDust+1)
         at.set(p.x+Math.cos(a)*r,under+.45,p.z+Math.sin(a)*r)
         const amount=this.dustAt(at.x,under,at.z,groundDust)
-        if(w.noise()<Math.min(1,amount)){
-          const life=2.9+w.noise()*1.1
-          const birth=.65+strength*.85
-          const grow=(birth*2.8)/life
-          velocity.set(Math.cos(a)*strength*4.4,.95+w.noise()*.75,Math.sin(a)*strength*4.4)
+        if(w.noise()<Math.min(.75,amount*.75)){
+          const life=2.0+w.noise()*.8
+          const birth=.48+strength*.52
+          const grow=(birth*1.9)/life
+          velocity.set(Math.cos(a)*strength*3.6,.75+w.noise()*.55,Math.sin(a)*strength*3.6)
           w.dust.emit(at,velocity,life,birth,grow,groundDust)
         }}
     }

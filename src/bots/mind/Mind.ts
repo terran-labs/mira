@@ -20,6 +20,10 @@ import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage } from '../../../shared/wrap'
 import { SolidAvoidBuffer, solidAvoidMargin } from './obstacleSteer'
+import {
+  WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
+  WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
+} from './wildlifeSteer'
 import { type Personality, personalityFor } from './personality'
 
 export type ActivityKind = 'road' | 'summit' | 'explore' | 'follow' | 'donut' | 'weave' | 'pause' | 'retreat' | 'visit' | 'flee' | 'hold'
@@ -154,6 +158,9 @@ export class Mind {
   private readonly clearOut = { x: 0, z: 0, swerved: false }
   private readonly solidObs = new SolidAvoidBuffer()
   private readonly trunkMargin: number
+  private readonly wildlifeObs = new WildlifeAvoidBuffer()
+  private readonly wildlifePad: number
+  private readonly wildlifeBrake: number
   private activitySeq = 0
   private readonly minNormalY: number
   private readonly idle: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
@@ -177,6 +184,8 @@ export class Mind {
     const g = pilot.profile.maxGrade * 1.5
     this.minNormalY = 1 / Math.sqrt(1 + g * g)
     this.trunkMargin = solidAvoidMargin(vehicle.kind)
+    this.wildlifePad = wildlifeVehiclePad(vehicle.kind)
+    this.wildlifeBrake = wildlifeBrakePad(vehicle.kind)
   }
 
   private pushAvoid(x: number, y: number, z: number): void {
@@ -407,13 +416,19 @@ export class Mind {
       goal.noReverse = !this.standable(here.x + bx * 5, here.z + bz * 5) || !this.standable(here.x + bx * 10, here.z + bz * 10)
     }
     const act = this.activity
+    this.wildlifeObs.count = 0
     if (act.kind === 'pause') {
       goal.x = here.x + this.forward.x * 10; goal.z = here.z + this.forward.z * 10; goal.speed = 0; goal.stopWithin = 1e6
+      if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
     } else if (act.kind === 'donut') {
       // A point always off to one side is a circle; full lock and a steady speed do the rest.
       goal.x = here.x + this.forward.x * 2 - this.forward.z * 6 * this.swerveSide
       goal.z = here.z + this.forward.z * 2 + this.forward.x * 6 * this.swerveSide
       goal.speed = 9
+      // Never do donuts near native wildlife (#795).
+      if (!this.pilot.profile.flies && this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize) > 0 && this.wildlifeObs.hasWithin(18)) {
+        act.until = 0
+      }
       // A donut drifts. If it has wandered to within a few lengths of anything it cannot
       // stand on, that is the end of the show.
       for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 12, here.z + HEX_SIN[i] * 12)) { act.until = 0; break }
@@ -429,6 +444,7 @@ export class Mind {
       goal.speed = this.cruiseSpeed(act, distance)
       let clear: { x: number; z: number; swerved: boolean } | null
       if (act.kind === 'retreat') {
+        if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
         this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = true
         clear = this.clearOut
       } else {
@@ -460,7 +476,8 @@ export class Mind {
         goal.speed = 4
         if (!this.pilot.profile.flies && (nosePinned || speed < 2.5)) goal.reverse = true
       }
-      this.troubleFor = clear ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
+      const wildlifeHold = !clear && this.wildlifeObs.count > 0 && this.wildlifeObs.hasWithin(16)
+      this.troubleFor = clear || wildlifeHold ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
       if (act.kind === 'follow' && !this.contact && act.leader && isSolarCapableCyber(act.leader) && followSpeed < 2.5) {
         // Stopped Cyber Leviathan: engage smooth braking well before the stand-off point so
         // air-cushion Hovercrafts never skid past the 15 m slot into the 3x3 solar sweep (#695).
@@ -628,8 +645,57 @@ export class Mind {
         if (act.kind === 'pause') act.until = 0
       }
     }
+    // Native wildlife personal-space guard (#795): never crowd, speed past, or intrude into
+    // any native animal's protected bubble, regardless of mode (Explore, Tag, Hill, Follow).
+    let wildlifeYielding = false
+    let wildlifeSpeedLimit = Infinity
+    if (!this.pilot.profile.flies && this.wildlifeObs.count > 0) {
+      const wg = this.wildlifeObs.evaluateGuard(fwdX, fwdZ, v.x, v.z, this.wildlifeBrake)
+      wildlifeSpeedLimit = wg.speedLimit
+      if (wg.intruding) {
+        wildlifeYielding = true
+        const awayDot = fwdX * wg.awayX + fwdZ * wg.awayZ
+        const escapeDist = 11
+        let escX = here.x + wg.awayX * escapeDist
+        let escZ = here.z + wg.awayZ * escapeDist
+        for (let si = 0; si < SCOOT_COS.length; si++) {
+          const cs = SCOOT_COS[si], sn = SCOOT_SIN[si]
+          const rx = wg.awayX * cs - wg.awayZ * sn, rz = wg.awayX * sn + wg.awayZ * cs
+          const cx = here.x + rx * escapeDist, cz = here.z + rz * escapeDist
+          if (this.standable(cx, cz) && !this.wildlifeObs.pointInsideProtected(rx * escapeDist, rz * escapeDist, 1.0)) {
+            escX = cx; escZ = cz
+            break
+          }
+        }
+        goal.x = escX; goal.z = escZ
+        if (awayDot < -0.15 && !goal.noReverse) {
+          goal.speed = 3.5
+          goal.reverse = true
+          goal.stopWithin = undefined
+        } else {
+          goal.speed = 4.5
+          goal.reverse = false
+          goal.stopWithin = 2.0
+        }
+        this.troubleFor = Math.max(0, this.troubleFor - dt)
+      } else if (wg.yielding) {
+        wildlifeYielding = true
+        goal.x = here.x + fwdX * 6; goal.z = here.z + fwdZ * 6
+        goal.speed = 0
+        goal.stopWithin = 1e6
+        goal.reverse = false
+        this.troubleFor = Math.max(0, this.troubleFor - dt)
+      } else if (wg.speedLimit < goal.speed) {
+        goal.speed = Math.min(goal.speed, wg.speedLimit)
+      }
+    }
     const status = this.pilot.drive(goal, input, dt)
-    if (status.stuckFor > 3 || status.flipped) this.troubleFor += dt
+    // Bypass ground-pilot coast hysteresis near wildlife so bots always stay < 3.5 m/s within 10 m.
+    if (!this.pilot.profile.flies && wildlifeSpeedLimit < Infinity && !goal.reverse && speed > wildlifeSpeedLimit + 0.2) {
+      input.y = 0
+      input.brakes = true
+    }
+    if (!wildlifeYielding && (status.stuckFor > 3 || status.flipped)) this.troubleFor += dt
     return status
   }
 
@@ -939,15 +1005,18 @@ export class Mind {
     const reach = profile.flies ? 70 : Math.max(10, Math.min(36, speed * 2))
     const trunkReach = Math.max(8, Math.min(20, speed * 1.15 + 5))
     const trunkCheckLen = Math.min(trunkReach, Math.max(6, d))
+    const wildlifeReach = Math.max(15, Math.min(28, speed * 1.5 + 11))
     const qReach = reach * 0.25, hReach = reach * 0.5
     const hereSurf = profile.flies ? 0 : this.surface(here.x, here.z)
     const ux = dx * invD, uz = dz * invD
     let parkedReady = false
     if (!profile.flies) {
-      // Collect local solid obstacles up front so nearestAhead/hasClose stay fresh even if all swerves fail.
+      // Collect local solid obstacles and native wildlife up front so guards stay fresh even if all swerves fail.
       this.solidObs.collect(this.terrain, here.x, here.z, trunkCheckLen + 2.5, this.trunkMargin)
+      this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
     }
     let straightTrunkBlocked = false
+    let straightWildlifeBlocked = false
     let bestPartialScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
     for (let si = 0; si < SWERVES.length; si++) {
       const swerve = SWERVES[si]
@@ -978,6 +1047,10 @@ export class Mind {
           parkedReady = true
         }
         if (this.parkedInWayCached(cx * reach, cz * reach, reach)) continue
+        if (this.wildlifeObs.count > 0 && this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) {
+          if (swerve === 0) straightWildlifeBlocked = true
+          continue
+        }
         const straightHit = this.solidObs.firstHit(cx, cz, trunkCheckLen)
         const trunkHit = this.solidObs.arcHit(fwdX, fwdZ, cx, cz, trunkCheckLen)
         if (trunkHit < Infinity) {
@@ -1002,10 +1075,30 @@ export class Mind {
       }
       // SWERVE_SIN is already scaled by this.swerveSide, so swerve < 0 means the opposite side won.
       if (swerve < 0) this.swerveSide = -this.swerveSide
-      // Tighter lookahead when swerving closely around a trunk so the ground pilot applies crisp steering lock.
-      const stepDist = straightTrunkBlocked ? 6 : Math.max(reach, Math.min(d, 20))
+      // Tighter lookahead when swerving closely around a trunk so the ground pilot applies crisp steering lock;
+      // wide arc when routing around a wildlife herd so the bot sweeps smoothly past.
+      const stepDist = straightWildlifeBlocked ? Math.max(11, Math.min(d, 18)) : straightTrunkBlocked ? 6 : Math.max(reach, Math.min(d, 20))
       this.clearOut.x = here.x + cx * stepDist; this.clearOut.z = here.z + cz * stepDist; this.clearOut.swerved = true
       return this.clearOut
+    }
+    // Wide fallback scan when a wildlife herd spans the normal forward swerve cone (#795).
+    if (!profile.flies && this.wildlifeObs.count > 0) {
+      const wideReach = Math.min(reach, 14)
+      const qWide = wideReach * 0.5
+      for (let wi = 1; wi < WILDLIFE_SWERVES.length; wi++) {
+        const swerve = WILDLIFE_SWERVES[wi]
+        const cs = WILDLIFE_SWERVE_COS[wi], sn = WILDLIFE_SWERVE_SIN[wi] * this.swerveSide
+        const cx = ux * cs - uz * sn
+        const cz = ux * sn + uz * cs
+        const midSurf = this.groundStepCrossable(hereSurf, here.x + cx * qWide, here.z + cz * qWide, qWide)
+        if (Number.isNaN(midSurf)) continue
+        if (Number.isNaN(this.groundStepCrossable(midSurf, here.x + cx * wideReach, here.z + cz * wideReach, qWide))) continue
+        if (this.solidObs.arcHit(fwdX, fwdZ, cx, cz, Math.min(trunkCheckLen, wideReach)) < Infinity) continue
+        if (this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) continue
+        if (swerve < 0) this.swerveSide = -this.swerveSide
+        this.clearOut.x = here.x + cx * 12; this.clearOut.z = here.z + cz * 12; this.clearOut.swerved = true
+        return this.clearOut
+      }
     }
     if (bestPartialScore > -Infinity) {
       if (bestSwerve < 0) this.swerveSide = -this.swerveSide

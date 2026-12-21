@@ -36,6 +36,7 @@ import {
   smoothstep, time, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
@@ -61,10 +62,10 @@ export const FINDS_PER_CAVE = {
   sea: 3,
 } as const
 /**
- * The families a cave is given. Clusters only for now: the geode and the quartz slab are being
- * reworked to the art guide's standard for natural minerals before they are placed (#724).
+ * The families a cave is given. Step 1 on beta placed clusters only; this branch places all three
+ * once the geode and the quartz seam meet the art guide's standard for natural minerals (#724).
  */
-export const FIND_FAMILIES_PLACED: readonly FindFamily[] = ['cluster']
+export const FIND_FAMILIES_PLACED: readonly FindFamily[] = ['cluster', 'geode', 'slab']
 
 /** Least distance (m) between two finds in one cave. */
 export const FIND_SPACING = 7
@@ -101,7 +102,24 @@ export interface CaveFind {
   colour: RGB
   accent: RGB
   seed: number
+  /** Which of the family's three forms (0, 1 or 2). */
+  variant: number
+  /**
+   * The light the rock beside it lets in (CavernRockMesh.occlusion, 1 in the open, lower deep in),
+   * sampled at plan time. A find's colours take it as the rock's do, so it never reads brighter than
+   * the rock it is set in (#724 frames: undarkened finds glared white against darkened rock).
+   */
+  light?: number
+  /**
+   * The rock's own surface round a slab, sampled at plan time: heights along the normal over a
+   * SURFACE_N x SURFACE_N grid spanning +-ext on the slab's bedding axes, so a seam lies flush on
+   * the rock and its edges dip under it rather than standing off a curving wall.
+   */
+  surface?: { ext: number; h: Float32Array }
 }
+
+/** Grid size of a slab's sampled rock surface. */
+const SURFACE_N = 13
 
 /** Mesh data for one level of detail of a cave's finds, in cavern-local coordinates. */
 export interface FindGeometryData {
@@ -211,6 +229,71 @@ function prism(bd: Builder, base: THREE.Vector3, axis: THREE.Vector3, len: numbe
   }
 }
 
+/**
+ * A smooth surface over a rows x cols grid (columns wrapping round when `wrap`), its normals taken
+ * from the grid's own neighbours so the shading is continuous: stone and seams are never faceted
+ * (art guide 3). `flip` turns the normals to the other side (a hollow seen from inside).
+ */
+function gridSurface(
+  bd: Builder, rows: number, cols: number, wrap: boolean,
+  pos: (i: number, j: number) => THREE.Vector3,
+  colourAt: (i: number, j: number) => RGB,
+  attAt: (i: number, j: number) => readonly [number, number, number, number],
+  flip = false,
+): void {
+  const P: THREE.Vector3[][] = []
+  for (let i = 0; i < rows; i++) { const row: THREE.Vector3[] = []; for (let j = 0; j < cols; j++) row.push(pos(i, j)); P.push(row) }
+  const at2 = (i: number, j: number) => P[Math.max(0, Math.min(rows - 1, i))][wrap ? ((j % cols) + cols) % cols : Math.max(0, Math.min(cols - 1, j))]
+  const ids: number[][] = []
+  const du = new THREE.Vector3(), dv = new THREE.Vector3(), n = new THREE.Vector3()
+  for (let i = 0; i < rows; i++) {
+    const row: number[] = []
+    for (let j = 0; j < cols; j++) {
+      du.subVectors(at2(i, j + 1), at2(i, j - 1))
+      dv.subVectors(at2(i + 1, j), at2(i - 1, j))
+      n.crossVectors(du, dv)
+      if (n.lengthSq() < 1e-14) n.set(0, 1, 0)
+      n.normalize()
+      if (flip) n.negate()
+      row.push(bd.vertex(P[i][j], n, colourAt(i, j), attAt(i, j)))
+    }
+    ids.push(row)
+  }
+  const jMax = wrap ? cols : cols - 1
+  for (let i = 0; i + 1 < rows; i++) {
+    for (let j = 0; j < jMax; j++) {
+      const j1 = (j + 1) % cols
+      const a = ids[i][j], b = ids[i][j1], c = ids[i + 1][j], d = ids[i + 1][j1]
+      if (flip) bd.idx.push(a, c, b, b, c, d)
+      else bd.idx.push(a, b, c, b, d, c)
+    }
+  }
+}
+
+/** Smooth periodic noise round a circle (a in radians): a few seeded harmonics, about -1..1. */
+function ringNoise(seed: number, a: number, harmonics = 4): number {
+  const r = rng(seed)
+  let v = 0, norm = 0
+  for (let k = 1; k <= harmonics; k++) {
+    const amp = 1 / k, ph = r() * Math.PI * 2
+    v += Math.sin(a * (k + 1) + ph) * amp; norm += amp
+  }
+  return v / norm
+}
+
+/**
+ * A slab's axes on the rock: `t` along the bedding (level across the wall), `s` across it, `n` out
+ * of the rock. Shared by the plan's surface sampling and the slab's builder.
+ */
+export function slabAxes(nx: number, ny: number, nz: number, twist = 0): { t: THREE.Vector3; s: THREE.Vector3; n: THREE.Vector3 } {
+  const n = new THREE.Vector3(nx, ny, nz).normalize()
+  const ref = Math.abs(n.y) < 0.92 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
+  const t = new THREE.Vector3().crossVectors(ref, n).normalize()
+  if (twist) t.applyAxisAngle(n, twist)
+  const s = new THREE.Vector3().crossVectors(n, t)
+  return { t, s, n }
+}
+
 function buildCluster(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const fr = frameOf(f)
   const rand = rng(f.seed)
@@ -240,117 +323,160 @@ function buildCluster(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   for (const p of lod === 0 ? prisms : prisms.slice(0, 3)) p.build()
 }
 
+/**
+ * The three geode forms (#724, coordinator's standard after the first frames): a broken nodule, a
+ * rough rounded rind with real thickness round a concave hollow you look into, its rim broken and
+ * irregular, lined with crystals growing inward from the hollow's wall, largest and densest at the
+ * back.
+ *  0 amethyst: a deep round hollow, a crust of large points at the back;
+ *  1 agate: a shallow hollow inside broad concentric bands, a fine druse;
+ *  2 split: an oval nodule broken along a jagged rim, medium points.
+ */
+const GEODE_FORMS = [
+  { depth: 0.62, aspect: 1.0, rimAmp: 0.16, rimFreq: 4, pMin: 0.08, pMax: 0.3, density: 1.0, bands: 2 },
+  { depth: 0.36, aspect: 1.15, rimAmp: 0.07, rimFreq: 3, pMin: 0.07, pMax: 0.18, density: 1.6, bands: 5 },
+  { depth: 0.5, aspect: 1.55, rimAmp: 0.24, rimFreq: 7, pMin: 0.06, pMax: 0.2, density: 1.2, bands: 3 },
+] as const
+
 function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const fr = frameOf(f)
   const rand = rng(f.seed)
+  const form = GEODE_FORMS[f.variant % 3]
   const R = f.size
-  const seg = lod === 0 ? 18 : 10
-  // Banded rind: dark weathered outside, then pale chalcedony bands to the lip.
-  const band = lerpRGB(f.colour, WHITE, 0.62)
-  const rindCols = [scaleRGB(STONE, 0.9), scaleRGB(STONE, 1.15), lerpRGB(STONE, band, 0.55), band, lerpRGB(band, f.colour, 0.35)]
-  lathe(bd, fr, [[1.32 * R, -0.05], [1.22 * R, 0.22 * R], [1.08 * R, 0.42 * R], [0.98 * R, 0.52 * R], [0.86 * R, 0.55 * R]], seg,
-    k => rindCols[k], k => [k >= 3 ? 0.35 : 0, 0, 0, 0])
-  // The cup: a hollow lined with crystal, pale at the lip and deepest in colour at its heart.
-  const rings = lod === 0 ? 5 : 3
-  const cup: [number, number][] = []
-  for (let k = 0; k <= rings; k++) {
-    const t = k / rings
-    const ang = t * Math.PI * 0.5
-    cup.push([0.86 * R * Math.cos(ang) + 1e-3, 0.55 * R - 0.42 * R * Math.sin(ang)])
+  const seg = lod === 0 ? 28 : 14
+  const ax = Math.sqrt(form.aspect), az = 1 / ax
+  // The broken rim: its radius and height wander round the circle.
+  const rimR = (a: number) => R * (1 + form.rimAmp * ringNoise(f.seed ^ 0x51, a, form.rimFreq))
+  // The nodule stands well proud of the wall, so the hollow inside it never reaches back to the
+  // wall (#724 frames: the cave rock showed through the bottom of a deep hollow as a black hole).
+  const rimH = (a: number) => R * (0.78 + 0.1 * ringNoise(f.seed ^ 0x93, a, 3))
+  const ang = (j: number) => (j / seg) * Math.PI * 2
+  const ring = (j: number, k: number, h: number) => { const a = ang(j); return at(fr, Math.cos(a) * k * ax, h, Math.sin(a) * k * az) }
+  const stone = scaleRGB(STONE, 0.95)
+  // Agate bands across the broken lip: stone-grey and a muted mineral colour, never chalk white.
+  const bandA = lerpRGB(STONE, f.colour, 0.3)
+  const bandB = lerpRGB(STONE, lerpRGB(f.colour, WHITE, 0.2), 0.6)
+  const deep = lerpRGB(f.colour, scaleRGB(f.colour, 0.45), 0.55)
+  // 1. Rind: a rounded weathered shell from where it meets the wall up to the rim's outer edge.
+  const rindRows = lod === 0 ? 6 : 4
+  gridSurface(bd, rindRows, seg, true, (i, j) => {
+    const t = i / (rindRows - 1), a = ang(j)
+    const k = rimR(a) * (1.42 - 0.34 * Math.sin(t * Math.PI * 0.5))
+    const rough = 1 + 0.035 * ringNoise(f.seed ^ (i * 7919), a * 2, 5)
+    return ring(j, k * rough, -0.06 + (rimH(a) + 0.06) * Math.sin(t * Math.PI * 0.5))
+  }, i => lerpRGB(stone, scaleRGB(STONE, 1.2), i / (rindRows - 1)), () => [0, 0, 0, 0])
+  // 2. Lip: the broken face across the rind's thickness, in agate bands toward the hollow.
+  const lipRows = lod === 0 ? 2 + form.bands : 3
+  gridSurface(bd, lipRows, seg, true, (i, j) => {
+    const t = i / (lipRows - 1), a = ang(j)
+    const k = rimR(a) * (1.08 - 0.22 * t)
+    return ring(j, k, rimH(a) + 0.04 * R * Math.sin(t * Math.PI) - 0.02 * R * t)
+  }, i => (i === 0 ? scaleRGB(STONE, 1.2) : i % 2 ? bandA : bandB), i => [i > 0 ? 0.4 : 0, 0.2, 0.3, 0])
+  // 3. Hollow: a deep uneven bowl seen from inside, pale at the lip, deepest in colour at the back.
+  const holRows = lod === 0 ? 8 : 4
+  const holAt = (i: number, j: number) => {
+    const t = i / (holRows - 1), a = ang(j)
+    const k = rimR(a) * 0.86 * Math.cos(t * Math.PI * 0.5) + 1e-3
+    const wobble = 1 + 0.06 * ringNoise(f.seed ^ (i * 104729), a, 4) * Math.sin(t * Math.PI)
+    return ring(j, k * wobble, rimH(a) - 0.02 * R - Math.min(form.depth, 0.62) * R * Math.sin(t * Math.PI * 0.5))
   }
-  const deep = lerpRGB(f.colour, scaleRGB(f.colour, 0.55), 0.6)
-  lathe(bd, fr, cup, seg, k => lerpRGB(lerpRGB(f.colour, WHITE, 0.25), deep, k / rings), k => [1, k / rings, 0.6, 0.37], true)
+  gridSurface(bd, holRows, seg, true, holAt,
+    (i, j) => lerpRGB(lerpRGB(lerpRGB(f.colour, WHITE, 0.12), deep, i / (holRows - 1)), scaleRGB(deep, 0.7), 0.25 + 0.25 * ringNoise(f.seed ^ (i * 31), ang(j) * 3, 4)),
+    i => [1, 0.3 + 0.7 * (i / (holRows - 1)), 0.6, 0.37], true)
   if (lod === 1) return
-  // Druzy: fine crystal points over the cup, pointing into the hollow toward its centre.
-  const centre = at(fr, 0, 0.5 * R, 0)
-  for (let k = 1; k < rings; k++) {
-    const t = k / rings, ang = t * Math.PI * 0.5
-    const r = 0.86 * R * Math.cos(ang), h = 0.55 * R - 0.42 * R * Math.sin(ang)
-    const n = Math.max(6, Math.round(seg * (0.5 + t)))
-    for (let i = 0; i < n; i++) {
-      const a = (i / n + rand() * 0.3 / n) * Math.PI * 2
-      const p = at(fr, Math.cos(a) * r, h, Math.sin(a) * r)
-      const toward = centre.clone().sub(p).normalize()
-      const height = R * (0.07 + rand() * 0.09), w = height * 0.45
-      const side = new THREE.Vector3().crossVectors(toward, fr.up).normalize()
-      if (side.lengthSq() < 0.5) side.copy(fr.u)
-      const side2 = new THREE.Vector3().crossVectors(toward, side).normalize()
-      const tip = p.clone().addScaledVector(toward, height)
-      const c0 = p.clone().addScaledVector(side, w), c1 = p.clone().addScaledVector(side, -w * 0.5).addScaledVector(side2, w * 0.87)
-      const c2 = p.clone().addScaledVector(side, -w * 0.5).addScaledVector(side2, -w * 0.87)
-      const col = lerpRGB(f.colour, deep, t * 0.8 + rand() * 0.2)
-      const ph = rand()
-      bd.facet(c0, c1, tip, col, [1, t, 1, ph]); bd.facet(c1, c2, tip, col, [1, t, 1, ph]); bd.facet(c2, c0, tip, col, [1, t, 1, ph])
+  // 4. A lining of stubby crystals packed shoulder to shoulder, growing inward from the hollow's
+  //    wall, larger and more crowded the further back they stand (#724 frames: sparse thin needles
+  //    radiating from one point read as a starburst in a bowl, not a druse).
+  const centre = at(fr, 0, rimH(0) - 0.3 * form.depth * R, 0)
+  const jitter = new THREE.Vector3()
+  for (let i = 1; i < holRows - 1; i++) {
+    const t = i / (holRows - 1)
+    for (let j = 0; j < seg; j++) {
+      if (rand() > Math.min(1, (0.5 + 0.5 * t) * form.density)) continue
+      const p = holAt(i + (rand() - 0.5) * 0.8, j + rand() - 0.5)
+      jitter.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.9)
+      const inward = centre.clone().sub(p).normalize().add(jitter).normalize()
+      const len = R * (form.pMin + (form.pMax - form.pMin) * Math.pow(t, 1.2)) * (0.55 + 0.7 * rand())
+      const col = lerpRGB(lerpRGB(f.colour, WHITE, 0.2 * (1 - t)), deep, t * 0.5 + rand() * 0.2)
+      prism(bd, p.clone().addScaledVector(inward, -0.015), inward, len, len * (0.3 + rand() * 0.14), len < 0.12 * R ? 4 : 6, col, rand(), rand() * Math.PI)
     }
   }
 }
 
+/**
+ * The three quartz seam forms (#724, coordinator's standard after the first frames): a seam or band
+ * of milky quartz set flush into the rock, its outline irregular and following the bedding, the
+ * rock lapping over its edges, with fractures and veining inside it. No free edge, no stalk.
+ *  0 band: one long milky band;
+ *  1 stockwork: a narrower band with fine parallel veins running on along the bedding;
+ *  2 lens: a fat lens tinted in the world's mineral colour, banded across its width.
+ */
+const SEAM_FORMS = [
+  { aspect: 4.2, veins: 0, tint: 0.12, bands: 0 },
+  { aspect: 6.0, veins: 4, tint: 0.08, bands: 0 },
+  { aspect: 2.4, veins: 0, tint: 0.45, bands: 4 },
+] as const
+
+/** The sampled rock height (along the slab's normal) at (u, w) on its bedding axes. */
+function surfaceAt(f: CaveFind, u: number, w: number): number {
+  const sf = f.surface
+  if (!sf) return 0
+  const n = SURFACE_N, gx = (u / sf.ext + 1) * 0.5 * (n - 1), gz = (w / sf.ext + 1) * 0.5 * (n - 1)
+  const x0 = Math.max(0, Math.min(n - 2, Math.floor(gx))), z0 = Math.max(0, Math.min(n - 2, Math.floor(gz)))
+  const fx = Math.max(0, Math.min(1, gx - x0)), fz = Math.max(0, Math.min(1, gz - z0))
+  const h = (i: number, j: number) => sf.h[j * n + i]
+  return (h(x0, z0) * (1 - fx) + h(x0 + 1, z0) * fx) * (1 - fz) + (h(x0, z0 + 1) * (1 - fx) + h(x0 + 1, z0 + 1) * fx) * fz
+}
+
 function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
-  const fr = frameOf(f)
   const rand = rng(f.seed)
-  const L = f.size, W = L * (0.32 + rand() * 0.25), T = 0.07 + rand() * 0.07
-  // An irregular convex plate: a stretched polygon with uneven corners.
-  const n = 6 + Math.floor(rand() * 3)
-  const outline: [number, number][] = []
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + (rand() - 0.5) * 0.35
-    const k = 0.82 + rand() * 0.18
-    outline.push([Math.cos(a) * L * 0.5 * k, Math.sin(a) * W * 0.5 * k])
+  const form = SEAM_FORMS[f.variant % 3]
+  const { t, s: across, n } = slabAxes(f.nx, f.ny, f.nz, f.twist)
+  const o = new THREE.Vector3(f.x, f.y, f.z)
+  const L = f.size, W = L / form.aspect
+  // A point on the rock: u along the bedding, w across it, lift off (or under) the rock's surface.
+  const onRock = (u: number, w: number, lift: number) =>
+    o.clone().addScaledVector(t, u).addScaledVector(across, w).addScaledVector(n, surfaceAt(f, u, w) + lift)
+  // Milky quartz is a soft grey-white, not paper white; a little of the world's colour in it.
+  const milky = scaleRGB(lerpRGB(WHITE, f.colour, form.tint), 0.78)
+  const fracture = scaleRGB(milky, 0.62)
+  // Fracture lines across the seam: points within a few centimetres of one are darker.
+  const cracks = Array.from({ length: 2 + Math.floor(rand() * 3) }, () => {
+    const a = (rand() - 0.5) * 1.2 + (rand() < 0.5 ? 0 : Math.PI / 2)
+    return { cu: (rand() - 0.5) * L * 0.7, cw: (rand() - 0.5) * W * 0.6, du: Math.cos(a), dw: Math.sin(a) }
+  })
+  const crackAt = (u: number, w: number) => cracks.reduce((m, c) => Math.min(m, Math.abs(-(u - c.cu) * c.dw + (w - c.cw) * c.du)), Infinity)
+  const rows = lod === 0 ? 7 : 4, cols = lod === 0 ? 36 : 16
+  const edge = (a: number) => 1 + 0.2 * ringNoise(f.seed ^ 0x2f, a, 5)
+  const uw = (i: number, j: number): [number, number, number] => {
+    const r = i / (rows - 1), a = (j / cols) * Math.PI * 2, k = r * edge(a)
+    return [Math.cos(a) * k * L * 0.5, Math.sin(a) * k * W * 0.5, r]
   }
-  // Milky at its heart, its mineral colour toward the edges, as quartz is.
-  const quartz = lerpRGB(f.colour, WHITE, 0.45)
-  const core = lerpRGB(f.colour, WHITE, 0.85)
-  const ph = rand()
-  const face = (k: number) => at(fr, outline[k][0] * 0.93, T, outline[k][1] * 0.93)
-  const rim = (k: number) => at(fr, outline[k][0], T - 0.025, outline[k][1])
-  const foot = (k: number) => at(fr, outline[k][0] * 1.02, -0.06, outline[k][1] * 1.02)
-  // The top is a low faceted crown, not one plane: an inner ring raised and each vertex a little
-  // uneven, so each facet catches a lamp at its own angle; milky at the heart, coloured at the rim
-  // (#724 frames: a single plane read as a flat plate).
-  const edge = lerpRGB(f.colour, WHITE, 0.2)
-  const innerK = 0.55
-  const lift = (k: number) => T + 0.02 + 0.025 * (0.5 + 0.5 * Math.sin(k * 2.3 + ph * 6.28))
-  const inner = outline.map((o, k) => at(fr, o[0] * innerK, lift(k), o[1] * innerK))
-  const mid = at(fr, (rand() - 0.5) * L * 0.08, T + 0.06, (rand() - 0.5) * W * 0.08)
-  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ca: RGB, cb: RGB, cc: RGB, ia: number, ib: number, ic: number, sp: number) => {
-    const nn = _n.subVectors(b, a).cross(_m.subVectors(c, a))
-    if (nn.lengthSq() < 1e-12) return
-    nn.normalize()
-    bd.idx.push(bd.vertex(a, nn, ca, [1, ia, sp, ph]), bd.vertex(b, nn, cb, [1, ib, sp, ph]), bd.vertex(c, nn, cc, [1, ic, sp, ph]))
-  }
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n
-    const sp = ((i * 5 + 1) % 4) / 3
-    tri(mid, inner[j], inner[i], core, core, core, 0.95, 0.75, 0.75, sp)
-    tri(inner[i], inner[j], face(j), core, core, quartz, 0.75, 0.75, 0.35, sp)
-    tri(inner[i], face(j), face(i), core, quartz, quartz, 0.75, 0.35, 0.35, sp)
-    tri(face(i), face(j), rim(j), quartz, quartz, edge, 0.35, 0.35, 0.2, 0.8)
-    tri(face(i), rim(j), rim(i), quartz, edge, edge, 0.35, 0.2, 0.2, 0.8)
-    bd.facet(rim(i), rim(j), foot(j), lerpRGB(edge, STONE, 0.4), [0.6, 0.1, 0.3, ph])
-    bd.facet(rim(i), foot(j), foot(i), lerpRGB(edge, STONE, 0.4), [0.6, 0.1, 0.3, ph])
-  }
-  if (lod === 1) return
-  // Veins: thin quartz threads running out from the plate across the rock, tapering away.
-  // Short, so they lie on the rock: they follow the plane at the slab's middle, and a long one stood
-  // off a curving wall (#724 frames).
-  const veins = 1 + Math.floor(rand() * 2)
-  for (let v = 0; v < veins; v++) {
-    const a = rand() * Math.PI * 2
-    let x = Math.cos(a) * L * 0.4, z = Math.sin(a) * W * 0.4
-    let dir = a
-    const len = L * (0.25 + rand() * 0.25), steps = 4
-    let w = 0.05 + rand() * 0.03
-    for (let s = 0; s < steps; s++) {
-      dir += (rand() - 0.5) * 0.5
-      const nx = x + Math.cos(dir) * len / steps, nz = z + Math.sin(dir) * len / steps
-      const w2 = w * 0.78
-      const px = -Math.sin(dir), pz = Math.cos(dir)
-      const p0 = at(fr, x + px * w, 0.01, z + pz * w), p1 = at(fr, x - px * w, 0.01, z - pz * w)
-      const p2 = at(fr, nx + px * w2, -0.01, nz + pz * w2), p3 = at(fr, nx - px * w2, -0.01, nz - pz * w2)
-      bd.facet(p0, p2, p1, quartz, [1, 0.2, 0.7, ph])
-      bd.facet(p1, p2, p3, quartz, [1, 0.2, 0.7, ph])
-      x = nx; z = nz; w = w2
-    }
+  gridSurface(bd, rows, cols, true, (i, j) => {
+    const [u, w, r] = uw(i, j)
+    // Proud at its heart by 5 cm, its edge a centimetre under the rock, so the rock laps over the
+    // outline only (#724 frames: 1 cm proud and 3 cm under, the rock hid all but a strip).
+    return onRock(u, w, 0.05 - 0.06 * r * r)
+  }, (i, j) => {
+    const [u, w, r] = uw(i, j)
+    let c = crackAt(u, w) < 0.025 + 0.01 * rand() ? fracture : milky
+    if (form.bands) c = lerpRGB(c, lerpRGB(f.colour, WHITE, 0.5), 0.5 + 0.5 * Math.sin((w / W) * Math.PI * form.bands))
+    return lerpRGB(c, lerpRGB(c, STONE, 0.35), Math.max(0, r - 0.85) / 0.15)
+  }, (i, j) => {
+    const [u, w, r] = uw(i, j)
+    return [1, crackAt(u, w) < 0.03 ? 0.15 : 0.8 * (1 - r), 0.45, 0.5]
+  })
+  if (lod === 1 || !form.veins) return
+  // Fine veins running on along the bedding beyond the band's ends, flush on the rock.
+  for (let v = 0; v < form.veins; v++) {
+    const w0 = (v / (form.veins - 1) - 0.5) * W * 0.8
+    const dir = rand() < 0.5 ? -1 : 1
+    const len = L * (0.4 + rand() * 0.5), steps = 10
+    gridSurface(bd, steps + 1, 3, false, (i, j) => {
+      const u = dir * (L * 0.42 + (i / steps) * len)
+      const wid = 0.018 * (1 - (i / steps) * 0.7)
+      return onRock(u, w0 + (rand() - 0.5) * 0.004 + (j - 1) * wid, 0.02 - 0.03 * (i / steps))
+    }, () => milky, () => [1, 0.3, 0.6, 0.5])
   }
 }
 
@@ -358,9 +484,12 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
 export function buildFindGeometry(finds: readonly CaveFind[], lod: 0 | 1): FindGeometryData {
   const bd = new Builder()
   for (const f of finds) {
+    const from = bd.col.length
     if (f.family === 'cluster') buildCluster(bd, f, lod)
     else if (f.family === 'geode') buildGeode(bd, f, lod)
     else buildSlab(bd, f, lod)
+    const k = f.light ?? 1
+    if (k !== 1) for (let i = from; i < bd.col.length; i++) bd.col[i] *= k
   }
   return bd.data()
 }
@@ -376,6 +505,89 @@ function reachesLane(c: CavernPlacement, g: FindGeometryData): boolean {
     if (wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP) return true
   }
   return false
+}
+
+/**
+ * The rock's surface round a slab as heights along its normal on its bedding axes (CaveFind.surface).
+ * Each grid point casts along the normal onto the rock's own triangles that face the seam, taking
+ * the outermost hit, so the seam follows the drawn faces and not a blend of their corners (#724
+ * frames: on the 1 m mesh a vertex blend sat 10 to 20 cm off the faces, burying all but a strip).
+ * A point no triangle covers keeps the inverse-distance blend of the nearest facing vertices.
+ */
+function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; h: Float32Array } {
+  const { t, s, n } = slabAxes(f.nx, f.ny, f.nz, f.twist)
+  const ext = f.size * 1.05
+  const P = rock.positions, I = rock.indices
+  const reach = (ext + 2) * (ext + 2)
+  // Rock vertices in the slab's frame (u, w, along), or null when far away.
+  const frame = new Map<number, [number, number, number] | null>()
+  const at = (v: number): [number, number, number] | null => {
+    let q = frame.get(v)
+    if (q !== undefined) return q
+    const dx = P[v * 3] - f.x, dy = P[v * 3 + 1] - f.y, dz = P[v * 3 + 2] - f.z
+    q = dx * dx + dy * dy + dz * dz > reach ? null
+      : [dx * t.x + dy * t.y + dz * t.z, dx * s.x + dy * s.y + dz * s.z, dx * n.x + dy * n.y + dz * n.z]
+    frame.set(v, q)
+    return q
+  }
+  // Triangles of the seam's own wall: facing the way the seam does, within 0.8 m of its plane.
+  const tris: [number, number, number][][] = []
+  for (let i = 0; i < I.length; i += 3) {
+    const a = at(I[i]), b = at(I[i + 1]), c = at(I[i + 2])
+    if (!a || !b || !c) continue
+    if (Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) > 0.8) continue
+    // Faces within 60 degrees of the seam's plane; the outermost hit below picks the near side.
+    const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+    const fl = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, area)
+    if (fl === 0 || Math.abs(area) / fl < 0.5) continue
+    tris.push([a, b, c])
+  }
+  const near: [number, number, number][] = []
+  for (const [v, q] of frame) {
+    if (!q || Math.abs(q[2]) > 0.6) continue
+    const N = rock.normals, k = v * 3
+    if (N[k] * n.x + N[k + 1] * n.y + N[k + 2] * n.z < 0.6 * Math.hypot(N[k], N[k + 1], N[k + 2])) continue
+    near.push(q)
+  }
+  const h = new Float32Array(SURFACE_N * SURFACE_N)
+  for (let j = 0; j < SURFACE_N; j++) {
+    for (let i = 0; i < SURFACE_N; i++) {
+      const u = (i / (SURFACE_N - 1) * 2 - 1) * ext, w = (j / (SURFACE_N - 1) * 2 - 1) * ext
+      let hit = -Infinity
+      for (const [a, b, c] of tris) {
+        const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        const l1 = ((b[1] - c[1]) * (u - c[0]) + (c[0] - b[0]) * (w - c[1])) / d
+        const l2 = ((c[1] - a[1]) * (u - c[0]) + (a[0] - c[0]) * (w - c[1])) / d
+        const l3 = 1 - l1 - l2
+        if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
+        hit = Math.max(hit, l1 * a[2] + l2 * b[2] + l3 * c[2])
+      }
+      if (hit > -Infinity) { h[j * SURFACE_N + i] = hit; continue }
+      const best: [number, number][] = []
+      for (const q of near) {
+        const dd = Math.hypot(q[0] - u, q[1] - w)
+        if (best.length < 4) best.push([dd, q[2]])
+        else { let worst = 0; for (let k = 1; k < 4; k++) if (best[k][0] > best[worst][0]) worst = k; if (dd < best[worst][0]) best[worst] = [dd, q[2]] }
+      }
+      let num = 0, den = 0
+      for (const [dd, z] of best) { const wgt = 1 / Math.max(0.05, dd) ** 2; num += z * wgt; den += wgt }
+      h[j * SURFACE_N + i] = den > 0 ? num / den : 0
+    }
+  }
+  return { ext, h }
+}
+
+/** The mean light let in (occlusion) of the rock within `r` of a point. */
+function rockLightNear(rock: CavernVolume['rock'], x: number, y: number, z: number, r: number): number {
+  const P = rock.positions
+  let sum = 0, count = 0
+  for (let i = 0, v = 0; i < P.length; i += 3, v++) {
+    const dx = P[i] - x, dy = P[i + 1] - y, dz = P[i + 2] - z
+    if (dx * dx + dy * dy + dz * dz > r * r) continue
+    sum += rock.occlusion[v]; count++
+  }
+  return count ? sum / count : 1
 }
 
 /** How many finds a cave holds (FINDS_PER_CAVE). */
@@ -397,7 +609,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
   const rock = volume.rock
   const n = rock.skin.length
   const want = findCount(c)
-  // The placed families in a seeded order, so a cave holds each in turn.
+  // The placed families in a seeded order, so a cave of three holds one of each.
   const order: FindFamily[] = [...FIND_FAMILIES_PLACED]
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
   const sMin = c.portal + 6
@@ -420,17 +632,22 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)))
       // Where each family is seen best: geodes and slabs on walls at headlight height, clusters
       // high on a wall or hanging from the roof.
-      if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 1.1 && h < 3.4)) continue
-      if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.9 && h < 4.5)) continue
+      // Geodes and seams sit where a driver's lamps reach them (#724 frames: a seam above the beam
+      // hung white against unlit rock).
+      if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 0.8 && h < 2.6)) continue
+      if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.5 && h < 2.2)) continue
       if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < 7) || (ny < -0.55 && h > 3.2))) continue
       if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
       const ci = (colourStart + k) % palette.length
       const size = family === 'cluster' ? 0.9 + rand() * 0.9 : family === 'geode' ? 0.45 + rand() * 0.5 : 0.9 + rand() * 1.1
       const find: CaveFind = {
-        family, x, y, z, nx, ny, nz, size, twist: rand() * Math.PI * 2,
+        family, x, y, z, nx, ny, nz, size, twist: family === 'slab' ? (rand() - 0.5) * 0.5 : rand() * Math.PI * 2,
         colour: palette[ci], accent: palette[(ci + 1 + Math.floor(rand() * 2)) % palette.length], seed: (c.seed ^ (k * 0x9e3779b1) ^ v) >>> 0,
+        variant: Math.floor(rand() * 3),
       }
+      if (family === 'slab') find.surface = sampleSurface(rock, find)
+      find.light = rockLightNear(rock, x, y, z, Math.max(1.5, size))
       // Every drawn vertex, at full detail, out of the lanes and turning rooms.
       if (reachesLane(c, buildFindGeometry([find], 0))) continue
       finds.push(find)
@@ -450,6 +667,11 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   // few hundred triangles a cave the cost is nothing.
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.2, metalness: 0, side: THREE.DoubleSide })
   mat.name = 'cave-finds'
+  // Seams and veins lie within centimetres of the rock; pull the finds a little toward the camera
+  // in depth so a flush surface is not lost to the rock it is set in.
+  mat.polygonOffset = true
+  mat.polygonOffsetFactor = -1
+  mat.polygonOffsetUnits = -2
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.9)
   const col = attribute('color', 'vec3')
@@ -465,7 +687,8 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
     // Each find breathes on its own slow rhythm (art guide 4: a staggered symphony, never in step).
     const breathe = sin(time.mul(0.35).add(phase.mul(6.2832))).mul(0.25).add(0.75)
     const held = inner.mul(0.05).add(0.012).mul(breathe).add(grazing.mul(0.05))
-    return col.mul(held).mul(crystal).mul(fade)
+    // Never fully black in the dark (#715): the same least light as the rock it is set in.
+    return col.mul(held).mul(crystal).mul(fade).add(caveSurfaceMinimumAt(positionWorld))
   })(), vec3(0))
   applyCurve(mat)
   return mat

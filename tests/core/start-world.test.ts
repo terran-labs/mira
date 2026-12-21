@@ -78,7 +78,8 @@ describe('ordinary Alpine world version', () => {
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
     expect(worldSeed.value).toBe(seed)
     const world = encodeWorld()
-    expect(world).toContain('terrain.alpineRelief=4')
+    expect(world).toContain('terrain.alpineRevision=1')
+    expect(world).not.toContain('terrain.alpineRelief=4')
     params.set('sun.dayLength', 0, 'preset')
     applyPlanet('desert', 81, { source: 'preset' })
     expect(params.get('sun.dayLength')?.value).toBe(params.get('sun.dayLength')?.def.default)
@@ -88,7 +89,7 @@ describe('ordinary Alpine world version', () => {
       expect(p.value).toBe(desert.values[id] ?? p.def.default)
     }
     applyStartWorld(new URLSearchParams({ world }), none)
-    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value).toBe(value)
     expect(worldSeed.value).toBe(seed)
   })
 
@@ -186,9 +187,12 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    applyStartWorld(new URLSearchParams({ room, world: twin }), none)
+    expect(twin).toBe(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=1`)
+    const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
+    applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)
-    expect(params.get('terrain.alpineRelief')?.value).toBe(4)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value, id).toBe(value)
+    expect(resumesLegacyAlpineHost(room, seed)).toBe(false)
   })
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
@@ -198,6 +202,12 @@ describe('the world a tab starts on', () => {
   it('draws a fresh seed when nothing names one', () => {
     expect(applyStartWorld(new URLSearchParams(), none, () => 4242).source).toBe('fresh')
     expect(worldSeed.value).toBe(4242)
+  })
+  it('applies the default volcanic recipe on a fresh private room so its invite stays compact for QR', () => {
+    expect(applyStartWorld(new URLSearchParams('room=party-1797807642672'), none, () => 4242).source).toBe('fresh')
+    const encoded = encodeWorld()
+    expect(encoded).not.toContain('sky.aurora=')
+    expect(encoded).not.toContain('weather.fog')
   })
   it('keeps the world across a reload of the clean public address', () => {
     const { source, saved } = applyStartWorld(new URLSearchParams(), session(777), () => 4242)

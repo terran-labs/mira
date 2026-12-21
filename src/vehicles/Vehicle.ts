@@ -7,7 +7,7 @@ import { REY_REST_HEIGHT } from './rey/params'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { fxLuminousEnergy, monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
-import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
+import { clearMushroomTrip, sanctuaryVisit, stepMushroomTrip } from '../world/terrain/sanctuaryVisit'
 import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
@@ -387,7 +387,7 @@ export abstract class Vehicle implements System {
       slow = velocity.x * velocity.x + velocity.z * velocity.z < 9
     }
     sanctuaryVisit.step(dt, inside, slow, phenomenaDelay.value, phenomenaSelector.value)
-    const { effect, strength, elapsed } = sanctuaryVisit
+    const { effect, strength } = sanctuaryVisit
     if (effect === 0 || effect === 4) {
       if (!pos) pos = this.body.translation()
       if (!velocity) velocity = this.body.linvel()
@@ -403,11 +403,27 @@ export abstract class Vehicle implements System {
         this.body.addTorque(fv, true)
       }
     }
-    if (effect === 1) {
+  }
+
+  private stepTripEffects(dt: number, knownPos?: { x: number; y: number; z: number } | null) {
+    let paintStrength = 0
+    let paintHue = 0
+    if (this.isLocal && monumentPhenomena.value) {
+      this.stepSanctuary(dt, knownPos)
+      if (sanctuaryVisit.effect === 1 && sanctuaryVisit.strength > 0) {
+        paintStrength = sanctuaryVisit.strength
+        paintHue = (sanctuaryVisit.elapsed * 0.12) % 1
+      }
+    }
+    const trip = stepMushroomTrip(this.body.handle, dt, this.isLocal)
+    if (trip && trip.strength > paintStrength) {
+      paintStrength = trip.strength
+      paintHue = (trip.elapsed * 0.35) % 1
+    }
+    if (paintStrength > 0) {
       const { body, accent } = this.colors
-      const hue = (elapsed * 0.12) % 1
-      const bodyTint = this.sanctuaryColor.setHSL(hue, 0.84, 0.5).lerp(this.liveColors.body.set(body), 1 - strength).getHex()
-      const accentTint = this.sanctuaryColor.setHSL((hue + 0.3) % 1, 0.95, 0.65).lerp(this.liveColors.accent.set(accent), 1 - strength).getHex()
+      const bodyTint = this.sanctuaryColor.setHSL(paintHue, 0.84, 0.5).lerp(this.liveColors.body.set(body), 1 - paintStrength).getHex()
+      const accentTint = this.sanctuaryColor.setHSL((paintHue + 0.3) % 1, 0.95, 0.65).lerp(this.liveColors.accent.set(accent), 1 - paintStrength).getHex()
       this.setColors(bodyTint, accentTint)
       this.colors.body = body
       this.colors.accent = accent
@@ -599,11 +615,7 @@ export abstract class Vehicle implements System {
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt,this.stepPos,this.stepRot,kinematic)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,this.stepPos,kinematic,this.stepRot,this.bodyMass())
-    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, this.stepPos)
-    else if (this.sanctuaryPainted) {
-      this.setColors(this.colors.body, this.colors.accent)
-      this.sanctuaryPainted = false
-    }
+    this.stepTripEffects(dt, this.stepPos)
     if(this.lavaDepth>0 && 'inLiquid' in this)(this as unknown as {inLiquid:boolean}).inLiquid=true
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
     // the integrator. A force, never a velocity write: buggies integrate their own accelerations.
@@ -1293,6 +1305,8 @@ export abstract class Vehicle implements System {
    */
   detach(): void {
     if (this.detached) return
+    clearMushroomTrip(this.body.handle)
+    this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null
@@ -1304,6 +1318,8 @@ export abstract class Vehicle implements System {
 
   dispose(): void {
     activeVehicles.delete(this)
+    clearMushroomTrip(this.body.handle)
+    this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null

@@ -102,8 +102,8 @@ export const dustSprite: Sprite = (p, seed, age, octaves, life, pLen) => {
     })
     return bf
   })()
-  const puffAlpha = body.mul(mix(float(0.32), float(1.0), wisp)).mul(n01.mul(0.52).add(0.56)).mul(bottomSoft).mul(0.62)
-  const shade = n.mul(0.22).add(0.96).clamp(0.74, 1.16)
+  const puffAlpha = body.mul(mix(float(0.32), float(1.0), wisp)).mul(n01.mul(0.52).add(0.56)).mul(bottomSoft).mul(0.58)
+  const shade = n.mul(0.18).add(0.88).clamp(0.70, 1.04)
   return { rgb: vec3(shade), alpha: puffAlpha }
 }
 

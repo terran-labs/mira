@@ -49,7 +49,8 @@ for (const name of (process.env.HUD_VIEWS ?? 'desktop,4k,phone,landscape').split
     const page = await browser.newPage(view.page)
     // The lobby's version beside the gear.
     await page.goto(`${base}?room=hud-${name}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 }); await page.waitForTimeout(1500)
     await crop(page, '.lobby-gear-dock', `${out}/${name}-lobby-version.png`)
     console.log(`${name}: lobby version "${await page.locator('[data-lobby-version]').innerText()}"`)

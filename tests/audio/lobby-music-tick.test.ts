@@ -49,7 +49,8 @@ describe('#505 pre-entry lobby music tick and ambient score', () => {
     fake.isPreEntry = () => true
     fake.holdDraws = false
     fake.startupFrames = 0
-    fake.quality = { isLoading: false }
+    const finishLobbyLoad = vi.fn(() => { fake.quality.isLoading = false })
+    fake.quality = { isLoading: true, finishLobbyLoad } as unknown as { isLoading: boolean }
     fake.startupWarm = false
     fake.last = nowMs
     fake.paused = false
@@ -57,8 +58,11 @@ describe('#505 pre-entry lobby music tick and ambient score', () => {
     fake.lobbyUpdateSystems = [{ lobbyUpdate: lobbySpy }]
     fake.step = () => { fixedSpy(); updateSpy(); renderSpy() }
 
-    // First frame fires immediately; rapid 60 Hz frames inside 66 ms do not double-tick.
+    // First frame fires immediately; clears startup loading without stepping world simulation (#745).
     fake.frame()
+    expect(finishLobbyLoad).toHaveBeenCalledTimes(1)
+    expect(fake.quality.isLoading).toBe(false)
+    expect(fake.canvas.style.visibility).toBe('hidden')
     expect(lobbySpy).toHaveBeenCalledTimes(1)
     nowMs += 16
     fake.frame()

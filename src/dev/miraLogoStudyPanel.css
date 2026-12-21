@@ -33,7 +33,8 @@
 }
 
 .mira-logo-study :is(button, input, select) { font: inherit; }
-.mira-logo-study :is(button, input, select):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-logo-study :is(button:not(.card-close), input, select):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-logo-study button.card-close:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
 .mira-logo-study [hidden] { display: none !important; }
 .mira-logo-study .liquid-glass { min-height: 44px; padding-inline: 12px; }
 .mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { cursor: grab; }

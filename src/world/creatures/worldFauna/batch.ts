@@ -14,15 +14,6 @@
  */
 import * as THREE from 'three/webgpu'
 
-export interface ShieldEllipsoid {
-  offsetX: number
-  offsetY: number
-  rx: number
-  ry: number
-  rz: number
-  radius: number
-}
-
 interface Part {
   anchor: THREE.Object3D
   glossy: boolean
@@ -42,6 +33,16 @@ interface Animal {
 }
 
 const IDENTITY = new THREE.Matrix4()
+
+/** Full-pose bounding ellipsoid in an animal's heading frame (+X forward, +Y up, +Z right), world metres. */
+export interface ShieldEllipsoid {
+  offsetX: number
+  offsetY: number
+  rx: number
+  ry: number
+  rz: number
+  radius: number
+}
 
 function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
   let totalVerts = 0, totalIndices = 0
@@ -272,6 +273,7 @@ export class FaunaBatch {
       ry *= maxQ ** (step * uy)
       rz *= maxQ ** (step * uz)
     }
+    // Exact final safety pass so zero vertices can ever exceed 1.0 before adding the visible margin.
     const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
     let finalQ = 1
     for (let i = 0; i < samples.length; i += 3) {
@@ -286,6 +288,7 @@ export class FaunaBatch {
     rx = rx * k + pad
     ry = ry * k + pad
     rz = rz * k + pad
+    // Keep horizontal quadrupeds sleeker than a vertical egg when body length rivals height.
     if (hx >= hy * 0.8) rx = Math.max(rx, ry * 1.04)
     const radius = Math.max(rx * 0.85, rz + 0.12)
     return { offsetX, offsetY, rx, ry, rz, radius }

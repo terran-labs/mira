@@ -216,7 +216,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   pointer-events: auto;
 }
 .mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:hover, :focus-visible) { opacity: 1; }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
 .lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
 .lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock.is-open .lobby-quick-controls,

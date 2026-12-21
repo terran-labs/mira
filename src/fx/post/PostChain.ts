@@ -1,7 +1,7 @@
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
-import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
+import { localMushroomTrip, sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
@@ -62,7 +62,6 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { SIERRA_CLOUD_FILL } from './cloudLook'
 import { CLOUD_SUN_HDR_CEIL, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -74,7 +73,7 @@ import { taau } from './TAAUNode'
 import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
-import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds'
+import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
@@ -326,6 +325,8 @@ export const STRATA_THIN = 0.40, STRATA_SOLID = 0.68
  * starts to dim it.
  */
 export const SUN_TAPS = 16, SUN_PROBE = 0.012
+/** Where the sun probe's two texels are read (#792): the disc as seen through cloud, and as the depth alone sees it. */
+export const SUN_PROBE_SEEN_U = 0.25, SUN_PROBE_DEPTH_U = 0.75
 /** Maximum filter reach relative to screen height (8 pixels at 900p). */
 const FOCUS_RADIUS = 8 / 900
 /** Bilinear pair for the adjacent 4 and 1 lobes of a binomial filter. */
@@ -623,6 +624,8 @@ export class PostChain {
     invScreenSize: uniform(new THREE.Vector2(1 / 1920, 1 / 1080)),
     xray: uniform(0),
     sanctuaryFlash: uniform(0),
+    /** Mushroom-contact psychedelic trip (strength 0..1, continuous elapsed seconds) (#801). */
+    mushroomTrip: uniform(new THREE.Vector2(0, 0)),
     sunUv: uniform(new THREE.Vector2(0.5, 0.3)),
     sunVis: uniform(0),
     bloom: uniform(0.5),
@@ -1157,6 +1160,7 @@ export class PostChain {
     } else {
       u.sanctuaryFlash.value = 0
     }
+    ;(u.mushroomTrip.value as THREE.Vector2).set(this.covered ? 0 : localMushroomTrip.strength, localMushroomTrip.elapsed)
     // The shaft passes cost nothing while the sun is out of view: their stale contents are
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
     const built = b
@@ -2442,29 +2446,20 @@ export class PostChain {
     // one skyBankFactor expansion instead of duplicating the fog-bank shader in two passes.
     const skyBanks = (this.sun as SunSource).fogLayers
     const cloudStages: Array<(inHdr: N, ctx: HdrPixelCtx, opacity?: N) => N> = backdrop ? [] : hdrStages
-    const edgeSky = inlineCloud ? this.sky : null
+    const edgeSky = inlineCloud && backdrop ? this.sky : null
     const compositeAtmosphere = (inHdr: N, rawCloud: N, bankShare: N, ctx: HdrPixelCtx, opacity?: N): N => {
       const cloud = edgeSky ? vec4(rawCloud).toVar() : rawCloud
       if (edgeSky) {
         const daylight = edgeSky.cloudGlacialDaylight
-        const sheets = edgeSky.cloudGlacialSheets
-        const enabled = backdrop ? daylight : sheets
-        // Reuse clear depth on both composites. The cloud keeps its original alpha,
-        // so the sun and silhouettes still attenuate through the same path.
-        If(enabled.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
+        // Reuse clear depth on the backdrop composite so thin Alpine cloud edges blend cleanly
+        // into the rendered sky without overriding the 3D volume with 2D white sheets (#800).
+        If(daylight.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
           .and(ctx.hasDepth.greaterThan(0.5)).and(ctx.d0.equal(1)), () => {
           ctx.ensureRay()
           const peak = max(inHdr.r, max(inHdr.g, inHdr.b)).toVar()
           If(peak.lessThanEqual(CLOUD_SUN_HDR_CEIL).and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
             const diffuse = inHdr.mul(cloud.a).toVar()
-            if (backdrop) cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
-            If(sheets.greaterThan(0.001), () => {
-              const look = SIERRA_CLOUD_FILL
-              const core = smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, cloud.a)
-              const lit = vec3(...look.cream).mul(peak.mul(look.sheetWhiteScale)).mul(cloud.a)
-              const scattered = mix(diffuse, max(diffuse, lit), core)
-              cloud.rgb.assign(mix(cloud.rgb, max(cloud.rgb, scattered), sheets))
-            })
+            cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
           })
         })
       }
@@ -2480,11 +2475,10 @@ export class PostChain {
       const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const vis = ctx.vis
         const cloud = vec4(0).toVar()
-        // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
+        // Skip full-res cloud bilateral upsample while clouds are off or submerged underwater.
         if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
-          const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          cloud.assign(layers.mul(vis.mul(u.cloudActive)))
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          cloud.assign(deck.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
         const weights = skyBanks.openBank!.input.weights
@@ -2534,9 +2528,8 @@ export class PostChain {
         const result = vec3(opacity ? vec3(0) : inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
-          const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          const cloud = layers.mul(vis.mul(u.cloudActive)).toVar()
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          const cloud = deck.mul(vis.mul(u.cloudActive)).toVar()
           result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result
@@ -2977,8 +2970,9 @@ export class PostChain {
           .mul(sunProbeCloudOpen(dome, strataDome ? STRATA_THIN : CLOUD_THIN, strataDome ? STRATA_SOLID : CLOUD_SOLID))
       }
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
-      // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
-      // sunflower points over the disc via a TSL Loop (#151, #445).
+      // in-air HDR sun light (gba), once a frame in a 2x1 pass: reads full-res depth at SUN_TAPS
+      // sunflower points over the disc via a TSL Loop (#151, #445). The second texel is the disc as
+      // the depth alone sees it, terrain and objects over it but not cloud, for the glare (#792).
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
         const invAspect = u.invAspect
@@ -2988,27 +2982,39 @@ export class PostChain {
           const a = fi.mul(2.39996323).toVar()
           sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(cos(a).mul(r)), sin(a).mul(r)))).level(float(0)).r, 0.99995, 20000))
         })
-        const seenVal: N = sum.mul(1 / SUN_TAPS).mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
-        if (!flareOn) return vec4(seenVal, 0, 0, 1)
-        const stepU = invAspect.mul(SUN_PROBE * 0.5)
-        const stepV = float(SUN_PROBE * 0.5)
-        const rawSun = max(
-          max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
-          max(
-            max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
-            color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
-          ),
-        )
-        // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
-        // into this 1x1 pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
-        const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
-        const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
-        return vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b)
+        const depthSeen = sum.mul(1 / SUN_TAPS).toVar()
+        const out = vec4(depthSeen, 0, 0, 1).toVar()
+        If(screenCoordinate.x.lessThan(1), () => {
+          const seenVal: N = depthSeen.mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
+          if (!flareOn) {
+            out.assign(vec4(seenVal, 0, 0, 1))
+            return
+          }
+          const stepU = invAspect.mul(SUN_PROBE * 0.5)
+          const stepV = float(SUN_PROBE * 0.5)
+          const rawSun = max(
+            max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
+            max(
+              max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
+              color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
+            ),
+          )
+          // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
+          // into this probe pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
+          const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
+          const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
+          out.assign(vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b))
+        })
+        return out
       })
-      const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
+      const sunSeenTex: N = rtt(sunSeen(), 2, 1, { type: THREE.HalfFloatType, depthBuffer: false })
       disposables.push(sunSeenTex)
       sunSeenRef = sunSeenTex
-      const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
+      const sunProbe = sunSeenTex.sample(vec2(SUN_PROBE_SEEN_U, 0.5))
+      // The disc as the depth sees it, for the glare (#792): cloud already takes the sun's glow away where
+      // it covers it (the dome's own subtraction, the volume's transmittance), so a glare that also answered
+      // to cloud took it twice and dug a dark well round a sun hidden in solid cloud.
+      const sunDepthSeen = sunSeenTex.sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).r
 
       let maskTex: N = null
       let raysTex: N = null
@@ -3154,7 +3160,7 @@ export class PostChain {
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const at = ctx.p
-              const glareRaw = u.glare.mul(float(1).sub(seenSun)).mul(inAir).toVar()
+              const glareRaw = u.glare.mul(float(1).sub(sunDepthSeen)).mul(inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
               let cosSun: N = null
               let reworkInCone: N = null
@@ -3565,6 +3571,30 @@ export class PostChain {
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
         cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
       })
+      If(u.mushroomTrip.x.greaterThan(0), () => {
+        const s = u.mushroomTrip.x
+        const phase = u.mushroomTrip.y
+        const q = p.sub(0.5).mul(vec2(max(u.aspect, 1), 1)).toVar()
+        const r = length(q).toVar()
+        const wave = sin(r.mul(5.2).sub(phase.mul(2.6))).mul(0.28).add(sin(p.x.add(p.y).mul(4.2).add(phase.mul(1.8))).mul(0.2))
+        const angle = phase.mul(1.55).add(wave).mul(s)
+        const ca = cos(angle)
+        const sa = sin(angle)
+        const avg = cX.x.add(cX.y).add(cX.z).mul(1 / 3)
+        const crossKC = vec3(cX.z.sub(cX.y), cX.x.sub(cX.z), cX.y.sub(cX.x)).mul(0.57735027)
+        const cRot = cX.mul(ca).add(crossKC.mul(sa)).add(vec3(avg).mul(float(1).sub(ca)))
+        const cSat = clamp(mix(vec3(lum), cRot, float(1).add(s.mul(0.65))), 0, 1)
+        const edge = clamp(fwidth(lum).mul(5.5), 0, 1)
+        const rim = smoothstep(0.26, 0.85, r)
+        const prismPhase = phase.mul(2.1).add(r.mul(3.6))
+        const prism = vec3(
+          cos(prismPhase),
+          cos(prismPhase.add(2.0943951)),
+          cos(prismPhase.add(4.1887902)),
+        ).mul(0.5).add(0.5)
+        const cTrip = clamp(cSat.add(prism.mul(edge.mul(0.3).add(rim.mul(0.16))).mul(s)), 0, 1)
+        cX.assign(mix(cX, cTrip, s))
+      })
       // Skip vignette coordinate/radius math when vignette is off, and skip sqrt+smoothstep inside 0.32 radius.
       If(u.vignette.greaterThan(0.001), () => {
         if (useF16) {
@@ -3606,8 +3636,8 @@ export class PostChain {
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
-    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
-    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
+    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
+    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
     // In flatMode, composeFlatGlass outputs `out` bit-identically when bounds are empty.
     // Reuse its pipeline so we skip compiling a duplicate ~170 KB PostChain composite shader.
     const reuseFlat = Boolean(glass?.flatMode && !debug)

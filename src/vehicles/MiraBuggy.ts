@@ -1637,7 +1637,7 @@ export class MiraBuggy extends Vehicle {
       }
       const friction =
         traction * 13 * lerp(0.5, 1, this.hitCompress[i]) * Math.max(1, (20 - hitVel.length()) * 0.25) *
-        gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z)
+        gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
       // Vector3.Min against (1000, 1000, 1000): an upper clamp only, as in the source.
       const fx = Math.min(-hitVel.x * friction, 1000) // Sideslip
       const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) // Motor
@@ -2112,7 +2112,7 @@ export class MiraBuggy extends Vehicle {
       mu = Math.min(mu, lerp(mu, floor, broadside))
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
-    const cap = load === 0 ? 0 : mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z)
+    const cap = load === 0 ? 0 : mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
     const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose && !this.serviceBrake ? this.regenForce * this.wheelShare : Infinity
     let sliding: boolean

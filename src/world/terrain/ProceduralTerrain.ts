@@ -51,6 +51,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
 import { insetHoleCells, insetRoofAt } from './terrainInsets'
+import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
@@ -171,6 +172,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly surfaceQuery: SurfaceInput = {
     look: 0, slope: 0, height: 0, sea: 0, lavaSea: false,
     snowHeight: 1e6, volcanic: 0, roadDist: 1e6, madeRoad: true, padDist: Infinity,
+    alpineRev: 0, zoneTop: 0,
   }
   private meshes: TerrainMeshes
   /** The last render quality request, re-applied when the meshes are rebuilt or capture far-object reach changes. */
@@ -668,6 +670,8 @@ export class ProceduralTerrain implements Terrain {
         this.seabed.interact(otherBodies[i], dt)
         this.benthic.interact(otherBodies[i], dt)
       }
+    } else {
+      this.grottos.checkColliderContacts(f.player.body, otherBodies)
     }
     otherBodies.length = 0
   }
@@ -745,6 +749,11 @@ export class ProceduralTerrain implements Terrain {
     return this.data.settings.look
   }
 
+  /** Alpine terrain revision (`terrain.alpineRevision`), used to match Sierra meadow dust and surfaces (#794). */
+  alpineRevision(): number {
+    return alpineRevision(this.data.settings)
+  }
+
   isFreshwaterSea(): boolean {
     return hasGlacialBasin(this.data)
   }
@@ -816,6 +825,9 @@ export class ProceduralTerrain implements Terrain {
       q.waterDepth = 0
     }
     q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
+    const rev = alpineRevision(data.settings)
+    q.alpineRev = rev
+    q.zoneTop = look === 2 && rev >= 1 ? zoneTop(data) : 0
     return classifySurface(q)
   }
 
@@ -1194,6 +1206,16 @@ export class ProceduralTerrain implements Terrain {
 
   isInsideCavernAt(x: number, y: number, z: number): boolean {
     return nearCavern(this.data, x, z, 0, y)
+  }
+
+  /** See Terrain.isInsideEnclosureAt: caverns of every kind and spring hoods (#724). */
+  isInsideEnclosureAt(x: number, y: number, z: number): boolean {
+    return insideEnclosureAt(this.data, x, y, z)
+  }
+
+  /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
+  groundAt(x: number, y: number, z: number): SurfaceKind {
+    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
   }
 
   renderHeightAt(x: number, z: number): number {

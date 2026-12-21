@@ -203,7 +203,7 @@ it('intercepts a live mid-air laser bolt on the entry side of the tight shell fa
   expect(absorbCreatureShieldShot(state, doe, 0.8, 0.9, 3.0, 120, 0, 0, 1 / 60, 21)).toBe(false)
 })
 
-it('fully encompasses every shielded land and freshwater species including buck antlers with zero protruding vertices (#797)', () => {
+it('fully encompasses every shielded land and freshwater species including buck antlers, raised heads, ears, and tails with zero protruding vertices (#797)', () => {
   const terrain = generateTerrain(373048, {
     ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
   })
@@ -219,6 +219,8 @@ it('fully encompasses every shielded land and freshwater species including buck 
   ]
 
   try {
+    // Advance across multiple timestamps (walking, standing, gazing) and check every live
+    // near-detail skinned mesh vertex against that animal's fitted protective Zorb ellipsoid.
     const sampleTimes = [0.5, 4.0, 11.5, 22.0]
     let checkedSpecies = 0
     for (const name of speciesNames) {
@@ -228,11 +230,13 @@ it('fully encompasses every shielded land and freshwater species including buck 
         { offsetX: number; offsetY: number; rx: number; ry: number; rz: number; radius: number } | undefined
       expect(bounds, `${name} must have fitted shieldBounds`).toBeDefined()
       expect(Number.isFinite(bounds!.offsetX + bounds!.offsetY + bounds!.rx + bounds!.ry + bounds!.rz + bounds!.radius)).toBe(true)
+      // Comfortable full-enclosure bounds without becoming an oversized globe.
       expect(bounds!.rx).toBeGreaterThan(0.18)
       expect(bounds!.ry).toBeGreaterThan(0.16)
       expect(bounds!.rz).toBeGreaterThan(0.14)
       expect(Math.max(bounds!.rx, bounds!.ry, bounds!.rz)).toBeLessThan(2.5)
 
+      // Collect the near-detail skinned meshes whose skeleton bones descend from `root`.
       const nearMeshes: THREE.SkinnedMesh[] = []
       const rootSet = new Set<THREE.Object3D>()
       root!.traverse(o => rootSet.add(o))
@@ -241,6 +245,7 @@ it('fully encompasses every shielded land and freshwater species including buck 
         if (!obj.skeleton.bones.some(b => rootSet.has(b))) return
         nearMeshes.push(obj)
       })
+      // Level 0 (near) meshes are added first (fur, optional polished); test the first two (or all at level 0).
       expect(nearMeshes.length, `${name} should have skinned meshes`).toBeGreaterThan(0)
 
       let maxNormSq = 0
@@ -255,6 +260,7 @@ it('fully encompasses every shielded land and freshwater species including buck 
 
       for (const t of sampleTimes) {
         now = 1_800_000_000 + t
+        // Position camera close to this animal so it renders at LOD 0 (near) and is visible.
         animals.update(t)
         camera.position.set(root!.position.x + 1.5, root!.position.y + 0.8, root!.position.z + 1.5)
         animals.update(t + 0.05)
@@ -296,6 +302,8 @@ it('fully encompasses every shielded land and freshwater species including buck 
     }
     expect(checkedSpecies).toBe(speciesNames.length)
 
+    // Verify buck's shield strictly reaches well above antler crown (buck top > 1.85 m) and
+    // triggers cleanly on physical contact with matching rendered ellipsoid scale.
     const buck = scene.getObjectByName('Mule deer buck')!
     const buckBounds = buck.userData.shieldBounds as { offsetX: number; offsetY: number; rx: number; ry: number; rz: number }
     expect(buckBounds.offsetY + buckBounds.ry).toBeGreaterThan(1.9)

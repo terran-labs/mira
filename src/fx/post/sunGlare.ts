@@ -2,8 +2,11 @@
  * How the sun glare and the lens flare read cloud over the sun's disc (issue 495).
  *
  * The glare darkens the frame round a sun whose disc is covered, by the share of the disc the
- * probe does not see (PostChain.ts sunSeen, post.sunGlare). The probe reads depth over the disc
- * and the cloud at the sun. It must read the cloud by how covered the disc looks: thin cloud
+ * probe's depth does not see (PostChain.ts sunSeen, post.sunGlare): terrain and objects, not cloud.
+ * Cloud already takes the sun's glow where it covers the disc (the dome's own subtraction and the
+ * volume's transmittance), and a glare that answered to it too dug a dark well round a sun hidden
+ * in solid cloud (#792). The lens flare reads the depth and the cloud at the sun. It must read the
+ * cloud by how covered the disc looks: thin cloud
  * veils a sun that still shows (cloudStrata.ts caps a thin layer at THIN_LAYER_CAP for exactly
  * that), and only cloud that looks solid takes the disc away.
  *

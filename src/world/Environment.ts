@@ -899,7 +899,8 @@ export function createEnvironment(
   const syncCloudShadow = () => {
     weatherMap.ensureResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
-    const lowDeckShare = (1 - (cloudSky.glacialSheets ?? 0)) * cloudVolumeShare
+    // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
+    const lowDeckShare = cloudVolumeShare
     f.setting = weatherCloudShadows.value * lowDeckShare
     if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
@@ -1092,13 +1093,15 @@ export function createEnvironment(
     const worldData = (_terrain as Terrain & { data?: Pick<TerrainData, 'heights' | 'settings'> }).data
     cloudSky.glacialDaylight = clouds.atmosphere > 0 && worldData?.settings && usesGlacialDaylight(worldData)
       ? smoothstep(0.06, 0.40, sun[1]) : 0
-    cloudSky.glacialSheets = sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
-    const deckBase = postCloudBase.value * (0.5 + clouds.elevation)
-    // Transition only after the fair-weather deck has thinned and below its approach.
-    fairDomeShare = smoothstep(0.84, 1, cloudSky.glacialSheets)
-      * (1 - smoothstep(deckBase * 0.45, deckBase * 0.85, camera.y))
+    // Keep true 3D volumetric clouds active across all altitudes on fair Alpine (#800): never
+    // zero out the volumetric deck with glacialSheets or force the flat 2D sky dome back on.
+    // Flat dome tiers (Minimal/Low/Medium, !volumetricClouds) still use soft Sierra dome sheets.
+    cloudSky.glacialSheets = 0
+    fairDomeShare = 0
     sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
-    sky.cloudGlacialSheets.value = cloudSky.glacialSheets
+    sky.cloudGlacialSheets.value = volumetricClouds
+      ? 0
+      : sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
     setWorldLowest(worldLowest)
     atmoLive.groundRadius = atmoLive.radius
@@ -1988,6 +1991,9 @@ export function createEnvironment(
     setVolumetricCloudsActive(active, volumeShare = Number(active)) {
       sky.cloudLayerVisible = !active
       sky.cloudDomeBlend = 1 - volumeShare
+      sky.cloudGlacialSheets.value = active
+        ? 0
+        : sierraCloudSheets(cloudSky.glacialDaylight ?? 0, clouds.coverage, clouds.density, storminess.value)
       const nextShare = active ? volumeShare : 1
       if (active === volumetricClouds && nextShare === cloudVolumeShare) return
       volumetricClouds = active

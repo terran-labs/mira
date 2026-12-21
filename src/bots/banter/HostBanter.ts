@@ -19,6 +19,7 @@ import { GrappleRideDirector } from '../play/GrappleRide'
 import { SkyTowDirector } from '../play/SkyTow'
 import { SolarCampfireDirector, type SolarCampfireHost } from '../play/SolarCampfire'
 import { HoverPodBreach } from '../play/HoverPodBreach'
+import { WildlifeWatchDirector, type WildlifeWatchSighting } from '../play/WildlifeWatch'
 import { createHovercraftPilot } from '../pilot/hovercraft'
 import { botsPodBreach } from '../params'
 import { hoverSubMode } from '../../../shared/previewParams'
@@ -130,6 +131,8 @@ export class HostBanter implements System {
   solarCampfire: SolarCampfireDirector | null = null
   /** Hovercraft bots breaching together (play/HoverPodBreach.ts, issue 455). */
   podBreach: HoverPodBreach | null = null
+  /** Bots peacefully pausing at a respectful distance to watch native wildlife (#795). */
+  wildlifeWatch: WildlifeWatchDirector | null = null
   readonly structures = new StructurePlay()
   /** Periodic cavern hangout director owned by StructurePlay (#516). */
   get cavernHangout() { return this.structures.cavernHangout }
@@ -154,7 +157,7 @@ export class HostBanter implements System {
     private readonly environment?: { readonly hour: number },
     private readonly onLine?: (bot: number, name: string, text: string) => void,
   ) {
-    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear(); this.creatureLines.clear() })
+    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear(); this.creatureLines.clear(); this.wildlifeWatch?.clear() })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       if (line.bot || line.system || !this.syncHost()) return
@@ -171,6 +174,7 @@ export class HostBanter implements System {
     this.creatureLines.clear()
     this.structures.clear()
     this.solarCampfire?.dispose(); this.solarCampfire = null
+    this.wildlifeWatch?.dispose(); this.wildlifeWatch = null
     this.skyTow?.dispose(); this.skyTow = null
     this.podBreach?.dispose(); this.podBreach = null
     this.grappleRide?.dispose(); this.grappleRide = null
@@ -237,7 +241,7 @@ export class HostBanter implements System {
         return ids
       },
       playerCord: (id) => net.bungee?.cordOf(id) ?? null,
-    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => (this.skyTow?.isTarget(bot) ?? false) || (this.solarCampfire?.hasBot(bot) ?? false))
+    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => (this.skyTow?.isTarget(bot) ?? false) || (this.solarCampfire?.hasBot(bot) ?? false) || (this.wildlifeWatch?.hasBot(bot) ?? false))
     this.rescue.update(elapsed)
     this.sample(elapsed)
     if (!this.play) {
@@ -337,6 +341,15 @@ export class HostBanter implements System {
       sayTemplate: (botId, template, ctx, exempt) => this.director?.sayTemplate(botId, template, ctx, exempt) ?? false,
     }, { seed: `${this.net.id}:${Date.now()}` })
     this.solarCampfire.update()
+    this.wildlifeWatch ??= new WildlifeWatchDirector({
+      now: () => this.game.time,
+      explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some((b) => b.raceGoal),
+      bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, brain: b, vehicle: b.vehicle })),
+      terrain: this.terrain,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      say: (sighting) => this.speakWildlifeWatch(sighting),
+    }, `${this.net.id}:${Date.now()}`)
+    this.wildlifeWatch.update()
     if (this.director && this.waiting) {
       if (this.botViews.length) {
         for (const line of net.chat.lines) {
@@ -360,6 +373,19 @@ export class HostBanter implements System {
     if (event.kind === 'sighting' && !terrainSightline(this.terrain, vehicle.body.translation(), event.position)) return false
     return this.creatureLines.announce(this.game.time, event, location,
       (key, context) => director.sayEvent(BOT_ID_BASE + index, key, context))
+  }
+
+  private speakWildlifeWatch(sighting: WildlifeWatchSighting): boolean {
+    const director = this.director
+    if (!director || !this.net.connected || !this.net.isHost || this.net.hostTerm !== this.term
+      || this.net.mode !== MODE_EXPLORE || !chatOn.value || !director.chatterOn) return false
+    const vehicle = this.bots.brainList[sighting.botId - BOT_ID_BASE]?.vehicle
+    if (!vehicle || !vehicle.body.isValid()) return false
+    const location = creatureLocation(sighting.position, this.terrain.spawnPoint(0).position, this.terrain.wrapSize)
+    if (!location || !Number.isFinite(sighting.position.y)) return false
+    if (!terrainSightline(this.terrain, vehicle.body.translation(), sighting.position)) return false
+    return this.creatureLines.announceWildlife(this.game.time, sighting.creatureId, sighting.label, location,
+      (key, context) => director.sayEvent(sighting.botId, key, context))
   }
 
   dispose(): void { this.unsubscribe(); this.clearHost() }

@@ -4,11 +4,13 @@ import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
   mapBots, mapCutaway, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
-  mapSurfBreaks, mapTag, mapWhaleSharks, mapZorb, showLandmark, surfaceIds, surfaceSelection,
+  mapSurfBreaks, mapTag, mapWhaleSharks, mapWildlife, mapZorb, showLandmark, surfaceIds, surfaceSelection,
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
+import { WildlifeMarks } from './wildlifeMarks'
 import { MapCutaways } from './mapCutaways'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
@@ -430,11 +432,25 @@ export const FORMS: Record<'dart' | 'kite' | 'bot', Form> = {
 
 export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
+  private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
-  // Build the side profile once with the map, before play.
+  private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  // Build wildlife silhouettes once with the map, before play.
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
+  // Mule deer stag: sculpted head with flared ears plus crisp dichotomous Y-forked antlers.
+  private readonly deerHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -.5 Q1.4 -.5 2.2 -.1 Q4.6 -2.1 6.4 -1.6 Q5.0 .8 3.0 1.2 L2.3 3.2 Q1.7 6.0 .8 7.6 Q0 8.2 -.8 7.6 Q-1.7 6.0 -2.3 3.2 L-3.0 1.2 Q-5.0 .8 -6.4 -1.6 Q-4.6 -2.1 -2.2 -.1 Q-1.4 -.5 0 -.5Z')
+  private readonly deerAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.5 -.4 Q2.9 -2.8 4.8 -4.4 M4.8 -4.4 Q4.4 -6.8 2.9 -8.6 M4.8 -4.4 Q6.8 -5.6 8.0 -7.9 ' +
+    'M-1.5 -.4 Q-2.9 -2.8 -4.8 -4.4 M-4.8 -4.4 Q-4.4 -6.8 -2.9 -8.6 M-4.8 -4.4 Q-6.8 -5.6 -8.0 -7.9')
+  // Extensible silhouettes for future large biome fauna (elk, bear).
+  private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
+    'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
+  private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -835,6 +851,19 @@ export class Minimap {
       // Fade the shark silhouette as it leaves the map.
       const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
       if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
+    }
+    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    // Never emits rim edge arrows; fades out smoothly before the rim ring.
+    this.wildlifeMarks.update(size, mapWildlife.value)
+    const rimFadeBand = HANDOVER * (size * (1 / UNITS))
+    for (let i = 0; i < this.wildlifeMarks.count; i++) {
+      const p = this.wildlifeMarks.points[i]!
+      const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.wildlifePlace, false)
+      if (at.distance < rimDistance) {
+        const fade = Math.min(1, (rimDistance - at.distance) / rimFadeBand)
+        this.drawWildlife(ctx, p.kind, at, m, fade)
+      }
     }
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
@@ -1256,6 +1285,51 @@ export class Minimap {
     ctx.stroke(this.shark)
     ctx.fillStyle = '#87fff3'
     ctx.fill(this.shark)
+    ctx.restore()
+  }
+
+  /**
+   * Upright large-wildlife icon inside the minimap (#799): dark contrast halo plus luminous warm
+   * fill so deer (and future bears/elk) read sharply against meadow, pine, granite, snow, and water.
+   */
+  private drawWildlife(ctx: CanvasRenderingContext2D, kind: WildlifeMarkKind, at: MarkPlace, m: number, fade: number): void {
+    if (fade <= .01) return
+    ctx.save()
+    ctx.translate(at.x, at.y)
+    ctx.globalAlpha = fade
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    if (kind === 'bear') {
+      if (this.bearHead) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(this.bearHead)
+        ctx.fillStyle = '#e8b982'
+        ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    const antlers = kind === 'elk' ? this.elkAntlers : this.deerAntlers
+    if (this.deerHead && antlers) {
+      const scale = .9 * m
+      ctx.scale(scale, scale)
+      // Antlers first: wide dark contrast halo underneath, then crisp luminous ivory-gold tines.
+      ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+      ctx.lineWidth = 3.2
+      ctx.stroke(antlers)
+      ctx.strokeStyle = '#ffefd2'
+      ctx.lineWidth = 1.45
+      ctx.stroke(antlers)
+      // Sculpted head and flared mule-deer ears on top with matching dark outline and warm gold fill.
+      ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+      ctx.lineWidth = 2.1
+      ctx.stroke(this.deerHead)
+      ctx.fillStyle = '#ffd996'
+      ctx.fill(this.deerHead)
+    }
     ctx.restore()
   }
 

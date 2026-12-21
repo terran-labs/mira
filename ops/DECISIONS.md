@@ -2,6 +2,11 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
+
+**Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."
+**What it changes.** Replaces the old beta occupied-room hold notice in `ops/RELEASE.md` so public beta deploys to `beta.mira.cc` proceed immediately regardless of active players, while reserving active-player caution for production (`mira.cc`) releases and keeping automated checks in private rooms.
+
 ## Sunday 20 December: 1-binding KTX2 PBR terrain pack standard approved (`#762`)
 
 **Decided** by the owner (`adopt_ktx2_pbr` on `#762`): adopt lazy-loaded, 1-binding 8-layer KTX2 PBR terrain packs as Mira's core biome terrain standard, shipping Alpine first with future biomes (Volcanic, Badlands, Desert, Ice, Moon) plugging into the same registry with zero engine rework, while keeping vegetation, audio, sky, water, FX, and all non-terrain assets procedural.

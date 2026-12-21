@@ -1,6 +1,7 @@
 /** Host-owned gear controllers reuse the player physics without reading player input. */
 import * as THREE from 'three/webgpu'
 import { botWhaleSharkMovers } from '../world/water/whaleSharks/movers'
+import { wildlifeClearanceRay } from '../world/wildlifeRegistry'
 import type { CordWire, YoinkWire } from '../../shared/protocol'
 import type { Game } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -52,6 +53,7 @@ export class BotGear {
   private target: Vehicle | null = null
   private readonly control: GearControl = { fire: false, direction: [0, 0, -1] }
   private readonly aimFromScratch = new THREE.Vector3()
+  private aimDist = 0
   private nextPester = 0
   /** Metres above the target's centre to aim at (see BotGearAction.aimUp). */
   private aimUp = 0
@@ -93,6 +95,10 @@ export class BotGear {
     this.slack = action.gear === 'bungee' && action.phase !== 'release' && Boolean(action.slack)
     this.bungee.setSlack(this.slack)
     this.aim()
+    if (action.phase !== 'release' && !this.shotClearOfWildlife()) {
+      this.cancel()
+      return
+    }
     this.control.fire = action.phase === 'press' || (action.phase === 'hold' && action.reel !== false)
     if (action.gear === 'bungee' && action.phase === 'release') this.bungee.letGo()
     if (action.gear === 'pester' && action.phase === 'press' && this.game.time >= this.nextPester) {
@@ -154,11 +160,22 @@ export class BotGear {
       }
     }
     const lenSq = dx * dx + dy * dy + dz * dz
-    const inv = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 0
+    const len = lenSq > 0 ? Math.sqrt(lenSq) : 0
+    const inv = len > 0 ? 1 / len : 0
+    this.aimDist = len
     const dir = this.control.direction
     dir[0] = dx * inv
     dir[1] = dy * inv
     dir[2] = dz * inv
+  }
+
+  /** Never fire lasers, grapples, yoink, or pester beams near or through native wildlife (#795). */
+  private shotClearOfWildlife(): boolean {
+    if (!this.target || this.creatureShot || !(this.aimDist > 0.01)) return true
+    const from = this.aimFromScratch
+    const dir = this.control.direction
+    const wrap = this.hooks.wrapSize()
+    return wildlifeClearanceRay(from.x, from.y, from.z, dir[0], dir[1], dir[2], this.aimDist, undefined, wrap > 0 ? wrap : undefined)
   }
 
   private valid(vehicle: Vehicle): boolean {
@@ -171,7 +188,12 @@ export class BotGear {
     if (!this.valid(this.vehicle) || (this.target && !this.valid(this.target))) this.cancel()
     const selected = this.selected
     if (selected && !isBotGearAllowed(selected)) this.cancel()
-    if (this.target) this.aim()
+    if (this.target) {
+      this.aim()
+      if ((this.control.fire || this.red.charge >= 0 || this.selected === 'yoink') && !this.shotClearOfWildlife()) {
+        this.cancel()
+      }
+    }
     this.bungee.fixedUpdate(dt)
     if (this.creatureShot) {
       this.creatureShot.fired = true
