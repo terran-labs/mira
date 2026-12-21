@@ -303,8 +303,20 @@ export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const v = L.volcano
-  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, pad.x, pad.z) : Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
+  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, pad.x, pad.z)
+    : primaryLakeHeading(sampler.data, pad.x, pad.z) ?? Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
   return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
+}
+
+/**
+ * The heading from (x, z) that faces the world's primary inland lake (#762: a landlocked world
+ * arrives looking at its lake), or null when it has none. Heading 0 faces -Z.
+ */
+function primaryLakeHeading(data: HeightSampler['data'], x: number, z: number): number | null {
+  const lake = data.inlandLakes?.find(l => l.primary)
+  if (!lake) return null
+  const size = data.size
+  return Math.atan2(-wrapDelta(x, lake.x, size), -wrapDelta(z, lake.z, size))
 }
 
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
@@ -316,6 +328,7 @@ export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const z = pad.z + slot.z
   const v = L.volcano
   // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
-  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, x, z) : Math.atan2(-(v.x - x), -(v.z - z))
+  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, x, z)
+    : primaryLakeHeading(sampler.data, x, z) ?? Math.atan2(-(v.x - x), -(v.z - z))
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

@@ -6,6 +6,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'terrain.alpineAscent': 1,
   'terrain.alpineRelief': 4,
   // The Alpine world revision (#762): new worlds take elevation zones; saved ones keep the revision they had.
+  // Revision 2 (the core generator, landlocked, lakes throughout: ?alpineRevision=2) is not stamped
+  // yet: its shore boulders, riparian planting and wildlife are being ported to every lake first.
   'terrain.alpineRevision': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,

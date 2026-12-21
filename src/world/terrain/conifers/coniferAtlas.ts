@@ -26,6 +26,13 @@ export function coniferAtlas(res = 1, painted?: AtlasLevels): DataTexture {
 
 /** Put freshly painted levels into an existing atlas texture (a finer paint replacing the first). */
 export function replaceAtlasLevels(texture: DataTexture, levels: AtlasLevels): void {
+  // A GPU texture's size and mip count are fixed when it is made. If the stand-in (one texel, one
+  // level) was already uploaded, writing the real levels into it fails ("MipLevel (9) is greater than
+  // the number of mip levels (1)", 20 a world on Alpine revision 2, #762): release it first, so the
+  // next use makes it anew at the new shape. Unchanged shapes keep their texture.
+  const old = texture.image as { width?: number; height?: number } | undefined
+  const oldLevels = (texture.mipmaps as unknown as AtlasLevels | undefined)?.length ?? 0
+  if (old?.width !== levels[0].width || old?.height !== levels[0].height || oldLevels !== levels.length) texture.dispose()
   texture.image = { data: levels[0].data, width: levels[0].width, height: levels[0].height } as DataTexture['image']
   texture.mipmaps = levels as unknown as DataTexture['mipmaps']
   texture.needsUpdate = true
