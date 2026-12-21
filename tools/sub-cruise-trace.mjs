@@ -142,7 +142,16 @@ try {
   const manoeuvre = async (name, depth, throttle, trim, seconds, spinUp) => {
     await page.evaluate(({ lane, depth }) => window.place(lane, depth), { lane, depth })
     await ticks(180)
-    if (spinUp) { await page.evaluate(t => window.hold(t), throttle); await ticks(spinUp * 60) }
+    if (spinUp) {
+      await page.evaluate(t => window.hold(t), throttle)
+      await ticks(spinUp * 60)
+      // Back to the stated depth, keeping speed and pose: a build that drifts during the run-up
+      // must not start its manoeuvre deeper or shallower than another (#716, the porpoise).
+      await page.evaluate(({ lane, depth }) => {
+        const b = window.mira.player.body, p = b.translation()
+        b.setTranslation({ x: p.x, y: window.mira.terrain.liquidHeightAt(p.x, p.z) - depth, z: p.z }, true)
+      }, { lane, depth })
+    }
     await page.evaluate(({ throttle, trim }) => { window.tr.steps = []; window.tr.frames = []; window.tr.on = true; window.hold(throttle); window.trim = setInterval(() => { window.mira.game.input.external.z = trim }, 100) }, { throttle, trim })
     await ticks(seconds * 60)
     const steps = await page.evaluate(() => { window.tr.on = false; clearInterval(window.driver); clearInterval(window.trim); Object.assign(window.mira.game.input.external, { y: 0, z: 0 }); return window.tr.steps })
@@ -156,6 +165,7 @@ try {
   await manoeuvre('rise under way (E, throttle 0.6)', 25, .6, 1, 5, 12)
   await manoeuvre('dive under way (Q, throttle 0.6)', 15, .6, -1, 5, 12)
   await manoeuvre('porpoise (E, full throttle, from 6 m)', 6, 1, 1, 8, 12)
+  await manoeuvre('porpoise (E, full throttle, from 11 m)', 11, 1, 1, 8, 12)
   await writeFile(`${out}/approved-${label}.json`, JSON.stringify(approved))
 
   if (clip) {
