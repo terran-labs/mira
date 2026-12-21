@@ -2757,15 +2757,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (clipmap?.canopy && !pbrAlpine && !(sierra && ascentStone && granitic)) {
-        // Core forest-floor canopy shade on every forested planet (#762, zero extra texture
-        // bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
+        // Core dappled forest-floor canopy shade on every forested planet (#762, zero extra
+        // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
+        const can = float(clipmap.canopy).toVar()
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
-        const canopyShade = smoothstep(0.08, 0.72, float(clipmap.canopy))
+        const canopyShade = smoothstep(0.08, 0.72, can)
           .mul(float(1).sub(base.cliff.clamp(0, 1))).mul(natural).toVar()
         If(canopyShade.greaterThan(0.002), () => {
-          const dapple = smoothstep(-0.5, 0.6, float(fine).mul(0.65).add(float(mid).mul(0.35)))
-          const floorTone = mix(vec3(0.66, 0.68, 0.62), vec3(0.76, 0.78, 0.72), dapple)
-          out.assign(mix(out, out.mul(floorTone), canopyShade.mul(0.85)))
+          const dapple = smoothstep(0.14, 0.70, float(fine).mul(0.65).add(float(mid).mul(0.35)))
+            .mul(float(1).sub(smoothstep(0.62, 0.92, can)))
+          const litter = smoothstep(0.35, 0.85, can.add(float(fine).mul(0.16)))
+          const deepShade = mix(vec3(0.44, 0.49, 0.42), vec3(0.46, 0.37, 0.27), litter.mul(0.45))
+          const floorTone = mix(deepShade, vec3(0.86, 0.88, 0.78), dapple.mul(0.68))
+          out.assign(mix(out, out.mul(floorTone), canopyShade.mul(0.88)))
         })
       }
       if (withWetShore) {

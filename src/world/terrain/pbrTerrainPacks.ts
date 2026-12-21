@@ -401,6 +401,7 @@ export function pbrAlpineSurface(
   const hollow = float(cavity).max(0).toVar()
   const w = triWeights(up).toVar()
   const camD = cameraPosition.sub(p).length().toVar()
+  const closeGroundFade = float(1).sub(smoothstep(28, 95, camD)).toVar()
   const detailFade = float(1).sub(smoothstep(120, 320, camD)).toVar()
   const normalFade = float(1).sub(smoothstep(550, 1450, camD)).toVar()
   const gx = vec3(dpx).toVar()
@@ -408,19 +409,24 @@ export function pbrAlpineSurface(
   const dxzX = vec2(gx.x, gx.z).toVar()
   const dxzY = vec2(gy.x, gy.z).toVar()
 
-  // Exposure mask: bare cliff granite on steep slopes and high alpine faces.
+  // Exposure mask: bare cliff granite on steep slopes and high alpine faces, broken by
+  // multi-scale fracture seam noise so granite ribs emerge crisply out of mossy hillsides.
   const on = float(zoned)
   const top = mix(float(summit), float(zoneTop), on).toVar()
   const alpineBand = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
     .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on)).toVar()
-  const cliffExposure = smoothstep(0.06, 0.22, slope).mul(float(bareGround)).toVar()
+  const seamBreak = float(broad).mul(0.045).add(float(mid).mul(0.046)).add(float(fine).mul(0.022)).add(hollow.mul(0.035))
+  const cliffExposure = smoothstep(0.085, 0.195, slope.add(seamBreak)).mul(float(bareGround)).toVar()
   const rockMask = max(cliffExposure, alpineBand.mul(0.82)).clamp(0, 1).toVar()
 
   // Subtle domain warp from shared low-frequency fields so large faces never show tiled repeats.
   const warp2 = vec2(float(broad).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(broad).mul(0.08))).toVar()
   const xz = vec2(pN.x, pN.z).toVar()
+  const turfUvB = vec2(xz.x.mul(0.39).sub(xz.y.mul(0.16)), xz.x.mul(0.16).add(xz.y.mul(0.39))).add(warp2.mul(0.28)).toVar()
+  const turfDxB = vec2(dxzX.x.mul(0.39).sub(dxzX.y.mul(0.16)), dxzX.x.mul(0.16).add(dxzX.y.mul(0.39)))
+  const turfDyB = vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39)))
 
-  // Shared talus & lakebed masks (computed once for both albedo and normal/roughness passes).
+  // Shared talus & bank masks (computed once for both albedo and normal/roughness passes).
   const screeSlope = smoothstep(0.10, 0.22, slope).mul(float(1).sub(smoothstep(0.36, 0.52, slope)))
   const highBand = smoothstep(top.mul(0.24), top.mul(0.48), y.add(float(broad).mul(24)))
   const windScour = zoneSnowCover ? vec4(zoneSnowCover).z : float(0)
@@ -428,31 +434,73 @@ export function pbrAlpineSurface(
     screeSlope.mul(highBand).mul(float(1).add(hollow.mul(0.25))),
     alpineBand.mul(float(1).sub(smoothstep(0.10, 0.22, slope))).mul(max(windScour, smoothstep(top.mul(0.55), top.mul(0.72), y))),
   ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92).toVar()
+  const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
+    .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, y)).mul(0.45))).clamp(0, 0.72).toVar()
 
   const colMask = Fn(() => {
-    const outCol = vec3(0.18, 0.22, 0.14).toVar()
+    const outCol = vec3(0.12, 0.19, 0.09).toVar()
 
-    // 1. Layer 3: Alpine mossy turf & rocky soil (valley meadow, forest floor, and gentle banks).
-    const turfUvA = xz.mul(0.105).add(warp2.mul(0.45)).toVar()
-    const turfUvB = vec2(xz.x.mul(0.24).sub(xz.y.mul(0.11)), xz.x.mul(0.11).add(xz.y.mul(0.24))).add(warp2.mul(0.25)).toVar()
-    const turfDxB = vec2(dxzX.x.mul(0.24).sub(dxzX.y.mul(0.11)), dxzX.x.mul(0.11).add(dxzX.y.mul(0.24)))
-    const turfDyB = vec2(dxzY.x.mul(0.24).sub(dxzY.y.mul(0.11)), dxzY.x.mul(0.11).add(dxzY.y.mul(0.24)))
-    const turfRaw = mix(
-      sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(0.105), dxzY.mul(0.105), int(LAYER_TURF_ALBEDO)),
-      sampleAlbedoGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_ALBEDO)),
-      smoothstep(-0.35, 0.45, float(mid)).mul(0.45).add(0.18),
-    ).toVar()
-    const mossRatio = smoothstep(0.32, 0.62, turfRaw.g.div(turfRaw.r.add(0.07)))
-    const turfCol = turfRaw.mul(mix(vec3(0.56, 0.50, 0.39), vec3(0.44, 0.62, 0.35), mossRatio))
-      .mul(float(0.84).add(float(broad).mul(0.16)).add(float(mid).mul(0.08))).toVar()
-    const bankBand = float(1).sub(smoothstep(0.08, 2.75, y.add(float(mid).mul(0.45))))
-    const bankDark = mix(float(0.68), float(0.95), smoothstep(0.15, 2.2, y))
-    outCol.assign(mix(turfCol, turfCol.mul(vec3(0.82, 0.88, 0.78)).mul(bankDark), bankBand))
+    // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): rich woodland moss, dark chocolate
+    // humus, warm needle duff, and scattered soil pebbles across valleys, hillsides, and banks.
+    const turfUvA = xz.mul(0.14).add(warp2.mul(0.42)).toVar()
+    const turfA = sampleAlbedoGrad(packNode, turfUvA, dxzX.mul(0.14), dxzY.mul(0.14), int(LAYER_TURF_ALBEDO)).toVar()
+    const turfB = sampleAlbedoGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_ALBEDO)).toVar()
+    const turfRaw = mix(turfA, turfB, smoothstep(-0.35, 0.45, float(mid)).mul(0.42).add(0.32)).toVar()
 
+    if (rich) {
+      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
+        const turfC = sampleAlbedoGrad(packNode, xz.mul(0.94).add(warp2.mul(0.15)), dxzX.mul(0.94), dxzY.mul(0.94), int(LAYER_TURF_ALBEDO)).toVar()
+        const microGain = smoothstep(0.06, 0.36, luma(turfC)).mul(0.75).add(0.62)
+        turfRaw.assign(mix(turfRaw, turfRaw.mul(microGain).mul(0.55).add(turfC.mul(0.55)), closeGroundFade.mul(0.65)))
+      })
+    }
+
+    // Re-palette from the KTX2 turf luminance (`turfVal`) so we keep 100% of the photographic
+    // micro-texture while stripping the raw texture's muddy yellow-brown cast. Calibrated for
+    // `sky.exposure = 0.2` + warm sun so hillsides read as natural deep woodland moss, lush
+    // mountain meadow, and dark humus/needle pockets rather than yellow mud or flat lawn (#762).
+    const turfLuma = luma(turfRaw).toVar()
+    const turfVal = mix(float(0.38), float(1.72), smoothstep(0.025, 0.25, turfLuma)).toVar()
+    const mossMix = smoothstep(-0.32, 0.48, float(mid).mul(0.55).add(float(fine).mul(0.40)).add(hollow.mul(0.32)).sub(float(sunward).mul(0.22))).toVar()
+    const humusPocket = smoothstep(0.38, 0.80, float(1).sub(smoothstep(0.03, 0.22, turfLuma)).mul(0.68).add(hollow.mul(0.38)).sub(float(mid).mul(0.26))).toVar()
+    const meadowGreen = mix(vec3(0.056, 0.132, 0.036), vec3(0.108, 0.198, 0.048), float(sunward).mul(0.52).add(float(broad).mul(0.24).add(0.26))).mul(turfVal)
+    const deepMoss = vec3(0.030, 0.098, 0.035).mul(turfVal)
+    const coolHumus = mix(vec3(0.036, 0.030, 0.023), vec3(0.068, 0.050, 0.030), smoothstep(-0.4, 0.5, float(fine))).mul(turfVal)
+    const lushGround = mix(meadowGreen, deepMoss, mossMix.mul(0.62))
+    const turfCol = mix(lushGround, coolHumus, humusPocket.mul(0.68))
+      .mul(float(0.84).add(float(broad).mul(0.20)).add(float(mid).mul(0.14))).toVar()
+
+    // Crisp cool-granite mineral pebble & gravel scatter in exposed soil pockets and banks (< 95 m on rich tiers).
+    if (rich) {
+      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.92)).and(y.greaterThan(-0.1)), () => {
+        const gritUv = xz.mul(1.08).add(warp2.mul(0.22))
+        const gritCob = sampleAlbedoGrad(packNode, gritUv, dxzX.mul(1.08), dxzY.mul(1.08), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const gritLuma = luma(gritCob)
+        const gritCol = mix(gritCob, vec3(gritLuma), 0.62).mul(vec3(0.68, 0.71, 0.66))
+          .mul(mix(float(0.45), float(1.38), smoothstep(0.05, 0.25, gritLuma)))
+        const pebbleMask = bankPebble.mul(closeGroundFade).mul(float(0.38).add(humusPocket.mul(0.62))).mul(0.56)
+        turfCol.assign(mix(turfCol, gritCol, pebbleMask))
+      })
+    }
+
+    // Gentle bank transition into deep mossy damp earth near the lake (y < 2.6 m).
+    const bankBand = float(1).sub(smoothstep(0.15, 2.65, y.add(float(mid).mul(0.42))))
+    const bankRich = mix(vec3(0.66, 0.80, 0.62), vec3(0.94, 0.98, 0.90), smoothstep(0.25, 2.3, y))
+    outCol.assign(mix(turfCol, turfCol.mul(bankRich), bankBand))
+
+    // High-contrast dappled forest floor under tree crowns: deep cool woodland moss & dark
+    // pine-needle duff directly beneath dense crowns, broken by crisp sunlit mossy gaps.
     if (canopy) {
-      const shade = smoothstep(0.08, 0.72, float(canopy)).mul(float(1).sub(rockMask))
-      const duff = turfRaw.mul(vec3(0.42, 0.35, 0.24)).mul(float(0.75).add(float(fine).mul(0.22)))
-      outCol.assign(mix(outCol, duff, shade.mul(0.75)))
+      const can = float(canopy).toVar()
+      const shade = smoothstep(0.12, 0.74, can).mul(float(1).sub(rockMask)).toVar()
+      const dapple = smoothstep(0.04, 0.56, float(fine).mul(0.62).add(float(mid).mul(0.38)))
+        .mul(float(1).sub(smoothstep(0.65, 0.94, can))).toVar()
+      const needleMat = smoothstep(0.30, 0.84, can.add(float(fine).mul(0.18)))
+      const coolMossShade = outCol.mul(vec3(0.38, 0.48, 0.40))
+      const pineDuff = mix(vec3(0.032, 0.027, 0.021), vec3(0.072, 0.048, 0.026), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
+      const floorBase = mix(coolMossShade, pineDuff, needleMat.mul(0.66))
+      const shadedFloor = mix(floorBase, outCol.mul(vec3(1.04, 1.08, 0.94)), dapple.mul(0.72))
+      outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
     }
 
     // 2. Layer 0 + Layer 1: Fractured vertical granite cliffs and weathered granite rock faces.
@@ -483,11 +531,18 @@ export function pbrAlpineSurface(
       const zoneShift = mix(vec3(1.09, 1.05, 1.00), vec3(0.84, 0.89, 0.95), smoothstep(-0.38, 0.48, float(broad).add(float(mid).mul(0.25))))
       const sunWarm = mix(vec3(1), vec3(1.12, 1.07, 0.99), float(sunward))
       const verticalRunoff = smoothstep(0.24, 0.70, float(broad).mul(0.6).add(float(mid).mul(0.5))).mul(smoothstep(0.22, 0.55, slope))
-      const finalCliff = cliffTone.mul(zoneShift).mul(sunWarm).mul(mix(vec3(1), vec3(0.72, 0.71, 0.70), verticalRunoff.mul(0.42)))
-      outCol.assign(mix(outCol, finalCliff, rockMask))
+      const finalCliff = cliffTone.mul(zoneShift).mul(sunWarm).mul(mix(vec3(1), vec3(0.72, 0.71, 0.70), verticalRunoff.mul(0.42))).toVar()
+
+      // Mossy scree & lichen-flecked pockets right along the hillside rock-to-soil collar below snowline.
+      const rockCollar = rockMask.mul(float(1).sub(rockMask)).mul(4).mul(float(1).sub(smoothstep(top.mul(0.40), top.mul(0.58), y)))
+      const lichenPocket = smoothstep(0.18, 0.62, float(mid).mul(0.55).add(float(fine).mul(0.45))).mul(rockCollar)
+      const collarTone = mix(outCol.mul(0.74), vec3(0.22, 0.30, 0.16), lichenPocket.mul(0.55))
+      const blendedCliff = mix(finalCliff, collarTone, rockCollar.mul(0.34))
+      outCol.assign(mix(outCol, blendedCliff, rockMask))
     })
 
-    // 3. Layer 1: Talus & scree fans on mid-steep slopes and high alpine fell-field.
+    // 3. Layer 1: Talus & scree fans on mid-steep slopes and high alpine fell-field, with subtle
+    // mossy pockets at lower elevations so rocky hillsides knit into woodland slopes.
     If(talusAmt.greaterThan(0.005), () => {
       const talusUvA = xz.mul(0.11).add(warp2.mul(0.4)).toVar()
       const talusUvB = vec2(xz.x.mul(0.21).add(xz.y.mul(0.14)), xz.y.mul(0.21).sub(xz.x.mul(0.14))).toVar()
@@ -496,18 +551,24 @@ export function pbrAlpineSurface(
       const talusA = sampleAlbedoGrad(packNode, talusUvA, dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
       const talusB = sampleAlbedoGrad(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
       const talusCol = toGranite(mix(talusA, talusB, smoothstep(-0.4, 0.4, float(mid)).mul(0.5).add(0.25)))
-        .mul(mix(vec3(0.72, 0.71, 0.67), vec3(1.18, 1.15, 1.09), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4)))))
+        .mul(mix(vec3(0.70, 0.69, 0.65), vec3(1.16, 1.13, 1.07), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4))))).toVar()
+      const lowMoss = float(1).sub(smoothstep(top.mul(0.32), top.mul(0.50), y))
+        .mul(smoothstep(0.10, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5))))
+      talusCol.assign(mix(talusCol, talusCol.mul(vec3(0.55, 0.72, 0.48)), lowMoss.mul(0.42)))
       outCol.assign(mix(outCol, talusCol, talusAmt))
     })
 
-    // 4. Layer 2: Submerged river cobbles & wet shoreline margin (y < 0.45 m).
-    If(y.lessThan(0.45), () => {
-      const edge = y.add(float(mid).mul(0.12)).toVar()
-      const wetBand = float(1).sub(smoothstep(0.05, 0.45, edge))
-      outCol.assign(mix(outCol, outCol.mul(vec3(0.58, 0.61, 0.56)), wetBand))
+    // 4. Layer 2: Dark damp-earth waterline collar (y -0.4..+0.90 m) + shore pebble creep +
+    // submerged river cobbles, eliminating any abrupt green-to-blue seam at the shoreline.
+    If(y.lessThan(0.95), () => {
+      const edge = y.add(float(mid).mul(0.18)).add(float(fine).mul(0.09)).toVar()
+      const dampBand = float(1).sub(smoothstep(0.06, 0.88, edge)).toVar()
+      const wetCore = float(1).sub(smoothstep(-0.12, 0.34, edge)).toVar()
+      const dampMul = mix(vec3(0.60, 0.62, 0.54), vec3(0.34, 0.36, 0.31), wetCore)
+      outCol.assign(mix(outCol, outCol.mul(dampMul), dampBand))
 
-      const submerged = float(1).sub(smoothstep(-0.22, 0.02, edge)).toVar()
-      If(submerged.greaterThan(0.002), () => {
+      const shorePebble = float(1).sub(smoothstep(-0.22, 0.56, edge)).toVar()
+      If(shorePebble.greaterThan(0.002), () => {
         const rotUv = vec2(xz.x.mul(0.74).sub(xz.y.mul(0.67)), xz.x.mul(0.67).add(xz.y.mul(0.74))).mul(0.54).add(warp2.mul(0.35)).toVar()
         const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
         const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
@@ -517,12 +578,15 @@ export function pbrAlpineSurface(
         const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7).add(luma(largeCob).sub(luma(smallCob)).mul(0.6))).toVar()
         const cobRaw = mix(smallCob, largeCob, cobBlend).toVar()
         const cobTone = luma(cobRaw)
-        const cobCol = mix(cobRaw, vec3(cobTone), 0.18)
-          .mul(mix(vec3(0.38, 0.48, 0.34), vec3(0.72, 0.67, 0.55), smoothstep(-0.4, 0.5, float(broad).mul(0.55).add(float(mid).mul(0.45)))))
-          .mul(mix(float(0.34), float(1.08), smoothstep(0.03, 0.24, cobTone)))
+        const cobCol = mix(cobRaw, vec3(cobTone), 0.38)
+          .mul(mix(vec3(0.30, 0.44, 0.34), vec3(0.58, 0.60, 0.54), smoothstep(-0.4, 0.5, float(broad).mul(0.55).add(float(mid).mul(0.45)))))
+          .mul(mix(float(0.32), float(1.04), smoothstep(0.03, 0.24, cobTone)))
+        const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
+        const bankCobble = shorePebble.mul(smoothstep(-0.25, 0.50, float(fine).mul(0.6).add(cobTone.mul(2.2)))).mul(0.65)
+        const cobMask = max(submerged, bankCobble).clamp(0, 1)
         const deep = smoothstep(0.06, 1.6, y.negate())
-        const bedCol = cobCol.mul(mix(vec3(0.88, 0.92, 0.88), vec3(0.42, 0.54, 0.50), deep))
-        outCol.assign(mix(outCol, bedCol, submerged))
+        const bedCol = cobCol.mul(mix(vec3(0.84, 0.88, 0.84), vec3(0.40, 0.52, 0.48), deep))
+        outCol.assign(mix(outCol, bedCol, cobMask))
       })
     })
 
@@ -531,10 +595,22 @@ export function pbrAlpineSurface(
   })().toVar()
 
   const normRough = Fn(() => {
-    const turfUvA = xz.mul(0.105).add(warp2.mul(0.45)).toVar()
-    const turfNR = sampleNormRoughGrad(packNode, turfUvA, dxzX.mul(0.105), dxzY.mul(0.105), int(LAYER_TURF_NORM)).toVar()
-    const outNorm = vec3(turfNR.x.mul(2).sub(1), 0, turfNR.y.mul(2).sub(1)).mul(0.45).mul(detailFade).toVar()
-    const outRough = float(turfNR.z).toVar()
+    // Crisp tactile normal relief on mossy turf & forest floors (0.42 scale on all tiers, plus
+    // 0.94 close micro-relief + pebble scatter bump < 95 m on rich tiers, AA-faded cleanly).
+    const turfNR = sampleNormRoughGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_NORM)).toVar()
+    const outNorm = vec3(turfNR.x.mul(2).sub(1), 0, turfNR.y.mul(2).sub(1)).mul(1.25).mul(detailFade).toVar()
+    const outRough = float(turfNR.z).clamp(0.80, 0.96).toVar()
+
+    if (rich) {
+      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
+        const closeNR = sampleNormRoughGrad(packNode, xz.mul(0.94).add(warp2.mul(0.15)), dxzX.mul(0.94), dxzY.mul(0.94), int(LAYER_TURF_NORM)).toVar()
+        const gritNR = sampleNormRoughGrad(packNode, xz.mul(0.88).add(warp2.mul(0.22)), dxzX.mul(0.88), dxzY.mul(0.88), int(LAYER_COBBLE_NORM)).toVar()
+        const closeDelta = vec3(closeNR.x.mul(2).sub(1), 0, closeNR.y.mul(2).sub(1)).mul(1.35)
+        const gritDelta = vec3(gritNR.x.mul(2).sub(1), 0, gritNR.y.mul(2).sub(1)).mul(0.95).mul(bankPebble)
+        outNorm.addAssign(closeDelta.add(gritDelta).mul(closeGroundFade))
+        outRough.assign(mix(outRough, mix(closeNR.z.clamp(0.80, 0.96), gritNR.z.clamp(0.68, 0.90), bankPebble.mul(0.5)), closeGroundFade.mul(0.55)))
+      })
+    }
 
     If(rockMask.greaterThan(0.002), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
@@ -561,13 +637,14 @@ export function pbrAlpineSurface(
       outRough.assign(mix(outRough, talusNR.z, talusAmt))
     })
 
-    If(y.lessThan(0.45), () => {
-      const edge = y.add(float(mid).mul(0.12)).toVar()
-      const wetBand = float(1).sub(smoothstep(0.05, 0.45, edge))
-      outRough.assign(mix(outRough, float(0.56), wetBand.mul(0.7)))
+    If(y.lessThan(0.95), () => {
+      const edge = y.add(float(mid).mul(0.18)).add(float(fine).mul(0.09)).toVar()
+      // Matte damp earth on natural slopes (0.68..0.80, never glossy plastic), smoother only on wet stones.
+      const dampBand = float(1).sub(smoothstep(0.06, 0.88, edge))
+      outRough.assign(mix(outRough, float(0.70), dampBand.mul(0.55)))
 
-      const submerged = float(1).sub(smoothstep(-0.18, 0.08, edge)).toVar()
-      If(submerged.greaterThan(0.002), () => {
+      const shorePebble = float(1).sub(smoothstep(-0.22, 0.56, edge)).toVar()
+      If(shorePebble.greaterThan(0.002), () => {
         const rotUv = vec2(xz.x.mul(0.74).sub(xz.y.mul(0.67)), xz.x.mul(0.67).add(xz.y.mul(0.74))).mul(0.54).add(warp2.mul(0.35)).toVar()
         const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
         const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
@@ -581,9 +658,11 @@ export function pbrAlpineSurface(
         )
         const nCobXY = mix(nSmall.xy.mul(2).sub(1), nRotXY, cobBlend)
         const cobDelta = vec3(nCobXY.x, 0, nCobXY.y).mul(1.15).mul(detailFade)
-        const cobRough = mix(nSmall.z, nLarge.z, cobBlend).mul(0.85)
-        outNorm.assign(mix(outNorm, cobDelta, submerged))
-        outRough.assign(mix(outRough, cobRough, submerged))
+        const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
+        const cobMask = max(submerged, shorePebble.mul(0.52)).clamp(0, 1)
+        const cobRough = mix(float(0.68), mix(nSmall.z, nLarge.z, cobBlend).mul(0.78).clamp(0.46, 0.72), submerged)
+        outNorm.assign(mix(outNorm, cobDelta, cobMask))
+        outRough.assign(mix(outRough, cobRough, cobMask))
       })
     })
 

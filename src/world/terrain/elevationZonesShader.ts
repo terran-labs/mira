@@ -191,8 +191,8 @@ export function zoneGroundColour(weights: GroundNode, normal: GroundNode, cavity
     const up = vec3(normal)
     const m = smoothstep(-0.5, 0.5, float(mid)).toVar()
     const f = smoothstep(-0.6, 0.6, float(fine)).toVar()
-    const valley = mix(vec3(0.075, 0.105, 0.055), vec3(0.11, 0.135, 0.07), m)
-    const montane = mix(vec3(0.09, 0.115, 0.065), vec3(0.15, 0.16, 0.09), m)
+    const valley = mix(vec3(0.055, 0.115, 0.048), vec3(0.11, 0.17, 0.068), m)
+    const montane = mix(vec3(0.065, 0.125, 0.052), vec3(0.135, 0.185, 0.078), m)
     // Alpine tundra (#762, palette agreed with the lake lane's tundra cover): sedge turf in olive and straw with rust
     // and russet heath, in drifts of tens of metres (the mid field) set by aspect and moisture. Hollows and shaded
     // north faces hold water and stay olive; sunny, exposed and wind-scoured ground dries to straw. Linear colours.
