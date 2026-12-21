@@ -17,7 +17,33 @@ import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installLightingSkip } from './lightingSkip'
 import { installUniformBufferSkip } from './uniformBufferSkip'
+import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
+
+type SavedDrawRange = { geometry: THREE.BufferGeometry; start: number; count: number }
+
+/**
+ * Temporarily expose a 1-triangle draw range on an empty pooled geometry during covered
+ * precompilation so WebGPU confirms its pipeline without issuing a 0-count draw call (#408).
+ */
+function exposePrecompileDrawRange(mesh: THREE.Object3D, saved: SavedDrawRange[], seen: Set<THREE.BufferGeometry>): void {
+  const geometry = (mesh as THREE.Mesh).geometry
+  if (!geometry || seen.has(geometry)) return
+  const { start, count } = geometry.drawRange
+  if (count !== 0) return
+  const avail = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
+  if (!(avail > 0)) return
+  seen.add(geometry)
+  saved.push({ geometry, start, count })
+  geometry.setDrawRange(0, Math.min(3, avail))
+}
+
+function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
+  for (let i = saved.length - 1; i >= 0; i--) {
+    const r = saved[i]
+    r.geometry.setDrawRange(r.start, r.count)
+  }
+}
 /**
  * Game: owns the renderer, scene, physics world and the fixed step loop.
  *
@@ -420,6 +446,7 @@ export class Game {
     installLightingSkip()
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
+    installEmptyDrawSkip(this.renderer)
     installShaderModuleCache(this.renderer)
     installRenderPipelineCache(this.renderer)
     installOpaqueShadowStrip(this.renderer)
@@ -1103,6 +1130,8 @@ export class Game {
     const camera = this.camera
     const behind = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-1000).add(camera.position)
     const moved: { mesh: THREE.Object3D; position: THREE.Vector3; scale: THREE.Vector3; culled: boolean }[] = []
+    const drawRanges: SavedDrawRange[] = []
+    const seenRanges = new Set<THREE.BufferGeometry>()
     const culled: THREE.Object3D[] = []
     // A share of the scene for this draw (see climbShares): the rest is hidden for its length.
     const unshared: THREE.Object3D[] = []
@@ -1112,6 +1141,7 @@ export class Game {
       if (parts.systems) for (const system of this.systems) system.prepareClimb?.()
       for (const system of this.systems) {
         for (const mesh of system.precompileQualityMeshes?.() ?? []) {
+          exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
           if (mesh.visible) continue
           let shown = true
           for (let o = mesh.parent; o && o !== this.scene; o = o.parent) if (!o.visible) { shown = false; break }
@@ -1144,6 +1174,7 @@ export class Game {
     } finally {
       for (const o of culled) o.frustumCulled = true
       for (const m of moved) { m.mesh.visible = false; m.mesh.frustumCulled = m.culled; m.mesh.position.copy(m.position); m.mesh.scale.copy(m.scale) }
+      restorePrecompileDrawRanges(drawRanges)
       for (const child of unshared) child.visible = true
       longFrames.end('Climbed level preparation', start)
     }
@@ -1470,10 +1501,13 @@ export class Game {
     const submit = () => {
       signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
+      const drawRanges: SavedDrawRange[] = []
+      const seenRanges = new Set<THREE.BufferGeometry>()
       try {
         for (const system of this.systems) {
           if (!system.precompileQualityMeshes) continue
           for (const mesh of system.precompileQualityMeshes()) {
+            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
             for (let o: THREE.Object3D | null = mesh; o && o !== this.scene; o = o.parent) {
               if (!o.visible) { hidden.push(o); o.visible = true }
             }
@@ -1486,6 +1520,7 @@ export class Game {
       } finally {
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
+        restorePrecompileDrawRanges(drawRanges)
       }
     }
     progress('Preparing visible surfaces')
@@ -1710,11 +1745,14 @@ export class Game {
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
+      const drawRanges: SavedDrawRange[] = []
+      const seenRanges = new Set<THREE.BufferGeometry>()
       const layerMasks: number[] = []
       try {
         const expose = (meshes?: Iterable<THREE.Object3D>) => {
           if (!meshes) return
           for (const mesh of meshes) {
+            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
               if (!object.visible) { hidden.push(object); object.visible = true }
             }
@@ -1749,6 +1787,7 @@ export class Game {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
+        restorePrecompileDrawRanges(drawRanges)
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)
         longFrames.end('Covered precompile', drawStart)
