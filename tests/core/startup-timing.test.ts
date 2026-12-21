@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatStartup, recordStartupPhase, startupTiming, timeStartup } from '../../src/core/diagnostics'
+import {
+  cancelStartupPlayRequest, formatStartup, recordEntryStep, recordStartupGameDraw, recordStartupPhase,
+  recordStartupPlayRequest, recordStartupPrecompile, recordStartupReveal, startupTiming, timeStartup,
+} from '../../src/core/diagnostics'
 
 describe('startup phase timing', () => {
   it('records phases in order with their durations', async () => {
@@ -26,4 +29,35 @@ describe('startup phase timing', () => {
       'fallback: stalled',
     ])
   })
+})
+
+it('accounts for first Play once, excluding a cancelled attempt and later frames', () => {
+  const saved = { ...startupTiming }
+  try {
+    recordStartupPlayRequest()
+    recordEntryStep('join timed out')
+    recordStartupPrecompile(8000)
+    cancelStartupPlayRequest()
+    expect(startupTiming.playRequestMs).toBeUndefined()
+    expect(startupTiming.entryPrecompileMs).toBeUndefined()
+    recordStartupPlayRequest()
+    recordEntryStep('join connected')
+    recordEntryStep('nearStaging')
+    recordStartupReveal()
+    recordStartupGameDraw(false)
+    recordStartupGameDraw(true)
+    recordStartupGameDraw(true)
+    recordEntryStep('join connected')
+    const steps = startupTiming.entrySteps!
+    expect(steps[0].startMs).toBe(startupTiming.playRequestMs)
+    expect(steps.map(step => step.name)).toEqual(['join connected', 'nearStaging', 'to reveal', 'reveal to playable'])
+    expect(steps.reduce((sum, step) => sum + step.ms, 0))
+      .toBeCloseTo(startupTiming.firstPlayableFrameMs! - startupTiming.playRequestMs!)
+  } finally {
+    delete startupTiming.firstRevealMs
+    delete startupTiming.firstWorldFrameMs
+    delete startupTiming.firstPlayableFrameMs
+    cancelStartupPlayRequest()
+    Object.assign(startupTiming, saved)
+  }
 })

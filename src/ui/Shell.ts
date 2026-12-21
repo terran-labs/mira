@@ -15,7 +15,7 @@ import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
-import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
+import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
@@ -2002,6 +2002,7 @@ export class Shell implements System {
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld(rejoined = false) {
+    recordEntryStep('before world wait')
     // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
     // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
     this.game.prefetchEntryFleet?.()
@@ -2010,8 +2011,12 @@ export class Shell implements System {
     const net = this.sessionNet()
     if (this.leftWorld && !rejoined) net?.returnToWorld(true)
     while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
+    // Match the loop's exit order even if the last frame crossed the deadline.
+    recordEntryStep(!net ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
     await frame()
+    recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
+    recordEntryStep('ground wait')
   }
 
   private async warmEntryGraphics() {
