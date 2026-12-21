@@ -18,12 +18,14 @@ import { KIND_TOP, MOIST_TOP } from './cloudLook'
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
 
-/** How far under the usual base a moist sheet dips, at full spread (#614 widened altitude tiers). */
-export const BASE_DIP = 0.28
-/** How far over the usual base dry fair-weather cumulus floats, at full spread (#614 widened altitude tiers). */
-export const BASE_LIFT = 0.34
-/** How far over the stage 1 deck a tower's top reaches, at full spread (#614 widened altitude tiers). */
-export const TOWER_RISE = 0.78
+/** How far under the usual base a moist sheet or windward ridge banner dips, at full spread (#438). */
+export const BASE_DIP = 0.52
+/** How far over the usual base dry fair-weather cumulus floats, at full spread (#438). */
+export const BASE_LIFT = 0.44
+/** How far windward orographic lift pulls a cloud base down toward mountain flanks, clamped inside BASE_DIP (#438). */
+export const OROGRAPHIC_DIP = 0.32
+/** How far over the stage 1 deck a tower's top reaches, at full spread (#438). */
+export const TOWER_RISE = 0.95
 /** Where a tower's shelf starts and how far it takes to spread, as stage 1 placed the anvil. */
 export const SHELF_FROM = 0.6, SHELF_SPAN = 0.3
 
@@ -46,18 +48,19 @@ export interface ColumnSpan {
 }
 
 /**
- * A column's base and top. `kind` and `moisture` are the weather map's G and B there, `spread`
- * is post.cloudBaseSpread, `moistTop` what a moist column adds to its top (MOIST_TOP times the
- * weather map's share).
+ * A column's base and top. `kind`, `moisture`, and optional `lift` are the weather map's G, B,
+ * and A there, `spread` is post.cloudBaseSpread, `moistTop` what a moist column adds to its top
+ * (MOIST_TOP times the weather map's share).
  */
-export function columnSpan(kind: number, moisture: number, spread: number, moistTop = MOIST_TOP, out: ColumnSpan = { base: 0, top: 0, rise: 0 }): ColumnSpan {
-  const k = clamp01(kind), m = clamp01(moisture), s = clamp01(spread)
+export function columnSpan(kind: number, moisture: number, spread: number, moistTop = MOIST_TOP, out: ColumnSpan = { base: 0, top: 0, rise: 0 }, lift = 0): ColumnSpan {
+  const k = clamp01(kind), m = clamp01(moisture), s = clamp01(spread), l = clamp01(lift)
   const k2 = k * 2
   const sheet = 1 - clamp01(k2), tower = clamp01(k2 - 1), cumulus = 1 - sheet - tower
   // Stage 1's top, unchanged (cloudLook.ts kindTop).
   const top0 = Math.min(1, KIND_TOP.sheet + (KIND_TOP.cumulus - KIND_TOP.sheet) * clamp01(k2) + tower * (KIND_TOP.tower - KIND_TOP.cumulus) + m * Math.max(0, moistTop))
-  // The whole column moves: a sheet down into moist air, cumulus up where it is dry.
-  const shift = s * (BASE_LIFT * cumulus * (1 - m) - BASE_DIP * sheet * (0.4 + 0.6 * m))
+  // The whole column moves: moist sheets and windward mountain banners dip lower; dry cumulus floats higher.
+  const rawShift = s * (BASE_LIFT * cumulus * (1 - m) - BASE_DIP * sheet * (0.4 + 0.6 * m) - OROGRAPHIC_DIP * l * (0.35 + 0.65 * m))
+  const shift = Math.max(-BASE_DIP * s, Math.min(BASE_LIFT * s, rawShift))
   out.rise = s * TOWER_RISE * tower
   // (+ 0: a product with a zero spread can be -0.)
   out.base = shift + 0
@@ -87,14 +90,30 @@ export const EXTREME_MARGIN = 0.03
 export function columnExtremes(data: ArrayLike<number>, spread: number, usualKind: number, weather: number, moistTop = MOIST_TOP * weather, out: [number, number] = [0, 1]): [number, number] {
   const slab = deckSlab(spread), w = clamp01(weather), span: ColumnSpan = { base: 0, top: 0, rise: 0 }
   let low = Infinity, high = -Infinity
-  // Kind and moisture are bytes: 65,536 pairs at most. Seen pairs are skipped.
+  // Kind and moisture are bytes (65,536 pairs); track min and max lift per pair because base and
+  // top are both monotonically non-increasing in lift, so extremes occur at maxLift / minLift.
   const seen = new Uint8Array(65536)
+  const minLift = new Uint8Array(65536)
+  const maxLift = new Uint8Array(65536)
   for (let i = 0; i + 3 < data.length; i += 4) {
     const key = (data[i + 1] << 8) | data[i + 2]
-    if (seen[key]) continue
-    seen[key] = 1
-    columnSpan(usualKind + (data[i + 1] / 255 - usualKind) * w, data[i + 2] / 255, spread, moistTop, span)
+    const liftByte = data[i + 3] & 255
+    if (!seen[key]) {
+      seen[key] = 1
+      minLift[key] = liftByte
+      maxLift[key] = liftByte
+    } else {
+      if (liftByte < minLift[key]) minLift[key] = liftByte
+      if (liftByte > maxLift[key]) maxLift[key] = liftByte
+    }
+  }
+  for (let key = 0; key < 65536; key++) {
+    if (!seen[key]) continue
+    const k = usualKind + ((key >> 8) / 255 - usualKind) * w
+    const m = (key & 255) / 255
+    columnSpan(k, m, spread, moistTop, span, (maxLift[key] / 255) * w)
     if (span.base < low) low = span.base
+    if (minLift[key] !== maxLift[key]) columnSpan(k, m, spread, moistTop, span, (minLift[key] / 255) * w)
     if (span.top > high) high = span.top
   }
   if (!(high > low)) { out[0] = slab[0]; out[1] = slab[1]; return out }
