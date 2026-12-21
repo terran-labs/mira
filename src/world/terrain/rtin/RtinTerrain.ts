@@ -30,7 +30,7 @@ import { requestRtin } from './rtinWorkerClient'
 const finestWanted = () => Math.max(1, Number(rtinFinest.value) || 1)
 
 /** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
-const FAR_SINK = 60
+const FAR_SINK = 500
 /** Hysteresis factor when coarsening an already-shown chunk level (1.39x distance deadband). */
 const COARSEN_HYSTERESIS = 0.72
 

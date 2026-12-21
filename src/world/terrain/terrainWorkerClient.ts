@@ -7,16 +7,31 @@
 import type { TerrainData } from './generate'
 import type { TerrainSettings } from './settings'
 import type { RtinBuild } from './rtin/rtinMesh'
+import type { SerializedRealHoleState } from './caves/realHoles'
 
 /** `rtin`: the far chunks, when asked for with `rtinLevels` and built (#762). */
-export interface TerrainResult { data: TerrainData; seam: number; ms: number; rtin?: RtinBuild | null }
+export interface TerrainResult {
+  data: TerrainData
+  seam: number
+  ms: number
+  rtin?: RtinBuild | null
+  realHoles?: SerializedRealHoleState | null
+}
 /** What the worker is to this module: something to post to and hear from. */
 export interface TerrainWorkerLike {
   postMessage(message: unknown): void
   addEventListener(type: 'message' | 'error' | 'messageerror', listener: (event: Event) => void): void
   removeEventListener(type: 'message' | 'error' | 'messageerror', listener: (event: Event) => void): void
 }
-type Reply = { key: string; data?: TerrainData; seam?: number; ms?: number; rtin?: RtinBuild | null; error?: string }
+type Reply = {
+  key: string
+  data?: TerrainData
+  seam?: number
+  ms?: number
+  rtin?: RtinBuild | null
+  realHoles?: SerializedRealHoleState | null
+  error?: string
+}
 
 /**
  * Long enough for a slow phone to generate a world (several times the 100 ms of a fast
@@ -41,7 +56,13 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     const onMessage = (event: Event) => {
       const reply = (event as MessageEvent<Reply>).data
       if (!reply || reply.key !== key) return
-      if (reply.data) finish({ data: reply.data, seam: reply.seam ?? 0, ms: reply.ms ?? 0, ...(reply.rtin ? { rtin: reply.rtin } : {}) })
+      if (reply.data) finish({
+        data: reply.data,
+        seam: reply.seam ?? 0,
+        ms: reply.ms ?? 0,
+        ...(reply.rtin ? { rtin: reply.rtin } : {}),
+        ...(reply.realHoles ? { realHoles: reply.realHoles } : {}),
+      })
       else finish({ failed: reply.error ?? 'no data' })
     }
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type })

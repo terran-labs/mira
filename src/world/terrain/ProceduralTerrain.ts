@@ -26,7 +26,8 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
-import { createTerrainCollider } from './collider'
+import { createTerrainColliders, recenterTerrainColliders } from './collider'
+import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -204,7 +205,7 @@ export class ProceduralTerrain implements Terrain {
   private lod: [number, number] | null = null
   private lastRenderQuality: TerrainRenderQuality | null = null
   private readonly look: TerrainMaterial
-  private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
+  private clip: { field: ClipmapField; look: TerrainMaterial; holeMask: ReturnType<ClipmapField['nodes']>['holeMask'] } | null = null
 
   private detail = 1
   private disposed = false
@@ -231,8 +232,10 @@ export class ProceduralTerrain implements Terrain {
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
     const field = new ClipmapField()
     field.setInsetHoles(true)
-    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
-    this.clip = { field, look }
+    const nodes = field.nodes()
+    const look = createTerrainMaterial(nodes, this.look.roadField)
+    if (realHoleState(this.data)) look.material.maskNode = nodes.holeMask
+    this.clip = { field, look, holeMask: nodes.holeMask }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -255,7 +258,8 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
   }
-  private collider: RAPIER.Collider
+  /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
+  private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
   private readonly unsubscribe: () => void
   private pending = false
@@ -380,6 +384,7 @@ export class ProceduralTerrain implements Terrain {
     this.data = this.generate()
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    applyRealHoleOpenings(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
@@ -390,7 +395,7 @@ export class ProceduralTerrain implements Terrain {
     this.syncFireHistory()
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
-    this.collider = createTerrainCollider(game.world, this.data)
+    this.colliders = createTerrainColliders(game.world, this.data)
     this.syncIce()
     // Level of detail follows the camera once per frame, after the camera has moved.
     // Warm the actual pool objects so a later rung can reuse their GPU bindings.
@@ -851,8 +856,7 @@ export class ProceduralTerrain implements Terrain {
       const cell = this.data.cell
       this.colliderX = Math.round(x / cell) * cell
       this.colliderZ = Math.round(z / cell) * cell
-      this.game.world.removeCollider(this.collider, true)
-      this.collider = createTerrainCollider(this.game.world, this.data, this.colliderX, this.colliderZ)
+      this.colliders = recenterTerrainColliders(this.game.world, this.colliders, this.data, this.colliderX, this.colliderZ)
     } finally {
       longFrames.end('terrain.collider.move', spanStart)
     }
@@ -1207,11 +1211,19 @@ export class ProceduralTerrain implements Terrain {
         this.lastSeamCorrection = ready.seam
         this.lastGenerateMs = ready.ms
         // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
-        if (ready.rtin) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
+        // Worker already ran default `applyRealHoleOpenings(data)` before building `ready.rtin`;
+        // only skip worker RTIN if an explicit `realHoleTrial()` override mutates heights on main.
+        const trialOverride = realHoleTrial()
+        if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
+        else applyRealHoleOpenings(this.data)
+        if (ready.rtin && !trialOverride) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
-    } else this.data = this.generate()
+    } else {
+      this.data = this.generate()
+      applyRealHoleOpenings(this.data)
+    }
     this.fireFlora?.dispose()
     this.fireFlora = null
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
@@ -1226,13 +1238,20 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
+    if (this.clip) {
+      const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
+      if (this.clip.look.material.maskNode !== nextMask) {
+        this.clip.look.material.maskNode = nextMask
+        this.clip.look.material.needsUpdate = true
+      }
+    }
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
-      this.game.world.removeCollider(this.collider, true)
+      for (const c of this.colliders) this.game.world.removeCollider(c, true)
       this.colliderX = 0
       this.colliderZ = 0
-      this.collider = createTerrainCollider(this.game.world, this.data)
+      this.colliders = createTerrainColliders(this.game.world, this.data)
       this.iceDirty = true; this.syncIce()
     } finally {
       longFrames.end('terrain.collider.replace', colliderStart)
@@ -1400,9 +1419,14 @@ export class ProceduralTerrain implements Terrain {
     return this.volcanics?.inlandIceHeightAt(x, z, normal) ?? -Infinity
   }
 
+  /** See Terrain.supportBelow: on a real-hole trial world, a tunnel floor under its roof counts. */
+  supportBelow(x: number, y: number, z: number): number {
+    return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
+  }
+
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
-    const ground = this.heightAt(x, z)
+    const ground = this.supportBelow(x, y, z)
     const caverns = this.data.caverns
     if (!caverns || caverns.length === 0) return ground
     const size = this.data.size
@@ -2391,7 +2415,8 @@ export class ProceduralTerrain implements Terrain {
     this.clip?.look.dispose()
     this.caveRock.dispose()
     this.look.dispose()
-    this.game.world.removeCollider(this.collider, false)
+    for (const c of this.colliders) this.game.world.removeCollider(c, false)
+    this.colliders.length = 0
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
