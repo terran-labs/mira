@@ -2997,7 +2997,8 @@ export class NetClient implements System {
         if (msg.message === 'room is full') {
           if (isDefaultRoom(this.ctx.room) && this.overflowRetries < 2) {
             const base = canonicalRoom(this.ctx.room)
-            this.refusedRoom = (msg as { room?: string }).room ?? this.assignedRoom ?? base
+            // Overflow rooms always include msg.room (server/room.ts); an omitted room means the base room refused.
+            this.refusedRoom = (msg as { room?: string }).room ?? base
             this.assignedRoom = null
             this.clearAssignedSeat(base)
             this.overflowRetries++

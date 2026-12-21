@@ -25,6 +25,39 @@ describe('legacy full-room fallback', () => {
     expect(net.ctx.onJoinStatus).toHaveBeenCalledWith(notice)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('marks the base room refused when a stale saved overflow seat falls back to a full base room (#747)', () => {
+    const baseNet = Object.create(NetClient.prototype)
+    Object.assign(baseNet, {
+      ctx: { room: 'public-alpine', onJoinStatus: vi.fn() },
+      conn: { reconnectSoon: vi.fn(), close: vi.fn() },
+      assignedRoom: 'public-alpine#2',
+      refusedRoom: null,
+      overflowRetries: 0,
+      clearAssignedSeat: vi.fn(),
+    })
+    // Base public rooms omit msg.room on refusal; must blame public-alpine, not the stale #2 seat.
+    baseNet.onMessage({ type: 'error', message: 'room is full' })
+    expect(baseNet.refusedRoom).toBe('public-alpine')
+    expect(baseNet.assignedRoom).toBeNull()
+    expect(baseNet.overflowRetries).toBe(1)
+    expect(baseNet.clearAssignedSeat).toHaveBeenCalledWith('public-alpine')
+    expect(baseNet.conn.reconnectSoon).toHaveBeenCalledWith(150)
+
+    // Overflow rooms include msg.room on refusal; must blame that exact overflow room.
+    const overflowNet = Object.create(NetClient.prototype)
+    Object.assign(overflowNet, {
+      ctx: { room: 'public-alpine', onJoinStatus: vi.fn() },
+      conn: { reconnectSoon: vi.fn(), close: vi.fn() },
+      assignedRoom: 'public-alpine#2',
+      refusedRoom: null,
+      overflowRetries: 0,
+      clearAssignedSeat: vi.fn(),
+    })
+    overflowNet.onMessage({ type: 'error', message: 'room is full', room: 'public-alpine#2' })
+    expect(overflowNet.refusedRoom).toBe('public-alpine#2')
+    expect(overflowNet.overflowRetries).toBe(1)
+  })
   it('ignores late socket callbacks after deliberately stopping retries', () => {
     vi.useFakeTimers()
     const sockets: any[] = []
