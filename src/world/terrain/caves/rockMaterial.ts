@@ -105,10 +105,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Where the rock's sky light is the mouth's (#644); arches carry none.
   const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
-  // For caves, keep the outer lip at the iso-contour (a0 ~= 0.14..1) matched to the exterior slope
-  // colour (`inside = 0`) and ease smoothly into interior stone as `a0` falls from 0.20 to 0.01 so
-  // the cavern-outer-rock -> cavern-rock contour has zero abrupt colour or darkness jump (#762).
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), smoothstep(0.20, 0.01, a0)).toVar()
+  // For caves, keep the outer collar smoothly matched to the exterior slope colour (`inside = 0`)
+  // and ease gently into interior stone as `a0` falls from 0.35 to 0.02 so the cliff-to-throat
+  // transition has zero abrupt colour or texture jump (#762, #705).
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), smoothstep(0.35, 0.02, a0)).toVar()
+  const exteriorStoneFade = float(1).sub(smoothstep(0.25, 0.80, a0))
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
@@ -142,10 +143,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       outCol.mulAssign(light)
     }).Else(() => {
-      // On steep cliff faces of exterior cave ground patches (skin = 1, inside = 0), keep subtle
-      // rock strata relief so mobile cave-rock cliffs match surrounding cliff beds instead of
-      // reading as flat smooth patches; flat grass/snow roofs (ny > 0.84) stay untouched (#662).
-      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45)
+      // Fade exterior stone-grain relief smoothly to 0 as `a0 -> 0.80` so outer cavern collar
+      // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
+      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
@@ -167,7 +167,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   })
   if (stopBiome) material.addEventListener('dispose', stopBiome)
   material.roughnessNode = skipInNormalsPrePass(select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)), float(1))
-  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5))))
+  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()

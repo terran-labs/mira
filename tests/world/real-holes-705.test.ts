@@ -31,7 +31,7 @@ import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
 import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
-import { FLOOR_LIFT, floorAt, isSpringOutlet, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   adoptRealHoleState,
@@ -408,6 +408,37 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
           if (h >= c.y - 0.1) continue
           const sup = supportBelowAt(data, x, c.y + 1.5, z, h)
           expect(sup.y, `${id}.${seed} s=${s} phantom floor above exterior ground`).toBeLessThanOrEqual(h + 0.2)
+        }
+      }
+    }
+  })
+
+  it('real-hole cavern mouths carve cleanly behind HoleSkin with zero proud collar bulge and exact column parity', () => {
+    for (const [id, seed] of [['desert', 1], ['swamp', 9], ['alpine', 373048]] as const) {
+      applyPlanet(id, seed, { nameSeed: 1 })
+      params.set(terrainCaves.def.id, 1)
+      const data = generateTerrain(seed, currentTerrainSettings())
+      applyRealHoleOpenings(data)
+      const c = (data.caverns ?? []).find(x => x.realHole === true && !x.shelter)!
+      expect(c, `${id}.${seed}`).toBeDefined()
+
+      // Across the portal collar band, rockField stays strictly negative above the uncarved ground
+      // (zero proud voxel skirt protruding in front of HoleSkin) and matches rockFieldColumn.
+      const sample = { value: 0, skin: 0 }
+      const ny = 12
+      const col = new Float32Array(ny)
+      const pt = { x: 0, z: 0 }
+      for (let s = c.portal - 6; s <= c.portal + 4; s += 2) {
+        for (let t = -c.tunnelHalf - 4; t <= c.tunnelHalf + 4; t += 2) {
+          toWorld(c, s, t, pt)
+          const h = terrainSurfaceAt(data, pt.x, pt.z)
+          expect(rockField(c, s, t, h + 0.05, h, sample).value, `${id} (${s},${t}) proud above hill`).toBeLessThan(0)
+          const y0 = c.y - 1
+          rockFieldColumn(c, s, t, y0, 1, ny, h, col, 0, 1)
+          for (let j = 0; j < ny; j++) {
+            const ref = rockField(c, s, t, y0 + j, h, sample).value
+            expect(Math.abs(col[j] - ref)).toBeLessThan(1e-5)
+          }
         }
       }
     }

@@ -517,7 +517,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 floorVertex[v] = 1
                 if (liftedFloor) {
                   onFloor = true
-                  skin = 0
+                  // On real-hole caverns (#705), keep roofed interior floors cave rock while smoothly
+                  // handing sunlit exterior apron floor right at the ground transition over to terrain
+                  // shading (capped below 0.999 so floor triangles stay watertight).
+                  skin = real
+                    ? 0.95 * (1 - smoothstep(0.2, 0.85, Math.abs(y - original))) * smoothstep(1.5, -2.5, distIn)
+                    : 0
                 }
               } else if (belowFloor && pd < 2.5) {
                 underFloor = true
@@ -531,9 +536,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
           // Out of the rock, turned from the cavern's frame into the world's.
           let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
+          let vx = world.x, vz = world.z
           if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
             normalBefore(world.x, world.z, nb)
-            const aligned = nX * nb.x + nY * nb.y + nZ * nb.z
+            const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
+            const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
+            const aligned = nX * nbx + nY * nby + nZ * nbz
             const surfaceFade = isOutlet && !onFloor && !underFloor
               ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
               : 0
@@ -541,12 +549,23 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // the lip bends sharply enough for its own normal to be visible.
             skin = Math.max(skin, surfaceFade)
             const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
-            nX += (nb.x - nX) * normalBlend; nY += (nb.y - nY) * normalBlend; nZ += (nb.z - nZ) * normalBlend
+            nX += (nbx - nX) * normalBlend; nY += (nby - nY) * normalBlend; nZ += (nbz - nZ) * normalBlend
             const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
             nX *= invL; nY *= invL; nZ *= invL
+            // On #705 real-hole caverns, once past the HoleSkin cut contour (cavity >= 1.4 ->
+            // hillSkin >= 0.58) the uncarved HoleSkin already covers the cliff face, so gently
+            // duck outer collar vertices behind HoleSkin along -nb to prevent Z-fighting while
+            // keeping zero gap at the cut lip itself.
+            if (real && hillSkin > 0.62 && !onFloor && !underFloor) {
+              const tuck = 0.14 * smoothstep(0.62, 0.98, hillSkin)
+              vx -= nbx * tuck
+              y -= nby * tuck
+              vz -= nbz * tuck
+            }
           }
-          // Where the rock is the hill it is put exactly on the hill: the heightfield's own surface.
-          if (hillSkin > 0.999) {
+          // Where the rock is the hill on carved caverns, put it exactly on the hill: the heightfield's
+          // own surface. Real-hole caverns keep their outer collar tucked behind HoleSkin instead.
+          if (!real && hillSkin > 0.999) {
             const skinY = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
             // The sampled cliff can change by several metres across one voxel. Keep
             // steep outlet skin vertices near their field intersections at the throat.
@@ -556,7 +575,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)
           }
-          vPos[v3] = world.x - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = world.z - c.centreZ
+          vPos[v3] = vx - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = vz - c.centreZ
           vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
           const rawVol = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
           vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
@@ -573,9 +592,9 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
           const skin32 = Math.fround(skin)
           vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
-          // The mouth's sky reaches a little further out than the fill, onto each collar's rock, so both
-          // portal lips take the same colour as the rock inside; never the hill's skin (#644, #662).
-          vMouth[v] = smoothstep(-8, -2, distIn) * (1 - skin32)
+          // Keep mouth-sky tinting focused on the recessed portal throat and inner lip rather
+          // than staining the sunlit exterior hillside collar (#644, #662, #705).
+          vMouth[v] = smoothstep(-4.5, 0.5, distIn) * (1 - smoothstep(0.15, 0.7, skin32))
           if (volcanicGlow > 0 && skin < 0.5) {
             const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
             if (depthFactor > 0.001) {

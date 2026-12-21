@@ -665,7 +665,7 @@ function geologicalWallRelief(
 
 /** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
 function portalCollarBand(c: CavernPlacement, s: number, dt: number, asym: number, lipStep: number): number {
-  if (isSpringOutlet(c)) return -4
+  if (isSpringOutlet(c) || c.realHole) return -4
   const skew = asym * 0.42 * Math.max(-c.tunnelHalf, Math.min(c.tunnelHalf, dt))
   const browBias = (lipStep - 1.2) * 0.35
   const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5 + skew + browBias)) * 0.75
@@ -810,11 +810,18 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   }
 
   // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
-  const band = portalCollarBand(c, s, dt, asym, lipStep)
-  const shell = 2.1 - Math.abs(tube)
-  let collar = shell < band ? shell : band
-  if (y < floor - 0.5) collar = -4
-  const body = smoothMax(hill, collar, 3)
+  // Real-hole caverns (#705) keep the uncarved HoleSkin cliff right up to the 12-step bisected
+  // cavity lip, so smoothMin(hill, cavity, 1.4) carves a clean inward bevel into the hillside
+  // without bulging a proud voxel skirt in front of the cliff face.
+  let body = hill
+  if (!c.realHole) {
+    const band = portalCollarBand(c, s, dt, asym, lipStep)
+    const shell = 2.1 - Math.abs(tube)
+    const rawCollar = shell < band ? shell : band
+    const floorFade = smoothstep(floor - 0.9, floor + 1.1, y)
+    const collar = -4 + (rawCollar + 4) * floorFade
+    body = smoothMax(hill, collar, 3)
+  }
 
   out.value = smoothMin(body, cavity, 1.4)
   // Skin where neither the cavity nor the collar is near the surface.
@@ -925,7 +932,6 @@ export function rockFieldColumn(
   const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
   const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
   const portalProx = entryProx > exitProx ? entryProx : exitProx
-  const floorLow = floor - 0.5
   const s085 = s * 0.085, t085 = t * 0.085
   const s31 = s * 0.31, t31 = t * 0.31
   const s20 = s * 0.2, t20 = t * 0.2
@@ -1014,12 +1020,14 @@ export function rockFieldColumn(
       const pillar = 1.7 + 2.4 * flare * flare + 0.5 * noise3(s20, y * 0.16, t20, c.seed + 547) - prB
       cavity = smoothMax(cavity, pillar, 2)
     }
-    let collar = -4
-    if (y >= floorLow) {
+    let body = hill
+    if (!c.realHole) {
       const shell = 2.1 - Math.abs(tube)
-      collar = shell < band ? shell : band
+      const rawCollar = shell < band ? shell : band
+      const floorFade = smoothstep(floor - 0.9, floor + 1.1, y)
+      const collar = -4 + (rawCollar + 4) * floorFade
+      body = smoothMax(hill, collar, 3)
     }
-    const body = smoothMax(hill, collar, 3)
     out[fi] = smoothMin(body, cavity, 1.4)
   }
 }
