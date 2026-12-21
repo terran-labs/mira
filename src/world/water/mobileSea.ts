@@ -40,6 +40,7 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
+import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
 
@@ -458,6 +459,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
+  const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
 
   // One sequential fragment Fn returning vec4(rgb, alpha) so intermediate wave, bed, foam,
   // reflection, and specular registers die immediately instead of spanning separate material hooks.
@@ -739,7 +741,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
       ) : zeroVec2
-      const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope) : upNormal
+      // One capillary octave (capillary.ts, #762 pass 2) breaks the calm lake's reflection into
+      // horizontal streaks on phones too.
+      const capillary = calm ? capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, float(1),
+        capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
+      const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
       const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough)).toConst()
@@ -759,7 +765,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
-        envSpec.assign(envSpec.mul(land.w).add(land.rgb.mul(envIntensityU)))
+        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toConst()

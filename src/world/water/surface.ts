@@ -1884,7 +1884,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
         super.indirect(builder)
         const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
         If(faceDirection.greaterThan(0), () => {
-          indirectSpecular.assign(indirectSpecular.mul(land.w).add(landReflection))
+          indirectSpecular.assign(indirectSpecular.mul(land.w.mul(calmLakeOptics.skyGlare)).add(landReflection))
         })
       }
     }()

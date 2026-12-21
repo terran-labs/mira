@@ -48,7 +48,9 @@ import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValue
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
-import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, GLACIAL_SCATTER, GLACIAL_WATER, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { isFreshwaterWorld } from '../terrain/worldTraits'
+import { currentTerrainSettings } from '../terrain/settings'
 
 type N = any // TSL node
 
@@ -958,17 +960,22 @@ export class Underwater {
   private planetColours() {
     if (!this.terrainLookParam) this.terrainLookParam = params.get('terrain.look')
     const look = Number(this.terrainLookParam?.value ?? 0)
-    if (look === this.look) return
+    // A freshwater lake (#762) has its own cold water, whatever its look shares with a sea.
+    const fresh = isFreshwaterWorld({ settings: currentTerrainSettings() })
+    if (look === this.look && fresh === this.fresh) return
     this.look = look
+    this.fresh = fresh
     const dry = Number(this.terrainDryParam?.value ?? params.get('terrain.dry')?.value ?? 0) > 0
     const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
     const seaIsWater = !dry && seaKind === 1 && (this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true
     const kindIsVolcanic = Number(params.get('terrain.kind')?.value ?? 1) === 0
     this.ensureMediaInGraph(seaIsWater, !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
     const palette = paletteFor(look)
-    this.settings.shallow = srgbToLinear(palette.seaShallow)
-    this.settings.deep = srgbToLinear(palette.seaDeep)
+    this.settings.shallow = fresh ? [...GLACIAL_WATER.shallow] : srgbToLinear(palette.seaShallow)
+    this.settings.deep = fresh ? [...GLACIAL_WATER.deep] : srgbToLinear(palette.seaDeep)
+    this.settings.scatter = fresh ? GLACIAL_SCATTER : undefined
   }
+  private fresh = false
 
   private seaKindParam = params.get('world.seaKind')
   private seaFrozenParam = params.get('world.seaFrozen')
