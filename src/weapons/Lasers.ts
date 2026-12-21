@@ -16,7 +16,7 @@ import { curveAttachment } from '../world/curve'
 import { normalView, positionViewDirection, uniform } from 'three/tsl'
 import type { ShotInfo } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
-import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } from '../core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import { createWeaponEffects } from '../vehicles/effects'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { muzzleWorld } from './cockpit'
@@ -868,16 +868,51 @@ export class Lasers implements System {
     if (this.burstKeys.has(key)) return
     this.burstKeys.add(key)
     if (this.burstKeys.size > 256) this.burstKeys.delete(this.burstKeys.values().next().value as string)
-    const ground = this.hooks.terrain?.()?.heightAt?.(at.x, at.z) ?? -Infinity
+    const exteriorGround = this.hooks.terrain?.()?.heightAt?.(at.x, at.z) ?? -Infinity
+    const underRoof = Number.isFinite(exteriorGround) && at.y < exteriorGround - 2
+    let ground = exteriorGround
+    let ceilingBlocked = false
+    if (underRoof && typeof this.game.world?.castRay === 'function') {
+      // Inside a #705 cavern or under a stacked crossing: sample the real 3D floor and ceiling
+      // so Plasma Thunder neither launches its star shell through solid rock nor projects
+      // GroundGlow onto the exterior mountain peak overhead.
+      const ro = this.ray.origin, rd = this.ray.dir
+      // Step slightly off the hit surface along its normal so wall hits probe the open cavern
+      // volume rather than returning toi = 0 inside the vertical wall collider.
+      const px = at.x + normal.x * 0.25
+      const py = at.y + Math.max(0, normal.y) * 0.25 + 0.25
+      const pz = at.z + normal.z * 0.25
+      ro.x = px; ro.y = py; ro.z = pz
+      rd.x = 0; rd.y = -1; rd.z = 0
+      const down = this.game.world.castRay(
+        this.ray, 18, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        groups(GROUP_ALL, GROUP_TERRAIN),
+      )
+      ground = down ? py - down.timeOfImpact : -Infinity
+      rd.y = 1
+      const flareReach = Math.max(4, thunderFlareHeight.value + 4)
+      const up = this.game.world.castRay(
+        this.ray, flareReach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        groups(GROUP_ALL, GROUP_TERRAIN),
+      )
+      ceilingBlocked = Boolean(up)
+    }
     // In the air (a fuse, a vehicle, old age) it leaves sparks but no scorch.
     const inAir = cause !== 'end' || !Number.isFinite(ground) || at.y - ground > 2
     this.impact(shooter, shot, at, normal, true, inAir, normal.clone().negate())
     if (push) this.hooks.onImpact?.(at, true, 1)
     // On the ground, a star shell climbs before it bursts: a flare seen across the world.
-    const climb = cause === 'end' && Number.isFinite(ground) && at.y - ground < 6 ? thunderFlareHeight.value : 0
+    const climb = !ceilingBlocked && cause === 'end' && Number.isFinite(ground) && at.y - ground < 6 ? thunderFlareHeight.value : 0
     const colors = this.hooks.colorsOf?.(shooter) ?? [RED_FALLBACK, GOLD_FALLBACK] as const
     const terrain = this.hooks.terrain?.()
-    this.fireworks.burst({ at, climb, ground, colors, seed: fireworkSeed(shooter, shot), heightAt: terrain?.heightAt ? (x, z) => terrain.heightAt!(x, z) : undefined })
+    this.fireworks.burst({
+      at,
+      climb,
+      ground,
+      colors,
+      seed: fireworkSeed(shooter, shot),
+      heightAt: !underRoof && terrain?.heightAt ? (x, z) => terrain.heightAt!(x, z) : undefined,
+    })
     this.hooks.onBurst?.(shooter, at.clone().setY(at.y + climb), cause, climb > 0 ? CLIMB_SECONDS : 0)
   }
 

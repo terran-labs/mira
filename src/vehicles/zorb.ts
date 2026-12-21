@@ -1173,8 +1173,23 @@ export class ZorbBall {
     this.hasVelocity = true
     const groundY = terrain.heightAt(centre.x, centre.z)
     const minRad = Math.max(MIN_RADIUS, this.radius)
-    // Skip 3-4 terrain normal height samples when the ball is well airborne (even above steep cliffs).
-    if (centre.y - groundY > (minRad + 0.6) * 3) {
+    if (centre.y < groundY - minRad - 1.5) {
+      // Beneath the exterior heightfield (inside a #705 cavern or under a stacked crossing):
+      // probe the real 3D Rapier floor below instead of pinning contact=1 to the mountain roof above.
+      const hit = this.carryRays.cast(
+        this.world, centre, this.carryRay.dir, minRad + 0.65, true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, this.body,
+      )
+      if (hit) {
+        const up = Math.max(CARRY_MIN_UP, hit.normal.y)
+        const gap = hit.timeOfImpact * up - minRad
+        this.contact = THREE.MathUtils.clamp(1 - gap / 0.6, 0, 1)
+        tmpN.set(hit.normal.x, hit.normal.y, hit.normal.z)
+      } else {
+        this.contact = 0
+      }
+    } else if (centre.y - groundY > (minRad + 0.6) * 3) {
+      // Skip 3-4 terrain normal height samples when the ball is well airborne (even above steep cliffs).
       this.contact = 0
     } else {
       terrain.normalAt(centre.x, centre.z, tmpN)

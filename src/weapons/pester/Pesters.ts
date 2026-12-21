@@ -19,7 +19,7 @@ import * as THREE from 'three/webgpu'
 import type { ShotInfo } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
-import { FIXED_DT, type RAPIER } from '../../core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { aimFrom } from '../aim'
 import { warmGear } from '../warm'
 import { PesterCloud } from './cloud'
@@ -380,7 +380,25 @@ export class Pesters implements System {
     o.pos.y += o.vel[1] * dt
     o.pos.z += o.vel[2] * dt
     const floor = this.hooks.heightAt(o.pos.x, o.pos.z) + HOVER
-    if (o.pos.y < floor) { o.pos.y = floor; if (o.vel[1] < 0) o.vel[1] = 0 }
+    if (o.pos.y < floor) {
+      if (o.pos.y >= floor - 3) {
+        o.pos.y = floor
+        if (o.vel[1] < 0) o.vel[1] = 0
+      } else if (typeof this.game.world?.castRay === 'function') {
+        // Beneath the exterior heightfield (chasing into a #705 cavern or under a stacked
+        // crossing): skim the real 3D cavern floor instead of catapulting onto the mountain roof.
+        const ray = this.floorRay ?? (this.floorRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }))
+        ray.origin.x = o.pos.x; ray.origin.y = o.pos.y + 0.5; ray.origin.z = o.pos.z
+        const hit = this.game.world.castRay(
+          ray, HOVER + 4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+          groups(GROUP_ALL, GROUP_TERRAIN),
+        )
+        if (hit) {
+          const cavernFloor = o.pos.y + 0.5 - hit.timeOfImpact + HOVER
+          if (o.pos.y < cavernFloor) { o.pos.y = cavernFloor; if (o.vel[1] < 0) o.vel[1] = 0 }
+        }
+      }
+    }
     if (target && o.to !== null && this.hooks.judges(o.to)) {
       const dx = size > 0 ? wrapDelta(o.pos.x, tx, size) : tx - o.pos.x
       const dy = ty - o.pos.y
@@ -413,6 +431,7 @@ export class Pesters implements System {
     if (orb) orb.life = seconds
   }
   private lookShot = 1e6
+  private floorRay: RAPIER.Ray | null = null
 
   private pop(o: Orb): void {
     if (o.popped >= 0) return
