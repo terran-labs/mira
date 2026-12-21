@@ -21,6 +21,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { freezeMatrix } from '../../staticMatrix'
 import { rng } from '../noise'
 import {
+  TURN_ROOM_RADIUS,
   besideTurnRoom,
   type CavernPlacement,
   centreline,
@@ -78,13 +79,16 @@ const MOTIF_GLOW_HEX: Record<GrottoEggMotif, readonly number[]> = {
 
 /**
  * Deterministically compute the back-chamber sanctum Easter egg placement for a coastal
- * tide-grotto or chambered submarine sea cave, or null for non-sea or chamberless bores.
+ * tide-grotto, chambered submarine sea cave, or the deep pocket of a rear descent.
  */
 export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPlacement | null {
-  if (!isSeaCavern(c) || !hasChamber(c)) return null
+  const deepPocket = c.descent ? c.branches?.at(-1) : undefined
+  if (!deepPocket && (!isSeaCavern(c) || !hasChamber(c))) return null
   const seed = ((c.seed ^ 0x705e991) >>> 0)
   const coastal = isCoastalGrotto(c)
-  const motif = GROTTO_EGG_MOTIFS[(seed + (seed >>> 5)) % GROTTO_EGG_MOTIFS.length]
+  const motif = deepPocket
+    ? (c.descent?.cathedral || (seed & 1) ? 'prismatic-geode' : 'ancient-cairn')
+    : GROTTO_EGG_MOTIFS[(seed + (seed >>> 5)) % GROTTO_EGG_MOTIFS.length]
 
   const cs = chamberCentreS(c)
   const ct = centreline(c, cs)
@@ -92,27 +96,37 @@ export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPla
   // Place the secret sanctum cleanly on the OPPOSITE open flank of the chamber with wide swim/hover space.
   // The sanctum stands outside the chamber's turnaround room, on the open flank or toward the back,
   // or the chamber has none (#705: every dead end is a room a vehicle can turn round in).
-  const spot = besideTurnRoom(c, EGG_FOOTPRINT, 0.8, sideSign)
+  const offset = TURN_ROOM_RADIUS + EGG_FOOTPRINT + 0.5
+  const spot = deepPocket ? {
+    s: deepPocket.startS + deepPocket.dirS * deepPocket.length - Math.abs(deepPocket.dirT) * offset,
+    t: deepPocket.startT + deepPocket.dirT * deepPocket.length + Math.sign(deepPocket.dirT) * deepPocket.dirS * offset,
+  } : besideTurnRoom(c, EGG_FOOTPRINT, 0.8, sideSign)
   if (!spot) return null
   const eggS = spot.s
   const eggT = spot.t
   const worldPos = toWorld(c, eggS, eggT, { x: 0, z: 0 })
-  const floorY = floorAt(c, Math.min(c.length, eggS))
+  const floorY = floorAt(c, deepPocket ? eggS : Math.min(c.length, eggS))
 
   // Keep total height well under the chamber vault ceiling (`chamberHeight` at offset ~0.42 of ellipsoid).
   const es = (eggS - cs) / Math.max(1, c.chamberLong)
   const et = (eggT - ct) / Math.max(1, c.chamberWide)
   const ceilingAboveFloor = c.chamberHeight * Math.sqrt(Math.max(0.25, 1 - Math.min(0.75, es * es + et * et)))
-  const safeCeiling = Math.max(4.5, ceilingAboveFloor - 2.2)
+  const safeCeiling = deepPocket
+    ? deepPocket.pocketHeight * Math.sqrt(1 - ((offset + EGG_FOOTPRINT) / deepPocket.pocketRadius) ** 2) - 2.2
+    : Math.max(4.5, ceilingAboveFloor - 2.2)
+  if (safeCeiling < 3.3) return null
 
   // Coastal tide-grottos raise a stepped basalt plinth right through the calm waterline (`y = 0`)
   // so the crystalline sanctum shines both underwater and in the dry air dome above.
   const waterlineRise = coastal ? Math.max(1.2, Math.min(4.8, -floorY + 0.15)) : 0.9
-  const maxHeight = Math.min(safeCeiling, waterlineRise + 4.4)
+  const maxHeight = Math.min(safeCeiling, waterlineRise + (c.descent?.cathedral ? 6.6 : 4.4))
   const plinthHeight = Math.min(waterlineRise, maxHeight - 2.4)
 
   // Face toward the chamber entrance so approaching headlights catch the hero facade.
-  const yaw = Math.atan2(-c.dirX, -c.dirZ) + sideSign * 0.35
+  const yaw = deepPocket
+    ? Math.atan2(deepPocket.dirT * c.dirZ - deepPocket.dirS * c.dirX,
+      -deepPocket.dirS * c.dirZ - deepPocket.dirT * c.dirX)
+    : Math.atan2(-c.dirX, -c.dirZ) + sideSign * 0.35
 
   const palette = MOTIF_GLOW_HEX[motif]
   const hex = palette[(seed >>> 9) % palette.length]

@@ -81,8 +81,10 @@ describe('Map cave access', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows passages before discovery, respecting kind and room visibility', () => {
-    expect(draw().length).toBeGreaterThan(0)
+  it('shows passages before discovery with lighter cutaway fill (#748), respecting kind and room visibility', () => {
+    const shown = draw()
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown).toContain('rgba(22, 17, 31, .65)')
     params.set(mapLandmarks.grotto.def.id, false)
     expect(draw()).toEqual([])
     params.set(mapLandmarks.grotto.def.id, true)

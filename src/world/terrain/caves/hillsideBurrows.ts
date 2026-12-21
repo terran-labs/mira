@@ -12,13 +12,14 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
 import { type TerrainData, rimRadius } from '../generate'
-import { subSeed } from '../noise'
+import { rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
+import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernBranch, type CavernPlacement,
-  centreline, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
+  branchPlanDistance, centreline, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
   planDistance, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
@@ -132,8 +133,9 @@ function recomputeCavernBounds(c: CavernPlacement): { centreX: number; centreZ: 
   let minS = -c.apron - c.tunnelHalf * 1.25
   let maxS = Math.max(endS + c.tunnelHalf * 1.25, hasChamber(c) ? (c.chamberS ?? c.length) + c.chamberLong : endS)
   const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25)
-  let minT = Math.min(0, c.bend) - reachT
-  let maxT = Math.max(0, c.bend) + reachT
+  const tailT = centreline(c, endS)
+  let minT = Math.min(0, c.bend, tailT) - reachT
+  let maxT = Math.max(0, c.bend, tailT) + reachT
   for (const b of c.branches ?? []) {
     const eS = b.startS + b.dirS * b.length
     const eT = b.startT + b.dirT * b.length
@@ -156,6 +158,7 @@ function verifyCarveCellsSafe(
   c: CavernPlacement,
   minRoadPolyline: number,
   checkPoints: readonly { x: number; z: number }[],
+  original?: CavernPlacement,
 ): boolean {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
   const reach = c.clearRadius + CAVERN_REACH + 3 * cell
@@ -179,7 +182,13 @@ function verifyCarveCellsSafe(
     for (let ix = ix0; ix <= ix1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
-      if (planDistance(c, local.s, local.t) >= CAVERN_REACH) continue
+      const distance = planDistance(c, local.s, local.t)
+      if (distance >= CAVERN_REACH) continue
+      if (original) {
+        const changed = distance < planDistance(original, local.s, local.t)
+          || floorAt(c, local.s) < floorAt(original, local.s)
+        if (changed && !clearOfWorldHazards(data, wx, wz, false, minRoadPolyline)) return false
+      }
       if (insetCarveTooNearRoad(data, row + ix)) return false
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
       if (ldx * ldx + ldz * ldz <= minLakeSq) return false
@@ -357,6 +366,98 @@ export function attachCavernBranches(
   }
 
   if (accepted.length > 0) c.branches = accepted
+}
+
+/**
+ * Add a winding rear descent and a deep turnaround pocket (or rare tall cathedral grotto when
+ * deep mountain cover permits) to an already valid hillside cavern (#748). Keeps its original
+ * chamber and accepted side gallery. A cave already using both branch slots keeps that layout.
+ */
+export function extendCavernDescent(
+  data: TerrainData,
+  sampler: HeightSampler,
+  original: CavernPlacement,
+  existing: readonly CavernPlacement[],
+): CavernPlacement {
+  if (original.kind !== 'cavern' || original.through || original.descent
+    || (original.branches?.length ?? 0) > 2) return original
+
+  const random = rng(subSeed(original.seed, 748))
+  const firstSide = random() < 0.5 ? -1 : 1
+  const originalEnd = original.length
+  const branches = original.branches ?? []
+  const oldPocketEnds = branches.map(b => endSOf(b) + b.pocketRadius)
+  const startS = Math.max(originalEnd + original.chamberLong, ...oldPocketEnds) + 3
+  const longRun = 47 + 12 * random()
+  const bend = 6 + 3 * random()
+  // Stay safely above sea level (y = 0) plus storm wave crest clearance so the deep chamber stays dry.
+  const minimumFloor = WAVE_MAX_AMPLITUDE + 2.5
+  const world = { x: 0, z: 0 }
+
+  for (const run of [longRun, longRun - 12, longRun - 24]) {
+    for (const side of [firstSide, -firstSide]) {
+      // smoothstep peaks at 1.5 times its average grade (0.22 * 1.5 = 0.33 < MAX_BURROW_ENTRY_GRADE).
+      // Reserve a level run through the final fork and its turnaround pocket.
+      const levelS = startS + run
+      const c: CavernPlacement = {
+        ...original,
+        chamberS: originalEnd,
+        length: levelS + 8,
+        descent: { startS, levelS, drop: run * 0.22, bend: side * bend },
+      }
+      if (floorAt(c, c.length) < minimumFloor) continue
+
+      const pocket: CavernBranch = {
+        startS: levelS,
+        startT: centreline(c, levelS),
+        dirS: Math.sqrt(1 - 0.28 ** 2),
+        dirT: side * 0.28,
+        length: 18,
+        halfWidth: Math.min(original.tunnelHalf, 5.6),
+        height: 6.5,
+        pocketRadius: 17.5,
+        pocketHeight: 12,
+      }
+      c.branches = [...branches, pocket]
+      Object.assign(c, recomputeCavernBounds(c))
+      if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+
+      // Audit the new void densely in its own frame. Use the full pocket crown
+      // within its outline and extra cover for smoothing, relief and mesher skin sinks.
+      const reachT = Math.abs(bend) + original.tunnelHalf + pocket.length + pocket.pocketRadius + 4
+      let covered = true
+      let minPocketCover = Infinity
+      for (let ls = originalEnd; ls <= endSOf(pocket) + pocket.pocketRadius + 4 && covered; ls += 2) {
+        for (let lt = original.bend - reachT; lt <= original.bend + reachT; lt += 2) {
+          const distance = planDistance(c, ls, lt)
+          if (distance > 3 || distance >= planDistance(original, ls, lt)) continue
+          toWorld(c, ls, lt, world)
+          const inPocket = branchPlanDistance(pocket, ls, lt) <= 3
+          const headroom = inPocket ? pocket.pocketHeight : c.tunnelHeight
+          const cover = sampler.heightAt(world.x, world.z) - floorAt(c, ls)
+          if (inPocket && cover < minPocketCover) minPocketCover = cover
+          if (cover < headroom + 6 || cover > 260
+            || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE)) {
+            covered = false
+            break
+          }
+        }
+      }
+      if (covered && verifyCarveCellsSafe(data, c, BURROW_ROAD_CLEARANCE, [], original)) {
+        // Rare cathedral grotto (#748): when deep mountain rock holds >= 28 m of cover over the
+        // entire pocket footprint and the cave's seed rolls cathedral (~40%), lift the deep
+        // chamber into a soaring 19..22 m crystal vault.
+        const cathedralRoll = rng(subSeed(original.seed, 7489))()
+        if (minPocketCover >= 28 && cathedralRoll < 0.45) {
+          const cathedralHeight = Math.min(22, Math.floor((minPocketCover - 6) * 2) / 2)
+          pocket.pocketHeight = cathedralHeight
+          c.descent!.cathedral = true
+        }
+        return c
+      }
+    }
+  }
+  return original
 }
 
 // ---------------------------------------------------------------------------------------
