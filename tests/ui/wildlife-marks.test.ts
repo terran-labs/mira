@@ -17,7 +17,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { activeWhaleSharks, setActiveWhaleSharks } from '../../src/world/water/whaleSharks/active'
 import {
   forEachWildlifeMark,
@@ -189,7 +189,7 @@ describe('Alpine deer live minimap integration and cleanup (#799)', () => {
 
     const prevRange = faunaRange.value
     const beforeCount = wildlifeMarkSourceCount()
-    const animals = createSierraFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+    const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
     try {
       expect(wildlifeMarkSourceCount()).toBe(beforeCount + 1)
 

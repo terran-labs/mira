@@ -24,7 +24,7 @@ import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
 import { smoothstep } from '../noise'
 import {
   CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, hasChamber, isBurrow, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
 import { fieldGradient, surfaceNets } from './surfaceNets'
@@ -234,6 +234,34 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     }
   }
   const cellsX = gNx - 1, cellsZ = gNz - 1
+  const portalBandY = maxFloorY + maxCavityH + 8
+  const maxYTop = baseYTop + (c.through ? 44 : 26)
+  // Expand the meshed volume box to enclose every hillside patch cell where the carved cavity or
+  // portal collar actually breaks the uncarved surface (minPv < 2.5, rising above the floor and
+  // dipping within tunnelHeight + 4 of the local floor). Wide mouths (shelters, flared portals)
+  // project their semicircular front cap further forward than VOLUME_MARGIN alone; leaving those
+  // cells outside the box made `covered` keep them as raw 4 m uncarved hillside triangles poking
+  // out in front of the opening (#762).
+  const boxPad = 4
+  for (let iz = 1; iz < cellsZ - 1; iz++) {
+    for (let ix = 1; ix < cellsX - 1; ix++) {
+      const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
+      if (Math.min(pv[a], pv[b], pv[c0], pv[d0]) >= 2.5) continue
+      const hi = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
+      const lo = Math.min(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
+      const minS = Math.min(ps[a], ps[b], ps[c0], ps[d0])
+      const maxS = Math.max(ps[a], ps[b], ps[c0], ps[d0])
+      const fMin = Math.min(floorAt(c, minS), floorAt(c, maxS))
+      const fMax = Math.max(floorAt(c, minS), floorAt(c, maxS))
+      if (hi <= fMin + 0.15 || lo >= fMax + c.tunnelHeight + 4 || hi >= maxYTop - 1) continue
+      const minT = Math.min(pt[a], pt[b], pt[c0], pt[d0])
+      const maxT = Math.max(pt[a], pt[b], pt[c0], pt[d0])
+      if (Math.floor(minS - boxPad) < s0) s0 = Math.floor(minS - boxPad)
+      if (Math.ceil(maxS + boxPad) > s1) s1 = Math.ceil(maxS + boxPad)
+      if (Math.floor(minT - boxPad) < t0) t0 = Math.floor(minT - boxPad)
+      if (Math.ceil(maxT + boxPad) > t1) t1 = Math.ceil(maxT + boxPad)
+    }
+  }
   const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
   let yTop = baseYTop
   {
@@ -242,8 +270,6 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     // not only through-tunnels and volcano chambers: a single-mouth Alpine 7 cavern on a steep
     // approach otherwise kept such a cell as drawn grid, its low corner hanging 2.4 m over the
     // floor of the open mouth, in the lane (#705, clear lane).
-    const portalBandY = maxFloorY + maxCavityH + 8
-    const maxYTop = baseYTop + (c.through ? 44 : 26)
     for (let iz = 1; iz < cellsZ - 1; iz++) {
       for (let ix = 1; ix < cellsX - 1; ix++) {
         const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
@@ -338,7 +364,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   // --- The meshed volume's box, and which grid cells of the hill it draws (cavernGroundPlan) --
   const { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit } = cavernGroundPlan(data, c)
   const patchCount = gNx * gNz
-  const isBurrowCave = isBurrow(c)
+  const liftedFloor = hasLiftedRockFloor(c)
   /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
@@ -414,15 +440,17 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
       if (nearFloor || belowFloor) {
         const pd = planDistance(c, s, t)
         if (nearFloor && pd < 0) {
-          onFloor = true
           floorVertex[v] = 1
-          skin = 0.99 * smoothstep(12, -2, distIn)
+          if (liftedFloor) {
+            onFloor = true
+            skin = 0
+          }
         } else if (belowFloor && pd < 2.5) {
           underFloor = true
         }
       }
-    } else if ((c.through || isVolcano || isBurrowCave) && distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
-      // Outside a steep through-tunnel portal, drop the sunk openGroundSink vertical skirt below the floor
+    } else if (distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
+      // Outside a steep portal, drop the sunk openGroundSink vertical skirt below the floor
       // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
       underFloor = true
     }

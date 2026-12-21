@@ -7,7 +7,7 @@ import { expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { buttressHeight, sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { buttressHeight, sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { SIERRA_SEEDS } from './sierraWorlds'
 
 const world = (seed: number, revision: number) => generateTerrain(seed,

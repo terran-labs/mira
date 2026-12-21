@@ -129,7 +129,7 @@ describe('the world seam (#784)', () => {
     // The bug: a pattern of `p` (positionWorld) or of another material's `at` changes at every
     // crossing. Only slowNoise's own body reads `at`, and every caller passes it a shifted point.
     const offenders: string[] = []
-    for (const file of ['src/world/terrain/material.ts', 'src/world/terrain/lavaBanks.ts', 'src/world/terrain/sierraStone.ts']) {
+    for (const file of ['src/world/terrain/material.ts', 'src/world/terrain/lavaBanks.ts', 'src/world/terrain/graniteRock.ts']) {
       const lines = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8').split('\n')
       lines.forEach((line, i) => {
         if (/const slowNoise = /.test(lines[i - 1] ?? '') || /const slowNoise = /.test(lines[i - 2] ?? '')) return

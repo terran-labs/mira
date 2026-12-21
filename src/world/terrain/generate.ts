@@ -25,8 +25,9 @@
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
-import { isSierra, sierraBasinPass } from './sierraBasin'
-import { sierraShelterPass } from './caves/sierraShelter'
+import { sierraBasinPass } from './glacialBasin'
+import { usesGlacialBasinPasses } from './worldTraits'
+import { cliffShelterPass } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
@@ -1501,6 +1502,17 @@ export function defaultPasses(): TerrainPass[] {
   return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
 }
 
+/**
+ * Resolve the terrain generation pass pipeline for a world's landform traits.
+ * Enclosed glacial basins use the basin + cliff-shelter + forest pipeline so craters,
+ * spillways and radial island roads do not cut through the lakebed; all other worlds
+ * run `defaultPasses()`.
+ */
+export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass[] {
+  if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
+  return defaultPasses()
+}
+
 /** Only for profiling: never feeds into heights. */
 function now(): number {
   return performance.now()
@@ -1530,11 +1542,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     spaceBases: [],
     layout, timings,
   }
-  // Sierra's enclosed lake is the exposed water plane. The island's crater,
-  // spillways and radial roads would cut through its cliffs and lakebed.
-  // The Sierra's lakeside shelter (caves/sierraShelter.ts) is carved before the forest is planted;
-  // it does nothing below revision 1, so saved worlds keep their ground.
-  const passes = options.passes ?? (isSierra(data) ? [sierraBasinPass, sierraShelterPass, forestPass] : defaultPasses())
+  // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
+  const passes = options.passes ?? passesForWorld(data)
   for (const pass of passes) {
     t = now()
     pass.run(data)

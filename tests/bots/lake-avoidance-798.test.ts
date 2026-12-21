@@ -20,7 +20,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { testWorld } from './pilot/world'
 
 beforeAll(initPhysics)

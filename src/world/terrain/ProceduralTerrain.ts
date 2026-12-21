@@ -40,6 +40,7 @@ import { NaturalArches } from './NaturalArches'
 import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
 import { SeabedLife } from './SeabedLife'
+import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
@@ -89,7 +90,8 @@ import { createStarBlooms } from './starBloom/StarBlooms'
 import { SucculentGroves } from './SucculentGroves'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
-import { SierraOutcroppings } from './SierraOutcroppings'
+import { TerrainOutcroppings } from './TerrainOutcroppings'
+import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
@@ -99,9 +101,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { isGlacialBasin, isSierra } from './sierraBasin'
-import { createSierraFauna, sierraCover } from './sierraFauna'
-import { sierraBasinFrame } from './sierraBasinFrame'
+import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
+import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
@@ -275,11 +276,11 @@ export class ProceduralTerrain implements Terrain {
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
   }
-  private fauna?: ReturnType<typeof createSierraFauna>
+  private fauna?: WorldFaunaHandle
 
   private refreshFauna(): void {
     this.fauna?.dispose()
-    if (!isSierra(this.data)) {
+    if (!hasWorldFaunaRecipe(this.data)) {
       this.fauna = undefined
       return
     }
@@ -288,18 +289,20 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.marsRocks.obstacles()) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    for (const o of this.sierraOutcroppings?.obstacles() ?? []) {
+    for (const o of this.outcroppings?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    this.fauna = createSierraFauna(
-      this.game,
-      (x, z) => this.sampler.heightAt(x, z),
-      (x, z) => this.liquidHeightAt(x, z),
-      isGlacialBasin(this.data),
-      (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
-      sierraBasinFrame(this.data),
-      sierraCover(this.sampler),
-    )
+    for (const o of this.lakeFloor?.obstacles() ?? []) {
+      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
+    }
+    this.fauna = createWorldFauna({
+      data: this.data,
+      game: this.game,
+      sampler: this.sampler,
+      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      lakeHabitat: this.lakeFloor?.habitat(),
+    })
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -332,8 +335,10 @@ export class ProceduralTerrain implements Terrain {
   readonly biomeFlora: BiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
-  /** Monumental 3D instanced Yosemite granite outcroppings on Alpine revision 1 (#762). */
-  readonly sierraOutcroppings: SierraOutcroppings
+  /** Monumental 3D instanced biome terrain outcroppings (#762). */
+  readonly outcroppings: TerrainOutcroppings
+  /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
+  readonly lakeFloor: LakeFloorScenery
   /** Live procedural Glacial Frost-Crowned Bristlecones and Crystalline Ice-Lotuses (#802). */
   readonly glacialFlora: GlacialFlora
   private readonly marsPebbles: MarsPebbles
@@ -527,7 +532,8 @@ export class ProceduralTerrain implements Terrain {
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
-    this.sierraOutcroppings = game.add(new SierraOutcroppings(game.scene, game.world, this.sampler, game.camera, true), 'Sierra granite outcroppings')
+    this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, game.renderer), 'Terrain outcroppings')
+    this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
     // After the trees and the rocks: the animals plan their routes round both.
@@ -706,7 +712,8 @@ export class ProceduralTerrain implements Terrain {
     this.succulents.syncColliders(px, pz, otherBodies)
     this.biomeFlora.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
-    this.sierraOutcroppings.syncColliders(px, pz, otherBodies)
+    this.outcroppings.syncColliders(px, pz, otherBodies)
+    this.lakeFloor.syncColliders(px, pz)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
     this.partBodies.length = 0
     this.partBodies.push(f.player.body, ...otherBodies)
@@ -812,7 +819,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   isFreshwaterSea(): boolean {
-    return isGlacialBasin(this.data)
+    return hasGlacialBasin(this.data)
   }
 
   /**
@@ -1234,7 +1241,8 @@ export class ProceduralTerrain implements Terrain {
       this.starBlooms = undefined
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
-      this.sierraOutcroppings.rebuild()
+      this.outcroppings.rebuild()
+      this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
       this.refreshFauna()
       this.marsPebbles.rebuild()
@@ -1326,7 +1334,7 @@ export class ProceduralTerrain implements Terrain {
     const data = this.data
     const probe = this.waterProbe
     // Fresh glacial Alpine basins (#762) are inland freshwater lakes even at sea level, never ocean.
-    probe.body = f.sea >= 0.5 && !isGlacialBasin(data) ? SEA_BODY : INLAND_BODY
+    probe.body = f.sea >= 0.5 && !hasGlacialBasin(data) ? SEA_BODY : INLAND_BODY
     probe.level = f.level
     probe.depth = f.depth
     let world = this.waterWorld
@@ -1949,7 +1957,7 @@ export class ProceduralTerrain implements Terrain {
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
-    const outcroppingsOn = this.sierraOutcroppings.active
+    const outcroppingsOn = this.outcroppings.active
     if (
       this.version === this.staticObstacleVer
       && archesOn === this.staticObstacleArches
@@ -2013,8 +2021,12 @@ export class ProceduralTerrain implements Terrain {
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
     }
     if (outcroppingsOn) {
-      const outcrops = this.sierraOutcroppings.obstacles()
+      const outcrops = this.outcroppings.obstacles()
       for (let i = 0; i < outcrops.length; i++) obs.push(outcrops[i])
+    }
+    if (this.lakeFloor.active) {
+      const lakeObs = this.lakeFloor.obstacles()
+      for (let i = 0; i < lakeObs.length; i++) obs.push(lakeObs[i])
     }
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
@@ -2034,7 +2046,7 @@ export class ProceduralTerrain implements Terrain {
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
-    const outcroppingsOn = this.sierraOutcroppings.active
+    const outcroppingsOn = this.outcroppings.active
     if (
       !this.solidObstacleGrid
       || this.solidObstacleGridVer !== this.version
@@ -2046,7 +2058,7 @@ export class ProceduralTerrain implements Terrain {
         this.data,
         springs,
         rocksOn ? this.marsRocks.obstacles() : undefined,
-        outcroppingsOn ? this.sierraOutcroppings.obstacles() : undefined,
+        outcroppingsOn ? this.outcroppings.obstacles() : undefined,
       )
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
@@ -2087,7 +2099,8 @@ export class ProceduralTerrain implements Terrain {
     this.arches.setDrawDistance(objFar)
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
-    this.sierraOutcroppings.setDrawDistance(wideDraw)
+    this.outcroppings.setDrawDistance(wideDraw)
+    this.lakeFloor.setDrawDistance(wideDraw)
     this.glacialFlora.setDrawDistance(objFar)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
@@ -2252,7 +2265,8 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.succulents)
     this.game.remove(this.biomeFlora)
     this.game.remove(this.marsRocks)
-    this.game.remove(this.sierraOutcroppings)
+    this.game.remove(this.lakeFloor)
+    this.game.remove(this.outcroppings)
     this.game.remove(this.glacialFlora)
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)

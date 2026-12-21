@@ -16,7 +16,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarsOceans } from './settings'
-import { isGlacialBasin } from './sierraBasin'
+import { isFreshwaterWorld } from './worldTraits'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -191,7 +191,7 @@ export function buildBenthicLayout(
   const spacing = Math.max(26, data.size / 84)
   const cells = Math.floor(data.size / spacing)
   const maxCount = Math.max(0, Math.min(MAX_BENTHIC_INSTANCES, Math.round(MAX_BENTHIC_INSTANCES * densityScale)))
-  const freshWater = isGlacialBasin(data)
+  const freshWater = isFreshwaterWorld(data)
   const iceBiome = look === 4
   const n = { x: 0, y: 0, z: 0 }
   const wrecks = buildSunkenLayout(data, sea)

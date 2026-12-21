@@ -27,8 +27,30 @@ export interface UnderwaterSettings {
   /** The planet's shallow and deep water colours, linear. */
   shallow: readonly [number, number, number]
   deep: readonly [number, number, number]
+  /** The depth zones' scattered light (water.depthZones), linear; TROPICAL_SCATTER when absent. */
+  scatter?: UnderwaterScatter
 }
 export const UNDERWATER_DEFAULTS: UnderwaterSettings = { brightness: 1, visibility: 38, daylight: 1, shallow: [.028, .55, .51], deep: [.003, .035, .12] }
+
+/** Scattered light in the sunlit shallows, the twilight band and the abyss, linear, before the light's gain. */
+export interface UnderwaterScatter {
+  shallow: readonly [number, number, number]
+  middle: readonly [number, number, number]
+  abyss: readonly [number, number, number]
+}
+/** A tropical sea's: bright green-cyan in the sunlit shallows (the shipped look of every sea). */
+export const TROPICAL_SCATTER: UnderwaterScatter = { shallow: [.045, .76, .66], middle: [.016, .18, .66], abyss: [.025, .031, .17] }
+/**
+ * A cold freshwater lake's (#762, the owner: "our current alpine lake water feels more like
+ * turquoise beach water"): clear dark emerald to slate-teal, never glowing beach turquoise.
+ */
+// The first values (shallow .022/.14/.12) read near black above the bed at 1.8 m; half as much again
+// keeps the hue and reads as clear water.
+export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.033, .21, .18], middle: [.015, .09, .12], abyss: [.006, .04, .08] }
+/** A cold freshwater lake's own water colours, linear (UnderwaterSettings shallow and deep). */
+export const GLACIAL_WATER: { shallow: readonly [number, number, number]; deep: readonly [number, number, number] } = {
+  shallow: [.022, .14, .12], deep: [.004, .028, .055],
+}
 
 /**
  * What the water looks like at a depth below its surface. `transmission` is the share of the
@@ -87,9 +109,10 @@ export function underwaterLook(
     out.transmission *= 1 - zones * (.42 * twilight + .34 * abyss)
     // Linear scattered light. Keep some of the planet's own hue at every depth.
     const mix = 0.88 * zones
-    out.red += mix * (gain * (.045 * shallow + .016 * middle + .025 * abyss) - out.red)
-    out.green += mix * (gain * (.76 * shallow + .18 * middle + .031 * abyss) - out.green)
-    out.blue += mix * (gain * (.66 * shallow + .66 * middle + .17 * abyss) - out.blue)
+    const sc = s.scatter ?? TROPICAL_SCATTER
+    out.red += mix * (gain * (sc.shallow[0] * shallow + sc.middle[0] * middle + sc.abyss[0] * abyss) - out.red)
+    out.green += mix * (gain * (sc.shallow[1] * shallow + sc.middle[1] * middle + sc.abyss[1] * abyss) - out.green)
+    out.blue += mix * (gain * (sc.shallow[2] * shallow + sc.middle[2] * middle + sc.abyss[2] * abyss) - out.blue)
     out.extinction *= 1 + zones * (-.18 * shallow + .14 * middle + .3 * abyss)
   }
   return out

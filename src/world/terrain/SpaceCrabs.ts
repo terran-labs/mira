@@ -36,7 +36,7 @@ import { applyCurve } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
-import { isGlacialBasin } from './sierraBasin'
+import { hasMarineEcosystem } from './worldTraits'
 import { lavaSurfaceAt } from './lava'
 import { hash2, subSeed } from './noise'
 import { DANCE_WINDOW_S, buildCrabRoute, danceAt, danceFloor, dancePose, walkPlan, type CrabPlanPoint, type CrabRoute } from './crabPlan'
@@ -247,7 +247,7 @@ export function buildSpaceCrabColonies(
 ): SpaceCrabColonies {
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   if (
-    isGlacialBasin(data) ||
+    !hasMarineEcosystem(data) ||
     data.settings.dry > 0 ||
     hasMarsOceans(data.settings) ||
     seaKind !== 1 ||

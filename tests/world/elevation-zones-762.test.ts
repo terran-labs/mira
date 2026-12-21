@@ -8,7 +8,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { ZONE_BANDS, treeElevation, zoneOf, zoneTop, zoneTreeDensity } from '../../src/world/terrain/elevationZones'
-import { sierraZoneTree, sierraZoneTreeCeiling } from '../../src/world/terrain/sierraForest'
+import { sierraZoneTree, sierraZoneTreeCeiling } from '../../src/world/terrain/forestLayout'
 
 it('measures zones against the high ground, not a single spike', () => {
   const heights = new Float32Array(10_000)

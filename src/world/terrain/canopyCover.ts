@@ -1,15 +1,14 @@
 /**
- * Canopy cover for the Sierra (Alpine) forest floor (#762): how much tree crown stands over each
- * terrain cell, 0 open ground to 1 under a closed stand, blurred over a few metres.
+ * Canopy cover for a forest floor (#762): how much tree crown stands over each terrain cell, 0
+ * open ground to 1 under a closed stand, blurred over a few metres. Every world with trees.
  *
  * It rides the clipmap atlas's road channel as a fraction (clipmapField.ts, the layout table), so
  * the ground shader can lay duff and needle litter under groves and darken soil in tree shade at
- * no new texture and no new sample. Other worlds get null and the channel's fraction stays 0.
+ * no new texture and no new sample. A treeless world gets null and the channel's fraction stays 0.
  * Worker-safe: plain arrays, no three.js.
  */
 import type { TerrainData } from './generate'
 import { SPECIES, TREE_STRIDE } from './forest'
-import { isSierra } from './sierraBasin'
 
 /** Crown radius in metres at unit scale, by species, for the shade a tree casts on the floor. */
 const CROWN_RADIUS: Partial<Record<number, number>> = {
@@ -30,9 +29,9 @@ type CanopyWorld = Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell
  */
 const baked = new WeakMap<Float32Array, { key: string; field: Float32Array | null }>()
 
-/** Per-cell canopy, n × n for the atlas's n = resolution − 1 cells, or null off the Sierra forest. */
+/** Per-cell canopy, n × n for the atlas's n = resolution − 1 cells, or null on a treeless world. */
 export function bakeCanopyCover(data: CanopyWorld): Float32Array | null {
-  if (!data.settings || !isSierra(data) || !data.trees?.length) return null
+  if (!data.settings || !data.trees?.length) return null
   const key = `${data.resolution}:${data.cell}:${data.size}`
   const hit = baked.get(data.trees)
   if (hit && hit.key === key) return hit.field

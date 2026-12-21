@@ -22,7 +22,7 @@ import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial, type GroundNode } from '../../src/world/terrain/material'
 import { terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
 import { createEnvironment } from '../../src/world/Environment'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
@@ -138,7 +138,7 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
     const flatLand = (x: number, z: number) => (Math.hypot(x - 18, z - 18) < 10 ? -2 : 0.6)
     const flatWater = () => 0
 
-    const fauna = createSierraFauna(fakeGame, flatLand, flatWater)
+    const fauna = createAlpineFauna(fakeGame, flatLand, flatWater)
     try {
       // Advance live frames so every animal is initialized and actively moving along its round.
       for (let i = 1; i <= 30; i++) {

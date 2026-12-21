@@ -23,6 +23,11 @@ import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
+import {
+  createHeroCliffMaterial, ensureHeroCliffKitLoaded, getLoadedHeroCliffKit,
+  onHeroCliffKitReady, registerHeroCliffRenderer,
+  type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
+} from './heroCliffKit'
 import type { HeightSampler } from './sampler'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
@@ -60,6 +65,8 @@ export interface OutcropRecipe {
   readonly id: string
   readonly groupName: string
   readonly meshPrefix: string
+  /** Optional lazy-loaded biome Hero Cliff Kit ID applied to sheer cliff archetypes (0 & 1). */
+  readonly heroCliffKitId?: HeroCliffKitId
   matches(data: TerrainData): boolean
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
@@ -75,6 +82,7 @@ export interface OutcropStats {
   drawCalls: number
   triangles: number
   visibleTriangles: number
+  heroKitActive: boolean
 }
 
 const STREAM_ACTIVATE_R = 190
@@ -93,12 +101,19 @@ const CULL_MOVE_STEP = 6
 /** Camera forward-dot threshold (~5 deg turn) before re-compacting visible instances. */
 const CULL_TURN_DOT = 0.996
 
+/** Mobile visible triangle budget cap so high-detail LOD1 cliff walls stay strictly within Phone Medium budgets. */
+const MOBILE_VISIBLE_TRI_BUDGET = 13_800
+
 interface SolidOutcropSpec {
   x: number
   y: number
   z: number
   halfH: number
   radius: number
+  halfX: number
+  halfZ: number
+  yaw: number
+  cuboid: boolean
   collider: RAPIER.Collider | null
   wx: number
   wz: number
@@ -119,6 +134,8 @@ interface ArchetypeBatch {
 export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
+  private readonly heroMatCache = new Map<string, { tex: THREE.Texture; bundle: HeroCliffMaterialBundle }>()
+  private readonly stopHeroReady: () => void
   private activeRecipe: OutcropRecipe | null = null
   private batches: ArchetypeBatch[] = []
   private solidSpecs: SolidOutcropSpec[] = []
@@ -159,7 +176,14 @@ export class TerrainOutcroppings implements System {
     private readonly camera: THREE.Camera,
     private readonly recipes: readonly OutcropRecipe[],
     private readonly streamColliders = false,
+    renderer?: THREE.WebGPURenderer,
   ) {
+    if (renderer) registerHeroCliffRenderer(renderer)
+    this.stopHeroReady = onHeroCliffKitReady((kitId, kit) => {
+      if (this.activeRecipe?.heroCliffKitId === kitId && this.batches.length > 0) {
+        this.applyHeroCliffKit(kit)
+      }
+    })
     this.group.name = 'terrain-outcroppings'
     freezeMatrix(this.group)
     this.scene.add(this.group)
@@ -234,7 +258,10 @@ export class TerrainOutcroppings implements System {
       buckets[it.archetype].push(it)
       if (it.solid) {
         this.addSolidCollider(it)
-        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: it.radius * 0.88 + 0.6, topY: it.y + it.sy * 0.92 })
+        const obsRadius = it.archetype <= 1
+          ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
+          : it.radius * 0.88 + 0.6
+        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: obsRadius, topY: it.y + it.sy * 0.92 })
       }
     }
 
@@ -275,7 +302,70 @@ export class TerrainOutcroppings implements System {
       drawCalls: this.batches.length,
       triangles: totalTris,
       visibleTriangles: totalTris,
+      heroKitActive: false,
     }
+    this.cullDirty = true
+    markStaticCurveTree(this.group)
+
+    // Lazily upgrade hero sheer-cliff archetypes (0 & 1) to the biome Hero Cliff Kit while
+    // keeping hillside outcrops (2 & 3) on Path A procedural geometry. Strictly never triggered
+    // in the lobby, on rev-0 saves, or on biomes without a hero cliff kit.
+    if (recipe.heroCliffKitId) {
+      const loaded = getLoadedHeroCliffKit(recipe.heroCliffKitId)
+      if (loaded) this.applyHeroCliffKit(loaded)
+      else void ensureHeroCliffKitLoaded(recipe.heroCliffKitId)
+    }
+  }
+
+  /**
+   * Swap sheer-cliff archetypes (0 = Hero Face, 1 = Hero Wing) to the lazily loaded biome Hero
+   * Cliff Kit while keeping hillside archetypes (2 & 3) on Path A procedural geometry. Replaces
+   * the two InstancedMesh objects cleanly so WebGPU builds fresh attribute layouts with zero
+   * stale bindings.
+   */
+  applyHeroCliffKit(kit: LoadedHeroCliffKit): void {
+    const recipe = this.activeRecipe
+    if (!recipe || recipe.heroCliffKitId !== kit.id || !this.batches.length) return
+
+    let cached = this.heroMatCache.get(kit.id)
+    if (!cached || cached.tex !== kit.mapsTexture) {
+      cached?.bundle.dispose()
+      cached = { tex: kit.mapsTexture, bundle: createHeroCliffMaterial(kit.id, kit.mapsTexture) }
+      this.heroMatCache.set(kit.id, cached)
+    }
+    cached.bundle.syncTerrain(this.sampler.data)
+
+    const mobile = resolvedQualityProfile() === 'mobile'
+    let totalTris = 0
+    for (let i = 0; i < this.batches.length; i++) {
+      const batch = this.batches[i]
+      if (batch.archetype === 0 || batch.archetype === 1) {
+        const nextGeo = batch.archetype === 0 ? kit.faceGeo : kit.wingGeo
+        const nextTris = batch.archetype === 0 ? kit.faceTris : kit.wingTris
+        const oldMesh = batch.mesh
+        const nextMesh = new THREE.InstancedMesh(nextGeo, cached.bundle.material, batch.items.length)
+        nextMesh.name = `${recipe.meshPrefix}-hero-${batch.archetype}`
+        nextMesh.userData.cliffMapLayer = batch.archetype === 0 ? 0 : 1
+        nextMesh.receiveShadow = true
+        nextMesh.castShadow = !mobile
+        for (let k = 0; k < batch.items.length; k++) {
+          const it = batch.items[k]
+          this.writeInstanceMatrix(nextMesh, k, it, it.x, it.z)
+        }
+        nextMesh.count = batch.items.length
+        nextMesh.instanceMatrix.needsUpdate = true
+        nextMesh.computeBoundingSphere()
+        freezeMatrix(nextMesh)
+        this.group.remove(oldMesh)
+        oldMesh.dispose()
+        this.group.add(nextMesh)
+        batch.mesh = nextMesh
+        batch.triPerInst = nextTris
+      }
+      totalTris += batch.triPerInst * batch.items.length
+    }
+    this.stats.triangles = totalTris
+    this.stats.heroKitActive = true
     this.cullDirty = true
     markStaticCurveTree(this.group)
   }
@@ -291,20 +381,33 @@ export class TerrainOutcroppings implements System {
     mesh.setMatrixAt(i, this.matScratch)
   }
 
+  private makeColliderDesc(s: SolidOutcropSpec, tx: number, tz: number): RAPIER.ColliderDesc {
+    const desc = s.cuboid
+      ? RAPIER.ColliderDesc.cuboid(s.halfX, s.halfH, s.halfZ)
+        .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) })
+      : RAPIER.ColliderDesc.cylinder(s.halfH, s.radius)
+    return desc.setTranslation(tx, s.y, tz).setFriction(0.85).setRestitution(0.12)
+  }
+
   private addSolidCollider(it: TerrainOutcropping): void {
+    const cuboid = it.archetype <= 1
     const r = Math.max(1.5, Math.min(it.sx, it.sz) * 0.78)
+    const halfX = Math.max(2.0, it.sx * 0.84)
+    const halfZ = Math.max(2.0, it.sz * 0.34)
     const halfH = Math.max(1.5, it.sy * 0.56)
     const cy = it.y + it.sy * 0.24
+    const spec: SolidOutcropSpec = {
+      x: it.x, y: cy, z: it.z, halfH, radius: r, halfX, halfZ, yaw: it.yaw, cuboid,
+      collider: null, wx: NaN, wz: NaN,
+    }
     if (this.streamColliders) {
-      this.solidSpecs.push({ x: it.x, y: cy, z: it.z, halfH, radius: r, collider: null, wx: NaN, wz: NaN })
+      this.solidSpecs.push(spec)
       return
     }
-    const desc = RAPIER.ColliderDesc.cylinder(halfH, r)
-      .setTranslation(it.x, cy, it.z)
-      .setFriction(0.85)
-      .setRestitution(0.12)
-    const collider = this.world.createCollider(desc)
-    this.solidSpecs.push({ x: it.x, y: cy, z: it.z, halfH, radius: r, collider, wx: it.x, wz: it.z })
+    spec.collider = this.world.createCollider(this.makeColliderDesc(spec, it.x, it.z))
+    spec.wx = it.x
+    spec.wz = it.z
+    this.solidSpecs.push(spec)
   }
 
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
@@ -410,11 +513,7 @@ export class TerrainOutcroppings implements System {
           }
         }
         if (keep) {
-          const desc = RAPIER.ColliderDesc.cylinder(s.halfH, s.radius)
-            .setTranslation(tx, s.y, tz)
-            .setFriction(0.85)
-            .setRestitution(0.12)
-          s.collider = this.world.createCollider(desc)
+          s.collider = this.world.createCollider(this.makeColliderDesc(s, tx, tz))
           s.wx = tx; s.wz = tz
         }
       }
@@ -473,7 +572,8 @@ export class TerrainOutcroppings implements System {
     const size = this.size
     const curved = hs.invR > 0
     const inv2R = curved ? 0.5 / hs.R : 0
-    const maxDist = this.drawDistance
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const maxDist = mobile ? Math.min(this.drawDistance, 1120) : this.drawDistance
     const pad = 26
 
     let totalVis = 0
@@ -486,9 +586,11 @@ export class TerrainOutcroppings implements System {
       const mesh = batch.mesh
       const items = batch.items
       const keepCloseShadows = mesh.castShadow
+      const triPerInst = batch.triPerInst
       let vis = 0
 
       for (let i = 0; i < items.length; i++) {
+        if (mobile && totalVisTris + (vis + 1) * triPerInst > MOBILE_VISIBLE_TRI_BUDGET) break
         const it = items[i]
         const wx = nearestImage(it.x, camX, size)
         const wz = nearestImage(it.z, camZ, size)
@@ -524,7 +626,7 @@ export class TerrainOutcroppings implements System {
       }
       visByArch[batch.archetype] = vis
       totalVis += vis
-      totalVisTris += vis * batch.triPerInst
+      totalVisTris += vis * triPerInst
     }
 
     this.stats.visible = totalVis
@@ -533,9 +635,17 @@ export class TerrainOutcroppings implements System {
     this.stats.drawCalls = activeDraws
   }
 
-  /** One mesh for covered shader precompile (all archetypes share 1 material & 1 pipeline). */
+  /** One mesh per distinct material for covered shader precompile (1 procedural + optional 1 hero cliff). */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.batches.length) yield this.batches[0].mesh
+    const seen = new Set<THREE.Material>()
+    for (let i = 0; i < this.batches.length; i++) {
+      const m = this.batches[i].mesh
+      const mat = m.material as THREE.Material
+      if (!seen.has(mat)) {
+        seen.add(mat)
+        yield m
+      }
+    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -565,12 +675,15 @@ export class TerrainOutcroppings implements System {
   }
 
   dispose(): void {
+    this.stopHeroReady()
     this.clear()
     for (const assets of this.recipeAssets.values()) {
       for (let i = 0; i < assets.geometries.length; i++) assets.geometries[i].dispose()
       assets.matBundle.material.dispose()
     }
     this.recipeAssets.clear()
+    for (const cached of this.heroMatCache.values()) cached.bundle.dispose()
+    this.heroMatCache.clear()
     this.group.parent?.remove(this.group)
   }
 }
@@ -585,5 +698,6 @@ function emptyStats(): OutcropStats {
     drawCalls: 0,
     triangles: 0,
     visibleTriangles: 0,
+    heroKitActive: false,
   }
 }

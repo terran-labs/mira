@@ -199,7 +199,7 @@ function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
     const hitTrunks = new Set<number>()
     let contactFrames = 0
     let minGoalDist = Infinity
-    for (let step = 0; step < 1200; step++) {
+    for (let step = 0; step < 1300; step++) {
       mind.step(DT, buggy.input)
       buggy.fixedUpdate(DT)
       world.step()

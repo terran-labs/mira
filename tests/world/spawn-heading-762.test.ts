@@ -6,7 +6,7 @@ import { applyWorldLink } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { materializationPointOf, spawnPointAt } from '../../src/world/terrain/spawn'
 
 const previous = params.snapshot('world')

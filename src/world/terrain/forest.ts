@@ -41,10 +41,10 @@ import {
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
   sierraButtressClear, sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
-} from './sierraForest'
-import { isGlacialBasin } from './sierraBasin'
-import { sierraBasinFrame } from './sierraBasinFrame'
-import { sierraBankThicketSites } from './sierraShore'
+} from './forestLayout'
+import { isFreshwaterWorld } from './worldTraits'
+import { sierraBasinFrame } from './glacialBasinFrame'
+import { sierraBankThicketSites } from './glacialShore'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
@@ -286,7 +286,7 @@ export const forestPass: TerrainPass = {
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
-    const glacial = isGlacialBasin(data)
+    const glacial = isFreshwaterWorld(data)
     const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
@@ -321,7 +321,7 @@ export const forestPass: TerrainPass = {
     const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
     const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
     const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
-    // The lakeside shelter (#762, caves/sierraShelter.ts) stays in sight from the opening view: no tall
+    // The lakeside shelter (#762, caves/cliffShelter.ts) stays in sight from the opening view: no tall
     // tree stands in a corridor from the view's eye to its mouth, 4 m either side at the eye widening to
     // the mouth's half width and 4 m at the mouth. Revision 1 worlds with a shelter only.
     const shelter = zoned && frame ? data.caverns?.find(c => c.shelter) : undefined

@@ -109,6 +109,31 @@ it('allows valid hashed 8-layer KTX2 terrain packs under assets/terrain/ and rej
   } finally { rmSync(site, { recursive: true, force: true }) }
 })
 
+it('allows valid hashed Hero Cliff Kit GLBs and 2-to-8-layer KTX2 arrays under assets/terrain/cliffs/', () => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-cliff-kit-'))
+  try {
+    mkdirSync(join(site, 'assets/terrain/cliffs'), { recursive: true })
+    writeFileSync(
+      join(site, 'assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb'),
+      glbWithJson({ asset: { version: '2.0' }, extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'] }),
+    )
+    writeFileSync(
+      join(site, 'assets/terrain/cliffs/alpine-cliff-maps.a1b2c3d4.ktx2'),
+      ktx2Header({ w: 1024, h: 1024, layers: 2, levels: 11, supercomp: 1 }),
+    )
+    expect(findForbidden(site)).toEqual({ audio: [], images: [], models: [], waived: [] })
+    expect(run(site).status).toBe(0)
+
+    writeFileSync(
+      join(site, 'assets/terrain/cliffs/alpine-cliff-bad.a1b2c3d4.ktx2'),
+      ktx2Header({ w: 1024, h: 1024, layers: 1, levels: 11, supercomp: 1 }),
+    )
+    const found = findForbidden(site)
+    expect(found.images.map((f: { path: string }) => f.path)).toEqual(['assets/terrain/cliffs/alpine-cliff-bad.a1b2c3d4.ktx2'])
+    expect(run(site).status).toBe(1)
+  } finally { rmSync(site, { recursive: true, force: true }) }
+})
+
 it('fails a built site whose share tags name a card it does not ship, or one of another size', () => {
   const site = mkdtempSync(join(tmpdir(), 'mira-card-'))
   try {

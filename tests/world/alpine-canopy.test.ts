@@ -11,7 +11,7 @@ import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KIND_DESERT } from '../../src/world/terrain/settings'
-import { sierraHeadlandFirSites, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/sierraForest'
+import { sierraHeadlandFirSites, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/forestLayout'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
 
 describe('Glacial shore planting', () => {

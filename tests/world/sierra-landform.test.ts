@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { isGlacialLandform, sierraBasinPass } from '../../src/world/terrain/sierraBasin'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
+import { isGlacialLandform, sierraBasinPass } from '../../src/world/terrain/glacialBasin'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 
 const settings = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4 }

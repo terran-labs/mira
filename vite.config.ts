@@ -159,12 +159,18 @@ export default defineConfig({
     // the entry). The game's code stays one file: split by size, its modules' circular imports
     // ran in the wrong order.
     rolldownOptions: { output: {
-      // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
-      assetFileNames: asset => asset.names.some(name => name.endsWith('.glb'))
-        ? 'assets/vehicles/[name].[hash][extname]'
-        : asset.names.some(name => name.endsWith('.ktx2'))
-          ? 'assets/terrain/[name].[hash][extname]'
-          : 'assets/[name]-[hash][extname]',
+      // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; Hero Cliff Kits (#762) -> assets/terrain/cliffs/;
+      // biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
+      assetFileNames: asset => {
+        const isCliffKit = asset.originalFileNames?.some(n => n.replaceAll('\\', '/').includes('/terrain/cliffs/'))
+          || asset.names.some(n => /-cliff-/.test(n))
+        if (isCliffKit && asset.names.some(n => n.endsWith('.glb') || n.endsWith('.ktx2'))) {
+          return 'assets/terrain/cliffs/[name].[hash][extname]'
+        }
+        if (asset.names.some(name => name.endsWith('.glb'))) return 'assets/vehicles/[name].[hash][extname]'
+        if (asset.names.some(name => name.endsWith('.ktx2'))) return 'assets/terrain/[name].[hash][extname]'
+        return 'assets/[name]-[hash][extname]'
+      },
       codeSplitting: { groups: [
       { name: 'three', test: /node_modules[\\/]three[\\/]/, maxSize: 480_000 },
       { name: 'vendor', test: /node_modules[\\/]/, maxSize: 480_000 },

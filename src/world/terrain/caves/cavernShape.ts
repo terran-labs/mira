@@ -186,7 +186,7 @@ export interface CavernPlacement {
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
   /**
-   * A shallow rock shelter (#762, sierraShelter.ts): its roof reaches only a few metres past the
+   * A shallow rock shelter (#762, cliffShelter.ts): its roof reaches only a few metres past the
    * portal, so its rock darkens over that depth rather than a cavern's 16 m, and further.
    */
   shelter?: true
@@ -397,11 +397,22 @@ export function hasChamber(c: CavernPlacement): boolean {
   return c.chamberLong > 0.5 && c.chamberWide > 0.5 && c.chamberHeight > 0.5
 }
 
-/** Depth of the cavity's bottom under the driven floor at `s`: hidden outside open portals, a seen floor inside. */
+/**
+ * True when this cavern builds its own lifted rock floor inside the chamber (active volcanic
+ * chambers with glowing floor fissures or a recessed magma pool). Cold caverns and cliff shelters
+ * extend their walls UNDER_FLOOR below the driven terrain heightfield so the terrain clipmap
+ * itself is one continuous seamless floor with zero 6 cm ledge or material seam at the mouth.
+ */
+export function hasLiftedRockFloor(c: CavernPlacement): boolean {
+  return Boolean(c.magmaPool || (c.volcanicGlow !== undefined && c.volcanicGlow > 0) || isVolcanoChamber(c))
+}
+
+/** Depth of the cavity's bottom under the driven floor at `s`: hidden under the terrain everywhere on cold caverns/shelters, or lifting gently deep inside glowing volcano chambers. */
 function bottomAt(c: CavernPlacement, s: number): number {
-  const entryOpen = smoothstep(c.portal + 2, c.portal - 4, s)
+  if (!hasLiftedRockFloor(c)) return UNDER_FLOOR
+  const entryOpen = smoothstep(c.portal + 10, c.portal + 3, s)
   const exitOpen = c.through && c.exitPortal !== undefined
-    ? smoothstep(c.exitPortal - 2, c.exitPortal + 4, s)
+    ? smoothstep(c.exitPortal - 10, c.exitPortal - 3, s)
     : 0
   const open = entryOpen > exitOpen ? entryOpen : exitOpen
   return -FLOOR_LIFT + (UNDER_FLOOR + FLOOR_LIFT) * open
@@ -685,10 +696,11 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const lipStep = c.lipStep ?? 1.2
   const ribStrength = c.fractureRibs ?? 0
   const tubeBase = floor - bottomAt(c, sc)
-  const tubeH = c.tunnelHeight + floor - tubeBase
+  const tubeTopBase = floor + FLOOR_LIFT
+  const tubeH = c.tunnelHeight - FLOOR_LIFT
   const tubeScale = Math.min(half, c.tunnelHeight)
-  const tube = y >= tubeBase
-    ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeBase, tubeH, tubeScale)
+  const tube = y >= tubeTopBase
+    ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
     : across - half
 
   // Chamber: half an ellipsoid on the floor (present for single-mouth caverns and grand cathedrals;
@@ -721,12 +733,12 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       const v = -bds * b.dirT + bdt * b.dirS
       const uc = u < 0 ? 0 : u > b.length ? b.length : u
       const acrossB = Math.hypot(u - uc, v)
-      const bTubeH = b.height + floor - tubeBase
+      const bTubeH = b.height - FLOOR_LIFT
       const bTubeScale = Math.min(b.halfWidth, b.height)
       let bTube: number
-      if (y >= tubeBase) {
+      if (y >= tubeTopBase) {
         const ea = acrossB / b.halfWidth
-        const ey = (y - tubeBase) / bTubeH
+        const ey = (y - tubeTopBase) / bTubeH
         bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
       } else bTube = acrossB - b.halfWidth
       const pr = Math.hypot(u - b.length, v)
@@ -823,7 +835,8 @@ export function rockFieldColumn(
   const half = tunnelHalfAt(c, sc)
   const floor = floorAt(c, sc)
   const tubeBase = floor - bottomAt(c, sc)
-  const tubeH = c.tunnelHeight + floor - tubeBase
+  const tubeTopBase = floor + FLOOR_LIFT
+  const tubeH = c.tunnelHeight - FLOOR_LIFT
   const tubeScale = Math.min(half, c.tunnelHeight)
   const tubeBelow = across - half
   const asym = c.asymmetry ?? 0
@@ -859,7 +872,7 @@ export function rockFieldColumn(
     const uc0 = u0 < 0 ? 0 : u0 > b0.length ? b0.length : u0
     bAcross0 = Math.hypot(u0 - uc0, v0)
     bEa0 = Math.pow(bAcross0 / b0.halfWidth, 2.2)
-    bInvH0 = 1 / (b0.height + floor - tubeBase)
+    bInvH0 = 1 / (b0.height - FLOOR_LIFT)
     bTubeScale0 = Math.min(b0.halfWidth, b0.height)
     bTubeBelow0 = bAcross0 - b0.halfWidth
     const pr0 = Math.hypot(u0 - b0.length, v0)
@@ -877,7 +890,7 @@ export function rockFieldColumn(
     const uc1 = u1 < 0 ? 0 : u1 > b1.length ? b1.length : u1
     bAcross1 = Math.hypot(u1 - uc1, v1)
     bEa1 = Math.pow(bAcross1 / b1.halfWidth, 2.2)
-    bInvH1 = 1 / (b1.height + floor - tubeBase)
+    bInvH1 = 1 / (b1.height - FLOOR_LIFT)
     bTubeScale1 = Math.min(b1.halfWidth, b1.height)
     bTubeBelow1 = bAcross1 - b1.halfWidth
     const pr1 = Math.hypot(u1 - b1.length, v1)
@@ -922,8 +935,8 @@ export function rockFieldColumn(
       for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
       break
     }
-    const tube = y >= tubeBase
-      ? profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeBase, tubeH, tubeScale)
+    const tube = y >= tubeTopBase
+      ? profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
       : tubeBelow
     let cavity = tube
     if (withChamber) {
@@ -935,16 +948,16 @@ export function rockFieldColumn(
       cavity = smoothMin(tube, chamber, 3)
     }
     if (branchCount > 0) {
-      const bTube0 = y >= tubeBase
-        ? (Math.pow(bEa0 + Math.pow((y - tubeBase) * bInvH0, 2.2), 1 / 2.2) - 1) * bTubeScale0
+      const bTube0 = y >= tubeTopBase
+        ? (Math.pow(bEa0 + Math.pow((y - tubeTopBase) * bInvH0, 2.2), 1 / 2.2) - 1) * bTubeScale0
         : bTubeBelow0
       const bPocket0 = y >= chamberFloorTop
         ? (Math.sqrt(bPNorm20 + ((y - chamberFloorTop) * bInvPH0) ** 2) - 1) * bPScale0
         : bPBelow0
       cavity = smoothMin(cavity, smoothMin(bTube0, bPocket0, 2.2), 2.4)
       if (branchCount > 1) {
-        const bTube1 = y >= tubeBase
-          ? (Math.pow(bEa1 + Math.pow((y - tubeBase) * bInvH1, 2.2), 1 / 2.2) - 1) * bTubeScale1
+        const bTube1 = y >= tubeTopBase
+          ? (Math.pow(bEa1 + Math.pow((y - tubeTopBase) * bInvH1, 2.2), 1 / 2.2) - 1) * bTubeScale1
           : bTubeBelow1
         const bPocket1 = y >= chamberFloorTop
           ? (Math.sqrt(bPNorm21 + ((y - chamberFloorTop) * bInvPH1) ** 2) - 1) * bPScale1
@@ -958,10 +971,10 @@ export function rockFieldColumn(
         const v = -bds * b.dirT + bdt * b.dirS
         const uc = u < 0 ? 0 : u > b.length ? b.length : u
         const acrossB = Math.hypot(u - uc, v)
-        const bTubeH = b.height + floor - tubeBase
+        const bTubeH = b.height - FLOOR_LIFT
         const bTubeScale = Math.min(b.halfWidth, b.height)
-        const bTube = y >= tubeBase
-          ? (Math.pow(Math.pow(acrossB / b.halfWidth, 2.2) + Math.pow((y - tubeBase) / bTubeH, 2.2), 1 / 2.2) - 1) * bTubeScale
+        const bTube = y >= tubeTopBase
+          ? (Math.pow(Math.pow(acrossB / b.halfWidth, 2.2) + Math.pow((y - tubeTopBase) / bTubeH, 2.2), 1 / 2.2) - 1) * bTubeScale
           : acrossB - b.halfWidth
         const pr = Math.hypot(u - b.length, v)
         const pn = pr / b.pocketRadius

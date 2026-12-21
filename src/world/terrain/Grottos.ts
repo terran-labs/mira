@@ -61,7 +61,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { isGlacialBasin } from './sierraBasin'
+import { hasMarineEcosystem } from './worldTraits'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
@@ -115,7 +115,7 @@ export function buildGrottoLayout(
   treatment: number, seed: number, density: number,
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
-  if (!(treatment >= 1) || isGlacialBasin(data)) return sites
+  if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
   // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
   const look = Math.round(data.settings.look)
   if (look === 7 || look === 9) return sites

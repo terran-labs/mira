@@ -44,13 +44,14 @@ import { HeightSampler } from './sampler'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
-import { hasMarsOceans, worldSeaKind } from './settings'
+import { alpineRevision, hasMarsOceans, worldSeaKind } from './settings'
+import { sierraBasinFrame } from './glacialBasinFrame'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
-import { isGlacialBasin } from './sierraBasin'
+import { hasMarineEcosystem, isFreshwaterWorld } from './worldTraits'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -392,7 +393,7 @@ export function buildSeabedLifeLayout(
   const weedSeed = subSeed(data.seed, 95)
   const lanternSeed = subSeed(data.seed, 97)
   const look = Math.round(data.settings.look)
-  const freshWater = isGlacialBasin(data)
+  const freshWater = isFreshwaterWorld(data)
   const tropical = look === 3
   const iceLook = look === 4
 
@@ -572,81 +573,294 @@ export function buildSeabedLifeLayout(
     }
   }
 
-  // Fish shoals: prioritize shallow-to-mid coastal lagoons (depth 2.4..14 m, overlapping seagrass/kelp), then fill out to 26 m.
-  const shoalSeed = subSeed(data.seed, 93)
-  const shoals: { x: number; y: number; z: number; depth: number; r: number }[] = []
-  const minDistSq = 85 * 85
-  for (const [dMin, dMax] of [[2.4, 14], [14, 26]] as const) {
-    for (let i = 0; i < 420 && shoals.length < MAX_SHOALS; i++) {
-      const r01 = (k: number) => unit(hash2(i, k + (dMin > 10 ? 17 : 0), shoalSeed))
-      const x = -half + (0.08 + 0.84 * r01(0)) * data.size
-      const z = -half + (0.08 + 0.84 * r01(1)) * data.size
-      const bedY = s.heightAt(x, z)
-      const depth = sea - bedY
-      if (depth < dMin || depth > dMax) continue
-      if (isInlandWaterAt(data, x, z, sea)) continue
-      if (nearCavern(data, x, z, 10)) continue
-      if (!clearOfStructures(x, z, 6)) continue
-      const orbitR = 1.9 + 2.4 * r01(2)
-      let safe = true
-      let worstBed = bedY
-      for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
-        const h = s.heightAt(x + ox, z + oz)
-        if (sea - h < 2.0 || isInlandWaterAt(data, x + ox, z + oz, sea)) { safe = false; break }
-        if (h > worstBed) worstBed = h
+  // Freshwater lake pondweed / elodea ribbons (#762): dense lush green clusters along shallow-to-mid
+  // cobble benches (0.82..11.5 m) inside the lake basin, sharing the single seabed-grass draw.
+  const freshLakeRev1 = freshWater && alpineRevision(data.settings) >= 1
+  if (freshLakeRev1) {
+    const frame = sierraBasinFrame(data)
+    const lk = frame.lake
+    const pondSeed = subSeed(data.seed, 981)
+    const pondStep = 3.2
+    const maxFreshGrass = 1500
+    const span = Math.min(half - 4, lk.radius + 24)
+    const minX = lk.centre.x - span, maxX = lk.centre.x + span
+    const minZ = lk.centre.z - span, maxZ = lk.centre.z + span
+    const nxCells = Math.max(1, Math.floor((maxX - minX) / pondStep))
+    const nzCells = Math.max(1, Math.floor((maxZ - minZ) / pondStep))
+    let addedPond = 0
+    for (let pz = 0; pz < nzCells && addedPond < maxFreshGrass && grass.length < MAX_SEAGRASS; pz++) {
+      for (let px = 0; px < nxCells && addedPond < maxFreshGrass && grass.length < MAX_SEAGRASS; px++) {
+        const rx = unit(hash2(px, pz, pondSeed))
+        const rz = unit(hash2(px, pz, pondSeed + 13))
+        const x = wrapCoord(minX + (px + 0.12 + 0.76 * rx) * pondStep, data.size)
+        const z = wrapCoord(minZ + (pz + 0.12 + 0.76 * rz) * pondStep, data.size)
+        const y = s.heightAt(x, z)
+        const depth = sea - y
+        if (depth < 0.82 || depth > 11.5) continue
+        if (isInlandWaterAt(data, x, z, sea)) continue
+        if (nearCavern(data, x, z, 10)) continue
+        const ny = s.normalAt(x, z, n).y
+        if (1 - ny >= 0.44) continue
+        if (!clearOfStructures(x, z, 0)) continue
+        const clump = fbm(x * 0.038, z * 0.038, meadowSeed + 7, 2)
+        const roll = unit(hash2(px, pz, pondSeed + 29))
+        const depthWeight = smoothstepNum(0.82, 1.6, depth) * (1 - 0.55 * smoothstepNum(6.5, 11.5, depth))
+        const chance = 0.86 * depthWeight * smoothstepNum(-0.30, 0.18, clump)
+        if (roll >= chance) continue
+        const tintShift = unit(hash2(px, pz, pondSeed + 41))
+        const bright = 0.50 + 0.20 * unit(hash2(px, pz, pondSeed + 53))
+        grass.push({
+          x,
+          y,
+          z,
+          yaw: unit(hash2(px, pz, pondSeed + 67)) * Math.PI * 2,
+          phase: unit(hash2(px, pz, pondSeed + 79)) * Math.PI * 2,
+          scale: 1.05 + 1.25 * unit(hash2(px, pz, pondSeed + 89)),
+          r: bright * (0.48 + 0.20 * tintShift),
+          g: bright * (0.86 + 0.18 * tintShift),
+          b: bright * (0.30 + 0.14 * (1 - tintShift)),
+        })
+        addedPond++
       }
-      if (!safe) continue
-      let spaced = true
-      for (const prev of shoals) {
-        const dx = wrapDelta(x, prev.x, data.size)
-        const dz = wrapDelta(z, prev.z, data.size)
-        if (dx * dx + dz * dz < minDistSq) { spaced = false; break }
-      }
-      if (!spaced) continue
-      const hover = 1.1 + Math.min(3.1, (sea - worstBed - 2.0) * (0.3 + 0.65 * r01(3)))
-      const cy = Math.min(sea - 1.15, worstBed + hover)
-      if (cy > sea - 0.95) continue
-      shoals.push({ x, y: cy, z, depth: sea - worstBed, r: orbitR })
     }
   }
 
-  for (let si = 0; si < shoals.length; si++) {
-    const sh = shoals[si]
-    const dir = si % 2 === 0 ? 1 : -1
-    // One pace for the whole school, so it stays a school: fish that each kept their own would
-    // spread round the loop within a minute. Each fish varies its pace in the shader, in bounds.
-    const pace = dir * (0.34 + 0.26 * unit(hash2(si, 11, shoalSeed)))
-    const lead = unit(hash2(si, 13, shoalSeed)) * Math.PI * 2
-    const count = 14 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
-    const nFish = Math.min(MAX_FISH_PER_SHOAL, count)
-    const maxHeadroomUp = Math.max(0.1, (sea - 0.9 - sh.y) * 0.65)
-    const maxClearDown = Math.max(0.1, (sh.y - (sea - sh.depth) - 0.5) * 0.65)
-    const safeVert = Math.min(0.45, maxHeadroomUp, maxClearDown)
-    for (let fi = 0; fi < nFish; fi++) {
-      const r01 = (k: number) => unit(hash2(si * 31 + fi, k, shoalSeed + 99))
-      // The school trails back from its leaders over a third of the loop, most of it near the front.
-      const angle = lead - dir * 2.3 * r01(0) ** 1.5
-      const ringScale = 0.62 + 0.65 * r01(1)
-      const cyOff = (r01(2) - 0.5) * 2 * safeVert * 0.55
-      const cy = Math.min(sea - 0.95, Math.max(sea - sh.depth + 0.6, sh.y + cyOff))
-      const bobAmp = Math.min(0.28, Math.max(0.04, (sea - 0.9 - cy) * 0.5))
-      const hue = r01(3)
-      const rCol = tropical ? (hue < 0.35 ? 1.0 : hue < 0.7 ? 0.55 : 0.92) : 0.72 + 0.22 * hue
-      const gCol = tropical ? (hue < 0.35 ? 0.72 : hue < 0.7 ? 0.95 : 0.9) : 0.85 + 0.14 * hue
-      const bCol = tropical ? (hue < 0.35 ? 0.28 : hue < 0.7 ? 1.0 : 0.5) : 0.98
-      fish.push({
-        cx: sh.x,
-        cy,
-        cz: sh.z,
-        radius: sh.r * ringScale,
-        speed: pace,
-        phase: angle,
-        bobAmp,
-        scale: 0.55 + 0.4 * r01(5),
-        r: rCol,
-        g: gCol,
-        b: bCol,
-      })
+  // Fish shoals: freshwater lakes populate 3 distinct depth bands (shallow minnows, mid-water
+  // rainbow/brook trout & golden char, deep lake trout); marine worlds keep their ocean shoals.
+  const shoalSeed = subSeed(data.seed, 93)
+  if (freshLakeRev1) {
+    const frame = sierraBasinFrame(data)
+    const lk = frame.lake
+    const nearOrigin = frame.origin
+    type FreshBand = 0 | 1 | 2 // 0 = shallow minnows, 1 = mid-water trout/char, 2 = deep lake trout
+    const fShoals: { x: number; y: number; z: number; depth: number; r: number; band: FreshBand; species: number }[] = []
+    const bandSpecs: ReadonlyArray<{
+      band: FreshBand
+      dMin: number
+      dMax: number
+      minWater: number
+      minDist: number
+      cap: number
+      tries: number
+      nearTries: number
+      salt: number
+    }> = [
+      { band: 0, dMin: 0.95, dMax: 3.6, minWater: 0.78, minDist: 12.0, cap: 15, tries: 560, nearTries: 180, salt: 101 },
+      { band: 1, dMin: 2.4, dMax: 9.2, minWater: 1.7, minDist: 15.0, cap: 18, tries: 620, nearTries: 200, salt: 202 },
+      { band: 2, dMin: 6.8, dMax: 18.5, minWater: 4.2, minDist: 21.0, cap: 9, tries: 420, nearTries: 0, salt: 303 },
+    ]
+    for (const spec of bandSpecs) {
+      let placedInBand = 0
+      const minDSq = spec.minDist * spec.minDist
+      for (let i = 0; i < spec.tries && placedInBand < spec.cap; i++) {
+        const r01 = (k: number) => unit(hash2(i, k + spec.salt, shoalSeed))
+        const ang = r01(0) * Math.PI * 2
+        const nearFocus = i < spec.nearTries
+        const maxR = nearFocus ? Math.min(72, lk.radius * 0.52) : lk.radius * 0.96
+        const dist = Math.sqrt(r01(1)) * maxR
+        const oxBase = nearFocus ? nearOrigin.x : lk.centre.x
+        const ozBase = nearFocus ? nearOrigin.z : lk.centre.z
+        const x = wrapCoord(oxBase + Math.cos(ang) * dist, data.size)
+        const z = wrapCoord(ozBase + Math.sin(ang) * dist, data.size)
+        const bedY = s.heightAt(x, z)
+        const depth = sea - bedY
+        if (depth < spec.dMin || depth > spec.dMax) continue
+        if (isInlandWaterAt(data, x, z, sea)) continue
+        if (nearCavern(data, x, z, 10)) continue
+        if (!clearOfStructures(x, z, 4)) continue
+        const orbitR = spec.band === 0
+          ? 1.7 + 1.1 * r01(2)
+          : spec.band === 1
+            ? 2.1 + 1.6 * r01(2)
+            : 3.2 + 2.2 * r01(2)
+        let safe = true
+        let worstBed = bedY
+        for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
+          const h = s.heightAt(x + ox, z + oz)
+          if (sea - h < spec.minWater || isInlandWaterAt(data, x + ox, z + oz, sea)) { safe = false; break }
+          if (h > worstBed) worstBed = h
+        }
+        if (!safe) continue
+        let spaced = true
+        for (const prev of fShoals) {
+          const dx = wrapDelta(x, prev.x, data.size)
+          const dz = wrapDelta(z, prev.z, data.size)
+          if (dx * dx + dz * dz < minDSq) { spaced = false; break }
+        }
+        if (!spaced) continue
+        const effDepth = sea - worstBed
+        let cy: number
+        if (spec.band === 0) {
+          // Sunlit shallow minnow clouds: keep comfortably below surface (cy <= sea - 0.65) and above cobbles.
+          cy = Math.min(sea - 0.65, worstBed + Math.max(0.28, effDepth * (0.42 + 0.30 * r01(3))))
+        } else if (spec.band === 1) {
+          // Mid-water trout & char cruising over sunken benches and logs.
+          const hover = 0.85 + Math.min(2.6, (effDepth - 1.3) * (0.28 + 0.52 * r01(3)))
+          cy = Math.min(sea - 1.05, worstBed + hover)
+        } else {
+          // Deep cold-water lake trout cruising deep emerald drop-offs.
+          const hover = 1.4 + Math.min(4.2, (effDepth - 3.2) * (0.24 + 0.48 * r01(3)))
+          cy = Math.min(sea - 2.4, worstBed + hover)
+        }
+        if (cy > sea - 0.62) continue
+        fShoals.push({
+          x, y: cy, z, depth: effDepth, r: orbitR, band: spec.band, species: placedInBand % 3,
+        })
+        placedInBand++
+      }
+    }
+
+    for (let si = 0; si < fShoals.length; si++) {
+      const sh = fShoals[si]
+      const dir = si % 2 === 0 ? 1 : -1
+      const pace = sh.band === 0
+        ? dir * (0.58 + 0.26 * unit(hash2(si, 11, shoalSeed)))
+        : sh.band === 1
+          ? dir * (0.34 + 0.18 * unit(hash2(si, 11, shoalSeed)))
+          : dir * (0.20 + 0.12 * unit(hash2(si, 11, shoalSeed)))
+      const lead = unit(hash2(si, 13, shoalSeed)) * Math.PI * 2
+      const nFish = sh.band === 0
+        ? 16 + Math.round(6 * unit(hash2(si, 7, shoalSeed)))
+        : sh.band === 1
+          ? 14 + Math.round(6 * unit(hash2(si, 7, shoalSeed)))
+          : 8 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
+      const topClear = sh.band === 0 ? 0.56 : 0.85
+      const maxHeadroomUp = Math.max(0.05, (sea - topClear - sh.y) * 0.55)
+      const maxClearDown = Math.max(0.05, (sh.y - (sea - sh.depth) - 0.28) * 0.55)
+      const safeVert = Math.min(sh.band === 0 ? 0.18 : 0.42, maxHeadroomUp, maxClearDown)
+      for (let fi = 0; fi < nFish; fi++) {
+        const r01 = (k: number) => unit(hash2(si * 43 + fi, k, shoalSeed + 199))
+        const angle = lead - dir * 2.4 * r01(0) ** 1.45
+        const ringScale = sh.band === 0 ? 0.66 + 0.50 * r01(1) : 0.64 + 0.62 * r01(1)
+        const radius = Math.max(1.06, sh.r * ringScale)
+        const cyOff = (r01(2) - 0.5) * 2 * safeVert * 0.5
+        const cy = Math.min(sea - topClear, Math.max(sea - sh.depth + 0.30, sh.y + cyOff))
+        const bobAmp = Math.min(sh.band === 0 ? 0.08 : 0.24, Math.max(0.03, (sea - 0.52 - cy) * 0.5))
+        const hue = r01(3)
+        let rCol: number, gCol: number, bCol: number, fScale: number
+        if (sh.band === 0) {
+          // Sunlit silver-olive minnows.
+          fScale = 0.24 + 0.14 * r01(5)
+          rCol = 0.78 + 0.14 * hue
+          gCol = 0.88 + 0.08 * hue
+          bCol = 0.74 + 0.14 * (1 - hue)
+        } else if (sh.band === 1) {
+          // Mid-water trout & char: 0 = rainbow trout, 1 = brook trout, 2 = golden char.
+          fScale = 0.48 + 0.24 * r01(5)
+          if (sh.species === 0) {
+            // Rainbow trout: iridescent rose-silver flank.
+            rCol = 0.86 + 0.14 * hue
+            gCol = 0.72 + 0.16 * (1 - hue)
+            bCol = 0.80 + 0.16 * (1 - hue)
+          } else if (sh.species === 1) {
+            // Brook trout: speckled olive-amber.
+            rCol = 0.68 + 0.26 * hue
+            gCol = 0.78 + 0.10 * (1 - hue)
+            bCol = 0.44 + 0.12 * (1 - hue)
+          } else {
+            // Golden char: warm sunlit gold-amber.
+            rCol = 0.96 + 0.04 * hue
+            gCol = 0.76 + 0.12 * hue
+            bCol = 0.36 + 0.14 * (1 - hue)
+          }
+        } else {
+          // Deep cold-water lake trout: larger stately silver-emerald-slate.
+          fScale = 0.82 + 0.36 * r01(5)
+          rCol = 0.64 + 0.14 * hue
+          gCol = 0.80 + 0.12 * hue
+          bCol = 0.84 + 0.12 * (1 - hue)
+        }
+        fish.push({
+          cx: sh.x,
+          cy,
+          cz: sh.z,
+          radius,
+          speed: pace,
+          phase: angle,
+          bobAmp,
+          scale: fScale,
+          r: rCol,
+          g: gCol,
+          b: bCol,
+        })
+      }
+    }
+  } else {
+    // Marine worlds: prioritize shallow-to-mid coastal lagoons (depth 2.4..14 m), then fill out to 26 m.
+    const shoals: { x: number; y: number; z: number; depth: number; r: number }[] = []
+    const minDistSq = 85 * 85
+    for (const [dMin, dMax] of [[2.4, 14], [14, 26]] as const) {
+      for (let i = 0; i < 420 && shoals.length < MAX_SHOALS; i++) {
+        const r01 = (k: number) => unit(hash2(i, k + (dMin > 10 ? 17 : 0), shoalSeed))
+        const x = -half + (0.08 + 0.84 * r01(0)) * data.size
+        const z = -half + (0.08 + 0.84 * r01(1)) * data.size
+        const bedY = s.heightAt(x, z)
+        const depth = sea - bedY
+        if (depth < dMin || depth > dMax) continue
+        if (isInlandWaterAt(data, x, z, sea)) continue
+        if (nearCavern(data, x, z, 10)) continue
+        if (!clearOfStructures(x, z, 6)) continue
+        const orbitR = 1.9 + 2.4 * r01(2)
+        let safe = true
+        let worstBed = bedY
+        for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
+          const h = s.heightAt(x + ox, z + oz)
+          if (sea - h < 2.0 || isInlandWaterAt(data, x + ox, z + oz, sea)) { safe = false; break }
+          if (h > worstBed) worstBed = h
+        }
+        if (!safe) continue
+        let spaced = true
+        for (const prev of shoals) {
+          const dx = wrapDelta(x, prev.x, data.size)
+          const dz = wrapDelta(z, prev.z, data.size)
+          if (dx * dx + dz * dz < minDistSq) { spaced = false; break }
+        }
+        if (!spaced) continue
+        const hover = 1.1 + Math.min(3.1, (sea - worstBed - 2.0) * (0.3 + 0.65 * r01(3)))
+        const cy = Math.min(sea - 1.15, worstBed + hover)
+        if (cy > sea - 0.95) continue
+        shoals.push({ x, y: cy, z, depth: sea - worstBed, r: orbitR })
+      }
+    }
+
+    for (let si = 0; si < shoals.length; si++) {
+      const sh = shoals[si]
+      const dir = si % 2 === 0 ? 1 : -1
+      // One pace for the whole school, so it stays a school: fish that each kept their own would
+      // spread round the loop within a minute. Each fish varies its pace in the shader, in bounds.
+      const pace = dir * (0.34 + 0.26 * unit(hash2(si, 11, shoalSeed)))
+      const lead = unit(hash2(si, 13, shoalSeed)) * Math.PI * 2
+      const count = 14 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
+      const nFish = Math.min(MAX_FISH_PER_SHOAL, count)
+      const maxHeadroomUp = Math.max(0.1, (sea - 0.9 - sh.y) * 0.65)
+      const maxClearDown = Math.max(0.1, (sh.y - (sea - sh.depth) - 0.5) * 0.65)
+      const safeVert = Math.min(0.45, maxHeadroomUp, maxClearDown)
+      for (let fi = 0; fi < nFish; fi++) {
+        const r01 = (k: number) => unit(hash2(si * 31 + fi, k, shoalSeed + 99))
+        // The school trails back from its leaders over a third of the loop, most of it near the front.
+        const angle = lead - dir * 2.3 * r01(0) ** 1.5
+        const ringScale = 0.62 + 0.65 * r01(1)
+        const cyOff = (r01(2) - 0.5) * 2 * safeVert * 0.55
+        const cy = Math.min(sea - 0.95, Math.max(sea - sh.depth + 0.6, sh.y + cyOff))
+        const bobAmp = Math.min(0.28, Math.max(0.04, (sea - 0.9 - cy) * 0.5))
+        const hue = r01(3)
+        const rCol = tropical ? (hue < 0.35 ? 1.0 : hue < 0.7 ? 0.55 : 0.92) : 0.72 + 0.22 * hue
+        const gCol = tropical ? (hue < 0.35 ? 0.72 : hue < 0.7 ? 0.95 : 0.9) : 0.85 + 0.14 * hue
+        const bCol = tropical ? (hue < 0.35 ? 0.28 : hue < 0.7 ? 1.0 : 0.5) : 0.98
+        fish.push({
+          cx: sh.x,
+          cy,
+          cz: sh.z,
+          radius: sh.r * ringScale,
+          speed: pace,
+          phase: angle,
+          bobAmp,
+          scale: 0.55 + 0.4 * r01(5),
+          r: rCol,
+          g: gCol,
+          b: bCol,
+        })
+      }
     }
   }
 
@@ -2209,7 +2423,7 @@ export class SeabedLife implements System {
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
     const invWorldSizeU = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => 1 / this.worldSizeVal)
     // Grass and fish keep their natural colours. The sea's emission returns on world changes.
-    const marineGlowScale = () => isGlacialBasin(sampler.data) ? 0 : Math.max(0, Math.min(2, waterKelpGlow.value))
+    const marineGlowScale = () => !hasMarineEcosystem(sampler.data) ? 0 : Math.max(0, Math.min(2, waterKelpGlow.value))
     const kelpGlowU = uniform(marineGlowScale()).setGroup(renderGroup).onRenderUpdate(marineGlowScale)
     // Where the full kelp form starts and finishes its way to the plain one (metres from the
     // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.
@@ -3116,7 +3330,7 @@ export class SeabedLife implements System {
       // Chimneys share cobbleMat and exact stone vertex attributes with seabed-cobbles.
       yield this.chimneys.mesh
       for (const mesh of this.ensureWarmMeshes()) yield mesh
-      if (thermalVents.value > 0 && !isGlacialBasin(data)) {
+      if (thermalVents.value > 0 && hasMarineEcosystem(data)) {
         for (const mesh of this.ventFauna.precompileMeshes()) yield mesh
       }
       return
@@ -3353,7 +3567,11 @@ export class SeabedLife implements System {
       const entry = this.patches[pi]
       let shown = entry.shown
       if (densityChanged || shown < 0) {
-        shown = Math.max(0, Math.round(entry.fullCount * density))
+        // Keep freshwater mobile pondweed & fish abundant while holding Phone Medium triangle budgets.
+        const freshMobileScale = isMobile && isFreshwaterWorld(this.sampler.data)
+          ? (entry.mesh.name === 'seabed-grass' ? 0.55 : entry.mesh.name === 'seabed-fish' ? 0.62 : 1)
+          : 1
+        shown = Math.max(0, Math.round(entry.fullCount * density * freshMobileScale))
         entry.shown = shown
         if (entry.isCobble) {
           (entry.mesh as THREE.InstancedMesh).count = shown

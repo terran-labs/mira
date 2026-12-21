@@ -214,6 +214,42 @@ describe('build-size-check (#476)', () => {
     }
   })
 
+  it('allows valid hashed terrain cliff kit GLBs and KTX2 arrays under assets/terrain/cliffs/ and enforces ceilings', () => {
+    const faceGlb = makeGlb(VALID_VEHICLE_GLTF, 32 * 1024)
+    const wingGlb = makeGlb(VALID_VEHICLE_GLTF, 22 * 1024)
+    const mapsKtx2 = makeKtx2({ width: 1024, height: 1024, layers: 2, levels: 11, supercomp: 1, totalBytes: 500 * 1024 })
+    const okDir = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb': faceGlb,
+      'assets/terrain/cliffs/alpine-cliff-wing.e5f6g7h8.glb': wingGlb,
+      'assets/terrain/cliffs/alpine-cliff-maps.i9j0k1l2.ktx2': mapsKtx2,
+    })
+    try {
+      const res = checkBuildSize(okDir)
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.categories.terrain.files, 3)
+    } finally {
+      rmSync(okDir, { recursive: true, force: true })
+    }
+
+    const badDir = makeDist({
+      'assets/terrain/cliffs/alpine-unhashed.glb': faceGlb,
+      'assets/terrain/cliffs/alpine-big.a1b2c3d4.glb': makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxTerrainCliffGlbBytes + 64),
+      'assets/terrain/cliffs/alpine-bad.a1b2c3d4.ktx2': makeKtx2({ width: 1024, height: 1024, layers: 1, levels: 11, supercomp: 1 }),
+      'assets/terrain/cliffs/alpine-huge.a1b2c3d4.ktx2': makeKtx2({ width: 1024, height: 1024, layers: 2, levels: 11, supercomp: 1, totalBytes: LIMITS.maxTerrainCliffKtx2Bytes + 64 }),
+    })
+    try {
+      const res = checkBuildSize(badDir)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('forbidden GLB in dist/: assets/terrain/cliffs/alpine-unhashed.glb')))
+      assert.ok(res.violations.some(v => v.includes('terrain cliff GLB exceeds')))
+      assert.ok(res.violations.some(v => v.includes('layerCount 1 outside allowed 2..8')))
+      assert.ok(res.violations.some(v => v.includes('terrain cliff KTX2 exceeds')))
+    } finally {
+      rmSync(badDir, { recursive: true, force: true })
+    }
+  })
+
   it('rejects oversized images and oversized total raw/gzip', () => {
     const dir = makeDist({
       'welcome/huge.webp': Buffer.alloc(LIMITS.maxImageBytes + 64, 0x66),

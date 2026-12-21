@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu'
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import alpine512Url from '../../assets/terrain/alpine-512.ktx2?url'
 import alpine1kUrl from '../../assets/terrain/alpine-1k.ktx2?url'
 import type { TerrainPbrPackId } from './pbrTerrainPacks'
+import { getSharedKtx2Loader } from './sharedKtx2Loader'
 
 export interface TerrainPbrPackUrls {
   readonly mobileUrl: string
@@ -40,37 +40,30 @@ export async function fetchAndTranscodeTerrainPack(
   const assetUrl = tier === 'mobile' ? urls.mobileUrl : urls.desktopUrl
   const fullUrl = new URL(assetUrl, window.location.origin).href
   const pathname = new URL(fullUrl).pathname
-  const loader = new KTX2Loader()
-  // Absolute URL is required because KTX2Loader spawns a blob: Worker where root-relative paths fail.
-  loader.setTranscoderPath(`${window.location.origin}/assets/terrain/basis/`)
-  loader.detectSupport(renderer)
+  const loader = getSharedKtx2Loader(renderer)
 
   const tStart = performance.now()
-  try {
-    const resp = await fetch(fullUrl)
-    if (!resp.ok) throw new Error(`KTX2 terrain pack ${pathname} returned ${resp.status}`)
-    const buf = await resp.arrayBuffer()
-    const wireBytes = buf.byteLength
-    const tFetch = performance.now()
-    const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
-      loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
-    })
-    const tDone = performance.now()
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping
-    texture.magFilter = THREE.LinearFilter
-    texture.minFilter = THREE.LinearMipmapLinearFilter
-    texture.anisotropy = tier === 'mobile' ? 4 : 8
-    texture.colorSpace = THREE.NoColorSpace
-    texture.needsUpdate = true
-    return {
-      texture,
-      url: pathname,
-      wireBytes,
-      fetchMs: +(tFetch - tStart).toFixed(2),
-      transcodeMs: +(tDone - tFetch).toFixed(2),
-      totalMs: +(tDone - tStart).toFixed(2),
-    }
-  } finally {
-    loader.dispose()
+  const resp = await fetch(fullUrl)
+  if (!resp.ok) throw new Error(`KTX2 terrain pack ${pathname} returned ${resp.status}`)
+  const buf = await resp.arrayBuffer()
+  const wireBytes = buf.byteLength
+  const tFetch = performance.now()
+  const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
+    loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
+  })
+  const tDone = performance.now()
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+  texture.magFilter = THREE.LinearFilter
+  texture.minFilter = THREE.LinearMipmapLinearFilter
+  texture.anisotropy = tier === 'mobile' ? 4 : 8
+  texture.colorSpace = THREE.NoColorSpace
+  texture.needsUpdate = true
+  return {
+    texture,
+    url: pathname,
+    wireBytes,
+    fetchMs: +(tFetch - tStart).toFixed(2),
+    transcodeMs: +(tDone - tFetch).toFixed(2),
+    totalMs: +(tDone - tStart).toFixed(2),
   }
 }

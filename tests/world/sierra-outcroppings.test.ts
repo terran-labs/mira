@@ -1,5 +1,5 @@
 /**
- * Spherical full-planet 3D instanced granite outcroppings (#762, TerrainOutcroppings.ts + SierraOutcroppings.ts).
+ * Spherical full-planet 3D instanced granite outcroppings (#762, TerrainOutcroppings.ts + outcropRecipes.ts).
  *
  * Invariants:
  *  - Revision 0 Alpine worlds plant 0 outcroppings and keep heights/trees bit-for-bit identical.
@@ -28,14 +28,15 @@ import { terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
-import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/terrain/sierraFauna/species'
-import { SIERRA_SMALL_GROUPS } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
+import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
 import {
-  OUTCROP_ARCHETYPES, OUTCROP_SKIRT_LOCAL_Y, SIERRA_OUTCROP_RECIPE, SierraOutcroppings,
-  buildOutcropGeometry, createOutcropMaterial, plantSierraOutcroppings,
+  ALPINE_OUTCROP_RECIPE, DEFAULT_OUTCROP_RECIPES, OUTCROP_ARCHETYPES, OUTCROP_SKIRT_LOCAL_Y,
+  buildOutcropGeometry, createOutcropMaterial, plantAlpineOutcroppings,
   type OutcropArchetype,
-} from '../../src/world/terrain/SierraOutcroppings'
+} from '../../src/world/terrain/outcropRecipes'
+import { HERO_CLIFF_SKIRT_LOCAL_Y } from '../../src/world/terrain/heroCliffKit'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
 import { currentTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
@@ -59,7 +60,7 @@ function segmentDist2D(
 }
 
 describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
-  it('builds finite, smoothly welded indexed geometry for all 4 archetypes (desktop & mobile)', () => {
+  it('builds finite, smoothly welded high-detail cliff geometry with baked AO and edge-wear curvature (desktop & mobile)', () => {
     for (const mobile of [false, true]) {
       for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
         const geo = buildOutcropGeometry(arch as OutcropArchetype, mobile)
@@ -67,10 +68,21 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
           const pos = geo.getAttribute('position')
           const norm = geo.getAttribute('normal')
           const ao = geo.getAttribute('aOutcropAo')
+          const edge = geo.getAttribute('aOutcropEdge')
           const idx = geo.getIndex()
-          expect(pos.count).toBeGreaterThan(40)
+          expect(pos.count).toBeGreaterThan(200)
           expect(idx).not.toBeNull()
           expect(idx!.count % 3).toBe(0)
+          const tris = idx!.count / 3
+          if (mobile) {
+            expect(tris, `mobile arch ${arch} tris`).toBeGreaterThanOrEqual(500)
+            expect(tris, `mobile arch ${arch} tris`).toBeLessThanOrEqual(750)
+          } else {
+            expect(tris, `desktop arch ${arch} tris`).toBeGreaterThanOrEqual(1800)
+            expect(tris, `desktop arch ${arch} tris`).toBeLessThanOrEqual(3200)
+          }
+          expect(edge).toBeDefined()
+          let minAo = 1, maxAo = 0, minEdge = 1, maxEdge = 0
           for (let i = 0; i < pos.count; i++) {
             expect(Number.isFinite(pos.getX(i))).toBe(true)
             expect(Number.isFinite(pos.getY(i))).toBe(true)
@@ -80,7 +92,18 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
             expect(Math.hypot(nx, ny, nz)).toBeGreaterThan(0.95)
             const a = ao.getX(i)
             expect(Number.isFinite(a) && a >= 0 && a <= 1).toBe(true)
+            if (a < minAo) minAo = a
+            if (a > maxAo) maxAo = a
+            const e = edge.getX(i)
+            expect(Number.isFinite(e) && e >= 0 && e <= 1).toBe(true)
+            if (e < minEdge) minEdge = e
+            if (e > maxEdge) maxEdge = e
           }
+          // Deep recessed dihedral chimneys & under-ledge pockets vs bright exposed sunlit ribs.
+          expect(minAo, `arch ${arch} chimney cavity AO`).toBeLessThan(0.38)
+          expect(maxAo, `arch ${arch} exposed rib AO`).toBeGreaterThan(0.90)
+          // Discrete ridge/ledge curvature separates convex edges from recessed crevices.
+          expect(maxEdge - minEdge, `arch ${arch} edge-wear range`).toBeGreaterThan(0.55)
         } finally {
           geo.dispose()
         }
@@ -93,7 +116,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       const s = alpineSettings(seed, 0)
       const data = generateTerrain(seed, s)
       const sampler = new HeightSampler(data)
-      expect(plantSierraOutcroppings(data, sampler)).toEqual([])
+      expect(plantAlpineOutcroppings(data, sampler)).toEqual([])
       expect(terrainChecksum(data)).toBe(terrainChecksum(generateTerrain(seed, s)))
     }
   })
@@ -107,10 +130,10 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
     const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
     let materialBuilt = false
     const spyRecipe = {
-      ...SIERRA_OUTCROP_RECIPE,
+      ...ALPINE_OUTCROP_RECIPE,
       createMaterial() {
         materialBuilt = true
-        return SIERRA_OUTCROP_RECIPE.createMaterial()
+        return ALPINE_OUTCROP_RECIPE.createMaterial()
       },
     }
     const sys = new TerrainOutcroppings(scene, fakeWorld, sampler, camera, [spyRecipe], true)
@@ -130,8 +153,8 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       const data = generateTerrain(seed, s)
       const sampler = new HeightSampler(data)
       const frame = sierraBasinFrame(data)
-      const items = plantSierraOutcroppings(data, sampler)
-      const again = plantSierraOutcroppings(data, sampler)
+      const items = plantAlpineOutcroppings(data, sampler)
+      const again = plantAlpineOutcroppings(data, sampler)
       expect(items).toEqual(again)
       expect(items.length).toBeGreaterThanOrEqual(110)
       expect(items.length).toBeLessThanOrEqual(180)
@@ -161,16 +184,17 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
         const padDist = Math.hypot(wrapDelta(it.x, frame.pad.x, data.size), wrapDelta(it.z, frame.pad.z, data.size))
         expect(padDist, `pad dist at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeGreaterThanOrEqual(frame.pad.keepOut + 15 + it.radius - 1e-4)
 
-        // Strictly clear of lake water and zero floating skirt across the full outer flared skirt rim (1.26x).
+        // Strictly clear of lake water and zero floating skirt across the true outer skirt rim.
         let minGround = sampler.heightAt(it.x, it.z)
         expect(minGround).toBeGreaterThanOrEqual(2.2)
-        const rimR = Math.max(it.sx, it.sz) * 1.26
+        const rimR = Math.max(it.sx, it.sz) * (it.archetype <= 1 ? 1.06 : 1.26)
         for (const [dx, dz] of compass) {
           const h = sampler.heightAt(it.x + dx * rimR, it.z + dz * rimR)
           expect(h).toBeGreaterThanOrEqual(2.0)
           if (h < minGround) minGround = h
         }
-        const skirtBottom = it.y + OUTCROP_SKIRT_LOCAL_Y * it.sy
+        const skirtLocalY = it.archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+        const skirtBottom = it.y + skirtLocalY * it.sy
         expect(skirtBottom, `floating skirt at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeLessThanOrEqual(minGround - 1.8)
 
         // Strictly clear of roads.
@@ -210,7 +234,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(58, 390 / 844, 0.2, 2400)
     const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
-    const system = new SierraOutcroppings(scene, fakeWorld, sampler, camera, true)
+    const system = new TerrainOutcroppings(scene, fakeWorld, sampler, camera, DEFAULT_OUTCROP_RECIPES, true)
     try {
       expect(system.active).toBe(true)
       expect(system.material?.name).toBe('Sierra granite outcroppings')

@@ -32,13 +32,17 @@ export default defineConfig({
         // Physics exhibits reuse the game's content-addressed engine. Opening
         // the showcase neither embeds its binary in JavaScript nor preloads it.
         // Option C (#783) meshopt vehicle GLBs and biome KTX2 terrain packs (#762) share hashed URLs across game and Lab.
-        assetFileNames: asset => asset.names.some(name => name.endsWith('.wasm'))
-          ? 'assets/[name]-[hash][extname]'
-          : asset.names.some(name => name.endsWith('.glb'))
-            ? 'assets/vehicles/[name].[hash][extname]'
-            : asset.names.some(name => name.endsWith('.ktx2'))
-              ? 'assets/terrain/[name].[hash][extname]'
-              : 'assets/lab/[name]-[hash][extname]',
+        assetFileNames: asset => {
+          const isCliffKit = asset.originalFileNames?.some(n => n.replaceAll('\\', '/').includes('/terrain/cliffs/'))
+            || asset.names.some(n => /-cliff-/.test(n))
+          if (asset.names.some(name => name.endsWith('.wasm'))) return 'assets/[name]-[hash][extname]'
+          if (isCliffKit && asset.names.some(n => n.endsWith('.glb') || n.endsWith('.ktx2'))) {
+            return 'assets/terrain/cliffs/[name].[hash][extname]'
+          }
+          if (asset.names.some(name => name.endsWith('.glb'))) return 'assets/vehicles/[name].[hash][extname]'
+          if (asset.names.some(name => name.endsWith('.ktx2'))) return 'assets/terrain/[name].[hash][extname]'
+          return 'assets/lab/[name]-[hash][extname]'
+        },
       },
     },
   },

@@ -6,21 +6,21 @@ import { applyWorldLink } from '../../src/world/planets'
 import { isParallelRoom } from '../../src/net/parallel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraBasinPoint, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraWorldPoint } from '../../src/world/terrain/sierraForest'
-import { sierraBasinFrame } from '../../src/world/terrain/sierraBasinFrame'
-import { plantSierraErratics } from '../../src/world/terrain/sierraErratics'
+import { SIERRA_CROWN_HEIGHT, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, sierraBasinPoint, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraWorldPoint } from '../../src/world/terrain/forestLayout'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
+import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { buildBedTexture } from '../../src/world/water/bed'
-import { createSierraCanopyBed } from '../../src/world/water/sierraCanopyBed'
+import { createCanopyBed } from '../../src/world/water/canopyBed'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { isSierra } from '../../src/world/terrain/sierraBasin'
+import { isSierra } from '../../src/world/terrain/glacialBasin'
 import { alpineAscentActive, alpineValleyActive } from '../../src/world/terrain/alpineValley'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
 import { buildSpaceCrabColonies } from '../../src/world/terrain/SpaceCrabs'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
-import { swimHome } from '../../src/world/terrain/sierraFauna/speciesSmall'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { swimHome } from '../../src/world/creatures/worldFauna/speciesSmall'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
@@ -34,7 +34,7 @@ it('reflects the planted tree species without changing the underwater relief or 
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: Float32Array.from({ length: 81 }, (_, i) => i - 40) }, 0)
   let bound = bed.texture
-  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const canopy = createCanopyBed(texture => { bound = texture })
   const original = new Uint16Array(bed.texture.image.data as Uint16Array)
   const trees = new Float32Array([
     -8, 2, 0, 1, SPECIES.alpineFir,
@@ -63,7 +63,7 @@ it('uses glacial gravel on a treeless shore and clears it when the bed or terrai
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)
   let glacial = false
-  const canopy = createSierraCanopyBed((_, active) => { glacial = active })
+  const canopy = createCanopyBed((_, active) => { glacial = active })
   const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 0 }
   const data = { size, trees: new Float32Array(), settings }
   try {
@@ -87,7 +87,7 @@ it('keeps a small reflected crown at a cell centre and leaves the gaps between p
   const size = 32
   const bed = buildBedTexture({ size, resolution: 9, heights: new Float32Array(81) }, 0)
   let bound = bed.texture
-  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const canopy = createCanopyBed(texture => { bound = texture })
   const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 }
   // The pine straddles four samples. The willow spans the wrapping edge.
   const trees = new Float32Array([-6, 1, -6, 0.75, SPECIES.alpineKrum, 14, 1, 8, 1, SPECIES.bush])
@@ -114,7 +114,7 @@ it('reflects taller bank willows at their drawn height without widening the crow
   const size = 64
   const bed = buildBedTexture({ size, resolution: 17, heights: new Float32Array(17 ** 2) }, 0)
   let bound = bed.texture
-  const canopy = createSierraCanopyBed(texture => { bound = texture })
+  const canopy = createCanopyBed(texture => { bound = texture })
   const settings = { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 }
   const x = -28, z = -16, scale = 1.25
   try {
@@ -171,7 +171,7 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   expect(buildSunkenLayout(data, 0)).toEqual([])
   expect(buildSpaceCrabColonies(data, 0, 1).seeds).toEqual([])
   const sampler = new HeightSampler(data)
-  const boulders = plantSierraErratics(data, sampler)
+  const boulders = plantGlacialErratics(data, sampler)
   expect(boulders.length).toBeGreaterThan(0)
   const {resolution:n,heights,layout} = data
   expect(heights.every(Number.isFinite)).toBe(true)
@@ -222,7 +222,7 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   // the seeded basin may stand well away from.
   camera.position.set(frame.nearShore.x,frame.nearShore.y,frame.nearShore.z)
   // The animals are placed through the same frame as the lake they live by.
-  const animals=createSierraFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true,undefined,frame)
+  const animals=createAlpineFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true,undefined,frame)
   try {
     for (const seconds of [0,0.5,2,5]) animals.update(seconds)
     expect(scene.getObjectByName('Mule deer buck')?.position.y).toBeGreaterThan(0)

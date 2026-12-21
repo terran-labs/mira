@@ -15,7 +15,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SeabedLife } from '../../src/world/terrain/SeabedLife'
 import { defaultTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
-import { isGlacialBasin } from '../../src/world/terrain/sierraBasin'
+import { isGlacialBasin } from '../../src/world/terrain/glacialBasin'
 import { waterSeaFrozen } from '../../src/world/water/params'
 import { validateShaderMesh } from '../lib/shaderScope'
 

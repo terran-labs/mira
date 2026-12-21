@@ -5,8 +5,8 @@ import { fbm, pperlin, smoothstep } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
-import { sierraLaunchClear } from './sierraForest'
-import { sierraBasinFrame } from './sierraBasinFrame'
+import { sierraLaunchClear } from './forestLayout'
+import { sierraBasinFrame } from './glacialBasinFrame'
 
 export const ALPINE_CANOPY_SPACING = 7
 /** Maximum crown radius including the renderer's horizontal variation. */

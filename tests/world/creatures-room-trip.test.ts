@@ -8,7 +8,7 @@ import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world
 import { visitPose } from '../../src/world/creatures/visit'
 import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
 import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_SCALE_MAX, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
-import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/terrain/sierraFauna/species'
+import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
 
 // Two clients given the same room record must draw the same animal in the same place at every
 // room time; otherwise players standing side by side watch the fawn walk to different spots.

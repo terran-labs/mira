@@ -24,6 +24,13 @@ import type { TerrainData } from '../generate'
 export const CHUNK_CELLS = 64
 /** Vertical error bounds of the levels, metres, coarse to fine. */
 export const RTIN_LEVELS: readonly number[] = [8, 4, 2, 1]
+/**
+ * Maximum triangle leg length (in grid cells) on the finest level: 4 cells (16 m at 4 m grid).
+ * Keeping finest-level triangles within 16 m lets clipmapField.ts defer the deep 60 m hide sink
+ * past 16 m inside the clipmap's exact boundary, so no exterior boundary-straddling cliff triangle
+ * is ever pulled downward on approach (#762).
+ */
+export const MAX_FINEST_CELLS = 4
 /** `insetFrame.w` for every vertex: the atlas's full share (clipmapField.ts packs share + 2 * ao code). */
 const FULL_SHARE = 1 + 2 * 255
 
@@ -148,9 +155,11 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         errors[mid] = Math.max(errors[mid], errors[lc], errors[rc])
       }
       const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, levels: [] }
-      for (const bound of levels) {
+      for (let li = 0; li < levels.length; li++) {
+        const bound = levels[li]
+        const maxLeg = li === levels.length - 1 ? MAX_FINEST_CELLS : 0
         const level = meshChunk(local, errors, index, size, bound, cell, (x, y) => normalAt(at, gi0 + x, gj0 + y, cell),
-          chunkHoles ? (x, y) => holesIn(x, y, x + 1, y + 1) : null)
+          chunkHoles ? (x, y) => holesIn(x, y, x + 1, y + 1) : null, maxLeg)
         bytes += level.positions.byteLength + level.frame.byteLength + level.indices.byteLength
         chunk.levels.push(level)
       }
@@ -195,7 +204,9 @@ function normalAt(at: (i: number, j: number) => number, i: number, j: number, ce
 function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array, size: number, bound: number, cell: number,
   normal: (x: number, y: number) => [number, number, number],
   /** Whether the cell at (x, y) (its least corner) is a hole, or null when the chunk has none. */
-  hole: ((x: number, y: number) => boolean) | null): RtinLevel {
+  hole: ((x: number, y: number) => boolean) | null,
+  /** Maximum triangle leg length in cells (0 = uncapped). Power of two keeps the hierarchy conforming. */
+  maxLeg = 0): RtinLevel {
   index.fill(-1)
   const verts: number[] = []
   const tris: number[] = []
@@ -206,10 +217,11 @@ function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array,
   }
   const refine = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => {
     const mx = (ax + bx) >> 1, my = (ay + by) >> 1
-    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && errors[my * size + mx] > bound) {
+    const leg = Math.abs(ax - cx) + Math.abs(ay - cy)
+    if (leg > 1 && (errors[my * size + mx] > bound || (maxLeg > 0 && leg > maxLeg))) {
       refine(cx, cy, ax, ay, mx, my)
       refine(bx, by, cx, cy, mx, my)
-    } else if (!(hole && Math.abs(ax - cx) + Math.abs(ay - cy) === 1 && hole(Math.min(ax, bx, cx), Math.min(ay, by, cy)))) {
+    } else if (!(hole && leg === 1 && hole(Math.min(ax, bx, cx), Math.min(ay, by, cy)))) {
       // A smallest triangle (half a cell) in a hole cell is the inset's: left out.
       tris.push(vertex(ax, ay), vertex(bx, by), vertex(cx, cy))
     }

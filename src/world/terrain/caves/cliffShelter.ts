@@ -1,0 +1,380 @@
+/**
+ * Core sheer-face cliff rock shelter cavern archetype (#762).
+ *
+ * A shallow overhang cut into the foot of a sheer rock wall: a dark recess under a lip
+ * that reads from across a valley or lake. Biome-agnostic placement rules:
+ *
+ *  - on a sheer face (steeper than SHEER_SLOPE) SHELTER_NEAR to SHELTER_FAR metres from the pad,
+ *    its mouth facing the pad within FACING_DEGREES;
+ *  - with a dry, drivable foot in front (above the lake by FLOOR_ABOVE_LAKE, reachable at the
+ *    caves' approach grade, mouthApproach.ts) and a wall rising WALL_RISE metres behind the mouth;
+ *  - clear of the pad, every road, every animal home and open water;
+ *  - in plain sight from the opening view's eye and from the pad, with no ground in between.
+ *
+ * Among the sites that qualify it prefers one in the opening view, then the taller wall, then the
+ * nearer to SHELTER_BEST metres. Deterministic: a fixed scan, ties broken by scan order.
+ *
+ * Pure TypeScript: no three.js, no Rapier.
+ */
+import type { TerrainData, TerrainPass } from '../generate'
+import { HeightSampler } from '../sampler'
+import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../glacialBasinFrame'
+import { homeIn, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
+import { reachableFloor, reachableMouthFloor } from './mouthApproach'
+import { subSeed } from '../noise'
+import { carveCavern } from './cavernLayout'
+import { type CavernPlacement, deriveOpeningParams, floorAt, toWorld } from './cavernShape'
+import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
+import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
+
+export const SHELTER_NEAR = 180
+// 420 m found no sheer wall on seeds 1 and 4242 (site check, 19 December 2026); 700 m finds one on all four.
+export const SHELTER_FAR = 700
+export const SHELTER_BEST = 300
+/** A wall steeper than this rise over run (about 50 degrees) at the mouth's back. */
+export const SHEER_SLOPE = 1.19
+export const FACING_DEGREES = 35
+export const FLOOR_ABOVE_LAKE = 1.5
+/** The wall must rise this far within WALL_RUN metres behind the mouth. */
+export const WALL_RISE = 40
+export const WALL_RUN = 40
+/** Drivable ground in front of the mouth: rise over run below this. */
+const FOOT_SLOPE = 0.44
+/**
+ * The mouth keeps about the same size in the opening view: MOUTH_WIDE x MOUTH_TALL at
+ * MOUTH_AT metres from the eye, growing with distance to at most MOUTH_WIDE_MAX x MOUTH_TALL_MAX.
+ * The wall must rise at least RISE_PER_MOUTH times the mouth's height, so the shelter reads as a
+ * recess in a cliff, not a cliff with its foot missing (the lead, 19 December 2026).
+ */
+export const MOUTH_WIDE = 24, MOUTH_TALL = 10, MOUTH_AT = 300, MOUTH_WIDE_MAX = 40, MOUTH_TALL_MAX = 16
+export const RISE_PER_MOUTH = 3
+
+/** The mouth's width and height for a shelter `distance` metres from the opening view's eye. */
+export function mouthSize(distance: number): { wide: number; tall: number } {
+  const k = Math.max(1, distance / MOUTH_AT)
+  return { wide: Math.min(MOUTH_WIDE_MAX, MOUTH_WIDE * k), tall: Math.min(MOUTH_TALL_MAX, MOUTH_TALL * k) }
+}
+
+/** Half the opening's horizontal field on desktop (1440 x 900 at a vertical 62 degrees). */
+const VIEW_HALF_DEGREES = 43
+/**
+ * Sites this near the opening view's centre come first: in a phone's narrow portrait frame too,
+ * and composed rather than at the edge (the lead, 19 December 2026).
+ */
+export const VIEW_PREFER_DEGREES = 25
+
+export interface ShelterSite {
+  /** The mouth's foot: the floor point at the wall's base, world metres. */
+  x: number
+  z: number
+  floor: number
+  /** Unit direction into the hill (the mouth faces the other way). */
+  dirX: number
+  dirZ: number
+  distanceToPad: number
+  /** Degrees between the mouth's facing and the direction to the pad. */
+  facing: number
+  /** Metres the wall rises within WALL_RUN behind the mouth. */
+  rise: number
+  /** The mouth's size for its distance from the opening view's eye (mouthSize). */
+  wide: number
+  tall: number
+  /** Degrees off the opening view's centre, seen from its eye. */
+  offView: number
+  inView: boolean
+}
+
+export interface ShelterSurvey {
+  site: ShelterSite | null
+  /** Candidates looked at, and how many failed each test, for the site check report. */
+  scanned: number
+  rejected: Record<string, number>
+  qualifying: number
+}
+
+/** Is a straight sight line clear of the ground, from (ax, ay, az) to (bx, by, bz)? */
+function clearSight(s: HeightSampler, ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  const steps = Math.max(8, Math.ceil(Math.hypot(bx - ax, bz - az) / 4))
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    if (s.heightAt(ax + (bx - ax) * t, az + (bz - az) * t) > ay + (by - ay) * t - 0.5) return false
+  }
+  return true
+}
+
+/**
+ * `nearest` (the default): among sites in the opening view, the nearest and lowest, a shelter a
+ * player can reach (the lead, 19 December 2026). `sheerest`: the tallest wall, for comparison.
+ */
+export interface ShelterSurveyOptions { near?: number; far?: number; sheer?: number; rise?: number; rank?: 'nearest' | 'sheerest' }
+
+/** Survey a Sierra world for its shelter site. Returns the best site (or null) and the tallies. */
+export function surveyCliffShelter(data: TerrainData, frame: SierraBasinFrame, opts: ShelterSurveyOptions = {}): ShelterSurvey {
+  const NEAR = opts.near ?? SHELTER_NEAR, FAR = opts.far ?? SHELTER_FAR
+  const SHEER = opts.sheer ?? SHEER_SLOPE, RISE = opts.rise ?? WALL_RISE
+  const s = new HeightSampler(data)
+  const rejected: Record<string, number> = {}
+  const reject = (why: string) => { rejected[why] = (rejected[why] ?? 0) + 1 }
+  const pad = frame.pad
+  const padY = s.heightAt(pad.x, pad.z) + 2
+  const eye = frame.view.eye, eyeY = frame.nearShore.y + 1.6
+  const homes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => {
+    const h = homeIn(frame, g)
+    return { x: h.home.x, z: h.home.z, clear: h.home.radius + h.reach + 20 }
+  })
+  const cosFacing = Math.cos(FACING_DEGREES * Math.PI / 180)
+  const half = data.size / 2, n = data.resolution, cell = data.cell
+  const roadAt = (x: number, z: number) => {
+    const ix = Math.round((x + half) / cell), iz = Math.round((z + half) / cell)
+    if (ix < 0 || iz < 0 || ix >= n || iz >= n) return Infinity
+    return data.roadDist[iz * n + ix]
+  }
+  let best: ShelterSite | null = null, bestScore = -Infinity, qualifying = 0, scanned = 0
+  for (let dz = -FAR; dz <= FAR; dz += 4) {
+    for (let dx = -FAR; dx <= FAR; dx += 4) {
+      const d = Math.hypot(dx, dz)
+      if (d < NEAR || d > FAR) continue
+      scanned++
+      const x = pad.x + dx, z = pad.z + dz
+      const gx = (s.heightAt(x + 2, z) - s.heightAt(x - 2, z)) / 4
+      const gz = (s.heightAt(x, z + 2) - s.heightAt(x, z - 2)) / 4
+      const g = Math.hypot(gx, gz)
+      if (g < SHEER) { reject('not sheer'); continue }
+      const ix = gx / g, iz = gz / g
+      // The mouth faces down the slope: it should face the pad.
+      const tx = pad.x - x, tz = pad.z - z, tl = Math.hypot(tx, tz)
+      const facingCos = (-ix * tx - iz * tz) / tl
+      if (facingCos < cosFacing) { reject('faces away'); continue }
+      // Walk out of the wall to its drivable foot.
+      let fx = x, fz = z, found = false
+      for (let step = 1; step <= 15; step++) {
+        const px = x - ix * 2 * step, pz = z - iz * 2 * step
+        const sx = (s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz)) / 4
+        const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) / 4
+        if (Math.hypot(sx, sz) < FOOT_SLOPE) { fx = px; fz = pz; found = true; break }
+      }
+      if (!found) { reject('no drivable foot'); continue }
+      const floor = s.heightAt(fx, fz)
+      if (floor < FLOOR_ABOVE_LAKE) { reject('wet or low foot'); continue }
+      const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
+      if (rise < RISE) { reject('wall too low'); continue }
+      const mouth = mouthSize(Math.hypot(fx - eye.x, fz - eye.z))
+      if (rise < RISE_PER_MOUTH * mouth.tall) { reject('wall too low for its mouth'); continue }
+      if (Math.hypot(fx - pad.x, fz - pad.z) < pad.keepOut + 30) { reject('near pad'); continue }
+      if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR) { reject('near road'); continue }
+      if (homes.some(h => Math.hypot(fx - h.x, fz - h.z) < h.clear)) { reject('near animals'); continue }
+      if (reachableMouthFloor(s, fx, fz, ix, iz, floor) === null) { reject('approach too steep'); continue }
+      const ty = floor + 5
+      if (!clearSight(s, eye.x, eyeY, eye.z, fx - ix * 2, ty, fz - iz * 2) && !clearSight(s, pad.x, padY, pad.z, fx - ix * 2, ty, fz - iz * 2)) {
+        reject('hidden from eye and pad'); continue
+      }
+      qualifying++
+      const vx = fx - eye.x, vz = fz - eye.z, vl = Math.hypot(vx, vz)
+      const offView = Math.acos(Math.max(-1, Math.min(1, (vx * frame.view.dirX + vz * frame.view.dirZ) / vl))) * 180 / Math.PI
+      const inView = offView <= VIEW_HALF_DEGREES
+      const distanceToPad = Math.hypot(fx - pad.x, fz - pad.z)
+      const score = (offView <= VIEW_PREFER_DEGREES ? 2e4 : inView ? 1e4 : 0) + (opts.rank === 'sheerest'
+        ? Math.min(rise, 120) - Math.abs(distanceToPad - SHELTER_BEST) * 0.3 - offView
+        : -distanceToPad - 2 * floor)
+      if (score > bestScore) {
+        bestScore = score
+        best = { x: fx, z: fz, floor, dirX: ix, dirZ: iz, distanceToPad, facing: Math.acos(facingCos) * 180 / Math.PI, rise, wide: mouth.wide, tall: mouth.tall, offView, inView }
+      }
+    }
+  }
+  return { site: best, scanned, rejected, qualifying }
+}
+
+/** Metres in front of the sheer climb the mouth's foot stands: the cut starts in the face's base. */
+const FACE_STANDOFF = 2
+/**
+ * Deepest a buttress shelter's floor may sink below the talus at the face to meet the approach
+ * rule (mouthApproach.ts): its talus falls at 0.6 to 0.7, where a mouth needs 4 to 6 m. Other
+ * mouths keep MAX_MOUTH_LOWER; the carve ramps the pit back up to the talus over its edge.
+ */
+const BUTTRESS_MAX_LOWER = 6
+/** Spacing of the mouth positions tried along a buttress's face (m). */
+const BUTTRESS_SIDE_STEP = 8
+/** Farthest in from the frame's buttress foot to look for the sheer face (m). */
+const BUTTRESS_FACE_SEARCH = 90
+
+/**
+ * The shelter's site on the basin's buttress (frame.buttress, revision 1): the mouth at the foot of
+ * its face, opening toward the pad, in the opening view by construction (the lead, 19 December
+ * 2026). The same tests as the survey's sites (drivable foot above the lake, clear of road, pad and
+ * animals, an approach, in sight), or null when the buttress is missing or fails one.
+ */
+export function buttressShelterSite(data: TerrainData, frame: SierraBasinFrame, why: (reason: string) => void = () => {}): ShelterSite | null {
+  const b = frame.buttress
+  if (!b) { why('no buttress'); return null }
+  const s = new HeightSampler(data)
+  const ix = -b.facing.x, iz = -b.facing.z
+  // Along the face (right-handed with the inward direction).
+  const ax = -iz, az = ix
+  const pad = frame.pad
+  const eye = frame.view.eye, eyeY = frame.nearShore.y + 1.6
+  const slopeAt = (px: number, pz: number) => Math.hypot(s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz), s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) / 4
+  const half = data.size / 2, n = data.resolution, cell = data.cell
+  const homes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => ({ id: g.id, h: homeIn(frame, g) }))
+  // Mouth positions along the face, nearest the buttress's axis first: the first that passes every
+  // test is the site, so a hump hiding the axis (Sierra 1) moves the mouth along the face.
+  const reach = Math.max(0, b.width / 2 - 30)
+  const offsets = [0]
+  for (let o = BUTTRESS_SIDE_STEP; o <= reach; o += BUTTRESS_SIDE_STEP) offsets.push(o, -o)
+  let last = 'no offsets'
+  for (const o of offsets) {
+    const bx = b.foot.x + ax * o, bz = b.foot.z + az * o
+    // The face itself stands some way behind the frame's foot (its talus, bow and rib and the grid's
+    // smoothing put the sheer climb 30 to 60 m in on Sierra 373048, 1, 7 and 42): the mouth opens at
+    // its base, so the overhang hangs from the sheer granite, not from talus.
+    let face = NaN
+    for (let m = -20; m <= BUTTRESS_FACE_SEARCH; m += 2) {
+      if (slopeAt(bx + ix * m, bz + iz * m) >= SHEER_SLOPE) { face = m; break }
+    }
+    if (!Number.isFinite(face)) { last = 'no sheer face'; continue }
+    const fx = bx + ix * (face - FACE_STANDOFF), fz = bz + iz * (face - FACE_STANDOFF)
+    // The floor at the face's base, lowered as far as the approach rule asks (mouthApproach.ts).
+    const ground = s.heightAt(fx, fz)
+    const top = ground - 0.5
+    const floor = reachableFloor(s, fx, fz, ix, iz, top, top - BUTTRESS_MAX_LOWER)
+    if (top - floor > BUTTRESS_MAX_LOWER) { last = 'approach too steep'; continue }
+    if (floor < FLOOR_ABOVE_LAKE) { last = 'wet or low foot'; continue }
+    const gi = Math.round((fx + half) / cell), gj = Math.round((fz + half) / cell)
+    if (gi < 0 || gj < 0 || gi >= n || gj >= n || data.roadDist[gj * n + gi] < INSET_CARVE_ROAD_CLEAR) { last = 'near road'; continue }
+    if (Math.hypot(fx - pad.x, fz - pad.z) < pad.keepOut + 30) { last = 'near pad'; continue }
+    const home = homes.find(({ h }) => Math.hypot(fx - h.home.x, fz - h.home.z) < h.home.radius + h.reach + 20)
+    if (home) { last = `near animals (${home.id})`; continue }
+    const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
+    // Sized to the whole wall over it (the buttress's height above its foot), not the first 40 m of it.
+    const mouth = faceMouth(b.height, Math.hypot(fx - eye.x, fz - eye.z))
+    if (rise < RISE_PER_MOUTH * mouth.tall) { last = `wall too low (${rise.toFixed(0)} m)`; continue }
+    // In sight: the opening's middle, seen from the opening view's eye.
+    if (!clearSight(s, eye.x, eyeY, eye.z, fx + ix * 2, floor + mouth.tall * 0.5, fz + iz * 2)) { last = 'hidden from the view'; continue }
+    const vx = fx - eye.x, vz = fz - eye.z, vl = Math.hypot(vx, vz)
+    const offView = Math.acos(Math.max(-1, Math.min(1, (vx * frame.view.dirX + vz * frame.view.dirZ) / vl))) * 180 / Math.PI
+    const tx = pad.x - fx, tz = pad.z - fz, tl = Math.hypot(tx, tz)
+    const facing = Math.acos(Math.max(-1, Math.min(1, (-ix * tx - iz * tz) / tl))) * 180 / Math.PI
+    return { x: fx, z: fz, floor, dirX: ix, dirZ: iz, distanceToPad: tl, facing, rise, wide: mouth.wide, tall: mouth.tall, offView, inView: offView <= VIEW_HALF_DEGREES }
+  }
+  why(last)
+  return null
+}
+
+/**
+ * A buttress shelter's mouth, from the height of the face over it: on a face over 150 m it is sized to the wall, 40 to 60 m wide and 16
+ * to 22 m tall (the lead, 19 December 2026), so it reads at the scale of the granite it is cut
+ * into; on a lower face, the distance-sized mouth (mouthSize).
+ */
+export function faceMouth(rise: number, distance: number): { wide: number; tall: number } {
+  if (rise <= 150) return mouthSize(distance)
+  const k = Math.min(1, (rise - 150) / 60)
+  return { wide: 40 + 20 * k, tall: 16 + 6 * k }
+}
+
+/**
+ * How far the roof reaches in past the portal (where the wall first stands over the crown), as a
+ * share of the mouth's height, at least ROOF_DEPTH_MIN metres: the overhang itself. On a sloping
+ * foot the portal can sit several metres in, so the depth is counted from it, not from the mouth.
+ */
+const DEPTH_PER_MOUTH = 1.2
+const ROOF_DEPTH_MIN = 7
+/** Longest the cut may run in to find its portal (m): a buttress's talus can put it 30 m or more in. */
+const PORTAL_SEARCH = 45
+/** How far the carve runs out in front of the mouth (m). */
+const SHELTER_APRON = 8
+
+/**
+ * The shelter as a cavern placement: one short, chamberless cut under a stratified lintel (the
+ * karst-ledge profile), as wide and tall as its distance from the opening view asks. The cavern
+ * foundation does the rest (carve, volume, colliders, insets). Null when the wall does not cover
+ * the crown within a few metres of the mouth, which a sheer wall always should.
+ */
+export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPlacement | null {
+  const s = new HeightSampler(data)
+  const seed = subSeed(data.seed, 0x5e17)
+  const roofDepth = Math.max(ROOF_DEPTH_MIN, site.tall * DEPTH_PER_MOUTH)
+  let length = PORTAL_SEARCH + roofDepth
+  const half = site.wide / 2
+  const opening = deriveOpeningParams(seed, 'cavern', data.settings.look)
+  const c: CavernPlacement = {
+    x: site.x, z: site.z, y: site.floor, dirX: site.dirX, dirZ: site.dirZ,
+    length, bend: 0,
+    tunnelHalf: half, tunnelHeight: site.tall,
+    chamberLong: 0, chamberWide: 0, chamberHeight: 0,
+    apron: SHELTER_APRON, portal: 0,
+    centreX: 0, centreZ: 0,
+    clearRadius: Math.ceil((length + SHELTER_APRON) / 2 + half + 4),
+    seed,
+    archetype: 'cavern', kind: 'cavern', shelter: true,
+    ...opening,
+    // A flat stratified lintel reads as a granite overhang; the other profiles read as a cave.
+    profile: 'karst-ledge',
+    ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) },
+  }
+  const w = { x: 0, z: 0 }
+  // The portal: the first point along the axis where the wall stands a metre over the crown.
+  let portal = -1
+  for (let ls = 0.5; ls <= PORTAL_SEARCH; ls += 0.5) {
+    toWorld(c, ls, 0, w)
+    if (s.heightAt(w.x, w.z) - floorAt(c, ls) >= c.tunnelHeight + 1.2) { portal = ls; break }
+  }
+  if (portal < 0) return null
+  length = portal + roofDepth
+  c.length = length
+  c.portal = portal
+  c.clearRadius = Math.ceil((length + SHELTER_APRON) / 2 + half + 4)
+  toWorld(c, (length - SHELTER_APRON) / 2, 0, w)
+  c.centreX = w.x
+  c.centreZ = w.z
+  return c
+}
+
+/**
+ * Core cliff-shelter & underwater lake-cave pass: on mountainous worlds with a seeded basin
+ * (revision 1 and later) and caves on, carve the sheer-face overhang shelter plus 1 to 2 secret
+ * submerged granite lake caves before the forest is planted so no tree stands over any carved pit.
+ * Revision 0 worlds are never touched: every saved world keeps its ground bit-for-bit.
+ */
+export const cliffShelterPass: TerrainPass = {
+  name: 'cliffShelter',
+  run(data: TerrainData): void {
+    if (!seededBasin(data) || !data.settings.caves) return
+    const frame = sierraBasinFrame(data)
+    const caverns: CavernPlacement[] = [...(data.caverns ?? [])]
+
+    // 1. Above-water sheer-face rock shelter on the basin buttress (or best surveyed wall).
+    const site = buttressShelterSite(data, frame) ?? surveyCliffShelter(data, frame).site
+    if (site) {
+      const shelter = shelterPlacement(data, site)
+      if (shelter) {
+        carveCavern(data, shelter)
+        caverns.push(shelter)
+      }
+    }
+
+    // 2. Secret submerged underwater lake caves along steep underwater drop-off walls (#762).
+    const avoid = [
+      // Keep clear of the inlet & beaver lodge cove so submerged caves sit along deeper lake walls.
+      { x: frame.inlet.x, z: frame.inlet.z, radius: 42 },
+      ...[SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => {
+        const h = homeIn(frame, g)
+        return { x: h.home.x, z: h.home.z, radius: h.home.radius + h.reach + 16 }
+      }),
+    ]
+    const basin: LakeCaveBasin = {
+      centre: frame.lake.centre,
+      radius: frame.lake.radius,
+      waterY: 0,
+      padKeepOut: { x: frame.pad.x, z: frame.pad.z, radius: frame.pad.keepOut + 36 },
+      avoid,
+    }
+    const lakeCaves = findUnderwaterLakeCaves(data, basin, caverns, 2)
+    for (let i = 0; i < lakeCaves.length; i++) {
+      carveCavern(data, lakeCaves[i])
+      caverns.push(lakeCaves[i])
+    }
+
+    if (caverns.length > (data.caverns?.length ?? 0)) data.caverns = caverns
+  },
+}

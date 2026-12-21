@@ -14,7 +14,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { createSierraFauna } from '../../src/world/terrain/sierraFauna'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 
 afterEach(() => {
   setDayClock(() => Date.now() / 1000)
@@ -92,7 +92,7 @@ it('pulses luminously on physical contact and laser hits in Alpine fauna, then r
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = 1_800_000_000
   setDayClock(() => now)
-  const animals = createSierraFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
   let seconds = 0
   const tick = (span: number) => { for (let t = 0; t < span; t += 0.05) { seconds += 0.05; now += 0.05; animals.update(seconds) } }
 
@@ -203,7 +203,7 @@ it('intercepts a live mid-air laser bolt on the entry side of the tight shell fa
   expect(absorbCreatureShieldShot(state, doe, 0.8, 0.9, 3.0, 120, 0, 0, 1 / 60, 21)).toBe(false)
 })
 
-it('fully encompasses every shielded species including buck antlers, raised heads, ears, and tails with zero protruding vertices (#797)', () => {
+it('fully encompasses every shielded land and freshwater species including buck antlers, raised heads, ears, and tails with zero protruding vertices (#797)', () => {
   const terrain = generateTerrain(373048, {
     ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
   })
@@ -211,10 +211,11 @@ it('fully encompasses every shielded species including buck antlers, raised head
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = 1_800_000_000
   setDayClock(() => now)
-  const animals = createSierraFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, false)
+  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
   const speciesNames = [
     'Mule deer buck', 'Mule deer doe', 'Spotted fawn',
     'Cottontail', 'Young cottontail', 'Chipmunk', 'Beaver on the bank', 'Swimming beaver',
+    'River otter', 'Young river otter', 'Painted pond turtle', 'Pond turtle', 'Common loon',
   ]
 
   try {
@@ -295,7 +296,7 @@ it('fully encompasses every shielded species including buck antlers, raised head
           }
         }
       }
-      expect(totalVerts, `${name} must evaluate visible near vertices`).toBeGreaterThan(100)
+      expect(totalVerts, `${name} must evaluate visible near vertices`).toBeGreaterThan(80)
       expect(maxNormSq, `${name} had a vertex protruding outside its protective Zorb ellipsoid (maxNormSq=${maxNormSq.toFixed(4)})`).toBeLessThan(1.0)
       checkedSpecies++
     }

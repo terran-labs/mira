@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { CREATURE_ACTIVITIES, bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/terrain/sierraFauna/species'
+import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 
 // What a player would see as a bug: a deer that never leaves its spot, a hoof that skates or
