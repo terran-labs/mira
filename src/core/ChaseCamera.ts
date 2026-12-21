@@ -617,8 +617,31 @@ const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'hasLava' | 'isInsideCavernAt'>>
-function cameraIgnoresLiquid(terrain: CameraTerrain, subLava = false): boolean {
-  return Boolean(waterUnderwater.value && (subLava || (terrain.hasLava && !terrain.hasLava())))
+/**
+ * Whether third-person Orbit clearance may let the lens dip below liquid (#777):
+ * true only when `water.underwater` is enabled and either the vehicle is a Hovercraft in active
+ * Sub mode (`wingsOpen`) or the target's center is genuinely submerged at least 0.35 m below the
+ * liquid surface (avoiding wave-trough chatter on floating hulls). Surface-floating vehicles
+ * (Hovercraft in Hover mode inside a sea grotto, floating Buggy/Cyber/Jet, or vehicles on a shore
+ * beside water) treat the water surface as a floor so pitching upward to view a cave ceiling or
+ * sky never dunks the lens underwater.
+ */
+export function allowsUnderwaterLens(
+  terrain: CameraTerrain,
+  target: { x: number; y: number; z: number },
+  vehicle?: CameraVehicle | null,
+  underwaterEnabled = Boolean(waterUnderwater.value),
+): boolean {
+  if (!underwaterEnabled) return false
+  if (vehicle?.kind === 'hovercraft' && vehicle.wingsOpen) return true
+  const kind = terrain.liquidKindAt?.(target.x, target.z)
+  if (terrain.liquidKindAt && kind !== 'water' && !(vehicle?.subLavaCamera && kind === 'lava')) return false
+  const liqY = terrain.liquidHeightAt?.(target.x, target.z)
+  if (liqY == null || !Number.isFinite(liqY)) return false
+  return target.y <= liqY - 0.35
+}
+function cameraIgnoresLiquid(terrain: CameraTerrain, subLava = false, underwater = Boolean(waterUnderwater.value)): boolean {
+  return Boolean(underwater && (subLava || (terrain.hasLava && !terrain.hasLava())))
 }
 function liquidHeightKnown(terrain: CameraTerrain, x: number, z: number, underwater: boolean, subLava = false): number {
   if (terrain.liquidKindAt) {
@@ -630,10 +653,6 @@ function liquidHeightKnown(terrain: CameraTerrain, x: number, z: number, underwa
   const height = terrain.liquidHeightAt?.(x, z)
   return height != null && Number.isFinite(height) ? height : -Infinity
 }
-function liquidHeight(terrain: CameraTerrain, x: number, z: number, subLava = false): number {
-  if (cameraIgnoresLiquid(terrain, subLava)) return -Infinity
-  return liquidHeightKnown(terrain, x, z, Boolean(waterUnderwater.value), subLava)
-}
 /** `y`, where the caller has one, is the lens's height: over a cavern it picks the roof or the floor. */
 function surfaceHeightKnown(terrain: CameraTerrain, x: number, z: number, skipLiquid: boolean, underwater: boolean, y?: number, subLava = false): number {
   const ground = y !== undefined && terrain.viewHeightAt ? terrain.viewHeightAt(x, z, y) : terrain.heightAt(x, z)
@@ -641,9 +660,8 @@ function surfaceHeightKnown(terrain: CameraTerrain, x: number, z: number, skipLi
   const liq = liquidHeightKnown(terrain, x, z, underwater, subLava)
   return liq > ground ? liq : ground
 }
-function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number, subLava = false): number {
-  const underwater = Boolean(waterUnderwater.value)
-  const skipLiquid = cameraIgnoresLiquid(terrain, subLava)
+function surfaceHeight(terrain: CameraTerrain, x: number, z: number, y?: number, subLava = false, underwater = Boolean(waterUnderwater.value)): number {
+  const skipLiquid = cameraIgnoresLiquid(terrain, subLava, underwater)
   return surfaceHeightKnown(terrain, x, z, skipLiquid, underwater, y, subLava)
 }
 
@@ -698,10 +716,9 @@ export function breachLensOver(vehicleY: number, lensY: number, share: number): 
 }
 
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
-export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3(), subLava = false): THREE.Vector3 {
+export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3(), subLava = false, underwater = Boolean(waterUnderwater.value)): THREE.Vector3 {
   const start = constrainStart.copy(pivot), result = out.copy(desired)
-  const underwater = Boolean(waterUnderwater.value)
-  const skipLiquid = cameraIgnoresLiquid(terrain, subLava)
+  const skipLiquid = cameraIgnoresLiquid(terrain, subLava, underwater)
   // Lift a submerged arm instead of collapsing it onto the vehicle at the shore.
   // Existing rotation easing still controls the chase; the surface is a hard lower bound.
   if (!skipLiquid) {
@@ -754,13 +771,13 @@ export function armLift(
   from = 0.2,
   subLava = false,
   useViewHeight = false,
+  underwater = Boolean(waterUnderwater.value),
 ): number {
   const dx = desired.x - pivot.x, dy = desired.y - pivot.y, dz = desired.z - pivot.z
   const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(48, Math.max(4, Math.ceil(length * (4 / 3))))
   const invSteps = 1 / steps
-  const underwater = Boolean(waterUnderwater.value)
-  const skipLiquid = cameraIgnoresLiquid(terrain, subLava)
+  const skipLiquid = cameraIgnoresLiquid(terrain, subLava, underwater)
   const viewHeight = useViewHeight ? terrain.viewHeightAt : undefined
   let lift = 0
   const firstStep = Math.ceil(steps * from)
@@ -801,6 +818,7 @@ export function smartArmLift(
   from = 0.2,
   subLava = false,
   excludeBody?: RAPIER.RigidBody,
+  underwater = Boolean(waterUnderwater.value),
 ): number {
   if (!(maxCap > 0) || !Number.isFinite(maxCap)) return 0
   const downDip = Math.max(0, pivot.y - desired.y)
@@ -825,7 +843,7 @@ export function smartArmLift(
 
   const effectiveCap = Math.min(liftBudget, endHeadroom, midHeadroom)
   if (effectiveCap <= 1e-3) return 0
-  const rawNeed = armLift(terrain, pivot, desired, clearance, Math.max(liftBudget * 2, 10), from, subLava, true)
+  const rawNeed = armLift(terrain, pivot, desired, clearance, Math.max(liftBudget * 2, 10), from, subLava, true, underwater)
   if (!(rawNeed > 0)) return 0
   // Lifting out of flat ground while pitched upward (up to downDip) stays 1:1 so the camera never
   // pulls inside the vehicle's rear chassis; soft saturation applies only to obstacle lift above pivot.
@@ -837,11 +855,10 @@ export function smartArmLift(
 }
 
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */
-function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number, subLava = false, refY?: number): number {
-  const underwater = Boolean(waterUnderwater.value)
+function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number, subLava = false, refY?: number, underwater = Boolean(waterUnderwater.value)): number {
   const viewHeight = refY !== undefined ? terrain.viewHeightAt : undefined
   const groundAt = (px: number, pz: number) => viewHeight ? viewHeight.call(terrain, px, pz, refY!) : terrain.heightAt(px, pz)
-  if (cameraIgnoresLiquid(terrain, subLava)) {
+  if (cameraIgnoresLiquid(terrain, subLava, underwater)) {
     let top = groundAt(x, z)
     for (let a = 0; a < 6; a++) {
       const h = groundAt(x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius)
@@ -1197,19 +1214,20 @@ export class ChaseCamera implements System {
     const armRadius = rigidCurve.value ? curveRadius(this.terrain.size, curveParam.value) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
+    const allowUnderwater = allowsUnderwaterLens(this.terrain, target.position, vehicle)
     const wantedLift = unified
-      ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, camMaxArmLift.value, 0.2, subLava, vehicle?.body)
-      : armLift(this.terrain, this.pivot, this.desired, clearance, 10, 0.2, subLava)
+      ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, camMaxArmLift.value, 0.2, subLava, vehicle?.body, allowUnderwater)
+      : armLift(this.terrain, this.pivot, this.desired, clearance, 10, 0.2, subLava, false, allowUnderwater)
     this.lift = wantedLift
     this.desired.y += this.lift
-    camera.position.copy(constrainCamera(this.terrain, this.pivot, this.desired, clearance, 0.2, this.constrained, subLava))
+    camera.position.copy(constrainCamera(this.terrain, this.pivot, this.desired, clearance, 0.2, this.constrained, subLava, allowUnderwater))
     if (clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, 0.35, this.worldClipOut, vehicle?.body)) {
       camera.position.copy(this.worldClipOut)
     }
     const full = this.pivot.distanceTo(this.desired)
     this.arm = full > 1e-3 ? Math.min(1, camera.position.distanceTo(this.pivot) / full) : 1
     camera.position.lerpVectors(this.pivot, this.desired, this.arm)
-    const floor = ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2, subLava, unified ? camera.position.y : undefined) + clearance
+    const floor = ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2, subLava, unified ? camera.position.y : undefined, allowUnderwater) + clearance
     if (camera.position.y < floor) {
       const pauseLiftBudget = Math.min(10, camMaxArmLift.value + Math.max(0, this.pivot.y - this.desired.y))
       this.lift = unified ? Math.min(pauseLiftBudget, this.lift + floor - camera.position.y) : this.lift + floor - camera.position.y
@@ -1607,6 +1625,9 @@ export class ChaseCamera implements System {
     const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
     camera.userData.firstPerson = first
     const subLava = Boolean(vehicle?.subLavaCamera)
+    const allowUnderwater = mode === CAMERA_MODE.roam
+      ? Boolean(waterUnderwater.value)
+      : allowsUnderwaterLens(this.terrain, target.position, vehicle)
     // A vehicle leaving the water (or lava for Omega, #477): how much of a breach it is in, for the pitch and the lens below.
     let breach = 0
     if (!first && mode !== CAMERA_MODE.roam && waterUnderwater.value && this.terrain.liquidHeightAt) {
@@ -1687,8 +1708,8 @@ export class ChaseCamera implements System {
         // following it makes the horizon nod. In the air (a jump, a drop) the car's own
         // path is the only guide, so blend back to it with height.
         const p = target.position
-        const uw = Boolean(waterUnderwater.value)
-        const skipLiq = cameraIgnoresLiquid(this.terrain, subLava)
+        const uw = allowUnderwater
+        const skipLiq = cameraIgnoresLiquid(this.terrain, subLava, uw)
         const pitchRefY = unified ? p.y : undefined
         const air = clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw, pitchRefY, subLava) - 2) * 0.25, 0, 1)
         if (air < 1) {
@@ -1804,13 +1825,13 @@ export class ChaseCamera implements System {
       // then starts before the bank or crest arrives, instead of the arm being caught by it.
       const maxLiftCap = unified ? camMaxArmLift.value : 10
       let wanted = unified
-        ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, maxLiftCap, from, subLava, vehicle?.body)
-        : armLift(this.terrain, this.pivot, this.desired, clearance, 10, from, subLava)
+        ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, maxLiftCap, from, subLava, vehicle?.body, allowUnderwater)
+        : armLift(this.terrain, this.pivot, this.desired, clearance, 10, from, subLava, false, allowUnderwater)
       if (steadySq * horizon * horizon > 1e-6) {
         this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, horizon); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, horizon)
         const aheadWanted = unified
-          ? smartArmLift(this.terrain, this.game.world, this.aheadPivot, this.aheadDesired, clearance, maxLiftCap, from, subLava, vehicle?.body)
-          : armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from, subLava)
+          ? smartArmLift(this.terrain, this.game.world, this.aheadPivot, this.aheadDesired, clearance, maxLiftCap, from, subLava, vehicle?.body, allowUnderwater)
+          : armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from, subLava, false, allowUnderwater)
         if (aheadWanted > wanted) wanted = aheadWanted
       }
       // The lens can swing sideways while the car barely moves. Anticipate the
@@ -1821,8 +1842,8 @@ export class ChaseCamera implements System {
         const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
         const sx = this.desired.x + dx * look, sz = this.desired.z + dz * look
         const ground = Math.max(
-          ringHeight(this.terrain, this.desired.x, this.desired.z, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined),
-          ringHeight(this.terrain, sx, sz, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined),
+          ringHeight(this.terrain, this.desired.x, this.desired.z, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined, allowUnderwater),
+          ringHeight(this.terrain, sx, sz, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined, allowUnderwater),
         )
         let swingCap = 10
         if (unified) {
@@ -1855,7 +1876,7 @@ export class ChaseCamera implements System {
         camera.position.y = ground + Math.min(0.5, clearance)
       }
     } else {
-      camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava))
+      camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava, allowUnderwater))
       if (mode !== CAMERA_MODE.roam) {
         // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516, #554).
         const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
@@ -1923,9 +1944,9 @@ export class ChaseCamera implements System {
       const lookahead = 0.25 * (1 - close)
       const { x, z } = camera.position
       const refY = unified ? camera.position.y : undefined
-      let floorSurface = ringHeight(this.terrain, x, z, 1.2 - close * 0.5, subLava, refY)
+      let floorSurface = ringHeight(this.terrain, x, z, 1.2 - close * 0.5, subLava, refY, allowUnderwater)
       if ((this.steady.x * this.steady.x + this.steady.z * this.steady.z) * lookahead * lookahead > 1e-6) {
-        const aheadSurface = surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead, refY, subLava)
+        const aheadSurface = surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead, refY, subLava, allowUnderwater)
         if (aheadSurface > floorSurface) floorSurface = aheadSurface
       }
       const floor = floorSurface + clearance
@@ -1999,8 +2020,8 @@ export class ChaseCamera implements System {
       const rxX = (1 - (yy + zz)) * halfWidth, rxY = (xy + wz) * halfWidth, rxZ = (xz - wy) * halfWidth
       const ryX = (xy - wz) * halfHeight, ryY = (1 - (xx + zz)) * halfHeight, ryZ = (yz + wx) * halfHeight
       const nearX = cp.x - (xz + wy) * camera.near, nearY = cp.y - (yz - wx) * camera.near, nearZ = cp.z - (1 - (xx + yy)) * camera.near
-      const uw = Boolean(waterUnderwater.value)
-      const skipLiq = cameraIgnoresLiquid(this.terrain, subLava)
+      const uw = allowUnderwater
+      const skipLiq = cameraIgnoresLiquid(this.terrain, subLava, uw)
       let correction = 0
       for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
         const cx = nearX + rxX * sx + ryX * sy
