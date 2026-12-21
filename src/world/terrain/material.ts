@@ -927,7 +927,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const inlandWater = (uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4') as GroundNode).setGroup(renderGroup)
   const inlandCount = uniform(0).setGroup(renderGroup)
   /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
-  const inlandWaterAt = Fn(([at]: [GroundNode]) => {
+  const inlandWaterAt = Fn(([at]: [GroundNode]): GroundNode => {
     const out = vec2(0, 0).toVar()
     If(inlandCount.greaterThan(0.5), () => {
       Loop({ start: 0, end: INLAND_WATER_MAX, type: 'int', condition: '<' }, ({ i }) => {
@@ -942,7 +942,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
     })
     return out
-  }, { at: 'vec3', return: 'vec2' })
+    // Inlined at each use, never a WGSL function of its own: a function's uniforms were declared in
+    // only the first material that built it, and the ground failed on the GPU in the others.
+  })
   /** Height over the water that colours the ground at `at`: the sea's, or an inland lake's inside one. */
   // The shaded point's, built once and shared by every use (one lake loop per fragment).
   const inlandP = inlandWaterAt(p)
