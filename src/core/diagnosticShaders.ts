@@ -1,5 +1,5 @@
 type ShaderWork = 'Node build' | 'Render pipeline' | 'Compute pipeline'
-type Phase = 0 | 1
+type Phase = 0 | 1 | 2
 
 type ShaderMaterial = {
   type?: string
@@ -48,25 +48,60 @@ function stats(): PhaseStats {
   }
 }
 
-const phases = [stats(), stats()] as const
-/** Number of completed synchronous graph builds and pipeline requests since startup. */
-export function shaderWorkCount(): number {
-  const t0 = phases[0].totals
-  const t1 = phases[1].totals
-  return (
-    t0['Node build'].calls + t0['Render pipeline'].calls + t0['Compute pipeline'].calls
-    + t1['Node build'].calls + t1['Render pipeline'].calls + t1['Compute pipeline'].calls
-  )
+const phases = [stats(), stats(), stats()] as const
+
+function phaseCalls(row: PhaseStats): number {
+  const t = row.totals
+  return t['Node build'].calls + t['Render pipeline'].calls + t['Compute pipeline'].calls
 }
 
-/** Completed CPU build calls since the first gameplay overlay faded. */
+/** Number of completed synchronous graph builds and pipeline requests since startup. */
+export function shaderWorkCount(): number {
+  return phaseCalls(phases[0]) + phaseCalls(phases[1]) + phaseCalls(phases[2])
+}
+
+/** Completed CPU build calls made in view since the first gameplay overlay faded (#719). */
 export function lateShaderWorkCount(): number {
-  const t1 = phases[1].totals
-  return t1['Node build'].calls + t1['Render pipeline'].calls + t1['Compute pipeline'].calls
+  return phaseCalls(phases[1])
+}
+
+/** Completed CPU build calls made behind the quality-change veil since the first gameplay overlay faded (#719). */
+export function coveredShaderWorkCount(): number {
+  return phaseCalls(phases[2])
 }
 
 let revealAt = Infinity
 let depth = 0
+let outerPhase: Phase = 0
+let coveredPredicate: (() => boolean) | null = null
+
+/**
+ * Register the active scene-covered check matching tools/gl-error-probe.mjs
+ * (`game.isApplyingQuality && qualityVeil mounted`), so builds prepared behind
+ * the veil are tracked apart from in-view post-reveal builds (#719).
+ */
+export function setShaderCoveredPredicate(predicate: (() => boolean) | null): void {
+  coveredPredicate = predicate
+}
+
+/** Clear the covered predicate only if `predicate` is still the registered one. */
+export function clearShaderCoveredPredicate(predicate: () => boolean): void {
+  if (coveredPredicate === predicate) coveredPredicate = null
+}
+
+/** Reset all counters and reveal state (used by unit tests). */
+export function resetShaderDiagnostics(): void {
+  for (const row of phases) {
+    for (const kind of work) { row.totals[kind].calls = 0; row.totals[kind].ms = 0 }
+    row.wallMs = 0
+    row.smallest = 0
+    for (const item of row.slow) { item.kind = 'Node build'; item.family = ''; item.ms = 0 }
+  }
+  revealAt = Infinity
+  depth = 0
+  outerPhase = 0
+  coveredPredicate = null
+}
 
 /** The first gameplay overlay fade in this page session. Subsequent entries keep the split. */
 export function markShaderReveal(): void {
@@ -74,8 +109,9 @@ export function markShaderReveal(): void {
 }
 
 export function beginShaderTiming(): Phase {
-  depth++
-  return revealAt === Infinity ? 0 : 1
+  const phase: Phase = revealAt === Infinity ? 0 : coveredPredicate?.() ? 2 : 1
+  if (depth++ === 0) outerPhase = phase
+  return phase
 }
 
 function shaderFamily(kind: ShaderWork, source?: ShaderSource): string {
@@ -123,11 +159,12 @@ export function endShaderTiming(kind: ShaderWork, phase: Phase, start: number, e
     if (revealAt === Infinity) {
       if (end > start) phases[0].wallMs += end - start
     } else if (start >= revealAt) {
-      if (end > start) phases[1].wallMs += end - start
+      const postPhase: 1 | 2 = outerPhase === 2 ? 2 : 1
+      if (end > start) phases[postPhase].wallMs += end - start
     } else {
       const preEnd = end < revealAt ? end : revealAt
       if (preEnd > start) phases[0].wallMs += preEnd - start
-      if (end > revealAt) phases[1].wallMs += end - revealAt
+      if (end > revealAt) phases[coveredPredicate?.() ? 2 : 1].wallMs += end - revealAt
     }
   }
 
@@ -147,14 +184,25 @@ export function endShaderTiming(kind: ShaderWork, phase: Phase, start: number, e
   }
 }
 
-function summaryLine(title: string, first: PhaseStats, second?: PhaseStats): string {
-  const wallMs = first.wallMs + (second?.wallMs ?? 0)
+function summaryLine(title: string, ...rows: PhaseStats[]): string {
+  let wallMs = 0
+  for (let i = 0; i < rows.length; i++) wallMs += rows[i].wallMs
   const totals = work.map(kind => {
-    const a = first.totals[kind]
-    const b = second?.totals[kind]
-    return `${kind} ×${a.calls + (b?.calls ?? 0)} / ${(a.ms + (b?.ms ?? 0)).toFixed(1)} ms`
+    let calls = 0, ms = 0
+    for (let i = 0; i < rows.length; i++) {
+      calls += rows[i].totals[kind].calls
+      ms += rows[i].totals[kind].ms
+    }
+    return `${kind} ×${calls} / ${ms.toFixed(1)} ms`
   })
   return `${title} · ${wallMs.toFixed(1)} ms tracked wall time · ${totals.join(' · ')}`
+}
+
+function pushPhaseSection(lines: string[], title: string, row: PhaseStats): void {
+  lines.push(summaryLine(title, row))
+  for (const item of row.slow.slice().sort((a, b) => b.ms - a.ms)) {
+    if (item.ms > 0) lines.push(`  Slow call · ${item.kind} · ${item.family} · ${item.ms.toFixed(1)} ms`)
+  }
 }
 
 /** Allocate report text only when Copy diagnostics asks for it. */
@@ -163,15 +211,14 @@ export function shaderReportLines(): string[] {
     'Shader work since renderer hooks were installed (CPU elapsed)',
     'Per-kind totals are inclusive and assigned by call start. Tracked wall time counts nested calls once.',
     'Async graph builds, deferred compile completion, and GPU execution are excluded.',
-    summaryLine('Whole session', phases[0], phases[1]),
+    summaryLine('Whole session', phases[0], phases[1], phases[2]),
   ]
-  for (const [phase, row] of phases.entries()) {
-    const section = phase === 0 ? 'Before first overlay fade'
-      : revealAt === Infinity ? 'After first overlay fade (pending)' : 'After first overlay fade'
-    lines.push(summaryLine(section, row))
-    for (const item of row.slow.slice().sort((a, b) => b.ms - a.ms)) {
-      if (item.ms > 0) lines.push(`  Slow call · ${item.kind} · ${item.family} · ${item.ms.toFixed(1)} ms`)
-    }
+  pushPhaseSection(lines, 'Before first overlay fade', phases[0])
+  if (revealAt === Infinity) {
+    pushPhaseSection(lines, 'After first overlay fade (pending)', phases[1])
+  } else {
+    pushPhaseSection(lines, 'After first overlay fade (in view)', phases[1])
+    pushPhaseSection(lines, 'After first overlay fade (under the veil)', phases[2])
   }
   return lines
 }
