@@ -319,7 +319,7 @@ html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] > .wor
 /* The in-play guide: one calm dark surface over a darkened, paused world, with only the X at its
  * top right (the owner, 25 November 2026: no tabs, no title; "fade the background of the game
  * darker", "fade out the rest of the UX"). The X stays put while the guide scrolls under it. */
-.mira-shell.exploration-ui .in-play-about { box-sizing: border-box; width: min(860px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; color: var(--s3-ink); overflow: auto; overscroll-behavior: contain; }
+.mira-shell.exploration-ui .in-play-about { box-sizing: border-box; width: min(860px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; color: var(--s3-ink); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .mira-shell.exploration-ui .in-play-about::backdrop { background: rgb(0 3 8 / .8); }
 /* A row of no height that sticks to the top: the X hangs from it at the right. */
 .mira-shell.exploration-ui .in-play-about > header { position: sticky; top: 0; z-index: 2; height: 0; display: flex; justify-content: flex-end; padding: 0; background: none; border: 0; pointer-events: none; }

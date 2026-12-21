@@ -93,6 +93,9 @@ html .mira-shell :is(dialog, [role="dialog"]):is(:focus, :focus-visible) {
 }
 /* The in-play guide's header: the X at the right of the title row. */
 html .mira-shell.exploration-ui .in-play-about > header .card-close { margin: -4px -12px -4px 0; }
+@media (max-width: 600px), (max-height: 550px) {
+  html .mira-shell.exploration-ui .in-play-about > header .card-close { margin-right: 0; }
+}
 /* The lobby Settings card: the X sits in the header's right corner, level with the title. */
 html .mira-shell.exploration-ui .lobby-settings .lobby-settings-head .card-close { margin: -4px -2px -4px 0; }
 
