@@ -1,25 +1,10 @@
-/**
- * Blocking unit tests for live Tropic (`archipelago`) procedural vegetation (#802).
- *
- * Holds the invariants that would cause player-facing bugs if broken:
- *  - All 5 Tropic species build finite Hero & Mid meshes compatible with hemi-octahedral impostors.
- *  - Single runtime-painted 1024x1024 procedural atlas (5.33 MiB incl. mips), zero bitmaps.
- *  - Shared land & lagoon materials are opaque alpha-tested (#736), StreamDrawUsage only, single
- *    instanceColor (#728), and free of nested TSL loops (#775).
- *  - Island groves include Giant Tree Ferns & Cretaceous Coastal Palms with large non-collider
- *    drivable corridors and strict clearances around spawn pads, roads, space bases (#542),
- *    beach space-crab colonies (#707), and sea-cave mouths.
- *  - Floating lagoon gardens place Victoria Lily Pads + Natural & Oversized Fantasy Lotuses
- *    strictly over sheltered shallow water with zero beach clipping.
- *  - Lazy Tropic-only loading: zero work / zero GPU memory on non-Tropic worlds, clean dispose().
- */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { GLIDE_SECONDS, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -44,21 +29,20 @@ import {
   createTropicLagoonMaterial,
   createTropicLandMaterial,
 } from '../../src/world/terrain/tropicFlora/tropicMaterial'
-import { triangleCount } from '../../src/world/terrain/tropicFlora/tropicMeshBuilder'
-import {
-  buildCretaceousPalm,
-  buildGiantTreeFern,
-  buildTropicLilyPad,
-  buildTropicLotus,
-} from '../../src/world/terrain/tropicFlora/tropicSpecies'
+import { grow, species } from '../../src/world/terrain/tropicFlora/tropicSpecies'
+import { TROPIC_UNIFORMS } from '../../src/world/terrain/tropicFlora/tropicMaterial'
+import { placeSurfBreaks } from '../../shared/water/surfBreaks'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
 
 const savedParams = params.snapshot('all')
 afterEach(() => {
+  vi.unstubAllGlobals()
+  setSeaClock()
   params.applySnapshot(savedParams)
+  snapSeaLevel()
 })
 
-function expectFiniteGeometry(g: THREE.BufferGeometry, isCanopy: boolean): void {
+function expectFiniteGeometry(g: THREE.BufferGeometry): void {
   const pos = g.getAttribute('position')
   const nor = g.getAttribute('normal')
   const uv = g.getAttribute('uv')
@@ -69,11 +53,10 @@ function expectFiniteGeometry(g: THREE.BufferGeometry, isCanopy: boolean): void 
   expect(col).toBeDefined()
   // Strict WebGPU vertex buffer budget: <= 5 per-vertex attributes (+ instanceMatrix + instanceColor = 7 <= 8)
   expect(Object.keys(g.attributes).length).toBeLessThanOrEqual(5)
-  if (isCanopy) expect(g.getAttribute('leaf')).toBeDefined()
-  else expect(g.getAttribute('botanics')).toBeDefined()
+  expect(g.getAttribute('botanics').itemSize).toBe(2)
   expect(pos.count).toBeGreaterThan(20)
-  for (let i = 0; i < pos.array.length; i++) expect(Number.isFinite(pos.array[i])).toBe(true)
-  for (let i = 0; i < nor.array.length; i++) expect(Number.isFinite(nor.array[i])).toBe(true)
+  for (const attr of Object.values(g.attributes)) expect(attr.array.every(Number.isFinite)).toBe(true)
+  expect(g.index!.array.every((i) => i < pos.count)).toBe(true)
   g.computeBoundingBox()
   const b = g.boundingBox!
   expect(b.max.x - b.min.x).toBeGreaterThan(0.1)
@@ -82,24 +65,19 @@ function expectFiniteGeometry(g: THREE.BufferGeometry, isCanopy: boolean): void 
 }
 
 describe('Tropic procedural vegetation (#802)', () => {
-  it('builds all 5 Tropic species with finite Hero & Mid LODs and impostor-compatible attributes', () => {
-    const pairs: [string, boolean, THREE.BufferGeometry, THREE.BufferGeometry][] = [
-      ['giant-tree-fern', true, buildGiantTreeFern(101, 'hero', 7.4), buildGiantTreeFern(101, 'mid', 7.4)],
-      ['cretaceous-palm', true, buildCretaceousPalm(303, 'hero', 8.6), buildCretaceousPalm(303, 'mid', 8.6)],
-      ['tropic-lilypad', false, buildTropicLilyPad(701, 2.4, 'hero'), buildTropicLilyPad(701, 2.4, 'mid')],
-      ['tropic-lotus-natural', false, buildTropicLotus(711, 'natural', 'hero'), buildTropicLotus(711, 'natural', 'mid')],
-      ['tropic-lotus-fantasy', false, buildTropicLotus(721, 'fantasy', 'hero'), buildTropicLotus(721, 'fantasy', 'mid')],
-    ]
-    for (const [name, isCanopy, hero, mid] of pairs) {
-      expectFiniteGeometry(hero, isCanopy)
-      expectFiniteGeometry(mid, isCanopy)
-      const hTris = triangleCount(hero)
-      const mTris = triangleCount(mid)
-      expect(mTris, `${name} mid LOD must have fewer triangles than hero`).toBeLessThan(hTris)
-      expect(hTris, `${name} hero triangles stay within budget`).toBeLessThan(4500)
-      hero.dispose()
-      mid.dispose()
-    }
+  it('keeps all four species finite and drawable within every tier budget', () => {
+    species.forEach((name, kind) => {
+      let previous = Infinity
+      ;[14000, 3500, 550].forEach((limit, lod) => {
+        const g = grow(kind, lod)
+        expectFiniteGeometry(g)
+        const tris = g.index!.count / 3
+        expect(tris, name).toBeLessThanOrEqual(limit)
+        expect(tris, name).toBeLessThan(previous)
+        previous = tris
+        g.dispose()
+      })
+    })
   })
 
   it('paints a single 1024x1024 coverage-preserving procedural atlas and shares it across opaque alpha-tested materials', () => {
@@ -136,34 +114,35 @@ describe('Tropic procedural vegetation (#802)', () => {
     const layout = buildTropicFloraLayout(data, 0, 1, false)
 
     // Both canopy species present with broad non-collider drivable corridors
-    const ferns = layout.canopy.filter(s => s.kind === 'giant-tree-fern')
-    const palms = layout.canopy.filter(s => s.kind === 'cretaceous-palm')
+    const ferns = layout.canopy.filter((s) => s.kind === 'sunscroll')
+    const figs = layout.canopy.filter((s) => s.kind === 'cathedral-fig')
     expect(ferns.length).toBeGreaterThan(40)
-    expect(palms.length).toBeGreaterThan(40)
+    expect(figs.length).toBeGreaterThan(40)
     expect(layout.openCorridorShare).toBeGreaterThanOrEqual(0.3)
 
-    // All 3 floating lagoon species present in sheltered turquoise coves
-    const pads = layout.lagoon.filter(s => s.kind === 'tropic-lilypad')
-    const natLotuses = layout.lagoon.filter(s => s.kind === 'tropic-lotus-natural')
-    const fanLotuses = layout.lagoon.filter(s => s.kind === 'tropic-lotus-fantasy')
+    const pads = layout.lagoon.filter((s) => s.kind === 'tidewheel')
+    const flowers = layout.lagoon.filter((s) => s.kind === 'moonfire')
     expect(layout.coveCount).toBeGreaterThanOrEqual(4)
     expect(pads.length).toBeGreaterThanOrEqual(12)
-    expect(natLotuses.length).toBeGreaterThanOrEqual(6)
-    expect(fanLotuses.length).toBeGreaterThanOrEqual(4)
-
+    expect(flowers.length).toBeGreaterThanOrEqual(10)
+    const breaks = placeSurfBreaks(data, 0)
+    expect(TROPIC_SPAWN_CLEAR).toBeGreaterThanOrEqual(26)
+    expect(TROPIC_ROAD_CLEAR).toBeGreaterThanOrEqual(14)
     // Verify exclusion invariants for every canopy tree
     const crabs = buildSpaceCrabColonies(data, 0, 1)
     for (const t of layout.canopy) {
       expect(Number.isFinite(t.x + t.y + t.z)).toBe(true)
       expect(t.y).toBeGreaterThan(0.7)
-      expect(sampleGrid(data, data.roadDist, t.x, t.z)).toBeGreaterThanOrEqual(TROPIC_ROAD_CLEAR - 0.5)
+      expect(sampleGrid(data, data.roadDist, t.x, t.z)).toBeGreaterThanOrEqual(TROPIC_ROAD_CLEAR)
       for (const sp of data.layout.spawns) {
         const d = Math.hypot(wrapDelta(t.x, sp.x, data.size), wrapDelta(t.z, sp.z, data.size))
-        expect(d).toBeGreaterThanOrEqual(TROPIC_SPAWN_CLEAR - 0.5)
+        expect(d).toBeGreaterThanOrEqual(TROPIC_SPAWN_CLEAR)
       }
       for (const sb of data.spaceBases ?? []) {
         const d = Math.hypot(wrapDelta(t.x, sb.x, data.size), wrapDelta(t.z, sb.z, data.size))
-        expect(d).toBeGreaterThanOrEqual(Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + TROPIC_SPACEBASE_MARGIN - 0.5)
+        expect(d).toBeGreaterThanOrEqual(
+          Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + TROPIC_SPACEBASE_MARGIN - 0.5,
+        )
       }
       for (const cs of crabs.seeds) {
         const d = Math.hypot(wrapDelta(t.x, cs.homeX, data.size), wrapDelta(t.z, cs.homeZ, data.size))
@@ -176,8 +155,27 @@ describe('Tropic procedural vegetation (#802)', () => {
     for (const l of layout.lagoon) {
       expect(Number.isFinite(l.x + l.z + l.radius)).toBe(true)
       const depth = -sampler.heightAt(l.x, l.z)
-      expect(depth).toBeGreaterThanOrEqual(0.3)
-      expect(depth).toBeLessThanOrEqual(4.3)
+      expect(depth).toBeGreaterThanOrEqual(0.32)
+      expect(sampleGrid(data, data.roadDist, l.x, l.z)).toBeGreaterThanOrEqual(TROPIC_ROAD_CLEAR + l.radius)
+      const r = l.radius + 0.45
+      for (const [dx, dz] of [
+        [r, 0],
+        [-r, 0],
+        [0, r],
+        [0, -r],
+      ])
+        expect(sampler.heightAt(l.x + dx, l.z + dz)).toBeLessThanOrEqual(-0.16)
+      for (const sb of breaks)
+        expect(
+          Math.hypot(wrapDelta(l.x, sb.cx, data.size), wrapDelta(l.z, sb.cz, data.size)),
+        ).toBeGreaterThanOrEqual(Math.max(sb.rx, sb.rz) + 16)
+      for (const base of data.spaceBases ?? [])
+        expect(
+          Math.hypot(wrapDelta(l.x, base.x, data.size), wrapDelta(l.z, base.z, data.size)),
+        ).toBeGreaterThanOrEqual(
+          Math.max(base.gradeRadius ?? 0, base.footprintRadius) + TROPIC_SPACEBASE_MARGIN + l.radius,
+        )
+      expect(depth).toBeLessThanOrEqual(4.2)
       for (const sp of data.layout.spawns) {
         const d = Math.hypot(wrapDelta(l.x, sp.x, data.size), wrapDelta(l.z, sp.z, data.size))
         expect(d).toBeGreaterThanOrEqual(TROPIC_SPAWN_CLEAR + 7.5)
@@ -212,23 +210,72 @@ describe('Tropic procedural vegetation (#802)', () => {
     camera.updateMatrixWorld()
 
     params.set(qualityProfile.def.id, 1) // mobile (Phone)
-    flora.rebuild()
+    // A selected Tropic world must stay cold until entry, then compile both
+    // materials before the shell reveals the first playable frame.
+    const shell = { classList: { contains: (name: string) => name === 'is-galaxy' } }
+    let entering = false
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === '.mira-shell' ? shell : selector === '.entry-warm-progress' && entering ? {} : null,
+    })
+    flora.prepareCoveredDraw()
+    expect(flora.getStats().atlasBytes).toBe(0)
+    expect(flora.group.children).toHaveLength(0)
+    expect(flora.getStats().drawCalls).toBe(0)
+    entering = true
+    flora.prepareCoveredDraw()
+    expect(new Set([...flora.precompileMeshes()].map((mesh) => mesh.material)).size).toBe(2)
+    vi.unstubAllGlobals()
     const phoneStats = flora.getStats()
     expect(phoneStats.active).toBe(true)
     expect(phoneStats.atlasBytes).toBe(5592404)
     expect(phoneStats.activeHeroTrees).toBeLessThanOrEqual(8)
 
+    const origin = flora.getLayout().lagoon[0]
+    camera.position.set(origin.x, 4, origin.z + 10)
+    camera.lookAt(origin.x, 1, origin.z)
+    flora.update(1 / 60)
+    const time = TROPIC_UNIFORMS.time.value
+    flora.update(0)
+    expect(TROPIC_UNIFORMS.time.value).toBe(time)
+    const stats = flora.getStats()
+    expect(stats.activeHeroLagoon + stats.activeHeroTrees).toBeLessThanOrEqual(8)
+    expect(stats.activeHeroLagoon + stats.activeMidLagoon + stats.activeFarLagoon).toBeGreaterThan(0)
+    expect(stats.activeTriangles).toBeLessThanOrEqual(70000)
+    expect(stats.drawCalls).toBeLessThanOrEqual(12)
+    let submitted = 0
     // Verify all instanced meshes use StreamDrawUsage and opaque alphaTest
     let instancedCount = 0
-    flora.group.traverse(obj => {
+    flora.group.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         const im = obj as THREE.InstancedMesh
         instancedCount++
+        expect(im.instanceColor!.usage).toBe(THREE.StreamDrawUsage)
+        expect(im.count).toBeLessThanOrEqual(im.instanceMatrix.count)
+        if (im.visible) submitted += (im.geometry.index!.count / 3) * im.count
         expect(im.instanceMatrix.usage).toBe(THREE.StreamDrawUsage)
         expect((im.material as THREE.Material).transparent).toBe(false)
       }
     })
+    expect(submitted).toBe(stats.activeTriangles)
     expect(instancedCount).toBeGreaterThan(0)
+
+    // At the halfway point a ten metre drop has drained every original cove.
+    // No stranded pad should remain visible while waiting for the settled layout.
+    let now = 0
+    setSeaClock(() => now)
+    params.set(worldLavaAltitude.def.id, -10)
+    now = GLIDE_SECONDS / 2
+    flora.update(1 / 60)
+    const drained = flora.getStats()
+    expect(drained.activeHeroLagoon + drained.activeMidLagoon + drained.activeFarLagoon).toBe(0)
+    snapSeaLevel()
+    flora.syncSeaLevel()
+    for (const site of flora.getLayout().lagoon) {
+      const depth = -10 - sampler.heightAt(site.x, site.z)
+      expect(depth).toBeGreaterThanOrEqual(0.32)
+      expect(depth).toBeLessThanOrEqual(4.2)
+    }
 
     // 3. Switch back to Desert: tears down cleanly with zero retained GPU memory
     applyPlanet('desert', 7)

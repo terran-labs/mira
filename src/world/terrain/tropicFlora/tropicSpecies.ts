@@ -1,661 +1,264 @@
-/**
- * Owner-approved procedural botanical species for live Tropic (`archipelago`) worlds (#802):
- *  1. Giant Tree Fern (`giant-tree-fern`) — fibrous caudex trunk, curled fiddlehead crosiers,
- *     aged hanging skirt, and sweeping 3-tier bipinnate fronds.
- *  2. Cretaceous Coastal Palm (`cretaceous-palm`) — curved ringed trunk, flared stilt/prop-roots,
- *     clustered prehistoric seed cones, and broad radiating palm-cycad crown.
- *  3. Victoria Floating Lily Pad (`tropic-lilypad`) — 1.5 to 3.2 m circular disc with upturned
- *     ruffled rim, natural V-notch cleft, and radial underside structural ribs.
- *  4. Photorealistic Natural Lotus (`tropic-lotus-natural`) — 4-whorl plump cupped blush-ivory
- *     veined petals around a golden seed receptacle and stamens.
- *  5. Oversized Fantasy Lotus (`tropic-lotus-fantasy`) — 1.9 m monumental multi-tiered radiant
- *     rose-magenta-gold floating lotus crown.
- *
- * Every species generates deterministic `hero` and `mid` LOD geometries sharing the single
- * runtime-painted Tropic botanical atlas.
- */
-import type * as THREE from 'three/webgpu'
-import { rng } from '../noise'
-import { tropicUV } from './tropicAtlasPaint'
-import {
-  TropicMeshOut,
-  add,
-  addArchedFrond,
-  addLoftedTube,
-  lerp,
-  mixRGB,
-  norm3,
-  smooth01,
-  v3,
-  type RGB,
-  type Vec3,
-} from './tropicMeshBuilder'
-
-export type TropicLOD = 'hero' | 'mid'
-
-function addFiddleheadCrosier(
-  out: TropicMeshOut,
-  base: Vec3,
-  az: number,
-  height: number,
-  scale: number,
-  hero: boolean,
-): void {
-  const dx = Math.cos(az)
-  const dz = Math.sin(az)
-  const pts: Vec3[] = []
-  const stemSegs = hero ? 6 : 4
-  const spiralSegs = hero ? 14 : 9
-
-  for (let i = 0; i <= stemSegs; i++) {
-    const t = i / stemSegs
-    const reach = 0.08 * scale + 0.16 * scale * Math.sin(t * Math.PI * 0.65)
-    pts.push(v3(base.x + dx * reach, base.y + height * t, base.z + dz * reach))
-  }
-
-  const coilCenter = add(pts[pts.length - 1], v3(dx * 0.14 * scale, 0.04 * scale, dz * 0.14 * scale))
-  const r0 = 0.14 * scale
-  for (let i = 1; i <= spiralSegs; i++) {
-    const s = i / spiralSegs
-    const theta = Math.PI + s * Math.PI * 3.1
-    const rad = r0 * Math.pow(0.24, s)
-    pts.push(v3(coilCenter.x + dx * Math.cos(theta) * rad, coilCenter.y + Math.sin(theta) * rad, coilCenter.z + dz * Math.cos(theta) * rad))
-  }
-
-  addLoftedTube(
-    out,
-    pts,
-    hero ? 7 : 5,
-    t => lerp(0.052, 0.015, Math.pow(t, 0.85)) * scale,
-    (u, v) => tropicUV('fiddlehead', u, v % 1),
-    {
-      uvVScale: 2.5,
-      tintAt: t => mixRGB([0.78, 0.56, 0.34], [1.05, 0.86, 0.42], smooth01(0.45, 0.95, t)),
-      shadeAt: t => lerp(0.75, 1.05, t),
-      swayAt: t => 0.18 * t,
-      capTip: true,
-    },
-  )
+import * as T from 'three/webgpu'
+function random(seed: number) {
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
 }
 
-/** 1. Tropic Giant Tree Fern (`giant-tree-fern`) — 5.5 to 8.5 m tall. */
-export function buildGiantTreeFern(seed: number, lod: TropicLOD = 'hero', height = 7.2): THREE.BufferGeometry {
-  const hero = lod === 'hero'
-  const random = rng(seed * 8021 + 11)
-  const out = new TropicMeshOut()
+const { sin, cos, PI } = Math,
+  tau = 2 * PI
+const V = T.Vector3,
+  C = T.Color
+const radial = (a: number, r: number, h: number) => new V(cos(a) * r, h, sin(a) * r)
 
-  const leanAz = random() * Math.PI * 2
-  const leanAmt = height * lerp(0.06, 0.12, random())
-  const trunkRings = hero ? 16 : 10
-  const spine: Vec3[] = []
-  for (let i = 0; i <= trunkRings; i++) {
-    const t = i / trunkRings
-    const sCurve = Math.sin(t * Math.PI * 0.92) * leanAmt + Math.sin(t * Math.PI * 2.1) * 0.14
-    spine.push(v3(Math.cos(leanAz) * sCurve, -0.35 + t * (height + 0.35), Math.sin(leanAz) * sCurve))
-  }
+type Point = (u: number, v: number) => [T.Vector3, T.Color, number?]
+type Path = (t: number) => T.Vector3
 
-  addLoftedTube(
-    out,
-    spine,
-    hero ? 11 : 7,
-    (t, ang) => {
-      const baseFlare = Math.pow(Math.max(0, 1 - t * 3.8), 2.1) * 0.28
-      const crownSwell = smooth01(0.84, 1.0, t) * 0.11
-      const baseR = lerp(0.3, 0.21, Math.pow(t, 0.65)) + baseFlare + crownSwell
-      const rough = 1 + 0.08 * Math.sin(ang * 5 + t * 18) + 0.04 * Math.cos(ang * 9 - t * 24)
-      return baseR * rough
-    },
-    (u, v) => tropicUV('fernBark', u, ((v % 1) + 1) % 1),
-    {
-      uvVScale: Math.max(3, Math.round(height * 0.7)),
-      tintAt: t => mixRGB([0.78, 0.72, 0.64], [0.95, 0.88, 0.76], smooth01(0.15, 0.85, t)),
-      shadeAt: t => lerp(0.58, 0.98, smooth01(0.0, 0.3, t)) * lerp(1.0, 0.72, smooth01(0.82, 1.0, t)),
-      swayAt: t => 0.18 * t * t,
-      capTip: true,
-    },
-  )
-
-  const crown = spine[spine.length - 1]
-  const scaleH = height / 7.2
-
-  const crosiers = hero ? 5 : 3
-  for (let i = 0; i < crosiers; i++) {
-    const az = (i / crosiers) * Math.PI * 2 + random() * 0.5
-    const h = lerp(0.55, 0.95, random()) * scaleH
-    addFiddleheadCrosier(out, add(crown, v3(Math.cos(az) * 0.08, -0.05, Math.sin(az) * 0.08)), az, h, scaleH, hero)
-  }
-
-  const skirtCount = hero ? 7 : 4
-  for (let i = 0; i < skirtCount; i++) {
-    const az = (i / skirtCount) * Math.PI * 2 + random() * 0.45
-    const dx = Math.cos(az)
-    const dz = Math.sin(az)
-    const reach = lerp(1.4, 2.0, random()) * scaleH
-    const segs = hero ? 6 : 4
-    const pts: Vec3[] = []
-    for (let k = 0; k <= segs; k++) {
-      const t = k / segs
-      const r = 0.18 + reach * Math.pow(t, 0.85) * 0.55
-      const y = crown.y - 0.18 + 0.16 * Math.sin(t * Math.PI * 0.5) - reach * 1.15 * t * t
-      pts.push(v3(crown.x + dx * r, y, crown.z + dz * r))
-    }
-    addArchedFrond(
-      out,
-      pts,
-      t => 0.44 * (0.25 + 0.85 * Math.sin(Math.PI * Math.pow(t, 0.72))) * scaleH,
-      (u, v) => tropicUV('treeFernFrond', u, v),
-      {
-        camber: 0.28,
-        roll: (random() - 0.5) * 0.35,
-        widthSegs: 2,
-        tintAt: t => mixRGB([0.55, 0.38, 0.22], [0.76, 0.54, 0.26], t),
-        shadeAt: t => lerp(0.42, 0.76, t),
-        swayBase: 0.16,
-        swayTip: 0.52,
-      },
-    )
-  }
-
-  const tiers = hero
-    ? [
-        { count: 9, reach: [3.7, 4.5], rise: [1.05, 1.38], droop: [1.35, 1.85], width: 0.92, yOff: -0.1, tint: [0.96, 1.02, 0.92] as RGB },
-        { count: 7, reach: [2.8, 3.6], rise: [1.55, 2.05], droop: [0.82, 1.25], width: 0.82, yOff: 0.04, tint: [1.04, 1.08, 0.92] as RGB },
-        { count: 5, reach: [1.7, 2.3], rise: [1.75, 2.25], droop: [0.35, 0.65], width: 0.66, yOff: 0.12, tint: [1.14, 1.16, 0.88] as RGB },
-      ]
-    : [
-        { count: 6, reach: [3.6, 4.4], rise: [1.05, 1.38], droop: [1.35, 1.8], width: 0.98, yOff: -0.08, tint: [0.98, 1.02, 0.92] as RGB },
-        { count: 5, reach: [2.5, 3.3], rise: [1.55, 2.0], droop: [0.75, 1.15], width: 0.86, yOff: 0.06, tint: [1.08, 1.12, 0.9] as RGB },
-      ]
-
-  tiers.forEach((tier, ti) => {
-    const azOffset = ti * 0.42 + random() * 0.3
-    for (let i = 0; i < tier.count; i++) {
-      const az = azOffset + (i / tier.count) * Math.PI * 2 + (random() - 0.5) * 0.24
-      const dx = Math.cos(az)
-      const dz = Math.sin(az)
-      const reach = lerp(tier.reach[0], tier.reach[1], random()) * scaleH
-      const rise = lerp(tier.rise[0], tier.rise[1], random()) * scaleH
-      const droop = lerp(tier.droop[0], tier.droop[1], random()) * scaleH
-      const segs = hero ? 9 : 6
-      const pts: Vec3[] = []
-      const sideCurl = (random() - 0.5) * 0.28
-      for (let k = 0; k <= segs; k++) {
-        const t = k / segs
-        const r = 0.16 + reach * Math.pow(t, 0.88)
-        const y = crown.y + tier.yOff + rise * Math.sin(t * Math.PI * 0.72) - droop * Math.pow(t, 2.15)
-        const lat = sideCurl * reach * t * t
-        pts.push(v3(crown.x + dx * r - dz * lat, y, crown.z + dz * r + dx * lat))
+// Indexed patches share one material, including stems, pollen and luminous margins.
+class Surface {
+  pos: number[] = []
+  rgb: number[] = []
+  uv: number[] = []
+  botanics: number[] = []
+  faces: number[] = []
+  patch(n: number, m: number, tile: number, point: Point) {
+    const start = this.pos.length / 3
+    for (let j = 0; j <= m; j++)
+      for (let i = 0; i <= n; i++) {
+        const u = i / n,
+          v = j / m
+        const [p, c, l = 0] = point(u, v)
+        this.pos.push(...p.toArray())
+        this.rgb.push(...c.toArray())
+        this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
+        this.botanics.push(tile === 2 ? 0 : 1, l)
+        if (i < n && j < m) {
+          const a = start + j * (n + 1) + i,
+            b = a + n + 1
+          this.faces.push(a, b, a + 1, b, b + 1, a + 1)
+        }
       }
-      const wMax = tier.width * scaleH * lerp(0.9, 1.14, random())
-      const frondTone = lerp(0.88, 1.08, random())
-      addArchedFrond(
-        out,
-        pts,
-        t => wMax * (0.14 + 0.86 * Math.sin(Math.PI * Math.pow(t, 0.74))),
-        (u, v) => tropicUV('treeFernFrond', u, v),
-        {
-          camber: 0.24,
-          roll: (random() - 0.5) * 0.24,
-          widthSegs: hero ? 4 : 2,
-          tintAt: (t, across) => {
-            const sunTip = smooth01(0.3, 0.95, t) * 0.55 + Math.abs(across) * 0.2
-            return mixRGB(
-              [tier.tint[0] * 0.86, tier.tint[1] * 0.9, tier.tint[2] * 0.88],
-              [tier.tint[0] * 1.12, tier.tint[1] * 1.08, tier.tint[2] * 0.92],
-              sunTip,
-            )
-          },
-          shadeAt: t => lerp(0.55, 1.06, smooth01(0.05, 0.55, t)) * frondTone,
-          swayBase: 0.22,
-          swayTip: 1.05,
-        },
-      )
-    }
-  })
-
-  return out.build(`giant-tree-fern-${lod}`)
+  }
+  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2) {
+    let axis = new V(0.77, 0.2, 0.6).normalize()
+    this.patch(n, m, tile, (u, t) => {
+      const d = path(Math.min(1, t + 0.001))
+        .sub(path(Math.max(0, t - 0.001)))
+        .normalize()
+      axis.addScaledVector(d, -axis.dot(d)).normalize()
+      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, u * tau), radius(t))
+      return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
+    })
+  }
+  geometry() {
+    const g = new T.BufferGeometry()
+    for (const [key, array, size] of [
+      ['position', this.pos, 3],
+      ['color', this.rgb, 3],
+      ['uv', this.uv, 2],
+      ['botanics', this.botanics, 2],
+    ] as const)
+      g.setAttribute(key, new T.Float32BufferAttribute(array, size))
+    g.setIndex(this.faces)
+    g.computeVertexNormals()
+    return g
+  }
 }
 
-/** 2. Tropic Cretaceous Coastal Palm / Cycad-Pandanus (`cretaceous-palm`) — 6.8 to 9.6 m tall. */
-export function buildCretaceousPalm(seed: number, lod: TropicLOD = 'hero', height = 8.4): THREE.BufferGeometry {
-  const hero = lod === 'hero'
-  const random = rng(seed * 8023 + 17)
-  const out = new TropicMeshOut()
-  const s = height / 8.4
-
-  const sweepAz = random() * Math.PI * 2
-  const sweepDist = height * lerp(0.18, 0.28, random())
-  const trunkRings = hero ? 18 : 11
-  const spine: Vec3[] = []
-  for (let i = 0; i <= trunkRings; i++) {
-    const t = i / trunkRings
-    const curve = Math.sin(t * Math.PI * 0.78) * sweepDist
-    const twist = Math.sin(t * Math.PI * 1.6) * 0.24 * s
-    spine.push(
-      v3(
-        Math.cos(sweepAz) * curve - Math.sin(sweepAz) * twist,
-        -0.38 + t * (height + 0.38),
-        Math.sin(sweepAz) * curve + Math.cos(sweepAz) * twist,
-      ),
-    )
+export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
+export function grow(kind: number, lod: number, seed = 802 + kind) {
+  const s = new Surface(),
+    rng = random(seed)
+  const q = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
+  function spray(
+    o: T.Vector3,
+    a: number,
+    len: number,
+    rise: number,
+    fall: number,
+    width: number,
+    color: number,
+    tile: number,
+  ) {
+    s.patch(q(6, 4, 2), tile ? q(4, 2, 1) : q(13, 7, 4), tile, (u, t) => {
+      const x = u * 2 - 1
+      const p = o
+        .clone()
+        .add(radial(a, t * len, t * rise - t * t * fall - width * x * x * (0.15 + 0.25 * t)))
+        .add(radial(a + PI / 2, x * width, 0.14 * x * sin(t * 5)))
+      return [p, new C(color).multiplyScalar(0.38 + t * 0.85)]
+    })
   }
-
-  addLoftedTube(
-    out,
-    spine,
-    hero ? 10 : 7,
-    (t, ang) => {
-      const baseSwelling = Math.pow(Math.max(0, 1 - t * 4.5), 2) * 0.14
-      const crownNeck = smooth01(0.86, 1.0, t) * 0.12
-      const ringRidge = 1 + 0.045 * Math.sin(t * Math.PI * 36)
-      const r = (lerp(0.32, 0.19, Math.pow(t, 0.6)) + baseSwelling + crownNeck) * s * ringRidge
-      return r * (1 + 0.03 * Math.cos(ang * 5))
-    },
-    (u, v) => tropicUV('palmBark', u, ((v % 1) + 1) % 1),
-    {
-      uvVScale: Math.max(4, Math.round(height * 0.62)),
-      tintAt: t => mixRGB([0.82, 0.78, 0.72], [0.98, 0.94, 0.86], smooth01(0.1, 0.8, t)),
-      shadeAt: t => lerp(0.62, 1.0, smooth01(0, 0.25, t)),
-      swayAt: t => 0.25 * t * t,
-      capTip: true,
-    },
-  )
-
-  const propCount = hero ? 8 : 5
-  for (let i = 0; i < propCount; i++) {
-    const az = (i / propCount) * Math.PI * 2 + (random() - 0.5) * 0.28
-    const attachIdx = Math.max(2, Math.round(trunkRings * lerp(0.12, 0.24, random())))
-    const attach = spine[Math.min(attachIdx, spine.length - 1)]
-    const footR = lerp(0.85, 1.45, random()) * s
-    const dx = Math.cos(az)
-    const dz = Math.sin(az)
-    const rootPts: Vec3[] = []
-    const rSegs = hero ? 7 : 5
-    for (let k = 0; k <= rSegs; k++) {
-      const t = k / rSegs
-      const r = lerp(0.16 * s, footR, Math.pow(t, 0.82))
-      const y = lerp(attach.y, -0.42, Math.pow(t, 1.45)) + Math.sin(t * Math.PI) * 0.22 * s
-      rootPts.push(v3(attach.x * (1 - t * 0.3) + dx * r, y, attach.z * (1 - t * 0.3) + dz * r))
-    }
-    addLoftedTube(
-      out,
-      rootPts,
-      hero ? 6 : 5,
-      t => lerp(0.088, 0.048, t) * s,
-      (u, v) => tropicUV('palmBark', u, ((v % 1) + 1) % 1),
-      {
-        uvVScale: 2,
-        tintAt: t => mixRGB([0.76, 0.68, 0.58], [0.58, 0.52, 0.42], t),
-        shadeAt: t => lerp(0.85, 0.55, t),
-        swayAt: t => 0.04 * (1 - t),
-      },
-    )
-  }
-
-  const crown = spine[spine.length - 1]
-
-  const cones = hero ? 5 : 3
-  for (let i = 0; i < cones; i++) {
-    const az = (i / cones) * Math.PI * 2 + random() * 0.4
-    const dx = Math.cos(az)
-    const dz = Math.sin(az)
-    const conePts: Vec3[] = []
-    const coneLen = lerp(0.46, 0.64, random()) * s
-    for (let k = 0; k <= 6; k++) {
-      const t = k / 6
-      conePts.push(
-        v3(crown.x + dx * (0.24 * s + 0.16 * s * t), crown.y - 0.14 * s - coneLen * t, crown.z + dz * (0.24 * s + 0.16 * s * t)),
-      )
-    }
-    addLoftedTube(
-      out,
-      conePts,
-      hero ? 8 : 5,
-      (t, ang) => Math.sin(Math.PI * Math.pow(t, 0.78)) * 0.16 * s * (1 + 0.08 * Math.cos(ang * 6 + t * 14)),
-      (u, v) => tropicUV('fiddlehead', u, v % 1),
-      {
-        tintAt: t => mixRGB([0.92, 0.62, 0.24], [1.14, 0.86, 0.34], smooth01(0.2, 0.85, t)),
-        shadeAt: t => lerp(0.65, 1.02, Math.sin(t * Math.PI)),
-        swayAt: () => 0.25,
-        capTip: true,
-      },
-    )
-  }
-
-  const tiers = hero
-    ? [
-        { count: 9, reach: [3.2, 4.1], rise: [0.85, 1.25], droop: [1.55, 2.15], width: 0.94, tile: 'palmFrond' as const },
-        { count: 7, reach: [2.7, 3.4], rise: [1.55, 2.1], droop: [0.95, 1.45], width: 0.86, tile: 'palmFrond' as const },
-        { count: 5, reach: [1.7, 2.3], rise: [1.85, 2.35], droop: [0.35, 0.68], width: 0.68, tile: 'cycadFrond' as const },
-      ]
-    : [
-        { count: 7, reach: [3.1, 4.0], rise: [0.9, 1.3], droop: [1.5, 2.1], width: 1.0, tile: 'palmFrond' as const },
-        { count: 5, reach: [2.3, 3.0], rise: [1.55, 2.1], droop: [0.75, 1.2], width: 0.86, tile: 'palmFrond' as const },
-      ]
-
-  tiers.forEach((tier, ti) => {
-    const az0 = ti * 0.55 + random() * 0.4
-    for (let i = 0; i < tier.count; i++) {
-      const az = az0 + (i / tier.count) * Math.PI * 2 + (random() - 0.5) * 0.26
-      const dx = Math.cos(az)
-      const dz = Math.sin(az)
-      const reach = lerp(tier.reach[0], tier.reach[1], random()) * s
-      const rise = lerp(tier.rise[0], tier.rise[1], random()) * s
-      const droop = lerp(tier.droop[0], tier.droop[1], random()) * s
-      const segs = hero ? 9 : 6
-      const pts: Vec3[] = []
-      for (let k = 0; k <= segs; k++) {
-        const t = k / segs
-        const r = 0.14 * s + reach * Math.pow(t, 0.85)
-        const y = crown.y + rise * Math.sin(t * Math.PI * 0.72) - droop * Math.pow(t, 2.2)
-        pts.push(v3(crown.x + dx * r, y, crown.z + dz * r))
+  if (kind === 0) {
+    const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
+    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    if (lod < 2)
+      for (let j = 0; j < q(38, 14, 0); j++) {
+        const t = 0.05 + j * 0.024
+        s.tube(
+          q(9, 6, 0),
+          2,
+          (u) => stem(t + u * 0.008),
+          (u) => 0.35 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9 + 0.05 * sin(u * PI),
+          0xa47549,
+        )
       }
-      const wMax = tier.width * s * lerp(0.88, 1.15, random())
-      const tone = lerp(0.88, 1.08, random())
-      addArchedFrond(
-        out,
-        pts,
-        t => wMax * (0.18 + 0.82 * Math.sin(Math.PI * Math.pow(t, 0.68))),
-        (u, v) => tropicUV(tier.tile, u, v),
-        {
-          camber: 0.32,
-          roll: (random() - 0.5) * 0.28,
-          widthSegs: hero ? 4 : 2,
-          tintAt: t => mixRGB([0.92, 0.98, 0.88], [1.1, 1.12, 0.86], smooth01(0.25, 0.95, t)),
-          shadeAt: t => lerp(0.62, 1.08, smooth01(0.05, 0.5, t)) * tone,
-          swayBase: 0.26,
-          swayTip: 1.15,
-        },
+    const head = stem(1)
+    for (let i = 0; i < q(24, 19, 12); i++) {
+      const t = i / q(24, 19, 12),
+        a = i * 2.4,
+        l = 5.4 + rng() * 1.5 - 3.4 * t ** 3
+      spray(
+        head,
+        a,
+        l,
+        2.2 + 8 * t,
+        5.2 + 1.8 * t,
+        1.02 - 0.36 * t,
+        [0x21855b, 0x41aa51, 0x8cce38, 0xc9df3a][Math.floor(4 * t)],
+        0,
       )
     }
-  })
-
-  return out.build(`cretaceous-palm-${lod}`)
-}
-
-/** 3. Tropic Victoria Floating Lily Pad (`tropic-lilypad`) — 1.5 to 3.2 m diameter. */
-export function buildTropicLilyPad(
-  seed: number,
-  diameter = 2.4,
-  lod: TropicLOD = 'hero',
-): THREE.BufferGeometry {
-  const hero = lod === 'hero'
-  const random = rng(seed * 8027 + 5)
-  const out = new TropicMeshOut()
-  const R = diameter * 0.5
-  const rimH = Math.min(0.16, Math.max(0.065, diameter * 0.052))
-
-  const radialSegs = hero ? 6 : 4
-  const angSegs = hero ? 40 : 24
-  const notchGap = 0.26
-  const start = out.position.length / 3
-  const totalRings = radialSegs + 2
-
-  const ringRadii = (ri: number): { rFrac: number; y: number; rimTint: number } => {
-    if (ri <= radialSegs - 1) {
-      const f = ri / (radialSegs - 1)
-      return { rFrac: f * 0.89, y: 0.018 + 0.024 * Math.sin(f * Math.PI), rimTint: 0 }
-    }
-    if (ri === radialSegs) return { rFrac: 0.91, y: 0.02 + rimH * 0.55, rimTint: 0.55 }
-    return { rFrac: 0.895, y: 0.02 + rimH, rimTint: 1.0 }
-  }
-
-  const phaseRuffle = random() * Math.PI * 2
-  for (let ri = 0; ri < totalRings; ri++) {
-    const { rFrac, y: baseY, rimTint } = ringRadii(ri)
-    for (let ai = 0; ai <= angSegs; ai++) {
-      const af = ai / angSegs
-      const ang = notchGap * 0.5 + af * (Math.PI * 2 - notchGap)
-      const ruffle =
-        rimTint > 0
-          ? (0.014 * Math.sin(ang * 14 + phaseRuffle) + 0.008 * Math.cos(ang * 23)) * (diameter / 2.2)
-          : 0.006 * Math.sin(ang * 13) * rFrac
-      const rad = rFrac * R + ruffle * 0.6
-      const x = Math.cos(ang) * rad
-      const z = Math.sin(ang) * rad
-      const y = baseY + ruffle
-      const uvRad = rimTint > 0 ? 0.455 + rimTint * 0.012 : rFrac * 0.49
-      const uAtlas = 0.5 + Math.cos(ang) * uvRad
-      const vAtlas = 0.5 + Math.sin(ang) * uvRad
-      const n =
-        rimTint > 0.3
-          ? norm3(v3(Math.cos(ang) * 0.72, 0.68, Math.sin(ang) * 0.72))
-          : norm3(v3(Math.cos(ang) * 0.06, 1.0, Math.sin(ang) * 0.06))
-      const tint: RGB = mixRGB([0.98, 1.04, 0.92], [1.05, 0.72, 0.62], rimTint * 0.65)
-      const shade = lerp(0.92, 1.06, smooth01(0.1, 0.85, rFrac)) * (rimTint > 0.5 ? 0.92 : 1.0)
-      out.vertex(v3(x, y, z), n, shade, tint, tropicUV('lilyPad', uAtlas, vAtlas), 0.7, 0.5 + 0.5 * rFrac, 0)
+    // A young frond starts as a tightly wound crozier.
+    for (let j = 0; j < q(3, 3, 1); j++) {
+      const a = (j * tau) / 3
+      const path = (t: number) => {
+        const b = Math.max(0, t - 0.48) * tau * 3.2,
+          r = 0.76 * Math.exp(-b * 0.19)
+        return head
+          .clone()
+          .add(
+            radial(a, Math.min(t, 0.48) * 3 + 0.76 - r * cos(b), Math.min(t, 0.48) * (10 - j * 1.6) + r * sin(b)),
+          )
+      }
+      s.tube(q(8, 5, 3), q(46, 21, 11), path, (t) => 0.115 - 0.07 * t, 0xffb228, 0.22, 3)
     }
   }
-
-  const stride = angSegs + 1
-  for (let ri = 0; ri < totalRings - 1; ri++) {
-    for (let ai = 0; ai < angSegs; ai++) {
-      const a = start + ri * stride + ai
-      out.quad(a, a + 1, a + stride + 1, a + stride)
+  if (kind === 1) {
+    const bark = 0xb58058
+    s.tube(
+      q(15, 8, 5),
+      q(12, 6, 3),
+      (t) => new V(0.5 * sin(4 * t), t * 7, 0),
+      (t) => 0.64 + 1.2 * (1 - t) ** 4,
+      bark,
+    )
+    for (let i = 0; i < q(10, 8, 5); i++) {
+      const a = i * 2.4,
+        r = 4 + rng() * 1.7,
+        h = 5.4 + rng() * 1.6
+      const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
+      s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
+      for (let j = 0; j < q(3, 2, 1); j++) {
+        const o = branch(0.9 - 0.22 * j)
+        const lean = 0.35 + rng() * 1.8
+        s.tube(
+          q(6, 4, 3),
+          q(9, 5, 2),
+          (t) =>
+            o
+              .clone()
+              .multiplyScalar(1 - 0.56 * sin(t * PI))
+              // Bend inward only in plan so the root never resurfaces through the sand.
+              .setY(o.y)
+              .add(radial(a + 0.5 * sin(t * 6 + j), lean * t, -(o.y + 0.6) * t)),
+          (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
+          bark,
+        )
+      }
+      for (let k = 0; k < q(4, 2, 0); k++) {
+        const p = branch(0.66 + rng() * 0.32),
+          l = 1.3 + rng() * 3
+        s.tube(
+          3,
+          4,
+          (t) => p.clone().add(radial(a + 0.8, 0.26 * sin(5 * t), -l * t)),
+          (t) => 0.04 - 0.036 * t,
+          0x91804b,
+        )
+      }
+      for (let k = 0; k < q(16, 12, 7); k++) {
+        const p = branch(1),
+          t = k / q(16, 12, 7)
+        p.y += t * 1.6
+        spray(
+          p,
+          k * 2.4 + a,
+          2.6 + rng() * 1.55,
+          1 + t * 3,
+          2.6,
+          1.24,
+          [0x157554, 0x30954e, 0x6eb637, 0xaecb36][Math.floor(t * 4)],
+          1,
+        )
+      }
     }
   }
-
-  if (hero) {
-    const ribs = 11
-    for (let k = 0; k < ribs; k++) {
-      const ang = notchGap + (k / (ribs - 1)) * (Math.PI * 2 - notchGap * 2)
-      const dx = Math.cos(ang)
-      const dz = Math.sin(ang)
-      const rPts = [
-        v3(dx * 0.08 * R, -0.04, dz * 0.08 * R),
-        v3(dx * 0.48 * R, -0.025, dz * 0.48 * R),
-        v3(dx * 0.88 * R, 0.005, dz * 0.88 * R),
-      ]
-      addLoftedTube(
-        out,
-        rPts,
-        4,
-        t => lerp(0.036, 0.012, t) * (diameter / 2.2),
-        (u, v) => tropicUV('lilyPad', 0.5 + dx * v * 0.4, 0.5 + dz * v * 0.4),
-        {
-          tintAt: () => [0.58, 0.36, 0.34],
-          shadeAt: () => 0.72,
-          swayAt: t => 0.5 + 0.5 * t,
-          leaf: 0.4,
-        },
+  if (kind === 2) {
+    const disk = (u: number, t: number) => {
+      const a = u * (tau - 0.28),
+        r = t * (1.64 + 0.026 * sin(13 * a) + 0.02 * cos(23 * a))
+      return radial(a, r, 0.061 + 0.027 * t * sin(a * 3) + 0.024 * t * Math.cos(a * 20) + 0.21 * t ** 24)
+    }
+    s.patch(q(160, 80, 36), q(24, 13, 5), 3, (u, t) => {
+      const c = new C(0x075d58).lerp(new C(0x7cba36), t ** 2)
+      if (t > 0.95) c.lerp(new C(0xe84921), 0.83)
+      return [disk(u, t), c, t > 0.99 ? 0.23 : 0]
+    })
+    for (let i = 0; i < q(20, 16, 0); i++) {
+      const u = (i * tau) / 20 / (tau - 0.28)
+      s.tube(
+        q(5, 3, 0),
+        q(16, 8, 0),
+        (t) => disk(u, t),
+        (t) => 0.021 - 0.016 * t,
+        0xcdda55,
+        0.14,
+        3,
       )
     }
-  }
-
-  return out.build(`tropic-lilypad-${lod}`, true)
-}
-
-function addCuppedLotusPetal(
-  out: TropicMeshOut,
-  origin: Vec3,
-  az: number,
-  length: number,
-  maxWidth: number,
-  pitchBase: number,
-  cupDepth: number,
-  reflexTip: number,
-  tintBase: RGB,
-  tintTip: RGB,
-  hero: boolean,
-  glowBase = 0,
-  glowTip = 0,
-): void {
-  const dx = Math.cos(az)
-  const dz = Math.sin(az)
-  const sx = -dz
-  const sz = dx
-  const lSegs = hero ? 7 : 4
-  const wSegs = hero ? 4 : 2
-  const cols = wSegs + 1
-  const start = out.position.length / 3
-
-  for (let i = 0; i <= lSegs; i++) {
-    const u = i / lSegs
-    const r =
-      length * (Math.pow(u, 0.86) * Math.cos(pitchBase) + 0.14 * Math.sin(u * Math.PI) * Math.sin(pitchBase)) +
-      length * 0.16 * reflexTip * Math.pow(u, 2.2)
-    const y =
-      length *
-      (Math.pow(u, 0.92) * Math.sin(pitchBase) +
-        0.22 * Math.sin(u * Math.PI * 0.9) * Math.cos(pitchBase * 0.5) -
-        reflexTip * 0.22 * Math.pow(u, 2.5))
-    const halfW = maxWidth * 0.5 * Math.pow(Math.sin(Math.PI * Math.pow(Math.min(1, u * 0.95 + 0.05), 0.64)), 0.78)
-
-    for (let j = 0; j <= wSegs; j++) {
-      const vFrac = j / wSegs
-      const across = vFrac * 2 - 1
-      const cup = cupDepth * (1 - across * across) * Math.sin(u * Math.PI)
-      const px = origin.x + dx * (r + cup * Math.sin(pitchBase)) + sx * across * halfW
-      const py = origin.y + y - cup * Math.cos(pitchBase)
-      const pz = origin.z + dz * (r + cup * Math.sin(pitchBase)) + sz * across * halfW
-
-      const n = norm3(
-        v3(
-          dx * (0.45 * Math.sin(pitchBase) + 0.25 * u) - sx * across * 0.52,
-          0.72 + 0.25 * Math.cos(pitchBase),
-          dz * (0.45 * Math.sin(pitchBase) + 0.25 * u) - sz * across * 0.52,
-        ),
-      )
-      const tint = mixRGB(tintBase, tintTip, smooth01(0.15, 0.92, u))
-      const shade = lerp(0.84, 1.08, smooth01(0.08, 0.72, u))
-      const glow = lerp(glowBase, glowTip, u)
-      out.vertex(v3(px, py, pz), n, shade, tint, tropicUV('lotusPetal', u, vFrac), 1.0, 0.45 + 0.55 * u, glow)
-    }
-  }
-
-  for (let i = 0; i < lSegs; i++) {
-    for (let j = 0; j < wSegs; j++) {
-      const a = start + i * cols + j
-      out.quad(a, a + cols, a + cols + 1, a + 1)
-    }
-  }
-}
-
-/** 4 & 5. Tropic Natural (`natural`, ~0.62 m) and Oversized Fantasy (`fantasy`, ~1.9 m) Lotus Blossoms. */
-export function buildTropicLotus(
-  seed: number,
-  style: 'natural' | 'fantasy' = 'natural',
-  lod: TropicLOD = 'hero',
-): THREE.BufferGeometry {
-  const hero = lod === 'hero'
-  const isFantasy = style === 'fantasy'
-  const random = rng(seed * 8029 + (isFantasy ? 91 : 23))
-  const out = new TropicMeshOut()
-  const S = isFantasy ? 1.0 : 0.34
-
-  const sepals = hero ? 7 : 5
-  for (let i = 0; i < sepals; i++) {
-    const az = (i / sepals) * Math.PI * 2 + random() * 0.15
-    addCuppedLotusPetal(
-      out,
-      v3(Math.cos(az) * 0.12 * S, 0.03 * S, Math.sin(az) * 0.12 * S),
-      az,
-      0.82 * S,
-      0.42 * S,
-      0.08,
-      0.08 * S,
-      0.35,
-      [0.34, 0.62, 0.32],
-      [0.52, 0.76, 0.36],
-      false,
-      0,
-      0,
+    s.tube(
+      q(6, 4, 3),
+      q(160, 60, 24),
+      (u) => disk(u, 1),
+      () => 0.021,
+      0xff9c38,
+      0.36,
+      3,
     )
   }
-
-  const whorls = isFantasy
-    ? hero
-      ? [
-          { n: 10, r0: 0.13, len: 1.06, w: 0.66, pitch: 0.22, cup: 0.18, reflex: 0.32, base: [1.06, 0.92, 0.96] as RGB, tip: [1.14, 0.44, 0.76] as RGB, g0: 0.18, g1: 0.1 },
-          { n: 9, r0: 0.11, len: 0.95, w: 0.6, pitch: 0.52, cup: 0.22, reflex: 0.16, base: [1.1, 0.95, 0.88] as RGB, tip: [1.18, 0.56, 0.84] as RGB, g0: 0.28, g1: 0.16 },
-          { n: 8, r0: 0.09, len: 0.82, w: 0.52, pitch: 0.84, cup: 0.23, reflex: 0.04, base: [1.18, 1.02, 0.76] as RGB, tip: [1.2, 0.74, 0.92] as RGB, g0: 0.45, g1: 0.22 },
-          { n: 7, r0: 0.07, len: 0.66, w: 0.42, pitch: 1.12, cup: 0.2, reflex: -0.08, base: [1.26, 1.08, 0.66] as RGB, tip: [1.22, 0.92, 0.96] as RGB, g0: 0.65, g1: 0.32 },
-        ]
-      : [
-          { n: 8, r0: 0.13, len: 1.02, w: 0.72, pitch: 0.24, cup: 0.18, reflex: 0.28, base: [1.06, 0.92, 0.96] as RGB, tip: [1.14, 0.44, 0.76] as RGB, g0: 0.2, g1: 0.1 },
-          { n: 7, r0: 0.11, len: 0.86, w: 0.6, pitch: 0.66, cup: 0.22, reflex: 0.12, base: [1.14, 0.98, 0.8] as RGB, tip: [1.18, 0.68, 0.88] as RGB, g0: 0.4, g1: 0.2 },
-          { n: 6, r0: 0.08, len: 0.64, w: 0.46, pitch: 1.06, cup: 0.18, reflex: -0.04, base: [1.22, 1.06, 0.68] as RGB, tip: [1.2, 0.9, 0.94] as RGB, g0: 0.6, g1: 0.3 },
-        ]
-    : hero
-      ? [
-          { n: 8, r0: 0.11, len: 0.94, w: 0.62, pitch: 0.34, cup: 0.18, reflex: 0.2, base: [1.06, 1.02, 0.96] as RGB, tip: [1.1, 0.72, 0.86] as RGB, g0: 0.08, g1: 0.04 },
-          { n: 8, r0: 0.09, len: 0.86, w: 0.56, pitch: 0.66, cup: 0.21, reflex: 0.08, base: [1.08, 1.02, 0.94] as RGB, tip: [1.12, 0.78, 0.9] as RGB, g0: 0.14, g1: 0.06 },
-          { n: 7, r0: 0.07, len: 0.74, w: 0.48, pitch: 0.96, cup: 0.22, reflex: -0.04, base: [1.12, 1.04, 0.86] as RGB, tip: [1.14, 0.86, 0.94] as RGB, g0: 0.22, g1: 0.1 },
-          { n: 6, r0: 0.06, len: 0.58, w: 0.38, pitch: 1.22, cup: 0.18, reflex: -0.12, base: [1.16, 1.06, 0.78] as RGB, tip: [1.14, 0.94, 0.96] as RGB, g0: 0.32, g1: 0.14 },
-        ]
-      : [
-          { n: 7, r0: 0.1, len: 0.92, w: 0.66, pitch: 0.38, cup: 0.18, reflex: 0.16, base: [1.06, 1.02, 0.96] as RGB, tip: [1.1, 0.74, 0.88] as RGB, g0: 0.1, g1: 0.04 },
-          { n: 6, r0: 0.07, len: 0.72, w: 0.52, pitch: 0.88, cup: 0.21, reflex: 0.0, base: [1.12, 1.04, 0.84] as RGB, tip: [1.14, 0.88, 0.94] as RGB, g0: 0.24, g1: 0.1 },
-        ]
-
-  whorls.forEach((w, wi) => {
-    const azOff = wi * 0.43 + random() * 0.25
-    for (let i = 0; i < w.n; i++) {
-      const az = azOff + (i / w.n) * Math.PI * 2 + (random() - 0.5) * 0.09
-      const jitter = lerp(0.94, 1.06, random())
-      addCuppedLotusPetal(
-        out,
-        v3(Math.cos(az) * w.r0 * S, (0.06 + wi * 0.025) * S, Math.sin(az) * w.r0 * S),
-        az,
-        w.len * S * jitter,
-        w.w * S * jitter,
-        w.pitch + (random() - 0.5) * 0.07,
-        w.cup * S,
-        w.reflex,
-        w.base,
-        w.tip,
-        hero,
-        w.g0,
-        w.g1,
+  if (kind === 3) {
+    for (let i = 0; i < q(34, 26, 16); i++) {
+      const t = i / q(34, 26, 16),
+        a = i * 2.4,
+        len = 1.22 - 0.79 * t + rng() * 0.12
+      const h = 0.43 + 0.87 * t + rng() * 0.17
+      const width = 0.36 - 0.17 * t
+      s.patch(q(10, 6, 3), q(13, 8, 5), 3, (u, v) => {
+        const x = u * 2 - 1,
+          b = Math.sin(v * PI) ** 0.74
+        const p = radial(a, 0.07 + len * (v + 0.16 * b), 0.026 + h * v ** 1.65 + 0.14 * x * x * b + 0.15 * t).add(
+          radial(a + PI / 2, x * width * b, 0),
+        )
+        const c = new C(0xff8920)
+          .lerp(new C(0xffc9ec), Math.min(1, v * 3))
+          .lerp(new C(0xac055b), Math.min(1, v ** 2 + 0.25 * x * x))
+        if (v > 0.91) c.lerp(new C(0xffeeae), 0.64)
+        return [p, c, (0.105 + 0.63 * (1 - v) ** 2 + 0.22 * t) * (1 - 0.6 * x * x)]
+      })
+    }
+    for (let i = 0; i < q(40, 22, 5); i++) {
+      const a = i * 2.4,
+        r = 0.065 + rng() * 0.32,
+        h = 1.13 + rng() * 0.32 - r * 0.75
+      s.tube(
+        q(5, 3, 3),
+        q(8, 5, 2),
+        (t) => radial(a, r * t, 0.2 + h * t),
+        (t) => (t > 0.99 ? 0.006 : t > 0.84 ? 0.037 : 0.012),
+        0xff941d,
+        0.62,
+        3,
       )
     }
-  })
-
-  const podPts = [v3(0, 0.05 * S, 0), v3(0, 0.16 * S, 0), v3(0, 0.27 * S, 0), v3(0, 0.32 * S, 0)]
-  addLoftedTube(
-    out,
-    podPts,
-    hero ? 14 : 9,
-    t => lerp(0.08, 0.22, Math.pow(t, 0.7)) * S * (t > 0.92 ? 0.92 : 1.0),
-    (u, v) => tropicUV('lotusCenter', 0.5 + Math.cos(u * Math.PI * 2) * 0.45 * v, 0.5 + Math.sin(u * Math.PI * 2) * 0.45 * v),
-    {
-      tintAt: t => mixRGB([0.95, 0.78, 0.26], [1.24, 1.08, 0.45], t),
-      shadeAt: t => lerp(0.78, 1.08, t),
-      swayAt: () => 0.45,
-      glowAt: t => (isFantasy ? lerp(0.55, 1.0, t) : lerp(0.18, 0.45, t)),
-      leaf: 0.6,
-      capTip: true,
-    },
-  )
-
-  const stamens = hero ? (isFantasy ? 28 : 18) : 10
-  for (let i = 0; i < stamens; i++) {
-    const az = (i / stamens) * Math.PI * 2 + random() * 0.14
-    const dx = Math.cos(az)
-    const dz = Math.sin(az)
-    const r0 = lerp(0.18, 0.26, random()) * S
-    const h = lerp(0.32, 0.48, random()) * S
-    const stPts = [
-      v3(dx * r0, 0.08 * S, dz * r0),
-      v3(dx * (r0 + 0.09 * S), 0.08 * S + h * 0.55, dz * (r0 + 0.09 * S)),
-      v3(dx * (r0 + 0.14 * S), 0.08 * S + h, dz * (r0 + 0.14 * S)),
-    ]
-    addLoftedTube(
-      out,
-      stPts,
-      4,
-      t => (t > 0.78 ? 0.022 : 0.011) * S,
-      (u, v) => tropicUV('lotusCenter', 0.5 + u * 0.2, 0.5 + v * 0.2),
-      {
-        tintAt: t => mixRGB([1.05, 0.85, 0.3], [1.35, 1.18, 0.55], t),
-        shadeAt: () => 1.05,
-        swayAt: t => 0.5 + 0.65 * t,
-        glowAt: t => (isFantasy ? lerp(0.45, 1.0, t) : lerp(0.15, 0.5, t)),
-        leaf: 0.8,
-        capTip: true,
-      },
-    )
   }
-
-  return out.build(`tropic-lotus-${style}-${lod}`, true)
+  return s.geometry()
 }
