@@ -73,6 +73,18 @@ const hermite = (x: N, lo: N, invSpan: N): N => {
 }
 const invHermite = (x: N, lo: N, invSpan: N): N => float(1).sub(hermite(x, lo, invSpan))
 
+/**
+ * A ray clipped short by terrain or the camera need not spend the entire
+ * step budget. A long ray must still reach the far edge within that budget.
+ */
+export function cloudMarchStride(length: N, thickness: N, inverseBudget: N): N {
+  return min(1, max(1, thickness.div(length.max(1e-5))).mul(inverseBudget))
+}
+
+export function cloudMarchFraction(u: N, gather: N): N {
+  return u.mul(float(1).sub(gather).add(gather.mul(u)))
+}
+
 /** Most a thin layer (mid or cirrus) hides of what is behind it: the sun shows through as a veiled disc. */
 export const THIN_LAYER_CAP = 0.45
 /**
@@ -365,7 +377,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean },
   inlineDeck?: N,
   sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -1448,7 +1460,9 @@ export function cloudVolumeStrata(
         else If(deckHits, () => {
           const frontRadiance = radiance.toVar()
           const frontTransmission = transmission.toVar()
-          const step = end.sub(start).sub(gap).mul(invMarchStepsU).toVar()
+          const marchLen = end.sub(start).sub(gap).toVar()
+          const stride = options.adaptive ? cloudMarchStride(marchLen, thickness, invMarchStepsU).toVar() : invMarchStepsU
+          const step = marchLen.mul(stride).toVar()
           const jitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
@@ -1516,17 +1530,30 @@ export function cloudVolumeStrata(
           const hasLowSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
           // Steps gather toward the camera when the deck starts close to it (inside a cloud, or about to be):
           // the first are a third as long, so the cloud round the lens is a volume and not a few coarse slabs
-          // (issue 433). The same count of steps: t(u) = start + len ((1 - k) u + k u^2), k up to 0.55.
-          const marchLen = end.sub(start).sub(gap).toVar()
-          const gather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55).toVar()
+          // (issue 433). Adaptive rays also refine entry into a distant deck.
+          const nearGather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55)
+          const gather = (options.adaptive ? max(nearGather, 0.25) : nearGather).toVar()
           const stepIndex = float(0).toVar()
           const along = start.toVar()
           Loop({ start: 0, end: marchStepsU, type: 'int', condition: '<', name: 'marchStep' } as never, () => {
             // What is left to see through is under a fiftieth: nothing behind shows.
             If(transmission.lessThan(0.02), () => { Break() })
-            const u = stepIndex.add(jitter).mul(invMarchStepsU).toVar()
-            along.assign(start.add(marchLen.mul(u.mul(float(1).sub(gather)).add(gather.mul(u).mul(u)))))
-            const stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(invMarchStepsU).toVar()
+            let stepHere: N
+            if (options.adaptive) {
+              const lo = stepIndex.mul(stride).toVar()
+              If(lo.greaterThanEqual(1), () => { Break() })
+              const hi = min(1, lo.add(stride)).toVar()
+              const a = cloudMarchFraction(lo, gather).toVar()
+              const b = cloudMarchFraction(hi, gather).toVar()
+              // Jitter the sample inside each interval. Extinction uses its
+              // exact width, including the last partial interval.
+              along.assign(start.add(marchLen.mul(mix(a, b, jitter))))
+              stepHere = marchLen.mul(b.sub(a)).toVar()
+            } else {
+              const u = stepIndex.add(jitter).mul(invMarchStepsU).toVar()
+              along.assign(start.add(marchLen.mul(u.mul(float(1).sub(gather)).add(gather.mul(u).mul(u)))))
+              stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(invMarchStepsU).toVar()
+            }
             stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
             const point = origin.add(direction.mul(distance)).toVar()

@@ -54,6 +54,7 @@ import {
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { CloudBackdrop } from './CloudBackdrop'
+import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -68,22 +69,6 @@ function halton(index: number, base: number): number {
 }
 const _haltonOffsets: [number, number][] = Array.from({ length: 16 }, (_, i) => [halton(i + 1, 2), halton(i + 1, 3)])
 let _rendererState: unknown
-
-const rgbToYCoCg = Fn(([c]: [N]) => {
-  const co = c.r.sub(c.b).toVar()
-  const t = c.b.add(co.mul(0.5)).toVar()
-  const cg = c.g.sub(t).toVar()
-  const y = t.add(cg.mul(0.5))
-  return vec3(y, co, cg)
-})
-
-const yCoCgToRgb = Fn(([ycc]: [N]) => {
-  const t = ycc.x.sub(ycc.z.mul(0.5)).toVar()
-  const g = ycc.z.add(t)
-  const b = t.sub(ycc.y.mul(0.5)).toVar()
-  const r = b.add(ycc.y)
-  return max(vec3(r, g, b), vec3(0))
-})
 
 // Fast f16 RGB range check for TAAU Catmull-Rom gating: flat sky/road/cloud neighborhoods
 // (L1 RGB span <= 0.006) skip 4 extra history taps without computing YCoCg or variance sqrt first.
