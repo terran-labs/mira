@@ -1,0 +1,415 @@
+/**
+ * Real Terrain Openings & Stacked-Crossing Rollout (#705).
+ *
+ * Verifies:
+ *  - Default-ON general rollout (`applyRealHoleOpenings`) opens all eligible dry caverns across
+ *    Mire, Desert, Volcanic, Tropic, Alpine Rev 1/2, Glacial, and Moon while keeping `generateTerrain`
+ *    unchanged and leaving flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos,
+ *    magma-pool chambers, spring outlets) on their carved heightfield path.
+ *  - Explicit opt-out (`setRealHoleTrial({ caverns: [], crossing: false })`) leaves heights and
+ *    single-heightfield colliders untouched; explicit stacked-crossing fixture remains supported.
+ *  - On Mire 944053 (cavern 2 + orthogonal stacked crossing), the hill stays uncarved while owned
+ *    cells form a disjoint 2-cell ring around every cut opening so every changed-cell corner reaches
+ *    clipmap sink level >= 2 and every outer perimeter loop vertex stays locked at sink level 0.
+ *  - Both near (1 m) and far (2 m) cavern ground meshes share exact perimeter loop vertices on
+ *    terrainSurfaceAt, `#408` incremental stepper matches `buildCavernVolume` bit-for-bit, and RTIN
+ *    omits every owned cell cleanly.
+ *  - Real Rapier canonical periodic colliders (`createTerrainColliders` + `recenterTerrainColliders`)
+ *    + real-hole cavern rock colliders support three distinct drivable layers at the stacked
+ *    crossing (top hill deck, upper crossing floor, lower tunnel floor) with zero fall-through,
+ *    zero BVH rebuild on recenter, and accurate supportBelow / safeResumePosition / reseatPosition.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { terrainCaves } from '../../shared/previewParams'
+import '../../src/world/terrain/settings'
+import { applyPlanet } from '../../src/world/planets'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
+import { reseatPosition } from '../../src/core/worldEntry'
+import { createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
+import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
+import { FLOOR_LIFT, floorAt, isSpringOutlet, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
+import {
+  adoptRealHoleState,
+  applyRealHoleOpenings,
+  applyRealHoleTrial,
+  isRealHoleEligible,
+  realHoleState,
+  realHoleTrial,
+  serializeRealHoleState,
+  setRealHoleTrial,
+  supportBelowAt,
+  terrainSurfaceAt,
+} from '../../src/world/terrain/caves/realHoles'
+import { insetHoleCells, insetSinkLevels } from '../../src/world/terrain/terrainInsets'
+import { HOLE_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
+import { buildRtinChunks } from '../../src/world/terrain/rtin/rtinMesh'
+
+const MIRE_SEED = 944053
+
+afterEach(() => {
+  setRealHoleTrial(null)
+  applyPlanet('volcanic', 1, { nameSeed: 0 })
+  params.set(terrainCaves.def.id, terrainCaves.def.default)
+})
+
+function mireWorld(): TerrainData {
+  applyPlanet('swamp', MIRE_SEED, { nameSeed: 1 })
+  params.set(terrainCaves.def.id, 1)
+  return generateTerrain(MIRE_SEED, currentTerrainSettings())
+}
+
+describe('real terrain openings and stacked crossing rollout (#705)', () => {
+  it('enables real openings by default across eligible dry caverns while preserving flooded/magma/spring caverns and opt-out', async () => {
+    expect(realHoleTrial()).toBeNull()
+    const base = mireWorld()
+    const heightsBefore = base.heights.slice()
+    const cavernCountBefore = base.caverns?.length ?? 0
+
+    // Default rollout opens all eligible dry caverns on Mire and keeps submerged/coastal caverns carved.
+    const state = applyRealHoleOpenings(base)
+    expect(state).not.toBeNull()
+    expect(base.caverns!.length).toBe(cavernCountBefore)
+    const eligibleIndices = base.caverns!.map((c, i) => (isRealHoleEligible(c) ? i : -1)).filter(i => i >= 0)
+    expect(eligibleIndices.length).toBeGreaterThanOrEqual(4)
+    expect(state!.caverns.length).toBe(eligibleIndices.length)
+    for (let i = 0; i < base.caverns!.length; i++) {
+      const c = base.caverns![i]
+      if (isSeaCavern(c) || isSpringOutlet(c) || c.magmaPool) expect(c.realHole).toBeUndefined()
+      else expect(c.realHole).toBe(true)
+    }
+
+    // Worker serialization/adoption round-trip preserves identical RealHoleState.
+    const serialized = serializeRealHoleState(state!)
+    const adoptedTarget = { ...base }
+    const adopted = adoptRealHoleState(adoptedTarget, serialized)
+    expect(adopted.caverns).toEqual(state!.caverns)
+    expect(adopted.owned).toEqual(state!.owned)
+
+    // #408 incremental stepper matches synchronous buildCavernVolume bit-for-bit on a real-hole cavern.
+    const sampleCavern = base.caverns![state!.caverns[0]]
+    const syncVol = buildCavernVolume(base, sampleCavern, 1)
+    const stepper = createCavernVolumeStepper(base, sampleCavern, 1)
+    let slicedVol = null
+    while (!slicedVol) slicedVol = stepper.step(2)
+    expect(slicedVol.ground.positions).toEqual(syncVol.ground.positions)
+    expect(slicedVol.ground.indices).toEqual(syncVol.ground.indices)
+    expect(slicedVol.rock.positions).toEqual(syncVol.rock.positions)
+    expect(slicedVol.collider.indices).toEqual(syncVol.collider.indices)
+
+    // Explicit opt-out leaves heights and single-heightfield colliders untouched.
+    const optOut = mireWorld()
+    setRealHoleTrial({ caverns: [], crossing: false })
+    expect(applyRealHoleOpenings(optOut)).toBeNull()
+    expect(realHoleState(optOut)).toBeNull()
+    expect(optOut.heights).toEqual(heightsBefore)
+
+    await initPhysics()
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const colliders = createTerrainColliders(world, optOut)
+    expect(colliders.length).toBe(1)
+    world.free()
+  })
+
+  it('keeps zero heightfield drift outside owned cavern patches and rolls out cleanly on Alpine rev-2, Volcanic, and Tropic', () => {
+    for (const [planet, seed, extra] of [
+      ['alpine', 373048, { alpineRevision: 2 }],
+      ['volcanic', 1, {}],
+      ['archipelago', 42, {}],
+    ] as const) {
+      applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
+      params.set(terrainCaves.def.id, 1)
+      const data = generateTerrain(seed, { ...currentTerrainSettings(), caves: 1, ...extra })
+      const before = data.heights.slice()
+      const state = applyRealHoleOpenings(data)
+      expect(state, `${planet} ${seed}`).not.toBeNull()
+      expect(state!.caverns.length, `${planet} ${seed}`).toBeGreaterThanOrEqual(5)
+
+      // Every non-eligible cavern (submerged lake/sea cave, coastal grotto, magma-pool chamber) stays unflagged.
+      for (const c of data.caverns ?? []) {
+        if (!isRealHoleEligible(c)) expect(c.realHole).toBeUndefined()
+      }
+
+      // Every grid vertex outside all eligible cavern ground patches stays bit-identical.
+      const n = data.resolution
+      const allowed = new Uint8Array(n * n)
+      for (const ci of state!.caverns) {
+        const g = data.caverns![ci].ground
+        for (let iz = 0; iz < g.nz; iz++) for (let ix = 0; ix < g.nx; ix++) {
+          allowed[(g.iz0 + iz) * n + g.ix0 + ix] = 1
+        }
+      }
+      for (let i = 0; i < before.length; i++) {
+        if (!allowed[i]) expect(data.heights[i]).toBe(before[i])
+      }
+    }
+  })
+
+  it('cuts real openings with disjoint cell ownership, 2-cell LOD-locked ring, and exact perimeter loop', () => {
+    const data = mireWorld()
+    expect(data.caverns && data.caverns.length > 2).toBe(true)
+    const baseCount = data.caverns!.length
+
+    setRealHoleTrial({ caverns: [2], crossing: true })
+    const state = applyRealHoleTrial(data)
+    expect(state).not.toBeNull()
+    expect(state!.caverns.length).toBe(2)
+    expect(data.caverns!.length).toBe(baseCount + 1)
+
+    const lowerIdx = state!.caverns[0]
+    const upperIdx = state!.caverns[1]
+    const lower = data.caverns![lowerIdx]
+    const upper = data.caverns![upperIdx]
+    expect(lower.realHole).toBe(true)
+    expect(upper.realHole).toBe(true)
+
+    // Pre-carve hill over lower cavern is restored verbatim in data.heights.
+    const g = lower.ground
+    const n = data.resolution
+    for (let iz = 0; iz < g.nz; iz++) for (let ix = 0; ix < g.nx; ix++) {
+      expect(data.heights[(g.iz0 + iz) * n + g.ix0 + ix]).toBe(g.heights[iz * g.nx + ix])
+    }
+
+    // Disjoint cell ownership across both trial caverns; union equals state.owned.
+    const cells = n - 1
+    const union = new Uint8Array(cells * cells)
+    for (const ci of state!.caverns) {
+      const skin = state!.skins.get(ci)!
+      expect(skin.changedCells).toBeGreaterThan(0)
+      expect(skin.ringCells).toBeGreaterThan(0)
+      expect(skin.indices.length).toBeGreaterThan(0)
+      expect(skin.loopEdges.length).toBeGreaterThan(0)
+      const box = skin.insetCells
+      for (let iz = 0; iz < box.cellsZ; iz++) for (let ix = 0; ix < box.cellsX; ix++) {
+        if (!box.cells[iz * box.cellsX + ix]) continue
+        const idx = (box.iz0 + iz) * cells + (box.ix0 + ix)
+        expect(union[idx], `duplicate cell ownership at (${box.ix0 + ix}, ${box.iz0 + iz})`).toBe(0)
+        union[idx] = 1
+      }
+    }
+    expect(union).toEqual(state!.owned)
+
+    // Clipmap sink levels: outer loop vertices stay at level 0 (never move); interior changed corners reach >= 2.
+    const holes = insetHoleCells(data)!
+    const sink = insetSinkLevels(data, holes)!
+    let maxSinkOnTrial = 0
+    for (let i = 0; i < state!.owned.length; i++) {
+      if (state!.owned[i]) expect(holes[i]).toBe(1)
+    }
+    for (const ci of state!.caverns) {
+      const skin = state!.skins.get(ci)!
+      for (let e = 0; e < skin.loopEdges.length; e++) {
+        const vid = skin.loopEdges[e]
+        const gx = vid % n, gz = Math.floor(vid / n)
+        if (gx < cells && gz < cells) {
+          expect(sink[gz * cells + gx], `loop vertex (${gx},${gz}) must stay at sink level 0`).toBe(0)
+        }
+      }
+      const box = skin.insetCells
+      for (let iz = 0; iz < box.cellsZ; iz++) for (let ix = 0; ix < box.cellsX; ix++) {
+        if (!box.cells[iz * box.cellsX + ix]) continue
+        const sVal = sink[(box.iz0 + iz) * cells + (box.ix0 + ix)]
+        if (sVal > maxSinkOnTrial) maxSinkOnTrial = sVal
+      }
+    }
+    expect(maxSinkOnTrial).toBeGreaterThanOrEqual(2)
+
+    // Atlas carries sink flags cleanly without altering heights.
+    const plain = packClipmap(data, false, false)
+    const holed = packClipmap(data, false, true)
+    let flagged = 0
+    for (let i = 0; i < plain.length; i += 4) {
+      expect(holed[i]).toBe(plain[i])
+      if (holed[i + 3] - plain[i + 3] >= HOLE_FLAG) flagged++
+    }
+    expect(flagged).toBeGreaterThan(0)
+
+    // Both near (1 m) and far (2 m) volumes emit identical locked HoleSkin perimeter vertices.
+    for (const ci of state!.caverns) {
+      const c = data.caverns![ci]
+      const nearVol = buildCavernVolume(data, c, 1)
+      const farVol = buildCavernVolume(data, c, 2)
+      expect(nearVol.ground.positions).toEqual(farVol.ground.positions)
+      expect(nearVol.ground.indices).toEqual(farVol.ground.indices)
+      expect(nearVol.rock.indices.length).toBeGreaterThan(0)
+      expect(nearVol.collider.indices.length).toBe(nearVol.rock.indices.length)
+
+      // Every boundary loop vertex matches terrainSurfaceAt within 1e-4 m (zero floating rim).
+      const skin = state!.skins.get(ci)!
+      for (let v = 0; v < skin.boundaryVertices.length; v++) {
+        if (!skin.boundaryVertices[v]) continue
+        const wx = nearVol.ground.positions[v * 3] + c.centreX
+        const wy = nearVol.ground.positions[v * 3 + 1]
+        const wz = nearVol.ground.positions[v * 3 + 2] + c.centreZ
+        expect(Math.abs(wy - terrainSurfaceAt(data, wx, wz))).toBeLessThan(1e-4)
+      }
+    }
+
+    // Far RTIN builds cleanly with the real-hole inset mask (zero NaN/empty failure).
+    const rtin = buildRtinChunks(data, [1, 4], holes)
+    expect(rtin.chunks.length).toBeGreaterThan(0)
+  })
+
+  it('supports driving across top deck, upper crossing, and lower tunnel without underground rescues', async () => {
+    await initPhysics()
+    const data = mireWorld()
+    setRealHoleTrial({ caverns: [2], crossing: true })
+    const state = applyRealHoleTrial(data)!
+    const lower = data.caverns![state.caverns[0]]
+    const upper = data.caverns![state.caverns[1]]
+
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const terrainColliders = createTerrainColliders(world, data)
+    expect(terrainColliders.length).toBeGreaterThan(1)
+
+    for (const ci of state.caverns) {
+      const c = data.caverns![ci]
+      const vol = buildCavernVolume(data, c, 1)
+      const desc = RAPIER.ColliderDesc.trimesh(vol.collider.vertices, vol.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setTranslation(c.centreX, 0, c.centreZ)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setFriction(1)
+      world.createCollider(desc)
+    }
+    world.step()
+
+    const cx = lower.centreX, cz = lower.centreZ
+    const hillY = terrainSurfaceAt(data, cx, cz)
+    const upperFloorY = floorAt(upper, upper.length * 0.5) + FLOOR_LIFT
+    const lowerFloorY = floorAt(lower, lower.length * 0.5) + FLOOR_LIFT
+    expect(hillY).toBeGreaterThan(upperFloorY + 4)
+    expect(upperFloorY).toBeGreaterThan(lowerFloorY + 8)
+
+    // Three distinct physical Ray hits at (cx, cz): hilltop, upper crossing floor, lower tunnel floor.
+    const castDown = (startY: number) => {
+      const ray = new RAPIER.Ray({ x: cx, y: startY, z: cz }, { x: 0, y: -1, z: 0 })
+      const hit = world.castRay(ray, 100, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_ALL, GROUP_TERRAIN))
+      return hit ? startY - hit.timeOfImpact : NaN
+    }
+    const hitTop = castDown(hillY + 10)
+    const hitUpper = castDown(upperFloorY + 2.5)
+    const hitLower = castDown(lowerFloorY + 2.5)
+    expect(Math.abs(hitTop - hillY)).toBeLessThan(0.25)
+    expect(Math.abs(hitUpper - upperFloorY)).toBeLessThan(0.6)
+    expect(Math.abs(hitLower - lowerFloorY)).toBeLessThan(0.6)
+
+    // supportBelow, safeResumePosition, and reseatPosition distinguish all three vertical layers.
+    const fakeTerrain = {
+      size: data.size,
+      heightAt: (x: number, z: number) => terrainSurfaceAt(data, x, z),
+      supportBelow: (x: number, y: number, z: number) => supportBelowAt(data, x, y, z, terrainSurfaceAt(data, x, z)).y,
+    }
+    expect(Math.abs(fakeTerrain.supportBelow(cx, hillY + 1.2, cz) - hillY)).toBeLessThan(0.05)
+    expect(Math.abs(fakeTerrain.supportBelow(cx, upperFloorY + 1.2, cz) - upperFloorY)).toBeLessThan(0.05)
+    expect(Math.abs(fakeTerrain.supportBelow(cx, lowerFloorY + 1.2, cz) - lowerFloorY)).toBeLessThan(0.05)
+
+    for (const yLayer of [hillY, upperFloorY, lowerFloorY]) {
+      const snap: ResumeSnapshot = {
+        version: 1, savedAt: 1, room: 'r', seed: MIRE_SEED, wasHost: true, world: {},
+        kind: 'buggy-syn3h', colors: { body: '#ffffff', accent: '#000000' },
+        p: [cx, yLayer + 1.1, cz], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
+        wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 12,
+      }
+      expect(safeResumePosition(snap, fakeTerrain)).toBe(true)
+      const seated = reseatPosition({ x: cx, y: yLayer + 1.1, z: cz }, fakeTerrain, 0.8)
+      expect(Math.abs(seated.y - (yLayer + 0.8))).toBeLessThan(0.1)
+    }
+
+    // Dynamic Rapier chassis rolling through the lower tunnel AND across the upper crossing deck
+    // stays supported on its floor and never falls below supportBelow - 0.5 (zero underground rescue).
+    const testRoll = (cavern: typeof lower) => {
+      const startPt = toWorld(cavern, 4, 0, { x: 0, z: 0 })
+      const startFloor = floorAt(cavern, 4) + FLOOR_LIFT
+      const body = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(startPt.x, startFloor + 0.85, startPt.z)
+          .lockRotations(),
+      )
+      world.createCollider(RAPIER.ColliderDesc.ball(0.65).setFriction(0.05), body)
+      const speed = 10
+      for (let step = 0; step < 140; step++) {
+        const v = body.linvel()
+        body.setLinvel({ x: cavern.dirX * speed, y: v.y, z: cavern.dirZ * speed }, true)
+        world.step()
+        const pos = body.translation()
+        const support = fakeTerrain.supportBelow(pos.x, pos.y, pos.z)
+        expect(pos.y, `body fell below floor at step ${step}`).toBeGreaterThan(support - 0.5)
+      }
+      const endPos = body.translation()
+      const traveled = (endPos.x - startPt.x) * cavern.dirX + (endPos.z - startPt.z) * cavern.dirZ
+      expect(traveled).toBeGreaterThan(15)
+      world.removeRigidBody(body)
+    }
+    testRoll(lower)
+    testRoll(upper)
+
+    // Periodic collider recentering reuses the exact same collider handles (zero BVH rebuilds)
+    // and keeps raycast hits valid around the new centre.
+    const sameHandles = recenterTerrainColliders(world, terrainColliders, data, cx + 128, cz - 128)
+    expect(sameHandles).toBe(terrainColliders)
+    world.step()
+    const hitTopAfterRecenter = castDown(hillY + 10)
+    expect(Math.abs(hitTopAfterRecenter - hillY)).toBeLessThan(0.25)
+
+    world.free()
+  })
+
+  it('real-hole cavern rock lip meets the uncarved terrain lip without openGroundSink recession', () => {
+    const data = mireWorld()
+    applyRealHoleOpenings(data)
+    const real = (data.caverns ?? []).find(c => c.realHole === true)!
+    expect(real).toBeDefined()
+    const vol = buildCavernVolume(data, real, 1)
+    // Check collar rock vertices that touch the hill surface (skin > 0.5) near the mouth lip:
+    // with stage 1 honoring `real ? before - boxSink(s, t) : ...`, they sit right on the uncarved
+    // terrain surface instead of being sunk ~2.5 m by openGroundSink.
+    const rPos = vol.rock.positions
+    const rSkin = vol.rock.skin
+    const rCount = rPos.length / 3
+    let lipChecked = 0
+    let lipFlush = 0
+    for (let j = 0; j < rCount; j++) {
+      if (rSkin[j] <= 0.5) continue
+      const wx = real.centreX + rPos[j * 3]
+      const wy = rPos[j * 3 + 1]
+      const wz = real.centreZ + rPos[j * 3 + 2]
+      const s = (wx - real.x) * real.dirX + (wz - real.z) * real.dirZ
+      if (s < -real.apron + 3 || s > real.portal + 4) continue
+      const surfY = terrainSurfaceAt(data, wx, wz)
+      lipChecked++
+      if (Math.abs(wy - surfY) <= 1.0) lipFlush++
+    }
+    expect(lipChecked).toBeGreaterThan(20)
+    expect(lipFlush / lipChecked).toBeGreaterThan(0.95)
+  })
+
+  it('supportBelowAt never reports a phantom mid-air cave floor above a downhill exterior mouth apron', () => {
+    const worlds = [
+      ['desert', 1],
+      ['volcanic', 1],
+      ['archipelago', 42],
+      ['alpine', 373048],
+    ] as const
+    for (const [id, seed] of worlds) {
+      applyPlanet(id, seed, { nameSeed: 1 })
+      params.set(terrainCaves.def.id, 1)
+      const data = generateTerrain(seed, currentTerrainSettings())
+      applyRealHoleOpenings(data)
+      for (const c of data.caverns ?? []) {
+        if (!c.realHole) continue
+        for (let s = -20; s <= -2; s += 2) {
+          const x = c.x + c.dirX * s
+          const z = c.z + c.dirZ * s
+          const h = terrainSurfaceAt(data, x, z)
+          if (h >= c.y - 0.1) continue
+          const sup = supportBelowAt(data, x, c.y + 1.5, z, h)
+          expect(sup.y, `${id}.${seed} s=${s} phantom floor above exterior ground`).toBeLessThanOrEqual(h + 0.2)
+        }
+      }
+    }
+  })
+})

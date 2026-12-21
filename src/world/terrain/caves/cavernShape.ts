@@ -151,6 +151,8 @@ export interface CavernPlacement {
   seed: number
   /** Surveyed Alpine 373048 cliff spring outlet (#572); exclusively set on that surveyed pilot. */
   outletPilot?: true
+  /** Reversible real-hole trial (#705, caves/realHoles.ts): hill stays uncarved; cave owns its terrain cells. */
+  realHole?: true
   /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
   kind?: CavernKind
   /** Seed-selected geological mouth and gallery cross-section profile (`'arch'` when omitted, #705). */
@@ -409,6 +411,9 @@ export function hasLiftedRockFloor(c: CavernPlacement): boolean {
 
 /** Depth of the cavity's bottom under the driven floor at `s`: hidden under the terrain everywhere on cold caverns/shelters, or lifting gently deep inside glowing volcano chambers. */
 function bottomAt(c: CavernPlacement, s: number): number {
+  // A real-hole trial cavern (realHoles.ts) has no lowered heightfield under it: its rock floor sits
+  // right at the drivable floor from the outer end of each apron in.
+  if (c.realHole) return -FLOOR_LIFT
   if (!hasLiftedRockFloor(c)) return UNDER_FLOOR
   const entryOpen = smoothstep(c.portal + 10, c.portal + 3, s)
   const exitOpen = c.through && c.exitPortal !== undefined

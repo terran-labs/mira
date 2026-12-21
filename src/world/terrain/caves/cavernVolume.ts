@@ -28,6 +28,7 @@ import {
 } from './cavernShape'
 import { noise3 } from './field'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
+import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -360,7 +361,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   const nxM1 = gNx - 1, nzM1 = gNz - 1
   const maxGx = gNx - 1.0001, maxGz = gNz - 1.0001, gRow3 = gNx * 3
   const patchCount = gNx * gNz
-  const liftedFloor = hasLiftedRockFloor(c)
+  const real = c.realHole === true
+  const liftedFloor = real || hasLiftedRockFloor(c)
   const sample: RockSample = { value: 0, skin: 0 }
   const fastSkipPlan = VOLUME_MARGIN + 3
   const isOutlet = isSpringOutlet(c)
@@ -386,11 +388,15 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     out.z = a2 + (b2 - a2) * fz
     return out
   }
+  /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
     return 2.5 * (1 - smoothstep(0, 3, edge))
   }
-  const fieldGround = (s: number, t: number, before: number) => before - Math.max(
+  /** The hill's surface at (s, t) as the field takes it: sunk at the box's sides and on open ground. */
+  // A real-hole cavern (realHoles.ts) keeps the uncarved hill: its rock meets the terrain's
+  // own surface, sunk only at the meshed box's sides where nothing is drawn.
+  const fieldGround = (s: number, t: number, before: number) => real ? before - boxSink(s, t) : before - Math.max(
     boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, planDistance(c, s, t)))
   const coveredAt = (x: number, z: number): boolean => {
     const ix = Math.floor((x + half) * invCell) - g.ix0, iz = Math.floor((z + half) * invCell) - g.iz0
@@ -445,8 +451,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             toWorld(c, s, t, world)
             const before = heightBefore(world.x, world.z)
             const pd = planDistance(c, s, t)
-            const ground = before - Math.max(
-              boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
+            const ground = real
+              ? before - boxSink(s, t)
+              : before - Math.max(
+                boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
             // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
             if (pd > fastSkipPlan) {
               for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
@@ -711,6 +719,55 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
         }
 
+        if (real) {
+          // Real terrain openings (#705): the visual ground mesh is the exact cut HoleSkin (1 m
+          // bisected lip + 2-cell ring locked to the 4 m perimeter loop) translated into cavern-local
+          // coords, drawn through the clipmap's own ground material. Physics uses the chunked terrain
+          // trimesh for the skin + this cavern's rock collider (floor included).
+          const skin = realHoleSkinFor(data, c)
+          const vCount = skin ? skin.positions.length / 3 : 0
+          const skinPos = new Float32Array(vCount * 3)
+          const skinNor = new Float32Array(vCount * 3)
+          const skinVol = new Float32Array(vCount)
+          const skinAo = new Float32Array(vCount)
+          const skinRoad = new Float32Array(vCount).fill(ROAD_DIST_CAP)
+          if (skin && vCount > 0) {
+            for (let i = 0; i < vCount; i++) {
+              const i3 = i * 3
+              const wx = skin.positions[i3], wy = skin.positions[i3 + 1], wz = skin.positions[i3 + 2]
+              // Lock outer canonical loop vertices to exact 0.000 m terrain height; give interior skin
+              // vertices a 2 cm visual lift to prevent coplanar depth fighting if a coarser clipmap ring
+              // keeps outer-ring vertices unsunk at distance (collider keeps exact un-offset heights).
+              const lift = skin.boundaryVertices[i] ? 0 : 0.02
+              skinPos[i3] = wx - c.centreX
+              skinPos[i3 + 1] = wy + lift
+              skinPos[i3 + 2] = wz - c.centreZ
+              skinNor[i3] = skin.normals[i3]
+              skinNor[i3 + 1] = skin.normals[i3 + 1]
+              skinNor[i3 + 2] = skin.normals[i3 + 2]
+              skinVol[i] = samplePatch(g, g.volcanic, cell, half, wx, wz, false)
+              skinAo[i] = aoBefore(wx, wz)
+            }
+          }
+          const realGround: CavernGroundMesh = {
+            positions: skinPos,
+            normals: skinNor,
+            volcanic: skinVol,
+            road: skinRoad,
+            ao: skinAo,
+            indices: skin ? skin.indices.slice() : new Uint32Array(0),
+          }
+          assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
+          stage = 5
+          result = {
+            ground: realGround,
+            rock,
+            collider: { vertices: rock.positions.slice(), indices: rock.indices.slice() },
+            ms: totalMs + (performance.now() - sliceStart),
+          }
+          return result
+        }
+
         // One triangle list for physics: the ground first, then the rock without its floor.
         const vertices = new Float32Array((groundCount + rockCount) * 3)
         vertices.set(ground.positions); vertices.set(rock.positions, groundCount * 3)
@@ -719,11 +776,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         for (let i = 0; i < solidRockIndices; i++) indices[ground.indices.length + i] = rock.indices[i] + groundCount
 
         // Anything the field could not place is a bug in the field, not something to draw.
-        const assertFinite = (a: Float32Array) => {
-          for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('cavern volume: non-finite vertex')
-        }
-        assertFinite(ground.positions); assertFinite(ground.normals)
-        assertFinite(rock.positions); assertFinite(rock.normals); assertFinite(rock.glow)
+        assertFiniteArrays(ground.positions, ground.normals, rock.positions, rock.normals, rock.glow)
         stage = 5
         result = { ground, rock, collider: { vertices, indices }, ms: totalMs + (performance.now() - sliceStart) }
         return result
@@ -742,6 +795,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
 
 export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolume {
   return createCavernVolumeStepper(data, c, voxel).finish()
+}
+
+function assertFiniteArrays(...arrays: Float32Array[]): void {
+  for (const a of arrays) for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('cavern volume: non-finite vertex')
 }
 
 /** Height of the hill's surface over a cavern at a world position, as it was before the carve. */
@@ -776,6 +833,10 @@ export interface InsetCells {
  * rim, where the hill dives under the terrain, is left to the grid. Reads `data.heights` as it is.
  */
 export function cavernOwnSurface(data: TerrainData, c: CavernPlacement): InsetCells {
+  if (c.realHole) {
+    const owned = realHoleOwnSurface(data, c)
+    if (owned) return owned
+  }
   const g = c.ground
   const { pv, ps, cellsX, cellsZ, covered, limit } = cavernGroundPlan(data, c)
   const gNx = g.nx, row = data.resolution

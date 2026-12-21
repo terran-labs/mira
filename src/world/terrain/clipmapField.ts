@@ -443,6 +443,18 @@ export class ClipmapField {
       return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
         .add(t.mul(cb.sub(cc).mul(3).add(cd).sub(ca)))))))
     }
+    const holeHidden = Fn(() => {
+      const out = float(0).toVar()
+      If(this.holes.greaterThan(0.5).and(isInset.not()), () => {
+        // Non-morphing terminal rings (step > maxMorphStep, e.g. 4 m ring in farMode before RTIN)
+        // stay on their own spacing without morphing to 2*step, so their triangle reach is step.
+        const span = select(step.lessThanEqual(this.maxMorphStep), step.mul(2), step)
+        const reach = span.mul(this.invCell).sub(1e-3).ceil().max(1).toVar()
+        out.assign(interpolateTri(unpackSink(corner).greaterThanEqual(reach).toFloat(),
+          unpackSink(b).greaterThanEqual(reach).toFloat(), unpackSink(c).greaterThanEqual(reach).toFloat()))
+      })
+      return out
+    })().toVar()
     const elevation = Fn(() => {
       const y = sample.x.toVar()
       If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)), () => {
@@ -463,16 +475,9 @@ export class ClipmapField {
         })
       })
       // Terrain insets (#762): a vertex under cells an inset draws itself is sunk out of the way, so
-      // the hidden grid neither doubles the inset's surface nor casts its shadow. A vertex sinks only
-      // where every cell its triangles can reach is hidden: two of its own spacings, as a morph to the
-      // parent ring doubles them, in cells, at least one. Level-0 corners never move, so the rim cells
-      // keep their outer edges and no sunk triangle crosses ground the grid still draws.
-      If(this.holes.greaterThan(0.5), () => {
-        const reach = step.mul(2).mul(this.invCell).sub(1e-3).ceil().max(1).toVar()
-        const hidden = interpolateTri(unpackSink(corner).greaterThanEqual(reach).toFloat(),
-          unpackSink(b).greaterThanEqual(reach).toFloat(), unpackSink(c).greaterThanEqual(reach).toFloat())
-        y.subAssign(hidden.mul(HOLE_SINK))
-      })
+      // the hidden grid neither doubles the inset's surface nor casts its shadow. Level-0 corners
+      // never move, so the rim cells keep their outer edges and no sunk triangle crosses visible ground.
+      y.subAssign(holeHidden.mul(HOLE_SINK))
       return y
     })().toVar()
     const unpackNormal = (bits: GroundNode) => {
@@ -588,7 +593,7 @@ export class ClipmapField {
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     // A far RTIN chunk's vertex sinks below the near rings using the clipmap's exact snapped outer
     // box (farBox). Because finest-level RTIN triangles are capped at 16 m span (MAX_FINEST_CELLS),
-    // no triangle with a vertex >= 16 m inside farBox can reach outside farBox, so the deep 60 m
+    // no triangle with a vertex >= 16 m inside farBox can reach outside farBox, so the deep 500 m
     // hide sink applies strictly past 16 m inside and NEVER pulls uncovered exterior cliff faces.
     // Across the 0..16 m overlap collar inside farBox, a gentle ramp keeps RTIN below the near
     // rings without Z-fighting while limiting any boundary-straddling drop to sub-pixel height.
@@ -600,7 +605,7 @@ export class ClipmapField {
         const inside = insideX.min(insideZ).toVar()
         const collar = float(16)
         If(inside.greaterThan(collar), () => {
-          out.assign(mix(this.farCollar, float(60), smoothstep(collar, collar.add(8), inside)))
+          out.assign(mix(this.farCollar, float(500), smoothstep(collar, collar.add(8), inside)))
         }).ElseIf(inside.greaterThan(0), () => {
           out.assign(mix(float(0.12), this.farCollar, smoothstep(float(0), float(12), inside)))
         }).Else(() => {
@@ -625,6 +630,13 @@ export class ClipmapField {
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
+      /**
+       * Real-hole trial fragment mask (#705): true on unowned ground and all insets (HoleSkin,
+       * RTIN), false on clipmap ring triangles spanning sunk hole cells so vertical curtain
+       * transitions never render inside open cave mouths or stacked tunnels. Attached to
+       * `material.maskNode` only when `realHoleState(data)` is active (zero cost on normal worlds).
+       */
+      holeMask: holeHidden.toVarying('vClipHole').lessThanEqual(0.001),
       // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
       // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
       nativeHeight: (xz: GroundNode): GroundNode => {
