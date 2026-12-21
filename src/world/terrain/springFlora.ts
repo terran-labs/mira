@@ -738,14 +738,29 @@ export class SpringFlora {
             }
             if (entry.yielding && od > 1e-3) { entry.holdX = ox / od * limit; entry.holdZ = oz / od * limit }
           }
-          // A soft chain (a fern stand, issue 710): the body pushes through, held back a little by
-          // the plant's size. Only ever slows, level, at most a twentieth a step.
+          // A soft chain (a fern stand or hydrothermal tube-worm cluster, issue 710): the body pushes
+          // through, held back a little by the plant's size. Only ever slows, level, at most a twentieth a step.
           if (chain && chain.soft) {
             const take = Math.min(0.05, 0.3 * plantChainSoftDrag.value * Math.sqrt(this.inertiaOf(entry)) * dt)
             if (take > 0) {
               if (bodyMass < 0) bodyMass = b.mass()
               impulse.set(-v.x * take * bodyMass, 0, -v.z * take * bodyMass)
               if (Number.isFinite(impulse.x + impulse.z)) b.applyImpulse(impulse, true)
+            }
+            // Keep a touched soft chain bent smoothly away from the hull even when the vehicle is slow
+            // or parked beside it, so stalks never spring straight back through bodywork.
+            const cx = hit.point1.x, cz = hit.point1.z
+            let ox = entry.x - cx, oz = entry.z - cz
+            if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(cx, entry.x, size)
+            if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(cz, entry.z, size)
+            let od = Math.hypot(ox, oz)
+            if (od < 0.05) { ox = entry.x - bpx; oz = entry.z - bpz; od = Math.hypot(ox, oz) }
+            if (od < 0.05) { ox = v.x; oz = v.z; od = Math.hypot(ox, oz) }
+            const limit = chain.bend * 0.92
+            if (od > 1e-3 && lean.x * ox + lean.z * oz < limit * od) {
+              const stiffness = (17 * sceneryStemStrength.value + 1) / Math.pow(Math.max(1, chain.height / 4), 0.75)
+              const press = 1.6 * stiffness * chain.bend * dt
+              this.addLeanVel(lean, (ox / od) * press, (oz / od) * press)
             }
           }
           entry.touchingBodies.add(handle)

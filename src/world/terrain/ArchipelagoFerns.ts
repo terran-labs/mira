@@ -158,6 +158,11 @@ export class ArchipelagoFerns implements System {
     this.springs?.step(body, dt, extraBodies)
   }
 
+  /** The ferns' springs, for weapons, blasts, gusts and the grapple. */
+  get floraSprings(): SpringFlora | undefined {
+    return this.springs
+  }
+
   private clear(): void {
     this.springs?.dispose()
     this.springs = undefined

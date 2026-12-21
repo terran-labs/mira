@@ -11,6 +11,9 @@
  */
 import * as T from 'three/webgpu'
 import {
+  Fn,
+  If,
+  Loop,
   attribute,
   cameraPosition,
   cameraViewMatrix,
@@ -20,24 +23,33 @@ import {
   dot,
   float,
   fract,
+  instanceIndex,
   max,
   mix,
   normalize,
   positionLocal,
+  positionPrevious,
   pow,
+  renderGroup,
   sin,
   smoothstep,
   time,
   uniform,
+  uniformArray,
   vec3,
   vec4,
 } from 'three/tsl'
+import type { RAPIER } from '../../core/physics'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { curveOntoSpring } from './mushroomBendNode'
 import { hash2 } from './noise'
+import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import type { HeightSampler } from './sampler'
+import { SpringFlora } from './springFlora'
 import { collectVentMouths, CHIMNEY_PIPES, type ThermalVent, type VentMouth } from './thermalVents'
 
 const INV_U32 = 1 / 4294967296
@@ -411,7 +423,7 @@ function buildEmberBaseGeometry(): T.BufferGeometry {
  * segmented ivory-mineral chitin stalk (y = 0..0.76) topped by a vivid crimson-coral
  * feathered gill crown (y = 0.72..1.0).
  */
-function buildTubeWormBaseGeometry(): T.BufferGeometry {
+export function buildTubeWormBaseGeometry(): T.BufferGeometry {
   const pos: number[] = []
   const nor: number[] = []
   const col: number[] = []
@@ -511,6 +523,29 @@ function buildTubeWormBaseGeometry(): T.BufferGeometry {
   g.setAttribute('aWormPart', new T.BufferAttribute(new Float32Array(part), 4))
   return g
 }
+
+/** Horizontal girth scale of a tube worm `height` metres tall (shared by shader and chain colliders). */
+export function tubeWormGirth(height: number): number {
+  return 0.62 + height * 0.32
+}
+
+let cachedWormChain: ChainShape | null = null
+/** Multi-band jointed chain cut once from the tube worm's own drawn geometry (issue 710). */
+export function tubeWormChainShape(): ChainShape {
+  if (!cachedWormChain) {
+    const geom = buildTubeWormBaseGeometry()
+    const { position, top } = geometryPoints(geom)
+    cachedWormChain = chainShape(position, top)
+    geom.dispose()
+  }
+  return cachedWormChain
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/** Active bent tube-worm uniform slots (issue 710): zero extra vertex buffers or textures. */
+const WORM_CHAIN_SLOTS = 16
 
 /**
  * Build a procedural bioluminescent hydrothermal vent shrimp / lantern-minnow (+Z forward):
@@ -620,6 +655,13 @@ export class VentFauna {
   private readonly unskip: (() => void)[] = []
   private readonly fadeRange = uniform(new T.Vector2(VENT_ENTER_DIST_DESKTOP - VENT_FADE_BAND, VENT_ENTER_DIST_DESKTOP))
   private readonly activeIndices = new Set<number>()
+  private readonly wormChainSlots = Array.from({ length: WORM_CHAIN_SLOTS }, () => new T.Vector4(0, 0, 0, -1))
+  private readonly wormChainSlotOf = new Map<number, number>()
+  private readonly wormChainSlotsU: N
+  private readonly wormChainShape: ChainShape
+  private readonly world?: RAPIER.World
+  private springs?: SpringFlora
+  private lastSpringsWanted = false
   private lastSites?: readonly ThermalVent[]
   private lastEnabled = false
   private lastMobile = false
@@ -629,7 +671,10 @@ export class VentFauna {
   private lastEye = new T.Vector3(Infinity, Infinity, Infinity)
   private lastCounts: VentEcosystemCounts = { vents: 0, embers: 0, bubbles: 0, worms: 0, creatures: 0 }
 
-  constructor(scene: T.Scene) {
+  constructor(scene: T.Scene, world?: RAPIER.World) {
+    this.world = world
+    this.wormChainShape = tubeWormChainShape()
+    this.wormChainSlotsU = (uniformArray(this.wormChainSlots, 'vec4') as N).setGroup(renderGroup)
     const isMobile = resolvedQualityProfile() === 'mobile'
     this.lastMobile = isMobile
     const initDist = isMobile ? VENT_ENTER_DIST_MOBILE : VENT_ENTER_DIST_DESKTOP
@@ -778,22 +823,44 @@ export class VentFauna {
     const wPart = attribute('aWormPart', 'vec4') // heightNorm, isPlume, strandPhase, radial
     const wCy = cos(wPose.x).toVar()
     const wSy = sin(wPose.x).toVar()
-    const wDist = vec3(wOrig.x, wOrig.y, wOrig.z).sub(cameraPosition).length()
-    const wEdgeFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, wDist))
-    const wH = wOrig.w.mul(wEdgeFade)
-    const wGirth = float(0.62).add(wOrig.w.mul(0.32)).mul(wEdgeFade)
-    const wLx = positionLocal.x.mul(wGirth)
-    const wLy = positionLocal.y.mul(wH)
-    const wLz = positionLocal.z.mul(wGirth)
-    const wRx = wLx.mul(wCy).sub(wLz.mul(wSy))
-    const wRz = wLx.mul(wSy).add(wLz.mul(wCy))
-    const wBend = wPart.x.mul(wPart.x)
-    const wSway = sin(time.mul(1.85).add(wPose.w).add(wPart.z.mul(0.35))).mul(0.16)
-    const wSwayZ = cos(time.mul(1.42).add(wPose.w.mul(1.3)).add(wPart.z.mul(0.25))).mul(0.11)
-    const wShiver = sin(time.mul(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.025).mul(wEdgeFade)
-    const wDx = wPose.y.add(wSway).mul(wBend).mul(wH).add(wShiver)
-    const wDz = wPose.z.add(wSwayZ).mul(wBend).mul(wH)
-    this.wormMat.positionNode = vec3(wOrig.x.add(wRx).add(wDx), wOrig.y.add(wLy), wOrig.z.add(wRz).add(wDz))
+    const uUnitNeck = float(Math.max(0.05, this.wormChainShape.neck))
+    const wormSlotsU = this.wormChainSlotsU
+    this.wormMat.positionNode = Fn((_: unknown[], builder: N) => {
+      const wDist = vec3(wOrig.x, wOrig.y, wOrig.z).sub(cameraPosition).length()
+      const wEdgeFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, wDist))
+      const wH = wOrig.w.mul(wEdgeFade)
+      const wGirth = float(0.62).add(wOrig.w.mul(0.32)).mul(wEdgeFade)
+      const wLx = positionLocal.x.mul(wGirth)
+      const wLy = positionLocal.y.mul(wH)
+      const wLz = positionLocal.z.mul(wGirth)
+      const wRx = wLx.mul(wCy).sub(wLz.mul(wSy))
+      const wRz = wLx.mul(wSy).add(wLz.mul(wCy))
+      const localP = vec3(wRx, wLy, wRz).toVar()
+      const found = vec4(0, 0, 0, -1).toVar()
+      const idx = float(instanceIndex).toVar()
+      Loop(WORM_CHAIN_SLOTS, ({ i }: { i: N }) => {
+        const slot = wormSlotsU.element(i)
+        If(slot.w.equal(idx), () => { found.assign(slot) })
+      })
+      const springBend = float(0).toVar()
+      If(found.z.greaterThan(0).and(wEdgeFade.greaterThan(0.01)), () => {
+        const angle = found.xy.length().toVar()
+        springBend.assign(angle)
+        const dir = found.xy.div(max(angle, 1e-6)).toVar()
+        const column = vec3(dir.x.mul(sin(angle)), cos(angle), dir.y.mul(sin(angle))).mul(found.z.mul(wEdgeFade).div(uUnitNeck))
+        curveOntoSpring(localP, positionLocal.y.div(uUnitNeck).clamp(0, 1), uUnitNeck, true, { column, root: vec3(0, 0, 0), tilted: false })
+      })
+      const swayKeep = float(1.0).sub(clamp(springBend.mul(0.65), float(0.0), float(0.75)))
+      const wBend = wPart.x.mul(wPart.x)
+      const wSway = sin(time.mul(1.85).add(wPose.w).add(wPart.z.mul(0.35))).mul(0.16).mul(swayKeep)
+      const wSwayZ = cos(time.mul(1.42).add(wPose.w.mul(1.3)).add(wPart.z.mul(0.25))).mul(0.11).mul(swayKeep)
+      const wShiver = sin(time.mul(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.025).mul(wEdgeFade)
+      const wDx = wPose.y.mul(swayKeep).add(wSway).mul(wBend).mul(wH).add(wShiver)
+      const wDz = wPose.z.mul(swayKeep).add(wSwayZ).mul(wBend).mul(wH)
+      const outP = vec3(wOrig.x.add(localP.x).add(wDx), wOrig.y.add(localP.y), wOrig.z.add(localP.z).add(wDz))
+      if (builder.needsPreviousData()) positionPrevious.addAssign(outP.sub(positionLocal))
+      return outP
+    })()
     const wNAttr = attribute('normal', 'vec3')
     const wWorldN = normalize(vec3(wNAttr.x.mul(wCy).sub(wNAttr.z.mul(wSy)), wNAttr.y, wNAttr.x.mul(wSy).add(wNAttr.z.mul(wCy))))
     this.wormMat.normalNode = normalize(cameraViewMatrix.mul(vec4(wWorldN, 0)).xyz.toVarying('vWormNorm'))
@@ -907,6 +974,76 @@ export class VentFauna {
     return this.uploads
   }
 
+  /** Tube-worm jointed springs (issue 710), for weapons, blasts, gusts and the grapple. */
+  get floraSprings(): SpringFlora | undefined {
+    return this.springs
+  }
+
+  /** One physics step of the tube worms' jointed springs for the player and every nearby vehicle. */
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    this.springs?.step(body, dt, extraBodies)
+  }
+
+  /** Clear active tube-worm spring bodies and uniform lean slots (world rebuild or exit). */
+  clearSprings(): void {
+    this.springs?.dispose()
+    this.springs = undefined
+    this.clearChainLeans()
+  }
+
+  private springsWanted(): boolean {
+    return Boolean(this.world) && scenerySpringPhysics.value > 0 && plantChainContact.value > 0
+  }
+
+  private setChainLean(key: number, x: number, z: number, neck: number): void {
+    let slot = this.wormChainSlotOf.get(key)
+    if (!(x * x + z * z > 1e-10) || !Number.isFinite(x + z + neck)) {
+      if (slot !== undefined) {
+        this.wormChainSlots[slot].set(0, 0, 0, -1)
+        this.wormChainSlotOf.delete(key)
+      }
+      return
+    }
+    if (slot === undefined) {
+      slot = this.wormChainSlots.findIndex(v => v.w < 0)
+      if (slot < 0) return
+      this.wormChainSlotOf.set(key, slot)
+    }
+    this.wormChainSlots[slot].set(x, z, neck, key)
+  }
+
+  private clearChainLeans(): void {
+    for (const v of this.wormChainSlots) v.set(0, 0, 0, -1)
+    this.wormChainSlotOf.clear()
+  }
+
+  private rebuildWormSprings(worms: readonly VentWormSample[], wCount: number, worldSize: number): void {
+    this.clearSprings()
+    if (!this.world || !this.springsWanted() || wCount <= 0) return
+    const springs = new SpringFlora(this.world, worldSize)
+    this.springs = springs
+    for (let i = 0; i < wCount; i++) {
+      const w = worms[i]
+      const girth = tubeWormGirth(w.height)
+      // `wormMat` rotates local (x, z) by +wPose.x (`x*cos - z*sin`, `x*sin + z*cos`), which is -yaw in +Y right-handed space.
+      const chain = plantChain(this.wormChainShape, girth, w.height, -w.yaw)
+      const reach = 0.25 * girth + chain.height * 0.25
+      const slotIndex = i
+      springs.register({
+        x: w.x,
+        y: w.y,
+        z: w.z,
+        yaw: -w.yaw,
+        radius: reach,
+        chain,
+        wake: reach + 16,
+        visible: () => this.wormMesh.visible && slotIndex < wCount,
+        shapes: () => [],
+        draw: (_tilt, lean) => this.setChainLean(slotIndex, lean?.x ?? 0, lean?.z ?? 0, chain.neck),
+      })
+    }
+  }
+
   /** Return all 4 vent fauna meshes with shadow state synced for covered entry/quality precompile (#722). */
   precompileMeshes(): readonly T.Mesh[] {
     const receiveShadow = resolvedQualityProfile() !== 'mobile'
@@ -923,10 +1060,12 @@ export class VentFauna {
     this.creatureMesh.receiveShadow = !isMobile
 
     const active = enabled && Number.isFinite(sea) && sites.length > 0 && eye.y < sea + 30
+    const springsWanted = this.springsWanted()
     const sitesChanged = sites !== this.lastSites
     const profileChanged = isMobile !== this.lastMobile
     const seaChanged = sea !== this.lastSea
-    if (!sitesChanged && !profileChanged && !seaChanged && active === this.lastEnabled) {
+    const springsChanged = springsWanted !== this.lastSpringsWanted
+    if (!sitesChanged && !profileChanged && !seaChanged && !springsChanged && active === this.lastEnabled) {
       if (!active) return
       const edx = eye.x - this.lastEye.x
       const edz = eye.z - this.lastEye.z
@@ -940,11 +1079,13 @@ export class VentFauna {
     this.lastEnabled = active
     this.lastMobile = isMobile
     this.lastSea = sea
+    this.lastSpringsWanted = springsWanted
     this.lastEye.set(eye.x, eye.y, eye.z)
 
     if (!active) {
       this.activeIndices.clear()
       this.lastSignature = ''
+      this.clearSprings()
       this.emberMesh.visible = false
       this.bubbleMesh.visible = false
       this.wormMesh.visible = false
@@ -960,7 +1101,7 @@ export class VentFauna {
       sig += `${s.index}:${s.sx}:${s.sz},`
     }
     // Skip rebuilding layout and re-uploading GPU buffers when active vents & torus wrap shifts are unchanged (#704).
-    if (!sitesChanged && !profileChanged && !seaChanged && sig === this.lastSignature) return
+    if (!sitesChanged && !profileChanged && !seaChanged && !springsChanged && sig === this.lastSignature) return
 
     const layout = buildVentEcosystemFromSelected(selected, sampler, sea, isMobile)
     this.activeIndices.clear()
@@ -1034,6 +1175,7 @@ export class VentFauna {
       this.wormOrigin.clearUpdateRanges(); this.wormOrigin.addUpdateRange(0, wCount * 4); this.wormOrigin.needsUpdate = true
       this.wormPose.clearUpdateRanges(); this.wormPose.addUpdateRange(0, wCount * 4); this.wormPose.needsUpdate = true
     }
+    this.rebuildWormSprings(layout.worms, wCount, sampler.data.size)
 
     // Upload orbiting vent creatures (intrinsic per-vent-creature scale, speed, direction, phase, species tint, figure-8 #704)
     const cCentArr = this.critCenter.array as Float32Array
@@ -1075,6 +1217,7 @@ export class VentFauna {
   }
 
   dispose(): void {
+    this.clearSprings()
     unregisterAcrossWater(this.bubbleMesh)
     for (const stop of this.unskip) stop()
     this.unskip.length = 0
