@@ -1231,7 +1231,7 @@ class Layer {
     deadline: number,
     sea: number,
     getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
-    compactBudget?: { used: boolean },
+    compactBudget?: { used: boolean; replantUsed: boolean },
   ): boolean {
     const { n } = this.spec
     const count = n * n
@@ -1274,10 +1274,12 @@ class Layer {
       }
     }
     let sinceClock = 0
+    const hasPending = this.fullLeft > 0 || this.qCount > 0
     // Respect the shared cross-layer frame deadline before starting work in subsequent layers (#408).
-    // Initial world fill (!this.filled) still runs completely so worlds start fully planted.
-    const budgetLeft = !this.filled || performance.now() < deadline
-    const hasWork = budgetLeft && (this.fullLeft > 0 || this.qCount > 0)
+    // Initial world fill (!this.filled) runs completely, and the first layer with pending replant
+    // cells always gets at least one SLICE_CELLS slice so forward progress holds even at sliceMs = 0.
+    const budgetLeft = !this.filled || !compactBudget?.replantUsed || performance.now() < deadline
+    const hasWork = budgetLeft && hasPending
     const plantStart = hasWork ? longFrames.start() : 0
     const rivers = hasWork ? getRivers() : undefined
     if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
@@ -1299,6 +1301,7 @@ class Layer {
       this.cellZ[s] = cz
       this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
       this.dirty = true
+      if (this.filled && compactBudget) compactBudget.replantUsed = true
       if (this.filled && ++sinceClock >= SLICE_CELLS) {
         sinceClock = 0
         if (performance.now() >= deadline) break
@@ -1321,6 +1324,7 @@ class Layer {
         this.cellZ[s] = cz
         this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
         this.dirty = true
+        if (compactBudget) compactBudget.replantUsed = true
         if (++sinceClock >= SLICE_CELLS) {
           sinceClock = 0
           if (performance.now() >= deadline) break
@@ -3801,7 +3805,7 @@ export class GroundCover implements System {
   private lastSinH = 0
   private lastFootDt = -1
   private lastFootBlend = 0
-  private readonly compactBudget = { used: false }
+  private readonly compactBudget = { used: false, replantUsed: false }
 
   update(dt = 1 / 60): void {
     const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
@@ -3876,6 +3880,7 @@ export class GroundCover implements System {
       this.riversCache = undefined
     }
     this.compactBudget.used = false
+    this.compactBudget.replantUsed = false
     for (let li = 0; li < this.layers.length; li++) {
       const l = this.layers[li]
       const kind = l.kind
