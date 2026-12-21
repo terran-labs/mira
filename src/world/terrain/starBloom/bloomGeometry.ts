@@ -1,0 +1,156 @@
+import * as T from 'three/webgpu'
+import { rng } from '../noise'
+
+const { sin, cos, PI, pow, abs } = Math
+const tau = PI * 2
+const C = (hex: number) => new T.Color(hex)
+const radial = (a: number, r: number, y: number, across = 0) =>
+  new T.Vector3(r * cos(a) - across * sin(a), y, r * sin(a) + across * cos(a))
+
+interface Point {
+  bud: T.Vector3
+  flower?: T.Vector3
+  pigment: T.Color
+  light?: T.Color
+  // Delay, bow at half-open, flexibility and oscillation phase.
+  motion?: number[]
+  vein?: number
+}
+
+/** Both poses use the same topology. Each ring starts opening after its enclosing sepals. */
+export function bloomGeometry(level: 'hero' | 'mid', seed = 802) {
+  const hero = level === 'hero'
+  const random = rng(seed)
+  const bud: number[] = [], flower: number[] = [], indices: number[] = []
+  const pigments: number[] = [], lights: number[] = [], motion: number[] = [], veins: number[] = []
+  function grid(nx: number, ny: number, sample: (u: number, v: number) => Point) {
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+      const u = i / nx, v = j / ny, k = bud.length / 3
+      const p = sample(u, v)
+      bud.push(...p.bud.toArray())
+      flower.push(...(p.flower ?? p.bud).toArray())
+      pigments.push(...p.pigment.toArray())
+      lights.push(...(p.light ?? C(0)).toArray())
+      veins.push(u, v, p.vein ?? 0)
+      motion.push(...(p.motion ?? [0, 0, 0, 0]))
+      if (i && j) indices.push(k - nx - 2, k - nx - 1, k, k - nx - 2, k, k - 1)
+    }
+  }
+  function pearl(p: Point, radius: number, stretch = 1) {
+    grid(hero ? 10 : 5, hero ? 6 : 3, (u, v) => {
+      const offset = radial(u * tau, radius * sin(v * PI), -radius * stretch * cos(v * PI))
+      return { ...p, bud: p.bud.clone().add(offset), flower: p.flower?.clone().add(offset) }
+    })
+  }
+
+  // The flutes spiral into the throat. Roots spread further between the flutes.
+  const neck = (v: number) => .225 + .49 * pow(1 - v, 5) + .38 * pow(v, 6)
+  grid(hero ? 112 : 32, hero ? 24 : 8, (u, v) => {
+    const a = u * tau + v * .73
+    const flute = pow(.5 + .5 * cos(8 * tau * u), 3)
+    return {
+      bud: radial(a, neck(v) * (.94 + .27 * flute), 1.99 * v - .06),
+      pigment: C(0x102032).lerp(C(0x49aa87), flute * (.4 + .6 * v)),
+      light: C(0x37efdd).multiplyScalar(flute ** 6 * v ** 4 * .7),
+    }
+  })
+  for (let i = 0; i < 8; i++) {
+    const a = i * PI / 4, reach = 1.12 + .42 * random()
+    grid(hero ? 12 : 4, hero ? 14 : 5, (u, v) => {
+      const s = u * 2 - 1, crest = cos(s * PI / 2) ** 2
+      return {
+        bud: radial(a + .53 * (1 - v), .15 + reach * v ** 1.6 + .15 * crest,
+          -.12 + (1 - v) ** 2 * (1.46 + .25 * crest) + .22 * sin(v * PI) * crest,
+          s * (.14 + .12 * sin(v * PI))),
+        pigment: C(0x132334).lerp(C(0x48876c), crest * (1 - .5 * v)), vein: .14,
+      }
+    })
+    // Recurved, keeled sepals. The beads nest on each central ridge.
+    const sepal = (s: number, t: number) => radial(a + .39 * t,
+      .19 + .91 * t + .12 * sin(PI * t), 1.29 + .89 * t + .13 * sin(PI * t * 1.55)
+        + (.09 * cos(s * PI) - .06 * s * s) * sin(PI * t), .32 * s * sin(PI * t) ** .66)
+    grid(hero ? 12 : 4, hero ? 12 : 5, (u, v) => ({
+      bud: sepal(2 * u - 1, v), pigment: C(0x073440).lerp(C(0x44dcb1), v ** 2),
+      vein: .5, light: C(0x32fadb).multiplyScalar(v ** 5 * .4),
+    }))
+    for (const v of hero ? [.28, .38, .49, .59, .68, .76, .83] : [.48, .66]) {
+      pearl({ bud: sepal(0, v), pigment: C(0x7affdc), light: C(0x26ffbc).multiplyScalar(2) },
+        .012 + .033 * sin((v - .28) * 5.6))
+    }
+  }
+
+  // Broad outer petals meet along meridians. Progressively shorter inner blades
+  // overlap like a scroll and retain more lift at the lip of the open cup.
+  const rings = [
+    { count: 8, length: 2.17, width: .72, rise: .17, from: 0x23115e, to: 0x22e3ea },
+    { count: 8, length: 1.57, width: .53, rise: .61, from: 0x520d74, to: 0xd27aff },
+    { count: 8, length: 1.19, width: .41, rise: .77, from: 0x9c194f, to: 0xff92b9 },
+    { count: 13, length: .8, width: .24, rise: .69, from: 0xc0312d, to: 0xffca5c },
+  ]
+  for (const [layer, ring] of rings.entries()) for (let i = 0; i < ring.count; i++) {
+    const a = tau * i / ring.count + layer * .397
+    const jitter = random() - .5
+    const delay = .105 * layer + .06 * random()
+    grid(hero ? (layer ? 16 : 24) : 6, hero ? (layer ? 23 : 32) : 8, (u, t) => {
+      const s = 2 * u - 1, edge = abs(s)
+      const hump = sin(t * PI), keel = Math.exp(-s * s * 64)
+      const folds = .041 * cos(3 * PI * s) + .018 * cos(7 * PI * s)
+      const r = (.37 * (1 - t) + .78 * hump ** .95 * (1.14 - .52 * t) + .012) * (1 - .21 * layer)
+      const closed = radial(a + s * .402 + .26 * t,
+        r * (1 + .11 * keel - .14 * edge ** 4 + folds),
+        1.8 + t * (2.46 - .29 * layer) + .08 * layer)
+      const w = ring.width * (.14 * (1 - t) + hump ** .78 * (.76 + .48 * t))
+      const height = 1.8 + .135 * layer + (ring.rise + .18 * jitter) * t
+        + .38 * sin(PI * t) + .13 * sin(t * tau) + .16 * t ** 9
+        + w * (.21 * s * s + .11 * keel + folds + .12 * s + .052 * s ** 4 * sin(24 * t + a))
+      const open = radial(a + (.08 + .19 * layer) * t ** 2 + jitter * t * .11,
+        .16 + ring.length * t * (1 + .06 * jitter), height, s * w)
+      const pigment = C(ring.from).lerp(C(ring.to), .04 + .93 * t ** 2.1)
+        .multiplyScalar((.41 + .59 * Math.min(1, t * 2)) * (.79 + .21 * cos(PI * s * 3)))
+      const light = C(layer < 1 ? 0x2bfaff : layer === 1 ? 0xb363ff : 0xff8640)
+        .multiplyScalar(.38 * t ** 4 + .37 * keel * hump + .09 * (1 - edge))
+      return {
+        bud: closed, flower: open, pigment, light, vein: 1 - layer * .12,
+        motion: [delay, (.53 - .1 * layer) * t, t * t * .027, a],
+      }
+    })
+  }
+
+  // Each anther inherits the motion of its filament endpoint, including phase.
+  for (let i = 0; i < 21; i++) {
+    const a = i * 2.399963, outer = i < 13
+    const height = (outer ? 1.25 : 1.95) + .42 * random()
+    const reach = (outer ? .82 : .29) + .23 * random()
+    const center = (t: number) => ({
+      bud: radial(a, .09 + .12 * sin(PI * t), 1.95 + 1.1 * t),
+      flower: radial(a + .46 * t, .11 + reach * t ** 1.55 + .14 * sin(t * tau),
+        1.96 + height * (t + .13 * sin(t * PI)), .24 * sin(PI * t * 1.6)),
+      motion: [.32 + .09 * sin(a), .065 * t, .105 * t ** 2, a + t],
+    })
+    grid(hero ? 7 : 3, hero ? 22 : 9, (u, v) => {
+      const p = center(v)
+      const offset = radial(tau * u, .013 + .026 * (1 - v) ** 3 + .014 * v ** 12, 0)
+      return {
+        ...p, bud: p.bud.add(offset), flower: p.flower.add(offset),
+        pigment: C(0xffc53c).lerp(C(0xff528c), v), light: C(0xff8d38).multiplyScalar(.44 + v ** 5),
+      }
+    })
+    pearl({ ...center(1), pigment: C(0xffe598), light: C(0xffbc43).multiplyScalar(5) },
+      .046 + random() * .027, 1.36)
+  }
+
+  const geo = new T.BufferGeometry()
+  geo.setIndex(indices)
+  geo.setAttribute('position', new T.Float32BufferAttribute(flower, 3))
+  geo.computeVertexNormals()
+  geo.setAttribute('openNormal', geo.getAttribute('normal').clone())
+  geo.setAttribute('openPosition', geo.getAttribute('position'))
+  geo.setAttribute('position', new T.Float32BufferAttribute(bud, 3))
+  geo.computeVertexNormals()
+  geo.setAttribute('pigment', new T.Float32BufferAttribute(pigments, 3))
+  geo.setAttribute('bloomLight', new T.Float32BufferAttribute(lights, 3))
+  geo.setAttribute('vein', new T.Float32BufferAttribute(veins, 3))
+  geo.setAttribute('motion', new T.Float32BufferAttribute(motion, 4))
+  geo.boundingSphere = new T.Sphere(new T.Vector3(0, 2.15, 0), 3)
+  return geo
+}
