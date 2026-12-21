@@ -37,6 +37,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
 import { createOpaqueStoneMaterial } from './BenthicReef'
 import { bioSwell, exciteBioGlow, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
+import { emitFaunaFlash } from '../water/AbyssalFauna'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
@@ -1940,7 +1941,9 @@ export class SeabedLife implements System {
   applyRadialBlast(at: { x: number; y: number; z: number }, radius: number, strength: number): void {
     if (!(waterPlantWake.value > 0) || !Number.isFinite(at.x + at.y + at.z + radius + strength) || !(radius > 0) || at.y > this.builtSea + radius * 0.5) return
     const size = this.sampler.data.size, x = wrapCoordOf(at.x, size), z = wrapCoordOf(at.z, size)
-    if (seaWake.blast(x, at.y, z, radius, strength) > 0) exciteBioGlow(x, at.y, z, Math.min(1, Math.abs(strength)))
+    const flash = Math.min(1, Math.abs(strength))
+    if (seaWake.blast(x, at.y, z, radius, strength) > 0) exciteBioGlow(x, at.y, z, flash)
+    emitFaunaFlash(x, at.y, z, flash, 0.7)
   }
 
   /**
@@ -1958,7 +1961,9 @@ export class SeabedLife implements System {
   impulseAt(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void {
     if (!(waterPlantWake.value > 0) || !Number.isFinite(point.x + point.y + point.z + dir.x + dir.y + dir.z + strength) || point.y > this.builtSea + 2) return
     const size = this.sampler.data.size, x = wrapCoordOf(point.x, size), z = wrapCoordOf(point.z, size)
-    if (seaWake.impulse(x, point.y, z, dir.x, dir.z, strength) > 0) exciteBioGlow(x, point.y, z, Math.min(1, Math.abs(strength) * 0.6))
+    const flash = Math.min(1, Math.abs(strength) * 0.6)
+    if (seaWake.impulse(x, point.y, z, dir.x, dir.z, strength) > 0) exciteBioGlow(x, point.y, z, flash)
+    emitFaunaFlash(x, point.y, z, flash, 0.55)
   }
 
   interact(body: RAPIER.RigidBody, dt: number): void {
