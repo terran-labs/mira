@@ -271,26 +271,31 @@ function applyArchitecturalSolidNodes(
   const vMonVert = Fn(() => {
     const vLen2 = positionView.dot(positionView).toVar()
     const fFade = float(0).toVar()
-    if (isSunkenOn) {
-      If(isSunkenOn, () => {
-        If(vLen2.lessThan(16900), () => {
-          If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
-            .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
-        })
-        return vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract())
+    const evalMonument = () => {
+      If(vLen2.lessThan(19600), () => {
+        If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
       })
+      const gAO = float(1).toVar()
+      If(positionLocal.y.lessThan(3.2), () => {
+        If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
+          .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
+      })
+      const archV = surf.z.lessThan(0).toFloat()
+      return vec3(fFade, gAO, mix(float(1 / 2.3), finish.y, archV))
     }
-    If(vLen2.lessThan(19600), () => {
-      If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
-        .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
+    if (!isSunkenOn) return evalMonument()
+    const out = vec3(0, 0, 0).toVar()
+    If(isSunkenOn, () => {
+      If(vLen2.lessThan(16900), () => {
+        If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
+      })
+      out.assign(vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract()))
+    }).Else(() => {
+      out.assign(evalMonument())
     })
-    const gAO = float(1).toVar()
-    If(positionLocal.y.lessThan(3.2), () => {
-      If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
-        .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
-    })
-    const archV = surf.z.lessThan(0).toFloat()
-    return vec3(fFade, gAO, mix(float(1 / 2.3), finish.y, archV))
+    return out
   })().toVarying('vMonVert')
   const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
 
