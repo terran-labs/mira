@@ -3,15 +3,25 @@
  * Controlled frame-rate benchmark: the same world, the same pose and the same inputs on every
  * run, so runs on one device can be compared, on a desktop or an Android phone.
  *
+ *   node tools/device-bench.mjs --scene alpine-drive --levels 3,2 --dir ../Syn3h-stable/current
+ *   node tools/device-bench.mjs --target android-webview --scene alpine-drive --levels 3,2 --dir ../Syn3h-stable/current
+ *   node tools/device-bench.mjs --scene alpine-drive --levels 3,2 --arm beta=dir:../Syn3h-stable/beta --arm branch=dir:.
  *   node tools/device-bench.mjs --scene alpine-drive --levels 3,2 --arm beta=http://localhost:5193/ --arm branch=http://localhost:5194/
  *   node tools/device-bench.mjs --target android-chrome --scene alpine-drive --levels 3 --toggle post,audio,noUI --rounds 2
- *   node tools/device-bench.mjs --scene alpine-drive --arm chrome@android-chrome=http://localhost:5194/ --arm webview@android-webview=http://localhost:5194/
+ *   node tools/device-bench.mjs --scene alpine-drive --arm chrome@android-chrome=dir:. --arm webview@android-webview=dir:.
+ *   node tools/device-bench.mjs --arm a=URL --arm b=URL --expect-build a=v26.12.2008 --expect-build b=20261220-120000-1f43c39
  *   node tools/device-bench.mjs --arm a=URL --arm b=URL --pre b="S.params.set('audio.sampleRate', 32000)" --undo b="S.params.set('audio.sampleRate', 0)"
  *   node tools/device-bench.mjs --target android-chrome --cool 1 --arm ...   (wait for thermal status <= 1 before each load)
  *   node tools/device-bench.mjs --target android-chrome --room-port 8797 ...   (the local room server's port, reversed too)
  *   node tools/device-bench.mjs --list
  *
  * What is held fixed, and how:
+ *  - The build: `--dir PATH` or `--arm name=dir:PATH` serves a built/frozen checkout and its
+ *    matching room protocol through tools/serve-stable.mjs, reads its expected dist/build.json
+ *    and hashed entry scripts up front, and verifies the loaded page's origin and exact build
+ *    identity (origin, /build.json, compiled diagnostics commit/freeze ID, and entry scripts)
+ *    before recording a single frame. URL arms verify origin, any `--expect-build` pin, and
+ *    round-to-round build identity stability so silent build drift fails immediately.
  *  - The world: each scene names a planet and seed (?planet=&seed=), and every load gets a room of
  *    its own (?room=bench-...), so this tab is the host and nobody else joins.
  *  - The cast: bots.count is the scene's (0 unless it is a crowd scene); crowd bots are parked
@@ -29,10 +39,10 @@
  *    so post-effect budgets, late preset writes and the performance history keep running.
  *
  * Kinds of comparison:
- *  - Arms (--arm name=url, repeatable): one page load per arm per round, ordered ABBA ABBA so
- *    slow drift (heat, a battery) falls on both arms alike. Same URL twice is an A/A run: its
- *    spread is the noise floor any real difference must clear. An arm may name its own target
- *    (name@android-webview=url) to compare delivery paths.
+ *  - Arms (--arm name=url or name=dir:path, repeatable): one page load per arm per round, ordered
+ *    ABBA ABBA so slow drift (heat, a battery) falls on both arms alike. Same URL or dir twice is
+ *    an A/A run: its spread is the noise floor any real difference must clear. An arm may name its
+ *    own target (name@android-webview=dir:.) to compare delivery paths.
  *    A setting that only applies at load (a sample rate, a renderer option) is an arm with --pre
  *    name=js: run after the first load, then the page reloads and is measured; --undo name=js runs
  *    before the page closes, so a saved client setting does not leak into later loads.
@@ -51,13 +61,20 @@
  * Android: the phone must be on adb (--serial when more than one transport is attached). The
  * app URL's port is reversed onto the phone, so http://localhost:<port>/ is a secure context
  * there. android-chrome drives Chrome through its DevTools socket. android-webview drives a
- * WebView app with web debugging on (tools/android-webview/, package cc.mira.app, which asks
- * the display for its highest refresh rate); Chrome on Android holds the page to 60 Hz, a WebView
- * does not.
+ * debuggable Mira WebView shell (preferring cc.mira.beta.dev, then debug cc.mira.beta, then
+ * cc.mira.app.dev; signed release player apps disable WebView debugging and stay pointed at their
+ * fixed sites). After launch, CDP navigates the debug WebView to the requested build URL and
+ * verifies the loaded origin and exact build identity before measuring. Chrome on Android holds
+ * the page to 60 Hz, a WebView does not.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { serveStable } from './serve-stable.mjs'
 
 /**
  * The scenes. A new biome or cast is one entry. heading is radians from the spawn pad; drive
@@ -73,6 +90,16 @@ export const SCENES = {
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
 }
+
+export const TARGETS = new Set(['desktop', 'android-chrome', 'android-webview'])
+export const CHANNELS = new Set(['production', 'beta'])
+/**
+ * Default debug Android WebView package search order when --webview-package is omitted.
+ * Production cc.mira.app is intentionally excluded from automatic selection so the benchmark
+ * never launches the player's signed production app by accident.
+ */
+export const DEFAULT_DEBUG_WEBVIEW_PACKAGES = ['cc.mira.beta.dev', 'cc.mira.beta', 'cc.mira.app.dev']
+const MAIN_ACTIVITY = 'cc.mira.app.MainActivity'
 
 /** Physics runs at 50 Hz (core/physics.ts FIXED_HZ). Settle 1 s, then measure 6 s of simulation. */
 const SETTLE_STEPS = 50, MEASURE_STEPS = 300, WEAVE = 0.35, WEAVE_PERIOD_STEPS = 200
@@ -129,7 +156,491 @@ export const FEATURES = {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Pure helpers (exported for unit tests).
+
+const BOOLEAN_FLAGS = new Set(['list', 'help', 'trace', 'headless', 'no-gpu-timer'])
+const VALUE_FLAGS = new Set([
+  'scene', 'levels', 'rounds', 'blocks', 'steps', 'out', 'target', 'serial',
+  'width', 'height', 'cool', 'room-port', 'webview-package', 'webview-extras',
+  'url', 'dir', 'channel', 'arm', 'pre', 'undo', 'toggle', 'expect-build',
+])
+const REPEATABLE_FLAGS = new Set(['arm', 'pre', 'undo', 'expect-build'])
+
+function parsePositiveInt(raw, name, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (typeof raw !== 'string' || !/^-?\d+$/.test(raw.trim())) throw new Error(`--${name} requires an integer from ${min} to ${max}`)
+  const n = Number(raw.trim())
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error(`--${name} requires an integer from ${min} to ${max}`)
+  return n
+}
+
+function parseHttpUrl(raw, label) {
+  let u
+  try { u = new URL(raw) } catch { throw new Error(`Invalid URL for ${label}: ${raw}`) }
+  if (!['http:', 'https:'].includes(u.protocol)) throw new Error(`Unsupported protocol for ${label}: ${u.protocol}`)
+  return u.href
+}
+
+/** Parse and validate CLI arguments without touching the filesystem or network. */
+export function parseArgs(argv) {
+  const flags = new Set()
+  const single = new Map()
+  const multi = new Map()
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]
+    if (token === '-h') { flags.add('help'); continue }
+    if (!token.startsWith('--')) throw new Error(`Unexpected positional argument: ${token}`)
+    const eq = token.indexOf('=')
+    const name = eq >= 0 ? token.slice(2, eq) : token.slice(2)
+    if (BOOLEAN_FLAGS.has(name)) {
+      if (eq >= 0) throw new Error(`Flag --${name} does not take a value`)
+      flags.add(name)
+      continue
+    }
+    if (!VALUE_FLAGS.has(name)) throw new Error(`Unknown option: --${name}`)
+    let value
+    if (eq >= 0) {
+      value = token.slice(eq + 1)
+    } else {
+      if (i + 1 >= argv.length) throw new Error(`Missing value for --${name}`)
+      value = argv[++i]
+    }
+    if (REPEATABLE_FLAGS.has(name)) {
+      if (!multi.has(name)) multi.set(name, [])
+      multi.get(name).push(value)
+    } else {
+      single.set(name, value)
+    }
+  }
+
+  const list = flags.has('list')
+  const help = flags.has('help')
+  if (list || help) return { list, help }
+
+  const sceneName = single.get('scene') ?? 'alpine-drive'
+  const base = SCENES[sceneName]
+  if (!base) throw new Error(`Unknown scene ${sceneName}; --list shows them`)
+
+  const steps = parsePositiveInt(single.get('steps') ?? String(MEASURE_STEPS), 'steps', { min: 1 })
+  const scene = { ...base, gpuTimer: !flags.has('no-gpu-timer'), steps: { settle: SETTLE_STEPS, steps, weave: WEAVE, period: WEAVE_PERIOD_STEPS } }
+  const levels = (single.get('levels') ?? '3').split(',').map(v => parsePositiveInt(v, 'levels', { min: 0, max: 5 }))
+  const rounds = parsePositiveInt(single.get('rounds') ?? '2', 'rounds', { min: 1 })
+  const blocks = parsePositiveInt(single.get('blocks') ?? '2', 'blocks', { min: 1 })
+  const width = parsePositiveInt(single.get('width') ?? '1280', 'width', { min: 1 })
+  const height = parsePositiveInt(single.get('height') ?? '720', 'height', { min: 1 })
+  const coolTo = single.has('cool') ? parsePositiveInt(single.get('cool'), 'cool', { min: 0, max: 6 }) : null
+  const roomPort = single.has('room-port') ? String(parsePositiveInt(single.get('room-port'), 'room-port', { min: 1, max: 65535 })) : null
+  const defaultTarget = single.get('target') ?? 'desktop'
+  if (!TARGETS.has(defaultTarget)) throw new Error(`Unknown target ${defaultTarget}; expected desktop, android-chrome, or android-webview`)
+  const channel = single.get('channel') ?? 'production'
+  if (!CHANNELS.has(channel)) throw new Error(`Unknown channel ${channel}; expected production or beta`)
+
+  const rawDir = single.get('dir') ?? null
+  const rawArms = multi.get('arm') ?? []
+  if (rawDir && rawArms.length) throw new Error('Use either --dir or --arm (for multiple controlled builds, pass --arm name=dir:/path)')
+
+  const parseArmSpec = spec => {
+    const eq = spec.indexOf('=')
+    if (eq <= 0 || eq === spec.length - 1) throw new Error(`Invalid --arm "${spec}"; expected name[@target]=URL or name[@target]=dir:PATH`)
+    const head = spec.slice(0, eq)
+    const rhs = spec.slice(eq + 1)
+    const at = head.indexOf('@')
+    const name = at >= 0 ? head.slice(0, at) : head
+    const target = at >= 0 ? head.slice(at + 1) : defaultTarget
+    if (!name.trim()) throw new Error(`Empty arm name in --arm "${spec}"`)
+    if (!TARGETS.has(target)) throw new Error(`Unknown target ${target} in --arm "${spec}"`)
+    if (rhs.startsWith('dir:')) {
+      const dirPath = rhs.slice(4).trim()
+      if (!dirPath) throw new Error(`Empty directory path in --arm "${spec}"`)
+      return { name, target, dir: resolve(dirPath), url: null }
+    }
+    return { name, target, dir: null, url: parseHttpUrl(rhs, `--arm ${name}`) }
+  }
+
+  let arms
+  if (rawArms.length) {
+    arms = rawArms.map(parseArmSpec)
+  } else if (rawDir != null) {
+    if (!rawDir.trim()) throw new Error('Empty directory path for --dir')
+    arms = [{ name: 'build', target: defaultTarget, dir: resolve(rawDir), url: null }]
+  } else {
+    const url = parseHttpUrl(single.get('url') ?? 'http://localhost:5186/', '--url')
+    arms = [{ name: 'run', target: defaultTarget, dir: null, url }]
+  }
+
+  const armNames = new Set(arms.map(a => a.name))
+  const parseNamedScripts = flagName => {
+    const map = {}
+    for (const spec of multi.get(flagName) ?? []) {
+      const eq = spec.indexOf('=')
+      if (eq <= 0) throw new Error(`Invalid --${flagName} "${spec}"; expected armName=JS`)
+      map[spec.slice(0, eq)] = spec.slice(eq + 1)
+    }
+    return map
+  }
+  const pre = parseNamedScripts('pre')
+  const undo = parseNamedScripts('undo')
+
+  const expectBuildGlobal = { value: null }
+  const expectBuildByArm = {}
+  for (const spec of multi.get('expect-build') ?? []) {
+    const eq = spec.indexOf('=')
+    if (eq >= 0) {
+      const armName = spec.slice(0, eq).trim()
+      const expected = spec.slice(eq + 1).trim()
+      if (!armName || !expected) throw new Error(`Invalid --expect-build "${spec}"; expected BUILD_ID or armName=BUILD_ID`)
+      if (!armNames.has(armName)) throw new Error(`--expect-build references unknown arm "${armName}"`)
+      expectBuildByArm[armName] = expected
+    } else {
+      const expected = spec.trim()
+      if (!expected) throw new Error('Empty value for --expect-build')
+      expectBuildGlobal.value = expected
+    }
+  }
+
+  const toggles = (single.get('toggle') ?? '').split(',').filter(Boolean)
+  for (const t of toggles) if (!FEATURES[t]) throw new Error(`Unknown toggle ${t}; --list shows them`)
+  if (toggles.length && arms.length > 1) throw new Error('--toggle runs within one arm; omit extra --arm entries')
+
+  return {
+    list: false,
+    help: false,
+    sceneName,
+    scene,
+    levels,
+    rounds,
+    blocks,
+    out: single.get('out') ?? '/tmp/mira-device-bench.jsonl',
+    defaultTarget,
+    serial: single.get('serial') ?? null,
+    trace: flags.has('trace'),
+    headless: flags.has('headless'),
+    width,
+    height,
+    coolTo,
+    roomPort,
+    channel,
+    webviewPackage: single.get('webview-package') ?? null,
+    webviewExtras: (single.get('webview-extras') ?? '').split(/\s+/).filter(Boolean),
+    arms: arms.map(a => ({ ...a, expectedBuild: expectBuildByArm[a.name] ?? expectBuildGlobal.value })),
+    pre,
+    undo,
+    toggles,
+  }
+}
+
+/** Parse `adb shell dumpsys package <pkg>` output into installation and debuggability status. */
+export function parsePackageDump(output, packageName) {
+  const text = String(output ?? '')
+  if (!text.trim() || /Unable to find package/i.test(text)) {
+    return { packageName, installed: false, debuggable: false, versionName: null, versionCode: null }
+  }
+  const hasPackage = text.includes(`Package [${packageName}]`) || /\bversionCode=\d+/.test(text)
+  if (!hasPackage) {
+    return { packageName, installed: false, debuggable: false, versionName: null, versionCode: null }
+  }
+  const debuggable = /(?:pkgFlags|flags)=\[[^\]]*\bDEBUGGABLE\b/.test(text)
+  const versionName = /\bversionName=([^\s]+)/.exec(text)?.[1] ?? null
+  const codeRaw = /\bversionCode=(\d+)/.exec(text)?.[1]
+  const versionCode = codeRaw ? Number(codeRaw) : null
+  return { packageName, installed: true, debuggable, versionName, versionCode }
+}
+
+const DEBUG_APK_HINT = 'Build and install a side-by-side debug APK without touching signed player apps: cd tools/android-webview && ./gradlew -PmiraVersion=26.12.2008 -PmiraVersionCode=26122008 -PmiraAppIdSuffix=.dev assembleBetaDebug && adb install -r app/build/outputs/apk/beta/debug/app-beta-debug.apk'
+
+/**
+ * Select the intended debuggable Android WebView package and reject signed release builds.
+ * `inspectPackage(pkg)` must return the result of `parsePackageDump(...)`.
+ */
+export function resolveWebviewPackage({ requested = null, inspectPackage, candidates = DEFAULT_DEBUG_WEBVIEW_PACKAGES }) {
+  if (requested) {
+    const info = inspectPackage(requested)
+    if (!info?.installed) {
+      throw new Error(`Android WebView package ${requested} is not installed on this device. ${DEBUG_APK_HINT}`)
+    }
+    if (!info.debuggable) {
+      throw new Error(`Android WebView package ${requested} is a non-debuggable release build (WebView.setWebContentsDebuggingEnabled is off in release APKs). ${DEBUG_APK_HINT}`)
+    }
+    return info
+  }
+  const nonDebuggable = []
+  for (const pkg of candidates) {
+    const info = inspectPackage(pkg)
+    if (!info?.installed) continue
+    if (info.debuggable) return info
+    nonDebuggable.push(pkg)
+  }
+  if (nonDebuggable.length) {
+    throw new Error(`Found only non-debuggable Android WebView package(s) (${nonDebuggable.join(', ')}); signed release player apps disable WebView debugging. ${DEBUG_APK_HINT}`)
+  }
+  throw new Error(`No debuggable Mira WebView package found (checked ${candidates.join(', ')}). ${DEBUG_APK_HINT}`)
+}
+
+/** Parse thermal status and GPU/CPU frequency caps from Android dumpsys/sysfs output. */
+export function parseThermalOutput(output) {
+  const text = String(output ?? '')
+  const statusMatch = /Status:\s*(\d+)/.exec(text)
+  const skinMatch = /mValue=([\d.]+)/.exec(text)
+  const gpuMatch = /gpu=(\d+)/.exec(text)
+  const cpuMatch = /cpu=(\d+)/.exec(text)
+  const status = statusMatch ? Number(statusMatch[1]) : null
+  const skin = skinMatch ? Number(skinMatch[1]) : null
+  const gpuMaxMHz = gpuMatch && Number(gpuMatch[1]) > 0 ? Math.round(Number(gpuMatch[1]) / 1e6) : null
+  const cpuMaxMHz = cpuMatch && Number(cpuMatch[1]) > 0 ? Math.round(Number(cpuMatch[1]) / 1e3) : null
+  if (status == null && skin == null && gpuMaxMHz == null && cpuMaxMHz == null) return null
+  return { status, skin, gpuMaxMHz, cpuMaxMHz }
+}
+
+/** Extract same-origin entry script pathnames from dist/index.html. */
+export function extractEntryScripts(html) {
+  const scripts = []
+  const re = /<script\b[^>]*\bsrc=["']([^"']+)["']/gi
+  for (const match of html.matchAll(re)) {
+    const src = match[1]
+    if (!src || /^https?:\/\//i.test(src)) continue
+    const path = src.startsWith('/') ? src : '/' + src.replace(/^\.\//, '')
+    if (!scripts.includes(path)) scripts.push(path)
+  }
+  return scripts
+}
+
+/** Read a controlled local build directory's dist/index.html hash, entry scripts, and optional dist/build.json. */
+export async function identifyLocalBuild(dir) {
+  const root = resolve(dir)
+  const dist = join(root, 'dist')
+  const htmlBytes = await readFile(join(dist, 'index.html'))
+  const indexSha256 = createHash('sha256').update(htmlBytes).digest('hex')
+  const entryScripts = extractEntryScripts(htmlBytes.toString('utf8'))
+  let release = null
+  try {
+    release = JSON.parse(await readFile(join(dist, 'build.json'), 'utf8'))
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err
+  }
+  return { dir: root, indexSha256, entryScripts, release }
+}
+
+const cleanDiagField = raw => {
+  const value = raw?.trim() ?? ''
+  if (!value || value === 'Unavailable') return null
+  return value
+}
+
+/** Parse Version, Freeze build ID, and Source commit lines from diagnosticReport() output. */
+export function parseDiagnosticBuild(reportText) {
+  if (typeof reportText !== 'string' || !reportText) {
+    return { version: null, freezeId: null, commit: null }
+  }
+  const versionRaw = cleanDiagField(/^Version:\s*(.+)$/m.exec(reportText)?.[1])
+  const version = versionRaw ? versionRaw.replace(/\s+\(beta\)$/, '').trim() : null
+  const freezeId = cleanDiagField(/^Freeze build ID:\s*(.+)$/m.exec(reportText)?.[1])
+  const commit = cleanDiagField(/^Source commit:\s*(.+)$/m.exec(reportText)?.[1])
+  return { version, freezeId, commit }
+}
+
+const nonEmpty = v => typeof v === 'string' && v.trim() ? v.trim() : null
+const bareVersion = v => v ? v.replace(/^v/i, '') : null
+
+function commitMatches(expected, actual) {
+  if (!expected || !actual) return false
+  const e = expected.toLowerCase(), a = actual.toLowerCase()
+  if (e === a) return true
+  if (/^[0-9a-f]{7,64}$/.test(e) && /^[0-9a-f]{7,64}$/.test(a)) {
+    return a.startsWith(e) || e.startsWith(a)
+  }
+  return false
+}
+
+function versionMatches(expected, actual) {
+  if (!expected || !actual) return false
+  return bareVersion(expected) === bareVersion(actual)
+}
+
+export function formatBuildLabel(identity) {
+  if (!identity) return 'unknown'
+  const parts = []
+  if (identity.buildId) parts.push(`id=${identity.buildId}`)
+  if (identity.version) parts.push(`version=${identity.version}`)
+  if (identity.commit) parts.push(`commit=${identity.commit.slice(0, 12)}`)
+  if (!parts.length && identity.entryScripts?.length) parts.push(`scripts=${identity.entryScripts.join(',')}`)
+  return parts.length ? parts.join(' ') : 'unidentified'
+}
+
+/**
+ * Verify that the loaded page actually reached the requested origin and exact build identity
+ * before any benchmark frames are recorded. Throws on origin mismatch, build mismatch, stale
+ * bundle vs /build.json mismatch, or round-to-round build drift.
+ */
+export function verifyLoadedBuild({ expectedOrigin, expectedBuild = null, expectedLocalBuild = null, previousBuild = null, actual }) {
+  if (!actual || typeof actual !== 'object') {
+    throw new Error(`Could not read loaded build metadata from page at ${expectedOrigin}`)
+  }
+  const actualOrigin = nonEmpty(actual.origin)
+  const actualHref = nonEmpty(actual.href) ?? ''
+  if (!actualOrigin || actualOrigin !== expectedOrigin) {
+    throw new Error(`Loaded origin mismatch: expected ${expectedOrigin}, got ${actualOrigin ?? '(empty)'}${actualHref ? ` (${actualHref})` : ''}`)
+  }
+
+  const diagnostic = parseDiagnosticBuild(actual.diagnosticText)
+  const buildJson = actual.buildJson && typeof actual.buildJson === 'object' && !Array.isArray(actual.buildJson) ? actual.buildJson : null
+  const jsonId = nonEmpty(buildJson?.id)
+  const jsonCommit = nonEmpty(buildJson?.commit)
+  const jsonVersion = nonEmpty(buildJson?.version)
+
+  if (jsonId && diagnostic.freezeId && jsonId !== diagnostic.freezeId) {
+    throw new Error(`Loaded JS bundle freeze ID (${diagnostic.freezeId}) differs from /build.json (${jsonId}) at ${actualOrigin}`)
+  }
+  if (jsonCommit && diagnostic.commit && !commitMatches(jsonCommit, diagnostic.commit)) {
+    throw new Error(`Loaded JS bundle commit (${diagnostic.commit}) differs from /build.json (${jsonCommit}) at ${actualOrigin}`)
+  }
+
+  const entryScripts = Array.isArray(actual.entryScripts) ? actual.entryScripts.filter(Boolean) : []
+  const identity = {
+    origin: actualOrigin,
+    href: actualHref,
+    buildId: jsonId ?? diagnostic.freezeId ?? null,
+    version: jsonVersion ?? diagnostic.version ?? null,
+    commit: jsonCommit ?? diagnostic.commit ?? null,
+    entryScripts,
+    nativeVersion: nonEmpty(actual.nativeVersion),
+  }
+
+  if (expectedLocalBuild) {
+    const rel = expectedLocalBuild.release
+    if (rel) {
+      if (!buildJson) {
+        throw new Error(`Controlled build has dist/build.json (${rel.id ?? rel.commit ?? 'present'}), but /build.json was not served at ${actualOrigin}`)
+      }
+      if (rel.id && identity.buildId !== rel.id) {
+        throw new Error(`Build ID mismatch at ${actualOrigin}: expected ${rel.id}, got ${identity.buildId ?? 'none'}`)
+      }
+      if (rel.commit && !commitMatches(rel.commit, identity.commit)) {
+        throw new Error(`Build commit mismatch at ${actualOrigin}: expected ${rel.commit}, got ${identity.commit ?? 'none'}`)
+      }
+      if (rel.version && !versionMatches(rel.version, identity.version)) {
+        throw new Error(`Build version mismatch at ${actualOrigin}: expected ${rel.version}, got ${identity.version ?? 'none'}`)
+      }
+    }
+    if (expectedLocalBuild.entryScripts?.length) {
+      const missing = expectedLocalBuild.entryScripts.filter(s => !identity.entryScripts.includes(s))
+      if (missing.length) {
+        throw new Error(`Loaded entry scripts (${identity.entryScripts.join(', ') || 'none'}) do not match controlled build (${expectedLocalBuild.entryScripts.join(', ')}) at ${actualOrigin}`)
+      }
+    }
+  }
+
+  if (expectedBuild) {
+    const matched =
+      (identity.buildId && identity.buildId === expectedBuild) ||
+      (identity.version && versionMatches(expectedBuild, identity.version)) ||
+      (identity.commit && commitMatches(expectedBuild, identity.commit))
+    if (!matched) {
+      throw new Error(`Build identity mismatch at ${actualOrigin}: expected "${expectedBuild}", got ${formatBuildLabel(identity)}`)
+    }
+  }
+
+  if (previousBuild) {
+    const sameId = previousBuild.buildId === identity.buildId
+    const sameVersion = previousBuild.version === identity.version
+    const sameCommit = previousBuild.commit === identity.commit
+    const sameScripts = (previousBuild.entryScripts ?? []).join(',') === identity.entryScripts.join(',')
+    if (!sameId || !sameVersion || !sameCommit || !sameScripts) {
+      throw new Error(`Build changed between rounds at ${actualOrigin}: round 0 had ${formatBuildLabel(previousBuild)}, now ${formatBuildLabel(identity)}`)
+    }
+  }
+
+  return identity
+}
+
+/** The scene's address on this arm's build; the arm's own switches stay. */
+export function sceneURL(arm, scene, round, now = Date.now()) {
+  const u = new URL(arm.url)
+  const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, String(v)) }
+  set('planet', scene.planet); set('seed', scene.seed); set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
+  u.searchParams.set('room', `bench-${arm.name}-${round}-${now.toString(36)}`)
+  return u.href
+}
+
+/** ABBA ordering: even rounds run arms forward, odd rounds reverse them so linear drift cancels. */
+export function armOrderForRound(arms, round) {
+  return round % 2 ? [...arms].reverse() : [...arms]
+}
+
+export const median = a => { a = a.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null }
+export const quantile = (a, f) => { a = a.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * f))] : null }
+const r2 = v => v == null ? null : +v.toFixed(2)
+
+/** One block's figures from its frames. fps counts frames over wall time on the measured steps. */
+export function summarize(b) {
+  const ms = b.frames.map(f => f.ms)
+  return {
+    fps: r2(b.frames.length / (b.wallMs / 1000)),
+    frameMs: r2(median(ms)),
+    p95: r2(quantile(ms, 0.95)),
+    gpuMs: r2(median(b.frames.map(f => f.gpu))),
+    physMs: r2(median(b.frames.map(f => f.phys))),
+    calls: median(b.frames.map(f => f.calls)),
+    simLostMs: Math.round(b.wallMs - b.ticks * 20),
+    end: b.end,
+    upY: b.upY,
+    dom: b.dom,
+  }
+}
+
+export function groupSummary(rows, toggles = []) {
+  const keyOf = r => toggles.length ? `${r.toggle}:${r.state}` : r.arm
+  const groups = new Map()
+  for (const r of rows) {
+    const k = `L${r.level} ${keyOf(r)}`
+    if (!groups.has(k)) groups.set(k, [])
+    groups.get(k).push(r)
+  }
+  return groups
+}
+
+export function formatSummary(groups, { sceneName, blocks, rounds, android = false, thermalStart = null, thermalEnd = null }) {
+  const lines = [
+    `summary (${sceneName}; median [min..max] of ${blocks} blocks x ${rounds} rounds)${android ? `; thermal ${JSON.stringify(thermalStart)} -> ${JSON.stringify(thermalEnd)}` : ''}`,
+  ]
+  for (const [k, g] of groups) {
+    const col = key => {
+      const v = g.map(r => r[key]).filter(Number.isFinite)
+      return v.length ? `${r2(median(v))} [${r2(Math.min(...v))}..${r2(Math.max(...v))}]` : '-'
+    }
+    lines.push([k.padEnd(26), 'fps', col('fps').padEnd(22), 'frame', col('frameMs').padEnd(22), 'p95', col('p95').padEnd(22), 'gpu', col('gpuMs').padEnd(22), 'phys', col('physMs')].join(' '))
+  }
+  return lines.join('\n')
+}
+
+// ---------------------------------------------------------------------------------------------
 // In the page. These run through page.evaluate and must not close over anything here.
+
+/** Read loaded origin, /build.json, compiled diagnostic build fields, entry scripts, and native shell version. */
+async function rigBuildInfo() {
+  let buildJson = null
+  let buildJsonStatus = null
+  try {
+    const res = await fetch('/build.json', { cache: 'no-store' })
+    buildJsonStatus = res.status
+    if (res.ok) {
+      const parsed = await res.json()
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) buildJson = parsed
+    }
+  } catch { buildJson = null }
+  let diagnosticText = null
+  try {
+    diagnosticText = window.mira?.shell?.performanceSource?.diagnosticReport?.() ?? null
+  } catch { diagnosticText = null }
+  const entryScripts = [...document.querySelectorAll('script[src]')]
+    .map(s => {
+      try { return new URL(s.getAttribute('src'), location.href).pathname } catch { return s.getAttribute('src') }
+    })
+    .filter(Boolean)
+  let nativeVersion = null
+  try {
+    if (typeof window.MiraNative?.version === 'function') nativeVersion = String(window.MiraNative.version())
+  } catch { nativeVersion = null }
+  return { href: location.href, origin: location.origin, buildJson, buildJsonStatus, diagnosticText, entryScripts, nativeVersion }
+}
 
 /** Once per load: fixed clock, cast and level control, the recorder and the step driver. */
 function rigInstall(scene) {
@@ -231,220 +742,347 @@ async function rigBlock(scene) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// On this machine.
+// CLI runtime.
 
-const args = process.argv.slice(2)
-const flag = name => args.includes(`--${name}`)
-const opt = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback }
-const opts = name => args.flatMap((a, i) => a === `--${name}` ? [args[i + 1]] : [])
+const USAGE = `Usage: node tools/device-bench.mjs [options]
+  --list                       List scenes and feature toggles
+  --scene NAME                 Scene name (default: alpine-drive)
+  --levels CSV                 Graphics levels 0..5 (default: 3)
+  --rounds N                   ABBA rounds (default: 2)
+  --blocks N                   Measured blocks per load (default: 2)
+  --steps N                    Physics steps per block at 50 Hz (default: 300)
+  --dir PATH                   Serve a controlled built/frozen checkout via serve-stable.mjs
+  --channel production|beta    Channel for --dir / dir: builds (default: production)
+  --arm SPEC                   Repeatable: name[@target]=URL or name[@target]=dir:PATH
+  --url URL                    Single URL when --arm and --dir are omitted (default: http://localhost:5186/)
+  --expect-build SPEC          Repeatable: BUILD_ID or armName=BUILD_ID (matches build.json id/version/commit)
+  --target TARGET              desktop | android-chrome | android-webview (default: desktop)
+  --serial SERIAL              adb device serial
+  --webview-package PKG        Explicit debuggable Android package (default: auto-selects ${DEFAULT_DEBUG_WEBVIEW_PACKAGES.join(', ')})
+  --webview-extras ARGS        Intent extras passed to android-webview (forces fresh process)
+  --room-port PORT             Local room server port to reverse onto Android
+  --cool N                     Wait before each Android load until thermal status <= N
+  --toggle CSV                 Within-load paired feature toggles
+  --pre arm=JS / --undo arm=JS Pre-reload / teardown scripts per arm
+  --trace                      Collect per-thread CDP toplevel trace busy ms/s
+  --headless                   Run desktop Chrome headless
+  --no-gpu-timer               Disable WebGPU timestamp queries
+  --width PX / --height PX     Desktop viewport size (default: 1280x720)
+  --out PATH                   JSONL output file (default: /tmp/mira-device-bench.jsonl)`
 
-if (flag('list')) {
-  for (const [name, s] of Object.entries(SCENES)) console.log(name.padEnd(20), s.note)
-  console.log('\ntoggles:', Object.keys(FEATURES).join(' '))
-  process.exit(0)
-}
-const sceneName = opt('scene', 'alpine-drive'), base = SCENES[sceneName]
-if (!base) throw new Error(`unknown scene ${sceneName}; --list shows them`)
-const scene = { ...base, gpuTimer: !flag('no-gpu-timer'), steps: { settle: SETTLE_STEPS, steps: Number(opt('steps', MEASURE_STEPS)), weave: WEAVE, period: WEAVE_PERIOD_STEPS } }
-const levels = opt('levels', '3').split(',').map(Number)
-const rounds = Number(opt('rounds', 2)), blocks = Number(opt('blocks', 2))
-const out = opt('out', '/tmp/mira-device-bench.jsonl')
-const defaultTarget = opt('target', 'desktop'), serial = opt('serial', null)
-const trace = flag('trace'), headless = flag('headless')
-const webviewPackage = opt('webview-package', 'cc.mira.app')
-const webviewExtras = (opt('webview-extras', '') || '').split(/\s+/).filter(Boolean)
-const arms = (opts('arm').length ? opts('arm') : [`run=${opt('url', 'http://localhost:5186/')}`]).map(spec => {
-  const eq = spec.indexOf('='), head = spec.slice(0, eq), [name, target = defaultTarget] = head.split('@')
-  return { name, target, url: spec.slice(eq + 1) }
-})
-const scripts = name => Object.fromEntries(opts(name).map(spec => { const eq = spec.indexOf('='); return [spec.slice(0, eq), spec.slice(eq + 1)] }))
-const pre = scripts('pre'), undo = scripts('undo')
-const toggles = (opt('toggle', '') || '').split(',').filter(Boolean)
-for (const t of toggles) if (!FEATURES[t]) throw new Error(`unknown toggle ${t}; --list shows them`)
-
-const adb = (...a) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ...a], { encoding: 'utf8', timeout: 30000 })
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-/**
- * Thermal status (0 cool to 3 and up, skin thresholds about 38, 40, 42, 45 C on the Fold8) and the
- * GPU clock cap. The cap is the number that matters: past status 1 the Fold8 holds the Adreno to
- * 461 MHz, and GPU time at High doubles while nothing in the page changed.
- */
-function thermal() {
-  try {
-    const t = adb('shell', 'dumpsys thermalservice | grep -m1 "Thermal Status"; dumpsys thermalservice | grep -m1 "mName=SKIN"; echo gpu=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null); echo cpu=$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq 2>/dev/null)')
-    // The status is coarse: inside status 3 the GPU cap swung from 222 to 578 MHz in one run. The caps are the state.
-    return { status: Number(/Status: (\d)/.exec(t)?.[1]), skin: Number(/mValue=([\d.]+)/.exec(t)?.[1]), gpuMaxMHz: Math.round(Number(/gpu=(\d+)/.exec(t)?.[1] ?? 0) / 1e6) || null, cpuMaxMHz: Math.round(Number(/cpu=(\d+)/.exec(t)?.[1] ?? 0) / 1e3) || null }
-  } catch { return null }
-}
-const coolTo = opt('cool', null) == null ? null : Number(opt('cool'))
-/** Wait, screen on and page blank, until the phone has cooled to the asked status. */
-async function cool() {
-  if (coolTo == null) return
-  const t0 = Date.now()
-  for (;;) {
-    const t = thermal()
-    if (!t || t.status <= coolTo) { if (Date.now() - t0 > 2000) console.log(`cooled to ${JSON.stringify(t)} in ${Math.round((Date.now() - t0) / 1000)} s`); return }
-    if (Date.now() - t0 > 15 * 60000) { console.log(`still ${JSON.stringify(t)} after 15 min; going on`); return }
-    await sleep(10000)
+
+async function main() {
+  const config = parseArgs(process.argv.slice(2))
+  if (config.help) {
+    console.log(USAGE)
+    return
   }
-}
-/** The app's port onto the phone, so localhost there is this machine and a secure context. */
-function reverse(url) {
-  const u = new URL(url)
-  if (!/^(localhost|127\.0\.0\.1)$/.test(u.hostname)) return
-  // The app's port, and the room server's: a local build reaches the room at its own port, and
-  // the page waits in the lobby (never host, never playing) until that socket connects.
-  for (const port of new Set([u.port || '80', opt('room-port', '8797')])) adb('reverse', `tcp:${port}`, `tcp:${port}`)
-}
-
-let desktop = null
-/** A page for one load on the arm's target, and how to close it. */
-async function open(arm) {
-  if (arm.target === 'desktop') {
-    desktop ??= await chromium.launch({ channel: 'chrome', headless, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })
-    const context = await desktop.newContext({ viewport: { width: Number(opt('width', 1280)), height: Number(opt('height', 720)) } })
-    return { page: await context.newPage(), close: () => context.close() }
+  if (config.list) {
+    for (const [name, s] of Object.entries(SCENES)) console.log(name.padEnd(20), s.note)
+    console.log('\ntoggles:', Object.keys(FEATURES).join(' '))
+    return
   }
-  reverse(arm.url)
-  let port
-  if (arm.target === 'android-chrome') {
-    adb('forward', 'tcp:9333', 'localabstract:chrome_devtools_remote'); port = 9333
-    adb('shell', 'am', 'start', '-n', 'com.android.chrome/com.google.android.apps.chrome.Main'); await sleep(2500)
-  } else if (arm.target === 'android-webview') {
-    // Intent extras (--webview-extras "--ez sustained true") only reach a fresh process, so the app
-    // is stopped first when any are given; otherwise the running instance is reused.
-    if (webviewExtras.length) { adb('shell', 'am', 'force-stop', webviewPackage); await sleep(1000) }
-    adb('shell', 'am', 'start', '-n', `${webviewPackage}/cc.mira.app.MainActivity`, '--es', 'url', 'about:blank', '-f', '0x20000', ...webviewExtras); await sleep(3000)
-    const pid = adb('shell', 'pidof', webviewPackage).trim().split(/\s+/)[0]
-    if (!pid) throw new Error(`${webviewPackage} is not running; build and install tools/android-webview first`)
-    adb('forward', 'tcp:9334', `localabstract:webview_devtools_remote_${pid}`); port = 9334
-  } else throw new Error(`unknown target ${arm.target}`)
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const pages = browser.contexts().flatMap(c => c.pages())
-  const page = arm.target === 'android-webview' ? pages[0] : (pages.find(p => /localhost|about:blank/.test(p.url())) ?? await browser.contexts()[0].newPage())
-  if (arm.target === 'android-chrome') await page.bringToFront()
-  return { page, close: async () => { await page.goto('about:blank').catch(() => {}); await browser.close().catch(() => {}) } }
-}
 
-/** The scene's address on this arm's build; the arm's own switches stay. */
-function sceneURL(arm, round) {
-  const u = new URL(arm.url)
-  const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, v) }
-  set('planet', scene.planet); set('seed', scene.seed); set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
-  u.searchParams.set('room', `bench-${arm.name}-${round}-${Date.now().toString(36)}`)
-  return u.href
-}
+  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, roomPort, channel, webviewPackage, webviewExtras, pre, undo, toggles } = config
+  const adb = (...a) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ...a], { encoding: 'utf8', timeout: 30000 })
+  const reversedPorts = new Set()
+  const forwardedPorts = new Set()
+  const localServers = []
+  let desktop = null
 
-/** Per-thread busy time (ms per s) from a 'toplevel' trace over the block. */
-async function traced(page, fn) {
-  if (!trace) return { result: await fn(), threads: null }
-  const cdp = await page.context().newCDPSession(page)
-  const events = [], onData = e => events.push(...e.value)
-  cdp.on('Tracing.dataCollected', onData)
-  const done = new Promise(r => cdp.once('Tracing.tracingComplete', r))
-  await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['toplevel', '__metadata'], excludedCategories: ['*'] } })
-  const result = await fn()
-  await cdp.send('Tracing.end'); await done; cdp.off('Tracing.dataCollected', onData); await cdp.detach().catch(() => {})
-  const names = new Map(); for (const e of events) if (e.ph === 'M' && e.name === 'thread_name') names.set(`${e.pid}:${e.tid}`, e.args.name)
-  const busy = {}; for (const e of events) if (e.ph === 'X' && e.name === 'ThreadControllerImpl::RunTask' && e.dur) { const k = names.get(`${e.pid}:${e.tid}`) ?? 'other'; busy[k] = (busy[k] ?? 0) + e.dur / 1000 }
-  const sec = result.wallMs / 1000, per = k => busy[k] != null ? Math.round(busy[k] / sec) : null
-  return { result, threads: { main: per('CrRendererMain'), gpuMain: per('CrGpuMain'), compositorGpu: per('CompositorGpuThread'), viz: per('VizCompositorThread'), audio: per('Realtime AudioWorklet thread') ?? per('AudioOutputDevice') } }
-}
-
-const median = a => { a = a.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null }
-const quantile = (a, f) => { a = a.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * f))] : null }
-const r2 = v => v == null ? null : +v.toFixed(2)
-/** One block's figures from its frames. fps counts frames over wall time on the measured steps. */
-function summarize(b) {
-  const ms = b.frames.map(f => f.ms)
-  return { fps: r2(b.frames.length / (b.wallMs / 1000)), frameMs: r2(median(ms)), p95: r2(quantile(ms, 0.95)), gpuMs: r2(median(b.frames.map(f => f.gpu))), physMs: r2(median(b.frames.map(f => f.phys))),
-    calls: median(b.frames.map(f => f.calls)), simLostMs: Math.round(b.wallMs - b.ticks * 20), end: b.end, upY: b.upY, dom: b.dom }
-}
-
-async function block(page, meta) {
-  const { result, threads } = await traced(page, () => page.evaluate(rigBlock, scene))
-  const row = { ...meta, ...summarize(result), threads, thermal: meta.target === 'desktop' ? null : thermal(), at: new Date().toISOString() }
-  appendFileSync(out, JSON.stringify(row) + '\n')
-  console.log([meta.arm, meta.toggle ? `${meta.toggle}:${meta.state}` : '', `L${meta.level}`, `fps ${row.fps}`, `frame ${row.frameMs}/${row.p95}`, `gpu ${row.gpuMs}`, `phys ${row.physMs}`,
-    threads ? `main ${threads.main} audio ${threads.audio}` : '', row.thermal ? `therm ${row.thermal.status} gpu${row.thermal.gpuMaxMHz} cpu${row.thermal.cpuMaxMHz}` : '', `end ${row.end.join(',')} up ${row.upY}`].filter(Boolean).join('  '))
-  return row
-}
-
-/**
- * Sound needs a gesture (audio/unlock.ts listens for keydown among others), and a page driven over
- * DevTools does not always get one: some loads ran with no AudioContext at all, which makes the
- * audio rows meaningless. A key the game does not bind, sent as a real input event, then the
- * audio's own unlock.
- */
-async function unlockAudio(page) {
-  const running = () => page.evaluate(() => window.mira?.audio?.context?.state === 'running')
-  if (await running()) return
-  await page.keyboard.press('Numpad5').catch(() => {})
-  await page.evaluate(() => { void window.mira?.audio?.unlock?.() }).catch(() => {})
-  await page.waitForFunction(() => window.mira?.audio?.context?.state === 'running', null, { timeout: 8000 }).catch(() => {})
-  if (!(await running())) console.log('audio did not start on this load; its audio rows are not valid')
-}
-
-/** Load the scene on an arm, install the rig, and run `body` at each level. */
-async function withLoad(arm, round, body) {
-  if (arm.target !== 'desktop') await cool()
-  const { page, close } = await open(arm)
-  try {
-    const errors = []; page.on('pageerror', e => errors.push(e.message))
-    const t0 = Date.now()
-    const ready = () => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.miraNet?.isHost && window.mira.game.tick > 30, null, { timeout: 240000 })
-    await page.goto(sceneURL(arm, round), { timeout: 120000 }); await ready()
-    if (pre[arm.name]) { await page.evaluate(code => { new Function('S', code)(window.mira) }, pre[arm.name]); await page.reload({ timeout: 120000 }); await ready() }
-    await unlockAudio(page)
-    const info = { ...(await page.evaluate(rigInstall, scene)), bootMs: Date.now() - t0 }
-    if (scene.bots) info.bots = await page.evaluate(rigCrowd, scene)
-    for (const level of levels) {
-      const lv = await page.evaluate(rigLevel, level)
-      await body(page, { ...info, ...lv, level })
+  const cleanup = async () => {
+    for (const port of [...forwardedPorts]) {
+      forwardedPorts.delete(port)
+      try { adb('forward', '--remove', `tcp:${port}`) } catch {}
     }
-    if (errors.length) console.log('page errors:', errors.slice(0, 3).join(' | '))
-  } finally {
-    if (undo[arm.name]) await page.evaluate(code => { new Function('S', code)(window.mira) }, undo[arm.name]).catch(e => console.log('undo failed:', String(e).split('\n')[0]))
-    await close()
+    for (const port of [...reversedPorts]) {
+      reversedPorts.delete(port)
+      try { adb('reverse', '--remove', `tcp:${port}`) } catch {}
+    }
+    while (localServers.length) {
+      const srv = localServers.pop()
+      await srv.close().catch(() => {})
+    }
+    if (desktop) {
+      const d = desktop; desktop = null
+      await d.close().catch(() => {})
+    }
   }
-}
 
-const rows = []
-const android = arms.some(a => a.target !== 'desktop')
-const t0 = android ? thermal() : null
-console.log(`scene ${sceneName}: ${scene.note}`)
-if (toggles.length) {
-  for (let round = 0; round < rounds; round++) {
-    await withLoad(arms[0], round, async (page, info) => {
-      for (const toggle of toggles) {
-        const f = FEATURES[toggle]
-        await page.evaluate(ids => { window.__base = Object.fromEntries((ids ?? []).map(id => [id, window.mira.params.get(id)?.value])) }, f.ids)
-        for (const state of ['base', 'off', 'base', 'off', 'base']) {
-          await page.evaluate(code => { const S = window.mira; new Function('S', code)(S) }, state === 'off' ? f.off : f.on)
-          for (let i = 0; i < blocks; i++) rows.push(await block(page, { scene: sceneName, arm: arms[0].name, target: arms[0].target, round, level: info.level, toggle, state, pixelRatio: info.pixelRatio, canvas: info.canvas, audioState: info.audioState }))
+  const onSignal = () => { void cleanup().finally(() => process.exit(130)) }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
+
+  try {
+    // Prepare controlled local build arms (one shared server per unique directory path).
+    const servedDirs = new Map()
+    const arms = []
+    for (const arm of config.arms) {
+      if (!arm.dir) {
+        arms.push({ ...arm, localBuild: null })
+        continue
+      }
+      let entry = servedDirs.get(arm.dir)
+      if (!entry) {
+        const localBuild = await identifyLocalBuild(arm.dir)
+        const app = await serveStable({ dir: arm.dir, port: 0, channel })
+        localServers.push(app)
+        const port = app.server.address().port
+        entry = { localBuild, url: `http://localhost:${port}/` }
+        servedDirs.set(arm.dir, entry)
+        console.log(`serving controlled build ${arm.dir} at ${entry.url} (index ${localBuild.indexSha256.slice(0, 12)}${localBuild.release?.id ? `, id ${localBuild.release.id}` : ''}${localBuild.release?.version ? `, ${localBuild.release.version}` : ''})`)
+      }
+      arms.push({ ...arm, url: entry.url, localBuild: entry.localBuild })
+    }
+
+    // Resolve and verify the debuggable Android WebView package once up front if any arm uses it.
+    let resolvedWebview = null
+    if (arms.some(a => a.target === 'android-webview')) {
+      const inspectPackage = pkg => {
+        try { return parsePackageDump(adb('shell', 'dumpsys', 'package', pkg), pkg) }
+        catch { return { packageName: pkg, installed: false, debuggable: false, versionName: null, versionCode: null } }
+      }
+      resolvedWebview = resolveWebviewPackage({ requested: webviewPackage, inspectPackage })
+      console.log(`android-webview package: ${resolvedWebview.packageName} (debuggable, v${resolvedWebview.versionName ?? '?'})`)
+    }
+
+    /**
+     * Thermal status (0 cool to 3 and up, skin thresholds about 38, 40, 42, 45 C on the Fold8) and the
+     * GPU clock cap. The cap is the number that matters: past status 1 the Fold8 holds the Adreno to
+     * 461 MHz, and GPU time at High doubles while nothing in the page changed.
+     */
+    function thermal() {
+      try {
+        const t = adb('shell', 'dumpsys thermalservice | grep -m1 "Thermal Status"; dumpsys thermalservice | grep -m1 "mName=SKIN"; echo gpu=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null); echo cpu=$(cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq 2>/dev/null)')
+        return parseThermalOutput(t)
+      } catch { return null }
+    }
+
+    /** Wait, screen on and page blank, until the phone has cooled to the asked status. */
+    async function cool() {
+      if (coolTo == null) return
+      const t0 = Date.now()
+      for (;;) {
+        const t = thermal()
+        if (!t || t.status == null || t.status <= coolTo) {
+          if (Date.now() - t0 > 2000) console.log(`cooled to ${JSON.stringify(t)} in ${Math.round((Date.now() - t0) / 1000)} s`)
+          return
+        }
+        if (Date.now() - t0 > 15 * 60000) { console.log(`still ${JSON.stringify(t)} after 15 min; going on`); return }
+        await sleep(10000)
+      }
+    }
+
+    /** The app's port onto the phone, so localhost there is this machine and a secure context. */
+    function reverse(arm) {
+      const u = new URL(arm.url)
+      if (!/^(localhost|127\.0\.0\.1)$/.test(u.hostname)) return
+      const ports = new Set([u.port || '80'])
+      // Controlled --dir builds serve /ws on the same port; external dev URLs default room port to 8797.
+      const extraRoomPort = roomPort ?? (arm.dir ? null : '8797')
+      if (extraRoomPort) ports.add(extraRoomPort)
+      for (const port of ports) {
+        adb('reverse', `tcp:${port}`, `tcp:${port}`)
+        reversedPorts.add(port)
+      }
+    }
+
+    async function waitForWebviewSocket(pkg) {
+      const deadline = Date.now() + 12000
+      let pid = ''
+      while (Date.now() < deadline) {
+        pid = adb('shell', 'pidof', pkg).trim().split(/\s+/)[0]
+        if (pid) {
+          const sockets = adb('shell', 'cat', '/proc/net/unix')
+          if (sockets.includes(`webview_devtools_remote_${pid}`)) return pid
+        }
+        await sleep(300)
+      }
+      if (!pid) throw new Error(`${pkg} is not running after launch; verify the debug APK is installed`)
+      throw new Error(`WebView DevTools socket webview_devtools_remote_${pid} did not appear for ${pkg}. Confirm ${pkg} is a debug build with WebView debugging enabled.`)
+    }
+
+    /** A page for one load on the arm's target, and how to close it. */
+    async function open(arm) {
+      if (arm.target === 'desktop') {
+        desktop ??= await chromium.launch({ channel: 'chrome', headless, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })
+        const context = await desktop.newContext({ viewport: { width, height } })
+        return { page: await context.newPage(), close: () => context.close() }
+      }
+      reverse(arm)
+      let port
+      if (arm.target === 'android-chrome') {
+        adb('forward', 'tcp:9333', 'localabstract:chrome_devtools_remote'); forwardedPorts.add('9333'); port = 9333
+        adb('shell', 'am', 'start', '-n', 'com.android.chrome/com.google.android.apps.chrome.Main'); await sleep(2500)
+      } else if (arm.target === 'android-webview') {
+        const pkg = resolvedWebview.packageName
+        // Intent extras (--webview-extras "--ez sustained true") only reach a fresh process, so the app
+        // is stopped first when any are given; otherwise the running instance is reused.
+        if (webviewExtras.length) { adb('shell', 'am', 'force-stop', pkg); await sleep(1000) }
+        adb('shell', 'am', 'start', '-n', `${pkg}/${MAIN_ACTIVITY}`, '-f', '0x20000', ...webviewExtras)
+        const pid = await waitForWebviewSocket(pkg)
+        adb('forward', 'tcp:9334', `localabstract:webview_devtools_remote_${pid}`); forwardedPorts.add('9334'); port = 9334
+      } else throw new Error(`unknown target ${arm.target}`)
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+      const pages = browser.contexts().flatMap(c => c.pages())
+      const page = arm.target === 'android-webview' ? pages[0] : (pages.find(p => /localhost|about:blank/.test(p.url())) ?? await browser.contexts()[0].newPage())
+      if (!page) throw new Error(`No inspectable page found on ${arm.target} (CDP port ${port})`)
+      if (arm.target === 'android-chrome') await page.bringToFront()
+      return { page, close: async () => { await page.goto('about:blank').catch(() => {}); await browser.close().catch(() => {}) } }
+    }
+
+    /** Per-thread busy time (ms per s) from a 'toplevel' trace over the block. */
+    async function traced(page, fn) {
+      if (!trace) return { result: await fn(), threads: null }
+      const cdp = await page.context().newCDPSession(page)
+      const events = [], onData = e => events.push(...e.value)
+      cdp.on('Tracing.dataCollected', onData)
+      const done = new Promise(r => cdp.once('Tracing.tracingComplete', r))
+      await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['toplevel', '__metadata'], excludedCategories: ['*'] } })
+      const result = await fn()
+      await cdp.send('Tracing.end'); await done; cdp.off('Tracing.dataCollected', onData); await cdp.detach().catch(() => {})
+      const names = new Map(); for (const e of events) if (e.ph === 'M' && e.name === 'thread_name') names.set(`${e.pid}:${e.tid}`, e.args.name)
+      const busy = {}; for (const e of events) if (e.ph === 'X' && e.name === 'ThreadControllerImpl::RunTask' && e.dur) { const k = names.get(`${e.pid}:${e.tid}`) ?? 'other'; busy[k] = (busy[k] ?? 0) + e.dur / 1000 }
+      const sec = result.wallMs / 1000, per = k => busy[k] != null ? Math.round(busy[k] / sec) : null
+      return { result, threads: { main: per('CrRendererMain'), gpuMain: per('CrGpuMain'), compositorGpu: per('CompositorGpuThread'), viz: per('VizCompositorThread'), audio: per('Realtime AudioWorklet thread') ?? per('AudioOutputDevice') } }
+    }
+
+    async function block(page, meta) {
+      const { result, threads } = await traced(page, () => page.evaluate(rigBlock, scene))
+      const row = { ...meta, ...summarize(result), threads, thermal: meta.target === 'desktop' ? null : thermal(), at: new Date().toISOString() }
+      appendFileSync(out, JSON.stringify(row) + '\n')
+      console.log([meta.arm, meta.toggle ? `${meta.toggle}:${meta.state}` : '', `L${meta.level}`, `fps ${row.fps}`, `frame ${row.frameMs}/${row.p95}`, `gpu ${row.gpuMs}`, `phys ${row.physMs}`,
+        threads ? `main ${threads.main} audio ${threads.audio}` : '', row.thermal ? `therm ${row.thermal.status} gpu${row.thermal.gpuMaxMHz} cpu${row.thermal.cpuMaxMHz}` : '', `end ${row.end.join(',')} up ${row.upY}`].filter(Boolean).join('  '))
+      return row
+    }
+
+    /**
+     * Sound needs a gesture (audio/unlock.ts listens for keydown among others), and a page driven over
+     * DevTools does not always get one: some loads ran with no AudioContext at all, which makes the
+     * audio rows meaningless. A key the game does not bind, sent as a real input event, then the
+     * audio's own unlock.
+     */
+    async function unlockAudio(page) {
+      const running = () => page.evaluate(() => window.mira?.audio?.context?.state === 'running')
+      if (await running()) return
+      await page.keyboard.press('Numpad5').catch(() => {})
+      await page.evaluate(() => { void window.mira?.audio?.unlock?.() }).catch(() => {})
+      await page.waitForFunction(() => window.mira?.audio?.context?.state === 'running', null, { timeout: 8000 }).catch(() => {})
+      if (!(await running())) console.log('audio did not start on this load; its audio rows are not valid')
+    }
+
+    // Track each arm's verified build identity from round 0 so later rounds cannot silently drift.
+    const verifiedByArm = new Map()
+
+    /** Load the scene on an arm, verify origin and build identity, install the rig, and run `body` at each level. */
+    async function withLoad(arm, round, body) {
+      if (arm.target !== 'desktop') await cool()
+      const { page, close } = await open(arm)
+      try {
+        const errors = []; page.on('pageerror', e => errors.push(e.message))
+        const t0 = Date.now()
+        const targetUrl = sceneURL(arm, scene, round)
+        const expectedOrigin = new URL(targetUrl).origin
+        const ready = () => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.miraNet?.isHost && window.mira.game.tick > 30, null, { timeout: 240000 })
+        try {
+          await page.goto(targetUrl, { timeout: 120000 })
+        } catch (err) {
+          if (arm.target === 'android-webview' && /ERR_CLEARTEXT_NOT_PERMITTED/i.test(String(err))) {
+            throw new Error(`Android WebView blocked cleartext HTTP to ${expectedOrigin} (ERR_CLEARTEXT_NOT_PERMITTED). Rebuild and reinstall the debug APK so tools/android-webview/app/src/debug/res/xml/network_security_config.xml is included.`)
+          }
+          throw err
+        }
+        await ready()
+        if (pre[arm.name]) { await page.evaluate(code => { new Function('S', code)(window.mira) }, pre[arm.name]); await page.reload({ timeout: 120000 }); await ready() }
+
+        const actualBuild = await page.evaluate(rigBuildInfo)
+        const build = verifyLoadedBuild({
+          expectedOrigin,
+          expectedBuild: arm.expectedBuild,
+          expectedLocalBuild: arm.localBuild,
+          previousBuild: verifiedByArm.get(arm.name) ?? null,
+          actual: actualBuild,
+        })
+        if (!verifiedByArm.has(arm.name)) {
+          verifiedByArm.set(arm.name, build)
+          console.log(`verified ${arm.name}@${arm.target}: origin=${build.origin} ${formatBuildLabel(build)}${build.nativeVersion ? ` native="${build.nativeVersion}"` : ''}`)
+        }
+
+        await unlockAudio(page)
+        const info = {
+          ...(await page.evaluate(rigInstall, scene)),
+          bootMs: Date.now() - t0,
+          loadedOrigin: build.origin,
+          buildId: build.buildId,
+          buildVersion: build.version,
+          buildCommit: build.commit,
+          nativeVersion: build.nativeVersion,
+          webviewPackage: arm.target === 'android-webview' ? resolvedWebview?.packageName ?? null : null,
+        }
+        if (scene.bots) info.bots = await page.evaluate(rigCrowd, scene)
+        for (const level of levels) {
+          const lv = await page.evaluate(rigLevel, level)
+          await body(page, { ...info, ...lv, level })
+        }
+        if (errors.length) console.log('page errors:', errors.slice(0, 3).join(' | '))
+      } finally {
+        if (undo[arm.name]) await page.evaluate(code => { new Function('S', code)(window.mira) }, undo[arm.name]).catch(e => console.log('undo failed:', String(e).split('\n')[0]))
+        await close()
+      }
+    }
+
+    const rows = []
+    const android = arms.some(a => a.target !== 'desktop')
+    const t0 = android ? thermal() : null
+    console.log(`scene ${sceneName}: ${scene.note}`)
+    if (toggles.length) {
+      for (let round = 0; round < rounds; round++) {
+        await withLoad(arms[0], round, async (page, info) => {
+          for (const toggle of toggles) {
+            const f = FEATURES[toggle]
+            await page.evaluate(ids => { window.__base = Object.fromEntries((ids ?? []).map(id => [id, window.mira.params.get(id)?.value])) }, f.ids)
+            for (const state of ['base', 'off', 'base', 'off', 'base']) {
+              await page.evaluate(code => { const S = window.mira; new Function('S', code)(S) }, state === 'off' ? f.off : f.on)
+              for (let i = 0; i < blocks; i++) rows.push(await block(page, {
+                scene: sceneName, arm: arms[0].name, target: arms[0].target, round, level: info.level, toggle, state,
+                pixelRatio: info.pixelRatio, canvas: info.canvas, audioState: info.audioState,
+                loadedOrigin: info.loadedOrigin, buildId: info.buildId, buildVersion: info.buildVersion, buildCommit: info.buildCommit,
+                nativeVersion: info.nativeVersion, webviewPackage: info.webviewPackage,
+              }))
+            }
+          }
+        })
+      }
+    } else {
+      for (let round = 0; round < rounds; round++) {
+        for (const arm of armOrderForRound(arms, round)) {
+          await withLoad(arm, round, async (page, info) => {
+            for (let i = 0; i < blocks; i++) rows.push(await block(page, {
+              scene: sceneName, arm: arm.name, target: arm.target, round, level: info.level,
+              pixelRatio: info.pixelRatio, canvas: info.canvas, stallMs: info.stallMs, bootMs: info.bootMs,
+              audioHz: info.audioHz, audioState: info.audioState,
+              loadedOrigin: info.loadedOrigin, buildId: info.buildId, buildVersion: info.buildVersion, buildCommit: info.buildCommit,
+              nativeVersion: info.nativeVersion, webviewPackage: info.webviewPackage,
+            }))
+          })
         }
       }
-    })
-  }
-} else {
-  for (let round = 0; round < rounds; round++) {
-    // ABBA: the order flips every round, so linear drift cancels between two arms.
-    for (const arm of round % 2 ? [...arms].reverse() : arms) {
-      await withLoad(arm, round, async (page, info) => {
-        for (let i = 0; i < blocks; i++) rows.push(await block(page, { scene: sceneName, arm: arm.name, target: arm.target, round, level: info.level, pixelRatio: info.pixelRatio, canvas: info.canvas, stallMs: info.stallMs, bootMs: info.bootMs, audioHz: info.audioHz, audioState: info.audioState }))
-      })
     }
+
+    const groups = groupSummary(rows, toggles)
+    console.log('\n' + formatSummary(groups, { sceneName, blocks, rounds, android, thermalStart: t0, thermalEnd: android ? thermal() : null }))
+  } finally {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+    await cleanup()
   }
 }
 
-// Summary: per level, per arm (or toggle state): median and min..max of the block figures.
-const keyOf = r => toggles.length ? `${r.toggle}:${r.state}` : r.arm
-const groups = new Map()
-for (const r of rows) { const k = `L${r.level} ${keyOf(r)}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r) }
-console.log(`\nsummary (${sceneName}; median [min..max] of ${blocks} blocks x ${rounds} rounds)${android ? `; thermal ${JSON.stringify(t0)} -> ${JSON.stringify(thermal())}` : ''}`)
-for (const [k, g] of groups) {
-  const col = key => { const v = g.map(r => r[key]).filter(Number.isFinite); return v.length ? `${r2(median(v))} [${r2(Math.min(...v))}..${r2(Math.max(...v))}]` : '-' }
-  console.log(k.padEnd(26), 'fps', col('fps').padEnd(22), 'frame', col('frameMs').padEnd(22), 'p95', col('p95').padEnd(22), 'gpu', col('gpuMs').padEnd(22), 'phys', col('physMs'))
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+if (isMain) {
+  main().catch(err => {
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exit(1)
+  })
 }
-await desktop?.close()
-process.exit(0)

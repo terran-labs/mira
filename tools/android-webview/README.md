@@ -16,6 +16,16 @@ Choose `prod`, `beta` or `all`. Without a version the script uses the nearest re
 
 Local release variants use the local debug certificate unless you export `MIRA_ANDROID_KEYSTORE_PATH` (absolute path), `MIRA_ANDROID_KEYSTORE_PASSWORD`, `MIRA_ANDROID_KEY_ALIAS` and `MIRA_ANDROID_KEY_PASSWORD`. Android requires the same certificate for an in-place upgrade. Replacing a debug installation with the distributed APK requires uninstalling it and loses its app data.
 
+## Debug benchmark APK
+
+Signed release APKs (`cc.mira.app` and `cc.mira.beta`) disable WebView debugging and block all cleartext traffic. To benchmark a controlled web build over `adb reverse` with `tools/device-bench.mjs --target android-webview` without replacing the signed player apps, install a side-by-side debug build using `miraAppIdSuffix`:
+
+    cd tools/android-webview
+    ./gradlew -PmiraVersion=26.12.2008 -PmiraVersionCode=26122008 -PmiraAppIdSuffix=.dev assembleBetaDebug
+    adb install -r app/build/outputs/apk/beta/debug/app-beta-debug.apk
+
+This installs `cc.mira.beta.dev` ("Mira Beta (Dev)"), enables `WebView.setWebContentsDebuggingEnabled(true)`, and merges `app/src/debug/res/xml/network_security_config.xml` to permit cleartext HTTP for `localhost` and `127.0.0.1` only while keeping every other host HTTPS-only. `tools/device-bench.mjs` selects `cc.mira.beta.dev` automatically when installed and verifies the loaded origin and exact build ID before recording frames.
+
 ## Release signing
 
 Generate the key once on a trusted machine outside the repository. Keytool prompts for passwords.
