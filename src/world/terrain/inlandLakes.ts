@@ -47,7 +47,12 @@ const SHORE_AT = 0.86
  */
 const KEEP_ABOVE = 8
 /** Arrival eye height over the pad, metres, and the farthest a primary lake may lie (#762: in view). */
-const EYE = 3, PRIMARY_LIMIT = 760
+const EYE = 2.4, PRIMARY_LIMIT = 760
+/**
+ * Clearance a sight line keeps over the ground, metres: the meadow's grass stands up to a metre, and a
+ * line that only grazed the ground (0.5 m) left the water hidden behind it on every arrival frame.
+ */
+const SIGHT_CLEAR = 1.5
 
 export interface InlandLake {
   x: number
@@ -291,7 +296,7 @@ function sightLine(data: TerrainData, s: HeightSampler, pad: { x: number; z: num
     let depth = 0
     for (let i = 2; i < steps; i++) {
       const t = i / steps
-      depth = Math.max(depth, ground(pad.x + dx * t, pad.z + dz * t) - (eyeY + (ty - eyeY) * t - 0.5))
+      depth = Math.max(depth, ground(pad.x + dx * t, pad.z + dz * t) - (eyeY + (ty - eyeY) * t - SIGHT_CLEAR))
     }
     if (!best || depth < best.depth) best = { depth, notch: { x0: pad.x, y0: eyeY, z0: pad.z, x1: tx, y1: ty, z1: tz } }
     if (depth === 0) break
@@ -325,7 +330,7 @@ export function carveNotch(data: TerrainData, n: Notch): void {
       if (near.some(r => Math.hypot(px - r.x, pz - r.z) < r.r)) continue
       const u = Math.min(1, Math.max(0, (NOTCH_HALF_WIDTH - side) / (NOTCH_HALF_WIDTH * 0.6)))
       const f = u * u * (3 - 2 * u)
-      const lineY = n.y0 + (n.y1 - n.y0) * (along / len) - 0.8
+      const lineY = n.y0 + (n.y1 - n.y0) * (along / len) - SIGHT_CLEAR - 0.5
       const i = (((cj + dj) % period) + period) % period, j = (((ci + di) % period) + period) % period
       const k = i * res + j
       const h = data.heights[k]
