@@ -312,6 +312,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly volcanics: Volcanics
   private readonly trees: Trees
   private fireFlora?: ReturnType<typeof createFireFlora>
+  private fireFloraMod?: typeof import('./fireFlora/FireFlora')
+  private fireFloraImport?: Promise<typeof import('./fireFlora/FireFlora')>
   private readonly monument: Monument
   private readonly spaceBases: SpaceBaseSystem
   private readonly spawnPad: MaterializationPad
@@ -393,15 +395,84 @@ export class ProceduralTerrain implements Terrain {
     // Level of detail follows the camera once per frame, after the camera has moved.
     // Warm the actual pool objects so a later rung can reuse their GPU bindings.
     // An inactive clipmap mesh contributes a single triangle under the entry veil.
-    const warmClipmap = () => this.clip ? this.meshes.group.children as THREE.Mesh[] : []
     const isCoveredIdle = () => (this.game as { coveredIdle?: boolean }).coveredIdle === true
+    const isEntryWarming = () => {
+      if (typeof document === 'undefined') return false
+      const shell = document.querySelector('.mira-shell')
+      if (!shell) return false
+      const progress = document.querySelector('.entry-warm-progress')
+      if (progress && progress !== shell) return true
+      if (shell.classList.contains('is-descending')) return true
+      const overlay = shell.querySelector?.('.shell-overlay') as HTMLElement | null
+      return !!overlay?.inert
+    }
+    const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
+    const ensureStarBlooms = () => {
+      if (this.starBlooms !== undefined || !isFloraActive()) return
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
+        const body = this.liquidBodyAt(x, z)
+        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
+      }, this.grottos.layout())
+    }
+    const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora')> | undefined => {
+      if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
+      if (this.fireFloraMod) return Promise.resolve(this.fireFloraMod)
+      if (!this.fireFloraImport) {
+        this.fireFloraImport = import('./fireFlora/FireFlora').then(mod => {
+          this.fireFloraMod = mod
+          return mod
+        })
+      }
+      return this.fireFloraImport
+    }
+    const buildFireFlora = () => {
+      if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
+      if (this.fireFlora !== undefined || !this.fireFloraMod) return
+      this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
+        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch)
+    }
+    const startFireFloraLoad = (): void => {
+      if (this.data.settings.look !== 0 || !isFloraActive()) return
+      if (this.fireFlora !== undefined) return
+      if (this.fireFloraMod) { buildFireFlora(); return }
+      const data = this.data
+      this.fireFlora = null
+      void prefetchFireFlora()?.then(() => {
+        if (this.disposed || this.data !== data) return
+        if (game.isPreEntry?.()) { this.fireFlora = undefined; return }
+        this.fireFlora = undefined
+        buildFireFlora()
+      })
+    }
+    const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
+      if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
+      if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
+      if (this.fireFlora) yield* this.fireFlora.precompileMeshes(game.camera)
+    }.bind(this)
     this.lodSystem = game.add({
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
-      precompileMeshes: warmClipmap,
-      precompileQualityMeshes: warmClipmap,
+      prepareCoveredDraw: () => {
+        if (this.disposed) return
+        ensureStarBlooms()
+        if (this.fireFloraMod) buildFireFlora()
+        else void prefetchFireFlora()
+      },
+      precompileMeshes: warmTerrainMeshes,
+      precompileQualityMeshes: warmTerrainMeshes,
       warmCpuDuringBatch: async yieldFrame => {
         if (this.disposed) return
         await this.clip?.field.warmCavity(yieldFrame)
+        if (this.disposed) return
+        ensureStarBlooms()
+        const data = this.data
+        const modPromise = prefetchFireFlora()
+        if (modPromise) {
+          await modPromise
+          if (this.disposed || this.data !== data) return
+          if (this.fireFlora === null) this.fireFlora = undefined
+          buildFireFlora()
+          await yieldFrame('Fire flora')
+        }
       },
       // Bots and their LOD materials may arrive after the camera update in the same frame.
       prepareWorldDraw: () => {
@@ -415,12 +486,7 @@ export class ProceduralTerrain implements Terrain {
       update: dt => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
         if (!this.cameraLed) this.followCamera()
-        if (this.starBlooms === undefined && !game.isPreEntry?.() && !isCoveredIdle()) {
-          this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-            const body = this.liquidBodyAt(x, z)
-            return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-          }, this.grottos.layout())
-        }
+        ensureStarBlooms()
         this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
           Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
         if (this.fireFlora && game.isPreEntry?.()) {
@@ -428,16 +494,7 @@ export class ProceduralTerrain implements Terrain {
           this.fireFlora = undefined
         }
         if (this.data.settings.look === 0 && !game.isPreEntry?.() && !isCoveredIdle()) {
-          if (this.fireFlora === undefined) {
-            const data = this.data
-            this.fireFlora = null
-            void import('./fireFlora/FireFlora').then(({ createFireFlora }) => {
-              if (this.disposed || this.data !== data) return
-              if (game.isPreEntry?.()) { this.fireFlora = undefined; return }
-              this.fireFlora = createFireFlora(game.scene, game.renderer, this.sampler,
-                (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch)
-            })
-          }
+          startFireFloraLoad()
           this.fireFlora?.update(dt, game.camera, seaLevel())
         }
       },
@@ -552,7 +609,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
-      () => !game.isPreEntry?.() && !isCoveredIdle(), () => this.grottos.layout(),
+      isFloraActive, () => this.grottos.layout(),
       (x, z) => {
         const body = this.liquidBodyAt(x, z)
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
