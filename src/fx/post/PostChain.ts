@@ -62,7 +62,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { CLOUD_SUN_HDR_CEIL, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -2471,7 +2471,7 @@ export class PostChain {
           .and(ctx.hasDepth.greaterThan(0.5)).and(ctx.d0.equal(1)), () => {
           ctx.ensureRay()
           const peak = max(inHdr.r, max(inHdr.g, inHdr.b)).toVar()
-          If(peak.lessThanEqual(CLOUD_SUN_HDR_CEIL).and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
+          If(peak.lessThanEqual(CLOUD_SUN_TRIGGER_LO).and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
             const diffuse = inHdr.mul(cloud.a).toVar()
             cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
           })
