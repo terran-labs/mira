@@ -26,7 +26,7 @@ To notarize a disk image, import your Developer ID Application certificate and p
 | `DEVELOPER_ID_P12_BASE64` | Base64-encoded PKCS#12 export of that certificate and its private key |
 | `DEVELOPER_ID_P12_PASSWORD` | Password protecting the PKCS#12 export |
 
-The first four secrets enable App Store Connect uploads. The last three enable Developer ID signing on CI and use the same API key for notarization. Leave the last three unset for ad hoc disk images. Each published GitHub Release triggers DMG workflow artifacts for both schemes.
+The first four secrets enable App Store Connect uploads. The last three enable Developer ID signing on CI and use the same API key for notarization. Leave the last three unset for ad hoc disk images. Each published GitHub Release builds and attaches universal macOS DMGs for both schemes (`mira-<version>-macos-universal.dmg` and `mira-beta-<version>-macos-universal.dmg`).
 
 ## TestFlight and the App Store
 
