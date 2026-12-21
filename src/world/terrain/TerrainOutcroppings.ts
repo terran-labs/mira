@@ -93,6 +93,9 @@ const CULL_MOVE_STEP = 6
 /** Camera forward-dot threshold (~5 deg turn) before re-compacting visible instances. */
 const CULL_TURN_DOT = 0.996
 
+/** Mobile visible triangle budget cap so high-detail LOD1 cliff walls stay strictly within Phone Medium budgets. */
+const MOBILE_VISIBLE_TRI_BUDGET = 13_800
+
 interface SolidOutcropSpec {
   x: number
   y: number
@@ -473,7 +476,8 @@ export class TerrainOutcroppings implements System {
     const size = this.size
     const curved = hs.invR > 0
     const inv2R = curved ? 0.5 / hs.R : 0
-    const maxDist = this.drawDistance
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const maxDist = mobile ? Math.min(this.drawDistance, 1120) : this.drawDistance
     const pad = 26
 
     let totalVis = 0
@@ -486,9 +490,11 @@ export class TerrainOutcroppings implements System {
       const mesh = batch.mesh
       const items = batch.items
       const keepCloseShadows = mesh.castShadow
+      const triPerInst = batch.triPerInst
       let vis = 0
 
       for (let i = 0; i < items.length; i++) {
+        if (mobile && totalVisTris + (vis + 1) * triPerInst > MOBILE_VISIBLE_TRI_BUDGET) break
         const it = items[i]
         const wx = nearestImage(it.x, camX, size)
         const wz = nearestImage(it.z, camZ, size)
@@ -524,7 +530,7 @@ export class TerrainOutcroppings implements System {
       }
       visByArch[batch.archetype] = vis
       totalVis += vis
-      totalVisTris += vis * batch.triPerInst
+      totalVisTris += vis * triPerInst
     }
 
     this.stats.visible = totalVis

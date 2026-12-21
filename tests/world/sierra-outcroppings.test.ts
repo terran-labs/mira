@@ -59,7 +59,7 @@ function segmentDist2D(
 }
 
 describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
-  it('builds finite, smoothly welded indexed geometry for all 4 archetypes (desktop & mobile)', () => {
+  it('builds finite, smoothly welded high-detail cliff geometry with baked AO and edge-wear curvature (desktop & mobile)', () => {
     for (const mobile of [false, true]) {
       for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
         const geo = buildOutcropGeometry(arch as OutcropArchetype, mobile)
@@ -67,10 +67,21 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
           const pos = geo.getAttribute('position')
           const norm = geo.getAttribute('normal')
           const ao = geo.getAttribute('aOutcropAo')
+          const edge = geo.getAttribute('aOutcropEdge')
           const idx = geo.getIndex()
-          expect(pos.count).toBeGreaterThan(40)
+          expect(pos.count).toBeGreaterThan(200)
           expect(idx).not.toBeNull()
           expect(idx!.count % 3).toBe(0)
+          const tris = idx!.count / 3
+          if (mobile) {
+            expect(tris, `mobile arch ${arch} tris`).toBeGreaterThanOrEqual(500)
+            expect(tris, `mobile arch ${arch} tris`).toBeLessThanOrEqual(750)
+          } else {
+            expect(tris, `desktop arch ${arch} tris`).toBeGreaterThanOrEqual(1800)
+            expect(tris, `desktop arch ${arch} tris`).toBeLessThanOrEqual(3200)
+          }
+          expect(edge).toBeDefined()
+          let minAo = 1, maxAo = 0, minEdge = 1, maxEdge = 0
           for (let i = 0; i < pos.count; i++) {
             expect(Number.isFinite(pos.getX(i))).toBe(true)
             expect(Number.isFinite(pos.getY(i))).toBe(true)
@@ -80,7 +91,18 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
             expect(Math.hypot(nx, ny, nz)).toBeGreaterThan(0.95)
             const a = ao.getX(i)
             expect(Number.isFinite(a) && a >= 0 && a <= 1).toBe(true)
+            if (a < minAo) minAo = a
+            if (a > maxAo) maxAo = a
+            const e = edge.getX(i)
+            expect(Number.isFinite(e) && e >= 0 && e <= 1).toBe(true)
+            if (e < minEdge) minEdge = e
+            if (e > maxEdge) maxEdge = e
           }
+          // Deep recessed dihedral chimneys & under-ledge pockets vs bright exposed sunlit ribs.
+          expect(minAo, `arch ${arch} chimney cavity AO`).toBeLessThan(0.38)
+          expect(maxAo, `arch ${arch} exposed rib AO`).toBeGreaterThan(0.90)
+          // Discrete ridge/ledge curvature separates convex edges from recessed crevices.
+          expect(maxEdge - minEdge, `arch ${arch} edge-wear range`).toBeGreaterThan(0.55)
         } finally {
           geo.dispose()
         }
