@@ -106,9 +106,31 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       expect(caverns.hasPendingNearBuild).toBe(true)
       expect(physics.colliders.len()).toBe(0)
 
-      // Moving player inside urgent range finishes the in-progress cavern synchronously on that exact call.
+      // Moving player into the urgent approach ring outside the cavity attaches the prebuilt
+      // 2 m fallback collider immediately on that exact call without freezing on 1 m meshing,
+      // then completes the 1 m upgrade cleanly across subsequent frames (atomically swapping
+      // the collider with zero duplicate or leaked colliders).
       caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
       expect(physics.colliders.len()).toBe(1)
+      expect(caverns.hasPendingNearBuild).toBe(true)
+      expect(caverns.nearBuiltCount).toBe(0)
+
+      let upgradeTicks = 0
+      while (caverns.hasPendingNearBuild && upgradeTicks < 120) {
+        caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
+        expect(physics.colliders.len()).toBe(1)
+        upgradeTicks++
+      }
+      expect(caverns.hasPendingNearBuild).toBe(false)
+      expect(caverns.nearBuiltCount).toBe(1)
+      expect(physics.colliders.len()).toBe(1)
+
+      // Leaving urgent approach range before the 1 m upgrade completes releases the temporary 2 m collider cleanly.
+      caverns.rebuild()
+      caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
+      expect(physics.colliders.len()).toBe(1)
+      caverns.syncColliders(c5.centreX + 900, c5.centreZ + 900)
+      expect(physics.colliders.len()).toBe(0)
       expect(caverns.hasPendingNearBuild).toBe(false)
     } finally {
       caverns.dispose()
@@ -204,6 +226,32 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       caverns.dispose()
       rock.dispose()
       look.dispose()
+      physics.free()
+    }
+  })
+
+  it('precompiles both instanced logs and non-instanced beaver lodge meshes on Alpine rev-2 lakes (#408)', async () => {
+    const { LakeFloorScenery } = await import('../../src/world/terrain/LakeFloorScenery')
+    applyPlanet('alpine', 4, { nameSeed: 0 })
+    params.set('terrain.alpineAscent', 1)
+    params.set('terrain.alpineRelief', 4)
+    params.set('terrain.alpineRevision', 2)
+    snapSeaLevel()
+    params.set(terrainCaves.def.id, 1)
+    const data = generateTerrain(4, currentTerrainSettings()); sealSeam(data)
+    const ground = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const physics = createWorld(9.81)
+    const cam = new THREE.PerspectiveCamera()
+    const scenery = new LakeFloorScenery(scene, physics, ground, cam)
+    try {
+      const warmed = [...scenery.precompileMeshes()]
+      const hasInstancedLogs = warmed.some(m => (m as THREE.InstancedMesh).isInstancedMesh && (m.material as THREE.Material).name === 'Lake floor timber')
+      const hasNonInstancedLodge = warmed.some(m => !(m as THREE.InstancedMesh).isInstancedMesh && (m.material as THREE.Material).name === 'Lake floor timber')
+      expect(hasInstancedLogs, 'warms instanced Lake floor timber logs').toBe(true)
+      expect(hasNonInstancedLodge, 'warms non-instanced Lake floor timber beaver lodge').toBe(true)
+    } finally {
+      scenery.dispose()
       physics.free()
     }
   })

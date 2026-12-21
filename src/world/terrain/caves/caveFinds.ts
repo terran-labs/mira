@@ -519,22 +519,32 @@ function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; 
   const ext = f.size * 1.05
   const P = rock.positions, I = rock.indices
   const reach = (ext + 2) * (ext + 2)
-  // Rock vertices in the slab's frame (u, w, along), or null when far away.
-  const frame = new Map<number, [number, number, number] | null>()
+  const fx = f.x, fy = f.y, fz = f.z
+  const tx = t.x, ty = t.y, tz = t.z
+  const sx = s.x, sy = s.y, sz = s.z
+  const nx = n.x, ny = n.y, nz = n.z
+  // Only store rock vertices within `reach` of the slab in the frame cache, avoiding inserting
+  // tens of thousands of distant vertices into a JS Map (#408).
+  const frame = new Map<number, [number, number, number]>()
   const at = (v: number): [number, number, number] | null => {
+    const k = v * 3
+    const dx = P[k] - fx, dy = P[k + 1] - fy, dz = P[k + 2] - fz
+    if (dx * dx + dy * dy + dz * dz > reach) return null
     let q = frame.get(v)
     if (q !== undefined) return q
-    const dx = P[v * 3] - f.x, dy = P[v * 3 + 1] - f.y, dz = P[v * 3 + 2] - f.z
-    q = dx * dx + dy * dy + dz * dz > reach ? null
-      : [dx * t.x + dy * t.y + dz * t.z, dx * s.x + dy * s.y + dz * s.z, dx * n.x + dy * n.y + dz * n.z]
+    q = [dx * tx + dy * ty + dz * tz, dx * sx + dy * sy + dz * sz, dx * nx + dy * ny + dz * nz]
     frame.set(v, q)
     return q
   }
   // Triangles of the seam's own wall: facing the way the seam does, within 0.8 m of its plane.
   const tris: [number, number, number][][] = []
   for (let i = 0; i < I.length; i += 3) {
-    const a = at(I[i]), b = at(I[i + 1]), c = at(I[i + 2])
-    if (!a || !b || !c) continue
+    const a = at(I[i])
+    if (!a) continue
+    const b = at(I[i + 1])
+    if (!b) continue
+    const c = at(I[i + 2])
+    if (!c) continue
     if (Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) > 0.8) continue
     // Faces within 60 degrees of the seam's plane; the outermost hit below picks the near side.
     const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
@@ -545,9 +555,9 @@ function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; 
   }
   const near: [number, number, number][] = []
   for (const [v, q] of frame) {
-    if (!q || Math.abs(q[2]) > 0.6) continue
+    if (Math.abs(q[2]) > 0.6) continue
     const N = rock.normals, k = v * 3
-    if (N[k] * n.x + N[k + 1] * n.y + N[k + 2] * n.z < 0.6 * Math.hypot(N[k], N[k + 1], N[k + 2])) continue
+    if (N[k] * nx + N[k + 1] * ny + N[k + 2] * nz < 0.6 * Math.hypot(N[k], N[k + 1], N[k + 2])) continue
     near.push(q)
   }
   const h = new Float32Array(SURFACE_N * SURFACE_N)
