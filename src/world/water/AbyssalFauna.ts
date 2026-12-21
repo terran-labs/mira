@@ -121,6 +121,7 @@ import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
+import { newWaterProperties } from './waterProperties'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -132,7 +133,7 @@ export const waterAbyssalGlow = defineParam({
 })
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
-export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea'>
+export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'>
 export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
@@ -245,12 +246,22 @@ const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.
  */
 export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
   if (water.isFreshwaterSea?.()) return false
+  let ocean: boolean
   if (water.liquidBodyAt) {
     const body = water.liquidBodyAt(x, z)
-    return Boolean(body && body.kind === 'sea' && body.liquid === 'water' && !body.frozen)
+    ocean = Boolean(body && body.kind === 'sea' && body.liquid === 'water' && !body.frozen)
+  } else {
+    ocean = water.liquidKindAt?.(x, z) === 'water'
   }
-  return water.liquidKindAt?.(x, z) === 'water'
+  // #563: where the water's properties are known and say it is not the sea (water/waterProperties.ts), no
+  // sea life. An added exclusion only; while the properties are pending the test above stands alone.
+  if (ocean && water.waterPropertiesAt) {
+    const props = water.waterPropertiesAt(x, z, FAUNA_WATER_PROPS)
+    if (props && props.class !== 'ocean') return false
+  }
+  return ocean
 }
+const FAUNA_WATER_PROPS = newWaterProperties()
 
 /** Metres of open-ocean water over the bed at (x, z); 0 on land, in inland lakes, over lava, and on frozen sea. */
 export function waterDepthAt(water: FaunaWater, x: number, z: number): number {
