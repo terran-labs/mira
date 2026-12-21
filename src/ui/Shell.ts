@@ -5,6 +5,7 @@ import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
 import { formatInt } from './formatNumber'
 import { readGamepads } from '../../shared/gamepad'
+import { recordInvitedPlay, reportInvite } from '../net/analytics'
 import { FpsMeter } from './FpsMeter'
 import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
@@ -1337,6 +1338,8 @@ export class Shell implements System {
     if (this.inviteFromGame) { this.releaseCursor(); this.game.input.suspended = true; this.game.input.mouseFire = false; this.touch.enabled = false }
     this.skyTooltip?.hide()
     this.inviteOpen = true; this.overlay.inert = true; this.invite.show(); this.updateInvite()
+    reportInvite('shown')
+    if (this.invite.element.querySelector('.invite-qr svg')) reportInvite('qr')
     this.mobileNudge.sync()
   }
   private aboutOpen = false
@@ -2287,6 +2290,7 @@ export class Shell implements System {
     if (!this.started || this.dropping) return
     this.lobbySpotlight?.close(false)
     if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
+    recordInvitedPlay()
     // A welcome may have replaced the proposed recipe. Only replace the previous
     // vehicle reload intent once we actually enter the new private Alpine world.
     if (this.lobbyAddress) {
@@ -3159,7 +3163,7 @@ export class Shell implements System {
   private async copyInvite(): Promise<void> {
     const room = this.inviteRoom(), world = encodeWorld()
     const url = new URL(this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world))
-    try { await navigator.clipboard.writeText(url.href); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
+    try { await navigator.clipboard.writeText(url.href); reportInvite('copied'); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
     catch { this.element.querySelector('.shell-message')!.textContent = `Invite link: ${url.href}` }
   }
   /**

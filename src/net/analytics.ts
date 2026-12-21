@@ -16,6 +16,7 @@ import { levelNumber, qualityLevel } from '../core/quality'
 import { deviceClassSync as deviceClass } from '../core/device'
 import { localStore, sessionStore } from '../core/safeStorage'
 import { cleanFrames, errorName, reduceMessage } from '../../shared/crashText'
+import type { InviteEvent } from '../../shared/inviteEvents'
 
 declare const __MIRA_BUILD__: string | undefined
 
@@ -136,13 +137,14 @@ export function setReportContext(read: () => ReportContext): void { context = re
 let crashes = 0, events = 0
 const stacksSent = new Set<string>()
 /** The rate key travels in the address (?k=), so the server can limit before reading a body. */
-type Send = (body: string, key: string) => void
+type Send = (body: string, key: string, privatePost?: boolean) => void
 /**
  * Default transport for POST /e. Prefers fetch with keepalive and referrerPolicy: 'no-referrer'
  * so an entry URL carrying a private ?room= never leaks into the Referer header. Falls back to
- * sendBeacon only when fetch is unavailable and the current address carries no ?room=.
+ * sendBeacon only when fetch is unavailable, the post is not private, and the current address
+ * carries no ?room=.
  */
-export function defaultReportTransport(body: string, key: string): void {
+export function defaultReportTransport(body: string, key: string, privatePost = false): void {
   try {
     const url = `/e?k=${key}`
     if (typeof fetch === 'function') {
@@ -151,10 +153,12 @@ export function defaultReportTransport(body: string, key: string): void {
         body,
         keepalive: true,
         referrerPolicy: 'no-referrer',
+        ...(privatePost ? { credentials: 'omit' as const } : {}),
         headers: { 'content-type': 'application/json' },
       })).catch(() => {})
       return
     }
+    if (privatePost) return
     const hasRoomQuery = typeof location !== 'undefined' && new URLSearchParams(location.search).has('room')
     if (!hasRoomQuery && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))
@@ -162,8 +166,39 @@ export function defaultReportTransport(body: string, key: string): void {
   } catch { /* never affects play */ }
 }
 let send: Send = defaultReportTransport
+let invited = false
+let inviteCount = 0
 /** Tests: replace the transport and reset the per-page counts. */
-export function setReportTransport(fn: Send): void { send = fn; crashes = 0; events = 0; arrivedNoStorage = false; stacksSent.clear() }
+export function setReportTransport(fn: Send): void {
+  send = fn
+  crashes = 0
+  events = 0
+  arrivedNoStorage = false
+  invited = false
+  inviteCount = 0
+  stacksSent.clear()
+}
+
+export function reportInvite(kind: InviteEvent): void {
+  try {
+    if (inviteCount >= 100) return
+    inviteCount++
+    send(JSON.stringify({ type: 'invite', kind }), PAGE_KEY, true)
+  } catch { /* never affects play */ }
+}
+
+/** Both named rooms and public planets have shareable room links. */
+export function recordRoomEntry(search: string): void {
+  const query = new URLSearchParams(search)
+  invited = Boolean(query.get('room')?.trim() || query.get('planet')?.trim())
+  if (invited) reportInvite('arrival')
+}
+
+export function recordInvitedPlay(): void {
+  if (!invited) return
+  invited = false
+  reportInvite('play')
+}
 
 function readContext(): ReportContext {
   try { return context() } catch { return {} }

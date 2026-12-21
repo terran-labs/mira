@@ -9,7 +9,7 @@ import './core/clientDefaults'
 import { setLiveText } from './ui/liveText'
 import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
-import { installCrashReporting, installPerfReporting, reportCrash, reportEvent, setReportContext } from './net/analytics'
+import { installCrashReporting, installPerfReporting, recordRoomEntry, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
 import { levelNumber, qualityLevel } from './core/quality'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
@@ -152,6 +152,8 @@ async function main(): Promise<void> {
   const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // Keep the original entry/resume URL until all startup consumers have read it.
+  // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
+  if (!reloaded) recordRoomEntry(location.search)
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
   // page, posted to our own server only.
