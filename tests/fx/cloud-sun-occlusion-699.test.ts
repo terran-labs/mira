@@ -10,6 +10,7 @@ import {
   CLOUD_SUN_HDR_CEIL,
   CLOUD_SUN_SOLID,
   CLOUD_SUN_THIN,
+  CLOUD_SUN_TRIGGER_LO,
   cloudBacklitCoreOcclusionCpu,
   cloudCompositeHdr,
   cloudFlareVisibilityCpu,
@@ -36,6 +37,10 @@ describe('cloud occlusion of sun disc, glare, lens flare, and direct light (#699
       const clamped = Math.min(1, op)
       expect(cloudHdrBackgroundScaleCpu(0.25, 0.55, 0.95, clamped)).toBeCloseTo(1 - clamped, 12)
       expect(cloudHdrBackgroundScaleCpu(CLOUD_SUN_HDR_CEIL, 0.8, 0.4, clamped)).toBeCloseTo(1 - clamped, 12)
+      // Bright daylight blue sky / sunlit horizon HDR (1.5..6.0 linear) must keep exact linear (1 - a)
+      // so cloud edges never acquire a dark outline ring (#438 visual audit).
+      expect(cloudHdrBackgroundScaleCpu(1.4, 2.1, 2.8, clamped)).toBeCloseTo(1 - clamped, 12)
+      expect(cloudHdrBackgroundScaleCpu(CLOUD_SUN_TRIGGER_LO, 4.2, 3.5, clamped)).toBeCloseTo(1 - clamped, 12)
     }
   })
 

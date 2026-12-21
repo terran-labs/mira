@@ -23,11 +23,15 @@ import { Fn, If, clamp, exp, float, max, mix, smoothstep } from 'three/tsl'
 type N = any
 
 /**
- * Linear HDR radiance ceiling of ordinary sunlit sky, terrain, aurora, and stars.
- * Only the direct solar disc (~60,800 linear in AlienSkyMesh.ts) and intense inner solar corona
- * exceed this ceiling and require physical dense-cloud optical extinction (#699).
+ * Post-extinction base sky radiance floor inside solar-disc occlusion (#699).
+ * Direct solar-disc extinction activates smoothly above `CLOUD_SUN_TRIGGER_LO`..`CLOUD_SUN_TRIGGER_HI`
+ * so ordinary daylight skies, bright horizon mist, and sunlit snow (typically 1.2..4.5 linear HDR)
+ * always use exact linear `(1 - cloud.a)` with zero dark outline rings on cloud edges (#438).
  */
 export const CLOUD_SUN_HDR_CEIL = 1.1
+/** Lower/upper linear HDR thresholds separating bright daylight sky from the direct solar disc (~60,800). */
+export const CLOUD_SUN_TRIGGER_LO = 6.0
+export const CLOUD_SUN_TRIGGER_HI = 12.0
 /** Cloud opacity up to which thin veils (cirrus/mid) keep linear transmittance so the sun shows softly. */
 export const CLOUD_SUN_THIN = 0.20
 /** Cumulus opacity at which direct solar-disc HDR excess is fully extinguished. */
@@ -65,11 +69,13 @@ export const cloudHdrBackgroundScale = Fn(([bg, opacity]: [N, N]) => {
   const t = float(1).sub(a).toVar()
   const scale = t.toVar()
   const peak = max(bg.r, max(bg.g, bg.b)).toVar()
-  If(a.greaterThan(CLOUD_SUN_THIN).and(peak.greaterThan(CLOUD_SUN_HDR_CEIL)), () => {
+  If(a.greaterThan(CLOUD_SUN_THIN).and(peak.greaterThan(CLOUD_SUN_TRIGGER_LO)), () => {
     const dense = smoothstep(CLOUD_SUN_THIN, CLOUD_SUN_SOLID, a).toVar()
     const solarTrans = t.mul(exp(dense.mul(-CLOUD_SUN_EXTINCTION))).mul(float(1).sub(dense))
     const baseShare = float(CLOUD_SUN_HDR_CEIL).div(peak)
-    scale.assign(baseShare.mul(t).add(float(1).sub(baseShare).mul(solarTrans)))
+    const solarScale = baseShare.mul(t).add(float(1).sub(baseShare).mul(solarTrans))
+    const sunExcess = smoothstep(CLOUD_SUN_TRIGGER_LO, CLOUD_SUN_TRIGGER_HI, peak)
+    scale.assign(mix(t, solarScale, sunExcess))
   })
   return scale
 }, { bg: 'vec3', opacity: 'float', return: 'float' })
@@ -77,7 +83,7 @@ export const cloudHdrBackgroundScale = Fn(([bg, opacity]: [N, N]) => {
 /**
  * Composite premultiplied volumetric `cloud` over HDR background `bg` with physical dense-cloud
  * solar-disc extinction (#699). Clear sky (`cloud.a === 0`), thin veils (`<= CLOUD_SUN_THIN`), and
- * ordinary sky/terrain/aurora/stars (`peak <= CLOUD_SUN_HDR_CEIL`) use exact linear `1 - cloud.a`.
+ * ordinary daylight sky/terrain/aurora/stars (`peak <= CLOUD_SUN_TRIGGER_LO`) use exact linear `1 - cloud.a`.
  */
 export const cloudCompositeHdr = Fn(([bg, cloud]: [N, N]) => {
   return bg.mul(cloudHdrBackgroundScale(bg, cloud.a)).add(cloud.rgb)
@@ -109,10 +115,12 @@ export function cloudHdrBackgroundScaleCpu(r: number, g: number, b: number, opac
   const a = Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0
   const t = 1 - a
   const peak = Math.max(Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 0, Number.isFinite(b) ? b : 0)
-  if (!(a > CLOUD_SUN_THIN) || !(peak > CLOUD_SUN_HDR_CEIL)) return t
+  if (!(a > CLOUD_SUN_THIN) || !(peak > CLOUD_SUN_TRIGGER_LO)) return t
   const solarTrans = cloudSolarExcessTransCpu(a)
   const baseShare = CLOUD_SUN_HDR_CEIL / peak
-  return baseShare * t + (1 - baseShare) * solarTrans
+  const solarScale = baseShare * t + (1 - baseShare) * solarTrans
+  const sunExcess = smooth(CLOUD_SUN_TRIGGER_LO, CLOUD_SUN_TRIGGER_HI, peak)
+  return t + (solarScale - t) * sunExcess
 }
 
 /** Smooth quadratic visibility weight for optical lens flare behind diffusing cloud edges (#699). */
