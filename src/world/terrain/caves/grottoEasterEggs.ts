@@ -74,13 +74,19 @@ export interface GrottoEasterEggPlacement {
   seed: number
 }
 
-/** Living bioluminescent linear RGB palette for Glow-Worm Sky constellations (#724). */
+/**
+ * Living HDR bioluminescent linear RGB palette for Glow-Worm Sky constellations (#724).
+ * Calibrated above the post-process bloom threshold so ACES Filmic yields incandescent
+ * white-aqua star cores ringed by saturated bioluminescent cyan on Phone Medium L2 (without
+ * bloom) while clearing Desktop L4 bloom cleanly under `cavernCrystals.ts`'s `gwLevel.min(1.2)`
+ * ceiling without night washout.
+ */
 const GLOW_WORM_LIGHTS: readonly [number, number, number][] = [
-  [0.25, 0.9, 0.78],
-  [1.0, 0.72, 0.36],
-  [0.62, 0.52, 1.0],
-  [1.0, 0.56, 0.66],
-  [0.6, 0.95, 0.42],
+  [1.20, 6.40, 5.90],
+  [6.60, 4.10, 1.25],
+  [3.90, 2.75, 6.60],
+  [6.60, 2.85, 4.10],
+  [2.75, 6.40, 1.85],
 ]
 
 const MOTIF_GLOW_HEX: Record<Exclude<GrottoEggMotif, 'glow-worm-sky'>, readonly number[]> = {
@@ -442,7 +448,8 @@ function createEggBuilder(): MeshBuilder {
  * carved vaulted roof so every strand anchors cleanly into the rock ceiling; without `rock`
  * (standalone unit tests), threads anchor to a smooth vaulted dome strictly below `egg.maxHeight`.
  * Every thread hangs strictly above both the drive-clearance envelope and the tide waterline, with
- * smooth shared vertex normals on beads and 360-degree double-sided silk ribbons (<= 4,900 tris).
+ * smooth shared outward normals on luminous elongated teardrop beads, secondary silk dew-pearls,
+ * and glowing silk filaments that taper from bright core into the dark roof (1 draw, <= 2,500 tris).
  */
 function buildGlowWormSkyGeometry(
   egg: GrottoEasterEggPlacement,
@@ -512,61 +519,114 @@ function buildGlowWormSkyGeometry(
     return id
   }
 
-  // Smooth shared-normal sphere bead (3 interior rings x 8 segments + north/south poles = 48 tris).
-  const addBead = (cx: number, cy: number, cz: number, radius: number, amount: number, phase: number) => {
+  // Smooth shared-normal elongated teardrop bead. Low diffuse albedo eliminates chalky ambient
+  // reflection while a steep incandescent core-to-rim `crystalAttr.x` gradient produces white-hot
+  // bioluminescent star cores ringed by rich colored glow on Phone Medium L2 (no bloom) and crisp
+  // soft bloom halos on Desktop L4. Hero beads use 2 latitude rings (32 tris); scatter stars use
+  // 1 equator ring (16 tris), both with 8 azimuthal segments for clean circular silhouettes.
+  const addBead = (
+    cx: number, cy: number, cz: number, radius: number, amount: number, phase: number, isHero: boolean,
+  ) => {
     const segs = 8
-    const rings = 3
-    const south = pushVert(cx, cy - radius, cz, 0, -1, 0, 1, 1, 1, amount, phase, 0)
+    const stretchY = 1.42
+    const ry = radius * stretchY
+    const coreGlow = amount * 3.6
+    const rimGlow = amount * 0.68
+    const dr = 0.04, dg = 0.05, db = 0.05
+    const south = pushVert(cx, cy - ry, cz, 0, -1, 0, dr, dg, db, coreGlow, phase, 0)
     const ringBase = pos.length / 3
-    for (let r = 1; r <= rings; r++) {
-      const phi = (r / (rings + 1)) * Math.PI
-      const sp = Math.sin(phi)
-      const cp = -Math.cos(phi)
-      for (let s = 0; s < segs; s++) {
-        const theta = (s / segs) * Math.PI * 2
-        const nx = Math.cos(theta) * sp
-        const nz = Math.sin(theta) * sp
-        pushVert(cx + nx * radius, cy + cp * radius, cz + nz * radius, nx, cp, nz, 1, 1, 1, amount, phase, 0)
+    if (isHero) {
+      const ringSpecs: readonly [number, number, number][] = [
+        [Math.PI * 0.34, 1.0, coreGlow],
+        [Math.PI * 0.68, 0.80, rimGlow],
+      ]
+      for (let r = 0; r < ringSpecs.length; r++) {
+        const [phi, radialScale, ringGlow] = ringSpecs[r]
+        const sp = Math.sin(phi) * radialScale
+        const cp = -Math.cos(phi)
+        for (let s = 0; s < segs; s++) {
+          const theta = (s / segs) * Math.PI * 2
+          const ux = Math.cos(theta), uz = Math.sin(theta)
+          const nLen = Math.hypot(ux * sp * stretchY, cp, uz * sp * stretchY)
+          pushVert(
+            cx + ux * sp * radius, cy + cp * ry, cz + uz * sp * radius,
+            (ux * sp * stretchY) / nLen, cp / nLen, (uz * sp * stretchY) / nLen,
+            dr, dg, db, ringGlow, phase, 0,
+          )
+        }
       }
-    }
-    const north = pushVert(cx, cy + radius, cz, 0, 1, 0, 1, 1, 1, amount, phase, 0)
-    for (let s = 0; s < segs; s++) {
-      const sn = (s + 1) % segs
-      idx.push(south, ringBase + s, ringBase + sn)
-    }
-    for (let r = 0; r < rings - 1; r++) {
-      const a0 = ringBase + r * segs
-      const b0 = a0 + segs
+      const north = pushVert(cx, cy + ry, cz, 0, 1, 0, dr, dg, db, rimGlow * 0.72, phase, 0)
+      for (let s = 0; s < segs; s++) {
+        const sn = (s + 1) % segs
+        idx.push(south, ringBase + s, ringBase + sn)
+      }
+      const a0 = ringBase
+      const b0 = ringBase + segs
       for (let s = 0; s < segs; s++) {
         const sn = (s + 1) % segs
         idx.push(a0 + s, b0 + sn, a0 + sn, a0 + s, b0 + s, b0 + sn)
       }
+      for (let s = 0; s < segs; s++) {
+        const sn = (s + 1) % segs
+        idx.push(b0 + s, north, b0 + sn)
+      }
+      return
     }
-    const topRing = ringBase + (rings - 1) * segs
+    for (let s = 0; s < segs; s++) {
+      const theta = (s / segs) * Math.PI * 2
+      const ux = Math.cos(theta), uz = Math.sin(theta)
+      pushVert(cx + ux * radius, cy - ry * 0.12, cz + uz * radius, ux, 0, uz, dr, dg, db, coreGlow * 0.78, phase, 0)
+    }
+    const north = pushVert(cx, cy + ry, cz, 0, 1, 0, dr, dg, db, rimGlow * 0.72, phase, 0)
     for (let s = 0; s < segs; s++) {
       const sn = (s + 1) % segs
-      idx.push(topRing + s, north, topRing + sn)
+      idx.push(south, ringBase + s, ringBase + sn)
+      idx.push(ringBase + s, north, ringBase + sn)
     }
   }
 
-  // Double-sided silk ribbon quad so delicate threads remain crisp from 360 degrees.
-  const addSilkRibbon = (
-    sx: number, topY: number, botY: number, sz: number,
-    ox: number, oz: number, nx: number, nz: number, phase: number,
+  // Tiny smooth secondary mucus dew-pearl along constellation silk snares (1 ring x 6 segs = 12 tris).
+  const addDewPearl = (cx: number, cy: number, cz: number, radius: number, amount: number, phase: number) => {
+    const segs = 6
+    const ry = radius * 1.3
+    const glow = amount * 2.2
+    const dr = 0.04, dg = 0.05, db = 0.05
+    const south = pushVert(cx, cy - ry, cz, 0, -1, 0, dr, dg, db, glow, phase, 0)
+    const ringBase = pos.length / 3
+    for (let s = 0; s < segs; s++) {
+      const theta = (s / segs) * Math.PI * 2
+      const nx = Math.cos(theta), nz = Math.sin(theta)
+      pushVert(cx + nx * radius, cy, cz + nz * radius, nx, 0, nz, dr, dg, db, glow * 0.72, phase, 0)
+    }
+    const north = pushVert(cx, cy + ry, cz, 0, 1, 0, dr, dg, db, glow * 0.45, phase, 0)
+    for (let s = 0; s < segs; s++) {
+      const sn = (s + 1) % segs
+      idx.push(south, ringBase + s, ringBase + sn)
+      idx.push(ringBase + s, north, ringBase + sn)
+    }
+  }
+
+  // Slender 3-sided gossamer silk filament (6 outward CCW tris) that catches a delicate turquoise
+  // glint near the droplet and fades invisibly into the dark vaulted rock roof above.
+  const addSilkFilament = (
+    sx: number, topY: number, botY: number, sz: number, radius: number, bright: number, phase: number,
   ) => {
-    const sr = 0.6, sg = 0.62, sb = 0.6
-    // Front face
-    const f0 = pushVert(sx - ox, topY, sz - oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
-    const f1 = pushVert(sx + ox, topY, sz + oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
-    const f2 = pushVert(sx - ox, botY, sz - oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
-    const f3 = pushVert(sx + ox, botY, sz + oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
-    idx.push(f0, f2, f1, f1, f2, f3)
-    // Back face
-    const b0 = pushVert(sx - ox, topY, sz - oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
-    const b1 = pushVert(sx + ox, topY, sz + oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
-    const b2 = pushVert(sx - ox, botY, sz - oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
-    const b3 = pushVert(sx + ox, botY, sz + oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
-    idx.push(b0, b1, b2, b1, b3, b2)
+    const sr = 0.06, sg = 0.08, sb = 0.08
+    const topGlow = 0.015
+    const botGlow = 0.16 * bright
+    const base = pos.length / 3
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2
+      const nx = Math.cos(a), nz = Math.sin(a)
+      pushVert(sx + nx * radius, botY, sz + nz * radius, nx, 0, nz, sr, sg, sb, botGlow, phase, 1)
+      pushVert(sx + nx * radius, topY, sz + nz * radius, nx, 0, nz, sr, sg, sb, topGlow, phase, 1)
+    }
+    for (let k = 0; k < 3; k++) {
+      const kn = (k + 1) % 3
+      const b0 = base + k * 2, t0 = b0 + 1
+      const b1 = base + kn * 2, t1 = b1 + 1
+      idx.push(b0, t0, b1, t0, t1, b1)
+    }
   }
 
   const rand = rng(egg.seed ^ 0x9105)
@@ -576,7 +636,7 @@ function buildGlowWormSkyGeometry(
   // (entire chamber below sea level) hang cleanly above the floor drive-clearance envelope.
   const waterlineClear = egg.localY + egg.maxHeight > 0.5 ? 1.2 : -Infinity
 
-  const hang = (sx: number, sz: number, bright: number) => {
+  const hang = (sx: number, sz: number, bright: number, isHero: boolean) => {
     let roofCavernY: number | null
     if (rock) {
       // Transform egg-local (sx, 0.5, sz) to cavern-local matching createGrottoEasterEggMesh's yaw rotation.
@@ -590,37 +650,48 @@ function buildGlowWormSkyGeometry(
     }
     if (roofCavernY === null) return
 
-    const drop = 0.25 + rand() * 1.1
+    const drop = 0.28 + rand() * 1.15
     const bottomCavernY = Math.max(roofCavernY - drop, egg.localY + driveFloorClear, waterlineClear)
     if (bottomCavernY >= roofCavernY - 0.1) return
 
     const topLocalY = roofCavernY + (rock ? 0.05 : 0) - egg.localY
     const botLocalY = bottomCavernY - egg.localY
     const phase = rand()
-    const beadRadius = 0.03 + rand() * 0.025
+    const beadRadius = (isHero ? 0.032 : 0.022) + rand() * (isHero ? 0.018 : 0.014)
 
-    // Two crossed double-sided ribbons of luminous silk with a glowing bead on the end.
-    addSilkRibbon(sx, topLocalY, botLocalY, sz, 0.004, 0, 0, 1, phase)
-    addSilkRibbon(sx, topLocalY, botLocalY, sz, 0, 0.004, 1, 0, phase)
-    addBead(sx, botLocalY, sz, beadRadius, bright, phase)
+    // Gossamer 3-sided silk filament with a glowing teardrop bead at the tip.
+    addSilkFilament(sx, topLocalY, botLocalY, sz, isHero ? 0.0042 : 0.0032, bright, phase)
+    addBead(sx, botLocalY, sz, beadRadius, bright, phase, isHero)
+
+    // Hero constellation strands carry tiny upper mucus dew-pearls catching the glow along the snare.
+    const span = topLocalY - botLocalY
+    if (isHero && span > 0.40) {
+      const pearlY = botLocalY + span * (0.30 + rand() * 0.22)
+      addDewPearl(sx, pearlY, sz, beadRadius * 0.50, bright * 0.85, (phase + 0.17) % 1)
+      if (span > 0.92) {
+        const upperY = botLocalY + span * (0.64 + rand() * 0.16)
+        addDewPearl(sx, upperY, sz, beadRadius * 0.38, bright * 0.65, (phase + 0.41) % 1)
+      }
+    }
   }
 
   // Six constellations: winding chains of bright beads across the vault, plus a faint star scatter.
+  // Bounded strictly <= 2,500 triangles total while preserving rich vaulted canopy density.
   for (let k = 0; k < 6; k++) {
     let x = (rand() - 0.5) * 9
     let z = (rand() - 0.5) * 9
-    const n = 4 + Math.floor(rand() * 4)
+    const n = 4 + Math.floor(rand() * 3)
     let dir = rand() * Math.PI * 2
     for (let i = 0; i < n; i++) {
-      hang(x, z, 1)
+      hang(x, z, 1.0, true)
       dir += (rand() - 0.5) * 1.6
-      const step = 0.45 + rand() * 0.5
+      const step = 0.48 + rand() * 0.52
       x += Math.cos(dir) * step
       z += Math.sin(dir) * step
     }
   }
-  for (let i = 0; i < 45; i++) {
-    hang((rand() - 0.5) * 11, (rand() - 0.5) * 11, 0.35 + rand() * 0.3)
+  for (let i = 0; i < 36; i++) {
+    hang((rand() - 0.5) * 11, (rand() - 0.5) * 11, 0.58 + rand() * 0.35, false)
   }
 
   const g = new THREE.BufferGeometry()
