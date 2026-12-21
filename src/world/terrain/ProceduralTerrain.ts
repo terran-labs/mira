@@ -1316,9 +1316,9 @@ export class ProceduralTerrain implements Terrain {
   private hCacheVer = -1
   private hCacheVal = 0
 
-  private sampleHeightWrapped(wx: number, wz: number): number {
+  private sampleHeightWrapped(wx: number, wz: number, cellGround?: number): number {
     if (wx === this.hCacheX && wz === this.hCacheZ && this.version === this.hCacheVer) return this.hCacheVal
-    const h = this.sampler.heightAt(wx, wz)
+    const h = cellGround ?? this.sampler.heightAt(wx, wz)
     this.hCacheX = wx; this.hCacheZ = wz; this.hCacheVer = this.version; this.hCacheVal = h
     return h
   }
@@ -1689,6 +1689,10 @@ export class ProceduralTerrain implements Terrain {
 
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
   liquidLevelAt(x: number, z: number): number {
+    return this.restLevelAt(x, z)
+  }
+
+  private restLevelAt(x: number, z: number, cellGround?: number): number {
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
     const sea = this.seaHere()
@@ -1707,7 +1711,11 @@ export class ProceduralTerrain implements Terrain {
     if (!this.hasInland || wx < this.inlandMinX || wx > this.inlandMaxX || wz < this.inlandMinZ || wz > this.inlandMaxZ) {
       return sea
     }
-    let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
+    const rivers = this.waterRivers(sea)
+    // The map already sampled this cell. Keep normal cache hits and writes, including across slices.
+    const sampled = wx === x && wz === z ? cellGround : undefined
+    const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
+    let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     if (this.data.caverns?.length) surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
     return surface
@@ -2171,11 +2179,12 @@ export class ProceduralTerrain implements Terrain {
     const wetSea = this.hasWaterSea()
     const lavaFlows = this.volcanics.flowsAreLava
     const build = ++this.waterLevelMapBuild
+    const isCurrent = () => !this.disposed && this.version === version && this.waterLevelMapBuild === build
     return buildWaterLevelMapSteps(
       this.data.size,
       wetSea ? sea : -Infinity,
-      (x, z) => {
-        const surface = this.liquidLevelAt(x, z)
+      (x, z, ground) => {
+        const surface = this.restLevelAt(x, z, isCurrent() ? ground : undefined)
         if (surface > sea) return lavaFlows ? -Infinity : surface
         return wetSea ? surface : -Infinity
       },
@@ -2183,7 +2192,7 @@ export class ProceduralTerrain implements Terrain {
       this.inlandBounds(),
       undefined,
       undefined,
-      () => !this.disposed && this.version === version && this.waterLevelMapBuild === build,
+      isCurrent,
     )
   }
 
