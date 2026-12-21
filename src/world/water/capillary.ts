@@ -34,11 +34,15 @@ export const CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
   { wavelength: 1.1, slope: 0.11, turn: 0.08 },
 ]
 /**
- * The phone's share (mobileSea.ts): one 0.45 m octave at a gentler slope. Alone, a single octave
- * is regular, and the calm lake's reflection normal amplifies its slope about twofold: at the
- * desktop's 0.1 (and with the 1.1 m octave) it drew ruled bands across the lake on Phone Medium.
+ * The phone's share (mobileSea.ts): two gentle wave trains crossing obliquely at an irrational
+ * wavelength ratio, so they cross-hatch into broken shimmer. A single octave is regular, and the
+ * calm lake's reflection normal amplifies its slope about twofold: alone (1.1 m, then 0.45 m at
+ * 0.1 and at 0.04) it drew evenly spaced horizontal bars across the lake on Phone Medium.
  */
-export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [{ wavelength: 0.45, slope: 0.04, turn: -0.24 }]
+export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
+  { wavelength: 0.41, slope: 0.032, turn: 0.42 },
+  { wavelength: 0.73, slope: 0.028, turn: -0.54 },
+]
 
 /**
  * The capillary slope (d height / dx, d height / dz) at world `xz`, for a wind toward `wind`
