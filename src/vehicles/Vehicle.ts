@@ -1312,8 +1312,11 @@ export abstract class Vehicle implements System {
   ): void {
     const safePos = position.clone()
     const half = this.terrain.size * 0.5
-    if (Math.abs(safePos.x) < half && Math.abs(safePos.z) < half) {
-      const ground = this.terrain.heightAt(safePos.x, safePos.z)
+    const wraps = (this.terrain.wrapSize ?? 0) > 0
+    if (wraps || (Math.abs(safePos.x) < half && Math.abs(safePos.z) < half)) {
+      // Honour #705 real-cut cavern floors & stacked crossings via groundUnder (supportBelow)
+      // so transiting into an underground cavern never snaps the vehicle onto the hill roof.
+      const ground = this.groundUnder(safePos.x, safePos.y + 1.5, safePos.z)
       if (Number.isFinite(ground)) safePos.y = Math.max(safePos.y, ground + this.bottomOffset)
     }
     this.snapPose(safePos, rotation)

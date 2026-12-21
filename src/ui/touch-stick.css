@@ -170,9 +170,12 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
-/* Keep the gear verb on one line in both the plain disc and the shader's scaled label. */
+/* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
   grid-area: fire; font-size: 11px; letter-spacing: .06em; white-space: nowrap; overflow-wrap: normal;
+}
+.touch-controls .touch-actions .liquid-glass.glass-round.touch-fire.is-two-line {
+  white-space: normal; line-height: 1.1; text-align: center; padding: 0 6px;
 }
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire > .glass-press-label {
   white-space: inherit; overflow-wrap: inherit;

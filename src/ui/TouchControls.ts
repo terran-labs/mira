@@ -126,6 +126,8 @@ const gearButtonLabels: Partial<Record<string, GearButtonLabel>> = {
   'bungee:reelIn': { text: 'REEL', name: 'Reel in Grapple' },
   'yoink:grab': { text: 'GRAB', name: 'Grab with Yoink' },
   'yoink:fling': { text: 'FLING', name: 'Fling with Yoink on release' },
+  'portal:placeA': { text: 'PORTAL A', name: 'Place amber Portal A' },
+  'portal:placeB': { text: 'PORTAL B', name: 'Place cyan Portal B' },
   'portal:placeNext': { text: 'PORTAL', name: 'Place portal A or B' },
 }
 
@@ -649,6 +651,7 @@ export class TouchControls {
     // The glass press wraps the text in a span that it scales while the thumb is down.
     const content = button.querySelector('.glass-press-label') ?? button
     content.textContent = label.text
+    button.classList.toggle('is-two-line', label.text.includes(' '))
     button.setAttribute('aria-label', label.name)
   }
 
