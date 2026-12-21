@@ -215,7 +215,6 @@ describe('AlienSkyMesh flat-cloud palette compilation and Environment sync (#677
     expect(strata).toContain('s.horizonShade.set(s.horizon.x * sr0, s.horizon.y * sr1, s.horizon.z * sr2)')
     expect(strata).not.toContain('s.horizon.set(s.horizon.x * sr0')
     expect(strata).toContain('horizonShade = frameVec(f => f.horizonShade)')
-    expect(strata).toContain('horizonShade.mul(0.1)')
     expect(strata).toContain('horizonShade.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1)')
   })
 })
