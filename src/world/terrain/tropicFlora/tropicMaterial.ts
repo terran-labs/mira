@@ -1,16 +1,3 @@
-/**
- * Shared WebGPU TSL botanical materials for live Tropic (`archipelago`) worlds (#802).
- *
- * Strictly honors all Mira rendering invariants:
- *  - #772 texture budget: samples ONLY 1 DataTexture (the single 1024x1024 Tropic atlas).
- *  - #775 nested TSL loops: zero Loop() constructs.
- *  - #728 single-applied instanceColor: never multiplies instanceColor manually in colorNode.
- *  - #736 water sort order: opaque alpha-tested pass (`transparent: false`), writes depth cleanly.
- *  - #743 unified distance fog: participates automatically in scene `weatherFog` (`materialAir`),
- *    with `leanFog = 'fx'` on mobile.
- *  - Planetary curvature (`applyCurve(..., 'instance')`), `usePlantIrradiance`, and `stationaryHistory`.
- *  - Matched screen-door dither fade into hemi-octahedral impostors (`ditherThreshold`).
- */
 import * as THREE from 'three/webgpu'
 import {
   Fn,
@@ -27,6 +14,7 @@ import {
   normalViewGeometry,
   normalWorld,
   positionLocal,
+  positionGeometry,
   positionPrevious,
   positionViewDirection,
   positionWorld,
@@ -82,8 +70,8 @@ export type TropicFloatUniform = ReturnType<typeof makeFloatUniform>
 /** Shared uniforms driven per-frame by `TropicFlora` (mirrors `CONIFER_FADE`). */
 export const TROPIC_UNIFORMS = {
   time: makeFloatUniform(0),
-  windStrength: makeFloatUniform(1.0),
-  /** Distance where land tree meshes dissolve into baked hemi-octahedral impostors. */
+  dusk: makeFloatUniform(0),
+  /** Outer edge of the canopy draw range. */
   near: makeFloatUniform(1e9),
   band: makeFloatUniform(20),
   /** Camera position + shadow dissolve reach so shadows thin out smoothly. */
@@ -99,7 +87,10 @@ const TROPIC_BOUNCE = vec3(1.0, 0.88, 0.56)
 const TROPIC_SSS_TINT: readonly [number, number, number] = [1.18, 1.05, 0.44]
 
 class TropicBotanicalLighting extends SubsurfaceLighting {
-  constructor(private readonly leafWeight: Node<'float'>, private readonly sheenStrength: number) {
+  constructor(
+    private readonly leafWeight: Node<'float'>,
+    private readonly sheenStrength: number,
+  ) {
     super(leafWeight, TROPIC_SSS_TINT, false)
   }
 
@@ -129,18 +120,17 @@ class TropicBotanicalLighting extends SubsurfaceLighting {
     const leaf = this.leafWeight.clamp()
     const down = float(0.5).sub(normalWorld.y.mul(0.5))
     const lift = vec3(0.18).add(TROPIC_BOUNCE.mul(down.mul(0.32)))
-    ;(reflectedLight.indirectDiffuse as any).addAssign((irradiance as any).mul(diffuseColor.rgb).mul(lift).mul(leaf))
+    ;(reflectedLight.indirectDiffuse as any).addAssign(
+      (irradiance as any).mul(diffuseColor.rgb).mul(lift).mul(leaf),
+    )
   }
 }
 
 /**
- * Single shared TSL material for Tropic land canopy (Giant Tree Ferns + Cretaceous Palms),
- * spanning both Hero and Mid instanced LODs with matched screen-door impostor handover.
+ * Land canopy material for Sunscroll and Cathedral Fig,
+ * shared by all three tiers.
  */
-export function createTropicLandMaterial(
-  atlas: THREE.Texture,
-  mobile: boolean,
-): THREE.MeshStandardNodeMaterial {
+export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 0.56,
@@ -153,9 +143,10 @@ export function createTropicLandMaterial(
   material.alphaToCoverage = true
   if (mobile) material.userData.leanFog = 'fx'
 
-  const leaf = attribute('leaf', 'float')
+  const botanics = attribute('botanics', 'vec2')
+  const leaf = botanics.x
+  material.emissiveNode = diffuseColor.rgb.mul(botanics.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
-  const wind = TROPIC_UNIFORMS.windStrength
 
   // Bark bump relief on desktop trunks (omitted on phones to save 3 texture reads, mirroring coniferMaterial.ts)
   if (!mobile) {
@@ -171,13 +162,15 @@ export function createTropicLandMaterial(
   material.positionNode = Fn((_: unknown[], builder: any) => {
     const p = positionLocal.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
-    const hWeight = smoothstep(0.5, 6.2, p.y)
-    const frondReach = smoothstep(0.25, 3.6, p.xz.length())
+    const hWeight = smoothstep(0.5, 6.2, positionGeometry.y)
+    const frondReach = smoothstep(0.25, 3.6, positionGeometry.xz.length())
     const sway = hWeight.mul(mix(float(0.16), float(0.28).add(frondReach.mul(0.85)), leaf))
     const phase = wp.x.mul(0.23).add(wp.z.mul(0.19)).add(wp.y.mul(0.32))
-    const gustX = sin(t.mul(1.35).add(phase)).mul(0.1).add(sin(t.mul(2.6).add(phase.mul(1.6))).mul(0.03))
+    const gustX = sin(t.mul(1.35).add(phase))
+      .mul(0.1)
+      .add(sin(t.mul(2.6).add(phase.mul(1.6))).mul(0.03))
     const gustZ = cos(t.mul(1.12).add(phase.mul(1.15))).mul(0.07)
-    const amp = sway.mul(wind)
+    const amp = sway
     p.x.addAssign(gustX.mul(amp))
     p.z.addAssign(gustZ.mul(amp))
     p.y.addAssign(sin(t.mul(1.95).add(phase)).mul(0.024).mul(amp))
@@ -186,11 +179,11 @@ export function createTropicLandMaterial(
     return p
   })()
 
-  // Matched screen-door dither dissolve into baked hemi-octahedral impostors
+  // Dissolve the outermost fronds into the air
   const coverage = texture(atlas, uv()).bias(float(0.1)).a
   const dist = length(positionWorld.sub(cameraPosition))
-  const toImpostor = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
-  material.opacityNode = toImpostor.greaterThan(ditherThreshold()).select(float(0), coverage)
+  const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
+  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
 
   const fromEye = length(positionWorld.sub(TROPIC_UNIFORMS.eye))
   const shadowOut = fromEye
@@ -211,13 +204,9 @@ export function createTropicLandMaterial(
 }
 
 /**
- * Single shared TSL material for Tropic floating lagoon flora (Victoria Lily Pads, Natural Lotus,
- * Oversized Fantasy Lotus). Shares the same 1024x1024 Tropic atlas texture.
+ * Single shared TSL material for Tropic floating lagoon flora (Tidewheel and Moonfire). Shares the same 1024x1024 Tropic atlas texture.
  */
-export function createTropicLagoonMaterial(
-  atlas: THREE.Texture,
-  mobile: boolean,
-): THREE.MeshStandardNodeMaterial {
+export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 0.32,
@@ -230,10 +219,9 @@ export function createTropicLagoonMaterial(
   material.alphaToCoverage = true
   if (mobile) material.userData.leanFog = 'fx'
 
-  const botanics = attribute('botanics', 'vec3')
+  const botanics = attribute('botanics', 'vec2')
   const leaf = botanics.x
-  const sway = botanics.y
-  const glow = botanics.z
+  const glow = botanics.y
   const t = TROPIC_UNIFORMS.time
 
   // Gentle sheltered-lagoon wave bobbing & breathing float
@@ -241,8 +229,8 @@ export function createTropicLagoonMaterial(
   material.positionNode = Fn((_: unknown[], builder: any) => {
     const p = positionLocal.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
-    const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.022).mul(sway)
-    const rock = cos(t.mul(1.05).add(wp.x.mul(0.52))).mul(0.014).mul(sway)
+    const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.018)
+    const rock = cos(t.mul(1.05).add(wp.x.mul(0.52))).mul(0.014)
     p.y.addAssign(bob)
     p.x.addAssign(rock)
     if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
@@ -260,9 +248,9 @@ export function createTropicLagoonMaterial(
 
   // Warm golden heart radiance on lotus receptacles & stamens
   material.emissiveNode = Fn(() => {
-    const tex = texture(atlas, uv()).rgb
+    // Three has already applied the atlas and instance tint to diffuseColor.
     const pulse = float(0.88).add(sin(t.mul(1.2).add(positionWorld.x.mul(0.35))).mul(0.12))
-    return tex.mul(vec3(1.0, 0.84, 0.38)).mul(glow).mul(0.24).mul(pulse)
+    return diffuseColor.rgb.mul(glow).mul(TROPIC_UNIFORMS.dusk.mul(4).add(0.21)).mul(pulse)
   })()
 
   material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.11)
