@@ -103,6 +103,8 @@ import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
 import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
+import { buildFireHistory } from './fireHistory'
+import { fireHistoryOwner, releaseFireHistory, setFireHistory, terrainFireHistory } from './fireHistoryShading'
 import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** Groundcover reads vehicle physics. A detached departure mesh can still be drawn. */
@@ -186,6 +188,20 @@ export class ProceduralTerrain implements Terrain {
   private waterLevelMapBuild = 0
   private readonly unsubscribeSeaLevel: () => void
 
+  /**
+   * Fire's eruption history trial (#685): built from this world's data and loaded only while
+   * terrain.fireHistory is above 0, cleared otherwise. Cold off builds no grid; once built, the grid
+   * stays with this world's data so lowering and raising the slider does not rebuild it. Built once
+   * per world on the main thread, from the finished heights and lava.
+   */
+  private syncFireHistory(): void {
+    const data = this.data
+    if (this.disposed) return
+    if (!data || !(terrainFireHistory.value > 0)) { setFireHistory(null, this); return }
+    if (data.fireHistory === undefined) data.fireHistory = buildFireHistory(data)
+    setFireHistory(data.fireHistory, this)
+  }
+
   private makeMeshes(deferCavity = false): TerrainMeshes {
     // The Caverns system below draws every cavern's own ground, so the grid under it is hidden (#762).
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
@@ -196,6 +212,7 @@ export class ProceduralTerrain implements Terrain {
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
     this.lightLake()
@@ -331,6 +348,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.syncFireHistory()
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
     this.collider = createTerrainCollider(game.world, this.data)
@@ -488,6 +506,8 @@ export class ProceduralTerrain implements Terrain {
     this.cover.setVehicles(() => collectGroundCoverVehicles(scene, coverVehicles))
 
     this.unsubscribe = params.onChange((id) => {
+      // Only the terrain that owns the history follows the slider: a terrain being replaced never reloads its old world (#685).
+      if (id === terrainFireHistory.def.id) { if (fireHistoryOwner() === this) this.syncFireHistory(); return }
       if (id === terrainClipmap.def.id) {
         const apply = () => { if (!this.disposed && !!this.clip !== !!terrainClipmap.value) this.replaceMeshes() }
         if (game.quality) game.quality.preparePostChange('Applying terrain detail', apply)
@@ -1014,6 +1034,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.syncFireHistory()
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
@@ -2079,6 +2100,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna = undefined
     this.unsubscribe()
     this.unsubscribeSeaLevel()
+    releaseFireHistory(this)
     this.building = 0
     this.worker?.terminate(); this.worker = null
     this.game.remove(this.lodSystem)

@@ -23,6 +23,7 @@ import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
+import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
@@ -2658,6 +2659,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
           out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95)))
         })
+        // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
+        // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
+        out.assign(applyFireHistory(out, p, cliff, paved, mid, fine))
       }
       if (withBadlands) {
         // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
@@ -2807,23 +2811,38 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
-  const shoreGlow = Fn(() => {
+  /**
+   * The lava's glow on the shore: by height over the lava sea, and with the #685 trial's `contact`
+   * (bankGround: height over the nearest lava's own level, weight) the larger of that and the same
+   * profile by the local height times its weight, never their sum. One source for both: the cracks
+   * noise is read once and the pulse applied once (using seam-shifted `pN`, #784). Without `contact`
+   * (no banks drawn) the graph is the shipped one; with the trial off the weight is 0 and the value
+   * is the shipped one. Both are gated and scaled by `glow` as before: banks have sources only on
+   * volcanic worlds, which always have their crater lake (lava.ts lavaPass), so `glow` is 1 wherever
+   * the contact can act.
+   */
+  const makeShoreGlow = (contact: GroundNode | null) => Fn(() => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
-    If(glow.greaterThan(0.001).and(h.lessThan(3.0)), () => {
+    const hl = contact ? contact.x.toVar() : null
+    const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
+    If(glow.greaterThan(0.001).and(local ? h.lessThan(3.0).or(local) : h.lessThan(3.0)), () => {
       const cracks = float(0).toVar()
-      If(h.lessThan(1.2), () => {
+      If(local ? h.lessThan(1.2).or(local.and(hl!.lessThan(1.2))) : h.lessThan(1.2), () => {
         cracks.assign(hermite(mx_noise_float(vec3(pN.x.mul(0.55), pN.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
       })
-      const shoreS = invHermite(h, -1.5, 1 / 4.5).toVar()
-      out.assign(
-        shoreS.mul(shoreS).mul(0.55)
-          .add(invHermite(h, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
-          .mul(sin(time.mul(0.9).add(pN.x.mul(0.13)).add(pN.z.mul(0.11))).mul(0.12).add(0.95)),
-      )
+      const profile = (x: GroundNode) => {
+        const shoreS = invHermite(x, -1.5, 1 / 4.5).toVar()
+        return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
+      }
+      const level: GroundNode = local
+        ? max(select(h.lessThan(3.0), profile(h), float(0)), select(local, profile(hl!).mul(float(contact!.y)), float(0)))
+        : profile(h)
+      out.assign(level.mul(sin(time.mul(0.9).add(pN.x.mul(0.13)).add(pN.z.mul(0.11))).mul(0.12).add(0.95)))
     })
     return out
   })()
+  const shoreGlow = makeShoreGlow(null)
 
   // Skip crater lava-lake distance sqrt and facing dot on all water, ice, and dry worlds (glow == 0),
   // and pre-reject volcanic pixels outside the 2.6 * radius glow reach by squared distance.
@@ -2887,9 +2906,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
-  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith): GroundNode => {
+  // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
+  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
+    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
       // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
@@ -3330,16 +3350,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
-    const em = buildBaseEmissive()
     if (!banks || !biomeLava) {
-      material.emissiveNode = em
+      material.emissiveNode = buildBaseEmissive()
       wrapPrePassOutputs()
       return
     }
-    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
+    // The #685 trial's shore gloss: the sea's (buildRoughness shoreGloss) by height over the local
+    // level instead, only by what it exceeds the sea's, and only where the sea's applies (rich tiers
+    // of a lava world). 0 to 0.12; bankGround never takes roughness below CONTACT_GLOSS_FLOOR with it.
+    const contactGloss = biomeLava && rich
+      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
+      : undefined
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
-    material.emissiveNode = em.add(bank.light)
+    material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     wrapPrePassOutputs()
   }
   const surfaceKey = () =>
@@ -3485,7 +3510,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const effectiveGeo = geologyOn && !usePbrAlpine
       curGeo = effectiveGeo ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
-      curKalraithObs = biomeKalraith ? makeKalraithObsidian() : float(0)
+      // The obsidian mask every Fire layer reads (colour, sheen, fissure glow): the history's glass replaces
+      // the old seedless veins as terrain.fireHistory rises (#685), so nothing of the old pattern is left at 1.
+      curKalraithObs = biomeKalraith ? fireHistoryObsidian(makeKalraithObsidian(), p) : float(0)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)
       curSpark = (biomeSnow || biomeSparkle) ? makeSpark(curSnowNode ?? float(0), base.rockAmount, curRoadPad.paved) : float(0)
