@@ -1492,7 +1492,9 @@ export class LakeFloorScenery implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.logMesh) yield this.logMesh
-    else if (this.lodgeMeshes.length > 0) yield this.lodgeMeshes[0].mesh
+    // Lodge meshes are non-instanced Mesh while logs are InstancedMesh, so they compile
+    // distinct WebGPU node graphs even when sharing the Lake floor timber material (#408).
+    if (this.lodgeMeshes.length > 0) yield this.lodgeMeshes[0].mesh
     if (this.bubbleMesh) yield this.bubbleMesh
   }
 

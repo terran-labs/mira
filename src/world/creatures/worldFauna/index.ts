@@ -548,7 +548,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
   // The animals' pipelines are built under the loading cover, not when one walks into view.
-  const warmUp = { precompileMeshes: () => batch.warmMeshes(camera), precompileQualityMeshes: () => batch.warmMeshes(camera), dispose() {} }
+  const warmWildlifeMeshes = function* (): Iterable<THREE.Mesh> {
+    yield* batch.warmMeshes(camera)
+    if (herd.length > 0) yield herd[0].shade
+  }
+  const warmUp = { precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes, dispose() {} }
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp,'Wildlife warm-up')
   markStaticCurveTree(group)
