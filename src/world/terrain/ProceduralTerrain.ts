@@ -84,6 +84,7 @@ import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
+import { createStarBlooms } from './starBloom/StarBlooms'
 import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
 import { SierraOutcroppings } from './SierraOutcroppings'
@@ -317,6 +318,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly caveRock: CaveRock
   /** Mushroom grottos on eligible land. */
   private readonly grottos: Grottos
+  // Undefined until the first world update after planting, null when no blooms grow.
+  private starBlooms?: ReturnType<typeof createStarBlooms>
   /** Giant Mire succulent groves: mixed jade paddles and spiral rosettes (#568). */
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
   private readonly partBodies: RAPIER.RigidBody[] = []
@@ -390,9 +393,17 @@ export class ProceduralTerrain implements Terrain {
       // the seam and keep the ground under them.
       fixedUpdate: dt => { this.keepSeam(dt); this.syncIce() },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
-      update: () => {
+      update: dt => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
         if (!this.cameraLed) this.followCamera()
+        if (this.starBlooms === undefined && !game.isPreEntry?.() && !isCoveredIdle()) {
+          this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
+            const body = this.liquidBodyAt(x, z)
+            return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
+          }, this.grottos.layout())
+        }
+        this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
+          Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
       },
     }, 'Terrain and collider')
     this.followCamera = () => {
@@ -1094,6 +1105,8 @@ export class ProceduralTerrain implements Terrain {
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.sampler.data = this.data
+    this.starBlooms?.dispose()
+    this.starBlooms = null
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
@@ -1200,6 +1213,7 @@ export class ProceduralTerrain implements Terrain {
       this.cascadeFerns.rebuild()
       this.grottos.rebuild()
       this.succulents.rebuild()
+      this.starBlooms = undefined
       this.marsRocks.rebuild()
       this.sierraOutcroppings.rebuild()
       this.refreshFauna()
@@ -2187,6 +2201,7 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    this.starBlooms?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined
     this.unsubscribe()
