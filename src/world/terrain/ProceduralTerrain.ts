@@ -95,6 +95,7 @@ import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
+import type { createFireFlora } from './fireFlora/FireFlora'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
 import { coniferDeepCrowns } from './conifers/coniferForest'
@@ -307,6 +308,7 @@ export class ProceduralTerrain implements Terrain {
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
   private readonly trees: Trees
+  private fireFlora?: ReturnType<typeof createFireFlora>
   private readonly monument: Monument
   private readonly spaceBases: SpaceBaseSystem
   private readonly spawnPad: MaterializationPad
@@ -372,6 +374,8 @@ export class ProceduralTerrain implements Terrain {
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
     this.data = this.generate()
+    // Fire replaces the old snags and crystal props, including their tree colliders.
+    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
@@ -417,6 +421,23 @@ export class ProceduralTerrain implements Terrain {
         }
         this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
           Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+        if (this.fireFlora && game.isPreEntry?.()) {
+          this.fireFlora.dispose()
+          this.fireFlora = undefined
+        }
+        if (this.data.settings.look === 0 && !game.isPreEntry?.() && !isCoveredIdle()) {
+          if (this.fireFlora === undefined) {
+            const data = this.data
+            this.fireFlora = null
+            void import('./fireFlora/FireFlora').then(({ createFireFlora }) => {
+              if (this.disposed || this.data !== data) return
+              if (game.isPreEntry?.()) { this.fireFlora = undefined; return }
+              this.fireFlora = createFireFlora(game.scene, game.renderer, this.sampler,
+                (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch)
+            })
+          }
+          this.fireFlora?.update(dt, game.camera, seaLevel())
+        }
       },
     }, 'Terrain and collider')
     this.followCamera = () => {
@@ -1126,6 +1147,9 @@ export class ProceduralTerrain implements Terrain {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
     } else this.data = this.generate()
+    this.fireFlora?.dispose()
+    this.fireFlora = null
+    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.sampler.data = this.data
@@ -1244,6 +1268,7 @@ export class ProceduralTerrain implements Terrain {
       this.outcroppings.rebuild()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
+      this.fireFlora = undefined
       this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
@@ -2238,6 +2263,7 @@ export class ProceduralTerrain implements Terrain {
   dispose(): void {
     this.disposed = true
     this.starBlooms?.dispose()
+    this.fireFlora?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined
     this.unsubscribe()

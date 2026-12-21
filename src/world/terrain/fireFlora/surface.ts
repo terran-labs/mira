@@ -1,0 +1,222 @@
+import { paintedTexture } from './mips'
+import * as T from 'three/webgpu'
+import {
+  attribute,
+  bumpMap,
+  cameraPosition,
+  float,
+  normalViewGeometry,
+  normalWorld,
+  positionWorld,
+  sin,
+  texture,
+  uniform,
+  uv,
+  vec3,
+} from 'three/tsl'
+
+export function random(seed: number) {
+  return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
+}
+
+export const tile = { bark: 0, pine: 1, fern: 2, cycad: 3, petal: 4, scale: 5, silk: 6, plume: 7 }
+const size = 512
+export function atlas(seed: number, mobile: boolean) {
+  const canvas = document.createElement('canvas')
+  const scale = mobile ? 0.5 : 1
+  canvas.width = 4 * size * scale
+  canvas.height = 2 * size * scale
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.scale(scale, scale)
+  const rand = random(seed)
+  function paint(index: number, draw: () => void) {
+    ctx.save()
+    ctx.translate((index % 4) * size, Math.floor(index / 4) * size)
+    ctx.beginPath()
+    ctx.rect(0, 0, size, size)
+    ctx.clip()
+    draw()
+    ctx.restore()
+  }
+  function stroke(x: number, y: number, u: number, v: number, a: number, b: number, ink: string, width: number) {
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.quadraticCurveTo(u, v, a, b)
+    ctx.strokeStyle = ink
+    ctx.lineWidth = width
+    ctx.stroke()
+  }
+  // Each pinna is painted leaflet by leaflet. The narrow secondary divisions
+  // survive as negative space even when the rachis curves away from the eye.
+  for (const k of [tile.pine, tile.fern, tile.cycad])
+    paint(k, () => {
+      const pine = k === tile.pine,
+        fern = k === tile.fern
+      const n = pine ? 13 : fern ? 18 : 27
+      for (let i = n; i >= 0; i--)
+        for (const side of [-1, 1]) {
+          const t = i / n,
+            y = 492 - t * 438 + 7 * rand()
+          const length = (18 + 192 * Math.pow(Math.sin(Math.PI * (0.2 + t * 0.79)), 0.7)) * (0.8 + rand() * 0.2)
+          const rise = Math.min(y - 10, (pine ? 0.96 : fern ? 0.38 : 0.58) * length + 29 * t)
+          const w = (pine ? 24 : fern ? 17 : 10) * (0.8 + rand() * 0.2) * (1 - 0.47 * t)
+          ctx.save()
+          ctx.translate(256, y)
+          ctx.scale(side, 1)
+          const g = ctx.createLinearGradient(0, 0, length, -rise)
+          g.addColorStop(0, '#665441')
+          g.addColorStop(0.28, pine ? '#38492c' : fern ? '#b65529' : '#396759')
+          g.addColorStop(0.8, pine ? '#86843c' : fern ? '#f69a44' : '#79a77b')
+          g.addColorStop(1, '#ffde88')
+          ctx.fillStyle = g
+          ctx.beginPath()
+          ctx.moveTo(-5, 0)
+          ctx.bezierCurveTo(length * 0.24, -w - rise * 0.5, length * 0.72, -rise - w * 0.75, length, -rise)
+          ctx.bezierCurveTo(length * 0.81, -rise + w, length * 0.38, w - rise * 0.31, -5, 5)
+          ctx.fill()
+          stroke(0, 1, length * 0.43, -rise * 0.79, length, -rise, '#ffea9c', pine ? 3 : 1.8)
+          for (let j = 1; j < 9; j++) {
+            const f = j / 10,
+              v = -rise * f * (1.55 - 0.55 * f)
+            stroke(
+              f * length,
+              v,
+              (f + 0.1) * length,
+              v - w * 0.5,
+              (f + 0.13) * length,
+              v - w * 0.66,
+              '#fff5b67d',
+              1.2,
+            )
+            stroke(
+              f * length,
+              v,
+              (f + 0.05) * length,
+              v + w * 0.44,
+              (f + 0.09) * length,
+              v + w * 0.55,
+              '#371f2060',
+              1.5,
+            )
+          }
+          ctx.restore()
+        }
+      stroke(256, 514, 254, 162, 256, 7, '#8a4325', pine ? 27 : 13)
+      stroke(253, 514, 252, 162, 255, 7, '#ffd071', pine ? 9 : 5)
+    })
+  // Flatten the Hero's secondary fans into a whole frond for distant tiers.
+  paint(tile.plume, () => {
+    stroke(256, 514, 256, 246, 256, 8, '#d48038', 9)
+    for (let i = 26; i >= 0; i--) {
+      const t = 0.07 + i * 0.034,
+        side = i % 2 ? 1 : -1
+      ctx.save()
+      ctx.translate(256, 512 * (1 - t))
+      ctx.scale(side, 1)
+      ctx.rotate(1.32 - 0.42 * t)
+      const length = 42 + 218 * Math.pow(Math.sin(Math.PI * t), 0.78)
+      ctx.drawImage(canvas, tile.fern * size * scale, 0, size * scale, size * scale, -33, -length, 66, length)
+      ctx.restore()
+    }
+  })
+  for (const k of [tile.bark, tile.petal, tile.silk, tile.scale])
+    paint(k, () => {
+      const gradient = ctx.createLinearGradient(0, 512, 0, 0)
+      const colors =
+        k === tile.petal
+          ? ['#fba251', '#a06550', '#82b9bf', '#517593', '#263c59']
+          : k === tile.scale
+            ? ['#482c29', '#966340', '#e4ab5e', '#ffda8a']
+            : k === tile.bark
+              ? ['#443536', '#514141', '#393038']
+              : ['#924724', '#df954e', '#ffe494']
+      colors.forEach((c, i) => gradient.addColorStop(i / (colors.length - 1), c))
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, 512, 512)
+      if (k === tile.bark)
+        for (let i = -1; i < 9; i++)
+          for (let j = -1; j < 6; j++) {
+            const x = i * 64 + rand() * 18,
+              y = j * 105 + rand() * 45
+            ctx.beginPath()
+            ctx.moveTo(x, y)
+            ctx.lineTo(x + 23, y - 31)
+            ctx.lineTo(x + 60, y - 4)
+            ctx.lineTo(x + 54, y + 57)
+            ctx.lineTo(x + 22, y + 101)
+            ctx.lineTo(x - 6, y + 52)
+            ctx.closePath()
+            ctx.fillStyle = ['#514449', '#40363a', '#67524b', '#473d42'][Math.floor(rand() * 4)]
+            ctx.fill()
+            ctx.strokeStyle = '#251c22'
+            ctx.lineWidth = 5
+            ctx.stroke()
+            stroke(x, y, x + 12, y - 19, x + 23, y - 31, '#b9865b', 3)
+          }
+      for (let i = 0; i < 900; i++) {
+        const x = rand() * 512,
+          y = rand() * 570
+        stroke(
+          x,
+          y,
+          x + 6,
+          y - 45,
+          x + (256 - x) * 0.06,
+          y - 85,
+          rand() < 0.5 ? '#fff4ba1e' : '#130c1d25',
+          rand() * 2,
+        )
+      }
+      if (k === tile.petal) {
+        for (const s of [-1, 1]) {
+          for (let i = 0; i < 16; i++) {
+            const y = 600 - i * 33
+            stroke(256, y, 256 + s * 138, y - 52, 256 + s * 247, y - 218, '#ffd6a087', 2)
+            stroke(256, y + 6, 256 + s * 138, y - 46, 256 + s * 247, y - 212, '#13183880', 4)
+          }
+          stroke(256 + s * 247, 512, 256 + s * 248, 252, 256 + s * 245, 0, '#ffb961', 15)
+        }
+        stroke(256, 512, 256, 246, 256, 0, '#ffd796', 6)
+      }
+    })
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  for (let i = 0; i < data.data.length; i += 4) {
+    const grain = (rand() - 0.5) * 24
+    for (let j = 0; j < 3; j++) data.data[i + j] += grain
+  }
+  return paintedTexture(data)
+}
+
+export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
+  const dusk = uniform(0)
+  const material = new T.MeshStandardNodeMaterial({
+    side: T.DoubleSide,
+    map,
+    vertexColors: true,
+    roughness: 0.69,
+    alphaTest: 0.5,
+    alphaToCoverage: true,
+  })
+  const leaf = attribute('leaf', 'float'),
+    warmth = attribute('warmth', 'float')
+  const tex = texture(map, uv())
+  const view = cameraPosition.sub(positionWorld).normalize()
+  const rim = float(1).sub(normalWorld.dot(view).abs()).max(0).pow(2)
+  const through = view.negate().dot(uniform(sun)).max(0).pow(3)
+  const clock = uniform(0)
+  const pulse = sin(clock.mul(1.6).add(positionWorld.x.mul(0.35)))
+    .mul(0.14)
+    .add(0.94)
+  const light = through
+    .mul(0.43)
+    .add(rim.mul(dusk.mul(0.36).add(0.14)))
+    .add(dusk.mul(0.105).add(0.035))
+  const scatter = tex.rgb
+    .mul(vec3(1, 0.57, 0.19))
+    .mul(leaf)
+    .mul(light)
+  const heat = warmth.mul(pulse).mul(dusk.mul(2.6).add(1.2)).mul(tex.r.mul(0.8).add(0.2))
+  material.emissiveNode = scatter.add(vec3(1, 0.28, 0.026).mul(heat))
+  if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
+  return { material, clock, dusk }
+}
