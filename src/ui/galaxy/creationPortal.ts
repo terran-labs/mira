@@ -35,6 +35,7 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
     const lifetime = new AbortController()
     const dialog = document.createElement('dialog')
     dialog.className = 'sun-portal'
+    dialog.tabIndex = -1
     dialog.setAttribute('aria-label', 'SolarForge')
     const root = document.createElement('div')
     root.className = 'sun-portal-lab'
@@ -101,6 +102,7 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
     }
     try {
       dialog.showModal()
+      dialog.focus?.({ preventScroll: true })
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
       if (reduced) enter()
       else {

@@ -37,8 +37,7 @@ html .mira-shell.exploration-ui button.card-close {
   min-width: var(--card-close-size); min-height: var(--card-close-size); margin: 0; padding: 0;
   border: 0; border-radius: var(--glass-control-radius, 24px); background: transparent; box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none; text-shadow: none;
-  color: #fff; cursor: pointer; outline: none;
-  transition: outline-color .12s ease;
+  color: #fff; cursor: pointer; outline: none; outline-width: 0;
 }
 html .mira-shell.exploration-ui button.card-close::before, html .mira-shell.exploration-ui button.card-close::after { content: none; }
 /* A card's X is drawn at the size it had before 16 December (#747): a 22 px icon whose X spanned 12
@@ -56,10 +55,41 @@ html .mira-shell.exploration-ui button.card-close:is(:hover, :active) path { str
 @media (prefers-reduced-motion: reduce) {
   html .mira-shell.exploration-ui button.card-close :is(svg, path) { transition: none; }
 }
-/* The close can keep focus as the input changes. Use the tracked modality for its ring. */
-html[data-focus-by="keyboard"] .mira-shell.exploration-ui button.card-close:focus { outline: 2px solid var(--theme-focus-ring, white); outline-offset: 1px; }
-@media (forced-colors: active) {
-  html[data-focus-by="keyboard"] .mira-shell.exploration-ui button.card-close:focus { outline-color: Highlight; }
+/* Modal X close buttons and icon-only dismiss/quick controls never display a focus ring (#803). */
+html button.card-close:is(:focus, :focus-visible),
+html .mira-shell :is(
+  button.card-close,
+  button.lobby-close,
+  button.report-close,
+  button.pp-close,
+  button.wi-card-close,
+  button.panels-close,
+  button.about-back,
+  button.update-dismiss,
+  button.keep-nudge-dismiss,
+  button.rail-search-clear,
+  .lobby-quick-controls > button
+):is(:focus, :focus-visible),
+html[data-focus-by="keyboard"] .mira-shell :is(
+  button.card-close,
+  button.lobby-close,
+  button.report-close,
+  button.pp-close,
+  button.wi-card-close,
+  button.panels-close,
+  button.about-back,
+  button.update-dismiss,
+  button.keep-nudge-dismiss,
+  button.rail-search-clear,
+  .lobby-quick-controls > button
+):is(:focus, :focus-visible) {
+  outline: none !important;
+  outline-width: 0 !important;
+  box-shadow: none !important;
+}
+html .mira-shell :is(dialog, [role="dialog"]):is(:focus, :focus-visible) {
+  outline: none !important;
+  outline-width: 0 !important;
 }
 /* The in-play guide's header: the X at the right of the title row. */
 html .mira-shell.exploration-ui .in-play-about > header .card-close { margin: -4px -12px -4px 0; }
@@ -242,7 +272,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
 .mira-shell.exploration-ui .world-inspector .rail-search-clear > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 /* Only while the field has text: the placeholder showing means it is empty, however it got so. */
 .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search:placeholder-shown ~ .rail-search-end > .rail-search-clear { display: none; }
-.mira-shell.exploration-ui .world-inspector .rail-search-clear:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: -4px; }
+.mira-shell.exploration-ui .world-inspector .rail-search-clear:is(:focus, :focus-visible) { outline: none; box-shadow: none; color: #fff; }
 
 /* ---- The shared tooltip: moved to src/ui/tooltip.css (cards-round-3), which tooltip.ts loads. ---- */
 

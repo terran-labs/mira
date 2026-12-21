@@ -67,9 +67,9 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
   --button-on-ring: inset 0 0 0 1px rgb(255 255 255 / .24);
 }
 @media (forced-colors: active) {
-  .mira-shell :focus-visible { outline-color: Highlight !important; }
+  .mira-shell :focus-visible:not(dialog, [role="dialog"], .card-close, .lobby-close, .report-close, .pp-close, .wi-card-close, .panels-close, .about-back, .update-dismiss, .keep-nudge-dismiss, .rail-search-clear) { outline-color: Highlight !important; }
 }
-.mira-shell h1:focus, .mira-shell h2:focus { outline: none; }
+.mira-shell h1:focus, .mira-shell h2:focus, .mira-shell dialog:is(:focus, :focus-visible), .mira-shell [role="dialog"]:is(:focus, :focus-visible) { outline: none; }
 .mira-shell .panel-back { display: block; margin: 26px auto 0; }
 .lobby-footer { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; width: min(1000px,100%); flex: 0 0 38px; font-size: 12px; color: var(--s3-soft); }
 .shell-message { overflow-wrap: anywhere; font-size: 13px; }

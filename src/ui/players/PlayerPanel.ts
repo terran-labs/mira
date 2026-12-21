@@ -163,6 +163,7 @@ export class PlayerPanel {
     // The cards' CSS glass face (glass.css), for a surface the Liquid shader does not draw.
     el.dataset.glassSurface = 'scroll'
     el.hidden = true
+    el.tabIndex = -1
     el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'false')
     this.body.className = 'pp-body'
     this.arrow.className = 'pp-arrow'; this.arrow.setAttribute('aria-hidden', 'true')
@@ -213,7 +214,7 @@ export class PlayerPanel {
       return
     }
     if (!this.show(id, anchor, true)) return
-    if (keyboard) this.closeBtnEl?.focus()
+    if (keyboard) this.element.focus?.({ preventScroll: true })
   }
 
   /** The mouse came onto a row (Scoreboard): open its tooltip after a rest, or at once when one is showing. */

@@ -36,6 +36,7 @@ export function openPortal(
 
   const dialog = document.createElement('dialog')
   dialog.className = 'creator-portal modal-card wi-glass'
+  dialog.tabIndex = -1
   dialog.setAttribute('closedby', 'any')
   dialog.setAttribute('aria-labelledby', 'creator-portal-title')
 
@@ -104,7 +105,7 @@ export function openPortal(
   if (typeof dialog.showModal === 'function') dialog.showModal()
   else dialog.setAttribute('open', '')
 
-  const focusTarget = dialog.querySelector<HTMLElement>('.creator-key-input, .creator-key-button') ?? close
+  const focusTarget = dialog.querySelector<HTMLElement>('.creator-key-input, .creator-key-button') ?? dialog
   focusTarget.focus?.({ preventScroll: true })
   return dialog
 }

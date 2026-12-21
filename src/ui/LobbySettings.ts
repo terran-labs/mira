@@ -282,7 +282,7 @@ export class LobbySettings {
     this.inspector = new Inspector(this.host, { summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], percent: isVolume, oneOpen: () => true, deferBuild: true })
     const panel = this.inspector.element
     // One card, one glass surface: the class is on the card and on nothing inside it.
-    panel.classList.add('lobby-settings', 'liquid-glass'); panel.id = 'lobby-settings'
+    panel.classList.add('lobby-settings', 'liquid-glass'); panel.id = 'lobby-settings'; panel.tabIndex = -1
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', 'Settings')
     const head = document.createElement('header'); head.className = 'lobby-settings-head'; head.dataset.scrollHeaderRule = ''
     head.innerHTML = `<h2>Settings</h2><button type="button" class="lobby-settings-close lobby-close card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button>`
@@ -591,7 +591,7 @@ export class LobbySettings {
     if (!this.reducedMotion.matches) {
       this.inspector.element.animate(CARD_HIDDEN_TO_SHOWN, { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }).finished.then(under, () => {})
     } else under()
-    this.closeBtn.focus({ preventScroll: true })
+    this.inspector.element.focus?.({ preventScroll: true })
   }
 
   /** `returnFocus` false: something else is taking over (a sheet or modal opening) and owns focus. */

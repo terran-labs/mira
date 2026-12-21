@@ -67,6 +67,7 @@ export class ColorPaletteModal {
     this.items = loadSavedPalettes(options.storage)
     const dialog = document.createElement('dialog')
     dialog.className = 'color-palette-dialog modal-card wi-glass'
+    dialog.tabIndex = -1
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'color-palette-title')
     dialog.innerHTML = `
@@ -197,7 +198,7 @@ export class ColorPaletteModal {
     if (this.dialog.parentElement !== this.options.host) this.options.host.append(this.dialog)
     if (typeof this.dialog.showModal === 'function') this.dialog.showModal()
     else this.dialog.setAttribute('open', '')
-    this.closeBtn.focus()
+    this.dialog.focus?.({ preventScroll: true })
     this.options.onVisibilityChange?.(true)
   }
 

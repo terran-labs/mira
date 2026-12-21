@@ -159,7 +159,8 @@ html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-
 }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss { padding: 0; border: 0; border-radius: 999px; background: none; box-shadow: none; font-size: 18px; color: rgb(233 233 233 / .75); }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss:hover { background: rgb(205 205 205 / .1); }
-.mira-shell.exploration-ui .update-banner-actions button:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
+.mira-shell.exploration-ui .update-banner-actions .update-dismiss:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.mira-shell.exploration-ui .update-banner-actions button:not(.update-dismiss):focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
 /* Narrow or short screens: version, Reload and close on one row. */
 @media (max-width: 900px), (max-height: 550px) {
   .mira-shell.exploration-ui .update-banner-summary { display: none; }

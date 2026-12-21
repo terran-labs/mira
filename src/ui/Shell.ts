@@ -573,7 +573,7 @@ export class Shell implements System {
       </div>
       <div class="galaxy-ui" hidden><div class="galaxy-labels" role="group" aria-label="Worlds. Drag to look around; choose a world to go there."></div><nav class="lobby-links galaxy-links" aria-label="Lobby"${LOBBY_LINKS ? '' : ' hidden'}>${LOBBY_LINKS}</nav></div>
     </section>
-    <dialog class="in-play-about" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
+    <dialog class="in-play-about" tabindex="-1" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
@@ -1479,7 +1479,7 @@ export class Shell implements System {
     if (view === 'about') this.playWelcome.opened()
     guide.showModal()
     guide.scrollTop = 0
-    guide.querySelector<HTMLElement>('.about-back')!.focus({ preventScroll: true })
+    guide.focus?.({ preventScroll: true })
     this.syncPanels()
   }
   closeAbout(): void {
@@ -5240,6 +5240,7 @@ export class Shell implements System {
     this.releaseCursor()
     const dialog = document.createElement('dialog')
     dialog.className = 'play-help-dialog modal-card wi-glass'
+    dialog.tabIndex = -1
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
@@ -5284,6 +5285,7 @@ export class Shell implements System {
     }
     this.element.append(dialog)
     dialog.showModal()
+    dialog.focus?.({ preventScroll: true })
     this.vehicleSwitcher = dialog
     this.syncThrottleBlock()
   }
