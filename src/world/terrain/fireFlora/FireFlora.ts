@@ -80,6 +80,19 @@ export function createFireFlora(
   const matrix = new T.Matrix4(),
     scale = new T.Vector3()
   const records = sites.map((p, index) => ({ p, index, variant: species.indexOf(p.kind), x: p.x, z: p.z, d: 0 }))
+  const CELL = 32
+  const cellsPerSide = Math.max(1, Math.round(size / CELL))
+  const half = size * 0.5
+  const cellKey = (cx: number, cz: number) =>
+    (((cz % cellsPerSide) + cellsPerSide) % cellsPerSide) * cellsPerSide +
+    (((cx % cellsPerSide) + cellsPerSide) % cellsPerSide)
+  const cells = new Map<number, typeof records>()
+  for (const entry of records) {
+    const key = cellKey(Math.floor((entry.p.x + half) / CELL), Math.floor((entry.p.z + half) / CELL))
+    let bucket = cells.get(key)
+    if (!bucket) cells.set(key, (bucket = []))
+    bucket.push(entry)
+  }
   const nearby: typeof records = []
   const distant: typeof records = []
   const batches = tiers.flat()
@@ -89,6 +102,12 @@ export function createFireFlora(
   const lastRotation = new T.Quaternion(),
     lastProjection = new T.Matrix4()
   const stats = { hero: 0, mid: 0, far: 0, draws: 0, triangles: 0 }
+  let warmMesh: T.InstancedMesh | null = null
+  let warmImpostor: T.Mesh | null = null
+  let warmImpostorGeo: T.InstancedBufferGeometry | null = null
+  const warmPos = new T.Vector3(),
+    warmQuat = new T.Quaternion(),
+    warmScale = new T.Vector3(0.001, 0.001, 0.001)
   let lastX = Infinity,
     lastY = Infinity,
     lastZ = Infinity,
@@ -98,6 +117,41 @@ export function createFireFlora(
     sites,
     stats,
     surface,
+    *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
+      if (!warmMesh) {
+        warmMesh = new T.InstancedMesh(tiers[0][1].mesh.geometry, surface.material, 1)
+        warmMesh.name = 'Fire flora warm-up'
+        warmMesh.visible = false
+        warmMesh.frustumCulled = false
+        warmMesh.receiveShadow = true
+        warmMesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+        scene.add(warmMesh)
+      }
+      if (!warmImpostor) {
+        warmImpostorGeo = impostorGeometry(1)
+        warmImpostorGeo.instanceCount = 1
+        const wTrees = warmImpostorGeo.getAttribute('tree') as T.InstancedBufferAttribute
+        const wForms = warmImpostorGeo.getAttribute('form') as T.InstancedBufferAttribute
+        wTrees.setUsage(T.StreamDrawUsage)
+        wForms.setUsage(T.StreamDrawUsage)
+        wForms.setXYZW(0, 0.001, 0.001, 0, 1)
+        wForms.needsUpdate = true
+        warmImpostor = new T.Mesh(warmImpostorGeo, farMaterial)
+        warmImpostor.name = 'Fire impostors warm-up'
+        warmImpostor.visible = false
+        warmImpostor.frustumCulled = false
+        warmImpostor.receiveShadow = true
+        scene.add(warmImpostor)
+      }
+      camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
+      warmMesh.setMatrixAt(0, matrix.compose(warmPos, warmQuat.identity(), warmScale))
+      warmMesh.instanceMatrix.needsUpdate = true
+      const wTrees = warmImpostorGeo!.getAttribute('tree') as T.InstancedBufferAttribute
+      wTrees.setXYZW(0, warmPos.x, warmPos.y, warmPos.z, 0)
+      wTrees.needsUpdate = true
+      yield warmMesh
+      yield warmImpostor
+    },
     update(dt: number, camera: T.PerspectiveCamera, sea: number) {
       const eye = camera.position
       if (dt > 0) {
@@ -125,27 +179,46 @@ export function createFireFlora(
       far.value = small ? 420 : 900
       nearby.length = 0
       distant.length = 0
-      for (const entry of records) {
-        const p = entry.p
-        if (p.y < sea + 1.3) continue
-        entry.x = nearestImage(p.x, eye.x, size)
-        entry.z = nearestImage(p.z, eye.z, size)
-        const d2 = (entry.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (entry.z - eye.z) ** 2
-        if (d2 > far.value ** 2 || (p.kind === 'rosette' && d2 > (small ? 82 : 155) ** 2)) continue
-        entry.d = d2
-        // Only sort candidates for a mesh. Keep the distant forest in stable
-        // planting order so tiny camera movements do not reshuffle the batch.
-        if (d2 > (small ? 82 : 155) ** 2) {
-          distant.push(entry)
-          continue
+      const farSq = far.value * far.value
+      const nearLimitSq = (small ? 82 : 155) ** 2
+      const visit = (list: typeof records) => {
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i]
+          const p = entry.p
+          if (p.y < sea + 1.3) continue
+          entry.x = nearestImage(p.x, eye.x, size)
+          entry.z = nearestImage(p.z, eye.z, size)
+          const d2 = (entry.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (entry.z - eye.z) ** 2
+          if (d2 > farSq || (p.kind === 'rosette' && d2 > nearLimitSq)) continue
+          entry.d = d2
+          // Only sort candidates for a mesh. Keep the distant forest in stable
+          // planting order so tiny camera movements do not reshuffle the batch.
+          if (d2 > nearLimitSq) {
+            distant.push(entry)
+            continue
+          }
+          // Do not spend the limited mesh slots on trunks behind the driver.
+          // Enclose both the upright and curved positions, including the crown.
+          const crown = tiers[entry.variant][0].mesh.geometry.boundingSphere!
+          const drop = Math.abs(curveDrop(entry.x, entry.z))
+          bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
+          bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1
+          if (frustum.intersectsSphere(bounds)) nearby.push(entry)
         }
-        // Do not spend the limited mesh slots on trunks behind the driver.
-        // Enclose both the upright and curved positions, including the crown.
-        const crown = tiers[entry.variant][0].mesh.geometry.boundingSphere!
-        const drop = Math.abs(curveDrop(entry.x, entry.z))
-        bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
-        bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1
-        if (frustum.intersectsSphere(bounds)) nearby.push(entry)
+      }
+      const span = Math.ceil((far.value + 16) / CELL)
+      if (span * 2 + 1 >= cellsPerSide) {
+        visit(records)
+      } else {
+        const cx = Math.floor((eye.x + half) / CELL)
+        const cz = Math.floor((eye.z + half) / CELL)
+        for (let gz = -span; gz <= span; gz++) {
+          for (let gx = -span; gx <= span; gx++) {
+            const bucket = cells.get(cellKey(cx + gx, cz + gz))
+            if (bucket) visit(bucket)
+          }
+        }
+        distant.sort((a, b) => a.index - b.index)
       }
       nearby.sort((a, b) => a.d - b.d)
       for (const entry of distant) nearby.push(entry)
@@ -210,6 +283,19 @@ export function createFireFlora(
       }
     },
     dispose() {
+      if (warmMesh) {
+        warmMesh.removeFromParent()
+        warmMesh.dispose()
+        warmMesh = null
+      }
+      if (warmImpostor) {
+        warmImpostor.removeFromParent()
+        warmImpostor = null
+      }
+      if (warmImpostorGeo) {
+        warmImpostorGeo.dispose()
+        warmImpostorGeo = null
+      }
       for (const { mesh } of batches) {
         mesh.removeFromParent()
         mesh.dispose()

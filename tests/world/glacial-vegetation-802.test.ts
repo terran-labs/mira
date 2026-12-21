@@ -259,4 +259,73 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     expect(flora.sharedMaterial).toBeNull()
     expect(flora.group.parent).toBeNull()
   })
+
+  it('stays cold in browser idle lobby, warms behind entry cover with count=1 meshes, and survives direct-entry handoff', async () => {
+    const glacial = planetById('ice')!
+    const gData = generateTerrain(canonicalSeed(glacial.id), settingsForRecipe(glacial))
+    sealSeam(gData)
+    const gSampler = new HeightSampler(gData)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 2000)
+
+    const classes = new Set<string>(['is-galaxy'])
+    const overlay = { inert: false }
+    let progressMounted = false
+    const progressEl = {}
+    const shell = {
+      classList: { contains: (name: string) => classes.has(name) },
+      querySelector: (selector: string) => (selector === '.shell-overlay' ? overlay : null),
+    }
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === '.mira-shell' ? shell : selector === '.entry-warm-progress' && progressMounted ? progressEl : null,
+    })
+
+    const flora = new GlacialFlora(scene, gSampler, camera)
+    try {
+      // Idle lobby stays cold.
+      expect(flora.active).toBe(false)
+      expect(flora.atlasResult).toBeNull()
+      expect([...flora.precompileMeshes()]).toHaveLength(0)
+
+      // Entry precompile stages atlas+material and yields count=1 warm meshes.
+      overlay.inert = true
+      progressMounted = true
+      flora.prepareCoveredDraw()
+      expect(flora.atlasResult?.width).toBe(512)
+      const warm = [...flora.precompileMeshes()] as THREE.InstancedMesh[]
+      expect(warm).toHaveLength(2)
+      for (const m of warm) expect(m.count).toBe(1)
+
+      // warmCpuDuringBatch completes layout + variants behind cover.
+      const yields: string[] = []
+      await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
+      expect(yields.length).toBeGreaterThanOrEqual(2)
+      expect(flora.active).toBe(true)
+      const mat = flora.sharedMaterial
+
+      // Direct-entry handoff (progress removed while overlay inert) retains warmed flora.
+      progressMounted = false
+      flora.update(1 / 60)
+      expect(flora.active).toBe(true)
+      expect(flora.sharedMaterial).toBe(mat)
+
+      // Playing keeps warmed flora; returning to idle lobby releases cleanly.
+      classes.delete('is-galaxy')
+      classes.add('is-playing')
+      flora.update(1 / 60)
+      expect(flora.active).toBe(true)
+
+      classes.delete('is-playing')
+      classes.add('is-galaxy')
+      overlay.inert = false
+      flora.update(1 / 60)
+      expect(flora.active).toBe(false)
+      expect(flora.atlasResult).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+      flora.dispose()
+      expect(scene.children).toHaveLength(0)
+    }
+  })
 })

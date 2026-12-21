@@ -109,10 +109,41 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   }
   const all = [...batches.values()].flat()
   const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y }))
+  const CELL = 32
+  const cellsPerSide = Math.max(1, Math.round(size / CELL))
+  const half = size * 0.5
+  const cellKey = (cx: number, cz: number) =>
+    (((cz % cellsPerSide) + cellsPerSide) % cellsPerSide) * cellsPerSide +
+    (((cx % cellsPerSide) + cellsPerSide) % cellsPerSide)
+  const cells = new Map<number, typeof items>()
+  for (const item of items) {
+    const key = cellKey(Math.floor((item.p.x + half) / CELL), Math.floor((item.p.z + half) / CELL))
+    let bucket = cells.get(key)
+    if (!bucket) cells.set(key, (bucket = []))
+    bucket.push(item)
+  }
   const ordered: typeof items = []
   const matrix = new T.Matrix4(), scale = new T.Vector3()
+  let warmMesh: T.InstancedMesh | null = null
+  const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
     sites, skin,
+    *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
+      if (!all.length) return
+      if (!warmMesh) {
+        warmMesh = new T.InstancedMesh(all[0].mesh.geometry, skin.material, 1)
+        warmMesh.name = 'Mire flora warm-up'
+        warmMesh.visible = false
+        warmMesh.frustumCulled = false
+        warmMesh.receiveShadow = true
+        warmMesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+        scene.add(warmMesh)
+      }
+      camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
+      warmMesh.setMatrixAt(0, matrix.compose(warmPos, warmQuat.identity(), warmScale))
+      warmMesh.instanceMatrix.needsUpdate = true
+      yield warmMesh
+    },
     update(dt: number, eye: Vec3Like, sun: number) {
       if (dt > 0) {
         skin.seconds.value += dt
@@ -120,14 +151,31 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       }
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
       const hero = small ? 15 : 36, mid = small ? 43 : 88, far = small ? 111 : 210
+      const farSq = far * far
       for (const b of all) { b.mesh.count = 0; b.dirty = false }
       ordered.length = 0
-      for (const item of items) {
-        const { p } = item
-        item.x = nearestImage(p.x, eye.x, size)
-        item.z = nearestImage(p.z, eye.z, size)
-        item.d = (item.x - eye.x) ** 2 + (item.z - eye.z) ** 2 + (p.y - eye.y) ** 2
-        if (item.d <= far * far) ordered.push(item)
+      const visit = (list: typeof items) => {
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i]
+          const { p } = item
+          item.x = nearestImage(p.x, eye.x, size)
+          item.z = nearestImage(p.z, eye.z, size)
+          item.d = (item.x - eye.x) ** 2 + (item.z - eye.z) ** 2 + (p.y - eye.y) ** 2
+          if (item.d <= farSq) ordered.push(item)
+        }
+      }
+      const span = Math.ceil((far + 16) / CELL)
+      if (span * 2 + 1 >= cellsPerSide) {
+        visit(items)
+      } else {
+        const cx = Math.floor((eye.x + half) / CELL)
+        const cz = Math.floor((eye.z + half) / CELL)
+        for (let gz = -span; gz <= span; gz++) {
+          for (let gx = -span; gx <= span; gx++) {
+            const bucket = cells.get(cellKey(cx + gx, cz + gz))
+            if (bucket) visit(bucket)
+          }
+        }
       }
       // Near plants get first claim. Reserve part of the budget for distant
       // silhouettes instead of letting a handful of detailed crowns empty the horizon.
@@ -158,6 +206,11 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       }
     },
     dispose() {
+      if (warmMesh) {
+        warmMesh.removeFromParent()
+        warmMesh.dispose()
+        warmMesh = null
+      }
       for (const { mesh } of all) {
         mesh.removeFromParent()
         mesh.dispose()

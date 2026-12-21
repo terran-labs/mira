@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { viewState } from '../../../core/renderOptions'
 import { applyCurve } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
 import { stationaryHistory } from '../chainSlots'
@@ -13,6 +14,18 @@ import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glaci
 
 const CELL = 32
 const STRIDE = 8
+
+function makeGlacialWarmGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry()
+  geo.setIndex([0, 1, 2])
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
+  geo.setAttribute('pigment', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3))
+  geo.setAttribute('tissue', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0], 4))
+  geo.setAttribute('glow', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
+  geo.computeBoundingSphere()
+  return geo
+}
 
 export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDistance: number) {
   return {
@@ -27,6 +40,7 @@ export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDi
 }
 export class GlacialFlora implements System {
   readonly group = new THREE.Group()
+  private readonly warmGroup = new THREE.Group()
   private rendererFn: (() => THREE.WebGPURenderer | null | undefined) | null = null
   private drawDistance = 1400
 
@@ -36,6 +50,12 @@ export class GlacialFlora implements System {
   private variants: BuiltGlacialVariant[] | null = null
   private readonly batches: THREE.InstancedMesh[][] = []
   private readonly warmList: THREE.InstancedMesh[] = []
+  private warmGeo: THREE.BufferGeometry | null = null
+  private shell?: Element | null
+  private warmedForEntry = false
+  private pending = false
+  private revision = 0
+  private disposed = false
   private readonly lastPose = new THREE.Matrix4()
   private readonly lastProjection = new THREE.Matrix4()
   private dusk = 0
@@ -81,8 +101,33 @@ export class GlacialFlora implements System {
   ) {
     this.group.name = 'Glacial flora (#802)'
     this.group.matrixAutoUpdate = false
-    this.scene.add(this.group)
+    this.warmGroup.name = 'Glacial flora warm-up (#802)'
+    this.scene.add(this.group, this.warmGroup)
     this.rebuild()
+  }
+
+  private canActivate(): boolean {
+    if (this.disposed || !isGlacialWorld(this.sampler.data)) return false
+    if (typeof document === 'undefined') return true
+    this.shell ??= document.querySelector('.mira-shell')
+    if (!this.shell) return false
+    const cls = this.shell.classList
+    if (viewState(cls) === 'playing') {
+      this.warmedForEntry = false
+      return true
+    }
+    const progress = document.querySelector('.entry-warm-progress')
+    if (progress && progress !== this.shell) {
+      this.warmedForEntry = true
+      return true
+    }
+    if (this.warmedForEntry) {
+      if (cls.contains('is-descending')) return true
+      const overlay = this.shell.querySelector?.('.shell-overlay') as HTMLElement | null
+      if (overlay?.inert) return true
+    }
+    this.warmedForEntry = false
+    return false
   }
 
   get active(): boolean {
@@ -121,9 +166,16 @@ export class GlacialFlora implements System {
   }
 
   private clearInstances(release: boolean) {
+    for (const mesh of this.warmList) {
+      mesh.removeFromParent()
+      mesh.dispose()
+    }
+    this.warmList.length = 0
+    this.warmGeo?.dispose()
+    this.warmGeo = null
     for (const mesh of this.group.children) (mesh as THREE.InstancedMesh).dispose()
     this.group.clear()
-    this.warmList.length = this.batches.length = this.order.length = 0
+    this.batches.length = this.order.length = 0
     this.cells.clear()
     this.placed = []
     this.data = new Float32Array(0)
@@ -154,19 +206,10 @@ export class GlacialFlora implements System {
     this.dirty = true
   }
 
-  rebuild() {
-    const data = this.sampler.data
-    this.clearInstances(!isGlacialWorld(data))
-    if (!isGlacialWorld(data)) return
-    this.placed = planGlacialFlora(this.sampler)
-    if (!this.placed.length) {
-      this.clearInstances(true)
-      return
-    }
+  private ensureSurface(): void {
     this.atlas ??= createGlacialFloraAtlas()
     this.stats.atlasBytes = this.atlas.bytes
     this.stats.atlasPaintMs = this.atlas.paintMs
-    this.variants ??= buildGlacialVariants()
     if (!this.skin) {
       this.skin = createGlacialFloraMaterial(this.atlas.texture)
       this.skin.dusk.value = this.dusk
@@ -176,8 +219,20 @@ export class GlacialFlora implements System {
       Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(mat, 'instance')
     }
+  }
+
+  private plant(prebuiltPlaced?: PlacedGlacialPlant[], prebuiltVariants?: BuiltGlacialVariant[]): void {
+    this.pending = false
+    const data = this.sampler.data
+    this.placed = prebuiltPlaced ?? planGlacialFlora(this.sampler)
+    if (!this.placed.length) {
+      this.clearInstances(true)
+      return
+    }
+    this.ensureSurface()
+    this.variants ??= prebuiltVariants ?? buildGlacialVariants()
     const variants = this.variants,
-      material = this.skin.material
+      material = this.skin!.material
     this.worldSize = data.size
     this.cellsPerSide = Math.max(1, Math.round(data.size / CELL))
     const count = this.placed.length
@@ -234,12 +289,56 @@ export class GlacialFlora implements System {
     this.stats.total = count
     ;[this.stats.bristlecones, this.stats.sunroses, this.stats.chimes] = counts
   }
+
+  rebuild() {
+    this.revision++
+    const data = this.sampler.data
+    const glacial = isGlacialWorld(data)
+    this.clearInstances(!glacial || !this.canActivate())
+    this.pending = !this.disposed && glacial
+    if (!this.pending || !this.canActivate()) return
+    this.plant()
+  }
+
+  prepareCoveredDraw(): void {
+    if (!this.pending && !this.stats.active && !this.skin) return
+    if (!this.canActivate()) {
+      if (this.stats.active || this.skin) this.rebuild()
+      return
+    }
+    if (this.pending && !this.stats.active) this.ensureSurface()
+  }
+
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.pending || this.stats.active || !this.canActivate()) return
+    const rev = this.revision
+    if (!this.skin) {
+      this.ensureSurface()
+      await yieldFrame('Glacial flora')
+      if (rev !== this.revision || this.disposed || this.stats.active) return
+    }
+    const placed = planGlacialFlora(this.sampler)
+    await yieldFrame('Glacial flora')
+    if (rev !== this.revision || this.disposed || this.stats.active) return
+    if (!placed.length) {
+      this.plant(placed)
+      return
+    }
+    const variants = this.variants ?? buildGlacialVariants()
+    await yieldFrame('Glacial flora')
+    if (rev !== this.revision || this.disposed || this.stats.active) {
+      if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
+      return
+    }
+    this.plant(placed, variants)
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (!this.stats.active || !this.variants || !this.sharedMaterial) return
+    if (!this.sharedMaterial || !this.canActivate()) return
     if (!this.warmList.length) {
-      const v = this.variants[0]
+      const geo = this.variants ? this.variants[0].mid : (this.warmGeo ??= makeGlacialWarmGeometry())
       for (const shadow of [true, false]) {
-        const mesh = new THREE.InstancedMesh(v.mid, this.sharedMaterial, 1)
+        const mesh = new THREE.InstancedMesh(geo, this.sharedMaterial, 1)
         mesh.name = 'Glacial flora warm-up'
         mesh.visible = false
         mesh.frustumCulled = false
@@ -248,7 +347,7 @@ export class GlacialFlora implements System {
         mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
         mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
         mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
-        this.group.add(mesh)
+        this.warmGroup.add(mesh)
         this.warmList.push(mesh)
       }
     }
@@ -265,6 +364,12 @@ export class GlacialFlora implements System {
   }
 
   update(dt = 0) {
+    if (!this.pending && !this.stats.active && !this.skin) return
+    if (!this.canActivate()) {
+      if (this.stats.active || this.skin) this.rebuild()
+      return
+    }
+    if (this.pending) this.plant()
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
     const cam = this.camera.position
@@ -395,8 +500,13 @@ export class GlacialFlora implements System {
       }
   }
   dispose() {
+    this.disposed = true
+    this.revision++
+    this.pending = false
+    this.warmedForEntry = false
     this.clearInstances(true)
     this.rendererFn = null
     this.group.removeFromParent()
+    this.warmGroup.removeFromParent()
   }
 }

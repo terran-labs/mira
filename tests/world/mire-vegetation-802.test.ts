@@ -101,3 +101,25 @@ it('bounds mobile submissions, holds the glow when paused and releases every bat
   expect(scene.children).toHaveLength(0)
   for (const dispose of [...disposed, material]) expect(dispose).toHaveBeenCalledOnce()
 })
+
+it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', async () => {
+  const scene = new T.Scene(), sampler = world(), camera = new T.PerspectiveCamera()
+  let entered = false
+  const flora = new MireFlora(scene, sampler, camera, () => entered, () => [], level, level, () => 1)
+  flora.prepareCoveredDraw()
+  await flora.warmCpuDuringBatch(async () => {})
+  expect([...flora.precompileMeshes()]).toHaveLength(0)
+  expect(scene.children).toHaveLength(0)
+
+  entered = true
+  const yields: string[] = []
+  flora.prepareCoveredDraw()
+  await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
+  expect(yields).toEqual(['Mire flora'])
+  const warm = [...flora.precompileMeshes()] as T.InstancedMesh[]
+  expect(warm).toHaveLength(1)
+  expect(warm[0].count).toBe(1)
+  expect(warm[0].visible).toBe(false)
+  flora.dispose()
+  expect(scene.children).toHaveLength(0)
+})

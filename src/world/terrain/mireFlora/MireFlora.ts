@@ -1,14 +1,16 @@
-import type { Camera, Scene } from 'three/webgpu'
+import type { Camera, Mesh, Scene } from 'three/webgpu'
+import type { System } from '../../../core/Game'
 import type { HeightSampler } from '../sampler'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
 
 /** Only the lifecycle hook loads at boot. A world change invalidates a pending import
  * before the new ground and its grottos become available in separate rebuild steps. */
-export class MireFlora {
+export class MireFlora implements System {
   private ready = true
   private revision = 0
   private grove?: ReturnType<typeof createGrove>
+  private loading?: Promise<void>
 
   constructor(
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
@@ -19,6 +21,7 @@ export class MireFlora {
   clear() {
     this.revision++
     this.ready = false
+    this.loading = undefined
     this.grove?.dispose()
     this.grove = undefined
   }
@@ -28,17 +31,43 @@ export class MireFlora {
     this.ready = true
   }
 
+  private startLoad(): Promise<void> | undefined {
+    if (!this.ready || !this.entered()) return this.loading
+    this.ready = false
+    if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return undefined
+    const revision = this.revision
+    const task = import('./grove').then(({ createGrove }) => {
+      if (revision !== this.revision) return
+      if (!this.entered()) { this.ready = true; return }
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves)
+    })
+    this.loading = task
+    void task.finally(() => { if (this.loading === task) this.loading = undefined })
+    return task
+  }
+
+  prepareCoveredDraw() {
+    this.startLoad()
+  }
+
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    const task = this.startLoad()
+    if (!task) return
+    await task
+    await yieldFrame('Mire flora')
+  }
+
+  *precompileMeshes(): Iterable<Mesh> {
+    if (!this.grove) return
+    yield* this.grove.precompileMeshes(this.camera)
+  }
+
+  precompileQualityMeshes(): Iterable<Mesh> {
+    return this.precompileMeshes()
+  }
+
   update(dt: number) {
-    if (this.ready && this.entered()) {
-      this.ready = false
-      if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return
-      const revision = this.revision
-      void import('./grove').then(({ createGrove }) => {
-        if (revision !== this.revision) return
-        if (!this.entered()) { this.ready = true; return }
-        this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves)
-      })
-    }
+    this.startLoad()
     this.grove?.update(dt, this.camera.position, this.sun())
   }
 
