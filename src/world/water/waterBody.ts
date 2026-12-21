@@ -13,7 +13,7 @@
 import type { TerrainData } from '../terrain/generate'
 import type { LavaFeatures } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
-import { KIND_VOLCANIC } from '../terrain/settings'
+import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
 import { isFreshwaterWorld } from '../terrain/worldTraits'
 import { GLACIAL_SCATTER, GLACIAL_WATER, TROPICAL_SCATTER, type UnderwaterScatter } from './waterEffectsMath'
 
@@ -74,7 +74,7 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
   })
   const dry = Number(s.dry) > 0
   // A landlocked world has no sea (settings.ts terrainLandlocked): its water is its inland bodies.
-  if (!dry && !s.landlocked && seaKind === 1 && Number.isFinite(sea)) {
+  if (!dry && !isLandlocked(s) && seaKind === 1 && Number.isFinite(sea)) {
     out.push({ id: 'sea', kind: fresh ? 'lake' : 'ocean', elevation: sea, clarity: 0, ...(fresh ? glacial() : marine()) })
   }
   const volcanic = s.kind === KIND_VOLCANIC

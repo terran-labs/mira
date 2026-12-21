@@ -328,6 +328,15 @@ export function alpineRevision(settings: Pick<TerrainSettings, 'alpineRevision'>
   return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
 }
 
+/**
+ * Whether a world is landlocked (#762): terrain.landlocked set, or an Alpine world of revision 2 or
+ * later, which is landlocked with lakes throughout by its revision alone (so `?alpineRevision=2` is
+ * the whole of it). No sea; its water is its inland lakes.
+ */
+export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kind' | 'alpineRevision'>): boolean {
+  return Number(settings.landlocked) > 0 || (settings.kind === KIND_ALPINE && alpineRevision(settings) >= 2)
+}
+
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,

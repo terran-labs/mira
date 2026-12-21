@@ -22,7 +22,8 @@ import { wrapDelta } from '../../shared/wrap'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
-const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: revision >= 2 ? 1 : 0 })
+// Revision 2 alone makes the world landlocked (settings.ts isLandlocked): no landlocked flag is set.
+const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0 })
 
 describe('Alpine on the core generator, with lakes (#762)', () => {
   it('runs the core passes from revision 2 and keeps the basin before it', () => {

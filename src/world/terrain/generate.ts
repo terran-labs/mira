@@ -43,7 +43,7 @@ import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, massifArchetype, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
@@ -484,7 +484,7 @@ function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number, 
   // Continents keep clear of the volcano and its ring road.
   const strait = cont + smoothstep(L.islandRadius * 0.75, L.islandRadius * 0.45, r) * 2
   const mask = strait < rr ? strait : rr
-  return s.landlocked && mask > LANDLOCKED_MASK ? LANDLOCKED_MASK : mask
+  return isLandlocked(s) && mask > LANDLOCKED_MASK ? LANDLOCKED_MASK : mask
 }
 
 /**
@@ -1178,7 +1178,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     rr = islandMask(L, s, x, z, r)
   }
   // A landlocked world is land all the way round (settings.ts terrainLandlocked).
-  if (s.landlocked && rr > LANDLOCKED_MASK) rr = LANDLOCKED_MASK
+  if (isLandlocked(s) && rr > LANDLOCKED_MASK) rr = LANDLOCKED_MASK
   const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
@@ -1522,7 +1522,7 @@ export function defaultPasses(): TerrainPass[] {
 export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass[] {
   // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
   // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
-  if (usesGlacialBasinPasses(data) && alpineRevision(data.settings) <= 1) return [sierraBasinPass, cliffShelterPass, forestPass]
+  if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
   return defaultPasses()
 }
 

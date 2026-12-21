@@ -6,11 +6,9 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'terrain.alpineAscent': 1,
   'terrain.alpineRelief': 4,
   // The Alpine world revision (#762): new worlds take elevation zones; saved ones keep the revision they had.
-  // 2: the core planetary generator, landlocked, with lakes throughout (revisions 0 and 1 keep their basin).
-  'terrain.alpineRevision': 2,
-  'terrain.landlocked': 1,
-  // No sea: below any landlocked ground (the sea's lowest setting), so no sea cell exists anywhere.
-  'world.lavaAltitude': -80,
+  // Revision 2 (the core generator, landlocked, lakes throughout: ?alpineRevision=2) is not stamped
+  // yet: its shore boulders, riparian planting and wildlife are being ported to every lake first.
+  'terrain.alpineRevision': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,
   'world.grottos': 0,

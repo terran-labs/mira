@@ -18,6 +18,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { HeightSampler } from './sampler'
 import { hash2, subSeed } from './noise'
 import { wrapDelta } from '../../../shared/wrap'
+import { isLandlocked } from './settings'
 
 /** Lakes to keep, primary included (the world's own lake and pools are extra). */
 export const INLAND_LAKES_MIN = 3
@@ -163,7 +164,7 @@ export function carveLake(data: TerrainData, lake: InlandLake, seed: number): vo
 export const inlandLakesPass: TerrainPass = {
   name: 'inlandLakes',
   run(data: TerrainData): void {
-    if (!data.settings.landlocked) return
+    if (!isLandlocked(data.settings)) return
     const lakes = planInlandLakes(data)
     const seed = subSeed(data.seed, 0x1a4e)
     for (const lake of lakes) {

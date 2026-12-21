@@ -38,7 +38,7 @@ import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtI
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
-import { KIND_VOLCANIC, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
@@ -923,7 +923,7 @@ export class Volcanics implements System {
     const seaMaterial = this.seaMaterial()
     // A dry world (the Moon) drains its sea below every valley: draw none of it. Nor a landlocked
     // one (#762), whose sea lies below all its ground: nothing would rasterise under the planet.
-    if (!data.settings.dry && !data.settings.landlocked) {
+    if (!data.settings.dry && !isLandlocked(data.settings)) {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = clipmapLayoutFor(this.clipLevel)
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
@@ -1007,7 +1007,7 @@ export class Volcanics implements System {
       }
       // A landlocked mountain-lake world's lakes and tarns wear the calm-lake look at their own height
       // (#762): canopy, traced shore, gravel, screen-space reflections, capillaries, caustics.
-      const calmLakes = Boolean(data.settings.landlocked) && hasMountainLakeWater(data)
+      const calmLakes = isLandlocked(data.settings) && hasMountainLakeWater(data)
       const calmLake = (): THREE.Material => {
         const lake = this.calmLake ??= createWaterSurface('river', true, true)
         if (!this.hasCalmLake) {
