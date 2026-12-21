@@ -212,4 +212,66 @@ describe('Core underwater lake-floor ecosystem (#762)', () => {
     const arch = generateTerrain(1, currentTerrainSettings(), { size: 1024, resolution: 129, passes: [] })
     expect(buildLakeFloorLayout(arch, new HeightSampler(arch)).logs).toEqual([])
   })
+
+  it('populates elevated Alpine rev-2 multi-lake basins with logs, beaver lodges, 3-band fish, and pondweed at true lake waterY', () => {
+    for (const seed of [373048, 1]) {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 2, landlocked: 1 })
+      const sampler = new HeightSampler(data)
+      const layout = buildLakeFloorLayout(data, sampler)
+
+      expect(layout.waterY, `seed ${seed} primary elevated waterY`).toBeGreaterThan(5)
+      expect(layout.logs.length, `seed ${seed} rev-2 fallen logs`).toBeGreaterThanOrEqual(14)
+      expect(layout.lodges.length, `seed ${seed} rev-2 beaver lodges`).toBeGreaterThanOrEqual(1)
+      expect(layout.lodges.length, `seed ${seed} rev-2 lodge cap`).toBeLessThanOrEqual(2)
+      expect(layout.bubbles.length, `seed ${seed} rev-2 bubble vents`).toBeGreaterThanOrEqual(3)
+
+      const logElevs = new Set(layout.logs.map(l => Math.round(l.waterY * 10) / 10))
+      expect(logElevs.size, `seed ${seed} logs span multiple elevated lakes`).toBeGreaterThanOrEqual(3)
+      for (const log of layout.logs) {
+        expect(log.waterY).toBeGreaterThan(5)
+        const hStart = sampler.heightAt(log.start.x, log.start.z)
+        const hEnd = sampler.heightAt(log.end.x, log.end.z)
+        expect(Math.abs(log.start.y - (hStart + log.radius * 0.62))).toBeLessThan(0.35)
+        expect(Math.abs(log.end.y - (hEnd + log.radius * 0.62))).toBeLessThan(0.35)
+      }
+      for (const lodge of layout.lodges) {
+        expect(lodge.waterY).toBeGreaterThan(5)
+        expect(lodge.anchor.underwaterEntrance.y).toBeLessThan(lodge.waterY - 0.35)
+        expect(lodge.anchor.underwaterEntrance.y).toBeGreaterThan(lodge.waterY - 2.2)
+      }
+
+      // 3-band freshwater fish and olive-emerald pondweed populate elevated rev-2 lakes (sea = -80).
+      const life = buildSeabedLifeLayout(data, -80, 1, false, true)
+      expect(life.kelp).toEqual([])
+      expect(life.seaweed).toEqual([])
+      expect(life.lanterns).toEqual([])
+      expect(life.grass.length, `seed ${seed} rev-2 pondweed`).toBeGreaterThanOrEqual(300)
+      expect(life.fish.length, `seed ${seed} rev-2 freshwater fish`).toBeGreaterThanOrEqual(400)
+      expect(life.fish.filter(f => f.scale < 0.42).length, `seed ${seed} rev-2 minnows`).toBeGreaterThanOrEqual(80)
+      expect(life.fish.filter(f => f.scale >= 0.45 && f.scale <= 0.76).length, `seed ${seed} rev-2 mid trout`).toBeGreaterThanOrEqual(100)
+      expect(life.fish.filter(f => f.scale >= 0.80).length, `seed ${seed} rev-2 deep lake trout`).toBeGreaterThanOrEqual(20)
+      // Every fish swims above the elevated lake floor (not down at sea = -80 or y = 0).
+      for (const f of life.fish) {
+        expect(f.cy).toBeGreaterThan(0)
+        expect(f.radius).toBeGreaterThan(1.0)
+      }
+
+      // Draw & mobile triangle budgets hold across multi-lake rev 2.
+      params.set(qualityProfile.def.id, 1) // mobile
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera()
+      const rapier = new RAPIER.World({ x: 0, y: 0, z: 0 })
+      const lakeFloor = new LakeFloorScenery(scene, rapier, sampler, camera)
+      try {
+        const st = lakeFloor.stats()
+        expect(st.draws).toBeLessThanOrEqual(4)
+        expect(st.triangles).toBeLessThanOrEqual(19_000)
+      } finally {
+        lakeFloor.dispose()
+        rapier.free()
+        params.set(qualityProfile.def.id, qualityProfile.def.default)
+      }
+    }
+  })
 })

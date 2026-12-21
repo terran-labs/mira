@@ -121,9 +121,9 @@ const LAKE_GROTTO_FALLBACK: LakeCaveSpec = {
   minOverburden: 3.0,
   maxOverburden: 78,
   minDepth: 8.9,
-  maxDepth: 16.0,
+  maxDepth: 30.0,
   minSlope: 0.24,
-  maxSlope: 2.6,
+  maxSlope: 3.2,
 }
 
 function deriveLakeCaveStyle(seed: number, slotIndex: number) {
@@ -280,7 +280,7 @@ function findOneLakeCave(
       const c12 = coverAt(s, cand, -12, 0, w)
       if (c12 > -0.9 || s.heightAt(w.x, w.z) > waterY - 2.0) continue
       const c22 = coverAt(s, cand, -22, 0, w)
-      if (c22 > -1.4 || c22 < -28 || s.heightAt(w.x, w.z) > waterY - 2.5) continue
+      if (c22 > -1.4 || c22 < -48 || s.heightAt(w.x, w.z) > waterY - 2.5) continue
       if (Math.abs(coverAt(s, cand, 0, 9, w)) > 8.0 || Math.abs(coverAt(s, cand, 0, -9, w)) > 8.0) continue
 
       for (let bi = 0; bi < bendSigns.length; bi++) {
@@ -389,6 +389,7 @@ export function findUnderwaterLakeCaves(
   }
   if (placed.length === 0) {
     const fb = findOneLakeCave(data, s, basin, LAKE_GROTTO_FALLBACK, all, 0, 8)
+      ?? findOneLakeCave(data, s, basin, LAKE_GROTTO_FALLBACK, all, 0, 4)
     if (fb) placed.push(fb)
   }
   return placed

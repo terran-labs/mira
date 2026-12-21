@@ -24,7 +24,8 @@ function peer() {
 
 function hello(name: string, resume?: string): string {
   return JSON.stringify({
-    type: 'hello', v: PROTOCOL_VERSION, name, resume, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: 1,
+    type: 'hello', v: PROTOCOL_VERSION, name, resume, sparseWorld: true, modes: 2, alpineRelief4: true,
+    terrainRevision: ALPINE_SIERRA_SETTINGS['terrain.alpineRevision'],
     params: { 'world.seed': 1, 'world.nameSeed': 2, 'terrain.look': 0 },
   })
 }
@@ -431,7 +432,7 @@ describe('terrain revision capability (#762)', () => {
   }
 
   it('stamps a fresh public Alpine room at the current revision for a current client', () => {
-    expect(current).toBeGreaterThanOrEqual(1)
+    expect(current).toBe(2)
     const room = new Room('public-alpine'), visitor = peer()
     room.connect(visitor)
     room.receive(visitor, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined }))
@@ -439,20 +440,22 @@ describe('terrain revision capability (#762)', () => {
     expect(room.snapshot().params['terrain.alpineRelief']).toBe(4)
   })
 
-  it('stamps a fresh room no later than an older creating client can build', () => {
+  it.each([0, 1])('stamps a fresh room no later than an older rev-%i creating client can build', clientRev => {
     const room = new Room('public-alpine'), visitor = peer()
     room.connect(visitor)
-    room.receive(visitor, JSON.stringify({ ...older(), params: undefined }))
+    const msg = clientRev === 0 ? older() : { ...JSON.parse(hello('Rev 1 client')), terrainRevision: clientRev }
+    room.receive(visitor, JSON.stringify({ ...msg, params: undefined }))
     expect(visitor.sent.some(message => message.type === 'welcome')).toBe(true)
     expect(room.snapshot().params['terrain.alpineRelief']).toBe(4)
-    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(clientRev)
   })
 
-  it('refuses an older client from a room stamped at a later revision, with the update close', () => {
+  it.each([0, 1])('refuses an older rev-%i client from a room stamped at a later revision, with the update close', clientRev => {
     const room = new Room('public-alpine'), driver = peer(), guest = peer()
     room.connect(driver); room.receive(driver, hello('Driver'))
     expect(room.snapshot().params[REVISION]).toBe(current)
-    room.connect(guest); room.receive(guest, JSON.stringify(older()))
+    const msg = clientRev === 0 ? older() : { ...JSON.parse(hello('Rev 1 guest')), terrainRevision: clientRev }
+    room.connect(guest); room.receive(guest, JSON.stringify(msg))
     expect(guest.sent).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('protocol') }))
     expect(guest.closed).toEqual([4000])
     expect(guest.sent.some(message => message.type === 'welcome')).toBe(false)

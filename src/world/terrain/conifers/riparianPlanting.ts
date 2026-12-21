@@ -4,7 +4,7 @@
  * bright crown in the water too. No three.js.
  */
 import { defineParam } from '../../../../shared/params'
-import { sierraBankCover } from '../forestLayout'
+import { freshwaterBankCover, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, type MultiLakeWorld } from '../forestLayout'
 import type { SierraBasinFrame } from '../glacialBasinFrame'
 import type { ConiferKind } from './coniferVariants'
 
@@ -21,8 +21,26 @@ export const riparianShare = defineParam({
  * per-tree hash (plantConifers). Returns null where the tree keeps its own kind.
  */
 export function riparianKindFor(kind: ConiferKind, scale: number, h: number, x: number, y: number, z: number,
-  frame: SierraBasinFrame | undefined, ground: { heightAt(x: number, z: number): number }): { kind: ConiferKind; yaw?: number } | null {
+  frame: SierraBasinFrame | undefined,
+  ground: { heightAt(x: number, z: number): number; data?: MultiLakeWorld }): { kind: ConiferKind; yaw?: number } | null {
   if (kind === 'krum' || (kind === 'alder' && scale < 0.7)) return null
+  const data = ground.data
+  if (data && isMultiLakeWorld(data)) {
+    // Multi-lake freshwater worlds (rev >= 2): evaluate shoreline height relative to the nearest
+    // lake/tarn's actual `body.elevation` rather than `y = 0`.
+    const hit = nearestFreshwaterLake(data, x, z, 36)
+    if (!hit) return null
+    const rise = y - hit.lake.elevation
+    if (!(rise >= 0.32 && rise < 20)) return null
+    const lowLip = rise >= 0.4 && rise < 3.8 && hit.edgeDist <= 24 ? 0.58 : 0
+    const bank = Math.min(1, 1.85 * freshwaterBankCover(data, x, y, z) + lowLip)
+    const roll = ((h >>> 4) & 1023) / 1024
+    if (!(bank > 0 && roll < bank * riparianShare.value)) return null
+    const pick = ((h >>> 14) & 255) / 255
+    const downhill = rise < 6.5 && pick < 0.44 ? willowLean(ground, x, z) : null
+    if (downhill) return { kind: 'willow', yaw: Math.atan2(-downhill.z, downhill.x) }
+    return { kind: pick < 0.74 ? 'aspen' : 'cottonwood' }
+  }
   const revised = !!frame && frame.revision >= 1
   const lowLip = revised && y >= 0.4 && y < 3.5 ? 0.55 : 0
   const bank = Math.min(1, (revised ? 1.85 : 1.4) * sierraBankCover(x, y, z, frame) + lowLip)

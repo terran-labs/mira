@@ -47,11 +47,90 @@
  */
 export const LIMB_EASE_CLEAR = 150
 
+/**
+ * Altitude above local ground (m) below which limb ease stays strictly 0 (#762).
+ * Tall mountain biomes (500-700 m peaks) lower the bare-sphere derived floor to ~40-65 m,
+ * which would otherwise squash distant peaks downward while driving up mountain roads or elevated
+ * lakes. Gating on altitude above local ground keeps limb ease strictly for high-altitude flight.
+ */
+export const LIMB_EASE_AGL_START = 140
+/** Altitude above local ground (m) at which the flight-altitude gate reaches full strength. */
+export const LIMB_EASE_AGL_FULL = 320
+/** Horizontal footprint radius (m) sampled around the camera for cliff-edge ground clearance. */
+export const LIMB_EASE_GROUND_RING = 140
+/** Horizontal camera jump (m) treated as a teleport (snaps ground clearance immediately). */
+export const LIMB_EASE_TELEPORT_M = 200
+
+const GROUND_RING_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [LIMB_EASE_GROUND_RING, 0],
+  [-LIMB_EASE_GROUND_RING, 0],
+  [0, LIMB_EASE_GROUND_RING],
+  [0, -LIMB_EASE_GROUND_RING],
+  [LIMB_EASE_GROUND_RING * Math.SQRT1_2, LIMB_EASE_GROUND_RING * Math.SQRT1_2],
+  [-LIMB_EASE_GROUND_RING * Math.SQRT1_2, LIMB_EASE_GROUND_RING * Math.SQRT1_2],
+  [LIMB_EASE_GROUND_RING * Math.SQRT1_2, -LIMB_EASE_GROUND_RING * Math.SQRT1_2],
+  [-LIMB_EASE_GROUND_RING * Math.SQRT1_2, -LIMB_EASE_GROUND_RING * Math.SQRT1_2],
+]
+
 /** Hermite smoothstep, 0 at or below `lo`, 1 at or above `hi`. */
 function smoothstep(lo: number, hi: number, x: number): number {
   if (!(hi > lo)) return x >= hi ? 1 : 0
   const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)))
   return t * t * (3 - 2 * t)
+}
+
+/**
+ * Broad local terrain height (m) around `(x, z)` so driving near or crossing a sheer cliff edge
+ * does not instantaneously plunge ground clearance from cliff top to valley floor.
+ */
+export function localTerrainCeiling(heightAt: (x: number, z: number) => number, x: number, z: number): number {
+  let top = 0
+  for (let i = 0; i < GROUND_RING_OFFSETS.length; i++) {
+    const h = heightAt(x + GROUND_RING_OFFSETS[i][0], z + GROUND_RING_OFFSETS[i][1])
+    if (Number.isFinite(h) && h > top) top = h
+  }
+  return top
+}
+
+export interface GroundClearanceState {
+  initialized: boolean
+  groundY: number
+  lastX: number
+  lastZ: number
+  lastMs: number
+}
+
+/**
+ * Filter local ground ceiling across frames so flying off a sheer 300 m cliff edge over a valley
+ * smoothly transitions ground clearance without popping distant mountains in a single frame.
+ * Snaps immediately on the first frame or any horizontal camera jump > LIMB_EASE_TELEPORT_M.
+ */
+export function updateGroundClearance(
+  state: GroundClearanceState,
+  x: number,
+  z: number,
+  rawGroundY: number,
+  nowMs: number,
+): number {
+  const target = Math.max(0, Number.isFinite(rawGroundY) ? rawGroundY : 0)
+  const teleported = !state.initialized || Math.hypot(x - state.lastX, z - state.lastZ) > LIMB_EASE_TELEPORT_M
+  if (teleported) {
+    state.initialized = true
+    state.groundY = target
+  } else {
+    const dt = Math.min(0.25, Math.max(0, (nowMs - state.lastMs) / 1000))
+    if (dt > 0) {
+      // Respond quickly when terrain rises underneath (approaching a mountain), gently when leaving a cliff lip.
+      const tau = target >= state.groundY ? 0.25 : 1.5
+      const alpha = 1 - Math.exp(-dt / tau)
+      state.groundY += (target - state.groundY) * alpha
+    }
+  }
+  state.lastX = x
+  state.lastZ = z
+  state.lastMs = nowMs
+  return state.groundY
 }
 
 /** The angle round the planet to the limb seen from `height` metres over a sphere of radius `radius`. */
@@ -73,6 +152,8 @@ export interface LimbEaseInput {
   strength: number
   /** terrain.limbEaseStart, degrees before the limb at which the ease begins. */
   startDegrees: number
+  /** Smoothed local ground elevation (m) under/around the camera (default 0 for open-sphere queries). */
+  groundHeight?: number
 }
 
 export interface LimbEase {
@@ -96,16 +177,21 @@ export function limbEaseFloor(radius: number, halfTile: number, relief: number):
 
 /** This frame's ease, from the camera's height. Allocation free when `out` is passed. */
 export function limbEase(input: LimbEaseInput, out: LimbEase = { gain: 0, from: 0, to: 0 }): LimbEase {
-  const { radius, height, halfTile, relief, strength, startDegrees } = input
+  const { radius, height, halfTile, relief, strength, startDegrees, groundHeight } = input
   out.gain = 0
   out.from = 0
   out.to = 0
   if (!(strength > 0) || !(radius > 0) || !Number.isFinite(radius) || !(halfTile > 0)) return out
+  const ground = Math.max(0, Number.isFinite(groundHeight) ? groundHeight! : 0)
+  const agl = Math.max(0, height - ground)
+  const flightGate = smoothstep(LIMB_EASE_AGL_START, LIMB_EASE_AGL_FULL, agl)
+  if (!(flightGate > 0)) return out
   const edge = halfTile / radius
   const over = limbAngle(radius, Math.max(0, relief))
   const limb = limbAngle(radius, height)
-  // Closed while the visible cap (limb plus the highest relief over it) ends before the land does.
-  const gate = smoothstep(Math.max(0, edge - over), edge, limb)
+  // Closed while the visible cap (limb plus the highest relief over it) ends before the land does,
+  // and closed while driving or skimming within LIMB_EASE_AGL_START metres of local terrain.
+  const gate = smoothstep(Math.max(0, edge - over), edge, limb) * flightGate
   if (!(gate > 0)) return out
   const start = Number.isFinite(startDegrees) ? Math.max(1e-3, (startDegrees * Math.PI) / 180) : 1e-3
   out.gain = Math.min(1, strength) * gate

@@ -35,13 +35,15 @@ import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBa
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
+import type { WaterBody } from '../water/waterBody'
+import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, hasMarsOceans, massifArchetype, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
@@ -339,6 +341,13 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /**
+   * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
+   * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
+   */
+  waterBodies?: WaterBody[]
+  /** A landlocked world's lakes and tarns (inlandLakes.ts), also among its pools. */
+  inlandLakes?: InlandLake[]
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
@@ -481,8 +490,15 @@ function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number, 
   const cont = 1 - (field(F.continent) + 0.12 * wobble - L.continentLevel) * 4
   // Continents keep clear of the volcano and its ring road.
   const strait = cont + smoothstep(L.islandRadius * 0.75, L.islandRadius * 0.45, r) * 2
-  return strait < rr ? strait : rr
+  const mask = strait < rr ? strait : rr
+  return isLandlocked(s) && mask > LANDLOCKED_MASK ? LANDLOCKED_MASK : mask
 }
+
+/**
+ * The island mask a landlocked world holds at, at most: inland (whole land below 0.7), with the
+ * relief bands that ring a coast (massifs, spires) standing all the way round.
+ */
+const LANDLOCKED_MASK = 0.7
 
 /**
  * How high the continent noise must reach to be land, chosen so the asked share of this
@@ -1168,6 +1184,8 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   } else {
     rr = islandMask(L, s, x, z, r)
   }
+  // A landlocked world is land all the way round (settings.ts terrainLandlocked).
+  if (isLandlocked(s) && rr > LANDLOCKED_MASK) rr = LANDLOCKED_MASK
   const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
@@ -1499,7 +1517,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
 }
 
 /**
@@ -1509,6 +1527,8 @@ export function defaultPasses(): TerrainPass[] {
  * run `defaultPasses()`.
  */
 export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass[] {
+  // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
+  // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
   return defaultPasses()
 }

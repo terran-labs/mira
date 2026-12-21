@@ -7,10 +7,21 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { usesAirVolume } from '../../src/world/weather/fog'
 import {
   createAlpineFauna,
+  createWorldFauna,
+  hasWorldFaunaRecipe,
   type BeaverLodgeAnchor,
   type FreshwaterHabitatAnchors,
   type SunkenLogAnchor,
 } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
+import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import {
   evaluateBeaverLodgePose,
   evaluateDivingLoonPose,
@@ -299,3 +310,83 @@ it('freezes all land and freshwater wildlife completely when game time is paused
     fauna.dispose()
   }
 })
+
+it('populates all land and freshwater wildlife at true elevated waterY on Alpine rev 2 multi-lake worlds (#762)', () => {
+  try {
+    for (const seed of [373048, 1, 4242, 680636]) {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const settings = { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, landlocked: 0 }
+      const data = generateTerrain(seed, settings)
+      const sampler = new HeightSampler(data)
+      const lakes = freshwaterLakesOf(data)
+      const primary = lakes.find(l => l.primary)!
+      expect(primary, `seed ${seed} primary lake`).toBeTruthy()
+      expect(primary.elevation, `seed ${seed} elevated lake`).toBeGreaterThan(5)
+      expect(hasWorldFaunaRecipe(data), `seed ${seed} recipe match`).toBe(true)
+
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+      camera.position.set(primary.x, primary.elevation + 4, primary.z)
+      let clock = 1_800_000_000
+      setDayClock(() => clock)
+      const mockGame = { scene, camera, isPaused: false }
+      const lakeFloorLayout = buildLakeFloorLayout(data, sampler)
+      expect(lakeFloorLayout.lodges.length, `seed ${seed} rev-2 beaver lodges`).toBeGreaterThanOrEqual(1)
+      expect(lakeFloorLayout.logs.length, `seed ${seed} rev-2 sunken logs`).toBeGreaterThanOrEqual(4)
+      const fauna = createWorldFauna({
+        data,
+        game: mockGame as unknown as Game,
+        sampler,
+        liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, x, z, -80),
+        lakeHabitat: lakeFloorLayout.habitat,
+      })!
+      expect(fauna, `seed ${seed} fauna handle`).toBeTruthy()
+      try {
+        expect(fauna.freshwater?.beaverLodge, `seed ${seed} inhabited real lodge`).toBe(lakeFloorLayout.habitat.beaverLodge)
+        expect(fauna.freshwater?.sunkenLogs.length, `seed ${seed} real sunken logs`).toBe(lakeFloorLayout.habitat.sunkenLogs?.length)
+        // Update near the shore so land residents (cottontails, chipmunk, bank beaver, deer) are posed live.
+        const sp = data.layout.spawns[0]
+        camera.position.set((sp.x + primary.x) * 0.5, primary.elevation + 3, (sp.z + primary.z) * 0.5)
+        fauna.update(0.5)
+        // Then move over the lake so aquatic swimmers/divers are also posed live.
+        camera.position.set(primary.x, primary.elevation + 4, primary.z)
+        fauna.update(1)
+        expect(fauna.freshwater?.waterY, `seed ${seed} freshwater waterY`).toBeCloseTo(primary.elevation, 2)
+
+        const landNames = ['Mule deer doe', 'Spotted fawn', 'Mule deer buck', 'Cottontail', 'Chipmunk', 'Beaver on the bank']
+        const aquaticNames = ['Swimming beaver', 'River otter', 'Painted pond turtle', 'Common loon']
+        for (const name of [...landNames, ...aquaticNames]) {
+          const obj = scene.getObjectByName(name)
+          expect(obj, `seed ${seed} ${name}`).toBeTruthy()
+          // Never y = 0 ghosts: every creature stands/swims near the real elevated lake surface.
+          expect(obj!.position.y, `seed ${seed} ${name} y`).toBeGreaterThan(primary.elevation - 5)
+          expect(obj!.position.y, `seed ${seed} ${name} y`).toBeLessThan(primary.elevation + 35)
+        }
+        // Deer stay strictly dry above the primary lake surface.
+        for (const name of landNames) {
+          const obj = scene.getObjectByName(name)!
+          expect(obj.position.y, `seed ${seed} ${name} dry`).toBeGreaterThanOrEqual(primary.elevation - 0.1)
+        }
+        // Wildlife minimap marks (#799) and bot etiquette registry (#795) report active rev-2 wildlife.
+        let markCount = 0
+        forEachWildlifeMark(() => { markCount++ })
+        expect(markCount, `seed ${seed} minimap marks`).toBeGreaterThanOrEqual(3)
+        let registryCount = 0
+        forEachWildlife(() => { registryCount++ })
+        expect(registryCount, `seed ${seed} bot wildlife registry`).toBeGreaterThanOrEqual(10)
+
+        // Pause freeze (#796) holds on rev 2 too.
+        mockGame.isPaused = true
+        const loon = scene.getObjectByName('Common loon')!
+        const beforeY = loon.position.y, beforeX = loon.position.x
+        clock += 12
+        fauna.update(1.5)
+        expect(loon.position.x).toBe(beforeX)
+        expect(loon.position.y).toBe(beforeY)
+      } finally {
+        fauna.dispose()
+      }
+    }
+  } finally {
+    applyPlanet('volcanic', 1, { nameSeed: 0 })
+  }
+}, 60_000)

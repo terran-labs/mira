@@ -43,6 +43,14 @@ export const terrainSpireHeight = defineParam({
   ...P, id: 'terrain.spireHeight', label: 'Spire height (m)', default: 190, min: 0, max: 300, step: 5,
 })
 
+/**
+ * 1: the world is land all the way round, with no sea (#762, the owner: an Alpine world "probably
+ * doesn't even need an ocean... just lakes distributed throughout"). The island mask holds at land
+ * everywhere and the world's water is its inland lakes. 0 on every world made before it.
+ */
+export const terrainLandlocked = defineParam({
+  ...P, id: 'terrain.landlocked', label: 'Landlocked (no sea, inland lakes)', default: 0, min: 0, max: 1, step: 1,
+})
 export const terrainLandShare = defineParam({
   ...P, id: 'terrain.landShare', label: 'Land share (0 all sea, 1 all land)', default: 0.5, min: 0.3, max: 0.85, step: 0.01,
 })
@@ -232,6 +240,8 @@ export interface TerrainSettings {
   craters: number
   /** 0..1 share of the tile that is land. */
   landShare: number
+  /** 1: land all the way round, no sea; its water is inland lakes (terrainLandlocked). */
+  landlocked?: number
   /** How many extra mountains stand on land (landforms.ts). */
   landforms: number
   /** How many extra islands stand in the sea (landforms.ts). */
@@ -282,6 +292,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   marsOceans: terrainMarsOceans,
   craters: terrainCraters,
   landShare: terrainLandShare,
+  landlocked: terrainLandlocked,
   landforms: terrainLandforms,
   isles: terrainIsles,
   planetSize: terrainPlanetSize,
@@ -317,6 +328,15 @@ export function alpineRevision(settings: Pick<TerrainSettings, 'alpineRevision'>
   return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
 }
 
+/**
+ * Whether a world is landlocked (#762): terrain.landlocked set, or an Alpine world of revision 2 or
+ * later, which is landlocked with lakes throughout by its revision alone (so `?alpineRevision=2` is
+ * the whole of it). No sea; its water is its inland lakes.
+ */
+export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kind' | 'alpineRevision'>): boolean {
+  return Number(settings.landlocked) > 0 || (settings.kind === KIND_ALPINE && alpineRevision(settings) >= 2)
+}
+
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
@@ -350,6 +370,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     marsOceans: terrainMarsOceans.def.default,
     craters: terrainCraters.def.default,
     landShare: terrainLandShare.def.default,
+    landlocked: terrainLandlocked.def.default,
     landforms: terrainLandforms.def.default,
     isles: terrainIsles.def.default,
     planetSize: terrainPlanetSize.def.default,
@@ -394,6 +415,7 @@ export function currentTerrainSettings(): TerrainSettings {
     marsOceans: terrainMarsOceans.value,
     craters: terrainCraters.value,
     landShare: terrainLandShare.value,
+    landlocked: terrainLandlocked.value,
     landforms: terrainLandforms.value,
     isles: terrainIsles.value,
     planetSize: terrainPlanetSize.value,

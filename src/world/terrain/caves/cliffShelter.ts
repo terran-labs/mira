@@ -17,7 +17,9 @@
  * Pure TypeScript: no three.js, no Rapier.
  */
 import type { TerrainData, TerrainPass } from '../generate'
+import type { InlandLake } from '../inlandLakes'
 import { HeightSampler } from '../sampler'
+import { wrapDelta } from '../../../../shared/wrap'
 import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../glacialBasinFrame'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
@@ -328,6 +330,131 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
   c.centreX = w.x
   c.centreZ = w.z
   return c
+}
+
+/**
+ * Find an above-water lakeside granite cliff rock shelter overlooking one of the lakes on a
+ * multi-lake world (Alpine rev >= 2). Prefers the primary pad-side lake, then larger secondary
+ * lakes, scanning steep rock faces (`slope >= 1.05`, fallback `0.82`) facing toward the lake with
+ * a dry drivable foot above the lake surface and solid cliff rise overhead.
+ */
+export function findMultiLakeCliffShelter(
+  data: TerrainData,
+  lakes: readonly InlandLake[],
+  existing: readonly CavernPlacement[] = data.caverns ?? [],
+): CavernPlacement | null {
+  if (!data.settings.caves || !lakes.length) return null
+  const s = new HeightSampler(data)
+  const half = data.size * 0.5
+  const edge = 92
+  const n = data.resolution
+  const cell = data.cell
+  const pads = data.layout.spawns
+  const roadAt = (x: number, z: number) => {
+    const ix = Math.round((x + half) / cell), iz = Math.round((z + half) / cell)
+    if (ix < 4 || iz < 4 || ix >= n - 4 || iz >= n - 4) return 0
+    return data.roadDist[iz * n + ix]
+  }
+  const clearOfExisting = (x: number, z: number) => {
+    for (let i = 0; i < existing.length; i++) {
+      const ex = existing[i]
+      const minD = ex.clearRadius + 52
+      const dx = wrapDelta(x, ex.centreX, data.size), dz = wrapDelta(z, ex.centreZ, data.size)
+      if (dx * dx + dz * dz < minD * minD) return false
+    }
+    return true
+  }
+  const aboveAllLakes = (x: number, z: number, floor: number) => {
+    for (let i = 0; i < lakes.length; i++) {
+      const lk = lakes[i]
+      const dx = wrapDelta(x, lk.x, data.size), dz = wrapDelta(z, lk.z, data.size)
+      if (dx * dx + dz * dz < (lk.radius + 14) ** 2 && floor < lk.surface + FLOOR_ABOVE_LAKE) return false
+    }
+    return true
+  }
+
+  const ordered = [...lakes].sort((a, b) => (a.primary === b.primary ? b.radius - a.radius : a.primary ? -1 : 1))
+  const pad0 = pads[0]
+
+  const scan = (minSlope: number, minRise: number): CavernPlacement | null => {
+    let bestPlacement: CavernPlacement | null = null
+    let bestScore = -Infinity
+    for (let li = 0; li < ordered.length; li++) {
+      const lk = ordered[li]
+      const minR = lk.radius + 14
+      const maxR = lk.radius + 240
+      const minX = Math.max(-half + edge, lk.x - maxR)
+      const maxX = Math.min(half - edge, lk.x + maxR)
+      const minZ = Math.max(-half + edge, lk.z - maxR)
+      const maxZ = Math.min(half - edge, lk.z + maxR)
+      for (let z = minZ; z <= maxZ; z += 8) {
+        for (let x = minX; x <= maxX; x += 8) {
+          const dLake = Math.hypot(x - lk.x, z - lk.z)
+          if (dLake < minR || dLake > maxR) continue
+          const gx = (s.heightAt(x + 2, z) - s.heightAt(x - 2, z)) / 4
+          const gz = (s.heightAt(x, z + 2) - s.heightAt(x, z - 2)) / 4
+          const g = Math.hypot(gx, gz)
+          if (g < minSlope) continue
+          const ix = gx / g, iz = gz / g
+          const tx = lk.x - x, tz = lk.z - z
+          const facingCos = (-ix * tx - iz * tz) / dLake
+          if (facingCos < 0.50) continue
+
+          // Walk out of the sheer wall to its drivable foot (or lower slightly at the wall base).
+          let fx = x - ix * FACE_STANDOFF, fz = z - iz * FACE_STANDOFF
+          let foundFoot = false
+          for (let step = 1; step <= 14; step++) {
+            const px = x - ix * 2 * step, pz = z - iz * 2 * step
+            const sx = (s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz)) / 4
+            const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) / 4
+            if (Math.hypot(sx, sz) < 0.48) { fx = px; fz = pz; foundFoot = true; break }
+          }
+          if (fx < -half + edge || fx > half - edge || fz < -half + edge || fz > half - edge) continue
+          const ground = s.heightAt(fx, fz)
+          const top = foundFoot ? ground : ground - 0.5
+          const floor = foundFoot
+            ? reachableMouthFloor(s, fx, fz, ix, iz, top)
+            : reachableFloor(s, fx, fz, ix, iz, top, top - BUTTRESS_MAX_LOWER)
+          if (floor === null || (!foundFoot && top - floor > BUTTRESS_MAX_LOWER)) continue
+          if (floor < lk.surface + FLOOR_ABOVE_LAKE) continue
+          if (!aboveAllLakes(fx, fz, floor)) continue
+          if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR + 4) continue
+          let nearPad = false
+          for (const p of pads) {
+            const pd = Math.hypot(wrapDelta(fx, p.x, data.size), wrapDelta(fz, p.z, data.size))
+            if (pd < 80) { nearPad = true; break }
+          }
+          if (nearPad) continue
+          if (!clearOfExisting(fx, fz)) continue
+
+          const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
+          if (rise < minRise) continue
+          const tall = Math.min(14, Math.max(9.5, rise / 3.4))
+          const wide = Math.min(34, tall * 2.4)
+          const distPad = pad0 ? Math.hypot(wrapDelta(fx, pad0.x, data.size), wrapDelta(fz, pad0.z, data.size)) : dLake
+          const site: ShelterSite = {
+            x: fx, z: fz, floor, dirX: ix, dirZ: iz,
+            distanceToPad: distPad,
+            facing: Math.acos(Math.max(-1, Math.min(1, facingCos))) * 180 / Math.PI,
+            rise, wide, tall, offView: 0, inView: true,
+          }
+          const score = (lk.primary ? 4000 : 0) + Math.min(100, rise) * 2.5 - dLake * 0.6 - (floor - lk.surface) * 1.4
+          if (score <= bestScore) continue
+          const cand = shelterPlacement(data, site)
+          if (!cand) continue
+          // Ensure back wall / pit stays clear of roads and existing caverns.
+          if (roadAt(cand.centreX, cand.centreZ) < INSET_CARVE_ROAD_CLEAR + 2) continue
+          if (!clearOfExisting(cand.centreX, cand.centreZ)) continue
+          bestScore = score
+          bestPlacement = cand
+        }
+      }
+      if (bestPlacement && lk.primary) break
+    }
+    return bestPlacement
+  }
+
+  return scan(1.05, 34) ?? scan(0.82, 26)
 }
 
 /**

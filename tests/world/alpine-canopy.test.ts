@@ -1,7 +1,8 @@
+import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { PLANETS } from '../../src/world/planets'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, sierraBarkU, sierraNeedleAtlas, SIERRA_NEEDLE_CUTOFF, sierraShootU } from '../../src/world/terrain/alpineNeedleAtlas'
 import { ALPINE_CROWN_RADIUS, alpineCanopyLine, alpineFloorTerrain } from '../../src/world/terrain/alpineCanopy'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineAscentActive } from '../../src/world/terrain/alpineValley'
@@ -10,8 +11,11 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { KIND_DESERT } from '../../src/world/terrain/settings'
-import { sierraHeadlandFirSites, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/forestLayout'
+import { currentTerrainSettings, KIND_DESERT } from '../../src/world/terrain/settings'
+import { freshwaterLakesOf, sierraHeadlandFirSites, sierraHeadlandWillowHeight, sierraIsletFootprint, sierraShorePlantClear, sierraShorePlantSites } from '../../src/world/terrain/forestLayout'
+import { riparianKindFor } from '../../src/world/terrain/conifers/riparianPlanting'
+import { hash2 } from '../../src/world/terrain/noise'
+import { createCanopyBed } from '../../src/world/water/canopyBed'
 import { treeContact, treeShape, treeUsesCanopy } from '../../src/world/terrain/trees'
 
 describe('Glacial shore planting', () => {
@@ -311,4 +315,80 @@ describe('Alpine canopy cutout', () => {
       texture.dispose()
     }
   })
+})
+
+describe('Multi-lake Alpine rev 2 riparian broadleaves & canopy reflections (#762)', () => {
+  it.each([373048, 1])('plants sunlit riparian broadleaves & cove conifers around elevated rev-2 lakes with bright canopyBed reflections on seed %i', (seed) => {
+    try {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const settings = { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, landlocked: 0 }
+      const data = generateTerrain(seed, settings)
+      const sampler = new HeightSampler(data)
+      const lakes = freshwaterLakesOf(data)
+      const inland = data.inlandLakes ?? []
+      expect(inland.length).toBeGreaterThanOrEqual(3)
+
+      let riparianCount = 0, willowCount = 0, submergedCount = 0
+      const primary = lakes.find(l => l.primary)!
+      let primaryLakeTrees = 0
+      let primaryLakeRiparian = 0
+      const inlandWithShoreTrees = new Set<number>()
+
+      for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+        const x = data.trees[i], y = data.trees[i + 1], z = data.trees[i + 2]
+        const s = data.trees[i + 3], sp = data.trees[i + 4]
+        const slot = i / TREE_STRIDE
+        const kind = sp === SPECIES.alpineKrum ? 'krum' : sp === SPECIES.alpineHemlock ? 'pine' : sp === SPECIES.broadleaf ? 'alder' : 'fir'
+        const h = hash2(data.treeOriginalSlots?.[slot] ?? slot, 7, data.seed)
+        const rip = riparianKindFor(kind, s, h, x, y, z, undefined, sampler)
+        if (rip) {
+          riparianCount++
+          if (rip.kind === 'willow') willowCount++
+        }
+        const dp = Math.hypot(wrapDelta(x, primary.x, data.size), wrapDelta(z, primary.z, data.size))
+        if (dp < primary.radius + 32) {
+          primaryLakeTrees++
+          if (rip) primaryLakeRiparian++
+        }
+        inland.forEach((il, idx) => {
+          const d = Math.hypot(wrapDelta(x, il.x, data.size), wrapDelta(z, il.z, data.size))
+          if (d < il.radius && y < il.surface) submergedCount++
+          if (d < il.radius + 32 && y >= il.surface) inlandWithShoreTrees.add(idx)
+        })
+      }
+
+      expect(submergedCount, 'zero submerged trees').toBe(0)
+      expect(primaryLakeTrees, 'primary lake shoreline trees').toBeGreaterThanOrEqual(15)
+      expect(primaryLakeRiparian, 'primary lake riparian broadleaves').toBeGreaterThanOrEqual(6)
+      expect(riparianCount, 'planet-wide riparian broadleaves').toBeGreaterThanOrEqual(20)
+      expect(willowCount, 'leaning shoreline willows').toBeGreaterThanOrEqual(3)
+      expect(inlandWithShoreTrees.size, 'every inland lake gets shoreline trees').toBeGreaterThanOrEqual(3)
+
+      // CanopyBed encodes bright riparian crowns as negative values in channel G.
+      const bedN = 256
+      const bedTex = new THREE.DataTexture(new Uint16Array(bedN * bedN), bedN, bedN, THREE.RedFormat, THREE.HalfFloatType)
+      let bound: THREE.DataTexture | null = null
+      const canopyBed = createCanopyBed((tex) => { bound = tex })
+      try {
+        canopyBed.setBed({ texture: bedTex, size: data.size } as Parameters<typeof canopyBed.setBed>[0])
+        canopyBed.setCanopy(data)
+        expect(bound).toBeTruthy()
+        expect((bound as unknown as THREE.DataTexture).format).toBe(THREE.RGFormat)
+        const rg = (bound as unknown as THREE.DataTexture).image.data as Uint16Array
+        let bright = 0, dark = 0
+        for (let k = 0; k < rg.length; k += 2) {
+          const g = THREE.DataUtils.fromHalfFloat(rg[k + 1])
+          if (g < -0.1) bright++
+          else if (g > 0.1) dark++
+        }
+        expect(bright, 'bright riparian reflection texels').toBeGreaterThan(20)
+        expect(dark, 'conifer reflection texels').toBeGreaterThan(100)
+      } finally {
+        canopyBed.dispose()
+        bedTex.dispose()
+      }
+    } finally {
+      applyPlanet('volcanic', 1, { nameSeed: 0 })
+    }
+  }, 60_000)
 })

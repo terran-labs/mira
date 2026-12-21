@@ -38,7 +38,7 @@ import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtI
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
-import { KIND_VOLCANIC, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
@@ -476,6 +476,9 @@ export class Volcanics implements System {
   private readonly newStill = this.newRiver
   private ascentLake: ReturnType<typeof createWaterSurface> | null = null
   private hasAscentLake = false
+  /** A landlocked mountain-lake world's lakes and tarns (#762): the calm-lake look at their own height. */
+  private calmLake: ReturnType<typeof createWaterSurface> | null = null
+  private hasCalmLake = false
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
   private bedSource: { data: TerrainData; heights: Float32Array } | null = null
@@ -923,8 +926,9 @@ export class Volcanics implements System {
     this.newSea.setWaveSource(() => { SEA_BODY.frozen = waterSeaFrozen.value; return liquidWaves(SEA_BODY) })
     this.newRiver.setWaveSource(() => liquidWaves(INLAND_BODY))
     const seaMaterial = this.seaMaterial()
-    // A dry world (the Moon) drains its sea below every valley: draw none of it.
-    if (!data.settings.dry) {
+    // A dry world (the Moon) drains its sea below every valley: draw none of it. Nor a landlocked
+    // one (#762), whose sea lies below all its ground: nothing would rasterise under the planet.
+    if (!data.settings.dry && !isLandlocked(data.settings)) {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = clipmapLayoutFor(this.clipLevel)
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
@@ -1006,10 +1010,38 @@ export class Volcanics implements System {
           this.hasStillMesh = true
         }
       }
-      if (lava.lake && aboveSea(lava.lake.surface)) queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
+      // A landlocked mountain-lake world's lakes and tarns wear the calm-lake look at their own height
+      // (#762): canopy, traced shore, gravel, screen-space reflections, capillaries, caustics.
+      const calmLakes = isLandlocked(data.settings) && hasMountainLakeWater(data)
+      const calmLake = (): THREE.Material => {
+        const lake = this.calmLake ??= createWaterSurface('river', true, true)
+        if (!this.hasCalmLake) {
+          lake.material.name = 'Calm lake'
+          lake.setColours(0x2e5f52, 0x0a2c35)
+          if (this.bed) lake.setBed(this.bed)
+          lake.setIceLine(iceLine)
+          lake.setWaveSource(() => liquidWaves(INLAND_BODY))
+          lake.setEnvironment(this.scene.environment)
+          lake.setCanopy?.(data)
+          this.sunDirtyMask |= 4
+          this.hasCalmLake = true
+        }
+        return lake.material
+      }
+      if (lava.lake && aboveSea(lava.lake.surface)) {
+        if (calmLakes) {
+          add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          this.hasStillMesh = true
+        } else queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false)
+      }
       const routeLake = alpineAscentActive(data) ? data.alpineAscent?.lake : null
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
+        if (calmLakes && !p.hotSpring) {
+          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          this.hasStillMesh = true
+          continue
+        }
         const isRouteLake = routeLake != null && p.x === routeLake.x && p.z === routeLake.z &&
           p.surface === routeLake.surface && p.radius === routeLake.radius
         if (isRouteLake && Math.fround(p.surface) < iceLine) {
@@ -1468,6 +1500,7 @@ export class Volcanics implements System {
     this.newSea.setEnvironment(env)
     this.newRiver.setEnvironment(env)
     if (this.hasAscentLake) this.ascentLake?.setEnvironment(env)
+    if (this.hasCalmLake) this.calmLake?.setEnvironment(env)
   }
 
   renderUpdate(dt: number): void {
@@ -1551,10 +1584,12 @@ export class Volcanics implements System {
         if (this.sunDirtyMask & 4) {
           this.newRiver.setSun(this.sunDirScratch, this.sunColScratch)
           if (this.hasAscentLake) this.ascentLake?.setSun(this.sunDirScratch, this.sunColScratch)
+          if (this.hasCalmLake) this.calmLake?.setSun(this.sunDirScratch, this.sunColScratch)
           this.sunDirtyMask &= ~6
         }
         this.newRiver.update(0)
         if (this.hasAscentLake) this.ascentLake?.update(0)
+        if (this.hasCalmLake) this.calmLake?.update(0)
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
@@ -1638,6 +1673,7 @@ export class Volcanics implements System {
     this.meshes.length = 0
     this.alpineIceGround.clear()
     this.hasAscentLake = false
+    this.hasCalmLake = false
     this.hasStillMesh = false
     this.hasRiverMesh = false
     this.hasFalls = false
@@ -1661,6 +1697,7 @@ export class Volcanics implements System {
     this.scene.remove(this.group)
     for (const l of [this.lavaSea, this.lavaRiver, this.ocean, this.basinWater, this.newRiver]) l?.material.dispose()
     this.ascentLake?.material.dispose()
+    this.calmLake?.material.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
   }

@@ -42,11 +42,11 @@ const alpineRecipe = planetById('alpine')!
 const glacialRecipe = planetById('ice')!
 const marsRecipe = planetById('ares')!
 
-const sierraSettings = () => ({
+const sierraSettings = (alpineRevision = 1) => ({
   ...settingsForRecipe(alpineRecipe),
   alpineAscent: ALPINE_SIERRA_SETTINGS['terrain.alpineAscent'],
   alpineRelief: ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'],
-  alpineRevision: ALPINE_SIERRA_SETTINGS['terrain.alpineRevision'],
+  alpineRevision,
   snowLine: ALPINE_SIERRA_SETTINGS['terrain.snowLine'],
   treeCover: ALPINE_SIERRA_SETTINGS['terrain.treeCover'],
 })
@@ -119,9 +119,10 @@ describe('snow surface parity with terrain shader (#727)', () => {
     const configs = [
       { label: 'classic-alpine-7-f16', seed: 7, settings: settingsForRecipe(alpineRecipe), useF16: true, zoneSnowOn: 1 },
       { label: 'classic-alpine-7-perlin', seed: 7, settings: settingsForRecipe(alpineRecipe), useF16: false, zoneSnowOn: 1 },
-      { label: 'sierra-rev1-7-f16', seed: 7, settings: sierraSettings(), useF16: true, zoneSnowOn: 1 },
-      { label: 'sierra-rev1-290489-perlin', seed: 290489, settings: sierraSettings(), useF16: false, zoneSnowOn: 1 },
-      { label: 'sierra-shelf-7', seed: 7, settings: sierraSettings(), useF16: true, zoneSnowOn: 0 },
+      { label: 'sierra-rev1-7-f16', seed: 7, settings: sierraSettings(1), useF16: true, zoneSnowOn: 1 },
+      { label: 'sierra-rev1-290489-perlin', seed: 290489, settings: sierraSettings(1), useF16: false, zoneSnowOn: 1 },
+      { label: 'sierra-rev2-373048-f16', seed: 373048, settings: sierraSettings(ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']), useF16: true, zoneSnowOn: 1 },
+      { label: 'sierra-shelf-7', seed: 7, settings: sierraSettings(1), useF16: true, zoneSnowOn: 0 },
       { label: 'ascent-relief1-7', seed: 7, settings: { ...settingsForRecipe(alpineRecipe), alpineAscent: 1, alpineRelief: 1 }, useF16: true, zoneSnowOn: 1 },
       { label: 'mars-frost-1', seed: 1, settings: settingsForRecipe(marsRecipe), useF16: true, zoneSnowOn: 1 },
     ] as const
@@ -291,6 +292,80 @@ describe('snow surface parity with terrain shader (#727)', () => {
     params.set(surfaceGrip.snow.def.id, 0.7)
     params.set(surfaceGrip.dust.def.id, 1.0)
     expect(gripAt(mockSnowTerrain, x, z)).toBeCloseTo(0.7, 5)
+  })
+
+  it('resolves dust, tyre marks, grip, and audio surface lookup to snow on visibly snowy Alpine rev 2 ground', () => {
+    const rev = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
+    expect(rev).toBe(2)
+    const rev2Settings = sierraSettings(rev)
+    const data = generateTerrain(373048, rev2Settings)
+    const sampler = new HeightSampler(data)
+    const cav = cachedCavity(data)
+    const zt = zoneTop(data)
+    const sh = terrainSnowHeight(data)
+    const n = new THREE.Vector3()
+
+    let best: { x: number; y: number; z: number; cover: number } | null = null
+    for (let x = -800; x <= 800; x += 40) {
+      for (let z = -800; z <= 800; z += 40) {
+        const y = sampler.heightAndNormalAt(x, z, n)
+        if (y <= 10) continue
+        const rd = sampleGrid(data, data.roadDist, x, z)
+        if (rd < 12) continue
+        const cover = evalTerrainSnowCover(makeSnowQuery({
+          x, y, z, nx: n.x, ny: n.y, nz: n.z,
+          look: rev2Settings.look, snowHeight: sh, summit: data.layout.summitHeight,
+          zoneTop: zt, alpineAscent: true, alpineRelief: 4, alpineRev: rev,
+          cavity: sampleCavity(cav, data.size, data.cell, x, z),
+          roadDist: rd, useF16: true,
+        }))
+        if (cover >= SNOW_SURFACE_THRESHOLD && (!best || cover > best.cover)) best = { x, y, z, cover }
+      }
+    }
+    expect(best).not.toBeNull()
+    expect(best!.cover).toBeGreaterThan(0.8)
+
+    const mockRev2Terrain: DustTerrain & Terrain = {
+      size: data.size,
+      heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+      surfaceAt: (x: number, z: number) => {
+        const y = sampler.heightAndNormalAt(x, z, n)
+        const rd = sampleGrid(data, data.roadDist, x, z)
+        const cover = evalTerrainSnowCover(makeSnowQuery({
+          x, y, z, nx: n.x, ny: n.y, nz: n.z,
+          look: rev2Settings.look, snowHeight: sh, summit: data.layout.summitHeight,
+          zoneTop: zt, alpineAscent: true, alpineRelief: 4, alpineRev: rev,
+          cavity: sampleCavity(cav, data.size, data.cell, x, z),
+          roadDist: rd, useF16: true,
+        }))
+        return classifySurface({
+          look: rev2Settings.look, slope: 1 - n.y, height: y, sea: -10_000, lavaSea: false,
+          snowHeight: sh, volcanic: sampleGrid(data, data.volcanic, x, z), roadDist: rd, madeRoad: true,
+          alpineRev: rev, zoneTop: zt, snowCover: cover,
+        })
+      },
+      lookIndex: () => rev2Settings.look,
+      alpineRevision: () => rev,
+      isInsideCavernAt: () => false,
+      liquidHeightAt: () => -Infinity,
+      liquidKindAt: () => null,
+    } as unknown as DustTerrain & Terrain
+
+    const { x, y, z } = best!
+    const kind = mockRev2Terrain.surfaceAt!(x, z)
+    expect(kind).toBe('snow')
+
+    const snowDust = dustSourceAt(mockRev2Terrain, x, y, z)
+    expect(snowDust.surface).toBe('snow')
+    expect(snowDust.amount).toBeGreaterThan(0)
+    expect(luminance(snowDust.rgb)).toBeGreaterThan(0.5)
+
+    expect(treadStyleFor(rev2Settings.look, kind, false, false)).toBe(TREADS.snow)
+    expect(treadStyleFor(rev2Settings.look, kind, false, true)).toBe(PRESSED_SNOW)
+
+    params.set(surfaceGrip.snow.def.id, 0.68)
+    params.set(surfaceGrip.dust.def.id, 1.0)
+    expect(gripAt(mockRev2Terrain, x, z)).toBeCloseTo(0.68, 5)
   })
 
   it('keeps mirrored noise functions bounded, responsive to seam shift, and preserves #794 Alpine meadow grass', () => {

@@ -155,7 +155,8 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   expect(shared?.['terrain.alpineRelief']).toBe(4)
   expect(shared?.['world.grottos']).toBe(0)
   expect(worldSeed.value).toBe(seed)
-  const settings = currentTerrainSettings()
+  // This test guards the rev-1 glacial basin (sierraBasinFrame islets, fallback swim lanes, and deer clearing).
+  const settings = { ...currentTerrainSettings(), alpineRevision: 1 }
   expect(settings.kind).toBe(KIND_ALPINE)
   expect(isSierra({settings})).toBe(true)
   for(const version of [undefined,0,1,2]) {

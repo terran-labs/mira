@@ -140,8 +140,8 @@ describe('planet recipes', () => {
   })
 })
 
-describe('compact rev-1 Alpine share links (#793)', () => {
-  it('encodes rev-1 Sierra Alpine compactly so public and private invites fit inside QR v10', async () => {
+describe('compact Sierra Alpine share links (#793, #762)', () => {
+  it('encodes default rev-2 Sierra Alpine compactly so public and private invites fit inside QR v10', async () => {
     const { ALPINE_SIERRA_SETTINGS } = await import('../../shared/alpineSierra')
     const { canonicalNameSeed, canonicalSeed } = await import('../../shared/publicWorldIdentity')
     const { inviteAddress } = await import('../../src/ui/LobbyAddress')
@@ -154,7 +154,7 @@ describe('compact rev-1 Alpine share links (#793)', () => {
     params.set('sun.dayLength', planetDayLength('alpine'), 'preset')
     params.set('world.spaceBases', 2, 'preset')
     const encoded = encodeWorld()
-    expect(encoded).toContain('terrain.alpineRevision=1')
+    expect(encoded).toContain('terrain.alpineRevision=2')
     expect(encoded).not.toContain('terrain.alpineRelief=')
     expect(encoded).not.toContain('weather.alpineValleyMist=')
 
@@ -188,7 +188,7 @@ describe('compact rev-1 Alpine share links (#793)', () => {
     params.set('world.gravity', 4.2)
 
     const encoded = encodeWorld()
-    expect(encoded).toContain('terrain.alpineRevision=1')
+    expect(encoded).toContain('terrain.alpineRevision=2')
     expect(encoded).toContain(`terrain.snowLine=${baseSnowLine}`)
     expect(encoded).toContain('terrain.treeCover=0')
     expect(encoded).toContain('terrain.alpineRelief=3')
@@ -211,15 +211,25 @@ describe('compact rev-1 Alpine share links (#793)', () => {
     const { ALPINE_SIERRA_SETTINGS } = await import('../../shared/alpineSierra')
     const alpine = PLANETS.find(p => p.id === 'alpine')!
 
+    // Compact rev-1 share link from v26.12.2011 must still expand all Sierra settings and stay rev-1.
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld('alpine.373048~terrain.alpineRevision=1')).toBe(true)
+    expect(params.get('terrain.alpineRevision')?.value).toBe(1)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
+      if (id === 'terrain.alpineRevision') continue
+      expect(params.get(id)?.value, id).toBe(value)
+    }
+    expect(encodeWorld()).toBe('alpine.373048~terrain.alpineRevision=1')
+
     // Legacy verbose rev-1 link spelling out all Sierra params plus a custom override.
-    const verbosePairs = Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'water.clarity': 14 })
+    const verbosePairs = Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'terrain.alpineRevision': 1, 'water.clarity': 14 })
       .map(([id, value]) => `${id}=${value}`)
       .join(',')
     const verboseLink = `alpine.373048~${verbosePairs}`
     applyPlanet('volcanic', 1, { source: 'preset' })
     expect(decodeWorld(verboseLink)).toBe(true)
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
-      const expected = id === 'water.clarity' ? 14 : value
+      const expected = id === 'water.clarity' ? 14 : id === 'terrain.alpineRevision' ? 1 : value
       expect(params.get(id)?.value, id).toBe(expected)
     }
 

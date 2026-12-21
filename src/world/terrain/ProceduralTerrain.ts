@@ -71,13 +71,16 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import { type TerrainMaterial, createTerrainMaterial, terrainBlendWidth } from './material'
+import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
+
+/** A landlocked world's sea, metres: under any ground or carve. */
+const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
@@ -820,6 +823,9 @@ export class ProceduralTerrain implements Terrain {
     }
     if (lake && hot) this.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
     else this.look.setLake(0, 0, 0, -1000)
+    // A landlocked world's lakes and tarns shade their beds and banks by their own waterline (#762).
+    const inland = inlandWaterFor(this.data, seaLevel(), worldSeaKind.value)
+    this.look.setInlandWater(inland); this.clip?.look.setInlandWater(inland)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
     this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
@@ -1638,7 +1644,7 @@ export class ProceduralTerrain implements Terrain {
    * is reused.
    */
   liquidBodyAt(x: number, z: number): LiquidBody | null {
-    const sea = seaLevel()
+    const sea = this.seaHere()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
     const seated = Boolean(this.data.settings.riverSeating) && !this.data.settings.waterwaysV2
@@ -1684,7 +1690,7 @@ export class ProceduralTerrain implements Terrain {
   liquidLevelAt(x: number, z: number): number {
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
-    const sea = seaLevel()
+    const sea = this.seaHere()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
     const seated = Boolean(this.data.settings.riverSeating) && !this.data.settings.waterwaysV2
@@ -1736,7 +1742,7 @@ export class ProceduralTerrain implements Terrain {
   mapColourAt(x: number, z: number, layers?: MapSurface): number {
     const key = this.mapColourKey()
     if (key !== this.mapKey || layers !== this.mapLayers) {
-      const sea = seaLevel(), lava = (worldSeaKind.value as number) === 0
+      const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
       this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
       this.mapKey = key
       this.mapLayers = layers
@@ -2148,11 +2154,19 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private hasWaterSea(): boolean {
-    return this.data.settings.dry <= 0 && worldSeaKind.value === 1 && !waterSeaFrozen.value
+    return this.data.settings.dry <= 0 && !isLandlocked(this.data.settings) && worldSeaKind.value === 1 && !waterSeaFrozen.value
+  }
+
+  /**
+   * The sea's level for the liquid lookups: a landlocked world (#762) has none, so its sea lies far
+   * below any ground or carve and no cell anywhere is sea.
+   */
+  private seaHere(): number {
+    return isLandlocked(this.data.settings) ? LANDLOCKED_SEA : seaLevel()
   }
 
   private waterLevelMapSteps(version: number): Generator<void, number> {
-    const sea = seaLevel()
+    const sea = this.seaHere()
     const wetSea = this.hasWaterSea()
     const lavaFlows = this.volcanics.flowsAreLava
     const build = ++this.waterLevelMapBuild

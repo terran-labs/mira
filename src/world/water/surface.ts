@@ -724,13 +724,18 @@ fn waterRoughnessF16(
 }
 `)
 
-export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): WaterSurface {
+/**
+ * `calmLake` (#762): with `alpineAscentLake`, the full calm-lake look (canopy bed, traced shore,
+ * gravel, calm optics) on a surface drawn at its own height ('river'), for a landlocked world's
+ * inland lakes; the sea's lake variant draws only at sea level. Off: as before.
+ */
+export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt: RIVER_SKIRT,
-    }, alpineAscentLake)
+    }, alpineAscentLake, calmLake)
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
@@ -783,7 +788,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   useWaterLighting(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)
-  const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
+  const glacialGravel = alpineAscentLake && (mode === 'sea' || calmLake) ? uniform(0).setGroup(renderGroup) : null
   const canopyBed = glacialGravel ? createCanopyBed((texture, glacial) => {
     bedMap.value = texture
     glacialGravel.value = Number(glacial)
@@ -1726,7 +1731,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false): W
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()

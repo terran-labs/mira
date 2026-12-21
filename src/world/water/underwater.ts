@@ -49,9 +49,9 @@ import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValue
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
-import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, GLACIAL_SCATTER, GLACIAL_WATER, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
-import { isFreshwaterWorld } from '../terrain/worldTraits'
-import { currentTerrainSettings } from '../terrain/settings'
+import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
+import type { TerrainData } from '../terrain/generate'
 
 type N = any // TSL node
 
@@ -957,26 +957,43 @@ export class Underwater {
   private lastCamRef: T.Camera | null = null
   private lastCamMedium: CameraMedium | null = null
 
-  /** The planet's water colours, read from the terrain look when it changes. */
+  /**
+   * The water's colours: the body the camera is in, or the world's main one (waterBody.ts, #762),
+   * read when either it or the terrain look changes. A sea keeps the planet palette's colours; a
+   * freshwater body (salinity under a half) brings its own cold colours and scatter.
+   */
   private planetColours() {
     if (!this.terrainLookParam) this.terrainLookParam = params.get('terrain.look')
     const look = Number(this.terrainLookParam?.value ?? 0)
-    // A freshwater lake (#762) has its own cold water, whatever its look shares with a sea.
-    const fresh = isFreshwaterWorld({ settings: currentTerrainSettings() })
-    if (look === this.look && fresh === this.fresh) return
+    const body = this.waterBodyHere()
+    const fresh = body !== null && body.kind !== 'lava' && body.salinity < 0.5
+    if (look === this.look && fresh === this.fresh && body === this.body) return
     this.look = look
     this.fresh = fresh
+    this.body = body
     const dry = Number(this.terrainDryParam?.value ?? params.get('terrain.dry')?.value ?? 0) > 0
     const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
     const seaIsWater = !dry && seaKind === 1 && (this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true
     const kindIsVolcanic = Number(params.get('terrain.kind')?.value ?? 1) === 0
     this.ensureMediaInGraph(seaIsWater, !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
     const palette = paletteFor(look)
-    this.settings.shallow = fresh ? [...GLACIAL_WATER.shallow] : srgbToLinear(palette.seaShallow)
-    this.settings.deep = fresh ? [...GLACIAL_WATER.deep] : srgbToLinear(palette.seaDeep)
-    this.settings.scatter = fresh ? GLACIAL_SCATTER : undefined
+    this.settings.shallow = fresh && body ? [...body.shallowColor] : srgbToLinear(palette.seaShallow)
+    this.settings.deep = fresh && body ? [...body.deepColor] : srgbToLinear(palette.seaDeep)
+    this.settings.scatter = fresh && body ? body.underwaterScatter : undefined
   }
   private fresh = false
+  private body: WaterBody | null = null
+
+  /** The water body around the camera, else the world's main one; null on a dry world or without terrain data. */
+  private waterBodyHere(): WaterBody | null {
+    const data = (this.terrain as unknown as { data?: TerrainData }).data
+    if (!data?.settings) return null
+    const sea = seaLevel()
+    const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
+    const cam = this.game.camera.position
+    const ground = this.terrain.heightAt(cam.x, cam.z)
+    return waterBodyAt(data, cam.x, cam.z, ground, sea, seaKind) ?? primaryWaterBody(data, sea, seaKind)
+  }
 
   private seaKindParam = params.get('world.seaKind')
   private seaFrozenParam = params.get('world.seaFrozen')

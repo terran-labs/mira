@@ -2,7 +2,11 @@
 // must be exactly 0 below its derived floor, and must not pop as the camera climbs.
 import { Matrix4, Vector3 } from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
-import { LIMB_EASE_CLEAR, easedHeight, limbAngle, limbEase, limbEaseFloor, limbWeight, type LimbEaseInput } from '../../src/world/terrain/limbEase'
+import {
+  LIMB_EASE_AGL_FULL, LIMB_EASE_AGL_START, LIMB_EASE_CLEAR,
+  easedHeight, limbAngle, limbEase, limbEaseFloor, limbWeight, localTerrainCeiling, updateGroundClearance,
+  type GroundClearanceState, type LimbEaseInput,
+} from '../../src/world/terrain/limbEase'
 import { terrainLimbEase, terrainLimbEaseStart } from '../../shared/previewParams'
 import { curveOffsetAt, limbDrop, planetRadius, rigidCurveMatrix, setLimbEase } from '../../src/world/curve'
 
@@ -142,6 +146,47 @@ describe('limb ease (#607)', () => {
     expect(easedHeight(100, 0.25)).toBe(75)
     expect(easedHeight(-20, 1)).toBe(-20)
     expect(easedHeight(1e-6, 1)).toBeCloseTo(0, 9)
+  })
+
+  it('stays strictly 0 for ground driving and low flight on tall 696 m Alpine terrain, and engages smoothly at high AGL (#762)', () => {
+    const alpineRelief = 696
+    // Even though bare-sphere limbEaseFloor drops to ~39 m on a 696 m world, driving on mountain roads,
+    // elevated lakes (72 m, 96 m, 263 m), or a 696 m summit keeps AGL <= 140 m and gain strictly 0.
+    for (const [groundHeight, height] of [
+      [10, 14], [62, 65], [142, 145], [260, 263], [696, 700], [100, 100 + LIMB_EASE_AGL_START],
+    ] as const) {
+      const e = at(height, { relief: alpineRelief, strength: 0.5, startDegrees: 60, groundHeight })
+      expect(e.gain).toBe(0)
+    }
+    // Flying well above local ground smoothly ramps to full #607 strength.
+    const midFlight = at(400, { relief: alpineRelief, strength: 0.5, startDegrees: 60, groundHeight: 150 })
+    expect(midFlight.gain).toBeGreaterThan(0)
+    const highFlight = at(600, { relief: alpineRelief, strength: 0.5, startDegrees: 60, groundHeight: 150 })
+    const unrestricted = at(600, { relief: alpineRelief, strength: 0.5, startDegrees: 60, groundHeight: 0 })
+    expect(highFlight.gain).toBeCloseTo(unrestricted.gain, 9)
+    expect(highFlight.gain).toBeGreaterThan(midFlight.gain)
+    expect(600 - 150).toBeGreaterThanOrEqual(LIMB_EASE_AGL_FULL)
+  })
+
+  it('smooths local ground clearance across sheer 300 m cliff edges and snaps on teleports (#762)', () => {
+    // Sheer cliff at x <= 0 (300 m) dropping abruptly to 20 m valley for x > 0.
+    const cliff = (x: number) => (x <= 0 ? 300 : 20)
+    // Broad footprint keeps the 300 m cliff ceiling active across the lip itself.
+    expect(localTerrainCeiling(cliff, 50, 0)).toBe(300)
+    expect(localTerrainCeiling(cliff, 200, 0)).toBe(20)
+
+    const state: GroundClearanceState = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
+    expect(updateGroundClearance(state, 0, 0, 300, 0)).toBe(300)
+    // One 16 ms frame after flying past the 140 m ring off the cliff, clearance drops gently (no 1-frame snap!).
+    const next = updateGroundClearance(state, 10, 0, 20, 16)
+    expect(next).toBeGreaterThan(295)
+    expect(next).toBeLessThan(300)
+    // After 6 seconds clear of the cliff, clearance converges smoothly toward the valley floor.
+    let cur = next
+    for (let t = 32; t <= 6000; t += 16) cur = updateGroundClearance(state, 10 + t * 0.01, 0, 20, t)
+    expect(cur).toBeLessThan(30)
+    // Teleporting > 200 m snaps immediately with zero lag.
+    expect(updateGroundClearance(state, 900, 0, 260, 6016)).toBe(260)
   })
 
   describe('the shared bend (curve.ts)', () => {

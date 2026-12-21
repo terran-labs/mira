@@ -63,12 +63,15 @@ export function hasGlacialLandform(data: Pick<TerrainData, 'settings' | 'size'>)
 
 /** The world hosts wet shoreline granite boulders and cobbles (revision >= 1 glacial shore). */
 export function hasGlacialShoreBoulders(data: WorldSettings): boolean {
-  return isGlacialBasin(data) && alpineRevision(data.settings) >= 1
+  // Revision 1's basin lake only: from revision 2 shore boulders follow every lake (#762, Option B).
+  return isGlacialBasin(data) && alpineRevision(data.settings) === 1
 }
 
 /** The world uses the enclosed glacial basin terrain pass pipeline (basin + cliff shelter + forest). */
 export function usesGlacialBasinPasses(data: WorldSettings): boolean {
-  return isSierra(data)
+  // Revisions 0 and 1 only, whose seed-designed basin frame the ground is carved to. From revision 2
+  // an Alpine world runs the core generator, landlocked, with lakes throughout (#762).
+  return isSierra(data) && alpineRevision(data.settings) <= 1
 }
 
 /** The world hosts deterministic Alpine valley fauna herds and shore residents. */

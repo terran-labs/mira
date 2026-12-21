@@ -22,7 +22,8 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
-import { hasAlpineFaunaHabitat, hasGlacialBasin } from '../../terrain/worldTraits'
+import { alpineRevision } from '../../terrain/settings'
+import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { nearestImage } from '../../../../shared/wrap'
@@ -31,7 +32,7 @@ import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { muleDeer, type DeerLook } from './deer'
-import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, padKeepOut, type FaunaFrame } from './species'
+import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -253,10 +254,16 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
+  // Resolve settled lake elevation first so every land & aquatic creature plan stays surface-relative
+  // on elevated multi-lake worlds (rev >= 2) while keeping 0 on rev 0-1 basin worlds.
+  const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
+  const lakeWaterY = lakeHabitat?.waterY !== undefined && Number.isFinite(lakeHabitat.waterY)
+    ? lakeHabitat.waterY
+    : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
   const plan = planCreatures({
-    seed, ground: land, water: 0,
+    seed, ground: land, water: lakeWaterY,
     clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, [homeIn(frame,SIERRA_DEER_FAMILY)])
   const shade = shadeGeometry()
@@ -266,6 +273,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const herd: Deer[] = plan.groups[0].members.map((member,i) => {
     const [name,kind,salt] = DEER[i]
     const root = joint(group,name)
+    root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
     const {rig,animate} = muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,
       member.spec.species.legs,trunkHeight(member),land)
@@ -307,7 +315,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
   const smallSpecs = smallGroupsIn(frame)
   const smallPlan = planCreatures({
-    seed, ground: land, water: 0, cover,
+    seed, ground: land, water: lakeWaterY, cover,
     clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, smallSpecs)
   const small: Small[] = []
@@ -315,6 +323,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     for (const [m,member] of planned.members.entries()) {
       const [name,kind,salt,length] = SMALL[g][m]
       const root = joint(group,name)
+      root.position.set(member.x, land(member.x, member.z), member.z)
       root.scale.setScalar(member.spec.scale)
       const shaped = {...ctx,random:randomStream(seed ^ salt)}
       const legs = member.spec.species.legs, hips = trunkHeight(member)
@@ -345,19 +354,18 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // The room clock can step when the network first syncs. Follow it without a jump unless the
   // gap is too large to walk off.
   let shown = Number.NaN
-  const lane = swimHome(land,frame)
+  const lane = swimHome(land, frame, lakeWaterY)
   const ripples: THREE.Mesh[] = []
   const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
-  const lakeWaterY = freshwater.waterY
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
-    return y !== undefined && Number.isFinite(y) ? y : lakeWaterY
+    return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
   }
   // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
-  const swimPlan = lane ? planCreatures({ seed, ground: land, water: 0, clear }, [swimmingBeaverGroup(lane)]) : undefined
+  const swimPlan = lane ? planCreatures({ seed, ground: land, water: lakeWaterY, clear }, [swimmingBeaverGroup(lane)]) : undefined
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
-    const root = joint(group,name,lane.x,0,lane.z)
+    const root = joint(group,name,lane.x,lakeWaterY,lane.z)
     const swimmer = joint(root,'Swimming pose',0,-.293,0)
     swimmer.rotation.z = .19
     const swim = beaver(ctx,swimmer)
@@ -417,7 +425,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       ['Young river otter', 0.84, 15.5, 0x710b9],
     ] as const
     for (const [name, scale, phaseOffset, salt] of otterSpecs) {
-      const root = joint(group, name, otterHome.x, -1.0, otterHome.z)
+      const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
       const body = joint(root, `${name} pose`)
       const drive = riverOtter({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
       const aPose = newAquaticPose()
@@ -468,7 +476,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       ['Pond turtle', 0.86, 30.0, 0x821d7, false],
     ] as const
     for (const [name, scale, phaseOffset, salt, usesPrimaryBask] of turtleSpecs) {
-      const root = joint(group, name, glide.x, -0.8, glide.z)
+      const root = joint(group, name, glide.x, lakeWaterY - 0.8, glide.z)
       const body = joint(root, `${name} pose`)
       const drive = pondTurtle({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
       const aPose = newAquaticPose()
@@ -506,7 +514,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // and smooth head-first deep dives across the lake floor.
   if (freshwater.loonHome) {
     const loonHome = freshwater.loonHome
-    const root = joint(group, 'Common loon', loonHome.x, 0, loonHome.z)
+    const root = joint(group, 'Common loon', loonHome.x, lakeWaterY, loonHome.z)
     const body = joint(root, 'Common loon pose')
     const drive = divingLoon({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body)
     const loonTrail = wake(root, mobile)
@@ -641,8 +649,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const gentle = !frozen && dt>0 && dt<.6 && eye.distanceToSquared(previous)<(1.4*dt)**2
     const gazeEye = frozen ? previous : eye
     if (!frozen) previous.copy(eye)
-    // Every animal lives within a few tens of metres of the inlet mouth, the frame's origin.
-    group.visible = (eye.x-frame.origin.x)**2+eye.y**2+(eye.z-frame.origin.z)**2 < 150*150
+    // Every animal lives around the primary lake shore/water (`frame.origin` .. `frame.lake.centre`).
+    const visRadius = frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150
+    const visR2 = visRadius * visRadius
+    const eyeDy = eye.y - lakeWaterY
+    const dOrig2 = (eye.x - frame.origin.x) ** 2 + eyeDy * eyeDy + (eye.z - frame.origin.z) ** 2
+    const dLake2 = frame.waterY !== undefined
+      ? (eye.x - frame.lake.centre.x) ** 2 + eyeDy * eyeDy + (eye.z - frame.lake.centre.z) ** 2
+      : Infinity
+    group.visible = dOrig2 < visR2 || dLake2 < visR2
     // The quality level scales how far off animals are drawn; at zero none are.
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
@@ -962,7 +977,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (bounded) {
       const ox = wrapSize ? nearestImage(frame.origin.x, refX, wrapSize) : frame.origin.x
       const oz = wrapSize ? nearestImage(frame.origin.z, refZ, wrapSize) : frame.origin.z
-      const basinReach = 150 + queryRadius
+      const basinReach = (frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150) + queryRadius
       const bdx = ox - refX, bdz = oz - refZ
       if (bdx * bdx + bdz * bdz > basinReach * basinReach) return
     }
@@ -1083,8 +1098,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     root.userData.shieldBounds = fitted
   }
   shown = 0
+  const savedPos = new THREE.Vector3()
   for (let i = 0; i < herd.length; i++) {
     const deer = herd[i]
+    savedPos.copy(deer.root.position)
     creaturePose(plan, 0, i, 0, flatGround, deer.pose)
     applyCreaturePose(deer.rig, deer.member, deer.pose)
     applyFittedShield(deer, deer.root, [
@@ -1093,8 +1110,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
     ])
+    deer.root.position.copy(savedPos)
   }
   for (const animal of small) {
+    savedPos.copy(animal.root.position)
     const poseFor = (look: SmallLook) => {
       creaturePose(smallPlan, animal.group, animal.index, 0, flatGround, animal.pose)
       animal.posture(animal.pose, animal.member, look)
@@ -1108,6 +1127,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       () => poseFor({ feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 0, pace: 1, stride: .25, play: 0 }),
     ])
+    animal.root.position.copy(savedPos)
   }
   for (const actor of actors) {
     const samples: Array<() => void> = []
@@ -1127,16 +1147,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
 export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   id: 'alpine-valley-fauna',
-  matches: (data) => hasAlpineFaunaHabitat(data),
+  matches: (data) => hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2),
   create(ctx) {
+    const basin = usesGlacialBasinPasses(ctx.data)
     return createAlpineFauna(
       ctx.game,
       (x, z) => ctx.sampler.heightAt(x, z),
       ctx.liquidHeightAt,
       hasGlacialBasin(ctx.data),
       ctx.clear,
-      sierraBasinFrame(ctx.data),
-      worldFaunaCover(ctx.sampler),
+      basin ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler),
+      basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
     )
   },

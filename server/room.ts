@@ -1489,8 +1489,8 @@ export class Room {
         const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
         for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
       }
-      // A world created by this join is stamped no later than the creating client can build.
-      if (!alpine) this.stampRevision(clientRevision)
+      // A world created by this join is stamped no later than the creating client (and any parked players) can build.
+      if (!alpine) this.stampRevision(Math.min(clientRevision, this.lowestRevision()))
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode

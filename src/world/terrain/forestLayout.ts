@@ -3,6 +3,9 @@ import { hasMountainLakeWater } from './worldTraits'
 import { hash2, perlin, pperlin, smoothstep } from './noise'
 import { treeElevation, zoneOf, zoneTreeDensity, ZONE_BANDS, ZONE_SHELTER, type Zone, type ZonePoint } from './elevationZones'
 import { buttressHeight, type Pt, type SierraBasinFrame } from './glacialBasinFrame'
+import { isLandlocked } from './settings'
+import { waterBodiesOf, type WaterBodyWorld } from '../water/waterBody'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 
 /** The arrival pad in basin coordinates. A world's own pad: sierraPad(frame). */
 export const SIERRA_PAD = { x: 0, z: 24, radius: 26 }
@@ -70,6 +73,201 @@ export const SIERRA_BANK_WILLOW_CHANCE = 0.38
 
 export function sierraForestActive(data: Pick<TerrainData, 'settings'>): boolean {
   return hasMountainLakeWater(data)
+}
+
+/** A distributed freshwater lake, tarn, or pond on a landlocked / multi-lake world (#762). */
+export interface FreshwaterLakeRef {
+  readonly id: string
+  readonly x: number
+  readonly z: number
+  readonly radius: number
+  readonly elevation: number
+  readonly primary: boolean
+}
+
+export type MultiLakeWorld = Pick<TerrainData, 'size' | 'settings'> & Partial<Pick<TerrainData, 'inlandLakes' | 'lava' | 'waterBodies'>>
+
+const lakeListCache = new WeakMap<object, readonly FreshwaterLakeRef[]>()
+
+/** True when this world uses distributed freshwater lakes/tarns rather than a single sea at y = 0. */
+export function isMultiLakeWorld(data: Pick<TerrainData, 'settings'> & Partial<Pick<TerrainData, 'inlandLakes'>>): boolean {
+  return isLandlocked(data.settings) || (data.inlandLakes?.length ?? 0) > 0
+}
+
+/**
+ * Every distributed freshwater body (`WaterBody` with a center & radius) on a landlocked/multi-lake
+ * world, cached per TerrainData. Returns `[]` on single-sea / rev 0-1 basin worlds.
+ */
+export function freshwaterLakesOf(data: MultiLakeWorld): readonly FreshwaterLakeRef[] {
+  const cached = lakeListCache.get(data)
+  if (cached) return cached
+  if (!isMultiLakeWorld(data)) {
+    const empty: FreshwaterLakeRef[] = []
+    lakeListCache.set(data, empty)
+    return empty
+  }
+  const bodies = waterBodiesOf(data as WaterBodyWorld, -80, 1)
+  const primaryInland = data.inlandLakes?.find(l => l.primary)
+  const out: FreshwaterLakeRef[] = []
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i]
+    if (!b.center || !(b.radius && b.radius > 0) || b.kind === 'lava' || b.kind === 'ocean' || b.salinity > 0.05) continue
+    const isPrim = !!primaryInland
+      && Math.abs(b.center.x - primaryInland.x) < 1
+      && Math.abs(b.center.z - primaryInland.z) < 1
+      && Math.abs(b.radius - primaryInland.radius) < 1
+    out.push({
+      id: b.id,
+      x: b.center.x,
+      z: b.center.z,
+      radius: b.radius,
+      elevation: b.elevation,
+      primary: isPrim,
+    })
+  }
+  if (!out.some(l => l.primary) && out.length > 0) {
+    let bestIdx = 0
+    for (let i = 1; i < out.length; i++) if (out[i].radius > out[bestIdx].radius) bestIdx = i
+    out[bestIdx] = { ...out[bestIdx], primary: true }
+  }
+  lakeListCache.set(data, out)
+  return out
+}
+
+/**
+ * The nearest distributed freshwater lake/tarn/pond to world `(x, z)` (wrapped across `data.size`),
+ * scored by distance to its outer basin rim (`dist - radius`), or null if none lies within `maxEdgeDist`.
+ */
+export function nearestFreshwaterLake(
+  data: MultiLakeWorld, x: number, z: number, maxEdgeDist = Infinity,
+): { lake: FreshwaterLakeRef; dist: number; edgeDist: number } | null {
+  const lakes = freshwaterLakesOf(data)
+  if (!lakes.length) return null
+  const size = data.size
+  let best: FreshwaterLakeRef | null = null
+  let bestDist = Infinity
+  let bestEdge = maxEdgeDist
+  for (let i = 0; i < lakes.length; i++) {
+    const l = lakes[i]
+    const dx = wrapDelta(x, l.x, size)
+    const dz = wrapDelta(z, l.z, size)
+    const d = Math.hypot(dx, dz)
+    const edge = d - l.radius
+    if (edge < bestEdge) {
+      bestEdge = edge
+      bestDist = d
+      best = l
+    }
+  }
+  return best ? { lake: best, dist: bestDist, edgeDist: bestEdge } : null
+}
+
+/**
+ * Surface-relative shoreline bank weight (`0..1`) around every distributed freshwater lake/tarn
+ * on multi-lake worlds (rev >= 2). Uses `body.elevation` rather than `y = 0`.
+ */
+export function freshwaterBankCover(data: MultiLakeWorld, x: number, y: number, z: number): number {
+  const hit = nearestFreshwaterLake(data, x, z, 36)
+  if (!hit) return 0
+  const rise = y - hit.lake.elevation
+  if (!(rise >= 0.32 && rise < 20)) return 0
+  const radial = 1 - smoothstep(12, 36, Math.max(0, hit.edgeDist))
+  return radial * smoothstep(0.32, 2.4, rise) * (1 - smoothstep(9, 20, rise))
+}
+
+/**
+ * Full-planet periodic stand density for multi-lake Alpine worlds (rev >= 2): clothes the
+ * 2,048 x 2,048 m wrapping sphere in organic conifer groves with natural open meadows and strong
+ * lakeside forest framing around every distributed lake and tarn.
+ */
+export function sierraMultiLakeStandField(data: MultiLakeWorld, seed: number) {
+  const size = data.size
+  const lakes = freshwaterLakesOf(data)
+  const period = Math.max(1, Math.round(size / 138))
+  const frequency = period / size
+  const edgePeriod = period * 4
+  const edgeFrequency = edgePeriod / size
+  return (x: number, y: number, z: number): number => {
+    const shelter = pperlin(x * frequency, z * frequency, seed + 48, period, period)
+    const ragged = pperlin(x * edgeFrequency, z * edgeFrequency, seed + 52, edgePeriod, edgePeriod)
+    const pocket = smoothstep(0.10, 0.40, shelter + 0.25 * ragged)
+    const line = 362 + 110 * shelter + 42 * ragged
+    const altitude = smoothstep(155, 295, y)
+    let wood = pocket * (0.76 - 0.42 * altitude) * (1 - smoothstep(line - 65, line, y))
+    // Lakeside groves thicken naturally around every distributed lake and tarn, fading smoothly
+    // inland while keeping small open meadows where ragged noise dips.
+    for (let i = 0; i < lakes.length; i++) {
+      const l = lakes[i]
+      const d = Math.hypot(wrapDelta(x, l.x, size), wrapDelta(z, l.z, size))
+      const edge = d - l.radius
+      if (edge > 95) continue
+      const rise = y - l.elevation
+      if (rise < 0.35 || rise > 110) continue
+      const ring = 1 - smoothstep(12, 95, Math.max(0, edge))
+      const grove = smoothstep(-0.32, 0.22, shelter + 0.35 * ragged)
+      const shore = SIERRA_STAND_MAX * ring * (0.38 + 0.62 * grove) * (1 - 0.72 * smoothstep(55, 110, rise))
+      if (shore > wood) wood = shore
+    }
+    return wood
+  }
+}
+
+/**
+ * Survey shoreline cove conifers and riparian bank trees (`y = body.elevation + 0.77..6.5 m`)
+ * around every distributed freshwater lake and tarn on multi-lake worlds (rev >= 2).
+ */
+export function sierraMultiLakeShoreSites(
+  data: MultiLakeWorld,
+  heightAt: (x: number, z: number) => number,
+  seed: number,
+  cover: number,
+): ShorePlantSite[] {
+  const sites: ShorePlantSite[] = []
+  if (!(cover > 0)) return sites
+  const lakes = freshwaterLakesOf(data)
+  if (!lakes.length) return sites
+  const size = data.size
+  let nextSlot = 400
+  const placed: [number, number][] = []
+  const step = 9
+  for (let li = 0; li < lakes.length; li++) {
+    const lake = lakes[li]
+    const lakeCap = lake.primary ? 56 : lake.radius >= 60 ? 36 : 20
+    let lakePlaced = 0
+    const span = Math.ceil((lake.radius + 22) / step)
+    const cx0 = Math.round(lake.x / step)
+    const cz0 = Math.round(lake.z / step)
+    for (let dz = -span; dz <= span && lakePlaced < lakeCap && placed.length < 220; dz++) {
+      for (let dx = -span; dx <= span && lakePlaced < lakeCap && placed.length < 220; dx++) {
+        const gx = cx0 + dx, gz = cz0 + dz
+        const bits = hash2(gx, gz, seed + 7629 + li * 37)
+        if (((bits & 1023) / 1023) > Math.min(0.86, 0.56 + 0.36 * cover)) continue
+        const sx = wrapCoord(gx * step + ((((bits >>> 10) & 255) / 255) - 0.5) * step * 0.78, size)
+        const sz = wrapCoord(gz * step + ((((bits >>> 18) & 255) / 255) - 0.5) * step * 0.78, size)
+        const dCenter = Math.hypot(wrapDelta(sx, lake.x, size), wrapDelta(sz, lake.z, size))
+        if (dCenter > lake.radius + 20) continue
+        const y = heightAt(sx, sz)
+        const rise = y - lake.elevation
+        if (!(rise >= 0.77 && rise <= 6.5)) continue
+        // Strictly right along the shoreline: open water of this lake must lie within 16 m.
+        let nearWater = false
+        for (const [bx, bz] of BANK_DIRECTIONS) {
+          if (heightAt(sx + bx * 8, sz + bz * 8) < lake.elevation - 0.1
+            || heightAt(sx + bx * 16, sz + bz * 16) < lake.elevation - 0.1) {
+            nearWater = true
+            break
+          }
+        }
+        if (!nearWater) continue
+        if (placed.some(([px, pz]) => Math.hypot(wrapDelta(sx, px, size), wrapDelta(sz, pz, size)) < 7.2)) continue
+        placed.push([sx, sz])
+        lakePlaced++
+        const scale = 0.62 + 0.56 * (((bits >>> 26) & 63) / 63)
+        sites.push({ slot: nextSlot++, x: sx, z: sz, scale, tree: true })
+      }
+    }
+  }
+  return sites
 }
 
 // Separate patches on the inlet points, then dry pockets across the lake and behind launch.

@@ -148,9 +148,10 @@ export function biomeLine(recipe: PlanetRecipe): string {
 export function encodeWorld(): string {
   const recipe = currentPlanet()
   const world = params.snapshot('world')
-  // Rev-1 Sierra Alpine diffs against ALPINE_SIERRA_SETTINGS and emits terrain.alpineRevision=1
-  // as the compact preset marker, keeping Alpine invite URLs inside QR v10 capacity (#793).
-  const alpineSierra = recipe.id === 'alpine' && world['terrain.alpineRevision'] === ALPINE_SIERRA_REVISION
+  // Sierra Alpine (rev 1+) diffs against ALPINE_SIERRA_SETTINGS and emits terrain.alpineRevision=N
+  // as the compact preset marker, keeping Alpine invite URLs inside QR v10 capacity (#793, #762).
+  const rev = world['terrain.alpineRevision']
+  const alpineSierra = recipe.id === 'alpine' && typeof rev === 'number' && rev >= 1 && rev <= ALPINE_SIERRA_REVISION
   const changed: string[] = []
   for (const id of Object.keys(world).sort()) {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
@@ -189,13 +190,15 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
       if (param?.def.scope !== 'world') continue
       const value: ParamValue = raw === 'true' ? true : raw === 'false' ? false : Number(raw)
       pairs.push([id, value])
-      if (recipe.id === 'alpine' && id === 'terrain.alpineRevision') alpineSierra = value === ALPINE_SIERRA_REVISION
+      if (recipe.id === 'alpine' && id === 'terrain.alpineRevision') {
+        alpineSierra = typeof value === 'number' && value >= 1 && value <= ALPINE_SIERRA_REVISION
+      }
     }
   }
   const linkedValues: Record<string, ParamValue> = {}
   if (alpineSierra) {
-    // Expand the canonical rev-1 Sierra preset first so compact links and legacy verbose rev-1
-    // links both restore every Sierra setting, with explicit URL overrides winning below (#793).
+    // Expand the canonical Sierra preset first so compact links (rev 1 & rev 2) and legacy verbose
+    // links both restore every Sierra setting, with explicit URL overrides (and exact revision) winning below (#793).
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
       const param = params.get(id)
       if (param?.def.scope !== 'world') continue

@@ -23,7 +23,10 @@ import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
-import { KIND_VOLCANIC, worldSeaCaves } from '../settings'
+import { KIND_VOLCANIC, isLandlocked, worldSeaCaves } from '../settings'
+import { isFreshwaterWorld } from '../worldTraits'
+import { findMultiLakeCliffShelter } from './cliffShelter'
+import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
@@ -209,6 +212,7 @@ export function worldHasOceanSeaCaves(data: TerrainData): boolean {
   if (!data.settings.caves) return false
   if ((data.settings.seaCaves ?? 1) <= 0) return false
   if (data.settings.dry > 0) return false
+  if (isLandlocked(data.settings)) return false
   if (data.settings.kind === KIND_VOLCANIC) return false
   return true
 }
@@ -965,9 +969,57 @@ export function findCoastalGrotto(
 
 /**
  * Place and carve all excavated underwater sea caves and any qualifying coastal tide-grotto into
- * `data.heights` and append them to `data.caverns`.
+ * `data.heights` and append them to `data.caverns`. On landlocked freshwater multi-lake worlds
+ * (Alpine rev >= 2), carves 1 above-water lakeside cliff shelter and 1 to 2 secret submerged
+ * granite lake caves across the elevated `data.inlandLakes` basins instead of `y = 0` ocean caves.
  */
 export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVEL): SeaCavernPlacement[] {
+  if (
+    isLandlocked(data.settings)
+    && isFreshwaterWorld(data)
+    && data.settings.caves
+    && data.settings.dry <= 0
+    && (data.inlandLakes?.length ?? 0) > 0
+  ) {
+    const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
+    const added: SeaCavernPlacement[] = []
+    const lakes = data.inlandLakes!
+
+    // 1. Above-water lakeside granite cliff shelter overlooking a rev-2 lake.
+    const shelter = findMultiLakeCliffShelter(data, lakes, placed)
+    if (shelter) {
+      carveCavern(data, shelter)
+      placed.push(shelter)
+    }
+
+    // 2. 1 to 2 secret submerged granite lake caves across the deepest elevated lakes.
+    const pad = data.layout.spawns[0]
+    const padKeepOut = pad ? { x: pad.x, z: pad.z, radius: 75 } : undefined
+    const byDepth = [...lakes].sort((a, b) => (b.depth - a.depth) || (b.radius - a.radius))
+    const TARGET_LAKE_CAVES = 2
+    for (let i = 0; i < byDepth.length && added.length < TARGET_LAKE_CAVES; i++) {
+      const lk = byDepth[i]
+      // At most 1 cave per lake first so discoveries spread across distinct lakes, allowing 2 if only 1 deep lake qualifies.
+      const remaining = TARGET_LAKE_CAVES - added.length
+      const perLakeMax = byDepth.length > 1 && i < byDepth.length - 1 ? 1 : remaining
+      const basin: LakeCaveBasin = {
+        centre: { x: lk.x, z: lk.z },
+        radius: lk.radius,
+        waterY: lk.surface,
+        padKeepOut,
+      }
+      const found = findUnderwaterLakeCaves(data, basin, placed, perLakeMax)
+      for (const lc of found) {
+        carveCavern(data, lc)
+        placed.push(lc)
+        added.push(lc)
+      }
+    }
+
+    if (placed.length > (data.caverns?.length ?? 0)) data.caverns = placed
+    return added
+  }
+
   if (!worldHasOceanSeaCaves(data)) return []
   const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
   const added: SeaCavernPlacement[] = []
