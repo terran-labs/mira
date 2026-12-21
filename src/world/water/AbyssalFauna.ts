@@ -1241,6 +1241,7 @@ export class AbyssalFauna {
 
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
   update(dt: number, stimuli: readonly FaunaStimulus[], knownWaterLevel?: number): void {
+    if (!(dt > 0)) return
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
     const lookIdx = this.terrain.lookIndex?.() ?? 0

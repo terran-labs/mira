@@ -3325,11 +3325,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.emissiveNode = buildBaseEmissive()
   wrapPrePassOutputs()
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
-  // added to the emissive. Called after every build of those two from the ground up.
+  // added to the emissive. Only compiled onto lava worlds (`biomeLava`): once a player visits a
+  // volcanic world (including the lobby boot world), `banks` latches true, so gating on `biomeLava`
+  // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
     const em = buildBaseEmissive()
-    if (!banks) {
+    if (!banks || !biomeLava) {
       material.emissiveNode = em
       wrapPrePassOutputs()
       return
@@ -3341,7 +3343,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     wrapPrePassOutputs()
   }
   const surfaceKey = () =>
-    (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
+    (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks && biomeLava ? 4 : 0)
     | (biomeSnow ? 8 : 0) | (biomeLava ? 16 : 0) | (biomeSeam ? 32 : 0) | (biomeAlpine ? 64 : 0)
     | (biomeRouteLook ? 128 : 0) | (biomeSparkle ? 256 : 0) | (biomeMars ? 512 : 0)
     | (leanMobile ? 1024 : 0) | (includeDecking ? 2048 : 0) | (biomeTrack ? 4096 : 0)
@@ -3963,6 +3965,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setLavaBanks() {
       if (banks) return
       banks = true
+      if (!biomeLava) return
       surfaces.clear()
       material.colorNode = buildColour()
       material.roughnessNode = buildRoughness(shadedNormal)

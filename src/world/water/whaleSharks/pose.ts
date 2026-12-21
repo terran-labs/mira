@@ -607,6 +607,8 @@ export class WhaleSharkClock {
     const step = Math.min(0.25, Math.max(0, Number.isFinite(dt) ? dt : 0))
     if (!Number.isFinite(room)) return this.t
     if (!Number.isFinite(this.t)) { this.t = room; this.rate = 1; return this.t }
+    // Never snap to a live room clock on a zero-dt paused or capture frame (#796).
+    if (step <= 0) return this.t
     const gap = room - (this.t + step)
     if (!towed && Math.abs(gap) > WhaleSharkClock.SNAP_GAP) { this.t = room; this.rate = 1; return this.t }
     // Close the gap over about eight seconds, within the rate limits.
