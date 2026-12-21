@@ -83,8 +83,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   fillFollows.onRenderUpdate(() => Math.min(1, Math.max(0, caveFillFollowsAccess.value)))
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
-    isArch ? 1.3 : 1.25,
-    1,
+    isArch ? 1.3 : 1.15,
+    isArch ? 1 : 0.55,
     isArch ? 0.35 : 0.15,
   )).setGroup(renderGroup)
   const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
@@ -105,7 +105,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Where the rock's sky light is the mouth's (#644); arches carry none.
   const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
+  // For caves, keep the outer lip at the iso-contour (a0 ~= 0.14..1) matched to the exterior slope
+  // colour (`inside = 0`) and ease smoothly into interior stone as `a0` falls from 0.20 to 0.01 so
+  // the cavern-outer-rock -> cavern-rock contour has zero abrupt colour or darkness jump (#762).
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), smoothstep(0.20, 0.01, a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
@@ -146,17 +149,17 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
-      // On exterior hill skin (a0 = skin = 1), `light` carries pre-carve #428 baked cavity AO
+      // On exterior hill skin (inside = 0), `light` carries pre-carve #428 baked cavity AO
       // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
-      // weathering matching clipmap `weathered`, while interior rock (a0 = 0) scales albedo by
-      // cave depth occlusion `light` as before (#662).
+      // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by
+      // cave depth occlusion `light` as before (#662, #762).
       const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
-      outCol.assign(blended.mul(mix(light, exteriorWeathered, a0)))
+      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)))
     })
     return outCol
   })(), vec3(0.5))
   material.colorNode = buildColorNode()
-  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(float(1), light, a0)), float(1))
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light, float(1), inside)), float(1))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
   const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
     material.colorNode = buildColorNode()
