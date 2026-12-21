@@ -645,7 +645,8 @@ export class VentFauna {
     this.emberPhase = new T.InstancedBufferAttribute(new Float32Array(MAX_EMBERS * 2), 2)
     this.emberGeom.setAttribute('aEmberOrigin', this.emberOrigin)
     this.emberGeom.setAttribute('aEmberPhase', this.emberPhase)
-    this.emberGeom.instanceCount = 0
+    // Keep at least 1 instance so covered entry/quality precompile draws and compiles the pipeline while visible stays false (#722).
+    this.emberGeom.instanceCount = 1
 
     this.emberMat = new T.MeshBasicNodeMaterial({ vertexColors: false, side: T.DoubleSide })
     this.emberMat.name = 'vent-embers'
@@ -682,7 +683,7 @@ export class VentFauna {
     this.bubbleParam = new T.InstancedBufferAttribute(new Float32Array(MAX_BUBBLES * 4), 4)
     this.bubbleGeom.setAttribute('aBubbleOrigin', this.bubbleOrigin)
     this.bubbleGeom.setAttribute('aBubbleParam', this.bubbleParam)
-    this.bubbleGeom.instanceCount = 0
+    this.bubbleGeom.instanceCount = 1
 
     this.bubbleMat = new T.MeshBasicNodeMaterial({
       transparent: true,
@@ -762,7 +763,7 @@ export class VentFauna {
     this.wormPose = new T.InstancedBufferAttribute(new Float32Array(MAX_WORMS * 4), 4)
     this.wormGeom.setAttribute('aWormOrigin', this.wormOrigin)
     this.wormGeom.setAttribute('aWormPose', this.wormPose)
-    this.wormGeom.instanceCount = 0
+    this.wormGeom.instanceCount = 1
 
     this.wormMat = new T.MeshStandardNodeMaterial({
       vertexColors: false,
@@ -820,11 +821,13 @@ export class VentFauna {
     this.creatureGeom.setAttribute('aCritSurf', critBase.getAttribute('aCritSurf'))
     this.critCenter = new T.InstancedBufferAttribute(new Float32Array(MAX_CREATURES * 4), 4)
     this.critOrbit = new T.InstancedBufferAttribute(new Float32Array(MAX_CREATURES * 4), 4)
+    // Seed slot 0 with a non-zero orbit radius and speed so covered precompile never normalizes a zero tangent (#722).
+    this.critOrbit.setXYZW(0, 1, 1, 0, 0)
     this.critTint = new T.InstancedBufferAttribute(new Float32Array(MAX_CREATURES * 4), 4)
     this.creatureGeom.setAttribute('aCritCenter', this.critCenter)
     this.creatureGeom.setAttribute('aCritOrbit', this.critOrbit)
     this.creatureGeom.setAttribute('aCritTint', this.critTint)
-    this.creatureGeom.instanceCount = 0
+    this.creatureGeom.instanceCount = 1
 
     this.creatureMat = new T.MeshStandardNodeMaterial({
       vertexColors: false,
@@ -904,10 +907,20 @@ export class VentFauna {
     return this.uploads
   }
 
+  /** Return all 4 vent fauna meshes with shadow state synced for covered entry/quality precompile (#722). */
+  precompileMeshes(): readonly T.Mesh[] {
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+    this.wormMesh.receiveShadow = receiveShadow
+    this.creatureMesh.receiveShadow = receiveShadow
+    return [this.emberMesh, this.bubbleMesh, this.wormMesh, this.creatureMesh]
+  }
+
   update(sites: readonly ThermalVent[], eye: { x: number; y: number; z: number }, sampler: HeightSampler, sea: number, enabled: boolean): void {
     const isMobile = resolvedQualityProfile() === 'mobile'
     const enterDist = isMobile ? VENT_ENTER_DIST_MOBILE : VENT_ENTER_DIST_DESKTOP
     this.fadeRange.value.set(enterDist - VENT_FADE_BAND, enterDist)
+    this.wormMesh.receiveShadow = !isMobile
+    this.creatureMesh.receiveShadow = !isMobile
 
     const active = enabled && Number.isFinite(sea) && sites.length > 0 && eye.y < sea + 30
     const sitesChanged = sites !== this.lastSites
@@ -969,7 +982,7 @@ export class VentFauna {
       ePhArr[i2] = m.phase
       ePhArr[i2 + 1] = m.intensity
     }
-    this.emberGeom.instanceCount = eCount
+    this.emberGeom.instanceCount = eCount > 1 ? eCount : 1
     this.emberMesh.visible = eCount > 0
     if (eCount > 0) {
       this.emberOrigin.clearUpdateRanges(); this.emberOrigin.addUpdateRange(0, eCount * 4); this.emberOrigin.needsUpdate = true
@@ -992,7 +1005,7 @@ export class VentFauna {
       bParamArr[i4 + 2] = b.radius
       bParamArr[i4 + 3] = b.wobble
     }
-    this.bubbleGeom.instanceCount = bCount
+    this.bubbleGeom.instanceCount = bCount > 1 ? bCount : 1
     this.bubbleMesh.visible = bCount > 0
     if (bCount > 0) {
       this.bubbleOrigin.clearUpdateRanges(); this.bubbleOrigin.addUpdateRange(0, bCount * 4); this.bubbleOrigin.needsUpdate = true
@@ -1015,7 +1028,7 @@ export class VentFauna {
       wPoseArr[i4 + 2] = w.leanZ
       wPoseArr[i4 + 3] = w.phase
     }
-    this.wormGeom.instanceCount = wCount
+    this.wormGeom.instanceCount = wCount > 1 ? wCount : 1
     this.wormMesh.visible = wCount > 0
     if (wCount > 0) {
       this.wormOrigin.clearUpdateRanges(); this.wormOrigin.addUpdateRange(0, wCount * 4); this.wormOrigin.needsUpdate = true
@@ -1043,7 +1056,7 @@ export class VentFauna {
       cTintArr[i4 + 2] = c.b
       cTintArr[i4 + 3] = c.figureEight
     }
-    this.creatureGeom.instanceCount = cCount
+    this.creatureGeom.instanceCount = cCount > 1 ? cCount : 1
     this.creatureMesh.visible = cCount > 0
     if (cCount > 0) {
       this.critCenter.clearUpdateRanges(); this.critCenter.addUpdateRange(0, cCount * 4); this.critCenter.needsUpdate = true
