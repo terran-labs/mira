@@ -856,7 +856,7 @@ export class ProceduralTerrain implements Terrain {
       const cell = this.data.cell
       this.colliderX = Math.round(x / cell) * cell
       this.colliderZ = Math.round(z / cell) * cell
-      this.colliders = recenterTerrainColliders(this.game.world, this.colliders, this.data, this.colliderX, this.colliderZ)
+      this.colliders = recenterTerrainColliders(this.game.world, this.colliders ?? [], this.data, this.colliderX, this.colliderZ)
     } finally {
       longFrames.end('terrain.collider.move', spanStart)
     }
@@ -1248,7 +1248,7 @@ export class ProceduralTerrain implements Terrain {
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
-      for (const c of this.colliders) this.game.world.removeCollider(c, true)
+      if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
       this.colliderX = 0
       this.colliderZ = 0
       this.colliders = createTerrainColliders(this.game.world, this.data)
@@ -2415,8 +2415,10 @@ export class ProceduralTerrain implements Terrain {
     this.clip?.look.dispose()
     this.caveRock.dispose()
     this.look.dispose()
-    for (const c of this.colliders) this.game.world.removeCollider(c, false)
-    this.colliders.length = 0
+    if (this.colliders) {
+      for (const c of this.colliders) this.game.world.removeCollider(c, false)
+      this.colliders.length = 0
+    }
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
