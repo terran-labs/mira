@@ -129,24 +129,24 @@ export interface DustStyle extends Tone {
 
 export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
   // Wet swamp peat: heavier earthy spray that hangs briefly and stays close to the ground hue.
-  mud:{shade:.92,sat:.94,frost:0,amount:.26,life:2.5,size:.36,rise:.75},
-  // Dry soil, ash, clay and highland dust: rich lingering wake plumes matching terrain albedo.
-  dust:{shade:1.04,sat:.95,frost:0,amount:1.05,life:4.0,size:.42,rise:1.18},
-  // Sand hangs longest in the air and expands into large billowing plumes.
-  sand:{shade:1.06,sat:.92,frost:0,amount:1.4,life:4.8,size:.46,rise:1.28},
-  // Turf kickup: the meadow's own hue, a touch of soil (#725: dust the colour of the ground it rose from).
-  grass:{shade:.95,sat:.9,frost:0,earth:.05,amount:.45,life:2.5,size:.32,rise:.9},
+  mud:{shade:.90,sat:.94,frost:0,amount:.12,life:2.0,size:.30,rise:.55},
+  // Dry soil, ash, clay and highland dust: restrained wake plumes matching terrain albedo.
+  dust:{shade:.98,sat:.96,frost:0,amount:.65,life:3.6,size:.36,rise:.90},
+  // Sand hangs longest in the air and forms cohesive sunlit wake plumes.
+  sand:{shade:1.0,sat:.95,frost:0,amount:.85,life:4.2,size:.38,rise:.96},
+  // Turf kickup: dark meadow turf and damp soil, compact and short-lived (#725, #794).
+  grass:{shade:.88,sat:.88,frost:0,earth:.08,amount:.12,life:1.8,size:.24,rise:.55},
   // Fine pale powder spray: lifts cleanly and drifts smoothly in winter air.
-  snow:{shade:1.05,sat:.45,frost:.82,amount:.8,life:2.9,size:.36,rise:1.05},
-  ice:{shade:1.02,sat:.35,frost:.86,amount:.45,life:2.2,size:.30,rise:.8},
+  snow:{shade:1.02,sat:.45,frost:.82,amount:.45,life:2.4,size:.32,rise:.82},
+  ice:{shade:1.0,sat:.35,frost:.86,amount:.25,life:1.8,size:.26,rise:.65},
   // Obsidian glass ash: the glass's own charcoal-violet, a little lighter as fine ash is (#725).
-  glass:{shade:1.25,sat:.92,frost:0,amount:.55,life:2.9,size:.36,rise:.98},
+  glass:{shade:1.18,sat:.92,frost:0,amount:.2,life:2.3,size:.30,rise:.76},
   // Fine lunar regolith powder hanging smoothly in wide wakes.
-  regolith:{shade:1.06,sat:1,frost:0,amount:1.25,life:4.5,size:.44,rise:1.1},
+  regolith:{shade:1.0,sat:1,frost:0,amount:.8,life:4.0,size:.38,rise:.88},
   // Mineral rock grit retaining the cliff/bedrock hue.
-  rock:{shade:1.02,sat:.92,frost:0,amount:.38,life:2.5,size:.32,rise:.85},
-  road:{shade:1,sat:.92,frost:0,amount:.24,life:2.2,size:.30,rise:.78},
-  track:{shade:1.05,sat:.95,frost:0,amount:1.05,life:3.9,size:.42,rise:1.15},
+  rock:{shade:.98,sat:.92,frost:0,amount:.2,life:2.0,size:.28,rise:.68},
+  road:{shade:.96,sat:.92,frost:0,amount:.1,life:1.8,size:.26,rise:.60},
+  track:{shade:.98,sat:.96,frost:0,amount:.65,life:3.5,size:.36,rise:.88},
 }
 
 /**

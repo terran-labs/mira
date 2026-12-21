@@ -234,7 +234,7 @@ function buildPooledParticleMaterial(
           const h = s.mul(s).mul(float(3).sub(s.mul(2)))
           env.assign(h.mul(s.mul(0.38).add(0.62)))
         })
-        a = opacityNode.mul(env).mul(0.58).mul(halfWeight)
+        a = opacityNode.mul(env).mul(0.48).mul(halfWeight)
       } else {
         a = opacityNode.mul(unit.mul(Math.PI).sin().max(0).mul(.8)).mul(halfWeight)
       }
@@ -306,8 +306,8 @@ function buildPooledParticleMaterial(
         const fwd = dot(viewDir, sunView).max(0).toVar()
         const fwdScatter = fwd.mul(fwd).mul(fwd)
         const edgeRim = float(1.12).sub(zBulge.mul(0.52))
-        const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(1.15)
-        const directWeight = wrapDiff.mul(0.62).add(fwdScatter.mul(edgeRim).mul(0.46)).add(0.14)
+        const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(0.88)
+        const directWeight = wrapDiff.mul(0.58).add(fwdScatter.mul(edgeRim).mul(0.28)).add(0.08)
         const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight))
         out.assign(vec4(s.rgb.mul(volLight), s.alpha.mul(round).mul(vPart.w).mul(soft)))
       } else {

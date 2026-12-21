@@ -90,9 +90,9 @@ describe('Global AAA soft particles (#684)', () => {
       expect(DESCRIPTIONS[p.def.id].length, p.def.id).toBeGreaterThan(20)
     }
     expect(softParticles.def.default).toBe(1)
-    expect(dustScale.def.default).toBe(1.35)
+    expect(dustScale.def.default).toBe(1)
     expect(flameSoftness.def.default).toBe(1.35)
-    expect(dustScaleNow()).toBe(1.35)
+    expect(dustScaleNow()).toBe(1)
     expect(flameSoftnessNow()).toBe(1.35)
   })
 
