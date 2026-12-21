@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { composeTiltedMatrix } from '../astraFloraPhysics'
 import type { DesertFloraSite } from './desertLayout'
 import { grow, species, type Tier } from './desertSpecies'
 
@@ -47,6 +48,7 @@ interface Plant {
   radius: number
   distance: number
   tier: Tier
+  tilt: T.Quaternion
 }
 
 export function emptyStats() {
@@ -57,6 +59,7 @@ export function emptyStats() {
  * a silhouette and atlas, so the distance tiers need no offscreen bake. */
 export class BiomeFloraForest {
   readonly stats = emptyStats()
+  readonly tilts: T.Quaternion[] = []
   private readonly batches: Batch[][] = []
   private readonly plants: Plant[] = []
   private readonly visible: Plant[] = []
@@ -79,12 +82,19 @@ export class BiomeFloraForest {
       const batches = this.batches[species.indexOf(s.species)]
       const bounds = batches[0].mesh.geometry.boundingSphere!
       const matrix = new T.Matrix4().makeRotationY(s.yaw).scale(new T.Vector3(s.girth, s.height, s.girth))
+      const tilt = new T.Quaternion()
+      this.tilts.push(tilt)
       this.plants.push({
         batches, matrix, color: new T.Color(.85 + .24 * s.tint, .97, 1.1 - .32 * s.tint),
         center: bounds.center.clone().applyMatrix4(matrix),
-        radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, tier: 2,
+        radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, tier: 2, tilt,
       })
     }
+  }
+
+  /** Access the mid-tier geometry for a species (index aligned to `species`). */
+  speciesGeometry(index: number): T.BufferGeometry | undefined {
+    return this.batches[index]?.[1]?.mesh.geometry
   }
 
   update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean, shadows: boolean) {
@@ -98,7 +108,7 @@ export class BiomeFloraForest {
       sphere.radius = p.radius
       const d2 = sphere.center.distanceToSquared(eye)
       if (d2 > reach * reach || !frustum.intersectsSphere(sphere)) continue
-      p.matrix.setPosition(x, s.y, z)
+      composeTiltedMatrix(p.matrix, x, s.y, z, s.yaw, s.girth, s.height, s.girth, p.tilt)
       p.distance = Math.sqrt(d2)
       p.tier = 2
       visible.push(p)

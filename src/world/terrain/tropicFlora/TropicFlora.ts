@@ -2,12 +2,20 @@ import * as THREE from 'three/webgpu'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { System } from '../../../core/Game'
+import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { seaLevel } from '../../seaLevel'
 import { AlienSkyMesh } from '../../sky/AlienSkyMesh'
 import { shadowQuality } from '../../sky/skyParams'
 import { waterSeaFrozen } from '../../water/params'
+import {
+  AstraFloraPhysics,
+  cachedAstraChainShape,
+  composeTiltedMatrix,
+  type SolidTrunkSite,
+  type SpringPlantSite,
+} from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
 import { buildTropicFloraLayout, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
@@ -20,7 +28,7 @@ import {
 import { grow, species } from './tropicSpecies'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
-type Candidate = { site: Site; position: THREE.Vector3; distance: number }
+type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
 const CELL = 32
@@ -36,10 +44,11 @@ const counts = () => ({
   drawCalls: 0,
 })
 
-/** Visual only. No rigid bodies or collision registration, including the fig's prop roots. */
+/** Tropic living canopy and lagoon gardens with solid Cathedral Fig trunks and springy flora (#710, #802). */
 export class TropicFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
+  private readonly physics: AstraFloraPhysics
   private atlas?: ReturnType<typeof createTropicAtlasTexture>
   private materials: THREE.Material[] = []
   private batches: Batch[][] = []
@@ -78,12 +87,40 @@ export class TropicFlora implements System {
     private readonly ground: HeightSampler,
     private readonly camera: THREE.Camera,
     renderer?: () => THREE.WebGPURenderer | undefined,
+    world?: RAPIER.World,
   ) {
     this.group.name = 'tropic-flora'
     this.warmGroup.name = 'tropic-flora-warm'
+    this.physics = new AstraFloraPhysics(world, ground.data.size, () => {
+      this.dirty = true
+    })
     scene.add(this.group, this.warmGroup)
     // The game builds terrain before the lobby shell exists. Wait for entry.
     if (!renderer || typeof document === 'undefined') this.rebuild()
+  }
+
+  get floraSprings() {
+    return this.physics.floraSprings
+  }
+
+  colliderCount() {
+    return this.physics.activeTrunkColliderCount
+  }
+
+  solidTrunkCount() {
+    return this.physics.solidTrunkCount
+  }
+
+  springPlantCount() {
+    return this.physics.springPlantCount
+  }
+
+  syncColliders(px: number, pz: number) {
+    this.physics.syncColliders(px, pz)
+  }
+
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+    this.physics.stepSprings(body, dt, extraBodies)
   }
 
   private enabled() {
@@ -122,6 +159,7 @@ export class TropicFlora implements System {
   private clear() {
     this.revision++
     this.layoutPending = false
+    this.physics.clear()
     for (const mesh of this.warmMeshes) {
       mesh.removeFromParent()
       mesh.dispose()
@@ -190,13 +228,69 @@ export class TropicFlora implements System {
     this.cellsPerSide = Math.max(1, Math.round(size / CELL))
     this.cells.clear()
     this.candidates = [...this.layout.canopy, ...this.layout.lagoon].map((site) => {
-      const item: Candidate = { site, position: new THREE.Vector3(), distance: 0 }
+      const item: Candidate = { site, position: new THREE.Vector3(), distance: 0, tilt: new THREE.Quaternion() }
       const key = this.cellKey(Math.floor((site.x + half) / CELL), Math.floor((site.z + half) / CELL))
       let bucket = this.cells.get(key)
       if (!bucket) this.cells.set(key, (bucket = []))
       bucket.push(item)
       return item
     })
+    const trunks: SolidTrunkSite[] = []
+    const springs: SpringPlantSite[] = []
+    const sunscrollShape = this.batches[0]?.[1]
+      ? cachedAstraChainShape('tropic:sunscroll', this.batches[0][1].mesh.geometry)
+      : null
+    const tidewheelShape = this.batches[2]?.[1]
+      ? cachedAstraChainShape('tropic:tidewheel', this.batches[2][1].mesh.geometry)
+      : null
+    const moonfireShape = this.batches[3]?.[1]
+      ? cachedAstraChainShape('tropic:moonfire', this.batches[3][1].mesh.geometry)
+      : null
+    for (const item of this.candidates) {
+      const site = item.site
+      if ('y' in site) {
+        if (site.kind === 'cathedral-fig') {
+          trunks.push({
+            x: site.x,
+            y: site.y,
+            z: site.z,
+            radius: 0.85 * site.scale,
+            height: 6.2 * site.scale,
+          })
+        } else if (sunscrollShape) {
+          springs.push({
+            x: site.x,
+            y: site.y,
+            z: site.z,
+            yaw: site.yaw,
+            girth: site.scale,
+            scale: site.scale,
+            radius: 4.6 * site.scale,
+            shape: sunscrollShape,
+            tilt: item.tilt,
+          })
+        }
+      } else {
+        const shape = site.kind === 'tidewheel' ? tidewheelShape : moonfireShape
+        if (shape) {
+          springs.push({
+            x: site.x,
+            y: this.layoutSea,
+            z: site.z,
+            yaw: site.yaw,
+            girth: site.scale,
+            scale: site.scale,
+            radius: site.radius,
+            shape,
+            soft: true,
+            softBend: 0.42,
+            wake: site.radius + 12,
+            tilt: item.tilt,
+          })
+        }
+      }
+    }
+    this.physics.setSites(size, trunks, springs)
     this.dirty = true
   }
 
@@ -424,7 +518,7 @@ export class TropicFlora implements System {
     let heroes = 0,
       total = 0
     for (let i = 0; i < end; i++) {
-      const { site, position, distance } = this.visible[i]
+      const { site, position, distance, tilt } = this.visible[i]
       const land = 'y' in site
       const tiers = this.batches[site.variant]
       reserve -= tiers[2].cost
@@ -435,7 +529,17 @@ export class TropicFlora implements System {
       if (!lod) heroes++
       const { mesh, cost } = tiers[lod]
       const slot = mesh.count++
-      this.matrix.makeRotationY(site.yaw).scale(this.scale.setScalar(site.scale)).setPosition(position)
+      composeTiltedMatrix(
+        this.matrix,
+        position.x,
+        position.y,
+        position.z,
+        site.yaw,
+        site.scale,
+        site.scale,
+        site.scale,
+        tilt,
+      )
       mesh.setMatrixAt(slot, this.matrix)
       mesh.setColorAt(slot, this.color.setScalar(site.tint))
       total += cost

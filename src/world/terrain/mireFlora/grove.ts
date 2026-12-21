@@ -1,6 +1,13 @@
 import * as T from 'three/webgpu'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
+import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import {
+  AstraFloraPhysics,
+  cachedAstraChainShape,
+  composeTiltedMatrix,
+  type SpringPlantSite,
+} from '../astraFloraPhysics'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
@@ -95,7 +102,7 @@ function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
 }
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level) {
+  waves: Water = level, world?: RAPIER.World) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
@@ -108,7 +115,31 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     for (const b of tiers) scene.add(b.mesh)
   }
   const all = [...batches.values()].flat()
-  const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y }))
+  const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y, tilt: new T.Quaternion(), wasTilted: false }))
+  const physics = new AstraFloraPhysics(world, size)
+  const springPlants: SpringPlantSite[] = []
+  for (const item of items) {
+    const p = item.p
+    const shapeGeo = item.tiers[1]?.mesh.geometry ?? item.tiers[0].mesh.geometry
+    const shape = cachedAstraChainShape('mire:' + p.kind, shapeGeo)
+    const floating = p.floating
+    const radius = floating ? 1.73 * p.scale : p.kind === 'lantern' ? 2.5 * p.scale : 4.1 * p.scale
+    springPlants.push({
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      yaw: p.yaw,
+      girth: p.scale,
+      scale: p.scale,
+      radius,
+      shape,
+      soft: floating,
+      softBend: floating ? 0.42 : undefined,
+      wake: radius + 14,
+      tilt: item.tilt,
+    })
+  }
+  physics.setSites(size, [], springPlants)
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5
@@ -128,6 +159,13 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
     sites, skin,
+    get floraSprings() { return physics.floraSprings },
+    get springPlantCount() { return physics.springPlantCount },
+    colliderCount() { return physics.activeTrunkColliderCount },
+    syncColliders(px: number, pz: number) { physics.syncColliders(px, pz) },
+    stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+      physics.stepSprings(body, dt, extraBodies)
+    },
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       if (!all.length) return
       if (!warmMesh) {
@@ -196,8 +234,10 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         remaining -= b.cost
         if (!tier) heroes--
         const i = mesh.count++, m = mesh.instanceMatrix.array, k = i * 16
-        if (m[k + 12] === Math.fround(x) && m[k + 13] === Math.fround(item.y) && m[k + 14] === Math.fround(z)) continue
-        mesh.setMatrixAt(i, matrix.makeRotationY(p.yaw).scale(scale.setScalar(p.scale)).setPosition(x, item.y, z))
+        const tilted = item.tilt.w < 0.9999995 || item.tilt.x !== 0 || item.tilt.z !== 0
+        if (!tilted && !item.wasTilted && m[k + 12] === Math.fround(x) && m[k + 13] === Math.fround(item.y) && m[k + 14] === Math.fround(z)) continue
+        item.wasTilted = tilted
+        mesh.setMatrixAt(i, composeTiltedMatrix(matrix, x, item.y, z, p.yaw, p.scale, p.scale, p.scale, item.tilt))
         b.dirty = true
       }
       for (const b of all) {
@@ -206,6 +246,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       }
     },
     dispose() {
+      physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()
         warmMesh.dispose()

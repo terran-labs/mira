@@ -434,7 +434,7 @@ export class ProceduralTerrain implements Terrain {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
-        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch)
+        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world)
     }
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
@@ -611,20 +611,20 @@ export class ProceduralTerrain implements Terrain {
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
-    this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer), 'Tropic flora')
+    this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
       (x, z) => {
         const body = this.liquidBodyAt(x, z)
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y), 'Mire flora')
+      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, game.renderer), 'Terrain outcroppings')
     this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
-    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera), 'Glacial flora')
+    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
@@ -799,7 +799,11 @@ export class ProceduralTerrain implements Terrain {
     this.arches.syncColliders(px, pz)
     this.caverns.syncColliders(px, pz, otherBodies)
     this.grottos.syncColliders(px, pz, otherBodies)
+    this.tropicFlora.syncColliders(px, pz)
+    this.mireFlora.syncColliders(px, pz)
     this.biomeFlora.syncColliders(px, pz)
+    this.fireFlora?.syncColliders(px, pz)
+    this.glacialFlora.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
     this.outcroppings.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
@@ -809,8 +813,13 @@ export class ProceduralTerrain implements Terrain {
     publishLandHulls(this.partBodies, this.sampler.data.size)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
-      // Giant ferns on soft springs: a drag by their size, drivable jungle (#571, issue 710).
+      // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
+      this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.fireFlora?.stepSprings(f.player.body, dt, otherBodies)
+      this.glacialFlora.stepSprings(f.player.body, dt, otherBodies)
       this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
@@ -2293,6 +2302,11 @@ export class ProceduralTerrain implements Terrain {
   hasFloraBody(bodyHandle: number): boolean {
     return this.grottos.hasFloraBody(bodyHandle) || this.trees.hasFloraBody(bodyHandle)
       || (this.cascadeFerns?.floraSprings?.hasBody(bodyHandle) ?? false)
+      || (this.tropicFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
+      || (this.mireFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
+      || (this.biomeFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
+      || (this.fireFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
+      || (this.glacialFlora?.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.benthic.floraSprings?.hasBody(bodyHandle) ?? false)
       || (this.seabed.floraSprings?.hasBody(bodyHandle) ?? false)
   }
@@ -2301,6 +2315,11 @@ export class ProceduralTerrain implements Terrain {
     if (this.grottos.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.trees.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.cascadeFerns?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.tropicFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.mireFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.biomeFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.fireFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.glacialFlora?.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.benthic.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY)) return true
     return this.seabed.floraSprings?.impulseByBody(bodyHandle, ix, iy, iz, hitY) ?? false
   }
@@ -2314,6 +2333,11 @@ export class ProceduralTerrain implements Terrain {
     if (this.grottos.floraLocalOffset(bodyHandle, worldPoint, out)) return true
     if (this.trees.floraLocalOffset(bodyHandle, worldPoint, out)) return true
     if (this.cascadeFerns?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
+    if (this.tropicFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
+    if (this.mireFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
+    if (this.biomeFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
+    if (this.fireFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
+    if (this.glacialFlora?.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     if (this.benthic.floraSprings?.attachOffset(bodyHandle, worldPoint, out)) return true
     return this.seabed.floraSprings?.attachOffset(bodyHandle, worldPoint, out) ?? false
   }
@@ -2322,6 +2346,11 @@ export class ProceduralTerrain implements Terrain {
     if (this.grottos.floraAnchorWorld(bodyHandle, localOffset, out)) return true
     if (this.trees.floraAnchorWorld(bodyHandle, localOffset, out)) return true
     if (this.cascadeFerns?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.tropicFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.mireFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.biomeFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.fireFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.glacialFlora?.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     if (this.benthic.floraSprings?.anchorWorld(bodyHandle, localOffset, out)) return true
     return this.seabed.floraSprings?.anchorWorld(bodyHandle, localOffset, out) ?? false
   }
@@ -2329,6 +2358,11 @@ export class ProceduralTerrain implements Terrain {
   blastFlora(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
     const count = this.grottos.blastFlora(at, radius, strength) + this.trees.blastFlora(at, radius, strength)
       + (this.cascadeFerns?.floraSprings?.blast(at, radius, strength) ?? 0)
+      + (this.tropicFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
+      + (this.mireFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
+      + (this.biomeFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
+      + (this.fireFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
+      + (this.glacialFlora?.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.benthic.floraSprings?.blast(at, radius, strength) ?? 0)
       + (this.seabed.floraSprings?.blast(at, radius, strength) ?? 0)
     this.cover.pulse(at.x, at.z, Math.min(24, radius * 1.15), Math.min(1.5, 0.55 + strength * 0.04))
@@ -2344,6 +2378,11 @@ export class ProceduralTerrain implements Terrain {
     const count = this.grottos.gustFlora(origin, dir, range, coneCos, strength)
       + this.trees.gustFlora(origin, dir, range, coneCos, strength)
       + (this.cascadeFerns?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
+      + (this.tropicFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
+      + (this.mireFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
+      + (this.biomeFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
+      + (this.fireFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
+      + (this.glacialFlora?.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.benthic.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
       + (this.seabed.floraSprings?.gust(origin, dir, range, coneCos, strength) ?? 0)
     const reach = Math.min(18, range * 0.45)
@@ -2362,6 +2401,11 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.pickFloraInCone(origin, dir, range, coneCos),
       this.trees.pickFloraInCone(origin, dir, range, coneCos),
       this.cascadeFerns?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
+      this.tropicFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
+      this.mireFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
+      this.biomeFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
+      this.fireFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
+      this.glacialFlora?.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.benthic.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
       this.seabed.floraSprings?.pickInCone(origin, dir, range, coneCos) ?? null,
     ]) if (pick && (!best || pick.score < best.score)) best = pick
