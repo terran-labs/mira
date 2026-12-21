@@ -290,4 +290,75 @@ describe('Tropic procedural vegetation (#802)', () => {
     flora.dispose()
     expect(flora.group.parent).toBeNull()
   })
+
+  it('keeps warmed atlas and count=1 precompile meshes across direct-entry handoff and yields layout in warmCpuDuringBatch', async () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
+    params.set(qualityProfile.def.id, 1) // mobile
+    applyPlanet('archipelago', 42)
+    snapSeaLevel()
+    const tropicData = generateTerrain(42, currentTerrainSettings())
+    const sampler = new HeightSampler(tropicData)
+    const flora = new TropicFlora(scene, sampler, camera, () => undefined)
+
+    const classes = new Set<string>(['is-galaxy'])
+    const overlay = { inert: false }
+    let progressMounted = false
+    const progressEl = {}
+    const shell = {
+      classList: { contains: (name: string) => classes.has(name) },
+      querySelector: (selector: string) => (selector === '.shell-overlay' ? overlay : null),
+    }
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === '.mira-shell' ? shell : selector === '.entry-warm-progress' && progressMounted ? progressEl : null,
+    })
+
+    try {
+      // Idle lobby stays cold.
+      flora.prepareCoveredDraw()
+      expect(flora.getStats().active).toBe(false)
+      expect([...flora.precompileMeshes()]).toHaveLength(0)
+
+      // Entry precompile builds atlas + materials and yields count=1 warm meshes for both land and lagoon.
+      overlay.inert = true
+      progressMounted = true
+      flora.prepareCoveredDraw()
+      const warmMeshes = [...flora.precompileMeshes()] as THREE.InstancedMesh[]
+      expect(warmMeshes.length).toBeGreaterThanOrEqual(2)
+      expect(new Set(warmMeshes.map((m) => m.material)).size).toBe(2)
+      for (const m of warmMeshes) expect(m.count).toBe(1)
+
+      // Layout runs asynchronously in warmCpuDuringBatch.
+      const yields: string[] = []
+      await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
+      expect(yields.length).toBeGreaterThanOrEqual(1)
+      expect(flora.getStats().canopyPlanted).toBeGreaterThan(40)
+      expect(flora.getStats().lagoonPlanted).toBeGreaterThan(10)
+      const atlasBeforeReveal = flora.getStats().atlasBytes
+
+      // Direct-entry handoff (progress removed before is-playing arrives while overlay is inert) keeps atlas intact.
+      progressMounted = false
+      flora.update(1 / 60)
+      expect(flora.getStats().active).toBe(true)
+      expect(flora.getStats().atlasBytes).toBe(atlasBeforeReveal)
+
+      // Entering playing keeps the warmed state; returning to idle lobby releases cleanly.
+      classes.delete('is-galaxy')
+      classes.add('is-playing')
+      flora.update(1 / 60)
+      expect(flora.getStats().active).toBe(true)
+
+      classes.delete('is-playing')
+      classes.add('is-galaxy')
+      overlay.inert = false
+      flora.update(1 / 60)
+      expect(flora.getStats().active).toBe(false)
+      expect(flora.getStats().atlasBytes).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+      flora.dispose()
+      expect(scene.children).toHaveLength(0)
+    }
+  })
 })

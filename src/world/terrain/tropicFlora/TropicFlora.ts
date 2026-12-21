@@ -23,6 +23,7 @@ type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
 type Candidate = { site: Site; position: THREE.Vector3; distance: number }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
+const CELL = 32
 const empty = (): TropicFloraLayout => ({ canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 })
 const counts = () => ({
   activeHeroTrees: 0,
@@ -38,16 +39,23 @@ const counts = () => ({
 /** Visual only. No rigid bodies or collision registration, including the fig's prop roots. */
 export class TropicFlora implements System {
   readonly group = new THREE.Group()
+  private readonly warmGroup = new THREE.Group()
   private atlas?: ReturnType<typeof createTropicAtlasTexture>
   private materials: THREE.Material[] = []
   private batches: Batch[][] = []
+  private warmMeshes: THREE.InstancedMesh[] = []
   private layout = empty()
+  private layoutPending = false
   private candidates: Candidate[] = []
+  private cells = new Map<number, Candidate[]>()
+  private cellsPerSide = 1
   private visible: Candidate[] = []
   private mobile = false
   private stats = counts()
   private sky?: AlienSkyMesh
   private shell?: Element | null
+  private warmedForEntry = false
+  private revision = 0
   private disposed = false
   private layoutSea = 0
   private drawnSea = NaN
@@ -61,6 +69,9 @@ export class TropicFlora implements System {
   private readonly matrix = new THREE.Matrix4()
   private readonly color = new THREE.Color()
   private readonly scale = new THREE.Vector3()
+  private readonly warmPos = new THREE.Vector3()
+  private readonly warmQuat = new THREE.Quaternion()
+  private readonly warmScale = new THREE.Vector3(0.001, 0.001, 0.001)
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -69,7 +80,8 @@ export class TropicFlora implements System {
     renderer?: () => THREE.WebGPURenderer | undefined,
   ) {
     this.group.name = 'tropic-flora'
-    scene.add(this.group)
+    this.warmGroup.name = 'tropic-flora-warm'
+    scene.add(this.group, this.warmGroup)
     // The game builds terrain before the lobby shell exists. Wait for entry.
     if (!renderer || typeof document === 'undefined') this.rebuild()
   }
@@ -89,15 +101,32 @@ export class TropicFlora implements System {
     if (!this.shell) return false
     // Shell.warmEntryGraphics mounts progress only after a player has entered.
     // The playing class arrives after precompile. Keep the canopy through the
-    // camera flight in either direction and release it back in the idle lobby.
-    return (
-      viewState(this.shell.classList) === 'playing' ||
-      (!!this.atlas && this.shell.classList.contains('is-descending')) ||
-      !!document.querySelector('.entry-warm-progress')
-    )
+    // camera flight or direct-entry handoff, and release it back in the idle lobby.
+    const cls = this.shell.classList
+    if (viewState(cls) === 'playing') {
+      this.warmedForEntry = false
+      return true
+    }
+    const progress = document.querySelector('.entry-warm-progress')
+    if (progress && progress !== this.shell) {
+      this.warmedForEntry = true
+      return true
+    }
+    if (this.atlas && (cls.contains('is-descending') || (this.warmedForEntry && !!(this.shell.querySelector?.('.shell-overlay') as HTMLElement | null)?.inert))) {
+      return true
+    }
+    this.warmedForEntry = false
+    return false
   }
 
   private clear() {
+    this.revision++
+    this.layoutPending = false
+    for (const mesh of this.warmMeshes) {
+      mesh.removeFromParent()
+      mesh.dispose()
+    }
+    this.warmMeshes = []
     for (const tiers of this.batches)
       for (const { mesh } of tiers) {
         mesh.dispose()
@@ -112,6 +141,7 @@ export class TropicFlora implements System {
     this.batches = []
     this.layout = empty()
     this.candidates = []
+    this.cells.clear()
     this.visible = []
     this.stats = counts()
   }
@@ -146,6 +176,37 @@ export class TropicFlora implements System {
     )
   }
 
+  private cellKey(cx: number, cz: number): number {
+    const n = this.cellsPerSide
+    return (((cz % n) + n) % n) * n + (((cx % n) + n) % n)
+  }
+
+  private populateLayout() {
+    this.layoutPending = false
+    this.layoutSea = seaLevel()
+    this.layout = buildTropicFloraLayout(this.ground.data, this.layoutSea, 1, false)
+    const size = this.ground.data.size
+    const half = size * 0.5
+    this.cellsPerSide = Math.max(1, Math.round(size / CELL))
+    this.cells.clear()
+    this.candidates = [...this.layout.canopy, ...this.layout.lagoon].map((site) => {
+      const item: Candidate = { site, position: new THREE.Vector3(), distance: 0 }
+      const key = this.cellKey(Math.floor((site.x + half) / CELL), Math.floor((site.z + half) / CELL))
+      let bucket = this.cells.get(key)
+      if (!bucket) this.cells.set(key, (bucket = []))
+      bucket.push(item)
+      return item
+    })
+    this.dirty = true
+  }
+
+  private ensureLayout() {
+    if (this.layoutPending && this.atlas) {
+      this.populateLayout()
+      this.draw()
+    }
+  }
+
   rebuild() {
     if (!this.enabled()) {
       if (this.atlas) this.clear()
@@ -153,20 +214,13 @@ export class TropicFlora implements System {
     }
     if (this.atlas && this.mobile !== (resolvedQualityProfile() === 'mobile')) this.clear()
     if (!this.atlas) this.allocate()
-    this.layoutSea = seaLevel()
-    this.layout = buildTropicFloraLayout(this.ground.data, this.layoutSea, 1, false)
-    this.candidates = [...this.layout.canopy, ...this.layout.lagoon].map((site) => ({
-      site,
-      position: new THREE.Vector3(),
-      distance: 0,
-    }))
-    this.dirty = true
+    this.populateLayout()
     this.draw()
   }
 
   syncSeaLevel() {
     // Recheck every footprint after a flood or a retreat, even with a stationary camera.
-    if (this.atlas && this.layoutSea !== seaLevel()) this.rebuild()
+    if (this.atlas && !this.layoutPending && this.layoutSea !== seaLevel()) this.rebuild()
   }
 
   setDrawDistance(far: number) {
@@ -177,6 +231,7 @@ export class TropicFlora implements System {
   }
 
   getLayout() {
+    this.ensureLayout()
     return this.layout
   }
   getStats() {
@@ -197,22 +252,87 @@ export class TropicFlora implements System {
       if (this.atlas) this.clear()
       return
     }
-    if (!this.atlas || this.mobile !== (resolvedQualityProfile() === 'mobile')) this.rebuild()
-    else this.draw()
+    if (this.atlas && this.mobile !== (resolvedQualityProfile() === 'mobile')) this.clear()
+    if (!this.atlas) {
+      this.allocate()
+      // During covered entry precompile, defer the CPU layout scan into
+      // warmCpuDuringBatch() so it overlaps with async GPU pipeline creation.
+      const progress = typeof document !== 'undefined' ? document.querySelector('.entry-warm-progress') : null
+      if (progress && progress !== this.shell) {
+        this.layoutPending = true
+        return
+      }
+      this.populateLayout()
+    }
+    if (!this.layoutPending) this.draw()
+  }
+
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.enabled()) return
+    const rev = this.revision
+    if (!this.atlas) {
+      this.allocate()
+      await yieldFrame('Tropic flora')
+      if (rev !== this.revision || !this.atlas || this.disposed) return
+    }
+    if (this.layoutPending) {
+      this.populateLayout()
+      this.draw()
+      await yieldFrame('Tropic flora')
+    }
   }
 
   *precompileMeshes() {
-    // Game temporarily exposes these during the covered pass. Include empty
-    // batches so a cove outside the arrival frustum also gets a warm pipeline.
-    for (const tiers of this.batches) for (const { mesh } of tiers) yield mesh
+    if (!this.atlas || !this.batches.length) return
+    // Yield 1-instance hidden warm-up meshes for both land and lagoon materials so
+    // every WebGPU/Vulkan/WebGL2 driver compiles both pipelines behind cover even
+    // when no cove or hero tree sits in the arrival frustum.
+    if (!this.warmMeshes.length) {
+      const specs: [number, boolean][] = [
+        [0, false],
+        [2, false],
+      ]
+      if (!this.mobile) specs.push([0, true])
+      for (const [kind, castShadow] of specs) {
+        const geo = this.batches[kind][2].mesh.geometry
+        const mesh = new THREE.InstancedMesh(geo, this.materials[kind >> 1], 1)
+        mesh.name = kind < 2 ? 'Tropic canopy warm-up' : 'Tropic lagoon warm-up'
+        mesh.visible = false
+        mesh.frustumCulled = false
+        mesh.castShadow = castShadow
+        mesh.receiveShadow = true
+        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+        mesh.setColorAt(0, this.color.setScalar(1))
+        mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
+        this.warmGroup.add(mesh)
+        this.warmMeshes.push(mesh)
+      }
+    }
+    this.camera.getWorldDirection(this.warmPos).multiplyScalar(4).add(this.camera.position)
+    this.matrix.compose(this.warmPos, this.warmQuat.identity(), this.warmScale)
+    for (const mesh of this.warmMeshes) {
+      mesh.setMatrixAt(0, this.matrix)
+      mesh.instanceMatrix.needsUpdate = true
+      yield mesh
+    }
   }
   precompileQualityMeshes() {
     return this.precompileMeshes()
   }
 
   update(dt: number) {
-    this.prepareCoveredDraw()
-    if (!this.atlas) return
+    if (!this.enabled()) {
+      if (this.atlas) this.clear()
+      return
+    }
+    if (this.atlas && this.mobile !== (resolvedQualityProfile() === 'mobile')) this.clear()
+    if (!this.atlas) {
+      this.allocate()
+      this.populateLayout()
+    } else if (this.layoutPending) {
+      this.populateLayout()
+    }
+    this.draw()
     if (dt > 0) {
       TROPIC_UNIFORMS.time.value += Math.min(0.1, dt)
       if (this.sky?.parent !== this.scene)
@@ -249,25 +369,44 @@ export class TropicFlora implements System {
     u.lagoonFar.value = waterFar
     u.lagoonBand.value = waterFar * 0.16
     const size = this.ground.data.size,
+      half = size * 0.5,
       eye = camera.position
     this.visible.length = 0
-    for (const item of this.candidates) {
-      const { site, position } = item
-      const land = 'y' in site
-      const dx = wrapDelta(eye.x, site.x, size),
-        dz = wrapDelta(eye.z, site.z, size)
-      const reach = land ? treeFar : waterFar
-      if (dx * dx + dz * dz > reach * reach) continue
-      position.set(eye.x + dx, land ? site.y : water, eye.z + dz)
-      const d2 = position.distanceToSquared(eye)
-      if (d2 > reach * reach) continue
-      this.sphere.center.copy(position)
-      this.sphere.center.y += (land ? 6 : 0.5) * site.scale
-      this.sphere.radius = (land ? 12 : 2) * site.scale
-      if (!this.frustum.intersectsSphere(this.sphere)) continue
-      if (!land && water !== this.layoutSea && !hasLagoonDepth(this.ground, water, site.x, site.z, site.radius)) continue
-      item.distance = Math.sqrt(d2)
-      this.visible.push(item)
+    const visit = (list: readonly Candidate[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i]
+        const { site, position } = item
+        const land = 'y' in site
+        const dx = wrapDelta(eye.x, site.x, size),
+          dz = wrapDelta(eye.z, site.z, size)
+        const reach = land ? treeFar : waterFar
+        if (dx * dx + dz * dz > reach * reach) continue
+        position.set(eye.x + dx, land ? site.y : water, eye.z + dz)
+        const d2 = position.distanceToSquared(eye)
+        if (d2 > reach * reach) continue
+        this.sphere.center.copy(position)
+        this.sphere.center.y += (land ? 6 : 0.5) * site.scale
+        this.sphere.radius = (land ? 12 : 2) * site.scale
+        if (!this.frustum.intersectsSphere(this.sphere)) continue
+        if (!land && water !== this.layoutSea && !hasLagoonDepth(this.ground, water, site.x, site.z, site.radius))
+          continue
+        item.distance = Math.sqrt(d2)
+        this.visible.push(item)
+      }
+    }
+    const maxFar = Math.max(treeFar, waterFar)
+    const span = Math.ceil((maxFar + 16) / CELL)
+    if (span * 2 + 1 >= this.cellsPerSide) {
+      visit(this.candidates)
+    } else {
+      const cx = Math.floor((eye.x + half) / CELL)
+      const cz = Math.floor((eye.z + half) / CELL)
+      for (let gz = -span; gz <= span; gz++) {
+        for (let gx = -span; gx <= span; gx++) {
+          const list = this.cells.get(this.cellKey(cx + gx, cz + gz))
+          if (list) visit(list)
+        }
+      }
     }
     this.visible.sort((a, b) => a.distance - b.distance)
     for (const tiers of this.batches) for (const { mesh } of tiers) mesh.count = 0
@@ -330,7 +469,8 @@ export class TropicFlora implements System {
 
   dispose() {
     this.disposed = true
+    this.warmedForEntry = false
     this.clear()
-    this.scene.remove(this.group)
+    this.scene.remove(this.group, this.warmGroup)
   }
 }
