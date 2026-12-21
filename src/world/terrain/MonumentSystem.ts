@@ -651,6 +651,9 @@ export class Monument implements System {
   private warmSolidMesh: THREE.Mesh | null = null
   private warmPavingMesh: THREE.Mesh | null = null
   private warmFxMesh: THREE.Mesh | null = null
+  private warmArchMesh: THREE.Mesh | null = null
+  private readonly warmCamPos = new THREE.Vector3()
+  private readonly warmCamDir = new THREE.Vector3()
   private pendingMain = false
   private warmRevision = 0
   private disposed = false
@@ -975,6 +978,7 @@ export class Monument implements System {
     mesh.userData.archSolid = this.archSolidState
     mesh.castShadow = true
     mesh.receiveShadow = true
+    mesh.frustumCulled = false
     mesh.visible = false
     mesh.name = 'monument-structure-warm'
     freezeMatrix(mesh)
@@ -990,6 +994,7 @@ export class Monument implements System {
     mesh.userData.archSolid = this.archSolidState
     mesh.castShadow = false
     mesh.receiveShadow = true
+    mesh.frustumCulled = false
     mesh.visible = false
     mesh.name = 'monument-paving-warm'
     freezeMatrix(mesh)
@@ -997,6 +1002,37 @@ export class Monument implements System {
     markStaticCurveTree(mesh)
     this.warmPavingMesh = mesh
     return mesh
+  }
+
+  /**
+   * 1-triangle `architectural-solid` warm placeholder kept in `archGroup` with `frustumCulled = false`
+   * and positioned 4 m in front of the camera during covered precompilation (#408). Ensures every
+   * CSM shadow cascade compiles the shadow-casting `architectural-solid` variant at boot even on
+   * worlds like Moon where the central monument sits beyond shadow/horizon range from spawn.
+   */
+  private ensureWarmArchMesh(): THREE.Mesh {
+    if (!this.warmArchMesh) {
+      const mesh = new THREE.Mesh(this.buildWarmShapeGeometry(), this.solidMaterial)
+      mesh.userData.archSolid = this.archSolidState
+      mesh.userData.rigidCurveRoot = true
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.frustumCulled = false
+      mesh.visible = false
+      mesh.name = 'monument-architecture-warm'
+      freezeMatrix(mesh)
+      this.archGroup.add(mesh)
+      markStaticCurveTree(mesh)
+      this.warmArchMesh = mesh
+    }
+    if (this.camera) {
+      this.camera.getWorldDirection(this.warmCamDir)
+      this.warmCamPos.copy(this.camera.position).addScaledVector(this.warmCamDir, 4)
+      this.warmArchMesh.position.copy(this.warmCamPos)
+      this.warmArchMesh.updateMatrix()
+      this.warmArchMesh.updateMatrixWorld(true)
+    }
+    return this.warmArchMesh
   }
 
   private ensureWarmFxMesh(): THREE.Mesh {
@@ -1028,6 +1064,12 @@ export class Monument implements System {
     this.warmRevision++
     this.pendingMain = false
     this.clearWarmMeshes()
+    if (this.warmArchMesh) {
+      this.archGroup.remove(this.warmArchMesh)
+      this.warmArchMesh.geometry.dispose()
+      retire(this.warmArchMesh)
+      this.warmArchMesh = null
+    }
     if (this.solidMesh) {
       this.mainGroup.remove(this.solidMesh)
       this.solidMesh.geometry.dispose()
@@ -1781,6 +1823,11 @@ export class Monument implements System {
     else {
       const built = this.archEntries.find(e => e.mesh !== null)?.mesh
       if (built) yield built
+    }
+    // Always yield a camera-proximal shadow-casting `architectural-solid` warm mesh so CSM
+    // cascades compile it even when the monument/arches sit beyond shadow range from spawn (#408).
+    if (this.placement || this.archEntries.length > 0) {
+      yield this.ensureWarmArchMesh()
     }
     // Same material on its own object: prepared with the stone, never first built in view.
     const paving = this.pavingMesh ?? this.archEntries.find(e => e.paving)?.paving
