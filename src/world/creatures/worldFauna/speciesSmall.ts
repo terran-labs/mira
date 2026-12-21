@@ -164,13 +164,13 @@ export function swimmingBeaverGroup(home: { x: number; z: number }): GroupSpec {
  * -z), so the lane turns and moves with the basin. The first rows are today's search exactly;
  * if none of them is deep enough, it looks further out along the line to the lake's centre.
  */
-export function swimHome(land: (x: number, z: number) => number, frame: FaunaFrame): { x: number; z: number } | undefined {
+export function swimHome(land: (x: number, z: number) => number, frame: FaunaFrame, waterY = 0): { x: number; z: number } | undefined {
   // Each candidate wants open water 9 m along the lane and about 4.4 m across it.
   const deep = (at: { x: number; z: number }) => {
     for (let i = -4; i <= 4; i++) {
       for (const dz of [-1.55,0,1.55,2.85]) {
         const d = frame.dirToWorld({ x: i, z: dz })
-        if (!(land(at.x+d.x,at.z+d.z) < -.5)) return false
+        if (!(land(at.x+d.x,at.z+d.z) < waterY - .5)) return false
       }
     }
     return true
@@ -182,8 +182,12 @@ export function swimHome(land: (x: number, z: number) => number, frame: FaunaFra
     }
   }
   const { inlet, lake } = frame
-  for (const f of [.15, .3, .45, .6]) {
+  for (const f of [.15, .3, .45, .6, .8, 1.0]) {
     const at = { x: inlet.x + (lake.centre.x - inlet.x) * f, z: inlet.z + (lake.centre.z - inlet.z) * f }
+    if (deep(at)) return at
+  }
+  for (const [ox, oz] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) {
+    const at = { x: lake.centre.x + ox, z: lake.centre.z + oz }
     if (deep(at)) return at
   }
 }

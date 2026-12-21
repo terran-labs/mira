@@ -58,9 +58,9 @@ import { ZONE_WIND, zoneTop } from './elevationZones'
 import { alpineRevision } from './settings'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
-import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
+import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
-import { isFreshwaterWorld } from './worldTraits'
+import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './glacialShore'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -1008,6 +1008,8 @@ class Layer {
   private readonly glacialSlope: boolean
   /** Revised glacial Alpine worlds (revision >= 1) carry denser shoreline undergrowth down to the waterline. */
   private readonly glacialRevised: boolean
+  /** Multi-lake freshwater worlds (revision >= 2) anchor shorelines to each lake's own elevation. */
+  private readonly multiLake: boolean
   // What each slot holds, by slot. Only slots where something grows are copied to the
   // instance attributes, so empty cells cost nothing to draw: most layers are sparse.
   private readonly slotOrigin: Float32Array
@@ -1112,9 +1114,11 @@ class Layer {
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
-    this.pad = sierraPad(frame)
-    this.sierra = sierraForestActive(sampler.data)
     const glacial = isFreshwaterWorld(sampler.data)
+    this.multiLake = glacial && !usesGlacialBasinPasses(sampler.data) && isMultiLakeWorld(sampler.data)
+    const primarySpawn = sampler.data.layout.spawns[0]
+    this.pad = this.multiLake && primarySpawn ? { x: primarySpawn.x, z: primarySpawn.z, radius: 26 } : sierraPad(frame)
+    this.sierra = sierraForestActive(sampler.data)
     this.glacialGrass = this.kind === 'grass' && glacial
     this.glacialStone = spec.forestFloor === 'stone' && glacial
     this.glacialEdge = glacial && spec.forestFloor === 'edge'
@@ -2010,7 +2014,10 @@ class Layer {
       if (adx * adx + adz * adz < pier.pr2) return false
     }
     // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
-    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - 0.3) return false
+    // On multi-lake freshwater worlds (rev >= 2), let shoreline ferns/sedges and bank sward reach
+    // right down to `body.elevation + dryMargin` (+0.05 m for edge, +0.16 m for sward/grass) with zero submersion.
+    const waterMargin = this.multiLake ? dryMargin : 0.3
+    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - waterMargin) return false
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over
     // a few metres and thinned plant by plant, so the bare ground has no drawn outline.
     // (Motes are the embers in the air there: they stay.)
@@ -3212,9 +3219,55 @@ export class GroundCover implements System {
     const valley = !sierra && (ascent || alpineValleyActive(data))
     const forestFloor = this.budget.density > 0 ? alpineForestFloorSampler(this.sampler) : undefined
     const floor = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
-    // One basin frame per rebuild (#762): the lake, islets and pad move and turn by seed on new worlds.
-    const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
-    const shoreField = glacial ? makeSierraShoreField(data.size, seed, this.heightAtBound, frame) : null
+    const multiLake = glacial && !usesGlacialBasinPasses(data) && isMultiLakeWorld(data)
+    // One basin frame per rebuild (#762): the lake, islets and pad move and turn by seed on rev 0-1 worlds.
+    const frame = sierra && !multiLake ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+    const shoreField = glacial && !multiLake ? makeSierraShoreField(data.size, seed, this.heightAtBound, frame) : null
+    const multiLakePrimaryElev = multiLake ? (freshwaterLakesOf(data).find(l => l.primary)?.elevation ?? 10) : 0
+    const multiLakePatchPeriod = Math.max(1, Math.round(data.size / 9))
+    const multiLakeRegionPeriod = Math.max(1, Math.round(data.size / 32))
+    const multiLakeDetail = multiLakePatchPeriod / data.size
+    const multiLakeBroad = multiLakeRegionPeriod / data.size
+    const MULTI_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1],
+      [Math.SQRT1_2, Math.SQRT1_2], [-Math.SQRT1_2, Math.SQRT1_2],
+      [-Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2]] as const
+    const multiLakeDryFootprint = (x: number, z: number, radius: number, minimum: number): boolean => {
+      if (!(this.heightAtBound(x, z) >= minimum)) return false
+      for (const [dx, dz] of MULTI_DIRS) {
+        if (!(this.heightAtBound(x + dx * radius, z + dz * radius) >= minimum)) return false
+      }
+      return true
+    }
+    const multiLakeShoreAt = multiLake
+      ? (wx: number, wz: number, y: number, out: typeof shore): number | undefined => {
+          const patch = pperlin(wx * multiLakeDetail, wz * multiLakeDetail, seed + 137, multiLakePatchPeriod, multiLakePatchPeriod)
+          const region = pperlin(wx * multiLakeBroad, wz * multiLakeBroad, seed + 211, multiLakeRegionPeriod, multiLakeRegionPeriod)
+          out.open = false
+          out.turf = smoothstep(-0.25, 0.25, region * 0.56 + patch * 0.75)
+          out.bank = out.gravel = out.shoulder = 0
+          const hit = nearestFreshwaterLake(data, wx, wz, 34)
+          if (!hit) return undefined
+          const elev = hit.lake.elevation
+          const height = y - elev
+          if (!(height >= 0.04 && height < 14)) return elev
+          let distance = 20
+          for (const probe of [4, 8, 13, 18]) {
+            let found = false
+            for (const [dx, dz] of MULTI_DIRS) {
+              if (this.heightAtBound(wx + dx * probe, wz + dz * probe) < elev - 0.08) { found = true; break }
+            }
+            if (found) { distance = probe; break }
+          }
+          out.gravel = (1 - smoothstep(2, 11, distance)) * (1 - smoothstep(2, 5, height)) *
+            smoothstep(-0.12, 0.24, region * 0.8 - patch * 0.53)
+          out.bank = (1 - smoothstep(9, 20, distance)) * smoothstep(0.18, 1.25, height) *
+            (1 - smoothstep(7, 13, height))
+          const dryCrest = smoothstep(0.68, 1.28, height) * (1 - smoothstep(2.9, 5.4, height))
+          const run = smoothstep(-0.20, 0.32, region * 0.90 + patch * 0.35)
+          out.shoulder = out.bank * dryCrest * (0.30 + 0.70 * run) * (1 - smoothstep(0.19, 0.66, out.gravel))
+          return elev
+        }
+      : null
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
     const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound) : null
@@ -3246,7 +3299,7 @@ export class GroundCover implements System {
     const islandPeriod = Math.max(1, Math.round(data.size / 22))
     const islandScale = islandPeriod / data.size
     const canopy = ascent ? forestOccupancy(data) : null
-    const boulderProx = shoreField ? sierraShoreBoulderProximity(data) : null
+    const boulderProx = (shoreField || multiLakeShoreAt) ? sierraShoreBoulderProximity(data) : null
     const boulderHit: ShoreBoulderProximity = { inside: false, rim: 0 }
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
@@ -3260,7 +3313,7 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const growForestFloor = shoreField && !spec.motes
+      const growForestFloor = (shoreField || multiLakeShoreAt) && !spec.motes
         ? (ground: Ground, hash: number, plant: Plant): number => {
             const x = wrapCoord(ground.x, data.size), z = wrapCoord(ground.z, data.size)
             if (zoneFloor) {
@@ -3277,8 +3330,17 @@ export class GroundCover implements System {
               // The level's tundra share thins the turf itself, once.
               zone.tundra *= tundraAmount
             }
-            const sea = this.plantedSierraSea ?? worldLavaAltitude.value
-            shoreField(x, z, ground.y, sea, shore)
+            let nearLakeElev: number | undefined
+            let sea: number
+            if (multiLakeShoreAt) {
+              nearLakeElev = multiLakeShoreAt(x, z, ground.y, shore)
+              sea = nearLakeElev ?? multiLakePrimaryElev
+            } else {
+              sea = this.plantedSierraSea ?? worldLavaAltitude.value
+              shoreField!(x, z, ground.y, sea, shore)
+            }
+            const dryFoot = (fx: number, fz: number, r: number, minH: number): boolean =>
+              multiLakeShoreAt ? multiLakeDryFootprint(fx, fz, r, minH) : sierraDryFootprint(this.heightAtBound, fx, fz, r, minH, frame)
             forestFloor?.(x, z, floor)
             if (boulderProx) boulderProx(x, z, boulderHit)
             else { boulderHit.inside = false; boulderHit.rim = 0 }
@@ -3288,6 +3350,7 @@ export class GroundCover implements System {
             if (spec.forestFloor === 'edge') {
               // Waterline drifts (#762): lush ferns and arching sedges carpeting the bank from
               // y = +0.05 m up into the wooded slope, wrapping tightly around shoreline boulders.
+              if (multiLakeShoreAt && nearLakeElev === undefined) return 0
               const rise = ground.y - sea
               const pocket = boulderHit.rim
               // Read when planting: the level's row may land after the world is rebuilt.
@@ -3298,7 +3361,7 @@ export class GroundCover implements System {
               const edgeDensity = revisedAlpine
                 ? (full ? 1 : 0.48 + 0.36 * pocket)
                 : (full ? 1 : 0.2 + 0.45 * pocket)
-              if (shore.open || rise > edgeRise || (!revisedAlpine && shore.gravel > 0.92 && pocket < 0.15)) return 0
+              if (shore.open || rise < 0.04 || rise > edgeRise || (!revisedAlpine && shore.gravel > 0.92 && pocket < 0.15)) return 0
               const lane = pperlin(x * edgeScale, z * edgeScale, data.seed + 771, edgePeriod, edgePeriod)
               const drift = revisedAlpine
                 ? Math.max(0.62 + 0.38 * smoothstep(-0.28, 0.16, lane), pocket)
@@ -3327,7 +3390,7 @@ export class GroundCover implements System {
                 ? (revisedAlpine ? 1.15 : 1.05) + 0.42 * r + 0.16 * pocket
                 : (revisedAlpine ? 1.34 : 1.30) + 0.44 * r + 0.16 * pocket
               const footMin = revisedAlpine ? sea + 0.04 : sea + 0.10
-              if (!sierraDryFootprint(this.heightAtBound, x, z, (sedge ? 0.10 : 0.20) * scale, footMin, frame)) return 0
+              if (!dryFoot(x, z, (sedge ? 0.10 : 0.20) * scale, footMin)) return 0
               plant.scale = scale
               // Natural earthy Pacific-Northwest green multipliers (deep shaded emerald to warm sunlit sage).
               setTint(plant, revisedAlpine
@@ -3446,7 +3509,7 @@ export class GroundCover implements System {
                 ? (revisedAlpine ? 1.15 : 0.95) + 0.40 * r
                 : (revisedAlpine ? 1.15 : 0.95) + 0.46 * r * (0.68 + 0.32 * Math.max(edge, bank, boulderHit.rim))
               const footMin = revisedAlpine ? sea + 0.08 : sea + SIERRA_SHINGLE_DRY
-              if (!sierraDryFootprint(this.heightAtBound, x, z, (revisedAlpine ? 0.30 : 0.42) * scale, footMin, frame)) return 0
+              if (!dryFoot(x, z, (revisedAlpine ? 0.30 : 0.42) * scale, footMin)) return 0
               plant.scale = scale
               setTint(plant, revisedAlpine
                 ? (willow ? 0xc6d8bc : shape === 1 ? (floor.dry > 0.55 ? 0xd0d8b2 : 0xbcd2a8) : (floor.dry > 0.55 ? 0xc8d4ae : 0xb4cca2))
@@ -3466,14 +3529,14 @@ export class GroundCover implements System {
               if (shore.open || (bed < 0.07 && (UP.y < 0.94 || ground.y < sea + SIERRA_PLANT_HEIGHT)) ||
                   unit(hash, 22) >= 0.018 + 0.67 * bed + 0.035 * floor.shelter * shore.turf) return 0
               const scale = (0.49 + 0.48 * unit(hash, 2)) * (0.86 + 0.36 * bed)
-              if (!sierraDryFootprint(this.heightAtBound, x, z, 0.65 * scale, sea + SIERRA_SHINGLE_DRY, frame)) return 0
+              if (!dryFoot(x, z, 0.65 * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
               setTint(plant, unit(hash, 6) < 0.54 ? 0xaeb3ad : 0xcabb9f, 0.14, hash)
               return 0
             }
             if (!shading && !spec.forestFloor) {
               const rise = ground.y - sea
-              const lupinBand = spec.spacing === 3.2 && rise > 0.18 && rise < (revisedAlpine ? 8.0 : 4.5)
+              const lupinBand = spec.spacing === 3.2 && (!multiLakeShoreAt || nearLakeElev !== undefined) && rise > 0.18 && rise < (revisedAlpine ? 8.0 : 4.5)
               const lupinFocus = Math.max(boulderHit.rim, revisedAlpine ? shore.bank * 0.75 : 0)
               const boulderLupin = lupinBand && lupinFocus > 0.12
               const gate = boulderLupin ? Math.min(0.95, 0.40 + 0.55 * lupinFocus) : 0.15 + 0.44 * shore.turf + 0.23 * shore.bank
@@ -3496,7 +3559,7 @@ export class GroundCover implements System {
               // This is the same roll as the cheap rejection at the head of planting.
               if (unit(hash, 22) >= sierraCover.scrub) return 0
               const scale = 0.78 + 0.61 * unit(hash, 2) + 0.15 * shore.turf
-              if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.scrub * scale, sea + SIERRA_SHINGLE_DRY, frame)) return 0
+              if (!dryFoot(x, z, SIERRA_FLOOR_SUPPORT.scrub * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
               setTint(plant, shore.shoulder > 0.24 ? 0xc3cbb3 : floor.dry > 0.42 ? 0xcdbfaf : 0xbec9b1, 0.16, hash)
               return 0
@@ -3506,7 +3569,7 @@ export class GroundCover implements System {
               const sprigChance = revisedAlpine ? sierraCover.sprigs * 0.28 : sierraCover.sprigs
               if (unit(hash, 22) >= sprigChance) return 0
               const scale = 0.67 + 0.39 * unit(hash, 2)
-              if (!sierraDryFootprint(this.heightAtBound, x, z, SIERRA_FLOOR_SUPPORT.sprig * scale, sea + SIERRA_SHINGLE_DRY, frame)) return 0
+              if (!dryFoot(x, z, SIERRA_FLOOR_SUPPORT.sprig * scale, sea + SIERRA_SHINGLE_DRY)) return 0
               plant.scale = scale
               setTint(plant, revisedAlpine ? 0x9ec488 : 0xd0c3ab, 0.16, hash)
               return 0
@@ -3530,7 +3593,7 @@ export class GroundCover implements System {
                 ? (0.68 + 0.42 * wave + 0.36 * heightRand + 0.14 * shore.bank) * (0.85 + 0.22 * lush)
                 : Math.max(0.5 + 0.4 * heightRand + 0.25 * shore.turf + 0.12 * shore.bank, lush * (0.9 + 0.7 * heightRand))
             const grassFootMin = revisedAlpine ? sea + 0.08 : sea + SIERRA_SHINGLE_DRY
-            if (shore.bank > 0.02 && !sierraDryFootprint(this.heightAtBound, x, z, (revisedAlpine ? 0.28 : SIERRA_FLOOR_SUPPORT.grass) * scale, grassFootMin, frame)) return shade
+            if (shore.bank > 0.02 && !dryFoot(x, z, (revisedAlpine ? 0.28 : SIERRA_FLOOR_SUPPORT.grass) * scale, grassFootMin)) return shade
             plant.scale = scale
             // Natural earthy Yosemite greens: rich deep shaded emerald in hollows, warmer sage-meadow on sunlit crests.
             setTint(plant, revisedAlpine

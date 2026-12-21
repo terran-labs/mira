@@ -1,13 +1,15 @@
+import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { FLORA } from '../../src/world/terrain/flora'
-import { MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
+import { GroundCover, MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
 import { ZONE_BANDS, zoneOf, zoneTop } from '../../src/world/terrain/elevationZones'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
-import { applyWorldLink } from '../../src/world/planets'
+import { applyPlanet, applyWorldLink } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { alpineRevision, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 
 // #762: ferns, low shrubs and litter belong to the glacial Alpine lake only. Every other world
 // keeps exactly the cover it had, and nothing here may stand taller than the cover's cap.
@@ -84,4 +86,52 @@ describe('Alpine lake cover by height zone', () => {
     expect(rock).toBeGreaterThan(0)
     expect(valley).toBeGreaterThan(0)
   }, 60000)
+
+  it('grows shoreline ferns, sedges, bankSward, and grass relative to body.elevation on elevated rev-2 lakes with zero submersion (#762)', () => {
+    try {
+      applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
+      const settings = { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, landlocked: 0 }
+      const data = generateTerrain(373048, settings)
+      const sampler = new HeightSampler(data)
+      const lakes = freshwaterLakesOf(data)
+      const primary = lakes.find(l => l.primary)!
+      const elevated = lakes.find(l => !l.primary && l.elevation > 50 && l.elevation < 130)!
+      expect(primary).toBeTruthy()
+      expect(elevated).toBeTruthy()
+
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera()
+      const cover = new GroundCover(scene, sampler, camera)
+      cover.sliceMs = 10_000
+      try {
+        for (const lake of [primary, elevated]) {
+          // Find a real dry shoreline point just above `lake.elevation`.
+          let sx = lake.x, sz = lake.z, found = false
+          for (let a = 0; a < 32 && !found; a++) {
+            const ang = (a / 32) * Math.PI * 2
+            for (let r = 8; r < lake.radius + 16; r += 2) {
+              const px = lake.x + Math.cos(ang) * r
+              const pz = lake.z + Math.sin(ang) * r
+              const h = sampler.heightAt(px, pz)
+              if (h >= lake.elevation + 0.3 && h <= lake.elevation + 2.0) {
+                sx = px; sz = pz; found = true; break
+              }
+            }
+          }
+          expect(found, `dry shore point on lake ${lake.id}`).toBe(true)
+          camera.position.set(sx, lake.elevation + 3, sz)
+          for (let step = 0; step < 4; step++) cover.update(0.016)
+          const stats = cover.stats()
+          const byName = new Map(stats.names.map((name, idx) => [name, stats.planted[idx]]))
+          expect(byName.get('edge') ?? 0, `lake ${lake.id} waterline ferns/sedges`).toBeGreaterThan(20)
+          expect(byName.get('bankSward') ?? 0, `lake ${lake.id} bankSward`).toBeGreaterThan(20)
+          expect(byName.get('grass') ?? 0, `lake ${lake.id} grass`).toBeGreaterThan(50)
+        }
+      } finally {
+        cover.dispose()
+      }
+    } finally {
+      applyPlanet('volcanic', 1, { nameSeed: 0 })
+    }
+  }, 60_000)
 })

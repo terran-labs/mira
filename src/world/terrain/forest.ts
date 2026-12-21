@@ -38,8 +38,10 @@ import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
 import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
-  SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive,
-  sierraButtressClear, sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
+  SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, freshwaterBankCover, freshwaterLakesOf, isMultiLakeWorld,
+  sierraBankCover, sierraButtressClear, sierraForestActive, sierraHeadlandFirSites,
+  sierraIsletFootprint, sierraIsletGroveSites, sierraMultiLakeShoreSites, sierraMultiLakeStandField,
+  sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './forestLayout'
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
@@ -290,9 +292,13 @@ export const forestPass: TerrainPass = {
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
     // The basin lake's shore, islet and headland sites sit at height 0 by the frame: revisions 0 and 1
-    // only, until they follow every lake (#762, Option B).
+    // only; from revision 2 (#762, Option B) lakes and shores are driven by every freshwater WaterBody.
     const glacial = isFreshwaterWorld(data) && designed
-    const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
+    const multiLake = isFreshwaterWorld(data) && !designed && isMultiLakeWorld(data)
+    const freshwaterLakes = multiLake ? freshwaterLakesOf(data) : []
+    const sierraStand = multiLake
+      ? sierraMultiLakeStandField(data, maskSeed)
+      : sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
     const headlandFirs = glacial ? [
@@ -301,7 +307,7 @@ export const forestPass: TerrainPass = {
         ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
         ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
       ] : []),
-    ] : undefined
+    ] : multiLake ? sierraMultiLakeShoreSites(data, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -412,9 +418,9 @@ export const forestPass: TerrainPass = {
         const siteCrown = site ? (site.tree ? ALPINE_CROWN_RADIUS : SIERRA_WILLOW_RADIUS) * site.scale : 0
         // Nothing perches on the lakeside buttress's face or prow crest (revision 1; frame.buttress is null at 0).
         if (glacial && !sierraButtressClear(x, z, Math.max(siteCrown, 4), frame)) continue
-        if (site && !sierraShorePlantClear(x, z, siteCrown, frame)) continue
-        // The glacial valley continues through the wrap, beyond the old island radius.
-        if (!glacial && x * x + z * z > reachSq) continue
+        if (site && !multiLake && !sierraShorePlantClear(x, z, siteCrown, frame)) continue
+        // The glacial valley and multi-lake Alpine sphere continue through the wrap, beyond the old island radius.
+        if (!glacial && !multiLake && x * x + z * z > reachSq) continue
         // Check stateless roll/pick gates before heightAt, monument, cavern, cave, and archPier
         // tests: rejects ~64% of Volcanic and ~44% of Desert cells with zero RNG state change.
         const roll = unit(h >>> 20)
@@ -436,7 +442,7 @@ export const forestPass: TerrainPass = {
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
-          bank = sierraBankCover(x, y, z, frame)
+          bank = multiLake ? freshwaterBankCover(data, x, y, z) : sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
             // Startup (#762): where the ground is too low to reach the subalpine band even on a shaded slope at the
@@ -591,24 +597,50 @@ export const forestPass: TerrainPass = {
           if (dx * dx + dz * dz < padR2) { clear = false; break }
         }
         if (!clear) continue
-        for (let pi = 0; pi < pools.length; pi++) {
-          const p = pools[pi]
-          const dx = x - p.x
-          const dz = z - p.z
-          if (dx * dx + dz * dz < p.r2) { clear = false; break }
+        if (!multiLake) {
+          for (let pi = 0; pi < pools.length; pi++) {
+            const p = pools[pi]
+            const dx = x - p.x
+            const dz = z - p.z
+            if (dx * dx + dz * dz < p.r2) { clear = false; break }
+          }
+          if (!clear) continue
         }
-        if (!clear) continue
         // riverEdgeDistance(..., 6) >= riverEdgeDistance(..., 20) always, so riverDist >= 4 skips the second scan bit-exactly.
         if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
         if (ascent || sierra) {
           const radius = scale * (sierra && species === SPECIES.bush ? SIERRA_WILLOW_RADIUS : ALPINE_CROWN_RADIUS)
           if (glacial && !site && !sierraWildlifeClear(x, z, radius, frame)) continue
           const dryFoot = sierra ? Math.max(1.2, scale * 1.1) : radius + 2
-          if (!alpineCanopyClear(data, x, z, radius, sierra) || nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
-          if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
-          if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.sqrt(p.r2) + radius)) continue
+          if (!alpineCanopyClear(data, x, z, radius, sierra)) continue
+          if (multiLake) {
+            // Multi-lake freshwater worlds (#762): check dry root clearance relative to every lake's
+            // actual surface elevation (`body.elevation`), allowing shoreline cove trees on dry banks
+            // inside `lake.radius` while rejecting every submerged or wet-root trunk.
+            let wetLake = false
+            for (let li = 0; li < freshwaterLakes.length; li++) {
+              const fl = freshwaterLakes[li]
+              let ldx = x - fl.x; if (ldx > half) ldx -= worldSize; else if (ldx < -half) ldx += worldSize
+              let ldz = z - fl.z; if (ldz > half) ldz -= worldSize; else if (ldz < -half) ldz += worldSize
+              const reachLake = fl.radius + dryFoot + 1
+              if (ldx * ldx + ldz * ldz >= reachLake * reachLake) continue
+              if (y < fl.elevation + SIERRA_PLANT_HEIGHT || nearSea(s, x, z, dryFoot, fl.elevation + SIERRA_ROOT_DRY_HEIGHT)) {
+                wetLake = true
+                break
+              }
+            }
+            if (wetLake) continue
+          } else {
+            if (nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
+            if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
+            if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.sqrt(p.r2) + radius)) continue
+          }
           if (riverEdgeDistance(data, x, z, radius + 4) < radius + 4) continue
-          if (spawns.some(p => Math.hypot(x - p.x, z - p.z) < padClear + radius)) continue
+          if (spawns.some(p => {
+            let sdx = x - p.x; if (sdx > half) sdx -= worldSize; else if (sdx < -half) sdx += worldSize
+            let sdz = z - p.z; if (sdz > half) sdz -= worldSize; else if (sdz < -half) sdz += worldSize
+            return Math.hypot(sdx, sdz) < padClear + radius
+          })) continue
         }
         const trunkRadius = scale * SceneryCatalog.tree.radius
         if (occupancy.overlaps(x, z, site ? siteCrown : trunkRadius, SceneryCatalog.tree.clearance)) continue
