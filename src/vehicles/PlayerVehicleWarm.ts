@@ -17,7 +17,7 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
   const parked = vehicle !== player
   const draw = () => warm.draw(vehicle.kind, vehicle.object)
   const bodyDraw = () => {
-    if (vehicle instanceof Jet) vehicle.drawCoveredGear(parked, draw)
+    if (vehicle instanceof Jet) vehicle.drawCoveredLandingGear(parked, draw)
     else if (vehicle instanceof Hovercraft) {
       vehicle.drawCoveredSub(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     }
