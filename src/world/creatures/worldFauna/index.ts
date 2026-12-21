@@ -33,6 +33,19 @@ import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
 import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
+import {
+  evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
+  newAquaticPose, resolveFreshwaterHabitat,
+  type AquaticPose, type BeaverLodgeAnchor, type CuriousUnderwaterGuest, type FreshwaterHabitatAnchors,
+  type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
+} from './lakeHabitat'
+import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
+
+export {
+  resolveFreshwaterHabitat,
+  type BeaverLodgeAnchor, type FreshwaterHabitatAnchors, type ResolvedFreshwaterHabitat,
+  type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
+} from './lakeHabitat'
 
 // The deer family and the small residents (cottontails, a chipmunk, the beaver on the bank)
 // walk planned rounds (species.ts, speciesSmall.ts, world/creatures). The swimming beaver's
@@ -70,7 +83,7 @@ function wake(root: THREE.Group, mobile: boolean) {
   return ripple
 }
 
-type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number) => void
+type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number, people?: readonly WorldPerson[]) => number | void
 interface Watcher {
   quietSince?: number
   visit?: number
@@ -83,6 +96,7 @@ interface Shielded {
   shieldRx: number
   shieldRy: number
   shieldRz: number
+  shieldOffsetX: number
   shieldOffsetY: number
 }
 interface Deer extends Watcher, Shielded, CreatureTripState {
@@ -181,6 +195,8 @@ export interface WorldFaunaHandle {
   /** The shared plans the deer and the small animals follow, for tools and the lab. */
   creatures: CreaturePlan
   smallCreatures: CreaturePlan
+  /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
+  freshwater?: ResolvedFreshwaterHabitat
 }
 
 export interface WorldFaunaContext {
@@ -189,6 +205,8 @@ export interface WorldFaunaContext {
   sampler: HeightSampler
   liquidHeightAt: Ground
   clear?: (x: number, z: number, radius: number) => boolean
+  /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
+  lakeHabitat?: FreshwaterHabitatAnchors
 }
 
 export interface WorldFaunaRecipe {
@@ -208,7 +226,7 @@ export interface WorldFaunaRecipe {
  */
 export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number): WorldFaunaHandle {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -261,6 +279,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       shieldRx: isBuck ? .96 : isFawn ? .58 : .86,
       shieldRy: isBuck ? .88 : isFawn ? .50 : .74,
       shieldRz: isBuck ? .58 : isFawn ? .36 : .52,
+      shieldOffsetX: 0,
       shieldOffsetY: (isBuck ? .82 : .74) * member.spec.scale,
     }
   })
@@ -305,7 +324,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         ...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
-        shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetY: sOffY,
+        shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
       })
     }
   }
@@ -313,8 +332,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // gap is too large to walk off.
   let shown = Number.NaN
   const lane = swimHome(land,frame)
-  let ripple: ReturnType<typeof wake> | undefined
-  // The swimmer's plan: open water round its old lane, on the room clock like everything else.
+  const ripples: THREE.Mesh[] = []
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
+  const lakeWaterY = freshwater.waterY
+  const surface: Ground = (x, z) => {
+    const y = water?.(x, z)
+    return y !== undefined && Number.isFinite(y) ? y : lakeWaterY
+  }
+  // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
   const swimPlan = lane ? planCreatures({ seed, ground: land, water: 0, clear }, [swimmingBeaverGroup(lane)]) : undefined
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
@@ -323,38 +348,173 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     swimmer.rotation.z = .19
     const swim = beaver(ctx,swimmer)
     const trail = wake(root,mobile)
-    ripple = trail
+    ripples.push(trail)
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
-    // Ride the same waves the lake draws; where there is none, the settled level.
-    const surface = (x: number, z: number) => {
-      const y = water?.(x,z) ?? 0
-      return Number.isFinite(y) ? y : 0
-    }
-    const animate: Pose = (t,curiosity,turn,seconds,depth) => {
+    const lodgePose: AquaticPose = newAquaticPose()
+    const lodge = freshwater.beaverLodge, interior = freshwater.lodgeInterior
+    const animate: Pose = (t,curiosity,turn,_seconds,depth) => {
       creaturePose(swimPlan,0,0,shown,surface,pose)
       if (surface(pose.x,pose.z) <= land(pose.x,pose.z)) {
         root.visible = false
-        return
+        return 0
+      }
+      const pace = Math.min(1,pose.speed/cruise)
+      if (lodge && interior) {
+        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose)
+        root.position.set(lodgePose.x, lodgePose.y, lodgePose.z)
+        root.rotation.y = lodgePose.yaw
+        const glance = curiosity * (1 - pace) * (1 - lodgePose.submerged)
+        swimmer.position.y = -.293 + .007 * Math.sin(3.17 * t) + glance * .018
+        swimmer.rotation.z = .19 + lodgePose.pitch
+        swimmer.visible = lodgePose.visible && depth < 1
+        swimmer.rotation.x = .05 * Math.sin(t * 3.68) * (.4 + .6 * lodgePose.pace)
+        trail.scale.z = .97 + .075 * Math.sin(t * 3.17)
+        trail.material.opacity = (1 - lodgePose.submerged) * (1 - depth) * (.3 + .7 * pace)
+        swim(t, glance, turn)
+        return lodgePose.submerged
       }
       root.position.set(pose.x,pose.y,pose.z)
       root.rotation.y = pose.yaw
-      const pace = Math.min(1,pose.speed/cruise)
-      // Heads up to look at a quiet visitor only while it floats; otherwise it paddles on.
       const glance = curiosity*(1-pace)
       swimmer.position.y = -.293 + .007*Math.sin(3.17*t) + glance*.018 - .27*depth
-      // An unhurried dive: the nose goes down and the body slides under without a splash.
       swimmer.rotation.z = .19 - .14*Math.sin(depth*Math.PI)
       swimmer.visible = depth < 1
       swimmer.rotation.x = .05*Math.sin(t*3.68)*(.4+.6*pace)
       trail.scale.z = .97 + .075*Math.sin(t*3.17)
       trail.material.opacity = (1-depth)*(.3+.7*pace)
       swim(t,glance,turn)
+      return depth
     }
     actors.push({
       root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       shieldState: createCreatureShieldState(),
-      shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetY: .10,
+      shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetX: 0, shieldOffsetY: .10,
+    })
+  }
+  // River otters (pair): sinuous underwater corkscrew swimming around sunken logs, playful
+  // belly-up back-floating on the surface, and curious underwater curves past diving vehicles.
+  if (freshwater.otterHome) {
+    const otterHome = freshwater.otterHome
+    const otterLog = freshwater.sunkenLogs[0]
+    const otterSpecs = [
+      ['River otter', 1.0, 0, 0x710a3],
+      ['Young river otter', 0.84, 15.5, 0x710b9],
+    ] as const
+    for (const [name, scale, phaseOffset, salt] of otterSpecs) {
+      const root = joint(group, name, otterHome.x, -1.0, otterHome.z)
+      const body = joint(root, `${name} pose`)
+      const drive = riverOtter({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
+      const aPose = newAquaticPose()
+      const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
+      const guestScratch: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
+      const animate: Pose = (t, curiosity, turn, _seconds, _depth, curPeople) => {
+        let guest: CuriousUnderwaterGuest | undefined
+        if (curPeople) {
+          let best = 14
+          for (let i = 0; i < curPeople.length; i++) {
+            const p = curPeople[i]
+            if (p.y > lakeWaterY - 0.35) continue
+            if ((calm.get(p.id)?.speed ?? 0) > 3.8) continue
+            const d = Math.hypot(p.x - otterHome.x, p.z - otterHome.z)
+            if (d < best) { best = d; guestScratch.x = p.x; guestScratch.y = p.y; guestScratch.z = p.z; guest = guestScratch }
+          }
+        }
+        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, guest, aPose)
+        root.position.set(aPose.x, aPose.y, aPose.z)
+        root.rotation.y = aPose.yaw
+        body.rotation.z = aPose.pitch
+        body.rotation.x = aPose.roll
+        look.pace = aPose.pace
+        look.submerged = aPose.submerged
+        look.rest = aPose.rest
+        look.play = aPose.play
+        look.curiosity = Math.max(curiosity, guest ? 0.85 : 0)
+        look.turn = turn
+        drive(t, look)
+        return aPose.submerged
+      }
+      actors.push({
+        root, animate, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
+        shieldState: createCreatureShieldState(),
+        shieldRadius: 0.36 * scale, shieldRx: 0.44 * scale, shieldRy: 0.20 * scale, shieldRz: 0.22 * scale, shieldOffsetX: 0, shieldOffsetY: 0.04,
+      })
+    }
+  }
+  // Freshwater western painted pond turtles (pair): calm basking on half-sunken logs or shore
+  // stones and quiet four-flipper gliding just above the cobble lake bed.
+  if (freshwater.turtleGlide) {
+    const glide = freshwater.turtleGlide
+    const bask = freshwater.turtleBask
+    const turtleSpecs = [
+      ['Painted pond turtle', 1.0, 4.0, 0x821c1, true],
+      ['Pond turtle', 0.86, 30.0, 0x821d7, false],
+    ] as const
+    for (const [name, scale, phaseOffset, salt, usesPrimaryBask] of turtleSpecs) {
+      const root = joint(group, name, glide.x, -0.8, glide.z)
+      const body = joint(root, `${name} pose`)
+      const drive = pondTurtle({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
+      const aPose = newAquaticPose()
+      const look: FreshwaterLook = { pace: 0.5, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
+      const myBask = usesPrimaryBask ? bask : (bask ? {
+        ...bask,
+        x: bask.x - bask.waterDirZ * 0.48,
+        z: bask.z + bask.waterDirX * 0.48,
+      } : undefined)
+      const animate: Pose = (t, curiosity, turn, _seconds, depth) => {
+        evaluatePondTurtlePose(myBask, glide, land, surface, shown, phaseOffset, depth, aPose)
+        root.position.set(aPose.x, aPose.y, aPose.z)
+        root.rotation.y = aPose.yaw
+        body.rotation.z = aPose.pitch
+        body.rotation.x = aPose.roll
+        look.pace = aPose.pace
+        look.submerged = aPose.submerged
+        look.rest = aPose.rest
+        look.play = aPose.play
+        look.curiosity = curiosity
+        look.turn = turn
+        drive(t, look)
+        return aPose.submerged
+      }
+      actors.push({
+        root, animate, phase: phaseOffset, range: mobile ? 36 : 68, swimmer: true, radius: 8,
+        shieldState: createCreatureShieldState(),
+        shieldRadius: 0.24 * scale, shieldRx: 0.26 * scale, shieldRy: 0.14 * scale, shieldRz: 0.20 * scale, shieldOffsetX: 0, shieldOffsetY: 0.05,
+      })
+    }
+  }
+  // Common diving loon: serene open-water Alpine icon with checkered plumage, surface peering,
+  // and smooth head-first deep dives across the lake floor.
+  if (freshwater.loonHome) {
+    const loonHome = freshwater.loonHome
+    const root = joint(group, 'Common loon', loonHome.x, 0, loonHome.z)
+    const body = joint(root, 'Common loon pose')
+    const drive = divingLoon({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body)
+    const loonTrail = wake(root, mobile)
+    ripples.push(loonTrail)
+    const aPose = newAquaticPose()
+    const look: FreshwaterLook = { pace: 0.5, submerged: 0, rest: 0, play: 0, curiosity: 0, turn: 0 }
+    const animate: Pose = (t, curiosity, turn, _seconds, depth) => {
+      evaluateDivingLoonPose(loonHome, land, surface, shown, 7.5, depth, aPose)
+      root.position.set(aPose.x, aPose.y, aPose.z)
+      root.rotation.y = aPose.yaw
+      body.rotation.z = aPose.pitch
+      body.rotation.x = aPose.roll
+      loonTrail.scale.z = 0.85 + 0.06 * Math.sin(t * 2.6)
+      loonTrail.material.opacity = (1 - aPose.submerged) * (0.24 + 0.55 * aPose.pace)
+      look.pace = aPose.pace
+      look.submerged = aPose.submerged
+      look.rest = aPose.rest
+      look.play = aPose.play
+      look.curiosity = curiosity
+      look.turn = turn
+      drive(t, look)
+      return aPose.submerged
+    }
+    actors.push({
+      root, animate, phase: 7.5, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      shieldState: createCreatureShieldState(),
+      shieldRadius: 0.42, shieldRx: 0.48, shieldRy: 0.26, shieldRz: 0.24, shieldOffsetX: 0, shieldOffsetY: 0.10,
     })
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
@@ -364,7 +524,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   if (warming) game.add(warmUp,'Wildlife warm-up')
   markStaticCurveTree(group)
   const previous = camera.position.clone()
-  let last = 0
+  let last = 0, animSeconds = 0
   // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
   // passing close and fast is made room for; only a person can be a patient visitor.
   const calm = new Map<number, { x: number; z: number; ax: number; az: number; since: number; speed: number }>()
@@ -380,13 +540,22 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const hideShield = (s: Shielded) => {
     if (s.shieldVisual) s.shieldVisual.mesh.visible = false
   }
+  const placeShieldActor = (
+    target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
+  ) => {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw)
+    shieldActor.x = x + target.shieldOffsetX * cy
+    shieldActor.y = y + target.shieldOffsetY
+    shieldActor.z = z - target.shieldOffsetX * sy
+    shieldActor.radius = target.shieldRadius
+    shieldActor.naturalEscape = naturalEscape
+  }
   const syncShield = (
     target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
     dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean,
   ) => {
     if (!(faunaShield.value > 0)) { hideShield(target); return }
-    shieldActor.x = x; shieldActor.y = y + target.shieldOffsetY; shieldActor.z = z
-    shieldActor.radius = target.shieldRadius; shieldActor.naturalEscape = naturalEscape
+    placeShieldActor(target, x, y, z, yaw, naturalEscape)
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns)) {
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
@@ -411,14 +580,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!(faunaShield.value > 0)) return
     for (const deer of herd) {
       if (!deer.root.visible) continue
-      shieldActor.x = deer.pose.x; shieldActor.y = deer.pose.y + deer.shieldOffsetY; shieldActor.z = deer.pose.z
-      shieldActor.radius = deer.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
       absorbCreatureShieldLaser(deer.shieldState, shieldActor, x, y, z, radius, last)
     }
     for (const animal of small) {
       if (!animal.root.visible) continue
-      shieldActor.x = animal.pose.x; shieldActor.y = animal.pose.y + animal.shieldOffsetY; shieldActor.z = animal.pose.z
-      shieldActor.radius = animal.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(animal, animal.pose.x, animal.pose.y, animal.pose.z, animal.pose.yaw, false)
       absorbCreatureShieldLaser(animal.shieldState, shieldActor, x, y, z, radius, last)
     }
   })
@@ -428,22 +595,26 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const scanActiveShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
     for (const deer of herd) {
       if (!deer.root.visible) continue
-      shieldActor.x = deer.pose.x; shieldActor.y = deer.pose.y + deer.shieldOffsetY; shieldActor.z = deer.pose.z
-      shieldActor.radius = deer.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
       absorbCreatureShieldShot(deer.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
     }
     for (const animal of small) {
       if (!animal.root.visible) continue
-      shieldActor.x = animal.pose.x; shieldActor.y = animal.pose.y + animal.shieldOffsetY; shieldActor.z = animal.pose.z
-      shieldActor.radius = animal.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(animal, animal.pose.x, animal.pose.y, animal.pose.z, animal.pose.yaw, false)
       absorbCreatureShieldShot(animal.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
     }
   }
   function update(seconds: number) {
     const dt = seconds-last
     last = seconds
+    // Freeze wildlife completely while the game is paused or capturing an Ultra Shot
+    // (game.isPaused or dt <= 0), never snapping back to live wall-clock dayNow() during
+    // paused redraws while still updating LOD/visibility and batch.sync() (#796).
+    const paused = Number.isFinite(shown) && (Boolean(game.isPaused) || !(dt > 0))
+    const stepDt = paused ? 0 : dt
+    if (!paused) animSeconds = seconds
     const eye = camera.position
-    const gentle = dt>0 && dt<.6 && eye.distanceToSquared(previous)<(1.4*dt)**2
+    const gentle = stepDt>0 && stepDt<.6 && eye.distanceToSquared(previous)<(1.4*stepDt)**2
     previous.copy(eye)
     // Every animal lives within a few tens of metres of the inlet mouth, the frame's origin.
     group.visible = (eye.x-frame.origin.x)**2+eye.y**2+(eye.z-frame.origin.z)**2 < 150*150
@@ -457,29 +628,33 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       return
     }
     const close = faunaDetail.value >= 1
-    const room = dayNow()
-    if (!(Math.abs(room-shown) < 6) || !(dt > 0 && dt < .6)) shown = room
-    else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
+    if (!paused) {
+      const room = dayNow()
+      if (!(Math.abs(room-shown) < 6) || !(stepDt > 0 && stepDt < .6)) shown = room
+      else shown += stepDt*(1+Math.max(-.5,Math.min(.5,(room-shown-stepDt)*.5)))
+    }
     // Offline, in the lab and in tests there is nobody but the camera.
     let people = worldPeople()
     if (!people.length) { self.x = eye.x; self.y = eye.y; self.z = eye.z; people = alone }
     let vehicles = worldVehicles()
     if (!vehicles.length) vehicles = people
-    for (const person of vehicles) {
-      const was = calm.get(person.id)
-      if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:seconds,speed:0}); continue }
-      // Speed is averaged over a quarter second: physics steps make single frames lumpy.
-      if (dt > 0 && dt < .6) was.speed += (Math.hypot(person.x-was.x,person.z-was.z)/dt-was.speed)*Math.min(1,dt*4)
-      was.x = person.x; was.z = person.z
-      // Settled means staying within a metre of where it stopped; a parked vehicle rocking
-      // on its springs is still settled.
-      if (Math.hypot(person.x-was.ax,person.z-was.az) > 1) { was.ax = person.x; was.az = person.z; was.since = seconds }
+    if (!paused) {
+      for (const person of vehicles) {
+        const was = calm.get(person.id)
+        if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:animSeconds,speed:0}); continue }
+        // Speed is averaged over a quarter second: physics steps make single frames lumpy.
+        if (stepDt > 0 && stepDt < .6) was.speed += (Math.hypot(person.x-was.x,person.z-was.z)/stepDt-was.speed)*Math.min(1,stepDt*4)
+        was.x = person.x; was.z = person.z
+        // Settled means staying within a metre of where it stopped; a parked vehicle rocking
+        // on its springs is still settled.
+        if (Math.hypot(person.x-was.ax,person.z-was.az) > 1) { was.ax = person.x; was.az = person.z; was.since = animSeconds }
+      }
     }
     // In a room, a trip is the room's word (world/creatures/events.ts): this client proposes one
     // only for the person or bots it speaks for, and every client plays the record that comes back.
     const agreeing = creatureRoom()
-    if (dt > 0 && faunaShield.value > 0) {
-      shotDt = dt; shotNow = seconds
+    if (!paused && stepDt > 0 && faunaShield.value > 0) {
+      shotDt = stepDt; shotNow = animSeconds
       forEachActiveShot(scanActiveShot)
     }
     for (const deer of herd) {
@@ -492,14 +667,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       let visiting = -1
       if (deer.trip) {
         visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
-        if (shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
-      } else if (index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
+        if (!paused && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
+      } else if (!paused && index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
         const spare = creatureStanding(plan,0,index,shown,standing)-3
         let guest: WorldPerson | undefined, best = VISIT_FAR
         if (spare > 9) for (const person of people) {
           const d = Math.hypot(person.x-standing.x,person.z-standing.z)
           if (agreeing && !agreeing.speaksFor(person.id)) continue
-          if (d > VISIT_NEAR && d < best && seconds-(calm.get(person.id)?.since ?? seconds) > 3) { best = d; guest = person }
+          if (d > VISIT_NEAR && d < best && animSeconds-(calm.get(person.id)?.since ?? animSeconds) > 3) { best = d; guest = person }
         }
         if (guest) {
           // Planning searches the ground, so it is not repeated every frame: one visit per stop,
@@ -517,7 +692,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
       // further notice of it.
-      if (!deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
+      if (!paused && !deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
         if ((calm.get(person.id)?.speed ?? 0) < ASIDE_SPEED || Math.hypot(person.x-pose.x,person.z-pose.z) > ASIDE_NEAR) continue
         if (agreeing && !agreeing.speaksFor(person.id)) continue
         deer.aside = shown+6
@@ -540,7 +715,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         hideShield(deer)
         continue
       }
-      syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,seconds,vehicles,mobile || distance > 55*55)
+      syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,stepDt,animSeconds,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
@@ -552,7 +727,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       deer.shade.visible = root.userData.level < 2
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
-      let curiosity = pose.moving ? 0 : attention(deer,seconds,gentle,distance,13,phase)
+      let curiosity = pose.moving ? 0 : attention(deer,animSeconds,gentle,distance,13,phase)
       if (pose.moving) deer.quietSince = undefined
       let lookX = eye.x, lookZ = eye.z
       let play = 0
@@ -609,8 +784,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       let smallVisiting = -1
       if (animal.trip) {
         smallVisiting = visitPose(smallPlan.groups[animal.group], animal.trip, shown, land, pose)
-        if (shown >= animal.trip.end) animal.trip = undefined
-      } else if ((animal.group === 0 || animal.group === 1) && !pose.moving && pose.since > (animal.group === 1 ? .5 : 1.8) && shown > (animal.settled ?? 0)) {
+        if (!paused && shown >= animal.trip.end) animal.trip = undefined
+      } else if (!paused && (animal.group === 0 || animal.group === 1) && !pose.moving && pose.since > (animal.group === 1 ? .5 : 1.8) && shown > (animal.settled ?? 0)) {
         const groupBusy = small.some(other => other.group === animal.group && other.trip)
         const minSpare = animal.group === 0 ? 7.5 : 3.2
         const margin = animal.group === 0 ? 2.2 : .5
@@ -620,7 +795,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           let guest: WorldPerson | undefined, best = far
           for (const person of people) {
             const info = calm.get(person.id)
-            if ((info?.speed ?? 0) > 1.5 || seconds - (info?.since ?? seconds) < 2.0) continue
+            if ((info?.speed ?? 0) > 1.5 || animSeconds - (info?.since ?? animSeconds) < 2.0) continue
             const d = Math.hypot(person.x - standing.x, person.z - standing.z)
             if (d > near && d < best) { best = d; guest = person }
           }
@@ -641,9 +816,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { animal.quietSince = undefined; hideShield(animal); continue }
-      syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,seconds,vehicles,mobile || distance > 40*40)
+      syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,stepDt,animSeconds,vehicles,mobile || distance > 40*40)
       // Like the deer, a small animal looks up at a quiet visitor or slow explorer while standing.
-      let curiosity = pose.moving ? 0 : attention(animal,seconds,gentle,distance,8,phase)
+      let curiosity = pose.moving ? 0 : attention(animal,animSeconds,gentle,distance,8,phase)
       if (pose.moving) animal.quietSince = undefined
       let lookX = eye.x, lookZ = eye.z
       let play = 0
@@ -691,39 +866,43 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // Stay a respectful distance. Passing at speed or closing right in
       // earns no attention. Each visit ends in a long stretch of ordinary life.
       const crowded = distance < 2.5*2.5
-      const curiosity = attention(actor,seconds,gentle,distance,radius,phase)
+      const curiosity = attention(actor,animSeconds,gentle,distance,radius,phase)
       let depth = 0
       if (actor.swimmer) {
-        if (crowded) {
-          actor.crowdedSince ??= seconds
-          if (seconds-actor.crowdedSince > .75) actor.dive ??= seconds
-        } else actor.crowdedSince = undefined
-        // A shot landed beside it: it goes under as calmly as it does when crowded, and stays
-        // under while the shots keep coming.
-        if (actor.shotUntil != null) {
-          if (seconds < actor.shotUntil) actor.dive ??= seconds
-          else actor.shotUntil = undefined
+        if (!paused) {
+          if (crowded) {
+            actor.crowdedSince ??= animSeconds
+            if (animSeconds-actor.crowdedSince > .75) actor.dive ??= animSeconds
+          } else actor.crowdedSince = undefined
+          // A shot landed beside it: it goes under as calmly as it does when crowded, and stays
+          // under while the shots keep coming.
+          if (actor.shotUntil != null) {
+            if (animSeconds < actor.shotUntil) actor.dive ??= animSeconds
+            else actor.shotUntil = undefined
+          }
+          if (actor.dive != null) {
+            if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
+            else if (actor.shotUntil != null) actor.resume = undefined
+            else actor.resume ??= Math.max(actor.dive+12,animSeconds+3)
+          }
         }
         if (actor.dive != null) {
-          if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
-          else if (actor.shotUntil != null) actor.resume = undefined
-          else actor.resume ??= Math.max(actor.dive+12,seconds+3)
           // Not afraid, just disappointed: it sinks out of sight over a few calm seconds and
           // surfaces as slowly wherever its round has carried it.
-          depth = THREE.MathUtils.smoothstep(seconds-actor.dive,0,3.5)
+          depth = THREE.MathUtils.smoothstep(animSeconds-actor.dive,0,3.5)
           if (actor.resume != null) {
-            depth *= 1-THREE.MathUtils.smoothstep(seconds-actor.resume,0,4)
-            if (seconds>=actor.resume+4) actor.resume = actor.dive = undefined
+            depth *= 1-THREE.MathUtils.smoothstep(animSeconds-actor.resume,0,4)
+            if (!paused && animSeconds>=actor.resume+4) actor.resume = actor.dive = undefined
           }
         }
       }
       const direction = Math.atan2(root.position.z-eye.z,eye.x-root.position.x)-root.rotation.y
       const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
-      animate(seconds+phase,curiosity,turn,seconds,depth)
-      // The swimming beaver's natural defensive state is diving underwater; once submerged
-      // (depth >= 0.85) it is safe without a force field, while a fast vehicle barrelling into
-      // it on the surface still gets bounced off a temporary planetary bubble.
-      if (root.visible) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,depth >= .85,dt,seconds,vehicles,mobile || distance > 45*45)
+      const submerged = animate(animSeconds+phase,curiosity,turn,animSeconds,depth,people) ?? depth
+      // Aquatic animals use diving/underwater agility as their natural defensive state; once
+      // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
+      // contacting them on the surface or a basking log still gets bounced off a tight shield.
+      if (root.visible) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,submerged >= .65,stepDt,animSeconds,vehicles,mobile || distance > 45*45)
       else hideShield(actor)
     }
     batch.sync()
@@ -733,7 +912,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (warming) game.remove(warmUp)
     batch.dispose()
     unhear()
-    if (ripple) unregisterAcrossWater(ripple)
+    for (const r of ripples) unregisterAcrossWater(r)
     for (const deer of herd) {
       unregisterAcrossWater(deer.shade)
       for (const patch of deer.hooves) unregisterAcrossWater(patch)
@@ -750,12 +929,65 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     shadeMaterial.dispose()
     herd.length = 0
     small.length = 0
-    ripple?.material.dispose()
+    for (const r of ripples) (r.material as THREE.Material).dispose()
+    ripples.length = 0
     actors.length = 0
     group.clear()
   }
+  // Fit each land and freshwater animal's protective Zorb ellipsoid to its full posed
+  // near-detail silhouette (including buck antlers, raised heads, turned necks, sitting-up
+  // ears, tails, fins, and hooves) plus a comfortable visible margin (#797).
+  const applyFittedShield = (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]) => {
+    const fitted = batch.fitEllipsoid(root, poses)
+    if (!fitted) return
+    target.shieldOffsetX = fitted.offsetX
+    target.shieldOffsetY = fitted.offsetY
+    target.shieldRx = fitted.rx
+    target.shieldRy = fitted.ry
+    target.shieldRz = fitted.rz
+    target.shieldRadius = fitted.radius
+    root.userData.shieldBounds = fitted
+  }
+  const flatGround: Ground = () => 0
+  shown = 0
+  for (let i = 0; i < herd.length; i++) {
+    const deer = herd[i]
+    creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+    applyCreaturePose(deer.rig, deer.member, deer.pose)
+    applyFittedShield(deer, deer.root, [
+      () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+    ])
+  }
+  for (const animal of small) {
+    const poseFor = (look: SmallLook) => {
+      creaturePose(smallPlan, animal.group, animal.index, 0, flatGround, animal.pose)
+      animal.posture(animal.pose, animal.member, look)
+      applyCreaturePose(animal.rig, animal.member, animal.pose)
+      animal.animate(0, look)
+    }
+    applyFittedShield(animal, animal.root, [
+      () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => poseFor({ feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => poseFor({ feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+    ])
+  }
+  for (const actor of actors) {
+    const samples: Array<() => void> = []
+    for (let i = 0; i < 8; i++) {
+      const t = i * 6
+      const turn = i % 3 === 1 ? .64 : i % 3 === 2 ? -.64 : 0
+      const cur = i === 0 ? 1 : 0
+      samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
+    }
+    applyFittedShield(actor, actor.root, samples)
+  }
+  shown = Number.NaN
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan }
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
@@ -771,6 +1003,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.clear,
       sierraBasinFrame(ctx.data),
       worldFaunaCover(ctx.sampler),
+      ctx.lakeHabitat,
     )
   },
 }

@@ -134,7 +134,10 @@ it('pulses luminously on physical contact and laser hits in Alpine fauna, then r
     const shieldMesh = scene.getObjectByName('creature-zorb-shield')!
     expect(shieldMesh.visible).toBe(true)
     expect(shieldMesh.userData.zorbShield.impactOnly).toBe(1)
-    expect(shieldMesh.scale.x).toBeLessThan(1.1)
+    const doeBounds = doe.userData.shieldBounds as { rx: number; ry: number; rz: number }
+    expect(doeBounds).toBeDefined()
+    expect(shieldMesh.scale.x).toBeGreaterThanOrEqual(doeBounds.rx - 1e-4)
+    expect(shieldMesh.scale.x).toBeLessThan(2.2)
 
     // After repelling the vehicle away, shield rapidly fades back to completely invisible (< 1.0 s).
     setWorldVehicles(() => [{ id: 42, x: 500, y: 0, z: 500, vx: 0, vy: 0, vz: 0, radius: 1.5 }])
@@ -198,4 +201,106 @@ it('intercepts a live mid-air laser bolt on the entry side of the tight shell fa
   expect(state.pulseSeq).toBe(1)
   // A bolt flying well wide of the tight shell does nothing.
   expect(absorbCreatureShieldShot(state, doe, 0.8, 0.9, 3.0, 120, 0, 0, 1 / 60, 21)).toBe(false)
+})
+
+it('fully encompasses every shielded land and freshwater species including buck antlers with zero protruding vertices (#797)', () => {
+  const terrain = generateTerrain(373048, {
+    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
+  })
+  const sampler = new HeightSampler(terrain)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  let now = 1_800_000_000
+  setDayClock(() => now)
+  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+  const speciesNames = [
+    'Mule deer buck', 'Mule deer doe', 'Spotted fawn',
+    'Cottontail', 'Young cottontail', 'Chipmunk', 'Beaver on the bank', 'Swimming beaver',
+    'River otter', 'Young river otter', 'Painted pond turtle', 'Pond turtle', 'Common loon',
+  ]
+
+  try {
+    const sampleTimes = [0.5, 4.0, 11.5, 22.0]
+    let checkedSpecies = 0
+    for (const name of speciesNames) {
+      const root = scene.getObjectByName(name)
+      expect(root, `${name} must exist`).toBeDefined()
+      const bounds = root!.userData.shieldBounds as
+        { offsetX: number; offsetY: number; rx: number; ry: number; rz: number; radius: number } | undefined
+      expect(bounds, `${name} must have fitted shieldBounds`).toBeDefined()
+      expect(Number.isFinite(bounds!.offsetX + bounds!.offsetY + bounds!.rx + bounds!.ry + bounds!.rz + bounds!.radius)).toBe(true)
+      expect(bounds!.rx).toBeGreaterThan(0.18)
+      expect(bounds!.ry).toBeGreaterThan(0.16)
+      expect(bounds!.rz).toBeGreaterThan(0.14)
+      expect(Math.max(bounds!.rx, bounds!.ry, bounds!.rz)).toBeLessThan(2.5)
+
+      const nearMeshes: THREE.SkinnedMesh[] = []
+      const rootSet = new Set<THREE.Object3D>()
+      root!.traverse(o => rootSet.add(o))
+      scene.traverse(obj => {
+        if (!(obj instanceof THREE.SkinnedMesh) || obj.name === 'Wildlife warm-up') return
+        if (!obj.skeleton.bones.some(b => rootSet.has(b))) return
+        nearMeshes.push(obj)
+      })
+      expect(nearMeshes.length, `${name} should have skinned meshes`).toBeGreaterThan(0)
+
+      let maxNormSq = 0
+      let totalVerts = 0
+      const pt = new THREE.Vector3()
+      const invEllipsoid = new THREE.Matrix4()
+      const boneToEllipsoid = new THREE.Matrix4()
+      const ellipsoidMat = new THREE.Matrix4()
+      const qYaw = new THREE.Quaternion()
+      const posCenter = new THREE.Vector3()
+      const scaleUnit = new THREE.Vector3(1, 1, 1)
+
+      for (const t of sampleTimes) {
+        now = 1_800_000_000 + t
+        animals.update(t)
+        camera.position.set(root!.position.x + 1.5, root!.position.y + 0.8, root!.position.z + 1.5)
+        animals.update(t + 0.05)
+        if (!root!.visible) continue
+        scene.updateMatrixWorld(true)
+
+        const yaw = root!.rotation.y
+        const cy = Math.cos(yaw), sy = Math.sin(yaw)
+        posCenter.set(
+          root!.position.x + bounds!.offsetX * cy,
+          root!.position.y + bounds!.offsetY,
+          root!.position.z - bounds!.offsetX * sy,
+        )
+        qYaw.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+        ellipsoidMat.compose(posCenter, qYaw, scaleUnit)
+        invEllipsoid.copy(ellipsoidMat).invert()
+
+        const invRx = 1 / bounds!.rx, invRy = 1 / bounds!.ry, invRz = 1 / bounds!.rz
+        for (const mesh of nearMeshes) {
+          if (!mesh.visible) continue
+          const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute
+          const skinAttr = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
+          const bones = mesh.skeleton.bones
+          for (let i = 0; i < posAttr.count; i++) {
+            const b = bones[skinAttr.getX(i)]
+            if (!b || b.scale.x === 0) continue
+            boneToEllipsoid.multiplyMatrices(invEllipsoid, b.matrixWorld)
+            pt.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(boneToEllipsoid)
+            const nx = pt.x * invRx, ny = pt.y * invRy, nz = pt.z * invRz
+            const dSq = nx * nx + ny * ny + nz * nz
+            if (dSq > maxNormSq) maxNormSq = dSq
+            totalVerts++
+          }
+        }
+      }
+      expect(totalVerts, `${name} must evaluate visible near vertices`).toBeGreaterThan(80)
+      expect(maxNormSq, `${name} had a vertex protruding outside its protective Zorb ellipsoid (maxNormSq=${maxNormSq.toFixed(4)})`).toBeLessThan(1.0)
+      checkedSpecies++
+    }
+    expect(checkedSpecies).toBe(speciesNames.length)
+
+    const buck = scene.getObjectByName('Mule deer buck')!
+    const buckBounds = buck.userData.shieldBounds as { offsetX: number; offsetY: number; rx: number; ry: number; rz: number }
+    expect(buckBounds.offsetY + buckBounds.ry).toBeGreaterThan(1.9)
+    expect(buckBounds.offsetY - buckBounds.ry).toBeLessThan(0.02)
+  } finally {
+    animals.dispose()
+  }
 })
