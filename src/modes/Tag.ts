@@ -25,13 +25,13 @@ export class TagMarker implements System {
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.7), glow)
     gem.scale.set(1, 1.6, 1)
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.3, 0.08, 6, 32),
+      new THREE.TorusGeometry(1.3, 0.08, 12, 32),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2, 0.3), transparent: true, opacity: 0.8 }),
     )
     ring.rotation.x = Math.PI / 2
     // A thin beam down to the vehicle makes "it" findable across the map.
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.05, 30, 4, 1, true),
+      new THREE.CylinderGeometry(0.05, 0.05, 30, 12, 1, true),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 1.5, 0.2), transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }),
     )
     beam.position.y = 15

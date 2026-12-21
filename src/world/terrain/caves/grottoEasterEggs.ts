@@ -240,6 +240,20 @@ function createEggBuilder(): MeshBuilder {
     return { ndx, ndy, ndz, px, py, pz, ux, uy, uz }
   }
 
+  const pushVert = (
+    x: number, y: number, z: number,
+    nx: number, ny: number, nz: number,
+    r: number, g: number, b: number,
+    hVal: number, fv: number, stoneFlag: number,
+  ): number => {
+    const id = pos.length / 3
+    pos.push(x, y, z)
+    nor.push(nx, ny, nz)
+    col.push(r, g, b)
+    attr.push(hVal, fv, stoneFlag, 0)
+    return id
+  }
+
   const addPrism: MeshBuilder['addPrism'] = (
     cx, cy, cz, dx, dy, dz, len, rBase, rTop, sides,
     r, g, b, isStone, pointed, twist,
@@ -247,6 +261,37 @@ function createEggBuilder(): MeshBuilder {
     const { ndx, ndy, ndz, px, py, pz, ux, uy, uz } = basis(dx, dy, dz)
     const shaftLen = pointed ? len * 0.76 : len
     const stoneFlag = isStone ? 1 : 0
+    if (isStone) {
+      // Smooth shared-normal stone bowls, travertine basins, and cairn slabs (#751).
+      const segs = Math.max(sides, 20)
+      const bevelH = pointed ? len * 0.24 : Math.min(len * 0.18, 0.16)
+      const midLen = Math.max(0.02, len - bevelH)
+      const rMid = pointed ? rTop : rTop + (rBase - rTop) * (bevelH / Math.max(0.05, len))
+      const rLip = pointed ? rTop * 0.22 : rTop * 0.90
+      const slopeN = (rBase - rMid) / Math.max(0.05, midLen)
+      const sideStart = pos.length / 3
+      for (let s = 0; s < segs; s++) {
+        const a = twist + (s / segs) * Math.PI * 2
+        const ca = Math.cos(a), sa = Math.sin(a)
+        const rx = px * ca + ux * sa, ry = py * ca + uy * sa, rz = pz * ca + uz * sa
+        const nLen = Math.hypot(rx + ndx * slopeN, ry + ndy * slopeN, rz + ndz * slopeN) || 1
+        const snx = (rx + ndx * slopeN) / nLen, sny = (ry + ndy * slopeN) / nLen, snz = (rz + ndz * slopeN) / nLen
+        const bnx = (rx * 0.65 + ndx * 0.76), bny = (ry * 0.65 + ndy * 0.76), bnz = (rz * 0.65 + ndz * 0.76)
+        const bLen = Math.hypot(bnx, bny, bnz) || 1
+        pushVert(cx + rx * rBase, cy + ry * rBase, cz + rz * rBase, snx, sny, snz, r * 0.82, g * 0.82, b * 0.82, 0.18, 0, stoneFlag)
+        pushVert(cx + ndx * midLen + rx * rMid, cy + ndy * midLen + ry * rMid, cz + ndz * midLen + rz * rMid, snx, sny, snz, r * 0.98, g * 0.98, b * 0.98, 0.72, 0, stoneFlag)
+        pushVert(cx + ndx * len + rx * rLip, cy + ndy * len + ry * rLip, cz + ndz * len + rz * rLip, bnx / bLen, bny / bLen, bnz / bLen, r * 1.04, g * 1.04, b * 1.04, 0.92, 0, stoneFlag)
+      }
+      const capCenter = pushVert(cx + ndx * len, cy + ndy * len, cz + ndz * len, ndx, ndy, ndz, r * 1.05, g * 1.05, b * 1.05, 1.0, 0, stoneFlag)
+      for (let s = 0; s < segs; s++) {
+        const sn = (s + 1) % segs
+        const b0 = sideStart + s * 3, b1 = sideStart + sn * 3
+        idx.push(b0, b1, b1 + 1, b0, b1 + 1, b0 + 1)
+        idx.push(b0 + 1, b1 + 1, b1 + 2, b0 + 1, b1 + 2, b0 + 2)
+        idx.push(b0 + 2, b1 + 2, capCenter)
+      }
+      return
+    }
     const bx = new Float64Array(sides), by = new Float64Array(sides), bz = new Float64Array(sides)
     const tx = new Float64Array(sides), ty = new Float64Array(sides), tz = new Float64Array(sides)
     for (let s = 0; s < sides; s++) {
@@ -261,10 +306,10 @@ function createEggBuilder(): MeshBuilder {
     const topX = cx + ndx * len, topY = cy + ndy * len, topZ = cz + ndz * len
     for (let s = 0; s < sides; s++) {
       const sn = (s + 1) % sides
-      const fv = isStone ? 0 : (s % 2) * 0.22 + (s % 3) * 0.06
-      const bs = isStone ? 0.82 : 0.62 + fv * 0.25
-      const ts = isStone ? 1.0 : 0.98 + fv * 0.22
-      const as = isStone ? 1.05 : 1.24
+      const fv = (s % 2) * 0.22 + (s % 3) * 0.06
+      const bs = 0.62 + fv * 0.25
+      const ts = 0.98 + fv * 0.22
+      const as = 1.24
       addTri(
         bx[s], by[s], bz[s], bx[sn], by[sn], bz[sn], tx[sn], ty[sn], tz[sn],
         r * bs, g * bs, b * bs, r * bs, g * bs, b * bs, r * ts, g * ts, b * ts,
@@ -283,87 +328,88 @@ function createEggBuilder(): MeshBuilder {
     }
   }
 
-  // Faceted geodesic diamond/pearl orb (subdivided octahedron, outward CCW winding).
+  // Smooth shared-normal UV ellipsoid for mother-of-pearl orbs and sanctum cores (#751).
   const addOctaSphere: MeshBuilder['addOctaSphere'] = (cx, cy, cz, rx, ry, rz, r, g, b, isStone, hVal) => {
     const stoneFlag = isStone ? 1 : 0
-    const dirs: [number, number, number][] = [
-      [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
-    ]
-    const baseFaces: [number, number, number][] = [
-      [2, 4, 0], [2, 0, 5], [2, 5, 1], [2, 1, 4],
-      [3, 0, 4], [3, 5, 0], [3, 1, 5], [3, 4, 1],
-    ]
-    const norm = (v: [number, number, number]): [number, number, number] => {
-      const l = Math.hypot(v[0], v[1], v[2]) || 1
-      return [v[0] / l, v[1] / l, v[2] / l]
+    const segs = rx >= 0.6 ? 18 : 12
+    const rings = rx >= 0.6 ? 10 : 7
+    const south = pushVert(cx, cy - ry, cz, 0, -1, 0, r * 0.94, g * 0.94, b * 0.94, hVal, 0, stoneFlag)
+    const ringBase = pos.length / 3
+    for (let ri = 1; ri <= rings; ri++) {
+      const phi = (ri / (rings + 1)) * Math.PI
+      const sp = Math.sin(phi)
+      const cp = -Math.cos(phi)
+      const sh = isStone ? 0.95 : 0.95 + 0.12 * (0.5 + 0.5 * cp)
+      for (let s = 0; s < segs; s++) {
+        const theta = (s / segs) * Math.PI * 2
+        const dx = Math.cos(theta) * sp
+        const dz = Math.sin(theta) * sp
+        const nLen = Math.hypot(dx / rx, cp / ry, dz / rz) || 1
+        pushVert(
+          cx + dx * rx, cy + cp * ry, cz + dz * rz,
+          (dx / rx) / nLen, (cp / ry) / nLen, (dz / rz) / nLen,
+          r * sh, g * sh, b * sh, hVal, 0, stoneFlag,
+        )
+      }
     }
-    const mid = (a: [number, number, number], b0: [number, number, number]) =>
-      norm([(a[0] + b0[0]) * 0.5, (a[1] + b0[1]) * 0.5, (a[2] + b0[2]) * 0.5])
-
-    const emitFace = (a: [number, number, number], b0: [number, number, number], c0: [number, number, number], fi: number) => {
-      const fv = isStone ? 0 : (fi % 3) * 0.14
-      const sh = isStone ? 0.95 : 0.92 + fv * 0.35
-      addTri(
-        cx + a[0] * rx, cy + a[1] * ry, cz + a[2] * rz,
-        cx + b0[0] * rx, cy + b0[1] * ry, cz + b0[2] * rz,
-        cx + c0[0] * rx, cy + c0[1] * ry, cz + c0[2] * rz,
-        r * sh, g * sh, b * sh, r * sh, g * sh, b * sh, r * sh, g * sh, b * sh,
-        hVal, fv, stoneFlag, hVal, fv, stoneFlag, hVal, fv, stoneFlag,
-      )
+    const north = pushVert(cx, cy + ry, cz, 0, 1, 0, r * 1.06, g * 1.06, b * 1.06, hVal, 0, stoneFlag)
+    for (let s = 0; s < segs; s++) {
+      const sn = (s + 1) % segs
+      idx.push(south, ringBase + s, ringBase + sn)
     }
-
-    let fi = 0
-    for (const [ia, ib, ic] of baseFaces) {
-      const a = dirs[ia], b0 = dirs[ib], c0 = dirs[ic]
-      const ab = mid(a, b0), bc = mid(b0, c0), ca = mid(c0, a)
-      emitFace(a, ab, ca, fi++)
-      emitFace(ab, b0, bc, fi++)
-      emitFace(ca, bc, c0, fi++)
-      emitFace(ab, bc, ca, fi++)
+    for (let ri = 0; ri < rings - 1; ri++) {
+      const a0 = ringBase + ri * segs
+      const b0 = a0 + segs
+      for (let s = 0; s < segs; s++) {
+        const sn = (s + 1) % segs
+        idx.push(a0 + s, b0 + sn, a0 + sn, a0 + s, b0 + s, b0 + sn)
+      }
+    }
+    const topRing = ringBase + (rings - 1) * segs
+    for (let s = 0; s < segs; s++) {
+      const sn = (s + 1) % segs
+      idx.push(topRing + s, north, topRing + sn)
     }
   }
 
+  // Smooth shared-normal torus ring for travertine collars and luminous halo rings (#751).
   const addTorusRing: MeshBuilder['addTorusRing'] = (
-    cx, cy, cz, majorR, minorR, segs, tubeSides, tiltX, tiltZ, r, g, b, isStone,
+    cx, cy, cz, majorR, minorR, segsIn, tubeSidesIn, tiltX, tiltZ, r, g, b, isStone,
   ) => {
+    const segs = Math.max(segsIn, 24)
+    const tubeSides = Math.max(tubeSidesIn, 10)
     const stoneFlag = isStone ? 1 : 0
     const cxT = Math.cos(tiltX), sxT = Math.sin(tiltX)
     const czT = Math.cos(tiltZ), szT = Math.sin(tiltZ)
-    const rot = (lx: number, ly: number, lz: number): [number, number, number] => {
-      // Rotate around X then Z.
+    const rotVec = (lx: number, ly: number, lz: number): [number, number, number] => {
       const y1 = ly * cxT - lz * sxT
       const z1 = ly * sxT + lz * cxT
-      const x2 = lx * czT - y1 * szT
-      const y2 = lx * szT + y1 * czT
-      return [cx + x2, cy + y2, cz + z1]
+      return [lx * czT - y1 * szT, lx * szT + y1 * czT, z1]
     }
-    const ringPt = (i: number, j: number): [number, number, number] => {
+    const base = pos.length / 3
+    for (let i = 0; i < segs; i++) {
       const u = (i / segs) * Math.PI * 2
-      const v = (j / tubeSides) * Math.PI * 2
       const cu = Math.cos(u), su = Math.sin(u)
-      const cv = Math.cos(v), sv = Math.sin(v)
-      const rad = majorR + minorR * cv
-      return rot(rad * cu, minorR * sv, rad * su)
+      for (let j = 0; j < tubeSides; j++) {
+        const v = (j / tubeSides) * Math.PI * 2
+        const cv = Math.cos(v), sv = Math.sin(v)
+        const rad = majorR + minorR * cv
+        const [px, py, pz] = rotVec(rad * cu, minorR * sv, rad * su)
+        const [nx, ny, nz] = rotVec(cv * cu, sv, cv * su)
+        const sh = isStone ? 0.94 : 0.96
+        const h = isStone ? 0 : 0.55 + 0.38 * Math.abs(Math.sin((j / tubeSides) * Math.PI))
+        pushVert(cx + px, cy + py, cz + pz, nx, ny, nz, r * sh, g * sh, b * sh, h, 0, stoneFlag)
+      }
     }
     for (let i = 0; i < segs; i++) {
+      const in1 = (i + 1) % segs
       for (let j = 0; j < tubeSides; j++) {
-        const p00 = ringPt(i, j)
-        const p10 = ringPt(i + 1, j)
-        const p11 = ringPt(i + 1, j + 1)
-        const p01 = ringPt(i, j + 1)
-        const fv = isStone ? 0 : ((i + j) % 2) * 0.24
-        const sh = isStone ? 0.92 : 0.88 + fv * 0.35
-        const h = isStone ? 0 : 0.55 + 0.38 * Math.abs(Math.sin((j / tubeSides) * Math.PI))
-        addTri(
-          p00[0], p00[1], p00[2], p11[0], p11[1], p11[2], p10[0], p10[1], p10[2],
-          r * sh, g * sh, b * sh, r * sh, g * sh, b * sh, r * sh, g * sh, b * sh,
-          h, fv, stoneFlag, h, fv, stoneFlag, h, fv, stoneFlag,
-        )
-        addTri(
-          p00[0], p00[1], p00[2], p01[0], p01[1], p01[2], p11[0], p11[1], p11[2],
-          r * sh, g * sh, b * sh, r * sh, g * sh, b * sh, r * sh, g * sh, b * sh,
-          h, fv, stoneFlag, h, fv, stoneFlag, h, fv, stoneFlag,
-        )
+        const jn1 = (j + 1) % tubeSides
+        const p00 = base + i * tubeSides + j
+        const p10 = base + in1 * tubeSides + j
+        const p11 = base + in1 * tubeSides + jn1
+        const p01 = base + i * tubeSides + jn1
+        idx.push(p00, p11, p10, p00, p01, p11)
       }
     }
   }
