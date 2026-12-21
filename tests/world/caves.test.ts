@@ -34,9 +34,9 @@ import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
 
-/** The cave level meshes precompileMeshes() yields, without the one-triangle finds warm mesh (#724). */
+/** The cave level meshes precompileMeshes() yields, without the one-triangle crystal warm meshes (#724, #726). */
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
-  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm')
+  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
 }
 
 beforeAll(initPhysics)
