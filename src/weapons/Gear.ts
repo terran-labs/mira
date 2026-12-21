@@ -18,15 +18,17 @@ import type { Game, System } from '../core/Game'
 import type { BigRed } from './BigRed'
 import type { Bungee } from './bungee/Bungee'
 import type { Pesters } from './pester/Pesters'
+import type { PortalGun } from './portal/PortalGun'
 import type { Yoink } from './yoink/Yoink'
 import { bungeeAllowed } from './bungee/params'
 import { yoinkAllowed } from './yoink/params'
 import { bigRedAllowed } from './bigRedParams'
 import { pesterAllowed } from './pester/params'
+import { portalAllowed } from './portal/params'
 import { displayUnits, distanceText } from '../ui/units'
 import { lasersAllowed } from './params'
 
-export type GearId = 'beam' | 'bungee' | 'yoink' | 'red' | 'pester'
+export type GearId = 'beam' | 'bungee' | 'yoink' | 'red' | 'pester' | 'portal'
 
 /** Player-facing names. Kept here so the wording test sees them. */
 export const GEAR_LABELS: Record<GearId, string> = {
@@ -35,6 +37,7 @@ export const GEAR_LABELS: Record<GearId, string> = {
   yoink: 'Yoink',
   red: 'Plasma Thunder',
   pester: 'Chaser',
+  portal: 'Portal Gun',
 }
 
 /** One line each: what the gear does, in plain words. */
@@ -44,6 +47,7 @@ export const GEAR_DESCRIPTIONS: Record<GearId, string> = {
   yoink: 'Lift another vehicle, carry it about, and let go to fling it.',
   red: 'Hold to gather light, then let go to send a wide pulse that shoves what it touches.',
   pester: 'Send a glowing cloud of light to chase another vehicle and tag it.',
+  portal: 'Open a linked amber and cyan doorway pair on terrain or cliffs and drive straight through.',
 }
 
 /**
@@ -85,15 +89,16 @@ export interface GearSystems {
   yoink: Yoink
   bigRed: BigRed
   pesters: Pesters
+  portals?: PortalGun
   /** Player-facing name of a vehicle, for "Holding <name>". Falls back to the id. */
   nameOf?(id: number): string
 }
 
 const NO_ACTIONS: readonly GearAction[] = Object.freeze([])
 
-const ORDER: GearId[] = ['beam', 'red', 'pester', 'bungee', 'yoink']
-const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed] as const
-const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed }
+const ORDER: GearId[] = ['beam', 'red', 'pester', 'bungee', 'yoink', 'portal']
+const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed, portalAllowed] as const
+const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed, portal: portalAllowed }
 const DIGIT_RE = /^Digit([1-9])$/
 
 export class GearRack implements System {
@@ -195,6 +200,9 @@ export class GearRack implements System {
       } else if (gear === 'red') {
         const charge = sys.bigRed.charge
         state = charge < 0 ? 'idle' : charge < 1 ? 'charging' : 'ready'
+      } else if (gear === 'portal' && sys.portals) {
+        state = sys.portals.state
+        detail = Math.round(sys.portals.statusDetail)
       }
     }
     const k = this.shownKey
@@ -250,6 +258,9 @@ export class GearRack implements System {
     let status: string | undefined
     if (gear === 'bungee' && detail === detail) status = `Cord ${distanceText(detail)}`
     if (gear === 'yoink' && detail === detail) status = `Holding ${sys?.nameOf?.(detail) ?? detail}`
+    if (gear === 'portal' && detail === detail) {
+      status = detail === -1 ? 'Portal A open' : detail === -2 ? 'Portal B open' : `Linked ${distanceText(detail)}`
+    }
     const base = {
       gear, name: GEAR_LABELS[gear], description: GEAR_DESCRIPTIONS[gear], state, status,
       actions: sys ? this.actionsFor(gear, state, sys) : NO_ACTIONS,
@@ -313,6 +324,14 @@ export class GearRack implements System {
         break
       case 'red:ready':
         list = [act({ id: 'fire', label: 'Let go to send', keys: ['Let go of click'], hold: true, start: press, stop: unpress })]
+        break
+      case 'portal:idle':
+      case 'portal:one':
+      case 'portal:linked':
+        list = [
+          act({ id: 'placeNext', label: 'Place A/B', keys: ['Click', 'E'], hold: false, start: () => { sys.portals?.placeNext() } }),
+          act({ id: 'clear', label: 'Close pair', keys: ['R'], hold: false, start: () => { sys.portals?.clearOwn() } }),
+        ]
         break
       default:
         list = []

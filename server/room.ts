@@ -36,6 +36,8 @@ import {
   type GameState,
   type ParamWireValue,
   type PlayerInfo,
+  type PortalEntryWire,
+  type PortalWire,
   type ServerMessage,
   type ShotInfo,
   type CordWire,
@@ -89,6 +91,7 @@ import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '..
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/weapons/thunderParams'
 import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/weapons/thunderRules'
 import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/weapons/pester/params'
+import { portalAllowed } from '../src/weapons/portal/params'
 import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/weapons/yoink/params'
 import {
   KNOCK_WINDOW, WIN_PAUSE, raceAuto, gameMode, kothKnockBonus, kothRespawnDelay, kothTargetScore, tagCooldown, tagRamReach,
@@ -250,6 +253,9 @@ interface Player {
   /** Server ms of this player's last relayed grab or fling, and of its last gust per target. */
   yoinkAt: number
   gusted: Map<number, number>
+  /** At most one active Portal Gun A/B pair per connected player (#37), bounded by room player count. */
+  portals: [PortalEntryWire | null, PortalEntryWire | null]
+  lastPortalAt: number
   /** The secret this player may rejoin with, when it sent a valid one. */
   token: string | null
   /** The page load that holds this place (hello `page`): its own reconnect takes it back at once. */
@@ -545,6 +551,7 @@ export class Room {
     // Bungee switched off: refreshes are refused from now on, so say the live cords are off
     // rather than leave them to each client's copy of the setting.
     if (!this.paramBool(bungeeAllowed.def)) for (const p of [...this.players.values(), ...this.bots.values()]) this.dropCord(p)
+    if (!this.paramBool(portalAllowed.def)) this.clearAllPortals(true)
     this.tickYoink(this.now())
     this.tickHeld(this.now())
     this.tickIdle(this.now())
@@ -830,6 +837,10 @@ export class Room {
         if (actor) this.onYoink(peer, actor, msg.y)
         break
       }
+      case 'portal': {
+        this.onPortal(peer, player, msg.portal)
+        break
+      }
       case 'charge': {
         const actor = this.gearActor(player, msg.bot)
         if (actor) this.onCharge(peer, actor, msg.c)
@@ -935,6 +946,7 @@ export class Room {
     // Its owner is not there to let go of it: a held place holds no cord and carries nobody.
     this.dropCord(player)
     this.endCarry(player)
+    this.clearPortals(player, true)
     // Nor is it there to be pulled or carried: its vehicle is frozen where it was last seen.
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
@@ -1029,6 +1041,7 @@ export class Room {
     else this.withdrawRace(player.info.id)
     const wasActive = this.isActive(player, this.now())
     this.endCarry(player)
+    this.clearPortals(player, true)
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
@@ -1566,6 +1579,8 @@ export class Room {
       botRams: true,
       chargeAim: true,
       creatures: this.liveCreatures(),
+      portalSync: true,
+      portals: this.livePortals(),
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -1578,7 +1593,9 @@ export class Room {
       // Frozen clients discard a whole welcome above 8192 characters. Deliver the
       // local seat first, followed by the remaining state using messages they know.
       // Only current clients read animals' trips, and they all take the large welcome.
+      const savedPortals = welcome.portals ?? []
       delete welcome.creatures
+      delete welcome.portals
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -1591,6 +1608,7 @@ export class Room {
       if (sendSettings) for (const [id, value] of Object.entries(settings)) this.sendTo(peer, { type: 'param', id, value, from: this.host })
       for (const p of others) this.sendTo(peer, { type: 'profile', player: p })
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
+      for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
@@ -1886,14 +1904,18 @@ export class Room {
     if (value !== previous && (TERRAIN_PARAM_IDS.has(id) || ['world.lavaAltitude', 'world.seaKind', 'world.gravity'].includes(id))) this.cancelRace('World changed')
     // A new terrain seed or shape moves the summit: drop any cached hill zone so re-entering
     // King of the Hill waits for the host's new zone instead of serving the old world's coordinates.
-    if (value !== previous && TERRAIN_PARAM_IDS.has(id) && this.koth.zone !== null) {
-      this.koth.zone = null
-      if (this.mode === MODE_KOTH) this.broadcastGame(undefined)
+    if (value !== previous && TERRAIN_PARAM_IDS.has(id)) {
+      this.clearAllPortals(true)
+      if (this.koth.zone !== null) {
+        this.koth.zone = null
+        if (this.mode === MODE_KOTH) this.broadcastGame(undefined)
+      }
     }
     // Everyone, including the sender, gets the stored value: if the server clamped it, the
     // sender's slider snaps to what the room actually uses.
     this.broadcast({ type: 'param', id, value, from: player.info.id })
     if (id === voiceOn.def.id && value === false) this.voice.disableAll()
+    if (id === portalAllowed.def.id && value === false) this.clearAllPortals(true)
     this.persist()
     if (id === raceAuto.def.id && value === false) this.cancelRace('Automatic races disabled')
     if (id === gameMode.def.id && value !== this.mode) {
@@ -2208,6 +2230,55 @@ export class Room {
   }
 
   /** The room ends a carry: everyone, the carried vehicle's client above all, is told "drop". */
+  private livePortals(): PortalEntryWire[] {
+    if (!this.paramBool(portalAllowed.def)) return []
+    const out: PortalEntryWire[] = []
+    for (const p of this.players.values()) {
+      if (p.heldUntil) continue
+      if (p.portals[0]) out.push(p.portals[0])
+      if (p.portals[1]) out.push(p.portals[1])
+    }
+    return out
+  }
+
+  private clearPortals(player: Player, announce: boolean, except?: Peer): void {
+    if (!player.portals[0] && !player.portals[1]) return
+    player.portals[0] = null
+    player.portals[1] = null
+    if (announce) this.broadcast({ type: 'portal', from: player.info.id, portal: { slot: 'clear' } }, except)
+  }
+
+  private clearAllPortals(announce: boolean): void {
+    for (const p of this.players.values()) this.clearPortals(p, announce)
+  }
+
+  /** Validate and relay a player's Portal Gun update (#37); strictly 1 A/B pair per connected player. */
+  private onPortal(peer: Peer, player: Player, raw: PortalWire): void {
+    if (!raw || typeof raw !== 'object') return
+    if (raw.slot === 'clear') {
+      this.clearPortals(player, true, peer)
+      return
+    }
+    if (!this.paramBool(portalAllowed.def)) return
+    if (raw.slot !== 0 && raw.slot !== 1) return
+    const now = this.now()
+    if (now - player.lastPortalAt < 150) return
+    const isVec = (v: unknown): v is [number, number, number] =>
+      Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
+    if (!isVec(raw.p) || !isVec(raw.n) || !isVec(raw.up)) return
+    if (Math.abs(raw.p[0]) > 60000 || Math.abs(raw.p[2]) > 60000 || raw.p[1] < -500 || raw.p[1] > 50000) return
+    const nLen = Math.hypot(raw.n[0], raw.n[1], raw.n[2])
+    const uLen = Math.hypot(raw.up[0], raw.up[1], raw.up[2])
+    if (!(nLen >= 0.5 && nLen <= 1.5) || !(uLen >= 0.5 && uLen <= 1.5)) return
+    const n: [number, number, number] = [raw.n[0] / nLen, raw.n[1] / nLen, raw.n[2] / nLen]
+    const up: [number, number, number] = [raw.up[0] / uLen, raw.up[1] / uLen, raw.up[2] / uLen]
+    const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
+    const entry: PortalEntryWire = { from: player.info.id, slot: raw.slot, p, n, up }
+    player.portals[raw.slot] = entry
+    player.lastPortalAt = now
+    this.broadcast({ type: 'portal', from: player.info.id, portal: { slot: raw.slot, p, n, up } }, peer)
+  }
+
   private endCarry(holder: Player, except?: Peer): void {
     const carry = holder.carry
     if (!carry) return
@@ -2800,7 +2871,7 @@ export class Room {
     // Joining counts as a tag so a newcomer cannot be tagged in their first seconds.
     const now = this.now()
     return {
-      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
+      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
       windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
@@ -3049,6 +3120,7 @@ export class Room {
     this.resetRound()
     // A new world has other animals on other routes: no trip from the old one carries over.
     this.creatures.clear()
+    this.clearAllPortals(false)
     this.cooldowns.clear()
     this.koth.zone = null
     this.locked = false
