@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { requestTerrain, type TerrainWorkerLike } from '../../src/world/terrain/terrainWorkerClient'
 import type { TerrainSettings } from '../../src/world/terrain/settings'
+
+afterEach(() => vi.unstubAllGlobals())
 
 /**
  * Entering a world must never wait on a terrain worker that cannot help: each failure ends in
@@ -49,5 +52,31 @@ describe('the terrain worker client', () => {
   it('ignores answers for other worlds', async () => {
     const worker = fakeWorker((emit, m) => queueMicrotask(() => { emit('message', reply({ key: 'other', error: 'x' })); emit('message', reply({ key: m.key, error: 'mine' })) }))
     expect(await requestTerrain(worker, 'a', 1, settings)).toEqual({ failed: 'mine' })
+  })
+
+  it('keeps planetMap free of planets/three side-effect imports and handles planetMap requests in terrainWorker (#476)', async () => {
+    const source = readFileSync(new URL('../../src/world/planetMap.ts', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/from\s+['"]\.\/planets['"]/)
+    expect(source).not.toMatch(/from\s+['"]three(?:\/[^'"]+)?['"]/)
+
+    vi.resetModules()
+    const posted: { msg: Record<string, unknown>; transfer?: Transferable[] }[] = []
+    const scope: { onmessage: ((event: MessageEvent) => void) | null; postMessage(msg: Record<string, unknown>, transfer?: Transferable[]): void } = {
+      onmessage: null,
+      postMessage(msg, transfer) { posted.push({ msg, transfer }) },
+    }
+    vi.stubGlobal('self', scope)
+    await import('../../src/world/terrain/terrainWorker')
+    expect(typeof scope.onmessage).toBe('function')
+    scope.onmessage!({
+      data: { kind: 'planetMap', key: 'alpine:4', id: 'alpine', seed: 4, width: 32, height: 16, relief: true },
+    } as MessageEvent)
+    expect(posted).toHaveLength(1)
+    expect(posted[0].msg.key).toBe('alpine:4')
+    expect(posted[0].msg.width).toBe(32)
+    expect(posted[0].msg.height).toBe(16)
+    expect(posted[0].msg.data).toBeInstanceOf(Uint8ClampedArray)
+    expect((posted[0].msg.relief as { data?: unknown })?.data).toBeInstanceOf(Uint8Array)
+    expect(posted[0].transfer).toHaveLength(2)
   })
 })

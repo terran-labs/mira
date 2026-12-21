@@ -65,7 +65,7 @@ export const COCKPIT_VOLUMES: Readonly<Record<string, CockpitVolume>> = {
   'buggy-syn3h': BUGGY,
   jet: { centre: [0, 0.28, -1.40], half: [0.19, 0.24, 0.60], radius: 0.19 },
   hovercraft: { centre: [0, 0.74, -0.50], half: [0.42, 0.34, 0.58], radius: 0.32 },
-  omega: { centre: [0, 0.265, 0.485], half: [0.9, 0.685, 1.435], radius: 0.2 },
+  omega: { centre: [0, 0.22, 0.64], half: [0.78, 0.66, 1.56], radius: 0.24 },
 }
 
 /** The volume for a kind of vehicle, or null where it has none. */
@@ -129,6 +129,7 @@ export function setCutoutSubject(
 const inverse = new Matrix4()
 const box = new Vector4(0, 0, 0, 0)
 const offset = new Vector4(0, 0, 0, 0)
+let cockpitTopY = -Infinity
 let refreshed = -1
 
 /**
@@ -142,12 +143,14 @@ export function syncCutout(): boolean {
     : null
   if (!vehicle || !volume) {
     box.w = 0
+    cockpitTopY = -Infinity
     return false
   }
+  const m = vehicle.object.matrixWorld.elements
   if (liquidCheck) {
-    const m = vehicle.object.matrixWorld.elements
     if (!liquidCheck(m[12], m[13], m[14])) {
       box.w = 0
+      cockpitTopY = -Infinity
       return false
     }
   }
@@ -157,11 +160,20 @@ export function syncCutout(): boolean {
   for (let i = 0; i < 16; i++) sum += Math.abs(e[i])
   if (!Number.isFinite(sum) || sum === 0) {
     box.w = 0
+    cockpitTopY = -Infinity
     return false
   }
+  const centreWorldY = m[1] * volume.centre[0] + m[5] * volume.centre[1] + m[9] * volume.centre[2] + m[13]
+  const topExtentY = Math.abs(m[1]) * volume.half[0] + Math.abs(m[5]) * volume.half[1] + Math.abs(m[9]) * volume.half[2]
+  cockpitTopY = centreWorldY + topExtentY
   box.set(volume.half[0], volume.half[1], volume.half[2], 1)
   offset.set(volume.centre[0], volume.centre[1], volume.centre[2], volume.radius)
   return true
+}
+
+/** World-space roof height (metres) of the currently active cockpit cutout, or -Infinity when inactive (#424). */
+export function activeCockpitTopY(): number {
+  return box.w > 0.5 ? cockpitTopY : -Infinity
 }
 
 /**

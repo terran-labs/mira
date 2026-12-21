@@ -253,6 +253,8 @@ When the governor sheds every post effect on a level that draws the cloud volume
 
 On desktop the reduced pass smooths clouds over open sky (`post.cloudUpsample`, #709). The cubic filter adds four bilinear cloud reads and twelve outer depth checks where the inner footprint contains cloud over sky. It uses the existing composite and targets. The march also fades fine detail as a cloud pixel grows with distance (`post.cloudDetailFootprint`). The phone presets leave both controls at zero. Frame cost has not been measured.
 
+Cloud temporal stability phase 2 (#709, `post.cloudChromaClamp` and `post.cloudAdaptive`, both default on for levels that draw volumetric clouds on desktop and phone): `post.cloudChromaClamp` converts the existing depth-compatible 3x3 neighborhood in `CloudTemporal` to YCoCg (`src/fx/post/temporalColor.ts`, shared with `TAAUNode.ts`) so luminance and chroma clamp independently while opacity keeps its own bounds; it reuses the existing taps and targets with zero extra passes, textures, or VRAM. `post.cloudAdaptive` shortens the cloud march loop when terrain or the camera clips the visible stretch below one deck thickness (`cloudMarchStride`) and gathers samples toward entry (`cloudMarchFraction`, `gather >= 0.25`) using each interval's exact width, with zero extra passes or storage. Both keep identical beta and production defaults (#680).
+
 Depth-aware cloud compositing (#737, `post.cloudBeforeTaau`) defaults on in cloud
 and volumetric mist graphs with an RGBA16F scene. Opaque geometry and the sorted list through water,
 including rivers and waterfalls, draw first. The post chain composites the
@@ -566,7 +568,10 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
-the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling).
+the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
+on a lobby URL (without `?autoplay`) it measures time to the lobby's first galaxy frame
+(`firstLobbyFrameMs`) after the boot veil finishes loading; on an in-world URL (`?autoplay=1`, or
+`--mode world`) it measures time to the game world's first rendered frame (`firstDrawSubmittedMs`).
 
 **The first world draw requests its pipelines, it does not build them in line.** The first
 startup frame behind the opaque galaxy goes through `CoveredPipelines` in discovery

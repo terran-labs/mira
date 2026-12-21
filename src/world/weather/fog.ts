@@ -544,6 +544,16 @@ fn bankDepthF16(
 }
 `, [bankProfileF16 as N])
 
+/** meanExp's closed form in WGSL, written once for hazeTransmittanceF16 and alpineMistOpacityF16 (#743). */
+const meanExpF16 = wgslFn(`
+fn meanExpF16(ac : f32, ec : f32, ap : f32) -> f32 {
+  let d = ap - ac;
+  if (abs(d) < 1e-3) { return ec * (1.0 - d * 0.5); }
+  if (ap >= 14.0) { return select(0.0, ec / d, ec > 1e-6); }
+  return (ec - exp(-ap)) / d;
+}
+`)
+
 const hazeTransmittanceF16 = wgslFn(`
 fn hazeTransmittanceF16(
   L : f32, y : f32, sea : f32, density : f32, invHeight : f32,
@@ -553,22 +563,12 @@ fn hazeTransmittanceF16(
   let above = max(y - sea, -5.0);
   var aerialMean = 1.0;
   if (aerialDensity > 1e-7 || (planetary > 0.5 && uniformDensity > 1e-7)) {
-    let ap = above * ah;
-    let d = ap - camU.z;
-    if (abs(d) < 1e-3) { aerialMean = camU.w * (1.0 - d * 0.5); }
-    else if (ap >= 14.0) { aerialMean = select(0.0, camU.w / d, camU.w > 1e-6); }
-    else { aerialMean = (camU.w - exp(-ap)) / d; }
+    aerialMean = meanExpF16(camU.z, camU.w, above * ah);
   }
   let dist = L * uniformDensity * select(1.0, aerialMean, planetary > 0.5);
   var hazeTau = 0.0;
   if (density > 1e-7) {
-    let ap = above * invHeight;
-    let d = ap - camU.x;
-    var m = 0.0;
-    if (abs(d) < 1e-3) { m = camU.y * (1.0 - d * 0.5); }
-    else if (ap >= 14.0) { m = select(0.0, camU.y / d, camU.y > 1e-6); }
-    else { m = (camU.y - exp(-ap)) / d; }
-    hazeTau = density * L * m;
+    hazeTau = density * L * meanExpF16(camU.x, camU.y, above * invHeight);
   }
   let tau = hazeTau + dist * dist;
   let tauA = aerialDensity * L * aerialMean;
@@ -584,7 +584,7 @@ fn hazeTransmittanceF16(
   let share = tauA / (tau + tauA + 1e-6);
   return vec4<f32>(vec3<f32>(t), share);
 }
-`)
+`, [meanExpF16 as N])
 
 const callBankProfile = (lo: N, hi: N, topV: N, invSoft: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
@@ -599,13 +599,11 @@ fn alpineMistOpacityF16(dist : f32, relY : f32, m : vec4<f32>) -> f32 {
   let dEff = dist - ${ALPINE_MIST_START.toFixed(1)};
   if (dEff <= 0.0) { return 0.0; }
   let onset = smoothstep(${ALPINE_MIST_START.toFixed(1)}, ${ALPINE_MIST_RAMP.toFixed(1)}, dist);
-  let ap = max(relY, -5.0) * ${(1 / ALPINE_MIST_HEIGHT).toFixed(6)};
-  let d = ap - m.z;
-  let pm = select(select((m.w - exp(-ap)) / d, select(0.0, m.w / d, m.w > 1e-6), ap >= 14.0), m.w * (1.0 - d * 0.5), abs(d) < 1e-3);
+  let pm = meanExpF16(m.z, m.w, max(relY, -5.0) * ${(1 / ALPINE_MIST_HEIGHT).toFixed(6)});
   let cf = 1.0 - smoothstep(${ALPINE_MIST_BAND_LOW.toFixed(1)}, ${ALPINE_MIST_BAND_HIGH.toFixed(1)}, relY) * ${(1 - ALPINE_MIST_CLIFF_KEEP).toFixed(4)};
   return min(1.0 - exp(-(m.x * dEff * onset * pm * cf)), m.y);
 }
-`)
+`, [meanExpF16 as N])
 
 const callAlpineMistOpacity = (dist: N, relY: N, m: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {

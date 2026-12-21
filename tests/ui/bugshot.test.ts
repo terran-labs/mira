@@ -70,6 +70,6 @@ it("reports the last eligible play sample and the selected quality", () => {
     fps: 50, drawCalls: 15, triangles: 400, postTier: 'base',
   }).flat()
   expect(rows).toEqual(expect.arrayContaining(["50 FPS · mean 20.0 ms", "p90 / p95: 24.0 / 25.0 ms",
-    "15 draws · 400 triangles", "Live pipelines: 8", "Renderer: WebGL 2", "Test GPU",
+    "15 draws · 400 triangles", "Live pipelines: 8", "Builds in view after reveal: 0 (0 under the veil)", "Renderer: WebGL 2", "Test GPU",
     "Post setting on · graph base · governor budget 0"]))
 })

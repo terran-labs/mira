@@ -42,6 +42,7 @@ import {
   createSpaceCrabAgents,
   createSpaceCrabMaterial,
   stepSpaceCrabAgent,
+  worldCrabCatchlight,
   worldSpaceCrabs,
 } from '../../src/world/terrain/SpaceCrabs'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -49,6 +50,7 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   params.set(worldSpaceCrabs.def.id, worldSpaceCrabs.def.default)
+  params.set(worldCrabCatchlight.def.id, worldCrabCatchlight.def.default)
   params.set(qualityLevel.def.id, qualityLevel.def.default)
   shaderF16Enabled.value = true
 })
@@ -75,11 +77,15 @@ function makeTestCrab(x = 0, z = 0): SpaceCrabAgent {
 }
 
 describe('Procedural beach space crabs (#707)', () => {
-  it('defines unified world.spaceCrabs default (zero betaDefault per #680) with plain Inspector description', () => {
-    expect((worldSpaceCrabs.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
-    expect(worldSpaceCrabs.def.default).toBe(1)
-    expect(typeof DESCRIPTIONS[worldSpaceCrabs.def.id]).toBe('string')
-    expect(DESCRIPTIONS[worldSpaceCrabs.def.id].length).toBeGreaterThan(20)
+  it('defines unified world.spaceCrabs and world.crabCatchlight defaults (zero betaDefault per #680) with plain Inspector descriptions', () => {
+    for (const p of [worldSpaceCrabs, worldCrabCatchlight]) {
+      expect((p.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
+      expect(p.def.default).toBe(1)
+      expect(typeof DESCRIPTIONS[p.def.id]).toBe('string')
+      expect(DESCRIPTIONS[p.def.id].length).toBeGreaterThan(20)
+    }
+    expect(worldCrabCatchlight.def.min).toBe(0)
+    expect(worldCrabCatchlight.def.max).toBe(1.5)
   })
 
   it('places crabs strictly on gentle dry ocean beaches clear of roads/caverns, and zero on Moon or lava seas', () => {

@@ -327,7 +327,7 @@ export async function mountSpaceBases(
   let siteRequest = 0
   let pendingSite: SpaceBaseSiteRequest | undefined
   let surveying = false
-  const siteWorker = new Worker(new URL('./spaceBasesTerrainWorker.ts', import.meta.url), { type: 'module' })
+  const siteWorker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
   let groundCollider: RAPIER.Collider | undefined
   let iceCollider: RAPIER.Collider | undefined
 

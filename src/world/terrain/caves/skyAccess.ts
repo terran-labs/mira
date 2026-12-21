@@ -190,7 +190,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
   // A chamberless wide shelter's rounded back cap extends tunnelHalf past c.length (matching cavernVolume.ts).
   const capReach = c.through || hasChamber(c) ? 0 : Math.max(0, c.tunnelHalf)
-  let tHalf = c.tunnelHalf * 1.25 + Math.abs(c.bend)
+  let tHalf = c.tunnelHalf * 1.25 + Math.max(Math.abs(c.bend), Math.abs(centreline(c, endS)))
   if (hasChamber(c)) tHalf = Math.max(tHalf, Math.abs(centreline(c, chamberCentreS(c))) + c.chamberWide)
   let sMin = -c.apron - 2, sMax = endS + capReach + ROCK_MARGIN, tMin = -tHalf, tMax = tHalf
   // Side galleries and their dead-end pockets (#705 phase 4, c.branches): straight bores from

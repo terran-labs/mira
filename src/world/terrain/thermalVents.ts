@@ -7,6 +7,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
+import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { nearCavern } from './caves/cavernLayout'
 
 export interface ThermalVent { x: number; y: number; z: number; height: number }
@@ -70,6 +71,8 @@ function canPlaceVentAt(
   if (occupancy.overlaps(x, z, 3, 4)) return null
   if (nearCavern(data, x, z, 14)) return null
   if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) return null
+  // #563: any recorded inland body above the sea also keeps vents (and their fauna) out (added exclusion only).
+  if (inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)) return null
   return y
 }
 

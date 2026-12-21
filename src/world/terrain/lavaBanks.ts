@@ -24,6 +24,7 @@ import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../cor
 import { shadeAt } from './seamShift'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
+import { CONTACT_BELOW_REACH, CONTACT_GLOSS_FLOOR, CONTACT_LATERAL, CONTACT_UNDER, lavaContactLocal } from './lavaContact'
 
 type N = any // TSL node; the published types do not compose across calls
 
@@ -123,8 +124,16 @@ export interface BankStrip { points: readonly { x: number; y: number; z: number 
 export interface BankDisc { x: number; z: number; radius: number; surface: number }
 export interface BankSources { strips: readonly BankStrip[]; discs: readonly BankDisc[]; worldSize: number }
 
-/** What `bankAt` found: metres to the lava's edge (0 inside it), the unit direction to it and its surface there. */
-export interface BankHit { distance: number; dirX: number; dirZ: number; surface: number }
+/**
+ * What `bankAt` found: metres to the lava's edge (0 inside it), the unit direction to it and its
+ * surface there. Those four are unchanged by #685.
+ *
+ * #685, optional to read: inside lava, the level of the body that is seen there (`insideSurface`):
+ * the containing body with the highest surface, as lavaSurfaceAt chooses, whatever order the sources
+ * come in. `inside` is metres from that body's mapped edge (0 outside every body). The trial contact
+ * (lavaContact.ts) takes its level from it; the mapped edge is never the wet line.
+ */
+export interface BankHit { distance: number; dirX: number; dirZ: number; surface: number; inside?: number; insideSurface?: number }
 const NO_HIT = 1e9
 
 /**
@@ -133,8 +142,13 @@ const NO_HIT = 1e9
  */
 export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
   out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
+  out.inside = 0; out.insideSurface = 0
   const size = sources.worldSize, halfSize = size * 0.5, invSize = size > 0 ? 1 / size : 0
   let best = reach
+  // The visible containing body (#685): highest surface, then deepest, so the same body whatever the
+  // order. Every prune below keeps a containing body (its span is at least its own radius or half
+  // width), so none is missed.
+  let inside = 0, insideSurface = -Infinity
   const discs = sources.discs
   for (let di = 0; di < discs.length; di++) {
     const disc = discs[di]
@@ -148,6 +162,10 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
     const c2 = dx * dx + dz * dz
     if (c2 >= span * span) continue
     const centre = Math.sqrt(c2), d = centre > disc.radius ? centre - disc.radius : 0
+    if (centre < disc.radius) {
+      const depth = disc.radius - centre
+      if (disc.surface > insideSurface || (disc.surface === insideSurface && depth > inside)) { inside = depth; insideSurface = disc.surface }
+    }
     if (d >= best) continue
     best = d
     const inv = centre > 1e-6 ? 1 / centre : 0
@@ -182,12 +200,17 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
       const c2 = px * px + pz * pz
       if (c2 >= span * span) continue
       const centre = Math.sqrt(c2), d = centre > halfW ? centre - halfW : 0
+      if (centre < halfW) {
+        const depth = halfW - centre, level = a.y + (c.y - a.y) * t
+        if (level > insideSurface || (level === insideSurface && depth > inside)) { inside = depth; insideSurface = level }
+      }
       if (d >= best) continue
       best = d
       const inv = centre > 1e-6 ? 1 / centre : 0
       out.distance = d; out.dirX = px * inv; out.dirZ = pz * inv; out.surface = a.y + (c.y - a.y) * t
     }
   }
+  if (inside > 0) { out.inside = inside; out.insideSurface = insideSurface }
   return out.distance < NO_HIT
 }
 
@@ -213,15 +236,67 @@ export const BANK_NEAR_RANGE = 52, BANK_FAR_RANGE = 440
 const HYSTERESIS = 16
 
 const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
-const NEAR_LAYER = 0, FAR_LAYER = 1
+const BYTE_TO_HALF = Uint16Array.from({ length: 256 }, (_, b) => half(b / 255))
+const NEAR_LAYER = 0, FAR_LAYER = 1, HISTORY_LAYER = 2, BANK_LAYERS = 3
 
-/** Both resolutions share one fragment binding. Each layer wraps and filters independently. */
+/**
+ * Near banks (layer 0), far banks (layer 1), and Fire's eruption history (layer 2, #685) share
+ * one fragment texture_2d_array binding so Volcanic Ultra stays within the #772 sampled-texture budget.
+ */
 function bankTexture(size: number): THREE.DataArrayTexture {
-  const tex = new THREE.DataArrayTexture(new Uint16Array(size * size * 4 * 2), size, size, 2)
+  const tex = new THREE.DataArrayTexture(new Uint16Array(size * size * 4 * BANK_LAYERS), size, size, BANK_LAYERS)
   tex.type = THREE.HalfFloatType
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
   tex.name = 'Lava bank fields'
+  return tex
+}
+
+function writeHistoryIntoLayer(dst: Uint16Array, dstN: number, texels: Uint8Array | null, srcN: number): void {
+  const layerLen = dstN * dstN * 4
+  const base = HISTORY_LAYER * layerLen
+  if (!texels || srcN <= 0) {
+    dst.fill(0, base, base + layerLen)
+    return
+  }
+  if (srcN === dstN) {
+    for (let k = 0; k < layerLen; k++) dst[base + k] = BYTE_TO_HALF[texels[k]]
+    return
+  }
+  const scale = srcN / dstN
+  for (let j = 0; j < dstN; j++) {
+    const sy = (j + 0.5) * scale - 0.5
+    const y0 = Math.floor(sy), fy = sy - y0
+    const j0 = ((y0 % srcN) + srcN) % srcN, j1 = (j0 + 1) % srcN
+    const row0 = j0 * srcN, row1 = j1 * srcN
+    for (let i = 0; i < dstN; i++) {
+      const sx = (i + 0.5) * scale - 0.5
+      const x0 = Math.floor(sx), fx = sx - x0
+      const i0 = ((x0 % srcN) + srcN) % srcN, i1 = (i0 + 1) % srcN
+      const k00 = (row0 + i0) * 4, k10 = (row0 + i1) * 4, k01 = (row1 + i0) * 4, k11 = (row1 + i1) * 4
+      const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
+      const o = base + (j * dstN + i) * 4
+      for (let c = 0; c < 4; c++) {
+        const v = (texels[k00 + c] * w00 + texels[k10 + c] * w10 + texels[k01 + c] * w01 + texels[k11 + c] * w11) / 255
+        dst[o + c] = half(v)
+      }
+    }
+  }
+}
+
+function makeStandaloneHistoryTexture(texels: Uint8Array, n: number): THREE.DataArrayTexture {
+  const tex = bankTexture(n)
+  const data = tex.image.data as Uint16Array
+  const layerLen = n * n * 4
+  const farNear = half(BANK_NEAR_REACH), farFar = half(BANK_FAR_REACH)
+  for (let k = 0; k < layerLen; k += 4) {
+    data[k] = farNear
+    data[layerLen + k] = farFar
+  }
+  writeHistoryIntoLayer(data, n, texels, n)
+  tex.name = 'Fire eruption history'
+  tex.needsUpdate = true
   return tex
 }
 
@@ -262,6 +337,8 @@ class BankWindow {
   private dirtyRects = new Int32Array(32)
   private dirtyCount = 0
   private subWrites = false
+  /** The #685 trial mode these texels were written in. */
+  private local = false
   constructor(readonly cell: number, readonly reach: number, private readonly texture: THREE.DataArrayTexture, readonly layer: number) {
     const length = FIELD_N * FIELD_N * 4
     this.data = (texture.image.data as Uint16Array).subarray(layer * length, (layer + 1) * length)
@@ -390,8 +467,13 @@ class BankWindow {
     }
     this.dirtyCount = 0
   }
-  /** Bring the window round (x, z). Returns the texels written. */
-  update(sources: BankSources, x: number, z: number): number {
+  /**
+   * Bring the window round (x, z). Returns the texels written.
+   * `local`: the #685 trial (lavaContact.ts), which changes the level a texel holds inside lava. Each
+   * window keeps the mode it was written in and rewrites itself whole when that changes.
+   */
+  update(sources: BankSources, x: number, z: number, local = false): number {
+    if (local !== this.local) { this.local = local; this.clear() }
     const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
     const known = Number.isFinite(this.ox) && Number.isFinite(this.oz)
     if (known && Math.abs(nx - this.ox) < HYSTERESIS && Math.abs(nz - this.oz) < HYSTERESIS) return 0
@@ -446,7 +528,8 @@ class BankWindow {
           }
           continue
         }
-        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(hit.surface)
+        // The level: with the #685 trial on, the visible body's inside lava (not whichever came first).
+        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(this.local && hit.inside! > 0 ? hit.insideSurface! : hit.surface)
         if (d[o] !== h0 || d[o + 1] !== h1 || d[o + 2] !== h2 || d[o + 3] !== h3) {
           d[o] = h0; d[o + 1] = h1; d[o + 2] = h2; d[o + 3] = h3
           changed = true
@@ -504,10 +587,45 @@ function nearSources(sources: BankSources, cx: number, cz: number, hx: number, h
 // What shaders read. One world is drawn at a time: its field publishes itself here, so the
 // terrain, the bank's rocks and anything else can ask without being handed the volcanic system.
 const blank = bankTexture(1)
-blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0])
+blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0, 0, 0, 0, 0])
 blank.name = 'Lava bank stand-in'
 blank.needsUpdate = true
 const bankMap = texture(blank) as N
+let historySource: { texels: Uint8Array; n: number } | null = null
+let historyVersion = 0
+let standaloneHistoryTex: THREE.DataArrayTexture | null = null
+let activeBankField: LavaBankField | null = null
+
+/** Publish Fire's eruption history into layer 2 of the shared bank array texture (#685, #772). */
+export function setBankHistoryData(texels: Uint8Array | null, n: number): void {
+  historySource = texels && n > 0 ? { texels, n } : null
+  historyVersion++
+  if (standaloneHistoryTex) {
+    const old = standaloneHistoryTex
+    standaloneHistoryTex = null
+    if (bankMap.value === old) bankMap.value = activeBankField ? activeBankField.texture : blank
+    old.dispose()
+  }
+  if (activeBankField) {
+    activeBankField.syncHistory()
+  } else if (historySource) {
+    standaloneHistoryTex = makeStandaloneHistoryTexture(historySource.texels, historySource.n)
+    bankMap.value = standaloneHistoryTex
+  } else {
+    bankMap.value = blank
+  }
+}
+
+/** Sample Fire's eruption history from layer 2 of `bankMap` without adding a fragment texture binding (#685, #772). */
+export function bankHistorySample(uv: N): N {
+  return bankMap.sample(uv).depth(HISTORY_LAYER).level(float(0))
+}
+
+/** The currently bound bank/history array texture (for tests and diagnostics). */
+export function bankHistoryTexture(): THREE.Texture {
+  return bankMap.value as THREE.Texture
+}
+
 const published = { on: 0, dim: 1, light: new THREE.Vector3(0.2, 0.2, 0.2), look: { ...OFF } }
 const live = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 const groundA = new THREE.Vector4(), groundB = new THREE.Vector4()
@@ -517,6 +635,9 @@ const groundA = new THREE.Vector4(), groundB = new THREE.Vector4()
  */
 export function setBankLight(r: number, g: number, b: number): void { published.light.set(r, g, b) }
 export function bankLightNow(): Readonly<THREE.Vector3> { return published.light }
+
+/** 1 while the #685 local contact trial is on (lavaContact.ts). */
+const contactOn: N = live(0, () => (lavaContactLocal.value === true ? 1 : 0))
 
 /** 1 while a world with lava rivers, pools or a lake is drawn and lava.bankStyle is on. */
 export const bankOn: N = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: { backend?: unknown } }) => {
@@ -629,19 +750,24 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
  * light to add (the lava's glow on facing slopes and the fissures in the sintered contact).
  * With `bankOn` at 0 it returns what it was given and reads nothing.
  */
-export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N): { colour: N; roughness: N; light: N } {
+export function bankGround(
+  p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N,
+  /** #685 trial: how much glossier the ground is at (height over the local level, weight); 0 when not given. */
+  contactGloss?: (h: N, weight: N) => N,
+): { colour: N; roughness: N; light: N; contact: N } {
   // The crust's noise and plates are read where the seam shift puts them (seamShift.ts, #784).
   const pN = shadeAt(p)
-  // Share one guarded bankSample + away/above calculation across both scorch/sinter colour and emissive light.
+  // Share one guarded bankSample + away/height calculation across both scorch/sinter colour and emissive light.
   // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside the active look's maxBankReach.
+  // w is the height over the lava's level, signed (#685); every use below the contact clamps it at 0.
   const bankHit = Fn(() => {
     const out = vec4(-1, 0, 0, 0).toVar()
     If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
       const s = bankSample(p.xz, cameraDistance).toVar()
       If(s.x.lessThan(maxBankReach), () => {
-        const above = max(p.y.sub(s.w), 0).toVar()
-        const away = vec2(s.x, above.mul(0.6)).length()
-        out.assign(vec4(away, s.y, s.z, above))
+        const h = p.y.sub(s.w).toVar()
+        const away = vec2(s.x, max(h, 0).mul(0.6)).length()
+        out.assign(vec4(away, s.y, s.z, h))
       })
     })
     return out
@@ -654,6 +780,26 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     })
     return fade
   })().toVar()
+  // The #685 trial contact: (height over the local lava's level, weight, extra gloss), all 0 with the
+  // trial off. Mirrors lavaContact.ts contactWeight: gone CONTACT_LATERAL past the mapped edge, and
+  // below the level within CONTACT_UNDER under the lava or CONTACT_BELOW_REACH beside it.
+  const contact = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    If(contactOn.greaterThan(0.5).and(bankHit.x.greaterThanEqual(0)).and(bankHit.x.lessThan(CONTACT_LATERAL)), () => {
+      const away = bankHit.x, h = bankHit.w
+      const weight = invHermite(away, 0, 1 / CONTACT_LATERAL).mul(bankFade).toVar()
+      If(h.lessThan(0), () => {
+        const reach = mix(float(CONTACT_UNDER), float(CONTACT_BELOW_REACH), hermite(away, 0, 1))
+        weight.mulAssign(invHermite(h.negate().div(reach), 0, 1))
+      })
+      out.assign(vec3(h, weight, contactGloss ? contactGloss(h, weight) : float(0)))
+    })
+    return out
+  })().toVar()
+  // The trial's gloss goes on before the scorch, as the sea's does in the terrain's own roughness. It
+  // never takes the ground below CONTACT_GLOSS_FLOOR (the sea's own lowest, 0.52 - 0.12), and never
+  // touches ground already smoother than that (obsidian, glass), so it cannot go negative.
+  const roughIn: N = contactGloss ? max(float(roughness).sub(contact.z), min(float(roughness), CONTACT_GLOSS_FLOOR)) : roughness
   // (scorch share, sinter share, ash share, pitted) and the light, each a variable of the fragment stage.
   const shares = Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -694,15 +840,15 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
   const scorchSurface = (Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
-      return bankScorchF16({ colour: vec3(colour), roughness: float(roughness), shares })
+      return bankScorchF16({ colour: vec3(colour), roughness: float(roughIn), shares })
     }
-    const out = vec4(vec3(colour), float(roughness)).toVar()
+    const out = vec4(vec3(colour), float(roughIn)).toVar()
     If(shares.x.add(shares.y).greaterThan(0.001), () => {
       const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
       const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
       const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
       out.xyz.assign(mix(mix(vec3(colour), ashen, shares.x), crust, shares.y))
-      out.w.assign(mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y))
+      out.w.assign(mix(mix(float(roughIn), float(0.82), shares.x), float(0.55), shares.y))
     })
     return out
   })() as N).toVar()
@@ -713,13 +859,13 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     const out = vec3(0).toVar()
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
-      const above = bankHit.w
+      const above = max(bankHit.w, 0)
       const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t: N = away.mul(groundLookB.y).toVar()
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         if (useF16) {
-          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit, tIn: t, strength: groundLookB.x, fade }))
+          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength: groundLookB.x, fade }))
         } else {
           const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
           const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
@@ -755,6 +901,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     colour: scorched,
     roughness: scorchSurface.w,
     light,
+    contact,
   }
 }
 
@@ -768,6 +915,9 @@ export class LavaBankField {
   readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, this.texture, FAR_LAYER)
   private sources: BankSources = { strips: [], discs: [], worldSize: 0 }
   private lastGpuTex: unknown = null
+  private historySyncedVer = historySource === null ? historyVersion : -1
+  private historyDirty = false
+  private subWrites = false
   private readonly uploadDest = { texture: null as unknown, origin: { x: 0, y: 0, z: 0 } }
   private readonly uploadLayout = { offset: 0, bytesPerRow: FIELD_ROW_BYTES, rowsPerImage: FIELD_N }
   private readonly uploadSize = { width: FIELD_N, height: FIELD_N, depthOrArrayLayers: 1 }
@@ -779,7 +929,20 @@ export class LavaBankField {
     this.sources = sources
     this.near.clear(); this.far.clear()
   }
-  /** Flush only the modified toroidal strips straight into the WebGPU 2D-array texture. */
+  /** Sync layer 2 (Fire's eruption history, #685) whenever the loaded history changes. */
+  syncHistory(): void {
+    if (this.historySyncedVer === historyVersion) return
+    this.historySyncedVer = historyVersion
+    writeHistoryIntoLayer(this.texture.image.data as Uint16Array, FIELD_N, historySource?.texels ?? null, historySource?.n ?? 0)
+    if (this.subWrites) {
+      this.historyDirty = true
+    } else {
+      this.texture.addLayerUpdate(HISTORY_LAYER)
+      this.texture.needsUpdate = true
+      this.historyDirty = false
+    }
+  }
+  /** Flush only the modified toroidal strips (and layer 2 history when dirty) straight into the WebGPU 2D-array texture. */
   upload(renderer: { backend?: unknown }): void {
     const backend = renderer.backend as BankTexBackend | undefined
     const queue = backend?.isWebGPUBackend ? backend.device?.queue : undefined
@@ -789,28 +952,65 @@ export class LavaBankField {
     if (this.lastGpuTex && this.lastGpuTex !== gpuTex) {
       this.near.markFull()
       this.far.markFull()
+      this.historyDirty = true
     }
     this.lastGpuTex = gpuTex
+    this.subWrites = true
     this.near.flush(queue, gpuTex, this.uploadDest, this.uploadLayout, this.uploadSize, this.scratchRef)
     this.far.flush(queue, gpuTex, this.uploadDest, this.uploadLayout, this.uploadSize, this.scratchRef)
+    if (this.historyDirty) {
+      const layerLen = FIELD_N * FIELD_N * 4
+      const layerData = (this.texture.image.data as Uint16Array).subarray(HISTORY_LAYER * layerLen, (HISTORY_LAYER + 1) * layerLen)
+      this.uploadDest.texture = gpuTex
+      this.uploadDest.origin.x = 0; this.uploadDest.origin.y = 0; this.uploadDest.origin.z = HISTORY_LAYER
+      this.uploadLayout.offset = 0; this.uploadLayout.bytesPerRow = FIELD_ROW_BYTES; this.uploadLayout.rowsPerImage = FIELD_N
+      this.uploadSize.width = FIELD_N; this.uploadSize.height = FIELD_N; this.uploadSize.depthOrArrayLayers = 1
+      queue.writeTexture(this.uploadDest, layerData, this.uploadLayout, this.uploadSize)
+      this.historyDirty = false
+    }
   }
   /** Returns the texels written this call (0 on most frames). */
   update(cameraX: number, cameraZ: number, dim: number): number {
     const on = this.active && bankStyleNow() > 0
     published.on = on ? 1 : 0
     if (!on) {
-      if (bankMap.value === this.texture) bankMap.value = blank
+      if (activeBankField === this) activeBankField = null
+      if (bankMap.value === this.texture) {
+        if (historySource) {
+          standaloneHistoryTex ??= makeStandaloneHistoryTexture(historySource.texels, historySource.n)
+          bankMap.value = standaloneHistoryTex
+        } else {
+          bankMap.value = blank
+        }
+      }
       if (activeBankUpload === this.boundUpload) activeBankUpload = null
       return 0
     }
+    activeBankField = this
+    if (standaloneHistoryTex) {
+      const old = standaloneHistoryTex
+      standaloneHistoryTex = null
+      if (bankMap.value === old) bankMap.value = this.texture
+      old.dispose()
+    }
+    this.syncHistory()
     published.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
     bankLookNow(published.look)
     bankMap.value = this.texture
     activeBankUpload = this.boundUpload
-    return this.near.update(this.sources, cameraX, cameraZ) + this.far.update(this.sources, cameraX, cameraZ)
+    const local = lavaContactLocal.value === true
+    return this.near.update(this.sources, cameraX, cameraZ, local) + this.far.update(this.sources, cameraX, cameraZ, local)
   }
   dispose(): void {
-    if (bankMap.value === this.texture) bankMap.value = blank
+    if (activeBankField === this) activeBankField = null
+    if (bankMap.value === this.texture) {
+      if (historySource) {
+        standaloneHistoryTex ??= makeStandaloneHistoryTexture(historySource.texels, historySource.n)
+        bankMap.value = standaloneHistoryTex
+      } else {
+        bankMap.value = blank
+      }
+    }
     if (activeBankUpload === this.boundUpload) activeBankUpload = null
     published.on = 0
     this.texture.dispose()

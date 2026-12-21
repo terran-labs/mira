@@ -23,6 +23,7 @@ import { formatInt } from '../formatNumber'
  * (tests/ui/updates.test.ts); about.ts renders exactly what it returns.
  */
 import { bareVersion, compareVersions, isNewer } from './version'
+import { weekKey, weekLabel, type WeeklyVideo, type WeeklyVideos } from './video'
 
 /** A merged change inside a release: a commit, or a pull request if the repository adopts them. */
 export interface Change { title: string; commit?: string; pr?: number }
@@ -179,6 +180,8 @@ export interface DayEntry {
   isNew: boolean
   expanded: boolean
   releases: ReleaseEntry[]
+  /** Present on the newest day of a Pacific week that carries a weekly YouTube video (#536). */
+  video?: WeeklyVideo
 }
 
 export interface UpdatesPlan { days: DayEntry[]; empty: string | null }
@@ -228,7 +231,12 @@ function entry(release: Release, dayKey: string, running: string | null, open: b
  * The whole view: one entry per Pacific day, newest first, the newest day expanded with its
  * newest release open. `running` is this build's version (null on a dev build).
  */
-export function planUpdates(releases: readonly Release[], running: string | null, summaries: DaySummaries = {}): UpdatesPlan {
+export function planUpdates(
+  releases: readonly Release[],
+  running: string | null,
+  summaries: DaySummaries = {},
+  videos: WeeklyVideos = {},
+): UpdatesPlan {
   const byDay = new Map<string, { day: NonNullable<ReturnType<typeof versionDay>>; releases: Release[] }>()
   const versions = new Map<string, Release>()
   for (const release of releases) {
@@ -244,11 +252,20 @@ export function planUpdates(releases: readonly Release[], running: string | null
   const groups = [...byDay.values()].sort((a, b) => (a.day.key < b.day.key ? 1 : -1))
   if (!groups.length) return { days: [], empty: EMPTY_LINE }
   const newestYear = groups[0].day.year
+  const assignedWeeks = new Set<string>()
   const days = groups.map((group, index): DayEntry => {
     const list = [...group.releases].sort((a, b) => compareVersions(b.version, a.version))
     const releaseEntries = list.map((r, i) => entry(r, group.day.key, running, index === 0 && i === 0))
     const n = list.length
-    return {
+    const week = weekKey(group.day.key)
+    let video: WeeklyVideo | undefined
+    if (week && !assignedWeeks.has(week) && Object.hasOwn(videos, week)) {
+      assignedWeeks.add(week)
+      const spec = videos[week]
+      const label = weekLabel(week, newestYear)
+      video = { week, id: spec.id, label, title: spec.title || label }
+    }
+    const dayEntry: DayEntry = {
       key: group.day.key,
       label: `${group.day.day} ${MONTHS[group.day.month - 1]}${group.day.year === newestYear ? '' : ` ${group.day.year}`}`,
       summary: summaries[group.day.key] || daySummary(list),
@@ -258,6 +275,8 @@ export function planUpdates(releases: readonly Release[], running: string | null
       expanded: index === 0,
       releases: releaseEntries,
     }
+    if (video) dayEntry.video = video
+    return dayEntry
   })
   return { days, empty: null }
 }
@@ -295,20 +314,27 @@ export class DayPager {
   /** The older history file still to fetch, or null once fetched (or when there is none). */
   older: string | null
   shown: number
-  constructor(recent: readonly Release[], older: string | null, private readonly running: string | null, private summaries: DaySummaries = {}) {
+  constructor(
+    recent: readonly Release[],
+    older: string | null,
+    private readonly running: string | null,
+    private summaries: DaySummaries = {},
+    private videos: WeeklyVideos = {},
+  ) {
     this.releases = [...recent]; this.older = older
     this.shown = this.days().length
   }
   /** Every day that may be shown now, newest first (complete days only while more history waits). */
   days(): DayEntry[] {
-    if (!this.cachedDays) this.cachedDays = completeDays(planUpdates(this.releases, this.running, this.summaries).days, this.older !== null)
+    if (!this.cachedDays) this.cachedDays = completeDays(planUpdates(this.releases, this.running, this.summaries, this.videos).days, this.older !== null)
     return this.cachedDays
   }
   /** The next press needs the older file first. */
   get needsOlder(): boolean { return this.shown >= this.days().length && this.older !== null }
   /** The older releases arrived: merge them; the file is not fetched again. */
-  addOlder(past: readonly Release[], summaries: DaySummaries = {}): void {
+  addOlder(past: readonly Release[], summaries: DaySummaries = {}, videos: WeeklyVideos = {}): void {
     this.summaries = { ...summaries, ...this.summaries }
+    this.videos = { ...videos, ...this.videos }
     this.releases = parseFeed({ releases: [...this.releases, ...past] }); this.older = null; this.cachedDays = null
   }
   /** The next DAY_STEP days, closed, and marks them shown. */

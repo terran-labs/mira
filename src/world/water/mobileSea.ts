@@ -21,7 +21,7 @@ import {
 } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopWeight0, currentSeaDetailSnapshot, detailHeight, detailOn,
-  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, visual,
 } from './seaDetail'
 import {
   waterChop, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
@@ -434,6 +434,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     return out.set(lowSunBoost * sunAbove * 0.65, alongExp, sunMax, 1 / sunMax)
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
+  // Terms the same for every pixel, worked out once a frame here instead of per pixel (#743): x the whitecap wind
+  // gate, y the rough-sea cap (with x), z the rolling foam's wind gain, w daylight on the sun's highlight.
+  const smooth01 = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
+  const uniformTermsVec = new THREE.Vector4()
+  const uniformTerms = uniform(uniformTermsVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const w = currentSeaDetailSnapshot().windStrength
+    const windCap = smooth01(0.22, 0.22 + 0.66, w)
+    return uniformTermsVec.set(windCap, smooth01(0.45, 0.45 + 1.55, ampTotal.value * 2) * windCap, 0.35 + w * 0.45, smooth01(0, 0.08, sunDir.value.y))
+  })
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
@@ -545,7 +554,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const sharedNoise = float(0).toVar()
     const hasChop = resolved(CHOP[0][0]).greaterThan(0.001).toConst()
     const nearShore = frontFacing.and(depth.lessThan(3.6)).and(depth.greaterThan(-0.25))
-    const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66).toConst()
+    const windCap = uniformTerms.x
     const crestN = crest.mul(invAmpTotal).mul(shoalHere).toConst()
     const capCrest = hermite(crestN, capParams.x, capParams.y).toConst()
     const mayCap = frontFacing.and(uIsSea).and(windCap.mul(capCrest).greaterThan(0.001))
@@ -615,16 +624,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     // Flowing river ripples (skipped on sea/still pixels).
     If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
-      const active = float(1).sub(settle).mul(nearR).toConst()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
-      If(active.greaterThan(0.001), () => {
-        const along = riverUv.y.sub(time.mul(flowSpeed)).toConst()
-        const q = vec3(riverUv.x.mul(0.6), along.mul(0.35), time.mul(0.6)).toConst()
+      If(float(1).sub(settle).mul(nearR).greaterThan(0.001), () => {
+        const q = vec3(riverUv.x.mul(0.6), riverUv.y.sub(time.mul(flowSpeed)).mul(0.35), time.mul(0.6)).toConst()
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
       })
-      const rippleGain = float(0.18).add(steep.mul(0.6)).mul(float(1).sub(settle)).toConst()
-      const sMag = rippleGain.mul(nearR).toConst()
+      const sMag = float(0.18).add(steep.mul(0.6)).mul(float(1).sub(settle)).mul(nearR).toConst()
       const wKeep = resolved(2.5).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
@@ -652,7 +658,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
       const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
       const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
-      const shoreClear = mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y).toConst()
+      const shoreClear = mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y)
 
       const foam = float(0).toVar()
       If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
@@ -663,14 +669,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         foam.assign(shoreBand.mul(shoreBand).mul(broken).mul(shoreFoam).mul(mix(float(0.8), float(1), waterModeU.x)))
         If(uIsSea.and(depth.lessThan(2.6)).and(breakup.greaterThan(0.35)), () => {
           const lines = smoothstep(0.76, 0.98, sin(depth.add(breakup.mul(1.2)).mul(1.7).add(seaFoamPhase.y)))
-          const roll = lines.mul(invHermite(depth, 0.5, 1 / 2.1)).mul(hermite(depth, 0.12, 1 / 0.35)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
+          const roll = lines.mul(invHermite(depth, 0.5, 1 / 2.1)).mul(hermite(depth, 0.12, 1 / 0.35)).mul(hermite(breakup, 0.35, 2.5)).mul(uniformTerms.z)
           // Sierra V4's shallow roll obeys the same shore foam control as its shore band.
           foam.assign(max(foam, glacialGravel ? roll.mul(mix(float(1), shoreFoam, glacialGravel)) : roll))
         })
         foam.mulAssign(detailShare)
       })
       If(mayCap, () => {
-        const roughCap = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
+        const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
         foam.assign(max(foam, capCrest.mul(max(roughCap, hermite(slopeSq.sqrt(), 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(visual.min(1.2))))
       })
@@ -748,7 +754,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
       const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
-      const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough)).toConst()
+      const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
       const envSpec = vec3(0).toVar()
       const ambientSky = vec3(0).toVar()
       If(envReadyU.greaterThan(0.5), () => {
@@ -781,7 +787,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const bodyWithGravel = calm && glacialGravel ? calm.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
         : clearLook ? clearLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
       const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
-      const dayAt = smoothstep(0, 0.08, sunDir.y)
+      const dayAt = uniformTerms.w
       // Add only resolved fine slopes to the existing swell normal. As with the cube
       // reflection, that variance now lives in the normal instead of the GGX roughness.
       const resolvedGlint = glacialGravel && lakeRipple

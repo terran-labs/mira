@@ -14,6 +14,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { Grottos } from '../../src/world/terrain/Grottos'
 import { LavaBankRocks } from '../../src/world/terrain/LavaBankRocks'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
+import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { Underwater } from '../../src/world/water/underwater'
@@ -189,6 +190,19 @@ describe('Mobile cave and lava-bank shadows and vehicle trail fog', () => {
       } finally {
         batch.dispose()
       }
+    }
+    // Tyre marks keep fog off: they multiply the ground beneath, which already carries the air (#743).
+    const marks = new RibbonBatch(32, tyreMarkAlpha, false, 1)
+    try {
+      const mat = marks.mesh.material as THREE.MeshBasicNodeMaterial
+      expect(mat.name).toBe('vehicle-skid-marks')
+      expect(mat.fog).toBe(false)
+      for (const [lang, f16] of [['wgsl', true], ['wgsl', false], ['glsl', false]] as const) {
+        const st = buildWithShadowFogEnv(marks.mesh, lang, f16)
+        expect(shaderScopeErrors(st.vertex, st.fragment, lang)).toEqual([])
+      }
+    } finally {
+      marks.dispose()
     }
   })
 })

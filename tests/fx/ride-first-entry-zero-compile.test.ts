@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params, type ParamValue } from '../../shared/params'
 import { presetFor, qualityProfile } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
-import { RideHullOverlayPass } from '../../src/fx/post/rideHullOverlay'
+import { RideHullOverlayPass, disposeSharedRideHullFallback, warmRideHullDirectFallback } from '../../src/fx/post/rideHullOverlay'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { RIDE_HULL_LAYER, resetRideOverlayState, rideOverlayState } from '../../src/vehicles/effects/rideOverlayState'
 import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
@@ -327,6 +327,64 @@ describe('Ride first-entry zero-compile invariants (#782)', () => {
       detachShowroom()
       glowMesh.geometry.dispose()
       glowSrc.dispose()
+    }
+  })
+
+  it('inlines Ride fade on transparent showroom PBR materials (Jet ribbon windows) and warms direct ?post=off fallback behind cover (#749)', () => {
+    const root = new THREE.Group()
+    const ribbonGlassSrc = new THREE.MeshPhysicalMaterial({
+      color: 0x98c9de, metalness: 0.1, roughness: 0.04, clearcoat: 1,
+      transparent: true, opacity: 0.115, depthWrite: false,
+    })
+    const ribbonMesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.2), ribbonGlassSrc)
+    ribbonMesh.name = 'Jet ribbon windows'
+    root.add(ribbonMesh)
+
+    setParam('gfx.vehicleShading', 2)
+    const detachShowroom = applyShowroom(root, () => {})
+    const look = new RideVehicleLook()
+    const renderer = makeMockWebGPURenderer(1280, 720)
+    const quadSpy = vi.spyOn(THREE.QuadMesh.prototype, 'render').mockImplementation(() => {})
+    try {
+      const mat = ribbonMesh.material as THREE.Material
+      expect(mat.userData.rideFadeInline).toBe(true)
+
+      look.select({ object: root, colors: { accent: 0x33aaff, body: 0x222222 } })
+      expect(Array.from(look.precompileMeshes())).toHaveLength(0)
+
+      look.apply(80)
+      expect(ribbonMesh.material).toBe(mat)
+      expect(ribbonMesh.userData.rideFade).toBeInstanceOf(THREE.Vector3)
+      look.restore()
+
+      for (const [Builder, lang] of [[THREE.WGSLNodeBuilder, 'wgsl'], [THREE.GLSLNodeBuilder, 'glsl']] as const) {
+        const st = buildStages(ribbonMesh, Builder)
+        expect(shaderScopeErrors(st.vertex, st.fragment, lang), `transparent showroom inlineRideFade (${lang})`).toEqual([])
+      }
+
+      quadSpy.mockClear()
+      warmRideHullDirectFallback(renderer)
+      expect(quadSpy).toHaveBeenCalledTimes(1)
+
+      // Regression guard (#749): dummyDepth must stay bound to a single-sample RenderTarget
+      // (samples === 0) so warming directly on an MSAA WebGPU canvas compiles texture_depth_2d
+      // (sampleCount 1) matching ride-hull-depth instead of texture_depth_multisampled_2d.
+      const pass = new RideHullOverlayPass()
+      try {
+        const dummyDepth = pass.uniforms.depthTex.value as THREE.DepthTexture & {
+          renderTarget: THREE.RenderTarget | null
+        }
+        expect(dummyDepth.renderTarget).not.toBeNull()
+        expect(dummyDepth.renderTarget!.samples).toBe(0)
+      } finally {
+        pass.dispose()
+      }
+    } finally {
+      disposeSharedRideHullFallback()
+      look.dispose()
+      detachShowroom()
+      ribbonMesh.geometry.dispose()
+      ribbonGlassSrc.dispose()
     }
   })
 })

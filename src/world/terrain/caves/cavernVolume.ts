@@ -191,7 +191,8 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   // which the margin alone cut open (#762). Narrow tunnels (half under 7 m) are unchanged.
   let s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN + Math.max(0, c.tunnelHalf + 2 - VOLUME_MARGIN)
   const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25) + VOLUME_MARGIN
-  let t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
+  const tailT = centreline(c, endS)
+  let t0 = Math.min(0, c.bend, tailT) - reachT, t1 = Math.max(0, c.bend, tailT) + reachT
   let maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
   for (const b of c.branches ?? []) {
     const eS = b.startS + b.dirS * b.length

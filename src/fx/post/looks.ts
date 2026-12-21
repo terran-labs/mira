@@ -3,6 +3,7 @@
  * planet grade before the player's contrast, saturation and warmth adjustments.
  */
 import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
+import { marsForwardShare, marsSkyActive } from '../../world/sky/marsSky'
 
 export type RGB = [number, number, number]
 
@@ -34,8 +35,60 @@ export const BIOME_LOOKS: Record<RecipeId, Look> = {
   badlands: { gain: [1.06, 0.985, 0.94], lift: [0.018, 0.007, 0.003], contrast: 0.19, saturation: 1.07 },
   moon: { gain: [1.01, 1.01, 1.01], lift: [0.012, 0.012, 0.012], contrast: 0.16, saturation: 0.95 },
   swamp: { gain: [0.975, 1.04, 0.965], lift: [0.004, 0.017, 0.009], contrast: 0.16, saturation: 1.08 },
-  // Ares IV: warm and dusty, but with the blue channel left nearly whole so its blue sunsets stay blue.
-  ares: { gain: [1.06, 1.0, 0.975], lift: [0.014, 0.008, 0.004], contrast: 0.3, saturation: 1.06 },
+  // Ares IV: dusty shadow warmth on the regolith with neutral-cool highlight gain and restrained
+  // contrast so the Martian blue sunset halo stays vividly blue through tone mapping (#493).
+  ares: { gain: [1.015, 1.0, 1.02], lift: [0.014, 0.008, 0.004], contrast: 0.16, saturation: 1.1 },
+}
+
+/**
+ * Display-space cool highlight chroma preservation for Martian low-sun halos (#493).
+ * ACES and AgX both compress bright cool-blue sky highlights toward neutral white; restoring
+ * chromaticity from the pixel's own pre-tonemap linear HDR blue dominance keeps the cerulean
+ * sunset halo vivid without shifting the white solar disc, butterscotch outer sky, or dark caves.
+ */
+export const BLUE_HALO_RESTORE = 0.78
+export const BLUE_HALO_DOM_LO = 0.08
+export const BLUE_HALO_DOM_HI = 0.48
+export const BLUE_HALO_LUM_LO = 0.22
+export const BLUE_HALO_LUM_HI = 0.72
+
+/** Active strictly on Mars (look 9, sky.marsRealism on) as the sun sinks toward sunset/dawn; 0 elsewhere. */
+export function blueHaloPreserveStrength(terrainLook: unknown, marsRealism: number, sunY: number): number {
+  if (!marsSkyActive(Number(terrainLook ?? -1), marsRealism)) return 0
+  return marsForwardShare(sunY, 0, 1)
+}
+
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
+const smooth = (lo: number, hi: number, x: number): number => {
+  const t = clamp01((x - lo) / (hi - lo))
+  return t * t * (3 - 2 * t)
+}
+
+/** CPU mirror of the PostChain blue-halo highlight chroma restoration (#493). */
+export function preserveBlueHaloCpu(display: RGB, hdr: RGB, strength: number): RGB {
+  if (!(strength > 0.001)) return [display[0], display[1], display[2]]
+  const hr = Math.max(0, Number.isFinite(hdr[0]) ? hdr[0] : 0)
+  const hg = Math.max(0, Number.isFinite(hdr[1]) ? hdr[1] : 0)
+  const hb = Math.max(0, Number.isFinite(hdr[2]) ? hdr[2] : 0)
+  const hdrMax = Math.max(hr, hg, hb, 1e-4)
+  const blueDom = clamp01((hb - hr) / hdrMax)
+  const coolMask = smooth(BLUE_HALO_DOM_LO, BLUE_HALO_DOM_HI, blueDom)
+  const dr = clamp01(display[0]), dg = clamp01(display[1]), db = clamp01(display[2])
+  const lum = 0.2126 * dr + 0.7152 * dg + 0.0722 * db
+  const shoulder = smooth(BLUE_HALO_LUM_LO, BLUE_HALO_LUM_HI, lum)
+  const w = clamp01(strength) * coolMask * shoulder * BLUE_HALO_RESTORE
+  if (!(w > 1e-5)) return [dr, dg, db]
+  const invMax = 1 / hdrMax
+  const hueR = Math.sqrt(clamp01(hr * invMax))
+  const hueG = Math.sqrt(clamp01(hg * invMax))
+  const hueB = Math.sqrt(clamp01(hb * invMax))
+  const hueLum = Math.max(0.2126 * hueR + 0.7152 * hueG + 0.0722 * hueB, 1e-4)
+  const scale = lum / hueLum
+  return [
+    dr + (clamp01(hueR * scale) - dr) * w,
+    dg + (clamp01(hueG * scale) - dg) * w,
+    db + (clamp01(hueB * scale) - db) * w,
+  ]
 }
 
 /** terrain.kind: 0 volcanic, 1 desert, 2 alpine (src/world/planets.ts). */

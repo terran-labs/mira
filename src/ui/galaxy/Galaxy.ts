@@ -57,7 +57,9 @@ import { resonantOrbit, resonantTurns, spreadPhases } from './resonance'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
-import { LOBBY_QUALITY_PARAM_IDS, type LobbyQualityPolicy } from './lobbyQuality'
+import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
+import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
+import type { PlanetRelief } from '../../world/planetMap'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
 import { TwinRenderer } from './twinRenderer'
 
@@ -1310,7 +1312,11 @@ export function lobbyOrbitTransform(places: readonly OrbitPlace[], view: ReturnT
   const sunDepth = Math.max(0.001, -dot(view.eye, view.forward))
   const sunSlope = -dot(view.eye, view.up) / sunDepth, sunSlopeX = -dot(view.eye, view.right) / sunDepth
   let horizontal = 1
-  if (squeezeWidth !== undefined) {
+  // The squeeze fits the orbits round the Sun. With the Sun beside or behind the camera (flying to a
+  // world, or its close view) its clamped depth would make the slope, the Sun's screen x and the
+  // squeeze meaningless and throw every planet thousands of screens sideways: no squeeze there.
+  const sunAhead = -dot(view.eye, view.forward), eyeReach = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
+  if (squeezeWidth !== undefined && sunAhead > 0.2 * eyeReach) {
     const half = Math.min(hostWidth, hostHeight) / 2
     const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
     const scale = framing[2]
@@ -2036,6 +2042,8 @@ float airGlow(float sunFacing, float depth) {
   // Cap the extra light separately so the lift stays modest on thick atmospheres.
   return mix(0.022, 0.70, smoothstep(-0.18, 0.34, sunFacing)) * min(depth, 1.5) + daylight * min(depth, 1.0);
 }
+// Planet skylines and cloud tufts on the largest worlds (planetRelief.ts, #747).
+${reliefGlsl(String(TILT))}
 #endif
 void main() {
   float minSide = min(uSize.x, uSize.y);
@@ -2093,7 +2101,13 @@ void main() {
       float missSq = r * r - disc;
       markLimbClear = min(markLimbClear, smoothstep(r * r, r * r * ${(LOBBY_MARK_LIMB_FEATHER ** 2).toFixed(2)}, missSq));
     }
-    if (disc > 0.0) { float t = -b - sqrt(disc); if (t > 0.0 && t < nearest) { nearest = t; found = i; normal = normalize(oc + ray * t); } }
+#ifndef MARK_ONLY
+    // A marched world (planetRelief.ts) is resolved after this loop, against its real skyline.
+    bool marched = i == uReliefIdx.x || i == uReliefIdx.y;
+#else
+    bool marched = false;
+#endif
+    if (disc > 0.0) { if (!marched) { float t = -b - sqrt(disc); if (t > 0.0 && t < nearest) { nearest = t; found = i; normal = normalize(oc + ray * t); } } }
 #ifndef MARK_ONLY
     else if (b < 0.0 && uAir[i].w > 0.0) {
       // Just outside the limb: a thin shell of air, brighter toward the sun.
@@ -2117,6 +2131,57 @@ void main() {
     }
 #endif
   }
+#ifndef MARK_ONLY
+  // The marched worlds: ground at its real height and cloud tufts above it, nearest first. shadeN lights the
+  // ground; normal stays the direction from the centre, which places the map.
+  vec3 shadeN = normal;
+  vec3 tuftColour = vec3(0.0); float tuftAlpha = 0.0, tuftT = 1e9, tuftShadow = 0.0, deckFade = 0.0;
+  // How high the marched ground stands above the sphere, as a share of its displacement (0 on the fast path).
+  float groundLift = 0.0;
+  for (int s = 0; s < 2; s++) {
+    int i = s == 0 ? uReliefIdx.x : uReliefIdx.y;
+    if (i < 0 || i >= uCount) continue;
+    if (uOnly >= 0 && i != uOnly) continue;
+    float A = s == 0 ? uReliefShape.x : uReliefShape.z, C = s == 0 ? uReliefShape.y : uReliefShape.w;
+    float cs = s == 0 ? uReliefFade.y : uReliefFade.w;
+    mat3 B = bodyBasis(i);
+    vec4 m = reliefMarch(i, B, uEye, ray, A, C);
+    vec3 c0 = uWorld[i].xyz, L = normalize(-c0);
+    if (m.x > 0.0 && m.x < nearest) {
+      nearest = m.x; found = i;
+      vec3 d = normalize(uEye + ray * m.x - c0);
+      normal = d; shadeN = A > 0.0 ? reliefNormal(i, B, d, ray, A, m.w) : d;
+      tuftShadow = 0.0; deckFade = cs;
+      groundLift = A > 0.0 ? clamp((length(uEye + ray * m.x - c0) - uWorld[i].w) / A, 0.0, 1.0) : 0.0;
+      // The tufts' shadows on the ground, cast along the sun from the band above.
+      float mu = dot(d, L);
+      if (C > 0.0 && cs > 0.0 && mu > -0.05) {
+        vec3 sunT = L - d * mu;
+        vec3 ds = normalize(d + sunT * ((0.55 * A + 0.7 * C) / uWorld[i].w) / max(mu, 0.2));
+        tuftShadow = 0.35 * tuftField(i, B, ds) * cs;
+      }
+    }
+    if (m.y > 0.0 && m.y < tuftT) {
+      // A tuft: its edge broken by fine detail found only here, its opacity rising gradually with density (thin
+      // cloud shows the ground), lit over the curve and shaded by the cloud between it and the sun, with a
+      // bright rim where it is thin.
+      vec3 dt = normalize(uEye + ray * m.y - c0);
+      float mu = dot(dt, L), dayT = clamp((mu + 0.1) / 1.1, 0.0, 1.0);
+      float fine = tuftDetail(i, B, dt);
+      float dens = max(m.z * (0.7 + 0.6 * fine) - 0.08, 0.0);
+      float thSun = tuftField(i, B, normalize(dt + (L - dt * mu) * 0.04));
+      float self = exp(-max(thSun - m.z * 0.5, 0.0) * 2.4);
+      float rim = (1.0 - clamp(dens * 1.6, 0.0, 1.0)) * dayT;
+      vec3 albedo = mix(uCloud[i], vec3(1.0), 0.3);
+      // At night a tuft takes the same fill as the cloud deck (its lift is 1: cloud is bright).
+      float tuftFacing = 0.3 + 0.7 * clamp(dot(dt, -ray), 0.0, 1.0);
+      tuftColour = albedo * (0.08 + 1.1 * dayT * self * (0.85 + 0.3 * fine) + 0.3 * rim)
+        + albedo * vec3(0.72, 0.82, 1.0) * uNight * 0.175 * tuftFacing * (1.0 - dayT);
+      tuftAlpha = (1.0 - exp(-dens * 3.2)) * 0.95 * cs;
+      tuftT = m.y;
+    }
+  }
+#endif
   // The sun at the centre, as a light in the sky: core, bloom and haze by angle from it.
   vec3 sunP = toScreen(vec3(0.0));
   vec2 toSun = q * 0.5 - sunP.xy * 0.5;
@@ -2299,11 +2364,14 @@ void main() {
       float f = fbm(g * 3.2 + vec3(uTime * 0.02, 0.0, uTime * 0.013) + 9.0 + uKind[found].w);
       // Thin cloud on a clear world, a mottled, still translucent deck on a murky one.
       cloud = smoothstep(0.66 - cover * 0.32, 0.8 - cover * 0.3, f) * min(0.8, 0.35 + cover * 0.7) * mix(1.0, uAmbience, 0.5);
+      // On a marched world the tufts carry the cloud: the flat deck gives way as they come in.
+      cloud *= 1.0 - deckFade;
     }
     // Light. With air the terminator is a soft band; on an airless world it is a hard edge.
-    float facing = dot(normal, light), soft = 0.06 * min(airOf.w, 1.5);
+    float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5);
     float day = clamp((facing + soft) / (1.0 + soft), 0.0, 1.0);
     day = airOf.w > 0.0 ? pow(day, 0.85) : hermite(facing, -0.01, 25.0) * max(facing, 0.0);
+    day *= 1.0 - tuftShadow;
     // The night side (lobby.nightSide): a soft cool fill from the camera's side, strongest where
     // the surface faces the viewer, as starlight and light off the rest of the system would give,
     // and a terminator a little wider, fading into the dark. Only where the sun does not reach,
@@ -2319,7 +2387,7 @@ void main() {
     float glint = 0.0;
     if (facing > 0.0 && shine > 0.001) {
       vec3 halfway = normalize(light - ray);
-      glint = pow(max(dot(normal, halfway), 0.0), mix(40.0, 140.0, look.y)) * shine;
+      glint = pow(max(dot(shadeN, halfway), 0.0), mix(40.0, 140.0, look.y)) * shine;
     }
     // A little fill, so a world seen from its night side is still a world and not a hole.
     vec3 ground = surface * (0.06 + 1.06 * day) + vec3(1.0, 0.96, 0.88) * glint * (1.0 - cloud);
@@ -2354,7 +2422,9 @@ void main() {
     }
     if (airOf.w > 0.0) {
       float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
-      world += airOf.rgb * (airEdge * airEdge * airEdge) * airGlow(facing, airOf.w);
+      // A peak standing above the limb has only the air in front of it, not the whole path the halo behind it
+      // takes: half the glow, so the skyline reads dark against the bright air. Sea and the fast path keep it all.
+      world += airOf.rgb * (airEdge * airEdge * airEdge) * (1.0 - 0.5 * smoothstep(0.05, 0.6, groundLift)) * airGlow(facing, airOf.w);
     }
     // The air of a nearer world, where its limb crosses this one: not cut off at this disc.
     if (haloNear < nearest) world += haloFront;
@@ -2378,6 +2448,8 @@ void main() {
     c += sky * hermite(sunDistance, 0.08, 1.0 / 0.42) * uReveal.z + haloTint * uWorlds;
     if (trace > 0.0 && uOnly < 0) { orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * uOrbitLine * (1.0 - uDive) * uWorlds; c += orbitLines; }
   }
+  // Cloud tufts in front of whatever lies behind them: translucent over the sky, another world or their own ground.
+  if (tuftAlpha > 0.0 && tuftT < nearest) c = mix(c, tuftColour, tuftAlpha * uWorlds);
 #endif
   vec3 markColour = vec3(0.0); float markCover = 0.0;
   // The wordmark in space: hidden by any world nearer than it, and over everything farther.
@@ -2644,7 +2716,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2817,7 +2889,19 @@ export class Galaxy {
   private twinsVisible = false
   private uniforms: Record<string, WebGLUniformLocation | null> = {}
   /** Painted maps keyed by world, recipe, seed, snapshot and size; kept across context loss. */
-  private readonly maps = new Map<string, { data: Uint8ClampedArray; width: number; height: number; site: Vec; paintedAt: number; alignment?: { scale: number; tilt: number; rotation: number[] } }>()
+  private readonly maps = new Map<string, { data: Uint8ClampedArray; width: number; height: number; site: Vec; paintedAt: number; alignment?: { scale: number; tilt: number; rotation: number[] }; relief?: PlanetRelief }>()
+  /** Height maps for the marched worlds (planetRelief.ts): an R8 array with mips on unit 3, the chosen world's on unit 4. Made when first wanted. */
+  private reliefArray: WebGLTexture | null = null
+  private reliefClose: WebGLTexture | null = null
+  /** Which colour map each relief layer belongs to, and the close one: relief is used only while they match. */
+  private reliefLayers: (string | undefined)[] = []
+  private reliefCloseKey?: string
+  private reliefCloseIndex = -1
+  private reliefFrame: ReliefFrame = NO_RELIEF
+  /** The job the worker is painting now (shifted off the queue), so a request for it is not queued again. */
+  private paintingJob?: { key: string; relief: boolean }
+  /** Maps whose worker reply came without usable relief though it was asked for: never asked again. */
+  private readonly reliefRefused = new Set<string>()
   /** Which small map each texture array layer holds, and which map the close texture holds. */
   private layers: (string | undefined)[] = []
   private closeKey?: string
@@ -2831,7 +2915,7 @@ export class Galaxy {
   private target2: WebGLTexture | null = null
   private close: WebGLTexture | null = null
   private worker: Worker | null = null
-  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue> }[] = []
+  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; relief?: boolean }[] = []
   private painting = false
   private frame = 0
   private last = 0
@@ -2896,6 +2980,8 @@ export class Galaxy {
   /** The view's turn and tilt under the finger: see SWING. this.yaw and this.pitch are what is shown. */
   private swingYaw: SwingAxis = { aim: 0.6, aimSpeed: 0, view: 0.6, viewSpeed: 0 }
   /** The squeeze width the last frame drew with (lobbyOrbitTransform), for the selected view's heading choice. */
+  /** How much of the width squeeze is drawn: 1 over the system, 0 flying to or looking at a world. */
+  private squeezeShare = 1
   private drawnSqueezeWidth: number | undefined = undefined
   /** The display orbit clock at the last swing, so the selected view turns by its signed change. */
   private followClock: number | null = null
@@ -3048,7 +3134,7 @@ export class Galaxy {
     const overrides = Object.fromEntries(Object.entries(values).sort(([a], [b]) => a.localeCompare(b)))
     Object.assign(world, { recipe, seed, overrides, forming: false, glow: overrides['world.seaKind'] === 0, mapVariant: `saved:${identity}:${JSON.stringify(overrides)}` })
     const keys = [this.mapKey(world, SMALL), this.mapKey(world, CLOSE)]
-    this.savedTarget = true; this.layers[index] = ''; this.closeIndex = -1; this.wake = 2
+    this.savedTarget = true; this.layers[index] = ''; this.reliefLayers[index] = ''; this.closeIndex = -1; this.reliefCloseIndex = -1; this.wake = 2
     this.request(world, SMALL, true); this.request(world, CLOSE, true)
     let restored = false
     return () => {
@@ -3058,8 +3144,9 @@ export class Galaxy {
       Object.assign(world, original)
       for (let i = this.queue.length - 1; i >= 0; i--) if (keys.includes(this.queue[i].key)) this.queue.splice(i, 1)
       for (const key of keys) this.maps.delete(key)
-      this.layers[index] = ''; this.closeIndex = -1
+      this.layers[index] = ''; this.reliefLayers[index] = ''; this.closeIndex = -1; this.reliefCloseIndex = -1
       if (this.closeKey && keys.includes(this.closeKey)) this.closeKey = ''
+      if (this.reliefCloseKey && keys.includes(this.reliefCloseKey)) this.reliefCloseKey = ''
       this.savedTarget = false; this.home()
       if (this.active) this.request(world, SMALL, true)
     }
@@ -3467,6 +3554,9 @@ export class Galaxy {
       gl.activeTexture(gl.TEXTURE1); this.close = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.close)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); linear(gl.TEXTURE_2D)
       gl.uniform1i(this.uniforms.uMaps, 0); gl.uniform1i(this.uniforms.uClose, 1)
+      // Relief heights on units 3 and 4 (made when first wanted); nothing samples them until then.
+      gl.uniform1i(this.uniforms.uReliefMaps, 3); gl.uniform1i(this.uniforms.uReliefClose, 4)
+      this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF
       // The wordmark's field has its own unit; a sampler left on unit 0 would clash with the maps.
       gl.uniform1i(this.uniforms.uField, FIELD_UNIT)
       this.layers = []; this.closeKey = undefined; this.closeIndex = -1
@@ -3616,7 +3706,7 @@ export class Galaxy {
     this.markOverlay?.remove(); this.markOverlay = null
     this.markCrisp?.dispose(); this.markCrisp = null
     cancelAnimationFrame(this.frame); this.worker?.terminate(); this.worker = null; this.queue.length = 0; this.painting = false
-    this.array = this.close = null; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
+    this.array = this.close = null; this.paintingJob = undefined; this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
   }
   /** Each world's small map, painted off the main thread, one after another. */
@@ -3624,10 +3714,21 @@ export class Galaxy {
     for (const world of this.options.worlds.slice(0, MAX)) if (!world.forming) this.request(world, SMALL)
   }
   /** Ask for a map. `first` jumps the queue: the world being flown to. */
+  /** Whether relief heights are wanted now: only while the lobby's tier marches any world. */
+  private reliefWanted(): boolean { return (this.options.quality?.()?.relief.worlds ?? 0) > 0 }
   private request(world: GalaxyWorld, size: readonly [number, number], first = false): void {
-    const key = this.mapKey(world, size)
-    if (this.maps.has(key) || this.queue.some(job => job.key === key)) return
-    const job = { key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides }
+    const key = this.mapKey(world, size), relief = this.reliefWanted()
+    const have = this.maps.get(key)
+    // A map already painted stays; it is painted again only to add relief it lacks (once: a reply without usable
+    // relief is not asked for again), keeping the old one meanwhile.
+    if (have && (have.relief || !relief || this.reliefRefused.has(key))) return
+    // The job being painted now covers this request, unless it was asked without relief that is now wanted:
+    // then one relief job waits in the queue behind it, and the find below keeps it single.
+    const painting = this.paintingJob
+    if (painting && painting.key === key && (painting.relief || !relief)) return
+    const queued = this.queue.find(job => job.key === key)
+    if (queued) { if (relief) queued.relief = true; return }
+    const job = { kind: 'planetMap' as const, key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
     if (first) this.queue.unshift(job); else this.queue.push(job)
     this.next()
   }
@@ -3637,17 +3738,24 @@ export class Galaxy {
     if (!job) { this.worker?.terminate(); this.worker = null; return }
     try {
       if (!this.worker) {
-        const worker = this.worker = new Worker(new URL('../planets/planetMapWorker.ts', import.meta.url), { type: 'module' })
+        const worker = this.worker = new Worker(new URL('../../world/terrain/terrainWorker.ts', import.meta.url), { type: 'module' })
         worker.onmessage = event => {
           if (this.worker !== worker) return
-          const { key, data, width, height, site } = event.data
-          if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height, site, paintedAt: performance.now() })
+          const { key, data, width, height, site, relief } = event.data
+          // Relief is kept only in the agreed shape: half the colour map's size, one byte a texel.
+          const ok = relief && relief.data instanceof Uint8Array && relief.width === width >> 1 && relief.height === height >> 1 && relief.data.length === relief.width * relief.height
+          // A repaint that only adds relief keeps the map's first painted time, so its site glow does not fade in again.
+          const before = this.maps.get(key)
+          const job = this.paintingJob
+          if (job && job.key === key && job.relief && !ok) this.reliefRefused.add(key)
+          this.paintingJob = undefined
+          if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height, site, paintedAt: before?.paintedAt ?? performance.now(), relief: ok ? relief : before?.relief })
           this.painting = false; this.wake = 2; this.next()
         }
-        worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.queue.length = 0 }
+        worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined; this.queue.length = 0 }
       }
-      this.painting = true; this.worker.postMessage(job)
-    } catch { this.worker = null; this.painting = false }
+      this.painting = true; this.paintingJob = { key: job.key, relief: !!job.relief }; this.worker.postMessage(job)
+    } catch { this.worker = null; this.painting = false; this.paintingJob = undefined }
   }
   /** Upload what has been painted: small maps into their layers, the chosen world's close map. */
   /**
@@ -3680,7 +3788,63 @@ export class Galaxy {
       this.wake = Math.max(this.wake, 2)
       return true
     }
-    return false
+    return this.uploadRelief(gl)
+  }
+  /**
+   * Relief heights for worlds whose colour map is already up: the chosen world's close one first, then at most
+   * one small layer a frame. Each upload carries its own mip chain (planetRelief.ts reliefMips), so the array's
+   * other layers are never regenerated. Nothing is made or uploaded while the quality tier has relief off.
+   */
+  private uploadRelief(gl: WebGL2RenderingContext): boolean {
+    const tier = this.options.quality?.()?.relief
+    if (!tier || tier.worlds <= 0) return false
+    const half = [SMALL[0] >> 1, SMALL[1] >> 1] as const, closeHalf = [CLOSE[0] >> 1, CLOSE[1] >> 1] as const
+    // Find the one upload due, without touching GL state: most frames there is none.
+    const world = this.chosen >= 0 ? this.options.worlds[this.chosen] : undefined
+    const closeKey = world && !world.forming ? this.mapKey(world, CLOSE) : undefined
+    const closeMap = closeKey ? this.maps.get(closeKey) : undefined
+    let due: { relief: PlanetRelief; layer: number; key: string } | undefined
+    if (closeKey && closeMap?.relief && closeKey !== this.reliefCloseKey && closeMap.relief.width === closeHalf[0] && closeMap.relief.height === closeHalf[1]) {
+      due = { relief: closeMap.relief, layer: -1, key: closeKey }
+    } else {
+      // Relief switched on after maps were painted without it: ask for each (request keeps it to one job).
+      if (world && closeMap && !closeMap.relief) this.request(world, CLOSE, true)
+      for (const [i, key] of this.layers.entries()) {
+        if (!key || this.reliefLayers[i] === key) continue
+        const relief = this.maps.get(key)?.relief, w = this.options.worlds[i]
+        if (!relief) { if (w && !w.forming) this.request(w, SMALL); continue }
+        if (relief.width !== half[0] || relief.height !== half[1]) continue
+        due = { relief, layer: i, key }; break
+      }
+    }
+    if (!due) return false
+    const setParams = (target: number) => {
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    }
+    if (!this.reliefArray) {
+      gl.activeTexture(gl.TEXTURE3); this.reliefArray = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.reliefArray)
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, mipCount(half[0], half[1]), gl.R8, half[0], half[1], MAX); setParams(gl.TEXTURE_2D_ARRAY)
+      gl.activeTexture(gl.TEXTURE4); this.reliefClose = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.reliefClose)
+      gl.texStorage2D(gl.TEXTURE_2D, mipCount(closeHalf[0], closeHalf[1]), gl.R8, closeHalf[0], closeHalf[1]); setParams(gl.TEXTURE_2D)
+    }
+    // Narrow mip levels (1 to 3 bytes a row) need byte alignment; the previous setting is put back after.
+    const alignment = gl.getParameter(gl.UNPACK_ALIGNMENT) as number
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    try {
+      const mips = reliefMips(due.relief.data, due.relief.width, due.relief.height)
+      if (due.layer < 0) {
+        gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.reliefClose)
+        for (const [level, mip] of mips.entries()) gl.texSubImage2D(gl.TEXTURE_2D, level, 0, 0, mip.width, mip.height, gl.RED, gl.UNSIGNED_BYTE, mip.data)
+        this.reliefCloseKey = due.key
+      } else {
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.reliefArray)
+        for (const [level, mip] of mips.entries()) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, due.layer, mip.width, mip.height, 1, gl.RED, gl.UNSIGNED_BYTE, mip.data)
+        this.reliefLayers[due.layer] = due.key
+      }
+    } finally { gl.pixelStorei(gl.UNPACK_ALIGNMENT, alignment) }
+    this.wake = Math.max(this.wake, 2)
+    return true
   }
   /** Sizes the canvas to the host; true when its size changed (which clears it). */
   private resize(): boolean {
@@ -4180,9 +4344,17 @@ export class Galaxy {
     this.stepFollowSearch({ lag: framingLag, framing: frameGoal, compression: compressionGoal, banner: bannerFit }, elapsed)
     const skyWidth = fitBanner ? landscapeSky?.width : undefined
     // The short landscape sky column, or a portrait screen's width (lobby.portraitSqueeze).
-    const squeezeWidth = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
+    // The squeeze belongs to views of the system round the Sun, the lobby and a world's card among them. A flight
+    // to a world and its close view look at that world instead: the squeeze eases out as the flight leaves and
+    // back in as a return arrives, so nothing jumps.
+    const towardWorld = this.chosen >= 0 || this.flight !== undefined
+    const squeezeGoal = towardWorld ? 0 : 1
+    this.squeezeShare = Math.abs(this.squeezeShare - squeezeGoal) < 0.001 ? squeezeGoal : mix(this.squeezeShare, squeezeGoal, perFrame(0.18, elapsed))
+    const squeezeWanted = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
+    const squeezeWidth = this.squeezeShare > 0 ? squeezeWanted : undefined
     this.drawnSqueezeWidth = squeezeWidth
-    const orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
+    let orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
+    if (squeezeWidth !== undefined && this.squeezeShare < 1) orbitTransform = { ...orbitTransform, horizontal: 1 - (1 - orbitTransform.horizontal) * this.squeezeShare }
     const horizontalCompression = orbitTransform.horizontal, orbitAxisX = orbitTransform.axisX, orbitAxis = orbitTransform.axis
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
@@ -4415,6 +4587,34 @@ export class Galaxy {
     const siteView = siteBuf.subarray(0, nWorlds * 4)
     const rotView = rotBuf.subarray(0, nWorlds * 4)
     const kindView = kindBuf.subarray(0, nWorlds * 4)
+    // Planet skylines and cloud tufts (planetRelief.ts): which worlds, how strongly. Relief is used only where it
+    // belongs to the colour map now drawn, so a world swapped, chosen or restored never shows a stale skyline.
+    {
+      const tier = policy?.relief
+      const chosenClose = this.chosen >= 0 && worlds[this.chosen] && !worlds[this.chosen].forming ? this.mapKey(worlds[this.chosen], CLOSE) : undefined
+      this.reliefCloseIndex = chosenClose && this.reliefCloseKey === chosenClose && this.closeIndex === this.chosen ? this.chosen : -1
+      if (!tier || tier.worlds <= 0 || !this.reliefArray) this.reliefFrame = NO_RELIEF
+      else {
+        const candidates: ReliefCandidate[] = []
+        for (let i = 0; i < Math.min(nWorlds, nPlaces); i++) {
+          const w = worlds[i], layer = this.layers[i]
+          const relief = i === this.reliefCloseIndex ? this.maps.get(chosenClose!)?.relief
+            : layer && this.reliefLayers[i] === layer ? this.maps.get(layer)?.relief : undefined
+          candidates.push({
+            index: i, centre: places[i].position as unknown as [number, number, number], radius: worldBuf[i * 4 + 3],
+            ready: !w.forming && arrival[i] >= 0.999, relief, cloud: this.lookOf(w).cloud,
+          })
+        }
+        this.reliefFrame = chooseRelief(candidates, {
+          eye: view.eye as unknown as [number, number, number], forward: view.forward as unknown as [number, number, number],
+          right: view.right as unknown as [number, number, number], up: view.up as unknown as [number, number, number], tan: view.tan,
+          centre: [this.framing[0] * this.canvas.width, this.framing[1] * this.canvas.height], size: [this.canvas.width, this.canvas.height],
+          halfPixels: 0.5 * Math.min(this.canvas.width, this.canvas.height) * this.framing[2],
+          scale: this.canvas.width / Math.max(1, this.hostWidth),
+        }, tier, lobbyReliefExaggeration.value, shed3, this.dive, this.chosen)
+      }
+    }
+    const relief = this.reliefFrame
     // The frame's uniforms, for this pass and the wordmark's own full-resolution one.
     const setFrame = (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bindField: () => void, crisp: number) => {
       gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, reveal.burst[0], reveal.burst[1]); gl.uniform4fv(u.uTrail, trailView); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
@@ -4455,6 +4655,10 @@ export class Galaxy {
       if (glowCol) gl.uniform3f(u.uGlowColour, glowCol[0], glowCol[1], glowCol[2])
       if (nWorlds > 0) gl.uniform1fv(u.uPulse, pulseView)
       gl.uniform1f(u.uNight, nightSide.value)
+      gl.uniform2i(u.uReliefIdx, relief.index[0], relief.index[1]); gl.uniform1i(u.uReliefCloseIndex, this.reliefCloseIndex)
+      gl.uniform4f(u.uReliefShape, relief.shape[0], relief.shape[1], relief.shape[2], relief.shape[3])
+      gl.uniform4f(u.uReliefFade, relief.fade[0], relief.fade[1], relief.fade[2], relief.fade[3])
+      gl.uniform2f(u.uReliefSteps, relief.steps[0], relief.steps[1])
       if (hasPulse) gl.uniform3fv(u.uPulseColour, this.uPulseColBuf)
       // The veil's point at full progress is about 6.6 CSS pixels in radius; the sun's core is
       // half its peak at 0.0374 of its size in units of the short side.
@@ -4471,6 +4675,10 @@ export class Galaxy {
       }
     }
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
+    if (relief.index[0] >= 0 && this.reliefArray) {
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.reliefArray)
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.reliefClose)
+    }
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     if (smear) gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
     gl.drawArrays(gl.TRIANGLES, 0, 3)

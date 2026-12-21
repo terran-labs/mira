@@ -2,8 +2,10 @@
  * Launch analytics in the browser (src/net/analytics.ts). Each test names the bug it catches.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanClientPost, dataPoint, NO_GEO } from '../../server/analytics'
 import {
-  anonymousId, cleanRef, CRASHES_PER_PAGE, defaultReportTransport, deviceClass, entryRef, EVENTS_PER_PAGE, reportCrash, reportEvent,
+  anonymousId, cleanRef, CRASHES_PER_PAGE, defaultReportTransport, deviceClass, entryRef, EVENTS_PER_PAGE,
+  PAGE_KEY, recordInvitedPlay, recordRoomEntry, reportCrash, reportEvent, reportInvite,
   setReportTransport, stackHash, topFrames,
 } from '../../src/net/analytics'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
@@ -151,5 +153,53 @@ describe('crash and health reports', () => {
     vi.stubGlobal('location', { origin: 'https://mira.cc', search: '?ref=yt1' })
     defaultReportTransport('{"type":"event","kind":"arrive"}', '0123456789abcdef')
     expect(beaconMock).toHaveBeenCalledTimes(1)
+  })
+
+  // Bug (#252): invite actions or room-link arrivals carrying player id, room name, URL or cookies,
+  // or firing multiple play events for one arrival.
+  it('counts room-link visits once through play without putting a player, room, or link in the event (#252)', () => {
+    const received: string[] = []
+    setReportTransport((body, key, privatePost) => {
+      expect(privatePost).toBe(true)
+      expect(key).toBe(PAGE_KEY)
+      const payload = JSON.parse(body)
+      expect(Object.keys(payload).sort()).toEqual(['kind', 'type'])
+      const post = cleanClientPost({ ...payload, aid: 'a'.repeat(32), room: 'Private', name: 'Pilot', ref: 'yt1' },
+        key, { ...NO_GEO, country: 'US', continent: 'NA' }, 'beta')!
+      const { event, common, extra } = post.row
+      expect(dataPoint(event, common, extra).blobs.filter(Boolean)).toEqual(['invite', 'beta', payload.kind])
+      received.push(payload.kind)
+    })
+    recordRoomEntry('')
+    recordInvitedPlay()
+    recordRoomEntry('?room=Private')
+    recordInvitedPlay()
+    recordInvitedPlay()
+    recordRoomEntry('?planet=alpine')
+    reportInvite('shown')
+    reportInvite('qr')
+    reportInvite('copied')
+    expect(received).toEqual(['arrival', 'play', 'arrival', 'shown', 'qr', 'copied'])
+
+    // Private invite transport always uses fetch with credentials: 'omit' and referrerPolicy: 'no-referrer',
+    // and never falls back to sendBeacon.
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
+    const beaconMock = vi.fn(() => true)
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('navigator', { sendBeacon: beaconMock })
+    vi.stubGlobal('location', { origin: 'https://mira.cc', search: '' })
+    setReportTransport(defaultReportTransport)
+    reportInvite('shown')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(`/e?k=${PAGE_KEY}`)
+    expect(init.credentials).toBe('omit')
+    expect(init.referrerPolicy).toBe('no-referrer')
+    expect(init.keepalive).toBe(true)
+    expect(beaconMock).not.toHaveBeenCalled()
+
+    vi.stubGlobal('fetch', undefined)
+    reportInvite('copied')
+    expect(beaconMock).not.toHaveBeenCalled()
   })
 })

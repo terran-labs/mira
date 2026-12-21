@@ -8,14 +8,16 @@ import { terrainBasisTranscoder } from './tools/terrain-basis.mjs'
 const pages = ['lab.html', 'vehicle-lab.html']
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 
+const SHARED_WORKERS = new Set(['terrainWorker', 'coniferPrepWorker', 'coniferAtlasWorker'])
+
 export default defineConfig({
   publicDir: false,
   worker: {
     rolldownOptions: {
       output: {
-        // The Lab imports orbital math from Galaxy, so Vite also emits its map worker.
-        // Give those identical bytes the same immutable URL in both builds.
-        entryFileNames: chunk => chunk.name === 'planetMapWorker'
+        // The Lab imports shared terrain, planet-map and conifer builders from the game.
+        // Give those byte-identical workers the same immutable URL in both builds (#476).
+        entryFileNames: chunk => SHARED_WORKERS.has(chunk.name)
           ? 'assets/[name]-[hash].js'
           : 'assets/lab/[name]-[hash].js',
       },

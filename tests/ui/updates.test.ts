@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseInline, parseMarkdown, safeHref, type Inline } from '../../src/ui/updates/markdown'
 import { DayPager, EMPTY_LINE, olderUrl, parseDaySummaries, parseFeed, planUpdates, versionDay } from '../../src/ui/updates/days'
 import { FEED_URL, VERSIONS_URL } from '../../src/ui/updates/feed'
+import { isValidYouTubeId, parseWeeklyVideos, posterSvg, weekKey, weekLabel, weekVideoEntry, youtubeEmbedUrl } from '../../src/ui/updates/video'
 import { bareVersion, compareVersions, isNewer, latestVersion } from '../../src/ui/updates/version'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -299,5 +300,150 @@ describe('Show more reaches the first release', () => {
     const pager = new DayPager(parseFeed({ releases: history }), null, null)
     expect(pager.shown).toBe(30)
     expect(pager.done).toBe(true)
+  })
+})
+
+describe('Weekly Updates video (#536)', () => {
+  it('validates strict 11-character YouTube video IDs and builds privacy-enhanced embed URLs', () => {
+    for (const valid of ['M7lc1UVf-VE', 'aB3_dE6-gH9', '01234567890']) {
+      expect(isValidYouTubeId(valid)).toBe(true)
+      expect(youtubeEmbedUrl(valid)).toBe(`https://www.youtube-nocookie.com/embed/${valid}?autoplay=1&rel=0`)
+    }
+    for (const bad of ['', 'short', 'tooLongVideoId123', 'https://youtu.be/M7lc1UVf-VE', 'M7lc1UVf?x=1', 'M7lc1UVf/VE', 'M7lc1UVf VE', '<script>abc', null, 123]) {
+      expect(isValidYouTubeId(bad)).toBe(false)
+      if (typeof bad === 'string') expect(() => youtubeEmbedUrl(bad)).toThrow(/Invalid YouTube video ID/)
+    }
+  })
+
+  it('maps Pacific calendar days to their Monday week key and drops malformed feed video rows', () => {
+    expect(weekKey('2026-12-14')).toBe('2026-12-14') // Monday
+    expect(weekKey('2026-12-18')).toBe('2026-12-14') // Friday
+    expect(weekKey('2026-12-20')).toBe('2026-12-14') // Sunday
+    expect(weekKey('2026-12-21')).toBe('2026-12-21') // Next Monday
+    expect(weekKey('2026-02-31')).toBeNull()
+    expect(weekLabel('2026-12-14', 2026)).toBe('Week of 14 December')
+    expect(weekLabel('2026-12-14', 2027)).toBe('Week of 14 December 2026')
+
+    const parsed = parseWeeklyVideos({
+      videos: {
+        '2026-12-14': { id: 'M7lc1UVf-VE', title: 'Volumetric clouds and Omega' },
+        '2026-12-07': 'aB3_dE6-gH9',
+        '2026-12-15': { id: 'M7lc1UVf-VE' }, // Tuesday, not a Monday
+        '2026-11-30': { id: 'https://youtu.be/M7lc1UVf-VE' }, // Invalid ID
+        'not-a-date': { id: 'M7lc1UVf-VE' },
+      },
+    })
+    expect(parsed).toEqual({
+      '2026-12-14': { id: 'M7lc1UVf-VE', title: 'Volumetric clouds and Omega' },
+      '2026-12-07': { id: 'aB3_dE6-gH9' },
+    })
+  })
+
+  it('attaches each weekly video once to the newest day of its week and leaves weeks without a video unchanged', () => {
+    const rel = (version: string) => ({ version, date: '', summary: `Release ${version}`, digest: '- One.\n- Two.', url: '' })
+    const body = {
+      releases: [
+        rel('26.12.2005'), // Sun of 2026-12-14 week
+        rel('26.12.1801'), // Fri of 2026-12-14 week
+        rel('26.12.1200'), // Sat of 2026-12-07 week (no video)
+        rel('26.12.400'),  // Fri of 2026-11-30 week
+      ],
+      videos: {
+        '2026-12-14': { id: 'M7lc1UVf-VE', title: 'Clouds and paint' },
+        '2026-11-30': { id: 'aB3_dE6-gH9' },
+      },
+    }
+    const plan = planUpdates(parseFeed(body), null, {}, parseWeeklyVideos(body))
+    expect(plan.days.map(d => [d.key, d.video?.id ?? null, d.video?.title ?? null])).toEqual([
+      ['2026-12-20', 'M7lc1UVf-VE', 'Clouds and paint'],
+      ['2026-12-18', null, null],
+      ['2026-12-12', null, null],
+      ['2026-12-04', 'aB3_dE6-gH9', 'Week of 30 November'],
+    ])
+
+    // Older videos merge cleanly when DayPager loads the older chunk.
+    const recent = parseFeed({ releases: [rel('26.12.2005')], older: '/releases-older.json' })
+    const older = parseFeed({ releases: [rel('26.12.400')] })
+    const pager = new DayPager(recent, '/releases-older.json', null, {}, { '2026-12-14': { id: 'M7lc1UVf-VE' } })
+    pager.addOlder(older, {}, { '2026-11-30': { id: 'aB3_dE6-gH9', title: 'Winter builds' } })
+    expect(pager.days().map(d => [d.key, d.video?.id ?? null, d.video?.title ?? null])).toEqual([
+      ['2026-12-20', 'M7lc1UVf-VE', 'Week of 14 December'],
+      ['2026-12-04', 'aB3_dE6-gH9', 'Winter builds'],
+    ])
+  })
+
+  it('draws a procedural SVG poster with zero iframes or external URLs before tap, then mounts youtube-nocookie on tap and restores on close', () => {
+    const svg = posterSvg('2026-12-14:M7lc1UVf-VE')
+    expect(svg).toMatch(/^<svg\b/)
+    expect(svg).not.toMatch(/https?:\/\/|youtube|ytimg|<img/i)
+
+    class StubElement extends EventTarget {
+      constructor(readonly tag: string) { super() }
+      className = ''
+      textContent = ''
+      innerHTML = ''
+      type = ''
+      src = ''
+      title = ''
+      hidden = false
+      dataset: Record<string, string | undefined> = {}
+      attrs = new Map<string, string>()
+      children: StubElement[] = []
+      focused = false
+      append(...nodes: StubElement[]) { this.children.push(...nodes) }
+      replaceChildren(...nodes: StubElement[]) { this.children = [...nodes] }
+      setAttribute(name: string, value: string) { this.attrs.set(name, value) }
+      insertAdjacentHTML(_pos: string, html: string) { this.innerHTML += html }
+      focus() { this.focused = true }
+    }
+    const walk = (root: StubElement): StubElement[] => [root, ...root.children.flatMap(walk)]
+
+    vi.stubGlobal('document', { createElement: (tag: string) => new StubElement(tag) })
+    try {
+      const item = weekVideoEntry({
+        week: '2026-12-14',
+        id: 'M7lc1UVf-VE',
+        label: 'Week of 14 December',
+        title: 'Clouds and paint',
+      }) as unknown as StubElement
+
+      const beforeNodes = walk(item)
+      expect(beforeNodes.some(n => n.tag === 'iframe')).toBe(false)
+      for (const n of beforeNodes) {
+        expect(n.src).toBe('')
+        expect(n.innerHTML).not.toMatch(/https?:\/\/|youtube-nocookie|ytimg/i)
+        for (const v of n.attrs.values()) expect(v).not.toMatch(/https?:\/\/|youtube-nocookie|ytimg/i)
+      }
+
+      const card = item.children[0]
+      const closeBtn = beforeNodes.find(n => n.className.includes('update-video-close'))!
+      const posterBtn = beforeNodes.find(n => n.className === 'update-video-poster')!
+      expect(closeBtn.hidden).toBe(true)
+      expect(closeBtn.className).toContain('card-close')
+      expect(posterBtn.innerHTML).toContain('<svg class="update-video-art"')
+      expect(card.dataset.playing).toBeUndefined()
+
+      // Tap Play: poster swaps to privacy-enhanced YouTube embed iframe.
+      posterBtn.dispatchEvent(new Event('click'))
+      const afterPlay = walk(item)
+      const iframe = afterPlay.find(n => n.tag === 'iframe')
+      expect(iframe).toBeDefined()
+      expect(iframe!.src).toBe('https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?autoplay=1&rel=0')
+      expect(iframe!.attrs.get('referrerpolicy')).toBe('strict-origin-when-cross-origin')
+      expect(card.dataset.playing).toBe('true')
+      expect(closeBtn.hidden).toBe(false)
+
+      // Tap Close: iframe is removed and procedural poster returns.
+      closeBtn.dispatchEvent(new Event('click'))
+      const afterClose = walk(item)
+      expect(afterClose.some(n => n.tag === 'iframe')).toBe(false)
+      const restoredPoster = afterClose.find(n => n.className === 'update-video-poster')
+      expect(restoredPoster).toBeDefined()
+      expect(restoredPoster!.focused).toBe(true)
+      expect(card.dataset.playing).toBeUndefined()
+      expect(closeBtn.hidden).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

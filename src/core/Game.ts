@@ -35,10 +35,10 @@ import { installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryWarmIssu
 import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
-import { ViewFit } from './viewFit'
+import { measureCanvasViewport, ViewFit, watchCanvasViewport } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
-import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
+import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
@@ -453,35 +453,39 @@ export class Game {
     // ?shadowFilter=hard (flashSwitches.ts): one depth compare per cascade, no filtering.
     if (flashSwitches.shadowHard) this.renderer.shadowMap.type = THREE.BasicShadowMap
 
-    // The view follows the canvas's own laid-out size (viewFit.ts): measured on resize and by a
-    // ResizeObserver, and checked before every drawn frame, so a stale size cannot stick.
+    // The view follows the canvas's own laid-out size (viewFit.ts): measured on window resize,
+    // visualViewport resize (mobile toolbars), orientation flips (+ iOS settle re-check) and by a
+    // ResizeObserver, and checked before every drawn frame, so a stale size cannot stick (#19).
     const fit = this.viewFit = new ViewFit(this.renderer, this.camera, new THREE.Vector2())
-    const measure = () => {
-      const { clientWidth, clientHeight } = this.canvas
-      if (clientWidth > 0 && clientHeight > 0) fit.measure(clientWidth, clientHeight)
-      else fit.measure(window.innerWidth, window.innerHeight)
+    const syncMeasured = (source: 'viewport' | 'observer') => {
+      if (this.holdDraws) return
+      if (this.paused) { if (fit.fit()) this.redrawPaused() }
+      else if (source === 'viewport' && !this.applyingQuality && this.view() === 'playing') fit.fit()
+    }
+    const viewportEnv = {
+      window,
+      visualViewport: window.visualViewport,
+      screenOrientation: typeof screen !== 'undefined' ? screen.orientation : null,
+      observeResize: typeof ResizeObserver !== 'undefined'
+        ? (onResize: (width: number, height: number) => void) => {
+            const observer = new ResizeObserver(entries => {
+              const box = entries[entries.length - 1]?.contentRect
+              if (box) onResize(box.width, box.height)
+            })
+            observer.observe(this.canvas)
+            return () => observer.disconnect()
+          }
+        : undefined,
     }
     // Resize events come before the frame is drawn, so sizing here never shows a cleared canvas.
     // Only in play does a draw follow in this frame. While draws are held (a quality change behind
     // the menu or a veil) or thinned (the world behind the galaxy menu, twice a second), a resize
     // here would leave the canvas cleared until the next draw: only measure then; every drawn frame
     // applies the size just before it draws. A stopped loop applies and redraws at once.
-    window.addEventListener('resize', () => {
-      measure()
-      if (this.holdDraws) return
-      if (this.paused) { if (fit.fit()) this.redrawPaused() }
-      else if (!this.applyingQuality && this.view() === 'playing') fit.fit()
-    })
-    if (typeof ResizeObserver !== 'undefined') {
-      // Reported after layout, once the rotation has settled. Only recorded while the loop runs:
-      // the next frame applies it just before it draws. A stopped loop applies and redraws here.
-      new ResizeObserver(entries => {
-        const box = entries[entries.length - 1]?.contentRect
-        if (box) fit.measure(box.width, box.height)
-        if (!this.holdDraws && this.paused && fit.fit()) this.redrawPaused()
-      }).observe(this.canvas)
-    }
-    measure(); if (!this.holdDraws) fit.fit()
+    watchCanvasViewport(this.canvas, fit, syncMeasured, viewportEnv)
+    const initialSize = measureCanvasViewport(this.canvas, viewportEnv)
+    fit.measure(initialSize.width, initialSize.height)
+    if (!this.holdDraws) fit.fit()
     // Without physics there is no game: stop the one loop already running (the display probe)
     // and let the failure reach the page, which asks for a reload. Nothing else has started.
     try { await timeStartup('wait for physics after the renderer', () => physics) } catch (error) { this.quality.dispose(); throw error }
@@ -710,6 +714,7 @@ export class Game {
    * Physics and the simulation clock stay stopped. */
   redrawPaused(): void {
     if (this.holdDraws || !this.started || !this.paused || document.hidden) return
+    this.viewFit?.fit()
     this.drawWorldCapture(1)
   }
 
@@ -1471,6 +1476,7 @@ export class Game {
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
         drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
       } finally {
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
@@ -1703,7 +1709,10 @@ export class Game {
           unit.layers.disableAll()
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-        const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        const submit = () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+          if (!this.postChain && !vehicleRoot) warmRideHullDirectFallback(this.renderer)
+        }
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
           if (batch) batch.run(discover, submit)
           else submit()

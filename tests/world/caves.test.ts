@@ -28,7 +28,7 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { cavernPass, nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { CAVERN_REACH, centreline, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, centreline, chamberCentreS, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
@@ -135,10 +135,20 @@ describe('the portal cut', () => {
   it('leaves a level floor from the slope to the back of the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
     const c = data.caverns![0], w = { x: 0, z: 0 }
-    for (let s = c.portal; s <= c.length + c.chamberLong - 3; s += 2) {
+    for (let s = c.portal; s <= chamberCentreS(c) + c.chamberLong - 3; s += 2) {
       for (const t of [-3, 0, 3]) {
         toWorld(c, s, centreline(c, s) + t, w)
         expect(Math.abs(ground.heightAt(w.x, w.z) - floorAt(c, s))).toBeLessThan(0.01)
+      }
+    }
+    if (c.descent) {
+      // Along a curved rear descent on the 4 m heightfield grid, triangle interpolation stays
+      // strictly under FLOOR_LIFT (6 cm) so the driven ground never pokes through the rock floor.
+      for (let s = c.descent.startS; s <= c.length; s += 2) {
+        for (const t of [-3, 0, 3]) {
+          toWorld(c, s, centreline(c, s) + t, w)
+          expect(Math.abs(ground.heightAt(w.x, w.z) - floorAt(c, s))).toBeLessThan(FLOOR_LIFT)
+        }
       }
     }
     // In front of the portal the ground is the slope it was, or lower: nothing to climb over.

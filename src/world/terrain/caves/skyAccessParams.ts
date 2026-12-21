@@ -32,7 +32,7 @@ export const caveFillFollowsAccess = defineParam({
 /**
  * The least a cave's rock ever shows on screen (#715). The owner, 15 December 2026: "you also need to
  * ensure that the walls never go 100% black under any circumstances." The value is what reaches the
- * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.015 is about 4 of 255), after the
+ * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.020 is about 5 of 255), after the
  * tone map and the world's own colour grade, at any hour, night level, depth or exposure, and whatever
  * the rock's own colour, so black obsidian and basalt keep it too. Rock facing the eye shows more, so
  * the passage keeps its shape rather than a flat glow. A faint cool light, never warm like a lamp.
@@ -40,12 +40,9 @@ export const caveFillFollowsAccess = defineParam({
  */
 export const caveMinimum = defineParam({
   id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
-  // 0.015 (15 December 2026, #715, the coordinator's call on the measured trade-off): every wall block stays
-  // visibly above black on every world (about 7 of 255 at the darkest), and a deep cave reads darker than
-  // the open night outside wherever that night is visible at all. On Obsidian and Volcanic the open night
-  // at the shipped night level is itself near black (median 4 to 5), so no visible floor can sit under it;
-  // at 0.03 a deep cave read clearly brighter than the night outside on three worlds.
-  default: 0.015, min: 0, max: 0.2, step: 0.005,
+  // #748 raises #715's 0.015 floor slightly to 0.020 so deep turns and forks read cleanly while
+  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020).
+  default: 0.020, min: 0, max: 0.2, step: 0.005,
 })
 /**
  * The least open ground ever shows on screen at night (#715). The owner, 15 December 2026, on the

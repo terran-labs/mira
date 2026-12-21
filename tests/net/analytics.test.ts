@@ -510,4 +510,33 @@ describe('the review\'s other findings', () => {
     expect(end.doubles[1]).toBe(120) // active: both minutes of driving, not the 10 s away
     expect(sessionPaused).toBeTypeOf('function')
   })
+
+  // Bug (#252): invite events dropped on /e, leaking player/room/geo identifiers, or accepting arbitrary kinds.
+  it('accepts all five invite events on POST /e, strips every identifier, and rejects unknown kinds (#252)', async () => {
+    const { rows, sink } = recorder()
+    const key = 'fedcba9876543210'
+    for (const kind of ['shown', 'copied', 'qr', 'arrival', 'play', 'bogus']) {
+      const req = new Request(`https://beta.mira.cc/e?k=${key}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://beta.mira.cc' },
+        body: JSON.stringify({ type: 'invite', kind, aid: AID, room: 'secret-room', name: 'Pilot', ref: 'yt' }),
+      })
+      ;(req as unknown as { cf?: unknown }).cf = { country: 'US', continent: 'NA' }
+      const res = await worker.fetch(req, { ANALYTICS: sink } as never)
+      expect(res.status).toBe(204)
+    }
+    const invites = by(rows, 'invite')
+    expect(invites.map(r => r.blobs.filter(Boolean))).toEqual([
+      ['invite', 'beta', 'shown'],
+      ['invite', 'beta', 'copied'],
+      ['invite', 'beta', 'qr'],
+      ['invite', 'beta', 'arrival'],
+      ['invite', 'beta', 'play'],
+    ])
+    for (const row of invites) {
+      expect(row.blobs.join('|')).not.toContain(AID)
+      expect(row.blobs.join('|')).not.toContain('secret-room')
+      expect(row.blobs.join('|')).not.toContain('US')
+    }
+  })
 })

@@ -62,8 +62,8 @@ function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec
  * Sealed cabin water cutout volumes (issue 424), keeping water out of the stainless cockpit and
  * enclosed vault in Boat Mode while leaving the exterior body and fenders meeting the waterline.
  */
-export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.34, 0.05], half: [0.80, 0.44, 1.15], radius: 0.28 }
-export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.40, 0.45], half: [0.94, 0.52, 1.75], radius: 0.32 }
+export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.40, -0.10], half: [0.75, 0.50, 1.18], radius: 0.28 }
+export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.44, 0.35], half: [0.88, 0.54, 1.55], radius: 0.32 }
 
 /** 4x4 layout matching cyber-standard.glb arches: front z = -1.924, rear z = +1.776. */
 export const CYBER_WHEELS: readonly WheelSpec[] = [...cyberAxlePair(1.04, true), ...cyberAxlePair(-0.96, false)]

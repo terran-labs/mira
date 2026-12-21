@@ -9,6 +9,7 @@ import { DayPager, planUpdates, RELEASES_URL, type DayEntry, type DaySummaries, 
 import { loadFeedInfo, loadOlder, pinnedVersion, runningVersion, type Release } from './feed'
 import { renderMarkdown } from './markdown'
 import { isNewer } from './version'
+import { weekVideoEntry, type WeeklyVideos } from './video'
 import './updates.css'
 
 let uid = 0
@@ -161,8 +162,8 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
   renderedFeed.set(host, request)
   host.dataset.state = 'loading'
   host.replaceChildren(text('p', 'Loading recent updates…', 'updates-status'))
-  let releases: Release[], older: string | null, days: DaySummaries
-  try { ({ releases, older, days } = await request) } catch {
+  let releases: Release[], older: string | null, days: DaySummaries, videos: WeeklyVideos
+  try { ({ releases, older, days, videos } = await request) } catch {
     if (renderedFeed.get(host) !== request) return
     host.dataset.state = 'failed'
     const retry = houseButton('Try again', 'updates-retry')
@@ -191,19 +192,30 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
   }
   const plan = planUpdates(releases, running)
   if (plan.empty) nodes.push(text('p', plan.empty, 'updates-status'))
-  else nodes.push(dayList(releases, older, running, days))
+  else nodes.push(dayList(releases, older, running, days, videos))
   if (notice) notice.replaceChildren(...notes)
   host.replaceChildren(...nodes)
 }
 
 /** Append older days when the player reaches the end of the visible timeline. */
-function dayList(recent: Release[], olderFile: string | null, running: string | null, summaries: DaySummaries): HTMLOListElement {
+function dayList(recent: Release[], olderFile: string | null, running: string | null, summaries: DaySummaries, videos: WeeklyVideos = {}): HTMLOListElement {
   const list = document.createElement('ol'); list.className = 'updates-days'
-  const pager = new DayPager(recent, olderFile, running, summaries)
-  const initialDays = pager.days()
-  const frag = document.createDocumentFragment()
-  for (let i = 0; i < initialDays.length; i++) frag.append(dayEntry(initialDays[i]))
-  list.append(frag)
+  const pager = new DayPager(recent, olderFile, running, summaries, videos)
+  const shownWeeks = new Set<string>()
+  const appendDays = (target: DocumentFragment | HTMLElement, entries: readonly DayEntry[], beforeNode?: Element) => {
+    const frag = document.createDocumentFragment()
+    for (let i = 0; i < entries.length; i++) {
+      const d = entries[i]
+      if (d.video && !shownWeeks.has(d.video.week)) {
+        shownWeeks.add(d.video.week)
+        frag.append(weekVideoEntry(d.video))
+      }
+      frag.append(dayEntry(d))
+    }
+    if (beforeNode) beforeNode.before(frag)
+    else target.append(frag)
+  }
+  appendDays(list, pager.days())
   const more = document.createElement('li'); more.className = 'updates-more'
   const end = () => {
     more.classList.add('is-end')
@@ -219,18 +231,24 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
       if (pager.needsOlder) {
         const history = await loadOlder(pager.older!)
         const previous = pager.days()
-        pager.addOlder(history.releases, history.days)
+        pager.addOlder(history.releases, history.days, history.videos)
         // A recent file containing just one busy day shows it immediately. Complete that
         // card in place when older releases from the same day arrive.
+        const dayNodes = list.querySelectorAll<HTMLLIElement>(':scope > .update-day')
         for (let i = 0; i < pager.shown; i++) {
           const updated = pager.days()[i], old = previous[i]
+          const item = dayNodes[i]
+          if (!item) continue
+          if (updated.video && !shownWeeks.has(updated.video.week)) {
+            shownWeeks.add(updated.video.week)
+            item.before(weekVideoEntry(updated.video))
+          }
           if (updated.count === old.count && updated.summary === old.summary) continue
-          const item = list.children[i]
           const expanded = item.querySelector('.update-day-toggle')?.getAttribute('aria-expanded') === 'true'
           item.replaceWith(dayEntry({ ...updated, expanded }))
         }
       }
-      more.before(...pager.next().map(dayEntry))
+      appendDays(list, pager.next(), more)
       more.textContent = ''
       if (pager.done) end()
       else observer.observe(more)

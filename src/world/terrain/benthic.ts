@@ -10,6 +10,7 @@ import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
 import { HeightSampler } from './sampler'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
+import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
@@ -218,6 +219,8 @@ export function buildBenthicLayout(
       const depth = sea - y
       if (depth < MIN_BENTHIC_DEPTH) continue
       if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
+      // #563: any recorded inland body above the sea also keeps reefs out (added exclusion only).
+      if (inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)) continue
       if (nearCavern(data, x, z, 12)) continue
       const flat = s.normalAt(x, z, n).y
       if (flat < 0.72) continue

@@ -1,4 +1,5 @@
 import { UnderwaterAmbience, type UnderwaterAcousticExtras } from './UnderwaterAmbience'
+import { newWaterProperties } from '../world/water/waterProperties'
 import { CavernAcoustics, cavernAcousticsAt, cavernWindAttenuation, seaCaveEnclosureAt, thermalVentProximityAt, type CavernSample } from './CavernAcoustics'
 import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParams'
 import { omegaSpeed } from '../../shared/omegaParams'
@@ -170,6 +171,8 @@ export class GameAudio implements System {
   private worldBus?: GainNode
   private remoteBus?: GainNode
   private ambience?: UnderwaterAmbience
+  private readonly waterProps = newWaterProperties()
+  private marineAt = -Infinity
   private biomeAmbience?: BiomeAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
@@ -1496,9 +1499,16 @@ export class GameAudio implements System {
       if (volume > 0 || this.ambience) {
         const depth = volume > 0 ? waterDepth : 0
         if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
-        const extras = this.underwaterExtras ?? (this.underwaterExtras = { ventProximity: 0, seaCaveEnclosure: 0 })
+        const extras = this.underwaterExtras ?? (this.underwaterExtras = { ventProximity: 0, seaCaveEnclosure: 0, marine: false })
         extras.ventProximity = ventProx
         extras.seaCaveEnclosure = seaCaveEnc
+        // Whales only in water that carries them (#563 water/waterProperties.ts): asked twice a second while
+        // under water, written into one reused object. Unknown or pending water carries none.
+        if (depth <= 0) extras.marine = false
+        else if (now - this.marineAt >= 0.5) {
+          this.marineAt = now
+          extras.marine = this.terrain?.waterPropertiesAt?.(p.x, p.z, this.waterProps)?.habitat.whales === true
+        }
         this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume, extras)
       }
     }
