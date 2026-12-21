@@ -30,6 +30,7 @@ export const mapHill = layer(vehicles, 'Hill', 'King of the Hill zone')
 export const mapFlares = layer(vehicles, 'Flares', 'Plasma Thunder flares')
 
 export const mapWhaleSharks = layer(places, 'WhaleSharks', 'Whale sharks')
+export const mapWildlife = layer(places, 'Wildlife', 'Wildlife')
 export const mapSurfBreaks = layer(places, 'SurfBreaks', 'Surf breaks', false)
 
 /** Only the current room's own roster can grant access. A local key or saved switch cannot. */

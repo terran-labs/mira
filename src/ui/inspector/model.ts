@@ -122,7 +122,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Light', groups: ['Light'] },
     { title: 'Interface', groups: ['Interface', 'Chat', 'Glass', 'Clear lens'], flat: true },
     {
-      title: 'Minimap', aliases: 'map radar landmarks caves whale sharks',
+      title: 'Minimap', aliases: 'map radar landmarks caves whale sharks deer wildlife',
       groups: ['Map navigation', 'Map places', 'Map entrances', 'Map vehicles', 'Map surface'],
       titles: { 'Map navigation': 'Navigation', 'Map places': 'Places and wildlife', 'Map entrances': 'Caves and tunnels', 'Map vehicles': 'Vehicles and games', 'Map surface': 'Surface' },
     },
