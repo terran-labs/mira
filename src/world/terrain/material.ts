@@ -927,26 +927,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const inlandWater = (uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4') as GroundNode).setGroup(renderGroup)
   const inlandCount = uniform(0).setGroup(renderGroup)
   /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
-  const inlandWaterAt = Fn(([at]: [GroundNode]): GroundNode => {
+  // JS-unrolled across INLAND_WATER_MAX slots (zero TSL Loop node so mobile High stays at 0 WGSL loops, #445/#762)
+  // and inlined at each call site (no Fn layout around renderGroup uniforms, keeping multi-material WGSL valid).
+  const inlandWaterAt = (at: GroundNode): GroundNode => Fn(() => {
     const out = vec2(0, 0).toVar()
     If(inlandCount.greaterThan(0.5), () => {
-      Loop({ start: 0, end: INLAND_WATER_MAX, type: 'int', condition: '<' }, ({ i }) => {
-        If(float(i).lessThan(inlandCount), () => {
+      for (let i = 0; i < INLAND_WATER_MAX; i++) {
+        const evalSlot = () => {
           const b = (inlandWater.element(i) as GroundNode).toVar()
           // Wrapped on the world's tile, as the ground itself.
           const d = vec2(at.x.sub(b.x), at.z.sub(b.y)).toVar()
           d.assign(d.sub(round(d.mul(uInvWorldSize)).mul(uWorldSize)))
           const w = float(1).sub(smoothstep(b.z, b.z.add(INLAND_WATER_FEATHER), length(d)))
-          If(w.greaterThan(out.x), () => { out.assign(vec2(w, at.y.sub(b.w))) })
-        })
-      })
+          out.assign(select(w.greaterThan(out.x), vec2(w, at.y.sub(b.w)), out))
+        }
+        if (i === 0) evalSlot()
+        else If(inlandCount.greaterThan(i + 0.5), evalSlot)
+      }
     })
     return out
-    // Inlined at each use, never a WGSL function of its own: a function's uniforms were declared in
-    // only the first material that built it, and the ground failed on the GPU in the others.
-  })
+  })().toVar()
   /** Height over the water that colours the ground at `at`: the sea's, or an inland lake's inside one. */
-  // The shaded point's, built once and shared by every use (one lake loop per fragment).
+  // The shaded point's, built once and shared by every use (one unrolled check per fragment).
   const inlandP = inlandWaterAt(p)
   const aboveWaterP = mix(p.y.sub(sea), inlandP.y, inlandP.x)
   const aboveWaterAt = (at: GroundNode): GroundNode => {
