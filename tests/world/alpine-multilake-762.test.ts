@@ -6,7 +6,9 @@
  *    (A saved world's ground moving under its players.)
  *  - A revision 2 world has no sea, and 3 to 6 lakes and tarns across the sphere, each 6 to 22 m deep,
  *    apart from one another, the primary within reach of the pad. (An ocean back; one pond; lakes
- *    merging; nothing to dive into; arriving with no lake in sight.)
+ *    merging; nothing to dive into.)
+ *  - The primary lake lies beside the pad and below it, so its water is seen on arrival. (Arriving
+ *    in the pad's hollow facing a rock wall, every lake on a bench above: all four seeds, #762.)
  *  - No road, tree or arrival pad is under an inland lake. (Drowned roads, trees or players.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -69,8 +71,11 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
       const pad = data.layout.spawns[0]
       expect(primary, 'a primary lake').toBeTruthy()
       expect(dist(primary!, pad)).toBeLessThan(600)
+      const s0 = new HeightSampler(data)
+      expect(primary!.surface, 'the primary lake under the pad').toBeLessThan(s0.heightAt(pad.x, pad.z))
+      expect(dist(primary!, pad) - primary!.radius, 'the primary lake beside the pad').toBeLessThan(160)
       // Nothing under an inland lake: its surface over the ground within its radius.
-      const s = new HeightSampler(data)
+      const s = s0
       const under = (x: number, z: number) => inland.some(l => dist(l, { x, z }) < l.radius && l.surface > s.heightAt(x, z))
       expect(under(pad.x, pad.z), 'the pad').toBe(false)
       for (const r of data.roads) for (const p of r.points) expect(under(p.x, p.z), `road point (${p.x.toFixed(0)}, ${p.z.toFixed(0)})`).toBe(false)

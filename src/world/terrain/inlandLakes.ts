@@ -15,7 +15,7 @@
  * Lakes keep clear of roads (the roads pass has run), the arrival pad, the world's other water
  * and each other, so no road, pad or other lake is drowned.
  */
-import type { TerrainData, TerrainPass } from './generate'
+import { SPAWN_FLAT_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import { HeightSampler } from './sampler'
 import { hash2, subSeed } from './noise'
 import { wrapDelta } from '../../../shared/wrap'
@@ -56,14 +56,21 @@ export interface InlandLake {
   surface: number
   depth: number
   primary: boolean
+  /** Ground this far over the surface is left standing (KEEP_ABOVE unless set; wider for a valley lake). */
+  keepAbove?: number
+  /** A shallow swale cut along the arrival sight line, from the pad's eye to the water (valley lakes). */
+  notch?: Notch
 }
+
+/** A sight line from the pad's eye (x0, y0, z0) to a point on the water (x1, y1, z1). */
+export interface Notch { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
 
 /** Depth of a lake's bed below its surface, metres, by its radius: 6 for a tarn, 22 for the largest. */
 export function lakeDepth(radius: number): number {
   return Math.min(22, Math.max(6, 6 + (radius - LAKE_RADII[LAKE_RADII.length - 1]) * (16 / (LAKE_RADII[0] - LAKE_RADII[LAKE_RADII.length - 1]))))
 }
 
-interface Candidate { x: number; z: number; radius: number; surface: number; score: number; padDistance: number }
+interface Candidate { x: number; z: number; radius: number; surface: number; score: number; padDistance: number; keepAbove?: number; notch?: Notch }
 
 /** The lake outline's warp phases (seeded by its centre), shared by the plan and the carve. */
 function phases(x: number, z: number, seed: number): [number, number] {
@@ -76,7 +83,7 @@ function phases(x: number, z: number, seed: number): [number, number] {
  * edge), faded out as the natural ground rises toward KEEP_ABOVE over the surface. Never higher than
  * `h`, and equal to it beyond the bowl and wherever the ground stands high.
  */
-function carvedHeight(lake: { radius: number; surface: number; depth: number }, d: number, angle: number, ph: [number, number], h: number): number {
+function carvedHeight(lake: { radius: number; surface: number; depth: number; keepAbove?: number }, d: number, angle: number, ph: [number, number], h: number): number {
   const outline = lake.radius * BOWL_SHARE * (1 + 0.16 * Math.sin(3 * angle + ph[0]) + 0.09 * Math.sin(5 * angle + ph[1]))
   const q = d / outline
   if (q >= 1) return h
@@ -86,7 +93,7 @@ function carvedHeight(lake: { radius: number; surface: number; depth: number }, 
     bowl = lake.surface - lake.depth * (1 - t * t) ** 1.4
   } else bowl = lake.surface + (q - SHORE_AT) / (1 - SHORE_AT) * 2
   if (bowl >= h) return h
-  const u = Math.min(1, Math.max(0, (h - lake.surface) / KEEP_ABOVE))
+  const u = Math.min(1, Math.max(0, (h - lake.surface) / (lake.keepAbove ?? KEEP_ABOVE)))
   const keep = u * u * (3 - 2 * u)
   return bowl + (h - bowl) * keep
 }
@@ -150,24 +157,37 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   candidates.sort((a, b) => b.score - a.score)
   const chosen: Candidate[] = []
   const fits = (c: Candidate) => chosen.every(o => dist(c.x, c.z, o.x, o.z) > c.radius + o.radius + LAKE_GAP)
-  // The primary lake, in view of the pad: of the basins in reach, one whose water a player sees on
-  // arrival (a ridge hid it on every seed when it was chosen by distance alone), the nearest such;
-  // failing any, the best basin at the right distance.
+  // The primary lake, in view of the pad (#762: arriving on a lakeside overlook): a lake on the pad's
+  // own valley floor, just under it, the nearest that fits; else the nearest basin whose water a
+  // player sees on arrival (a ridge or a bench hid it on every seed when chosen by distance alone);
+  // failing both, the best basin at the right distance.
   const inReach = candidates.filter(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_LIMIT)
   const seen = pad ? inReach.filter(c => lakeInSight(data, s, pad, c, seed)).sort((a, b) => a.padDistance - b.padDistance) : []
-  const primary = seen[0] ?? (pad && valleyLake(data, s, pad, seed, nearRoad, water)) ?? inReach.find(c => c.padDistance <= PRIMARY_FAR + c.radius)
+  const primary = (pad && valleyLake(data, s, pad, seed, nearRoad, water)) ?? seen[0] ?? inReach.find(c => c.padDistance <= PRIMARY_FAR + c.radius)
   if (primary) chosen.push(primary)
   for (const c of candidates) {
     if (chosen.length >= INLAND_LAKES_MAX) break
     if (c !== primary && fits(c)) chosen.push(c)
   }
-  return chosen.map(c => ({ x: c.x, z: c.z, radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius), primary: c === primary }))
+  return chosen.map(c => ({ x: c.x, z: c.z, radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius), primary: c === primary, ...(c.keepAbove ? { keepAbove: c.keepAbove } : {}), ...(c.notch ? { notch: c.notch } : {}) }))
 }
 
-/** Where a valley lake may lie from the pad, metres, and the bearings tried. */
-const VALLEY_NEAR = 140, VALLEY_FAR = 360, VALLEY_BEARINGS = 48
+/** How far a valley lake's circle may lie from the pad's centre, metres (its flat is 26 m), and the bearings tried. */
+const VALLEY_NEAR = 40, VALLEY_FAR = 320, VALLEY_BEARINGS = 64
 /** Of a valley lake's circle, the least share whose ground lies low enough to become water. */
 const VALLEY_WET = 0.35
+/**
+ * A valley lake deepens ground up to this far over its surface (half of it becomes water), metres:
+ * the pad's apron stands 3 to 5 m over the pad itself, and a cut that low, spread over the band,
+ * is a gentle bank.
+ */
+const VALLEY_KEEP = 14
+/**
+ * The deepest swale a valley lake may cut through the pad's apron so its water shows on arrival, and
+ * its half width, metres. The pad sits in a hollow 3 to 4 m under the ground round it (the shape's
+ * spawn flat), whose rim hid even a lake beside it from the chase camera.
+ */
+const NOTCH_MAX = 5, NOTCH_HALF_WIDTH = 22
 
 /**
  * A lake on the pad's own valley floor, for a world whose basins all lie above the pad (every Alpine
@@ -175,7 +195,7 @@ const VALLEY_WET = 0.35
  * seen from below). Its surface sits just under the lowest of its rim and under the pad. The carve
  * deepens only ground near that level (carvedHeight), so where the circle reaches a mountain foot
  * the slope becomes its shore; it needs enough low ground inside to hold real water. Of the places
- * the player sees on arrival, the one nearest a comfortable distance.
+ * the player sees on arrival, the nearest: the pad becomes its overlook.
  */
 function valleyLake(
   data: TerrainData, s: HeightSampler, pad: { x: number; z: number }, seed: number,
@@ -201,13 +221,28 @@ function valleyLake(
         for (let k = 0; k < 16; k++) for (const f of [0.15, 0.35, 0.55, 0.75]) {
           const t = (k / 16) * Math.PI * 2
           all++
-          if (s.heightAt(x + Math.cos(t) * radius * f * BOWL_SHARE, z + Math.sin(t) * radius * f * BOWL_SHARE) < surface + KEEP_ABOVE / 2) wet++
+          if (s.heightAt(x + Math.cos(t) * radius * f * BOWL_SHARE, z + Math.sin(t) * radius * f * BOWL_SHARE) < surface + VALLEY_KEEP / 2) wet++
         }
         if (wet / all < VALLEY_WET) continue
         if (nearRoad(x, z, radius)) continue
-        const c: Candidate = { x, z, radius, surface, score: 0, padDistance: d }
-        if (!lakeInSight(data, s, pad, c, seed)) continue
-        const cost = Math.abs(d - (VALLEY_NEAR + VALLEY_FAR) / 2 - radius) - radius * 0.5 - (wet / all) * 100
+        const c: Candidate = { x, z, radius, surface, score: 0, padDistance: d, keepAbove: VALLEY_KEEP }
+        const line = sightLine(data, s, pad, c, seed)
+        if (!line || line.depth > NOTCH_MAX) continue
+        if (line.depth > 0) {
+          // The swale must keep off roads, which keep their own heights.
+          const n = line.notch, len = Math.hypot(wrapDelta(n.x0, n.x1, size), wrapDelta(n.z0, n.z1, size))
+          // The sight line itself must not cross a road (a road keeps its height, so it would stand in
+          // the view); a road beside the swale is spared by the carve (carveNotch).
+          let road = false
+          for (let t = SPAWN_FLAT_RADIUS + 4; t <= len && !road; t += 6) {
+            const f = t / len
+            road = nearRoad(n.x0 + wrapDelta(n.x0, n.x1, size) * f, n.z0 + wrapDelta(n.z0, n.z1, size) * f, -ROAD_CLEAR + 4)
+          }
+          if (road) continue
+          c.notch = n
+        }
+        // Nearest first: the pad becomes an overlook a metre or two over the water.
+        const cost = d - radius - (wet / all) * 60
         if (cost < bestCost) { bestCost = cost; best = c }
       }
     }
@@ -222,31 +257,81 @@ function valleyLake(
  * the ground inside the lake's own carve taken as carved.
  */
 export function lakeInSight(data: TerrainData, s: HeightSampler, pad: { x: number; z: number }, c: Candidate, seed: number): boolean {
+  return sightLine(data, s, pad, c, seed)?.depth === 0
+}
+
+/**
+ * The best sight line from the pad's eye to the lake's water and how deep a cut it would need to
+ * clear the ground (0 when already clear), or null when the water lies too high to be seen at all.
+ */
+function sightLine(data: TerrainData, s: HeightSampler, pad: { x: number; z: number }, c: Candidate, seed: number): { depth: number; notch: Notch } | null {
   const size = data.size
-  const ph = phases(c.x, c.z, seed), shape = { radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius) }
+  const ph = phases(c.x, c.z, seed), shape = { radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius), keepAbove: c.keepAbove }
   const ground = (x: number, z: number) => {
     const h = s.heightAt(x, z)
-    const dx = wrapDelta(x, c.x, size), dz = wrapDelta(z, c.z, size), d = Math.hypot(dx, dz)
+    // wrapDelta(from, to) is to - from: here the point relative to the lake's centre, as carveLake.
+    const dx = wrapDelta(c.x, x, size), dz = wrapDelta(c.z, z, size), d = Math.hypot(dx, dz)
     return d < c.radius ? carvedHeight(shape, d, Math.atan2(dz, dx), ph, h) : h
   }
   const eyeY = s.heightAt(pad.x, pad.z) + EYE
   // Water is seen from above it: a lake on a bench over the pad shows only its bank (seed 373048's,
   // 60 m up, read as a rock wall). Ask for a view down onto it of at least a degree.
-  if (eyeY - c.surface < Math.max(2, (c.padDistance - c.radius) * 0.0175)) return false
-  const toPad = Math.atan2(wrapDelta(pad.z, c.z, size), wrapDelta(pad.x, c.x, size))
+  if (eyeY - c.surface < Math.max(2, (c.padDistance - c.radius) * 0.0175)) return null
+  const toPad = Math.atan2(wrapDelta(c.z, pad.z, size), wrapDelta(c.x, pad.x, size))
+  let best: { depth: number; notch: Notch } | null = null
   for (const off of [0, -0.7, 0.7]) {
     const a = toPad + off, r = c.radius * BOWL_SHARE * 0.5
     const tx = c.x + Math.cos(a) * r, tz = c.z + Math.sin(a) * r, ty = c.surface + 0.3
-    const dx = wrapDelta(tx, pad.x, size), dz = wrapDelta(tz, pad.z, size), len = Math.hypot(dx, dz)
+    const dx = wrapDelta(pad.x, tx, size), dz = wrapDelta(pad.z, tz, size), len = Math.hypot(dx, dz)
     const steps = Math.ceil(len / 4)
-    let clear = true
-    for (let i = 2; i < steps && clear; i++) {
+    let depth = 0
+    for (let i = 2; i < steps; i++) {
       const t = i / steps
-      if (ground(pad.x + dx * t, pad.z + dz * t) > eyeY + (ty - eyeY) * t - 0.5) clear = false
+      depth = Math.max(depth, ground(pad.x + dx * t, pad.z + dz * t) - (eyeY + (ty - eyeY) * t - 0.5))
     }
-    if (clear) return true
+    if (!best || depth < best.depth) best = { depth, notch: { x0: pad.x, y0: eyeY, z0: pad.z, x1: tx, y1: ty, z1: tz } }
+    if (depth === 0) break
   }
-  return false
+  return best
+}
+
+/**
+ * Cut a shallow swale along a sight line: ground over the line (less a clearance) is lowered toward it,
+ * fully along the middle and fading out to NOTCH_HALF_WIDTH either side. The pad's own flat is left,
+ * and so is ground within a road's shoulder: a road keeps its own height.
+ */
+export function carveNotch(data: TerrainData, n: Notch): void {
+  const res = data.resolution, cell = data.cell, half = data.size / 2, size = data.size, period = res - 1
+  const lx = wrapDelta(n.x0, n.x1, size), lz = wrapDelta(n.z0, n.z1, size), len = Math.hypot(lx, lz)
+  const ux = lx / len, uz = lz / len
+  const near: { x: number; z: number; r: number }[] = []
+  for (const road of data.roads) for (const p of road.points) {
+    const px = wrapDelta(n.x0, p.x, size), pz = wrapDelta(n.z0, p.z, size)
+    if (Math.hypot(px, pz) < len + NOTCH_HALF_WIDTH + 40) near.push({ x: px, z: pz, r: road.width / 2 + 6 })
+  }
+  const reach = Math.ceil((len + NOTCH_HALF_WIDTH) / cell) + 1
+  const ci = Math.round((n.x0 + half) / cell), cj = Math.round((n.z0 + half) / cell)
+  for (let dj = -reach; dj <= reach; dj++) {
+    for (let di = -reach; di <= reach; di++) {
+      const px = di * cell + (ci * cell - half - n.x0), pz = dj * cell + (cj * cell - half - n.z0)
+      const along = px * ux + pz * uz
+      if (along < SPAWN_FLAT_RADIUS + 4 || along > len) continue
+      const side = Math.abs(px * uz - pz * ux)
+      if (side >= NOTCH_HALF_WIDTH) continue
+      if (near.some(r => Math.hypot(px - r.x, pz - r.z) < r.r)) continue
+      const u = Math.min(1, Math.max(0, (NOTCH_HALF_WIDTH - side) / (NOTCH_HALF_WIDTH * 0.6)))
+      const f = u * u * (3 - 2 * u)
+      const lineY = n.y0 + (n.y1 - n.y0) * (along / len) - 0.8
+      const i = (((cj + dj) % period) + period) % period, j = (((ci + di) % period) + period) % period
+      const k = i * res + j
+      const h = data.heights[k]
+      if (h > lineY) data.heights[k] = h - (h - lineY) * f
+    }
+  }
+  for (let i = 0; i < res; i++) {
+    data.heights[i * res + (res - 1)] = data.heights[i * res]
+    data.heights[(res - 1) * res + i] = data.heights[i]
+  }
 }
 
 /** Lower the ground under one lake: a warped bowl to its depth, its bank graded back up to the ground. */
@@ -283,6 +368,7 @@ export const inlandLakesPass: TerrainPass = {
     const lakes = planInlandLakes(data, seed)
     for (const lake of lakes) {
       carveLake(data, lake, seed)
+      if (lake.notch) carveNotch(data, lake.notch)
       data.lava.pools.push({ x: lake.x, z: lake.z, radius: lake.radius, surface: lake.surface })
     }
     data.inlandLakes = lakes
