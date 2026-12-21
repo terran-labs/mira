@@ -66,14 +66,16 @@ const marsLinH = (hex: number): string => {
 }
 
 const marsRockSurfaceF16 = wgslFn(`
-fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32) -> vec4<f32> {
+fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32, strata : f32) -> vec4<f32> {
   let b = f16(broad);
   let m = f16(micro);
-  let darkBasalt = mix(${marsLinH(0x2e2523)}, ${marsLinH(0x57463e)}, b * 0.65h + m * 0.35h);
-  let dustMask = smoothstep(0.24h, 0.72h, f16(ny) + (b - 0.5h) * 0.30h + (m - 0.5h) * 0.16h);
-  let ochreDust = mix(${marsLinH(0x9a5430)}, ${marsLinH(MARS_COLORS.ochreCrest)}, b * 0.55h + 0.25h);
-  let col = mix(darkBasalt, ochreDust, dustMask * 0.84h);
-  let rough = clamp(mix(${MARS_BASALT_ROUGHNESS.toFixed(4)}h + (m - 0.5h) * 0.14h, ${MARS_DUST_ROUGHNESS.toFixed(4)}h, dustMask * 0.85h), 0.52h, 0.96h);
+  let st = f16(strata);
+  let darkBasalt = mix(${marsLinH(0x231c1b)}, ${marsLinH(0x4d3c34)}, b * 0.58h + m * 0.27h + st * 0.15h);
+  let ironBand = mix(darkBasalt, ${marsLinH(MARS_COLORS.hematiteBed)}, smoothstep(0.52h, 0.88h, st) * 0.34h);
+  let dustMask = smoothstep(0.28h, 0.76h, f16(ny) + (b - 0.5h) * 0.26h + (m - 0.5h) * 0.14h);
+  let ochreDust = mix(${marsLinH(0x9a522e)}, ${marsLinH(MARS_COLORS.ochreCrest)}, b * 0.55h + 0.28h);
+  let col = mix(ironBand, ochreDust, dustMask * 0.86h);
+  let rough = clamp(mix(${MARS_BASALT_ROUGHNESS.toFixed(4)}h - 0.04h + (m - 0.5h) * 0.14h, ${MARS_DUST_ROUGHNESS.toFixed(4)}h, dustMask * 0.88h), 0.50h, 0.96h);
   return vec4<f32>(vec3<f32>(col), f32(rough));
 }
 `)
@@ -98,25 +100,26 @@ function makePlanes(raw: readonly [number, number, number, number][]): FractureP
  *  - 1: wind-faceted ventifact ridge (sharp keel crest + bevelled wind-scoured facets)
  */
 const SLAB_PLANES = makePlanes([
-  [0.14, 0.96, -0.18, 0.78],
-  [-0.22, 0.85, 0.32, 0.82],
-  [0.88, 0.28, 0.26, 0.82],
-  [-0.84, 0.34, -0.30, 0.80],
-  [0.24, 0.30, 0.90, 0.78],
-  [-0.28, 0.25, -0.88, 0.82],
-  [0.62, 0.56, -0.52, 0.86],
-  [-0.58, 0.52, 0.56, 0.84],
+  [0.12, 0.97, -0.16, 0.74],
+  [-0.24, 0.82, 0.34, 0.79],
+  [0.90, 0.22, 0.24, 0.78],
+  [-0.86, 0.28, -0.28, 0.76],
+  [0.22, 0.24, 0.92, 0.75],
+  [-0.26, 0.20, -0.90, 0.79],
+  [0.64, 0.54, -0.54, 0.82],
+  [-0.60, 0.50, 0.58, 0.80],
+  [0.44, 0.68, 0.58, 0.84],
 ])
 
 const VENTIFACT_PLANES = makePlanes([
-  [0.48, 0.82, 0.12, 0.74],
-  [-0.52, 0.78, -0.18, 0.72],
-  [0.18, 0.72, 0.66, 0.78],
-  [-0.14, 0.68, -0.70, 0.76],
-  [0.92, 0.16, -0.28, 0.84],
-  [-0.90, 0.18, 0.32, 0.80],
-  [0.32, 0.22, 0.88, 0.82],
-  [-0.36, 0.24, -0.86, 0.80],
+  [0.54, 0.78, 0.12, 0.69],
+  [-0.56, 0.74, -0.16, 0.68],
+  [0.16, 0.68, 0.70, 0.74],
+  [-0.14, 0.66, -0.72, 0.73],
+  [0.94, 0.14, -0.26, 0.80],
+  [-0.92, 0.16, 0.30, 0.78],
+  [0.30, 0.18, 0.90, 0.79],
+  [-0.34, 0.20, -0.88, 0.77],
 ])
 
 /**
@@ -147,14 +150,14 @@ export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.Buff
     y *= asym
     z *= asym
 
-    // Smooth-bevelled planar fracture half-space cuts: flat faces with crisp weathered edges.
+    // Tight smooth-bevelled planar fracture half-space cuts: crisp angular basalt cleavage faces
+    // with welded smooth vertex normals and zero flat-faceted polygon edges.
     for (let k = 0; k < planes.length; k++) {
       const pl = planes[k]
       const over = x * pl.nx + y * pl.ny + z * pl.nz - pl.d
-      if (over > -0.06) {
-        // Soft-plus bevel across [-0.06, +inf): smooth derivative across the edge, crisp planar face beyond.
-        const u = over + 0.06
-        const push = over > 0.06 ? over : (u * u) / 0.24
+      if (over > -0.036) {
+        const u = over + 0.036
+        const push = over > 0.036 ? over : (u * u) / 0.144
         x -= pl.nx * push
         y -= pl.ny * push
         z -= pl.nz * push
@@ -657,38 +660,42 @@ export class MarsRocks implements System {
       return m
     })().toVar()
 
-    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (warm iron patina, never pure black).
-    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.26`).
-    // Dust-mantled tops stay matte (~0.92); fractured wind-scoured basalt sides glint crisply (~0.58).
+    // Subtle sedimentary mineral lamination across dark basaltic boulders.
+    const strata = (fastNoise3(vec3(p.x.mul(0.55), p.y.mul(2.8), p.z.mul(0.55)).add(13.7)) as N).mul(0.5).add(0.5).toVar()
+
+    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (sun-polished sheen).
+    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.28`).
+    // Dust-mantled tops stay chalky matte (~0.93); fractured basalt sides glint crisply (~0.52..0.58).
     const surf = Fn((_: unknown[], builder: N) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return marsRockSurfaceF16({ broad, micro, ny: nW.y })
+        return marsRockSurfaceF16({ broad, micro, ny: nW.y, strata })
       }
       const darkBasalt = mix(
-        color(0x2e2523),
-        color(0x57463e),
-        broad.mul(0.65).add(micro.mul(0.35)),
+        color(0x231c1b),
+        color(0x4d3c34),
+        broad.mul(0.58).add(micro.mul(0.27)).add(strata.mul(0.15)),
       )
-      const dustMask = nodeSmoothstep(float(0.24), float(0.72), nW.y.add(broad.sub(0.5).mul(0.30)).add(micro.sub(0.5).mul(0.16))).toVar()
-      const ochreDust = mix(color(0x9a5430), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.25))
-      const c = mix(darkBasalt, ochreDust, dustMask.mul(0.84))
+      const ironBand = mix(darkBasalt, color(MARS_COLORS.hematiteBed), nodeSmoothstep(float(0.52), float(0.88), strata).mul(0.34))
+      const dustMask = nodeSmoothstep(float(0.28), float(0.76), nW.y.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
+      const ochreDust = mix(color(0x9a522e), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.28))
+      const c = mix(ironBand, ochreDust, dustMask.mul(0.86))
       const r = mix(
-        float(MARS_BASALT_ROUGHNESS).add(micro.sub(0.5).mul(0.14)),
+        float(MARS_BASALT_ROUGHNESS - 0.04).add(micro.sub(0.5).mul(0.14)),
         float(MARS_DUST_ROUGHNESS),
-        dustMask.mul(0.85),
-      ).clamp(0.52, 0.96)
+        dustMask.mul(0.88),
+      ).clamp(0.50, 0.96)
       return (c as N).xyz.toVec4(r)
     })().toVar()
     const col = surf.xyz
     const rough = surf.w
 
-    // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 55 m).
+    // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 60 m).
     const bumpH = Fn(() => {
       const h = float(0).toVar()
-      If(camDist.lessThan(55), () => {
-        const fade = float(1).sub(nodeSmoothstep(float(18), float(55), camDist))
-        h.assign(micro.sub(0.5).mul(0.065).add(broad.sub(0.5).mul(0.045)).mul(fade))
+      If(camDist.lessThan(60), () => {
+        const fade = float(1).sub(nodeSmoothstep(float(20), float(60), camDist))
+        h.assign(micro.sub(0.5).mul(0.08).add(strata.sub(0.5).mul(0.055)).add(broad.sub(0.5).mul(0.04)).mul(fade))
       })
       return h
     })().toVar()

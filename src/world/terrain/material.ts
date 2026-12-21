@@ -1752,7 +1752,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const makeLookPat = (
     leanMobileRoute: boolean, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode,
-    roadWeather: GroundNode | null = null,
+    roadWeather: GroundNode | null = null, skipCobbleDecals = false,
   ) => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const d = roadDist.toVar()
@@ -1830,7 +1830,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
         const slab = hermite(slabNoise.add(bg.mul(0.3)).add(m.mul(0.2)), 0.05, 1 / 0.45).toVar()
         const stoneShade = float(0).toVar()
-        if (!leanMobileRoute) {
+        if (!leanMobileRoute && !skipCobbleDecals) {
           const cobSeen = seen(foot, COBBLE * 0.7).toVar()
           // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once loose 32 cm cobbles fall below pixel size (~15 m).
           If(cobSeen.greaterThan(0.001), () => {
@@ -2349,39 +2349,40 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(flatW.greaterThan(0.005).and(camDist.lessThan(MARS_MEGA_REACH)), () => {
         const along = pN.x.mul(MARS_WIND[0]).add(pN.z.mul(MARS_WIND[1])).toVar()
         const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
-        // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.6 m spacing), bifurcating cross-wind.
-        const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 35, 1 / (MARS_MEGA_REACH - 35))).toVar()
+        // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.7 m spacing), bifurcating cross-wind.
+        const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 38, 1 / (MARS_MEGA_REACH - 38))).toVar()
         If(megaRes.greaterThan(0.002), () => {
-          const bifurcate = sin(across.mul(0.17).add(warp.mul(3.1))).mul(1.65).add(sin(across.mul(0.07).sub(big.mul(2.4))).mul(2.1))
-          // Natural wind-swept TAR corridors interleaved with smoother gravelly flats (no uniform corduroy wallpaper).
-          const trainMask = hermite(big.mul(0.85).add(mid.mul(0.55)).add(bakedCavity.max(0).mul(0.55)), -0.08, 1 / 0.68).mul(0.92).add(0.08)
-          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.4)).add(bifurcate))
+          const bifurcate = sin(across.mul(0.15).add(warp.mul(3.4))).mul(1.85).add(sin(across.mul(0.065).sub(big.mul(2.8))).mul(2.35))
+          // Organic TAR dune corridors interleaved with firmer oxidized gravel lag flats (zero uniform corduroy stripes).
+          const corridor = big.mul(0.95).add(mid.mul(0.65)).add(bakedCavity.max(0).mul(0.70))
+          const trainMask = hermite(corridor, 0.02, 1 / 0.62).mul(0.92).add(0.08)
+          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.8)).add(bifurcate))
           const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
           rippleH.addAssign(signed.mul(MARS_MEGA_AMP))
-          crestTone.addAssign(signed.mul(0.78))
+          crestTone.addAssign(signed.mul(0.88))
         })
         // Fine close-up aeolian dust ripples (~0.29 m spacing), slightly angled across micro-basins.
         If(camDist.lessThan(MARS_FINE_REACH), () => {
-          const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 8, 1 / (MARS_FINE_REACH - 8))).toVar()
+          const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 10, 1 / (MARS_FINE_REACH - 10))).toVar()
           If(fineRes.greaterThan(0.002), () => {
             const fineAlong = along.mul(0.96).add(across.mul(0.28))
             const fineC = marsAeolianCrest(fineAlong.mul(Math.PI * 2 * MARS_FINE_FREQ).add(warp.mul(2.1)))
             const signedF = fineC.sub(0.5).mul(fineRes)
             rippleH.addAssign(signedF.mul(MARS_FINE_AMP))
-            crestTone.addAssign(signedF.mul(0.35))
+            crestTone.addAssign(signedF.mul(0.40))
           })
         })
         rippleH.mulAssign(flatW)
         crestTone.mulAssign(flatW)
       })
-      // Dark wind-sorted basaltic sand pockets in sheltered hollows, crater floors, and low basins.
-      const hollowBias = bakedCavity.max(0).mul(1.25).add(invHermite(p.y, 18, 1 / 38).mul(0.28))
-      const sandNoise = hermite(big.mul(0.7).sub(mid.mul(0.45)).add(hollowBias), 0.12, 1 / 0.58)
-      const sandPocket = sandNoise.mul(flatW).mul(0.88).clamp(0, 1)
+      // Dark wind-sorted basaltic sand drifts in sheltered hollows, crater floors, and low basins.
+      const hollowBias = bakedCavity.max(0).mul(1.35).add(invHermite(p.y, 18, 1 / 42).mul(0.32))
+      const sandNoise = hermite(big.mul(0.72).sub(mid.mul(0.48)).add(hollowBias), 0.10, 1 / 0.56)
+      const sandPocket = sandNoise.mul(flatW).mul(0.92).clamp(0, 1)
       // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, and canyon scarps.
-      const wallMask = max(cliff, curRock.mul(0.85)).mul(notRoad).toVar()
-      const basaltBand = hermite(sin(p.y.mul(0.22).add(big.mul(4.5)).add(mid.mul(1.4))), -0.1, 1 / 0.65)
-      const basaltOutcrop = wallMask.mul(basaltBand.mul(0.65).add(curRock.mul(0.45)).add(0.18)).clamp(0, 1)
+      const wallMask = max(cliff, curRock.mul(0.88)).mul(notRoad).toVar()
+      const basaltBand = hermite(sin(p.y.mul(0.20).add(big.mul(4.2)).add(mid.mul(1.35))), -0.12, 1 / 0.62)
+      const basaltOutcrop = wallMask.mul(basaltBand.mul(0.68).add(curRock.mul(0.48)).add(0.20)).clamp(0, 1)
       out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
     })
     return out
@@ -2682,39 +2683,62 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(uMarsRealism.greaterThan(0.5), () => {
           const ms = curMarsSignal.toVar()
           const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow)).toVar()
+          const slopeM = float(1).sub(surfaceNormal.y).toVar()
           // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
           const ochre = color(MARS_COLORS.ochreCrest)
           const hemTrough = color(MARS_COLORS.hematiteTrough)
-          const crestAmt = ms.y.max(0).mul(0.95).clamp(0, 0.40)
-          const troughAmt = ms.y.negate().max(0).mul(1.05).clamp(0, 0.38)
+          const crestAmt = ms.y.max(0).mul(1.05).clamp(0, 0.44)
+          const troughAmt = ms.y.negate().max(0).mul(1.15).clamp(0, 0.42)
           out.assign(mix(out, ochre, crestAmt))
           out.assign(mix(out, hemTrough, troughAmt))
-          // 2. Wind-sorted dark basaltic sand pockets in crater basins and sheltered hollows.
+          // 2. Wind-sorted dark basaltic sand drifts in crater basins, leeward pockets, and sheltered hollows.
           const basaltSandCol = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
-          out.assign(mix(out, basaltSandCol, ms.z.mul(0.68)))
-          // 3. Exposed layered sedimentary & fractured dark basaltic bedrock on crater walls & canyon scarps.
+          out.assign(mix(out, basaltSandCol, ms.z.mul(0.74)))
+          // 2b. Weathered basaltic scree and talus aprons transitioning escarpments into dusty plains.
+          const talusBand = hermite(slopeM, 0.11, 1 / 0.14).mul(invHermite(slopeM, 0.28, 1 / 0.18)).mul(notRoad)
+          const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
+          out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
+          // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured basaltic bedrock on crater walls & scarps.
           const wall = max(cliff, withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
           If(wall.greaterThan(0.01), () => {
-            const stratPhase = p.y.mul(0.68).add(big.mul(5.8)).add(mid.mul(1.85)).toVar()
-            // Dusty ochre mudstone vs deep oxidized hematite layers.
-            const hemBand = hermite(sin(stratPhase), 0.15, 1 / 0.55)
-            const dustLedge = hermite(sin(stratPhase.mul(0.55).add(1.7)), 0.2, 1 / 0.5)
-            const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.45)).toVar()
-            stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.35)))
-            // Thin pale calcium-sulfate / evaporite mineral veins cutting sedimentary cliff bands (anti-aliased).
-            const veinRes = resolved(1.1).toVar()
-            If(veinRes.greaterThan(0.002).and(camDist.lessThan(220)), () => {
-              const veinWave = sin(stratPhase.mul(2.15).add(fine.mul(0.5))).abs()
-              const veinMask = invHermite(veinWave, 0.015, 1 / 0.065).mul(veinRes).mul(hermite(mid, -0.1, 1 / 0.55))
-              stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), veinMask.mul(0.52)))
+            const bedCoordM = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15)).toVar()
+            const unevenBed = bedCoordM.add(sin(bedCoordM.mul(1.7).add(0.5)).mul(0.28)).toVar()
+            const bedFrac = unevenBed.fract().toVar()
+            const bedEdge = min(bedFrac, float(1).sub(bedFrac)).toVar()
+            // Uneven alternating bands of deep oxidized hematite ironstone, warm ochre mudstone, and dusty shelves.
+            const hemBand = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.10, 1 / 0.58)
+            const dustLedge = hermite(sin(unevenBed.mul(1.18).add(2.1)), 0.18, 1 / 0.52)
+            const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.52)).toVar()
+            stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.38)))
+            // Smoothly anti-aliased pale sandstone / evaporite beds (never 1-pixel stippled lines).
+            const shelfRes = resolved(0.45).mul(invHermite(camDist, 90, 1 / 170)).toVar()
+            If(shelfRes.greaterThan(0.002), () => {
+              const shelfWidth = max(float(0.10), worldFoot.mul(0.35)).toVar()
+              const paleBand = hermite(sin(unevenBed.mul(3.14159).add(0.9)), 0.55, 1 / 0.38).mul(invHermite(bedEdge, 0.04, float(1).div(shelfWidth)))
+              const shelfMask = paleBand.mul(shelfRes).mul(hermite(mid, -0.15, 1 / 0.6))
+              stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), shelfMask.mul(0.42)))
             })
-            // Fractured charcoal basalt caprock & vertical/diagonal joint cracks.
+            // Crisp undercut bed-parting shadow beneath resistant ledges, smoothly widened by worldFoot.
+            const partRes = resolved(0.48).mul(invHermite(camDist, 75, 1 / 165)).toVar()
+            If(partRes.greaterThan(0.002), () => {
+              const partW = max(float(0.07), worldFoot.mul(0.30)).toVar()
+              const parting = float(1).sub(smoothstep(float(0.015), float(0.015).add(partW), bedEdge)).mul(partRes)
+              stratCol.mulAssign(float(1).sub(parting.mul(0.36)))
+            })
+            // Fractured dark charcoal-basalt caprock & discontinuous blocky joint cleavage on hard beds only.
             const darkBasalt = mix(color(MARS_COLORS.charcoalBasalt), color(MARS_COLORS.basaltSand), fine.mul(0.3).add(0.45).clamp(0, 1))
-            stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.62)))
-            const fracRes = resolved(1.4).toVar()
-            If(fracRes.greaterThan(0.002).and(camDist.lessThan(140)), () => {
-              const crack = invHermite(mx_noise_float(vec3(pN.x.mul(1.25), p.y.mul(0.42), pN.z.mul(1.25)).add(37)).abs(), 0.02, 1 / 0.09).mul(fracRes)
-              stratCol.mulAssign(float(1).sub(crack.mul(ms.w.mul(0.45).add(0.15))))
+            stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.68)))
+            const jointRes = resolved(0.85).mul(invHermite(camDist, 45, 1 / 85)).toVar()
+            const hardBed = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+            If(jointRes.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+              const warpJ = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+              const jW = max(float(0.11), worldFoot.mul(0.9)).toVar()
+              const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJ.mul(2.4)).add(unevenBed.floor().mul(1.7))).abs()
+              const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJ.mul(2.1)).add(unevenBed.floor().mul(2.3))).abs()
+              const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u1))
+              const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u2))
+              const jointMask = max(j1, j2.mul(0.65)).mul(jointRes).mul(ms.w).mul(hardBed)
+              stratCol.mulAssign(float(1).sub(jointMask.mul(0.24)))
             })
             out.assign(mix(out, stratCol, wall.clamp(0, 1)))
           })
@@ -3193,10 +3217,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(uMarsRealism.greaterThan(0.5), () => {
             const ms = curMarsSignal.toVar()
             const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow))
-            // Dusty ochre regolith stays matte (~0.92), basalt sand pockets drop (~0.78),
-            // and exposed wind-scoured basaltic outcrops glint crisply (~0.58).
+            // Dusty ochre regolith stays chalky matte (~0.93..0.96), dark basalt sand drifts drop (~0.76),
+            // and exposed sun-polished dark basaltic outcrops glint crisply (~0.52..0.56).
             const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
-            const targetR = mix(regolithR, float(MARS_BASALT_ROUGHNESS), ms.w.mul(0.88))
+            const targetR = mix(regolithR, float(MARS_BASALT_ROUGHNESS - 0.03), ms.w.mul(0.92))
             const dustBoost = ms.y.max(0).mul(0.04)
             r.assign(mix(r, targetR.add(dustBoost).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX), notRoad))
           })
@@ -3375,14 +3399,32 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(uMarsRealism.greaterThan(0.5), () => {
         const ms = curMarsSignal.toVar()
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
-        height.addAssign(ms.x.mul(2.1))
-        // Crisp vertical/diagonal basalt fracture seams on steep Martian crater walls and canyon scarps.
-        If(ms.w.greaterThan(0.02).and(dist.lessThan(140)), () => {
-          const fracRes = resolved(1.4).mul(invHermite(dist, 45, 1 / 95)).toVar()
-          If(fracRes.greaterThan(0.002), () => {
-            const frac = mx_noise_float(vec3(pN.x.mul(1.25), p.y.mul(0.42), pN.z.mul(1.25)).add(37)).abs()
-            const seamGroove = invHermite(frac, 0.02, 1 / 0.1).mul(fracRes).mul(ms.w)
-            height.subAssign(seamGroove.mul(0.18))
+        height.addAssign(ms.x.mul(2.35))
+        // Stepped sedimentary terrace ledges & clean anti-aliased conjugate basalt joints on steep crater walls.
+        const wallN = max(cliff, ms.w).toVar()
+        If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
+          const stepRes = resolved(0.48).mul(invHermite(dist, 65, 1 / 115)).toVar()
+          If(stepRes.greaterThan(0.002), () => {
+            const bedCoordN = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+            const unevenN = bedCoordN.add(sin(bedCoordN.mul(1.7).add(0.5)).mul(0.28))
+            const bx = unevenN.fract().mul(2).sub(1)
+            const bx2 = bx.mul(bx)
+            const ledgeNose = float(1).sub(bx2.mul(bx2))
+            height.addAssign(ledgeNose.sub(0.5).mul(0.24).mul(stepRes).mul(wallN))
+          })
+          const jointResN = resolved(0.85).mul(invHermite(dist, 45, 1 / 85)).toVar()
+          If(jointResN.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+            const bedCoordNJ = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+            const unevenNJ = bedCoordNJ.add(sin(bedCoordNJ.mul(1.7).add(0.5)).mul(0.28)).toVar()
+            const hardBedN = hermite(sin(unevenNJ.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+            const warpJN = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+            const jWN = max(float(0.11), worldFoot.mul(0.9)).toVar()
+            const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJN.mul(2.4)).add(unevenNJ.floor().mul(1.7))).abs()
+            const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJN.mul(2.1)).add(unevenNJ.floor().mul(2.3))).abs()
+            const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u1))
+            const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u2))
+            const seamGroove = max(j1, j2.mul(0.65)).mul(jointResN).mul(ms.w).mul(hardBedN)
+            height.subAssign(seamGroove.mul(0.11))
           })
         })
       })
@@ -3613,7 +3655,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
       const curSnowNode = biomeSnow ? base.snow : null
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
-      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0, 0, 0, 0)
+      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather, biomeMars) : vec4(0, 0, 0, 0)
       curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
       const effectiveGeo = geologyOn && !usePbrAlpine
       curGeo = effectiveGeo ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo

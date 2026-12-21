@@ -848,10 +848,14 @@ function craterFieldWithTable(x: number, z: number, cell: number, tbl: CraterTab
       if (d2 >= 2.56) continue
       const metres = radiusArr[o] * cell
       if (d2 < 1) {
-        sum += metres * (-0.2 * (1 - d2) + 0.055 * d2 * d2)
+        // Dust-filled flatter inner floor rising into steeper terraced rim walls and a crisp crest.
+        const bowl = Math.max(0, (d2 - 0.18) / 0.82)
+        const floorDip = -0.21 * (1 - bowl * bowl)
+        const rimLift = 0.072 * d2 * d2 * d2
+        sum += metres * (floorDip + rimLift)
       } else {
         const out = smoothstep(1.6, 1.0, Math.sqrt(d2))
-        sum += metres * 0.055 * out * out
+        sum += metres * 0.072 * out * out
       }
     }
   }
