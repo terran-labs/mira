@@ -200,3 +200,40 @@ it.each([['Mobile', 1], ['Desktop', 2]] as const)('builds %s Sierra water with a
     bed.texture.dispose()
   }
 })
+
+it.each([['Mobile', 1], ['Desktop', 2]] as const)('builds %s calm inland lake water (river at its own height) with a packed canopy and scene fog (#762)', (tier, profile) => {
+  params.set(qualityProfile.def.id, profile)
+  const lake = createWaterSurface('river', true, true)
+  const size = 32, resolution = 9
+  const heightAt = (_x: number, z: number) => z / 4
+  const heights = Float32Array.from({ length: resolution ** 2 }, (_, i) => Math.floor(i / resolution) - 4)
+  const bed = buildBedTexture({ heights, resolution, size }, 0)
+  const geometry = apronGeometry({ size, heightAt }, 16)
+  try {
+    if (!lake.setCanopy) throw new Error('The lake water material did not expose its canopy binding')
+    lake.setBed(bed)
+    lake.setCanopy({
+      size,
+      settings: { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 },
+      trees: new Float32Array([
+        0, 2, 8, 1, SPECIES.alpineFir,
+        8, 1, 4, 1, SPECIES.bush,
+      ]),
+    })
+    const mesh = new THREE.Mesh(geometry, lake.material)
+    const encoder = new TextEncoder()
+    for (const [label, language, Builder, f16] of [
+      ['WGSL f16', 'wgsl', THREE.WGSLNodeBuilder, true],
+      ['WGSL f32', 'wgsl', THREE.WGSLNodeBuilder, false],
+      ['GLSL', 'glsl', THREE.GLSLNodeBuilder, false],
+    ] as const) {
+      const { vertex, fragment } = buildWithFog(mesh, Builder, f16)
+      console.log(`[calm-lake-water] ${tier} ${label}: vertex=${encoder.encode(vertex).byteLength} B, fragment=${encoder.encode(fragment).byteLength} B`)
+      expect(shaderScopeErrors(vertex, fragment, language), `${tier} calm lake ${label}`).toEqual([])
+    }
+  } finally {
+    geometry.dispose()
+    lake.material.dispose()
+    bed.texture.dispose()
+  }
+})

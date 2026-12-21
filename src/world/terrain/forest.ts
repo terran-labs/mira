@@ -42,7 +42,7 @@ import {
   sierraButtressClear, sierraHeadlandFirSites, sierraIsletFootprint, sierraIsletGroveSites, sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
 } from './forestLayout'
-import { isFreshwaterWorld } from './worldTraits'
+import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
 
@@ -278,15 +278,20 @@ export const forestPass: TerrainPass = {
     const L = data.layout
     // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
     // The basin's frame (#762): identity at revision 0, seeded lake, pad and islets from revision 1.
-    const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+    // The seed-designed basin frame and its surveyed pad: revisions 0 and 1 only. From revision 2
+    // (#762) the zoned forest stands on the core ground and clears round the real arrival pad.
+    const designed = sierra && usesGlacialBasinPasses(data)
+    const frame = designed ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
     const sierraPadAt = sierraPad(frame)
-    const spawns = sierra ? L.spawns.filter(pad => Math.hypot(pad.x - sierraPadAt.x, pad.z - sierraPadAt.z) > 1) : L.spawns
+    const spawns = designed ? L.spawns.filter(pad => Math.hypot(pad.x - sierraPadAt.x, pad.z - sierraPadAt.z) > 1) : L.spawns
     const occupancy = structuralOccupancy(spawns === L.spawns ? data : { ...data, layout: { ...L, spawns } })
     const grove = ascent || sierra ? new SceneryOccupancy(data.size) : null
     const s = new HeightSampler(data)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
-    const glacial = isFreshwaterWorld(data)
+    // The basin lake's shore, islet and headland sites sit at height 0 by the frame: revisions 0 and 1
+    // only, until they follow every lake (#762, Option B).
+    const glacial = isFreshwaterWorld(data) && designed
     const sierraStand = sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
