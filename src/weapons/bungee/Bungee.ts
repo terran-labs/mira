@@ -27,7 +27,7 @@ import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
-import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { aimFrom, type GearControl } from '../aim'
 import { sharedLook } from '../warm'
 import {
@@ -695,8 +695,61 @@ export class Bungee implements System {
   }
 
   private readonly cordScratch: Cord[] = []
-  private readonly looseGround = (x: number, z: number): number => this.hooks.surface!.heightAt(x, z)
+  private looseBaseSurface: CordSurface | undefined
+  private looseCeilingY = Infinity
+  private looseCavernFloor = -Infinity
+  private readonly looseGround = (x: number, z: number): number => {
+    const ext = this.looseBaseSurface!.heightAt(x, z)
+    return ext <= this.looseCeilingY ? ext : this.looseCavernFloor
+  }
+  private cavernBaseSurface: CordSurface | undefined
+  private cavernCeilingY = Infinity
+  private cavernFloorY = -Infinity
+  private readonly cavernSurface: CordSurface = {
+    heightAt: (x: number, z: number): number => {
+      const ext = this.cavernBaseSurface!.heightAt(x, z)
+      return ext <= this.cavernCeilingY ? ext : this.cavernFloorY
+    },
+    cellSize: () => this.cavernBaseSurface!.cellSize(),
+    origin: () => this.cavernBaseSurface!.origin(),
+  }
+  private readonly floorRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   private wasDrawing = true
+
+  /** Cast straight down in 3D Rapier to locate a cavern or bridge floor beneath an under-roof point. */
+  private floorBelow(x: number, y: number, z: number, maxDist = 24): number {
+    const world = this.game.world
+    if (!world || typeof world.castRay !== 'function') return -Infinity
+    this.floorRay.origin.x = x
+    this.floorRay.origin.y = y + 0.35
+    this.floorRay.origin.z = z
+    const hit = world.castRay(
+      this.floorRay, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      groups(GROUP_ALL, GROUP_TERRAIN),
+    )
+    return hit ? y + 0.35 - hit.timeOfImpact : -Infinity
+  }
+
+  /**
+   * Return the visual drape surface for cord endpoints `a` and `b`. Outside caverns this is the
+   * exterior heightfield unchanged; when either endpoint sits beneath an exterior hill roof or
+   * stacked crossing (#705), keep exterior draping outside the mouth while substituting the real
+   * 3D Rapier cavern floor wherever the exterior heightfield lies overhead.
+   */
+  private drapeSurfaceFor(a: THREE.Vector3, b: THREE.Vector3): CordSurface | undefined {
+    const base = this.hooks.surface
+    if (!base) return undefined
+    const extA = base.heightAt(a.x, a.z)
+    const extB = base.heightAt(b.x, b.z)
+    if (a.y >= extA - 1.25 && b.y >= extB - 1.25) return base
+    const low = a.y <= b.y ? a : b
+    const highY = a.y >= b.y ? a.y : b.y
+    const floor = this.floorBelow(low.x, low.y, low.z)
+    this.cavernBaseSurface = base
+    this.cavernCeilingY = highY + 1.25
+    this.cavernFloorY = Number.isFinite(floor) ? Math.min(floor, low.y) : -Infinity
+    return this.cavernSurface
+  }
 
   fixedUpdate(dt: number): void {
     if (!bungeeAllowed.value) {
@@ -1395,7 +1448,8 @@ export class Bungee implements System {
       p.y -= sag4 * u * (1 - u)
       if (wobbleAmp !== 0) p.addScaledVector(side, wobbleAmp * sinTable[i])
     }
-    if (this.hooks.surface) drapeCord(this.points, n + 1, this.hooks.surface)
+    const surface = this.drapeSurfaceFor(a, b)
+    if (surface) drapeCord(this.points, n + 1, surface)
     // Taut, the cord takes its owner's paint; worked out again only when the paint changes.
     const paint = owner.colors
     if (paint && (paint.body !== c.paint.body || paint.accent !== c.paint.accent)) {
@@ -1407,7 +1461,7 @@ export class Bungee implements System {
     const invGlow = 1 - glow
     const taut = c.hook ? glow : 1 - invGlow * invGlow * invGlow
     const rgb = tetherColor(taut, this.rgb, c.paint.rgb)
-    look.writeCord(c.slot, this.points, taut, c.phase, rgb, this.hooks.surface)
+    look.writeCord(c.slot, this.points, taut, c.phase, rgb, surface)
     if (!c.drawn || c.drawn.length !== n + 1) c.drawn = Array.from({ length: n + 1 }, () => new THREE.Vector3())
     for (let i = 0; i <= n; i++) c.drawn[i].copy(this.points[i])
     c.drawnRgb[0] = rgb[0]; c.drawnRgb[1] = rgb[1]; c.drawnRgb[2] = rgb[2]
@@ -1453,7 +1507,9 @@ export class Bungee implements System {
   /** Let-go cords: step each loose rope, reel it to its ends, draw it fading, and free it when done. */
   private drawLoose(dt: number): void {
     if (this.loose.length === 0) return
-    const look = this.look, size = this.hooks.wrapSize(), ground = this.hooks.surface ? this.looseGround : undefined
+    const look = this.look, size = this.hooks.wrapSize(), baseSurface = this.hooks.surface
+    this.looseBaseSurface = baseSurface
+    const ground = baseSurface ? this.looseGround : undefined
     for (let k = this.loose.length - 1; k >= 0; k--) {
       const l = this.loose[k], rope = l.cord
       // A graphics level change alters the segment count: that cord's effect simply ends.
@@ -1467,6 +1523,20 @@ export class Bungee implements System {
       if (size > 0) {
         if (a) { a.x = nearestImage(a.x, ref.x, size); a.z = nearestImage(a.z, ref.z, size) }
         if (b) { b.x = nearestImage(b.x, ref.x, size); b.z = nearestImage(b.z, ref.z, size) }
+      }
+      if (baseSurface) {
+        const end = rope.pos[rope.pos.length - 1]
+        const ext0 = baseSurface.heightAt(ref.x, ref.z)
+        const ext1 = baseSurface.heightAt(end.x, end.z)
+        if (ref.y < ext0 - 1.25 || end.y < ext1 - 1.25) {
+          const low = ref.y <= end.y ? ref : end
+          const highY = ref.y >= end.y ? ref.y : end.y
+          this.looseCeilingY = highY + 1.25
+          this.looseCavernFloor = this.floorBelow(low.x, low.y, low.z)
+        } else {
+          this.looseCeilingY = Infinity
+          this.looseCavernFloor = -Infinity
+        }
       }
       const step = Math.min(dt, 1 / 30) / 2
       rope.step(step, a, b, ground); rope.step(step, a, b, ground)
