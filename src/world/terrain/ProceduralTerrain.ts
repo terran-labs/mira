@@ -83,6 +83,7 @@ import { Grottos } from './Grottos'
 import { SucculentGroves } from './SucculentGroves'
 import { MarsRocks } from './MarsRocks'
 import { SierraOutcroppings } from './SierraOutcroppings'
+import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
@@ -293,6 +294,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly marsRocks: MarsRocks
   /** Monumental 3D instanced Yosemite granite outcroppings on Alpine revision 1 (#762). */
   readonly sierraOutcroppings: SierraOutcroppings
+  /** Live procedural Glacial Frost-Crowned Bristlecones and Crystalline Ice-Lotuses (#802). */
+  readonly glacialFlora: GlacialFlora
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
@@ -401,6 +404,7 @@ export class ProceduralTerrain implements Terrain {
           this.look.setSun(this.sunDirScratch, daylight)
           this.clip?.look.setSun(this.sunDirScratch, daylight)
           this.spaceBases?.setDaylight(daylight)
+          this.glacialFlora?.setDaylight(daylight)
           // Sunlight on open level ground, none once it has set: drives cold water spring cave
           // upward daylight bounce on both production and beta (#660) and dry cavern mouth bounce
           // while light.caveBounce > 0 (#602).
@@ -472,6 +476,8 @@ export class ProceduralTerrain implements Terrain {
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.sierraOutcroppings = game.add(new SierraOutcroppings(game.scene, game.world, this.sampler, game.camera, true), 'Sierra granite outcroppings')
+    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera), 'Glacial flora')
+    this.glacialFlora.setRenderer(() => game.renderer)
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
@@ -1117,6 +1123,7 @@ export class ProceduralTerrain implements Terrain {
       this.succulents.rebuild()
       this.marsRocks.rebuild()
       this.sierraOutcroppings.rebuild()
+      this.glacialFlora.rebuild()
       this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
@@ -1940,6 +1947,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
     this.sierraOutcroppings.setDrawDistance(wideDraw)
+    this.glacialFlora.setDrawDistance(objFar)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
     this.look.setDetail(quality.detail)
@@ -2100,6 +2108,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.succulents)
     this.game.remove(this.marsRocks)
     this.game.remove(this.sierraOutcroppings)
+    this.game.remove(this.glacialFlora)
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()
