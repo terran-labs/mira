@@ -252,6 +252,39 @@ export function sierraHeadlandFirSites(heightAt: (x: number, z: number) => numbe
     trials.sort((a, b) => b.score - a.score)
     for (const { site } of trials) sites.push(site)
   })
+  // On revised Alpine worlds (revision >= 1), clothe bare shoreline banks and coves right behind
+  // the waterline boulders with multi-tiered conifers and riparian broadleaves (run in the headland
+  // pass after ordinary groves so inland grove layouts stay completely untouched).
+  if (seeded) {
+    let nextSlot = 40
+    const step = 9
+    const placed: [number, number][] = []
+    for (let gz = Math.ceil(-380 / step); gz <= Math.floor(-8 / step) && placed.length < 120; gz++) {
+      for (let gx = -Math.floor(148 / step); gx <= Math.floor(148 / step) && placed.length < 120; gx++) {
+        const bx = gx * step, bz = gz * step
+        if (Math.abs(bx) < 20) continue
+        const bits = hash2(gx, gz, seed + 7629)
+        if (((bits & 1023) / 1023) > Math.min(0.82, 0.55 + 0.35 * cover)) continue
+        const sx = bx + ((((bits >>> 10) & 255) / 255) - 0.5) * step * 0.78
+        const sz = bz + ((((bits >>> 18) & 255) / 255) - 0.5) * step * 0.78
+        const y = heightAt(sx, sz)
+        if (!(y >= SIERRA_PLANT_HEIGHT + 0.35 && y <= 6.2)) continue
+        // Only right along the shoreline bank: open water must lie within 16 m.
+        let nearWater = false
+        for (const [dx, dz] of BANK_DIRECTIONS) {
+          if (heightAt(sx + dx * 10, sz + dz * 10) < -0.1 || heightAt(sx + dx * 16, sz + dz * 16) < -0.1) {
+            nearWater = true
+            break
+          }
+        }
+        if (!nearWater) continue
+        if (placed.some(([px, pz]) => Math.hypot(sx - px, sz - pz) < 7.5)) continue
+        placed.push([sx, sz])
+        const scale = 0.62 + 0.58 * (((bits >>> 26) & 63) / 63)
+        sites.push({ slot: nextSlot++, x: sx, z: sz, scale, tree: true })
+      }
+    }
+  }
   return seeded ? sites.map(site => ({ ...site, ...sierraWorldPoint(site.x, site.z, frame) })) : sites
 }
 
