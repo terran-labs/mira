@@ -59,7 +59,7 @@
    Keep focus and text-entry feedback, and suppress only the action control's focus outline.
    The override also applies to controls with more specific component focus styles. */
 html[data-focus-by="pointer"] .mira-shell
-:is(button, a[href], summary, [role="button"], [role="tab"], input:is([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="reset"], [type="submit"])):focus-visible {
+:is(button, a[href], summary, [role="button"], [role="tab"], input:is([type="button"], [type="checkbox"], [type="color"], [type="radio"], [type="range"], [type="reset"], [type="submit"])):focus-visible {
   outline: none !important;
 }
 /* Flat Glass has a separate inset ring for an active dock button. Its selected fill still shows. */

@@ -187,7 +187,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button)::after {
   inset: 0;
 }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"]) {
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"], :focus-visible) {
   background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):is(.is-on, [aria-checked="true"], [aria-pressed="true"]) {
@@ -206,12 +206,16 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
 }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:hover:not([aria-checked="true"]) {
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:hover:not([aria-checked="true"], :focus-visible) {
   background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option[aria-checked="true"] {
   background: rgb(255 255 255 / .22); border-color: rgb(255 255 255 / .88);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); color: white; font-weight: 500; outline-color: transparent;
+}
+/* Keep crisp 2px keyboard focus outlines across vehicle, config, and Game mode pills in both the Game card and Vehicle Switcher (#760). */
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button, .wi-config-picker > .wi-config-option):focus-visible {
+  outline: 2px solid white; outline-offset: 2px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button svg {
   flex: 0 0 auto; width: 16px; height: 16px; fill: currentColor; opacity: .9;
