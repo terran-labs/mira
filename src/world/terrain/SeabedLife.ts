@@ -630,11 +630,13 @@ export function buildSeabedLifeLayout(
           if (roll < chance && totalPond < 1650) {
             const tintShift = unit(hash2(px, pz, lkSeed + 41))
             const bright = 0.50 + 0.20 * unit(hash2(px, pz, lkSeed + 53))
+            const rawScale = 1.05 + 1.25 * unit(hash2(px, pz, lkSeed + 89))
+            const safeScale = Math.min(rawScale, Math.max(0.42, (depth - 0.35) * 0.72))
             grass.push({
               x, y, z,
               yaw: unit(hash2(px, pz, lkSeed + 67)) * Math.PI * 2,
               phase: unit(hash2(px, pz, lkSeed + 79)) * Math.PI * 2,
-              scale: 1.05 + 1.25 * unit(hash2(px, pz, lkSeed + 89)),
+              scale: safeScale,
               r: bright * (0.48 + 0.20 * tintShift),
               g: bright * (0.86 + 0.18 * tintShift),
               b: bright * (0.30 + 0.14 * (1 - tintShift)),

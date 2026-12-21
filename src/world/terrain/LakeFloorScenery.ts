@@ -44,6 +44,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { hash2, smoothstep, subSeed } from './noise'
 import type { HeightSampler } from './sampler'
 import { alpineRevision, isLandlocked } from './settings'
+import { plantShoreBoulders } from './shoreBoulderLayout'
 import { waterBodiesOf } from '../water/waterBody'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { isFreshwaterWorld } from './worldTraits'
@@ -192,6 +193,7 @@ function findBeaverLodge(
   land: (x: number, z: number) => number,
   basin: LakeBasinDescriptor,
   preferredSwim: { x: number; z: number } | undefined,
+  clearOf?: (x: number, z: number, minGap: number) => boolean,
 ): LakeFloorBeaverLodge | undefined {
   const waterY = basin.waterY
   const focus = preferredSwim ?? basin.inlet ?? basin.nearFocus ?? basin.centre
@@ -207,6 +209,7 @@ function findBeaverLodge(
 
     const evaluateCandidate = (cx: number, cz: number, outX: number, outZ: number, focusPenalty: number) => {
       if (insideKeepOut(cx, cz, basin, 6)) return
+      if (clearOf && !clearOf(cx, cz, lodgeRadius + 1.8)) return
       const h = land(cx, cz)
       if (!Number.isFinite(h) || h < waterY - 0.35 || h > waterY + 0.38) return
       // Lakeward water must deepen cleanly for the underwater plunge-tunnel entrance and swim exit.
@@ -377,6 +380,9 @@ export function buildLakeFloorLayout(
   const defaultFrame = isRev1Glacial ? sierraBasinFrame(data) : undefined
   const defaultSwim = defaultFrame ? swimHome(land, defaultFrame) : undefined
   const isMultiLake = basins.length > 1 || (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings))
+  const shoreBoulders = isMultiLake
+    ? plantShoreBoulders(data, sampler).filter(s => s.kind === 0 && s.radius >= 0.65)
+    : []
   let globalOtterPlaced = false
 
   for (let bi = 0; bi < basins.length; bi++) {
@@ -384,6 +390,12 @@ export function buildLakeFloorLayout(
     const waterY = basin.waterY
     const bSeed = subSeed(seedBase, bi * 97 + 11)
     const placed: Array<{ x: number; z: number; r: number }> = []
+    for (let i = 0; i < shoreBoulders.length; i++) {
+      const sb = shoreBoulders[i]
+      if (distSq2(sb.x, sb.z, basin.centre.x, basin.centre.z) <= (basin.radius + 26) ** 2) {
+        placed.push({ x: sb.x, z: sb.z, r: sb.radius + 0.6 })
+      }
+    }
     const farEnough = (x: number, z: number, minGap: number): boolean => {
       for (let i = 0; i < placed.length; i++) {
         const p = placed[i]
@@ -396,7 +408,9 @@ export function buildLakeFloorLayout(
     // 1. Beaver lodge & woven stick dam on a calm shallow cove edge.
     // On multi-lake worlds, keep at most 2 lodges (primary lake + largest secondary lake) to stay <= 4 draws.
     const wantLodge = !isMultiLake || bi === 0 || (allLodges.length < 2 && basin.radius >= 60)
-    const lodge = wantLodge ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined) : undefined
+    const lodge = wantLodge
+      ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined, isMultiLake ? farEnough : undefined)
+      : undefined
     if (lodge) {
       allLodges.push(lodge)
       placed.push({ x: lodge.anchor.lodgeCenter.x, z: lodge.anchor.lodgeCenter.z, r: 9.5 })
