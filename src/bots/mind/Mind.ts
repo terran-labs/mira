@@ -25,6 +25,7 @@ import {
   WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
 } from './wildlifeSteer'
 import { type Personality, personalityFor } from './personality'
+import { planDistance, toLocal } from '../../world/terrain/caves/cavernShape'
 
 export type ActivityKind = 'road' | 'summit' | 'explore' | 'follow' | 'donut' | 'weave' | 'pause' | 'retreat' | 'visit' | 'flee' | 'hold'
 
@@ -154,6 +155,8 @@ export class Mind {
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
   private readonly followDest: NavPoint = { x: 0, z: 0 }
   private readonly fleeDest: NavPoint = { x: 0, z: 0 }
+  private readonly cavernGoal: NavPoint = { x: 0, z: 0 }
+  private readonly cavernLocal = { s: 0, t: 0 }
   private readonly roadTarget = { x: 0, y: 0, z: 0 }
   private readonly clearOut = { x: 0, z: 0, swerved: false }
   private readonly solidObs = new SolidAvoidBuffer()
@@ -912,6 +915,45 @@ export class Mind {
 
   // ---- getting there -----------------------------------------------------------------
 
+  /**
+   * When an exterior ground bot aims for a point buried inside a carved hillside cavern
+   * (e.g., following a player who drove underground or visiting a cavern POI), the heightfield
+   * above that (x, z) is an unreachable steep hillside. Route to the cavern's exterior mouth
+   * apron instead so A* finds a real entrance route instead of flooding the whole island (#408).
+   */
+  private cavernRouteTarget(here: { x: number; y: number; z: number }, target: NavPoint): NavPoint {
+    if (this.pilot.profile.flies) return target
+    const caverns = this.terrain.data?.caverns
+    if (!caverns?.length) return target
+    const wrap = this.terrain.wrapSize ?? 0
+    const targetY = target.y ?? (this.activity.kind === 'follow' ? this.activity.leader?.state.translation().y : undefined)
+    for (let i = 0; i < caverns.length; i++) {
+      const c = caverns[i]
+      const tx = wrap > 0 ? nearestImage(target.x, c.centreX, wrap) : target.x
+      const tz = wrap > 0 ? nearestImage(target.z, c.centreZ, wrap) : target.z
+      const dx = tx - c.centreX, dz = tz - c.centreZ
+      const bound = (c.clearRadius ?? 60) + 8
+      if (dx * dx + dz * dz > bound * bound) continue
+      toLocal(c, tx, tz, this.cavernLocal)
+      if (this.cavernLocal.s <= 2 || planDistance(c, this.cavernLocal.s, this.cavernLocal.t) >= 4) continue
+      // Only redirect if the target is actually underground (or has no elevation, like a cavern POI).
+      if (targetY !== undefined && targetY >= this.terrain.heightAt(tx, tz) - 4) continue
+      // If this bot is already inside the same cavern, leave the target untouched.
+      const hx = wrap > 0 ? nearestImage(here.x, c.centreX, wrap) : here.x
+      const hz = wrap > 0 ? nearestImage(here.z, c.centreZ, wrap) : here.z
+      toLocal(c, hx, hz, this.cavernLocal)
+      if (this.cavernLocal.s > 0 && planDistance(c, this.cavernLocal.s, this.cavernLocal.t) < 4
+          && here.y < this.terrain.heightAt(hx, hz) - 4) return target
+      const apron = c.apron ?? 12
+      const mx = c.x - c.dirX * apron
+      const mz = c.z - c.dirZ * apron
+      this.cavernGoal.x = wrap > 0 ? nearestImage(mx, here.x, wrap) : mx
+      this.cavernGoal.z = wrap > 0 ? nearestImage(mz, here.z, wrap) : mz
+      return this.cavernGoal
+    }
+    return target
+  }
+
   /** Refresh the look ahead point: along a planned route, else along the roads, else direct. */
   private aimFor(here: { x: number; y: number; z: number }, target: NavPoint, speed: number, dt: number): void {
     // Look further ahead the faster it goes, as a driver does: a near aim point at speed
@@ -924,12 +966,13 @@ export class Mind {
       // is spent, keep the route it has (or steer by the roads) and ask again next step. Not
       // while a new choice is being made: the old target is about to be dropped.
       if ((!this.route || this.routeTime <= 0) && !this.deciding && this.mayPlan()) {
-        this.route = navigator.route(here, target, this.pilot.profile); this.routeIndex = 0
-        this.routeTime = this.activity.kind === 'follow' ? 1.5 : 4
+        const routeTarget = this.cavernRouteTarget(here, target)
+        this.route = navigator.route(here, routeTarget, this.pilot.profile); this.routeIndex = 0
+        this.routeTime = this.activity.kind === 'follow' ? (this.route?.reached === false ? 3.5 : 1.5) : 4
         // The planner says there is no way there: do not spend a minute proving it by driving.
         if (this.route && !this.route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
           const end = this.route.points[this.route.points.length - 1]
-          if (!end || (end.x - target.x) * (end.x - target.x) + (end.z - target.z) * (end.z - target.z) > 625) { this.abandoned++; this.activity.until = 0 }
+          if (!end || (end.x - routeTarget.x) * (end.x - routeTarget.x) + (end.z - routeTarget.z) * (end.z - routeTarget.z) > 625) { this.abandoned++; this.activity.until = 0 }
         }
       }
       const points = this.route?.points
