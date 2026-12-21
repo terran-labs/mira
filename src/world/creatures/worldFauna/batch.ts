@@ -252,20 +252,41 @@ export class FaunaBatch {
     const hx = Math.max(0.08, (maxX - minX) * 0.5)
     const hy = Math.max(0.08, (maxY - minY) * 0.5)
     const hz = Math.max(0.08, Math.abs(minZ), Math.abs(maxZ))
-    const invHx = 1 / hx, invHy = 1 / hy, invHz = 1 / hz
-    let maxQ = 1
-    for (let i = 0; i < samples.length; i += 3) {
-      const dx = (samples[i] - offsetX) * invHx
-      const dy = (samples[i + 1] - offsetY) * invHy
-      const dz = samples[i + 2] * invHz
-      const q = dx * dx + dy * dy + dz * dz
-      if (q > maxQ) maxQ = q
+    // Iterative per-axis expansion toward the tightest enclosing ellipsoid so diagonal corners
+    // (such as buck antlers) expand the tightest axis instead of over-inflating height.
+    let rx = hx, ry = hy, rz = hz
+    for (let iter = 0; iter < 32; iter++) {
+      const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
+      let maxQ = 1, bx = 0, by = 0, bz = 0
+      for (let i = 0; i < samples.length; i += 3) {
+        const dx = samples[i] - offsetX, dy = samples[i + 1] - offsetY, dz = samples[i + 2]
+        const q = (dx * invRx) ** 2 + (dy * invRy) ** 2 + (dz * invRz) ** 2
+        if (q > maxQ) { maxQ = q; bx = dx; by = dy; bz = dz }
+      }
+      if (maxQ <= 1.001) break
+      const ux = ((bx * invRx) ** 2) / maxQ
+      const uy = ((by * invRy) ** 2) / maxQ
+      const uz = ((bz * invRz) ** 2) / maxQ
+      const step = 0.55
+      rx *= maxQ ** (step * ux)
+      ry *= maxQ ** (step * uy)
+      rz *= maxQ ** (step * uz)
     }
-    const k = Math.sqrt(maxQ)
-    const pad = margin ?? Math.max(0.14, Math.min(0.24, Math.max(hx, hy) * 0.18))
-    const rx = hx * k + pad
-    const ry = hy * k + pad
-    const rz = hz * k + pad
+    const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
+    let finalQ = 1
+    for (let i = 0; i < samples.length; i += 3) {
+      const dx = (samples[i] - offsetX) * invRx
+      const dy = (samples[i + 1] - offsetY) * invRy
+      const dz = samples[i + 2] * invRz
+      const q = dx * dx + dy * dy + dz * dz
+      if (q > finalQ) finalQ = q
+    }
+    const k = Math.sqrt(finalQ)
+    const pad = margin ?? Math.max(0.14, Math.min(0.16, Math.max(hx, hy) * 0.12))
+    rx = rx * k + pad
+    ry = ry * k + pad
+    rz = rz * k + pad
+    if (hx >= hy * 0.8) rx = Math.max(rx, ry * 1.04)
     const radius = Math.max(rx * 0.85, rz + 0.12)
     return { offsetX, offsetY, rx, ry, rz, radius }
   }
