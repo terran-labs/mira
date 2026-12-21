@@ -1,0 +1,117 @@
+import * as T from 'three/webgpu'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
+import { wrapDistance } from '../../shared/wrap'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
+import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { bloomGeometry } from '../../src/world/terrain/starBloom/bloomGeometry'
+import { bloomSites, createStarBlooms } from '../../src/world/terrain/starBloom/StarBlooms'
+import { validateShaderMesh } from '../lib/shaderScope'
+import { sharedTerrain } from './sharedTerrain'
+
+const saved = params.snapshot('all')
+afterAll(() => { params.applySnapshot(saved); snapSeaLevel() })
+
+function mire() {
+  applyPlanet('swamp', 1)
+  snapSeaLevel()
+  const data = sharedTerrain(1, currentTerrainSettings())
+  return { sampler: new HeightSampler(data), water: (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, 0) }
+}
+
+describe('Mire star-blooms', () => {
+  for (const [level, limit] of [['hero', 18000], ['mid', 6000], ['far', 600]] as const) {
+    it(level + ' stays in budget and keeps both poses inside the plant bounds', () => {
+      const geometry = bloomGeometry(level)
+      const triangles = geometry.index!.count / 3
+      expect(triangles).toBeGreaterThan(0)
+      expect(triangles).toBeLessThanOrEqual(limit)
+      for (const key of ['position', 'openPosition']) {
+        const position = geometry.getAttribute(key) as T.BufferAttribute
+        const box = new T.Box3().setFromBufferAttribute(position)
+        expect(box.max.y).toBeGreaterThanOrEqual(3)
+        expect(box.max.y).toBeLessThanOrEqual(4.5)
+        expect(box.min.y).toBeLessThanOrEqual(0)
+        const point = new T.Vector3()
+        let outside = 0
+        for (let i = 0; i < position.count; i++) {
+          if (!geometry.boundingSphere!.containsPoint(point.fromBufferAttribute(position, i))) outside++
+        }
+        expect(outside).toBe(0)
+      }
+      geometry.dispose()
+    })
+  }
+
+  it('does no sampling, painting or scene work on other worlds', () => {
+    const scene = new T.Scene(), paint = vi.fn(), water = vi.fn()
+    const other = { data: { settings: { look: 3 } } } as HeightSampler
+    expect(createStarBlooms(scene, other, water, [], paint)).toBeNull()
+    expect(paint).not.toHaveBeenCalled()
+    expect(water).not.toHaveBeenCalled()
+    expect(scene.children).toHaveLength(0)
+  })
+
+  it('leaves the driving surface, roads, pads, graded ramps and grotto centres clear', () => {
+    const { sampler, water } = mire()
+    const { data } = sampler
+    const centre = bloomSites(sampler, water, [])[0]
+    expect(centre).toBeDefined()
+    const before = data.heights.slice()
+    const sites = bloomSites(sampler, water, [centre])
+    expect(sites.length).toBeGreaterThan(0)
+    expect(sites.some(p => Math.abs(water(p.x, p.z) - p.y) < 1)).toBe(true)
+    expect(data.heights.every((v, i) => v === before[i])).toBe(true)
+    for (const p of sites) {
+      const distance = (q: { x: number; z: number }) => wrapDistance(p.x, p.z, q.x, q.z, data.size)
+      for (const pad of data.layout.spawns) expect(distance(pad)).toBeGreaterThan(SPAWN_BLEND_RADIUS)
+      for (const base of data.spaceBases ?? []) expect(distance(base)).toBeGreaterThan(base.gradeRadius ?? base.footprintRadius)
+      expect(distance(centre)).toBeGreaterThan(30)
+      const cell = (x: number) => Math.round((x + data.size / 2) / data.cell)
+      expect(data.roadDist[cell(p.z) * data.resolution + cell(p.x)]).toBeGreaterThan(ROAD_FLAT_HALF + 3)
+    }
+  })
+
+  it('adds only render instances, shares one surface, freezes on pause and frees all batches', () => {
+    const { sampler, water } = mire()
+    const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement)
+    const paint = vi.fn(() => atlas)
+    const blooms = createStarBlooms(scene, sampler, water, [], paint)!
+    expect(paint).toHaveBeenCalledOnce()
+    const meshes = [...scene.children] as T.InstancedMesh[]
+    expect(meshes).toHaveLength(3)
+    const p = blooms.sites[0]
+    blooms.update(1, p, p, 1)
+    expect(p.response).toBeGreaterThan(0)
+    const response = p.response
+    for (const dt of [0, -1]) {
+      blooms.update(dt, p, undefined, 0)
+      expect(blooms.surface.seconds.value).toBe(1)
+      expect(blooms.surface.daylight.value).toBe(1)
+      expect(p.response).toBe(response)
+    }
+    // Offline builders have no device to query for the instance uniform limit.
+    const builder = T.NodeBuilder.prototype as T.NodeBuilder & { getUniformBufferLimit(): number }
+    const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
+    try {
+      for (const mesh of meshes) {
+        expect(mesh.isInstancedMesh).toBe(true)
+        expect(mesh.material).toBe(blooms.surface.material)
+        expect(mesh.instanceColor).toBeNull()
+        expect(validateShaderMesh(mesh)).toEqual([])
+      }
+    } finally { limit.mockRestore() }
+    expect(blooms.surface.material.transparent).toBe(false)
+    expect(blooms.surface.material.fog).toBe(true)
+    const freed = [atlas, blooms.surface.material, ...meshes, ...meshes.map(m => m.geometry)]
+      .map(resource => vi.spyOn(resource, 'dispose'))
+    blooms.dispose()
+    expect(scene.children).toHaveLength(0)
+    for (const dispose of freed) expect(dispose).toHaveBeenCalledOnce()
+  })
+})
