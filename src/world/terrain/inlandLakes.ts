@@ -53,6 +53,13 @@ const EYE = 2.4, PRIMARY_LIMIT = 760
  * line that only grazed the ground (0.5 m) left the water hidden behind it on every arrival frame.
  */
 const SIGHT_CLEAR = 1.5
+/**
+ * The drawn planet's roundness, as world.curve's default (src/world/curve.ts, not imported here: the
+ * generator runs without the renderer). The world is drawn round, about 770 m across for a 2 km
+ * tile, so the arrival camera's horizon is only some 60 m off: water further out sinks behind the
+ * curve whatever the ground does (#762), and the sight line allows for it.
+ */
+const DRAWN_ROUNDNESS = 0.75
 
 export interface InlandLake {
   x: number
@@ -67,7 +74,7 @@ export interface InlandLake {
   notch?: Notch
 }
 
-/** A sight line from the pad's eye (x0, y0, z0) to a point on the water (x1, y1, z1). */
+/** A sight line from the pad's eye (x0, y0, z0) to a point on the water (x1, z1), y1 its drawn height (the planet's curve). */
 export interface Notch { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
 
 /** Depth of a lake's bed below its surface, metres, by its radius: 6 for a tarn, 22 for the largest. */
@@ -178,7 +185,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
 }
 
 /** How far a valley lake's circle may lie from the pad's centre, metres (its flat is 26 m), and the bearings tried. */
-const VALLEY_NEAR = 40, VALLEY_FAR = 320, VALLEY_BEARINGS = 64
+const VALLEY_NEAR = 30, VALLEY_FAR = 320, VALLEY_BEARINGS = 64
 /** Of a valley lake's circle, the least share whose ground lies low enough to become water. */
 const VALLEY_WET = 0.35
 /**
@@ -287,16 +294,20 @@ function sightLine(data: TerrainData, s: HeightSampler, pad: { x: number; z: num
   // 60 m up, read as a rock wall). Ask for a view down onto it of at least a degree.
   if (eyeY - c.surface < Math.max(2, (c.padDistance - c.radius) * 0.0175)) return null
   const toPad = Math.atan2(wrapDelta(c.z, pad.z, size), wrapDelta(c.x, pad.x, size))
+  // On the drawn planet a point x metres off sinks x^2 / 2R below the eye's level.
+  const bend = 1 / (2 * (size / (2 * Math.sqrt(Math.PI))) / DRAWN_ROUNDNESS)
   let best: { depth: number; notch: Notch } | null = null
-  for (const off of [0, -0.7, 0.7]) {
-    const a = toPad + off, r = c.radius * BOWL_SHARE * 0.5
-    const tx = c.x + Math.cos(a) * r, tz = c.z + Math.sin(a) * r, ty = c.surface + 0.3
+  for (const share of [0.7, 0.45]) for (const off of [0, -0.5, 0.5]) {
+    const a = toPad + off, r = c.radius * BOWL_SHARE * share
+    const tx = c.x + Math.cos(a) * r, tz = c.z + Math.sin(a) * r
     const dx = wrapDelta(pad.x, tx, size), dz = wrapDelta(pad.z, tz, size), len = Math.hypot(dx, dz)
+    const ty = c.surface + 0.3 - len * len * bend
+    if (eyeY - ty < Math.max(2, len * 0.0175)) continue
     const steps = Math.ceil(len / 4)
     let depth = 0
     for (let i = 2; i < steps; i++) {
-      const t = i / steps
-      depth = Math.max(depth, ground(pad.x + dx * t, pad.z + dz * t) - (eyeY + (ty - eyeY) * t - SIGHT_CLEAR))
+      const t = i / steps, x = len * t
+      depth = Math.max(depth, ground(pad.x + dx * t, pad.z + dz * t) - x * x * bend - (eyeY + (ty - eyeY) * t - SIGHT_CLEAR))
     }
     if (!best || depth < best.depth) best = { depth, notch: { x0: pad.x, y0: eyeY, z0: pad.z, x1: tx, y1: ty, z1: tz } }
     if (depth === 0) break
@@ -313,6 +324,7 @@ export function carveNotch(data: TerrainData, n: Notch): void {
   const res = data.resolution, cell = data.cell, half = data.size / 2, size = data.size, period = res - 1
   const lx = wrapDelta(n.x0, n.x1, size), lz = wrapDelta(n.z0, n.z1, size), len = Math.hypot(lx, lz)
   const ux = lx / len, uz = lz / len
+  const bend = 1 / (2 * (size / (2 * Math.sqrt(Math.PI))) / DRAWN_ROUNDNESS)
   const near: { x: number; z: number; r: number }[] = []
   for (const road of data.roads) for (const p of road.points) {
     const px = wrapDelta(n.x0, p.x, size), pz = wrapDelta(n.z0, p.z, size)
@@ -330,7 +342,8 @@ export function carveNotch(data: TerrainData, n: Notch): void {
       if (near.some(r => Math.hypot(px - r.x, pz - r.z) < r.r)) continue
       const u = Math.min(1, Math.max(0, (NOTCH_HALF_WIDTH - side) / (NOTCH_HALF_WIDTH * 0.6)))
       const f = u * u * (3 - 2 * u)
-      const lineY = n.y0 + (n.y1 - n.y0) * (along / len) - SIGHT_CLEAR - 0.5
+      // The line as drawn (n.y1 is the water's drawn height), back on the flat ground under it.
+      const lineY = n.y0 + (n.y1 - n.y0) * (along / len) + along * along * bend - SIGHT_CLEAR - 0.5
       const i = (((cj + dj) % period) + period) % period, j = (((ci + di) % period) + period) % period
       const k = i * res + j
       const h = data.heights[k]
