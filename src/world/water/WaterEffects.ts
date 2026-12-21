@@ -20,6 +20,7 @@ import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { VehicleLiquidFx, localBox } from './vehicleWaterFx'
 import { setBodySplash, setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
+import { isInsideActiveCockpit, syncCutout } from './vehicleCutout'
 import { Motes } from './motes'
 import { setLavaContacts, type LavaContact } from '../../fx/material'
 import { newLavaWakeState, stepLavaWake, type LavaWakeState } from '../../fx/lavaWake'
@@ -348,7 +349,9 @@ export class WaterEffects implements System {
     this.ripples.update(dt,camPos.x,camPos.z)
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
     const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
-    this.applyLens(dt,camKind==='water'?camSurface:-Infinity)
+    syncCutout()
+    const camDryCockpit=isInsideActiveCockpit(camPos.x,camPos.y,camPos.z)
+    this.applyLens(dt,camDryCockpit?-Infinity:(camKind==='water'?camSurface:-Infinity))
     const camQ=game.camera.quaternion
     if(
       camPos.x!==this.lastCamPosX||camPos.y!==this.lastCamPosY||camPos.z!==this.lastCamPosZ
@@ -358,7 +361,7 @@ export class WaterEffects implements System {
       this.lastCamPosX=camPos.x;this.lastCamPosY=camPos.y;this.lastCamPosZ=camPos.z
       this.lastCamQx=camQ.x;this.lastCamQy=camQ.y;this.lastCamQz=camQ.z;this.lastCamQw=camQ.w
     }
-    this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
+    this.underwater.update(dt,camDryCockpit?0:lensWash(this.lens),camKind,camSurface)
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
     if (hasW) {
@@ -383,12 +386,22 @@ export class WaterEffects implements System {
       // Skip 4 ocean-wave slope queries when the camera is well away from the liquid surface.
       const nearBand=Math.max(6,game.camera.near*6)
       let sx=0,sz=0
-      if(camKind&&Number.isFinite(camSurface)&&Math.abs(camPos.y-camSurface)<=nearBand){
+      if(!camDryCockpit&&camKind&&Number.isFinite(camSurface)&&Math.abs(camPos.y-camSurface)<=nearBand){
         const slope=liquidSurfaceSlope(terrain,camPos.x,camPos.z,camSurface,camKind)
         sx=slope.sx;sz=slope.sz
       }
       const cover=lensCoverNow(game.camera)
-      this.waterline.update(game.camera,camSurface,camKind,this.underwater.tintColour,dt,lensWash(this.lens),sx,sz,cover)
+      this.waterline.update(
+        game.camera,
+        camDryCockpit?-Infinity:camSurface,
+        camDryCockpit?null:camKind,
+        this.underwater.tintColour,
+        dt,
+        camDryCockpit?0:lensWash(this.lens),
+        sx,
+        sz,
+        cover,
+      )
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium()
