@@ -86,9 +86,14 @@ describe('Glow-Worm Sky sea-grotto sanctum (#724)', () => {
       expect(idx!.array).toBeInstanceOf(Uint16Array)
       const tris = idx!.count / 3
       expect(tris, 'non-empty hanging constellation').toBeGreaterThan(500)
-      expect(tris, 'within 6,700 triangle budget').toBeLessThanOrEqual(6700)
+      expect(tris, 'within 2,500 triangle budget').toBeLessThanOrEqual(2500)
+
+      // HDR bioluminescent glowColor stays above 1.0 linear radiance for bloomless Phone L2 luminosity.
+      const peakGlow = Math.max(egg!.glowColor[0], egg!.glowColor[1], egg!.glowColor[2])
+      expect(peakGlow, 'HDR bioluminescent peak radiance').toBeGreaterThan(2.0)
 
       let minWorldY = Infinity
+      let maxBeadEmissive = 0
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
         expect(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)).toBe(true)
@@ -97,20 +102,21 @@ describe('Glow-Worm Sky sea-grotto sanctum (#724)', () => {
         expect(nLen).toBeLessThan(1.05)
         // Every Glow-Worm Sky vertex flags crystalAttr.w === 1.
         expect(attr.getW(i)).toBe(1)
+        if (attr.getZ(i) < 0.5 && attr.getX(i) > maxBeadEmissive) maxBeadEmissive = attr.getX(i)
         const wy = egg!.localY + y
         if (wy < minWorldY) minWorldY = wy
       }
+      expect(maxBeadEmissive, 'luminous bead core boosts daytime/mobile emissive').toBeGreaterThanOrEqual(2.5)
       // Every silk thread and bead stays strictly above vehicle drive clearance and the grotto waterline.
       expect(minWorldY).toBeGreaterThanOrEqual(egg!.localY + CLEAR_LANE_TOP)
       expect(minWorldY).toBeGreaterThanOrEqual(1.1)
 
-      // Every bead triangle (isSilk === 0) must have outward-facing CCW winding matching its vertex normals.
+      // Every triangle (beads, dew-pearls, and 3-sided silk filaments) must have outward-facing CCW winding.
       const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3()
       const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fn = new THREE.Vector3(), vn = new THREE.Vector3()
-      let beadTrisChecked = 0
+      let trisChecked = 0
       for (let t = 0; t < idx!.count; t += 3) {
         const ia = idx!.getX(t), ib = idx!.getX(t + 1), ic = idx!.getX(t + 2)
-        if (attr.getZ(ia) > 0.5) continue // skip double-sided silk ribbon
         va.fromBufferAttribute(pos, ia); vb.fromBufferAttribute(pos, ib); vc.fromBufferAttribute(pos, ic)
         fn.crossVectors(e1.subVectors(vb, va), e2.subVectors(vc, va))
         vn.set(
@@ -118,10 +124,10 @@ describe('Glow-Worm Sky sea-grotto sanctum (#724)', () => {
           nor.getY(ia) + nor.getY(ib) + nor.getY(ic),
           nor.getZ(ia) + nor.getZ(ib) + nor.getZ(ic),
         )
-        expect(fn.dot(vn), `bead triangle ${t / 3} outward CCW winding`).toBeGreaterThan(0)
-        beadTrisChecked++
+        expect(fn.dot(vn), `triangle ${t / 3} outward CCW winding`).toBeGreaterThan(0)
+        trisChecked++
       }
-      expect(beadTrisChecked).toBeGreaterThan(500)
+      expect(trisChecked).toBe(tris)
     } finally {
       geo.dispose()
     }
