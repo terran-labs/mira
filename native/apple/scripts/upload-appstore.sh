@@ -4,6 +4,16 @@ scheme=${1:?Supply Mira or Mira Beta}
 platform=${2:?Supply iOS, macOS or visionOS}
 case "$scheme" in Mira|"Mira Beta") ;; *) echo "Unknown scheme" >&2; exit 2 ;; esac
 case "$platform" in macOS|iOS|visionOS) ;; *) echo "Unknown platform" >&2; exit 2 ;; esac
+raw_version=${3:-${MIRA_VERSION:-}}
+version=${raw_version#v}
+version_args=()
+if [[ -n "$version" ]]; then
+  if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "Expected vMAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH, got: $raw_version" >&2
+    exit 2
+  fi
+  version_args+=(MARKETING_VERSION="$version")
+fi
 : "${APPLE_TEAM_ID:?}" "${ASC_KEY_PATH:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}"
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -13,7 +23,7 @@ auth=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH"
 xcodebuild -project "$root/Mira.xcodeproj" -scheme "$scheme" -configuration Release \
   -destination "generic/platform=$platform" -archivePath "$work/Mira.xcarchive" \
   -derivedDataPath "$work/derived" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
-  "${auth[@]}" archive
+  "${version_args[@]}" "${auth[@]}" archive
 options="$work/ExportOptions.plist"
 plutil -create xml1 "$options"
 plutil -insert method -string app-store-connect "$options"
