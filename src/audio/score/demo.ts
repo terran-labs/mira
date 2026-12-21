@@ -7,6 +7,7 @@ import { Score, scoreConvoy, scoreLite, scoreNetworkHall, scoreTagNotes, scoreTe
 import { params } from '../../../shared/params'
 import type { Role } from './Composer'
 import { applySubmerge, LAYERS } from './ScoreSynth'
+import { clampAudioHz } from '../nyquist'
 
 export interface Scene extends ScoreInput { /** Combat heat held at this level, 0..1. */ heat: number; holding: boolean; contested: boolean; progress: number; /** Lab only: vehicles nearby and how far, for convoy harmony. */ neighbours: number; gap: number; /** Lab only: which skyline lies ahead, for terrain as melody. */ ground: number }
 /** Skylines for the lab: sixteen heights ahead. */
@@ -44,7 +45,7 @@ export async function renderScene(name: string | Scene, seconds = 16, seed = 123
   params.set(scoreLite.def.id, lite); params.set(scoreNetworkHall.def.id, network)
   for (const param of [scoreTagNotes, scoreConvoy, scoreTerrain, scoreWeather]) params.set(param.def.id, options.includes(param.def.id))
   const context = new OfflineAudioContext(2, rate * seconds, rate), scene = typeof name === 'string' ? SCENES[name] : name
-  const filter = context.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 20000; filter.connect(context.destination)
+  const filter = context.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = clampAudioHz(context, 20000, 1); filter.connect(context.destination)
   const score = new Score(context, filter, seed)
   await score.synth.ready
   // Solo some layers, to measure an instrument on its own.
@@ -137,7 +138,7 @@ function mount(): void {
       const limiter = context.createDynamicsCompressor(); limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.003; limiter.release.value = 0.15
       analyser = context.createAnalyser(); analyser.fftSize = 2048
       out = context.createGain(); out.gain.value = Number(volume.value)
-      filter = context.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 20000
+      filter = context.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = clampAudioHz(context, 20000, 1)
       filter.connect(out).connect(limiter).connect(analyser).connect(context.destination)
       score = new Score(context, filter, Number(seed.value))
       Object.assign(window, { scoreLab: { score, context } })

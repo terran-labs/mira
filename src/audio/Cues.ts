@@ -1,3 +1,4 @@
+import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
 export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|GearCue
@@ -61,7 +62,7 @@ function voiced(context:BaseAudioContext,output:AudioNode,cue:'beam'|'tagged'|'m
   // The shared noise buffer loops, and each use starts somewhere else in it.
   const hiss=(to:AudioNode,stop:number)=>{const n=keep(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(to);n.start(now,Math.random()*Math.max(0,noise.duration-.1));n.stop(stop);sources.push(n);return n}
   const env=(to:AudioNode)=>{const g=keep(context.createGain());g.gain.value=0;g.connect(to);return g}
-  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=frequency;f.Q.value=q;f.connect(to);return f}
+  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=clampAudioHz(context,frequency,1);f.Q.value=q;f.connect(to);return f}
   let end:number
   if(cue==='beam') {
     // A bright falling chirp: a filtered saw with a sine an octave above it.
@@ -155,8 +156,8 @@ function synthGearCue(context: BaseAudioContext, output: AudioNode, cue: GearCue
   const air = envelope(voice.air), filter = keep(context.createBiquadFilter())
   filter.type = cue === 'thunderFire' || cue === 'thunderBurst' ? 'lowpass' : 'bandpass'
   filter.Q.value = .7
-  filter.frequency.setValueAtTime(cue === 'thunderFire' || cue === 'thunderBurst' ? 650 : voice.from * 3, now)
-  filter.frequency.exponentialRampToValueAtTime(cue === 'thunderFire' || cue === 'thunderBurst' ? 110 : Math.max(100, voice.to * 2), end)
+  filter.frequency.setValueAtTime(clampAudioHz(context, cue === 'thunderFire' || cue === 'thunderBurst' ? 650 : voice.from * 3, 1), now)
+  filter.frequency.exponentialRampToValueAtTime(clampAudioHz(context, cue === 'thunderFire' || cue === 'thunderBurst' ? 110 : Math.max(100, voice.to * 2), 1), end)
   filter.connect(air)
   const hiss = keep(context.createBufferSource())
   hiss.buffer = noise
@@ -210,7 +211,7 @@ function splash(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEn
   const out=keep(context.createGain());out.gain.value=.6*level*splashVolume.value;out.connect(output)
   const env=(peak:number,attack:number,end:number,at=now)=>{const g=keep(context.createGain());g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(peak,at+attack);g.gain.exponentialRampToValueAtTime(.0001,at+end);g.connect(out);return g}
   const hiss=(to:AudioNode,stop:number)=>{const n=keep(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(to);n.start(now,Math.random()*Math.max(0,noise.duration-1));n.stop(stop);sources.push(n);return n}
-  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=frequency;f.Q.value=q;f.connect(to);return f}
+  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=clampAudioHz(context,frequency,1);f.Q.value=q;f.connect(to);return f}
   // The slap: bright and over in a few tens of milliseconds.
   hiss(filter('highpass',700,.5,env(.9,.002,.07)),now+.09)
   // The spray: a band that flares up as the sheet is thrown and falls back as it rains down.

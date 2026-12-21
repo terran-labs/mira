@@ -58,6 +58,13 @@ export class TagMarker implements System {
   dispose(): void {
     unregisterAcrossWater(this.marker)
     this.game.scene.remove(this.marker)
+    for (const child of this.marker.children) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose()
+        if (Array.isArray(child.material)) for (const m of child.material) m.dispose()
+        else child.material.dispose()
+      }
+    }
   }
 }
 

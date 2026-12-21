@@ -40,6 +40,7 @@ export interface HillGround {
 export class HillMarker implements System {
   tint: HillTint = 'free'
   private readonly group = new THREE.Group()
+  private readonly bandGeos: THREE.CylinderGeometry[]
   /** Per wall (inner, outer), one material per band, so each wall fades on its own. */
   private readonly wallMaterials: THREE.MeshBasicMaterial[][] = []
   private readonly walls: THREE.Group[] = []
@@ -60,7 +61,7 @@ export class HillMarker implements System {
 
   constructor(private readonly game: Game, private readonly ground: HillGround) {
     // Share the three band cylinder geometries between inner and outer walls.
-    const bandGeos = BANDS.map(([lo, hi]) => new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true))
+    const bandGeos = this.bandGeos = BANDS.map(([lo, hi]) => new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true))
     for (let w = 0; w < 2; w++) {
       const wall = new THREE.Group()
       const mats: THREE.MeshBasicMaterial[] = []
@@ -176,6 +177,14 @@ export class HillMarker implements System {
     unregisterAcrossWater(this.group)
     unregisterAcrossWater(this.posts)
     this.game.scene.remove(this.group, this.posts)
+    for (let i = 0; i < this.bandGeos.length; i++) this.bandGeos[i].dispose()
+    for (let w = 0; w < this.wallMaterials.length; w++) {
+      const mats = this.wallMaterials[w]
+      for (let i = 0; i < mats.length; i++) mats[i].dispose()
+    }
+    this.posts.geometry.dispose()
+    this.postMaterial.dispose()
+    this.posts.dispose()
   }
 
   private placePosts(zone: HillZone): void {
