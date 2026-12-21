@@ -164,6 +164,8 @@ import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
 import { DRIVE_KEYS, deliverShotFromGesture, encodeShot, pausedKeyAction, shareShot, shotDeliveryMessage, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
+import { LivePhotoInputController, attachLivePhotoInput } from './livePhoto'
+import type { LivePhotoAxes } from '../core/livePhotoCamera'
 import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
@@ -328,6 +330,9 @@ type ShotKind = "shot" | "ultrashot" | "bugshot"
 const BUGSHOT_ICON = "M3 8h4l2-3h6l2 3h4v12H3ZM9 12a3 3 0 0 1 6 0v2a3 3 0 0 1-6 0ZM7 12h2m6 0h2m-10 3h2m6 0h2"
 const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
 const SHOT_ICON = 'M4.5 8.6A1.6 1.6 0 0 1 6.1 7h2.1l1.4-2h4.8l1.4 2h2.1a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6ZM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z'
+const PHOTO_CAM_ICON = 'M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M12 15a3 3 0 1 0 0-6a3 3 0 0 0 0 6Z'
+const HIDE_HUD_ICON = 'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6ZM12 14.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5Z'
+const EXIT_PHOTO_ICON = 'M6 6l12 12M18 6 6 18'
 const SAVED_ICON = 'M6 12.5l4 4 8-9'
 /**
  * Seconds the music takes to slow and fade as a dive begins (issue 453): a first dive
@@ -347,12 +352,19 @@ const presentationHtml = switchHtml('presentation-toggle', 'Presentation mode ·
 const hostHtml = `<fieldset class="host-controls"><legend>Host</legend>${switchHtml('host-lock', 'Lock shared sliders', ' id="host-lock"')}<p class="host-note"></p><button class="world-reset" type="button">Reset world to defaults</button></fieldset>`
 const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 
-/** A camera that can be posed from outside, used by the descent from the galaxy and paused photo framing (#487). */
+/** A camera that can be posed from outside, used by the descent from the galaxy, paused photo framing (#487), and live photo camera (#597). */
 export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
+  readonly livePhotoActive?: boolean
+  enterLivePhoto?(): boolean
+  exitLivePhoto?(blendSeconds?: number): boolean
+  setLivePhotoAxes?(axes: LivePhotoAxes): void
+  livePhotoLook?(dx: number, dy: number): boolean
+  livePhotoPan?(dx: number, dy: number): boolean
+  livePhotoDolly?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
@@ -600,6 +612,22 @@ export class Shell implements System {
         <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
         <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
       </div>
+      <div class="pause-photo-row">
+        <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+      </div>
+    </div>
+    <div class="live-photo-bar" role="group" aria-label="Live Photo Camera" hidden>
+      <span class="live-photo-status" role="status" aria-live="polite"></span>
+      <div class="live-photo-controls">
+        <button type="button" class="live-photo-shot liquid-glass" aria-label="Take a live screenshot">${pauseIcon(SHOT_ICON)}<span>Capture <kbd class="keycap">C</kbd></span></button>
+        <button type="button" class="live-photo-ultra liquid-glass" aria-label="Take an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span>Ultrashot <kbd class="keycap">U</kbd></span></button>
+        <button type="button" class="live-photo-hide liquid-glass" aria-label="Hide photo interface">${pauseIcon(HIDE_HUD_ICON)}<span>Hide UI <kbd class="keycap">H</kbd></span></button>
+        <button type="button" class="live-photo-exit liquid-glass" aria-label="Exit Live Photo Camera">${pauseIcon(EXIT_PHOTO_ICON)}<span>Done <kbd class="keycap">Esc</kbd></span></button>
+      </div>
+    </div>
+    <div class="live-photo-restore" hidden>
+      <button type="button" class="live-photo-restore-shot liquid-glass" aria-label="Take a live screenshot">${pauseIcon(SHOT_ICON)}<span>Capture</span></button>
+      <button type="button" class="live-photo-restore-ui liquid-glass" aria-label="Show photo interface">${pauseIcon(HIDE_HUD_ICON)}<span>Show UI</span></button>
     </div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-hints"><span class="pause-how">Click to resume</span><span class="pause-how pause-drag-hint">Repositioning camera for screenshot</span></span><small hidden>The world carries on without you.</small></button>
     <div class="resume-status" role="status"></div>
@@ -1088,6 +1116,19 @@ export class Shell implements System {
     this.element.querySelector(".pause-bugshot")!.addEventListener("click", () => { void this.takeShot("bugshot") }, { signal })
     this.element.querySelector('.pause-ultrashot')!.addEventListener('click', () => { void this.takeShot("ultrashot") }, { signal })
     this.element.querySelector('.pause-shot')!.addEventListener('click', () => { void this.takeShot() }, { signal })
+    this.element.querySelector('.pause-photo')!.addEventListener('click', () => { this.enterLivePhoto() }, { signal })
+    this.element.querySelector('.live-photo-shot')!.addEventListener('click', () => { void this.takeLivePhotoShot(false) }, { signal })
+    this.element.querySelector('.live-photo-ultra')!.addEventListener('click', () => { void this.takeLivePhotoShot(true) }, { signal })
+    this.element.querySelector('.live-photo-hide')!.addEventListener('click', () => { this.setLivePhotoHudHidden(true) }, { signal })
+    this.element.querySelector('.live-photo-exit')!.addEventListener('click', () => { this.exitLivePhoto() }, { signal })
+    this.element.querySelector('.live-photo-restore-shot')!.addEventListener('click', () => { void this.takeLivePhotoShot(false) }, { signal })
+    this.element.querySelector('.live-photo-restore-ui')!.addEventListener('click', () => { this.setLivePhotoHudHidden(false) }, { signal })
+    this.livePhotoInput = new LivePhotoInputController({
+      onAxes: axes => { this.cinematic?.setLivePhotoAxes?.(axes) },
+      onLook: (dx, dy) => { this.cinematic?.livePhotoLook?.(dx, dy) },
+      onPan: (dx, dy) => { this.cinematic?.livePhotoPan?.(dx, dy) },
+      onDolly: (deltaY, deltaMode, source) => { this.cinematic?.livePhotoDolly?.(deltaY, deltaMode, source) },
+    })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
     this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
     this.element.querySelector('.pause-report')!.addEventListener('click', () => { void this.reportSheet.open() }, { signal })
@@ -1932,6 +1973,7 @@ export class Shell implements System {
   get enteringSavedWorld(): boolean { return this.savedEntering }
   openMenu(panel = 'index'): void {
     if (!this.started) return
+    if (this._livePhotoOpen) this.exitLivePhoto(false)
     const fromPlay = !this.menuVisible
     this.closeAbout()
     this.lobbyAddress?.showLobby()
@@ -2633,7 +2675,7 @@ export class Shell implements System {
   private readonly interfaceVeil = new InterfaceVeil()
   /** Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on). */
   private get panelsWanted(): boolean {
-    if (!this.started || this.menuVisible) return false
+    if (!this.started || this.menuVisible || this._livePhotoOpen) return false
     return this.capturesCursor ? !this.drivingView : this.touchPanels
   }
   private lastFocusLocked = false
@@ -2752,6 +2794,7 @@ export class Shell implements System {
     this.syncPanels()
   }
   private applyPause(paused: boolean, reason: 'user' | 'hidden' | null): void {
+    if (paused && reason === 'user' && this._livePhotoOpen) this.exitLivePhoto(false)
     if (paused) this.skyTooltip?.hide()
     if (paused) this.audio.pause(0.5); else this.audio.resume(0.3)
     const user = paused && reason === 'user'
@@ -2783,7 +2826,7 @@ export class Shell implements System {
     this.element.querySelector<HTMLElement>('.pause-actions')!.hidden = !user
     if (!user) { this.pauseOrbit.reset(); this.reportSheet?.close(); this.shotReady = null; const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint'); if (hint) hint.hidden = true }
     this.whisper(user)
-    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen
+    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen
     if (user) {
       this.game.input.mouseFire = false
       veil.querySelector('.pause-how')!.textContent = this.touch.available ? 'Tap to resume' : 'Click to resume'
@@ -2810,6 +2853,128 @@ export class Shell implements System {
     for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const) window.addEventListener(type, wake, { signal: watch.signal, passive: true, capture: true })
     wake()
   }
+  private _livePhotoOpen = false
+  private livePhotoInput!: LivePhotoInputController
+  private livePhotoSession?: AbortController
+  private livePhotoStatusTimer?: ReturnType<typeof setTimeout>
+  /** True while the optional Live Photo Camera mode (#597) is active. */
+  get livePhotoOpen(): boolean { return this._livePhotoOpen }
+
+  private livePhotoDefaultHint(): string {
+    return this.touch.available
+      ? 'Drag to look · Pinch to zoom · Two-finger drag to pan'
+      : 'Drag to look · WASD / Arrows move · E / Q up & down · Scroll zoom · H hide UI · C capture · Esc exit'
+  }
+
+  private setLivePhotoStatus(text: string, temporary = false): void {
+    const el = this.element.querySelector<HTMLElement>('.live-photo-status')
+    if (!el) return
+    clearTimeout(this.livePhotoStatusTimer)
+    el.textContent = text
+    if (temporary) {
+      this.livePhotoStatusTimer = setTimeout(() => {
+        if (this._livePhotoOpen) el.textContent = this.livePhotoDefaultHint()
+      }, 2200)
+    }
+  }
+
+  /**
+   * Enter opt-in Live Photo Camera (#597): detaches camera from vehicle orbit center while
+   * the world keeps moving, suspends driving input without moving the vehicle, and binds
+   * per-session mouse/touch/keyboard photo controls.
+   */
+  enterLivePhoto(): boolean {
+    if (this._livePhotoOpen || !this.started || this.menuVisible || this.transitioning || this.aboutOpen || this.inviteOpen || this.exitAsking || this.reportSheet?.isOpen) return false
+    if (!this.cinematic?.enterLivePhoto?.()) return false
+    this._livePhotoOpen = true
+    if (this.userPaused) {
+      if (this.pauseControl) this.pauseControl.resume('user')
+      else this.applyPause(false, null)
+    }
+    this.releaseCursor()
+    this.game.input.releaseHeld()
+    this.game.input.suspended = true
+    this.game.input.mouseFire = false
+    this.game.input.poll()
+    this.touch.cancelActive()
+    this.touch.enabled = false
+    this.livePhotoInput.reset()
+    this.livePhotoSession?.abort()
+    const session = this.livePhotoSession = new AbortController()
+    attachLivePhotoInput(this.game.canvas, this.livePhotoInput, session.signal)
+    window.addEventListener('keyup', (event: KeyboardEvent) => {
+      if (this._livePhotoOpen) this.livePhotoInput.onKeyUp(event.code)
+    }, { capture: true, signal: session.signal })
+    this.element.classList.add('is-live-photo')
+    this.element.classList.remove('is-photo-hud-hidden', 'is-daydream')
+    this.element.querySelector<HTMLElement>('.live-photo-bar')!.hidden = false
+    this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = true
+    this.setLivePhotoStatus(this.livePhotoDefaultHint())
+    if (typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    this.syncPanels()
+    return true
+  }
+
+  /** Hide or show the Live Photo Camera dock so the player can compose an uncluttered frame (#597). */
+  setLivePhotoHudHidden(hidden: boolean): void {
+    if (!this._livePhotoOpen) return
+    this.livePhotoInput.setHudHidden(hidden)
+    this.element.classList.toggle('is-photo-hud-hidden', hidden)
+    this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = !hidden
+  }
+
+  /** Exit Live Photo Camera cleanly, restoring prior camera mode and vehicle controls without moving the vehicle (#597). */
+  exitLivePhoto(restoreControls = true): void {
+    if (!this._livePhotoOpen) return
+    this._livePhotoOpen = false
+    clearTimeout(this.livePhotoStatusTimer)
+    this.livePhotoSession?.abort()
+    this.livePhotoSession = undefined
+    this.livePhotoInput.reset()
+    this.cinematic?.exitLivePhoto?.(0.35)
+    this.element.classList.remove('is-live-photo', 'is-photo-hud-hidden')
+    this.element.querySelector<HTMLElement>('.live-photo-bar')!.hidden = true
+    this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = true
+    if (restoreControls && this.started && !this.menuVisible && !this.userPaused && !this.inviteOpen && !this.exitAsking && !this.aboutOpen) {
+      this.game.input.suspended = false
+      this.touch.enabled = true
+      this.syncPanels()
+    }
+  }
+
+  /** Capture a live still or paused-accumulation Ultrashot through Mira's existing screenshot pipeline (#597, #560, #796). */
+  private async takeLivePhotoShot(ultra = false): Promise<void> {
+    if (!this._livePhotoOpen || this.shooting) return
+    this.shooting = true
+    const controls = this.element.querySelectorAll<HTMLButtonElement>('.live-photo-bar button, .live-photo-restore button')
+    for (const c of controls) c.disabled = true
+    let pausedForUltra = false
+    try {
+      if (ultra) {
+        this.setLivePhotoStatus('Preparing Ultrashot…')
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        if (!this._livePhotoOpen) return
+        if (!this.game.isPaused) { this.game.pause(); pausedForUltra = true }
+      }
+      const result = await deliverShotFromGesture(
+        this.captureShot(ultra),
+        shotFileName(currentWorldName(), currentPlanet().label, new Date()),
+        this.touch.available,
+      )
+      if (!result) {
+        this.setLivePhotoStatus('The view could not be captured', true)
+        return
+      }
+      this.setLivePhotoStatus(shotDeliveryMessage(result.outcome, result.copied), true)
+    } catch {
+      this.setLivePhotoStatus('The view could not be captured', true)
+    } finally {
+      if (pausedForUltra && this.game.isPaused && !this.userPaused && !document.hidden) this.game.resume(true)
+      for (const c of controls) c.disabled = false
+      this.shooting = false
+    }
+  }
+
   private whisperWatch?: AbortController
   private whisperTimer?: ReturnType<typeof setTimeout>
   private shooting = false
@@ -3042,9 +3207,47 @@ export class Shell implements System {
       this.openVehicleSwitcher()
       return
     }
+    // Live Photo Camera (#597): owns movement, capture, HUD toggle, and Escape while active.
+    if (this._livePhotoOpen) {
+      if (inField) return
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.code === 'Escape' || (event.shiftKey && event.code === 'KeyP' && !event.repeat)) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          this.exitLivePhoto()
+          return
+        }
+        if (event.code === 'KeyH' && !event.repeat && !event.shiftKey) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          this.setLivePhotoHudHidden(!this.livePhotoInput.hudHidden)
+          return
+        }
+        if (this.livePhotoInput.onKeyDown(event.code)) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          return
+        }
+        if ((event.code === 'KeyC' || event.code === 'Enter') && !event.repeat && !event.shiftKey) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          void this.takeLivePhotoShot(false)
+          return
+        }
+        if (event.code === 'KeyU' && !event.repeat && !event.shiftKey) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          void this.takeLivePhotoShot(true)
+          return
+        }
+      }
+      return
+    }
+    // Shift+P enters Live Photo Camera from play or pause when not typing in a field (#597).
+    if (!inField && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && event.code === 'KeyP'
+        && this.started && !this.menuVisible && !this.inviteOpen && !this.exitAsking && !this.aboutOpen
+        && !document.querySelector('dialog[open], .exit-confirm:not([hidden])')) {
+      if (this.enterLivePhoto()) { event.preventDefault(); event.stopImmediatePropagation() }
+      return
+    }
     // Ctrl or Command with a letter is a shortcut (the browser's, or Search's), never one of these (#747).
     const plainKey = !event.ctrlKey && !event.metaKey
-    if (!editing && plainKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
+    if (!editing && plainKey && !event.shiftKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
     // typed into a text field elsewhere is never taken.
@@ -5704,7 +5907,7 @@ export class Shell implements System {
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
