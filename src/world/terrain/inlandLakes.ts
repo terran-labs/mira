@@ -3,11 +3,12 @@
  * even need an ocean. It should probably just have lakes distributed throughout").
  *
  * A core pass, for any world with terrain.landlocked. It looks over the generated ground for
- * basins, keeps a few spread across the planet (one, the primary, in view of the arrival pad)
- * and shapes each: its surface just below the lowest point of its rim, so the water stands in the
- * basin and its shore follows the ground's own contour, never a circle; and a bowl carved under
- * that surface, its outline warped, 6 to 22 m deep by its size, rising back to the surface at its
- * edge so the banks are gentle and the water stays in. The carve only ever lowers ground.
+ * basins, keeps a few spread across the planet (one, the primary, chosen so a player arriving at
+ * the pad sees its water where any can be seen) and shapes each: its surface just below the lowest
+ * point of its rim, so the water stands in the basin and its shore follows the ground's own
+ * contour, never a circle; and a bowl carved under that surface, its outline warped, 6 to 22 m deep
+ * by its size. The carve only lowers ground, and only ground near the water: slopes over it stand
+ * as they were, so no bank is cut into a wall.
  *
  * Each lake becomes one of the world's pools (lava.ts: the liquid lookup, the water level map and
  * the still-water surface already know pools), and so one of its water bodies (water/waterBody.ts).
@@ -37,6 +38,16 @@ const RIM_SAMPLES = 32
 const BOWL_SHARE = 0.8
 /** Of the bowl's radius, where its bed meets the surface; beyond, its bank rises to the rim. */
 const SHORE_AT = 0.86
+/**
+ * Ground this far over the surface, metres, is left as it stands; below it the carve fades in. A carve
+ * that cut every bank down to two metres over the water left sheer walls, striped by the ground's
+ * cells, wherever a lake's circle reached into a mountain flank (#762): a graded bank would have had
+ * to cut 60 to 150 m back into the peaks. Deepening only the ground near the water lets the shore
+ * follow the ground's own contour and leaves the slopes over it untouched.
+ */
+const KEEP_ABOVE = 8
+/** Arrival eye height over the pad, metres, and the farthest a primary lake may lie (#762: in view). */
+const EYE = 3, PRIMARY_LIMIT = 760
 
 export interface InlandLake {
   x: number
@@ -54,8 +65,34 @@ export function lakeDepth(radius: number): number {
 
 interface Candidate { x: number; z: number; radius: number; surface: number; score: number; padDistance: number }
 
+/** The lake outline's warp phases (seeded by its centre), shared by the plan and the carve. */
+function phases(x: number, z: number, seed: number): [number, number] {
+  return [hash2(Math.round(x), Math.round(z), seed) * Math.PI * 2, hash2(Math.round(z), Math.round(x), seed + 1) * Math.PI * 2]
+}
+
+/**
+ * The carved height of ground `h` at `d` metres from a lake's centre at `angle`: inside the warped bowl,
+ * the bowl to its depth (rising to the surface at the shore, then to two metres over it at the bowl's
+ * edge), faded out as the natural ground rises toward KEEP_ABOVE over the surface. Never higher than
+ * `h`, and equal to it beyond the bowl and wherever the ground stands high.
+ */
+function carvedHeight(lake: { radius: number; surface: number; depth: number }, d: number, angle: number, ph: [number, number], h: number): number {
+  const outline = lake.radius * BOWL_SHARE * (1 + 0.16 * Math.sin(3 * angle + ph[0]) + 0.09 * Math.sin(5 * angle + ph[1]))
+  const q = d / outline
+  if (q >= 1) return h
+  let bowl: number
+  if (q < SHORE_AT) {
+    const t = q / SHORE_AT
+    bowl = lake.surface - lake.depth * (1 - t * t) ** 1.4
+  } else bowl = lake.surface + (q - SHORE_AT) / (1 - SHORE_AT) * 2
+  if (bowl >= h) return h
+  const u = Math.min(1, Math.max(0, (h - lake.surface) / KEEP_ABOVE))
+  const keep = u * u * (3 - 2 * u)
+  return bowl + (h - bowl) * keep
+}
+
 /** Choose the lakes for `data` (pure: reads the ground, roads, pad and water; writes nothing). */
-export function planInlandLakes(data: TerrainData): InlandLake[] {
+export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1a4e)): InlandLake[] {
   const s = new HeightSampler(data)
   const size = data.size, half = size / 2
   const pad = data.layout.spawns[0]
@@ -102,6 +139,7 @@ export function planInlandLakes(data: TerrainData): InlandLake[] {
         const basin = surface - ground
         // A lake stands in a hollow or on a valley floor, not on a mountainside.
         if (basin < 1.5 || rimMax - rimMin > radius * 1.1) continue
+        // Roads keep their own heights: the carve must not reach under one.
         if (nearRoad(x, z, radius)) continue
         const padDistance = pad ? dist(x, z, pad.x, pad.z) : Infinity
         candidates.push({ x, z, radius, surface, score: basin + radius * 0.08 - (rimMax - rimMin) * 0.05, padDistance })
@@ -112,8 +150,12 @@ export function planInlandLakes(data: TerrainData): InlandLake[] {
   candidates.sort((a, b) => b.score - a.score)
   const chosen: Candidate[] = []
   const fits = (c: Candidate) => chosen.every(o => dist(c.x, c.z, o.x, o.z) > c.radius + o.radius + LAKE_GAP)
-  // The primary lake, in view of the pad: the best basin at the right distance.
-  const primary = candidates.find(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_FAR + c.radius)
+  // The primary lake, in view of the pad: of the basins in reach, one whose water a player sees on
+  // arrival (a ridge hid it on every seed when it was chosen by distance alone), the nearest such;
+  // failing any, the best basin at the right distance.
+  const inReach = candidates.filter(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_LIMIT)
+  const seen = pad ? inReach.filter(c => lakeInSight(data, s, pad, c, seed)).sort((a, b) => a.padDistance - b.padDistance) : []
+  const primary = seen[0] ?? (pad && valleyLake(data, s, pad, seed, nearRoad, water)) ?? inReach.find(c => c.padDistance <= PRIMARY_FAR + c.radius)
   if (primary) chosen.push(primary)
   for (const c of candidates) {
     if (chosen.length >= INLAND_LAKES_MAX) break
@@ -122,12 +164,95 @@ export function planInlandLakes(data: TerrainData): InlandLake[] {
   return chosen.map(c => ({ x: c.x, z: c.z, radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius), primary: c === primary }))
 }
 
-/** Lower the ground under one lake: a warped bowl to its depth, its bank rising back to the surface. */
+/** Where a valley lake may lie from the pad, metres, and the bearings tried. */
+const VALLEY_NEAR = 140, VALLEY_FAR = 360, VALLEY_BEARINGS = 48
+/** Of a valley lake's circle, the least share whose ground lies low enough to become water. */
+const VALLEY_WET = 0.35
+
+/**
+ * A lake on the pad's own valley floor, for a world whose basins all lie above the pad (every Alpine
+ * seed: the pad sits at the valley's floor, its basins on benches 25 to 80 m up, whose water cannot be
+ * seen from below). Its surface sits just under the lowest of its rim and under the pad. The carve
+ * deepens only ground near that level (carvedHeight), so where the circle reaches a mountain foot
+ * the slope becomes its shore; it needs enough low ground inside to hold real water. Of the places
+ * the player sees on arrival, the one nearest a comfortable distance.
+ */
+function valleyLake(
+  data: TerrainData, s: HeightSampler, pad: { x: number; z: number }, seed: number,
+  nearRoad: (x: number, z: number, r: number) => boolean, water: { x: number; z: number; r: number }[],
+): Candidate | undefined {
+  const size = data.size
+  const padY = s.heightAt(pad.x, pad.z)
+  let best: Candidate | undefined, bestCost = Infinity
+  for (const radius of [85, 65, 48]) {
+    for (let d = VALLEY_NEAR + radius; d <= VALLEY_FAR + radius; d += 16) {
+      for (let b = 0; b < VALLEY_BEARINGS; b++) {
+        const a = (b / VALLEY_BEARINGS) * Math.PI * 2
+        const x = pad.x + Math.cos(a) * d, z = pad.z + Math.sin(a) * d
+        if (water.some(w => Math.hypot(wrapDelta(x, w.x, size), wrapDelta(z, w.z, size)) < radius + w.r + LAKE_GAP / 2)) continue
+        let rimMin = Infinity
+        for (let k = 0; k < RIM_SAMPLES; k++) {
+          const t = (k / RIM_SAMPLES) * Math.PI * 2
+          rimMin = Math.min(rimMin, s.heightAt(x + Math.cos(t) * radius, z + Math.sin(t) * radius))
+        }
+        const surface = Math.min(rimMin, padY) - 0.8
+        // Enough of the bowl low enough to hold water once carved.
+        let wet = 0, all = 0
+        for (let k = 0; k < 16; k++) for (const f of [0.15, 0.35, 0.55, 0.75]) {
+          const t = (k / 16) * Math.PI * 2
+          all++
+          if (s.heightAt(x + Math.cos(t) * radius * f * BOWL_SHARE, z + Math.sin(t) * radius * f * BOWL_SHARE) < surface + KEEP_ABOVE / 2) wet++
+        }
+        if (wet / all < VALLEY_WET) continue
+        if (nearRoad(x, z, radius)) continue
+        const c: Candidate = { x, z, radius, surface, score: 0, padDistance: d }
+        if (!lakeInSight(data, s, pad, c, seed)) continue
+        const cost = Math.abs(d - (VALLEY_NEAR + VALLEY_FAR) / 2 - radius) - radius * 0.5 - (wet / all) * 100
+        if (cost < bestCost) { bestCost = cost; best = c }
+      }
+    }
+    if (best) return best
+  }
+  return best
+}
+
+/**
+ * Whether a player at the pad sees the lake's water: a sight line from eye height over the pad to the
+ * water's near side (the bowl's middle, toward the pad and to either side of it) clears the ground,
+ * the ground inside the lake's own carve taken as carved.
+ */
+export function lakeInSight(data: TerrainData, s: HeightSampler, pad: { x: number; z: number }, c: Candidate, seed: number): boolean {
+  const size = data.size
+  const ph = phases(c.x, c.z, seed), shape = { radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius) }
+  const ground = (x: number, z: number) => {
+    const h = s.heightAt(x, z)
+    const dx = wrapDelta(x, c.x, size), dz = wrapDelta(z, c.z, size), d = Math.hypot(dx, dz)
+    return d < c.radius ? carvedHeight(shape, d, Math.atan2(dz, dx), ph, h) : h
+  }
+  const eyeY = s.heightAt(pad.x, pad.z) + EYE
+  // Water is seen from above it: a lake on a bench over the pad shows only its bank (seed 373048's,
+  // 60 m up, read as a rock wall). Ask for a view down onto it of at least a degree.
+  if (eyeY - c.surface < Math.max(2, (c.padDistance - c.radius) * 0.0175)) return false
+  const toPad = Math.atan2(wrapDelta(pad.z, c.z, size), wrapDelta(pad.x, c.x, size))
+  for (const off of [0, -0.7, 0.7]) {
+    const a = toPad + off, r = c.radius * BOWL_SHARE * 0.5
+    const tx = c.x + Math.cos(a) * r, tz = c.z + Math.sin(a) * r, ty = c.surface + 0.3
+    const dx = wrapDelta(tx, pad.x, size), dz = wrapDelta(tz, pad.z, size), len = Math.hypot(dx, dz)
+    const steps = Math.ceil(len / 4)
+    let clear = true
+    for (let i = 2; i < steps && clear; i++) {
+      const t = i / steps
+      if (ground(pad.x + dx * t, pad.z + dz * t) > eyeY + (ty - eyeY) * t - 0.5) clear = false
+    }
+    if (clear) return true
+  }
+  return false
+}
+
+/** Lower the ground under one lake: a warped bowl to its depth, its bank graded back up to the ground. */
 export function carveLake(data: TerrainData, lake: InlandLake, seed: number): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
-  const phase1 = hash2(Math.round(lake.x), Math.round(lake.z), seed) * Math.PI * 2
-  const phase2 = hash2(Math.round(lake.z), Math.round(lake.x), seed + 1) * Math.PI * 2
-  const bowl = lake.radius * BOWL_SHARE
+  const ph = phases(lake.x, lake.z, seed)
   const reach = Math.ceil(lake.radius / cell) + 1
   const ci = Math.round((lake.x + half) / cell), cj = Math.round((lake.z + half) / cell)
   const period = n - 1
@@ -136,20 +261,9 @@ export function carveLake(data: TerrainData, lake: InlandLake, seed: number): vo
       const dx = di * cell + (ci * cell - half - lake.x), dz = dj * cell + (cj * cell - half - lake.z)
       const d = Math.hypot(dx, dz)
       if (d >= lake.radius) continue
-      const angle = Math.atan2(dz, dx)
-      const outline = bowl * (1 + 0.16 * Math.sin(3 * angle + phase1) + 0.09 * Math.sin(5 * angle + phase2))
-      const q = d / outline
-      let target: number
-      if (q < SHORE_AT) {
-        const t = q / SHORE_AT
-        target = lake.surface - lake.depth * (1 - t * t) ** 1.4
-      } else {
-        // The bank: from the surface at the shore up to two metres over it at the bowl's edge and beyond.
-        target = lake.surface + Math.min(2, (q - SHORE_AT) / (1 - SHORE_AT) * 2) + Math.max(0, q - 1) * 6
-      }
       const i = (((cj + dj) % period) + period) % period, j = (((ci + di) % period) + period) % period
       const k = i * n + j
-      if (target < data.heights[k]) data.heights[k] = target
+      data.heights[k] = carvedHeight(lake, d, Math.atan2(dz, dx), ph, data.heights[k])
     }
   }
   // Keep the tile's repeated last row and column in step with the first.
@@ -165,8 +279,8 @@ export const inlandLakesPass: TerrainPass = {
   name: 'inlandLakes',
   run(data: TerrainData): void {
     if (!isLandlocked(data.settings)) return
-    const lakes = planInlandLakes(data)
     const seed = subSeed(data.seed, 0x1a4e)
+    const lakes = planInlandLakes(data, seed)
     for (const lake of lakes) {
       carveLake(data, lake, seed)
       data.lava.pools.push({ x: lake.x, z: lake.z, radius: lake.radius, surface: lake.surface })
