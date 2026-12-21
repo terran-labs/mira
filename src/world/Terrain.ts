@@ -190,6 +190,14 @@ export interface Terrain {
    */
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
+   * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
+   * every kind, spring hood), where the heightfield alone would name the hill's ground; otherwise
+   * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
+   */
+  groundAt?(x: number, y: number, z: number): SurfaceKind
+  /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
+  isInsideEnclosureAt?(x: number, y: number, z: number): boolean
+  /**
    * Index of this world's look into the ground palettes (terrain/palettes.ts), so wheel
    * effects can colour marks and dust like the ground. A stand-in terrain may leave it out.
    */
