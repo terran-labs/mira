@@ -2424,7 +2424,7 @@ void main() {
       float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
       // A peak standing above the limb has only the air in front of it, not the whole path the halo behind it
       // takes: half the glow, so the skyline reads dark against the bright air. Sea and the fast path keep it all.
-      world += airOf.rgb * (airEdge * airEdge * airEdge) * airGlow(facing, airOf.w) * (1.0 - 0.5 * smoothstep(0.05, 0.6, groundLift));
+      world += airOf.rgb * (airEdge * airEdge * airEdge) * (1.0 - 0.5 * smoothstep(0.05, 0.6, groundLift)) * airGlow(facing, airOf.w);
     }
     // The air of a nearer world, where its limb crosses this one: not cut off at this disc.
     if (haloNear < nearest) world += haloFront;
