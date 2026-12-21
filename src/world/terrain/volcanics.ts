@@ -669,11 +669,11 @@ export class Volcanics implements System {
   }
 
   prepareClimb(): void {
-    if (!this.sampler.data.vents.length) return
-    // A paused world may still have the old level's geometry. Its rebuild replants
-    // the vents. Attach those batches before discovery, while renderUpdate is skipped.
+    // A paused world may still have the old level's water/clipmap geometry. Rebuild it before
+    // covered quality discovery on every biome (not only volcanic worlds with vents), while
+    // renderUpdate is skipped.
     if (Math.round(qualityLevel.value) !== this.bodyLevel) this.update()
-    this.emitters.prepareBatches()
+    if (this.sampler.data.vents.length) this.emitters.prepareBatches()
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -931,10 +931,13 @@ export class Volcanics implements System {
     if (!data.settings.dry && !isLandlocked(data.settings)) {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = clipmapLayoutFor(this.clipLevel)
+      const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      this.clip.renderOrder = seaOrder
       markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
+      this.apron.renderOrder = seaOrder
       this.apron.frustumCulled = false
       this.apron.matrixAutoUpdate = false
       this.apron.matrixWorldAutoUpdate = false

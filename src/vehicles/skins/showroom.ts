@@ -2359,9 +2359,14 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         let variant = tier === 0 && !poolPlain && !plainSplit ? e.source : shared.get(e.source)
         if (!variant && plainSplit) {
           const source = e.source
+          // Three r187 NodeMaterial.copy walks prototype accessors and hits the deprecated
+          // iridescenceThicknessRange getter/setter on MeshPhysicalMaterial; MeshPhysicalMaterial.copy
+          // transfers the same properties via iridescenceThicknessMinimum/Maximum without warnings.
           const node = (source as Standard & { isNodeMaterial?: boolean }).isNodeMaterial
             ? source.clone()
-            : (source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()).copy(source)
+            : source instanceof T.MeshPhysicalMaterial
+              ? (T.MeshPhysicalMaterial.prototype.copy.call(new T.MeshPhysicalNodeMaterial(), source) as unknown as T.MeshPhysicalNodeMaterial)
+              : new T.MeshStandardNodeMaterial().copy(source)
           // Vehicle paint setters hold the authored colors. Keep those references on the new material.
           node.color = source.color
           node.emissive = source.emissive
