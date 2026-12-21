@@ -194,9 +194,10 @@ html .mira-shell .pause-photo-row .pause-photo { width: 190px; max-width: 100%; 
 .mira-shell.is-live-photo > .shell-minimap { display: none; }
 
 .mira-shell .live-photo-bar {
-  position: fixed; left: 50%; bottom: max(18px, var(--edge-bottom, 24px)); translate: -50% 0; z-index: 61;
+  position: fixed;
+  left: max(12px, var(--edge-left, 16px)); right: max(12px, var(--edge-right, 16px));
+  bottom: max(14px, var(--edge-bottom, 20px)); z-index: 61;
   display: grid; gap: 8px; justify-items: center;
-  max-width: calc(100vw - var(--edge-left, 16px) - var(--edge-right, 16px));
   pointer-events: none;
   transition: opacity .18s ease, visibility 0s linear 0s;
 }
@@ -204,6 +205,7 @@ html .mira-shell .pause-photo-row .pause-photo { width: 190px; max-width: 100%; 
 .mira-shell .live-photo-restore[hidden] { display: none; }
 .mira-shell .live-photo-controls {
   display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  max-width: 100%;
   pointer-events: auto;
 }
 html .mira-shell .live-photo-controls button {
@@ -214,10 +216,12 @@ html .mira-shell .live-photo-controls button {
 .mira-shell .live-photo-controls .pause-icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .mira-shell.has-touch .live-photo-controls kbd { display: none; }
 .mira-shell .live-photo-controls kbd { margin-left: 4px; }
+.mira-shell .live-photo-bar button:focus:not(:focus-visible),
+.mira-shell .live-photo-bar .live-photo-hide:is(:focus, :focus-visible),
 .mira-shell .live-photo-bar .live-photo-exit:is(:focus, :focus-visible),
 .mira-shell .live-photo-restore button:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .mira-shell .live-photo-status {
-  padding: 4px 12px; border-radius: 999px;
+  max-width: 100%; padding: 4px 12px; border-radius: 999px;
   background: rgb(2 8 14 / .58); color: var(--s3-ink, #eee);
   font: 400 12px/1.25 system-ui, sans-serif; letter-spacing: .03em; text-align: center;
   pointer-events: none;
@@ -241,6 +245,14 @@ html .mira-shell .live-photo-restore button {
   html .mira-shell .live-photo-controls button {
     height: 42px; min-height: 42px; padding: 0 11px; gap: 5px; font-size: 11px; letter-spacing: .06em;
   }
+}
+@media (max-height: 480px) and (pointer: coarse) {
+  .mira-shell .live-photo-bar { gap: 6px; bottom: max(10px, var(--edge-bottom, 14px)); }
+  .mira-shell .live-photo-controls { gap: 6px; }
+  html .mira-shell .live-photo-controls button {
+    height: 38px; min-height: 38px; padding: 0 12px; gap: 6px; font-size: 11px; letter-spacing: .08em;
+  }
+  .mira-shell .live-photo-status { font-size: 11px; padding: 3px 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mira-shell .live-photo-bar, .mira-shell .live-photo-restore { transition: none; }
