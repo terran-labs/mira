@@ -53,7 +53,7 @@ describe('Alpine Rev 2 driving hitch regressions (#408)', () => {
     expect(scene.children.filter(c => c.name === 'creature-zorb-shield')).toEqual([])
   })
 
-  it('Trees.precompileMeshes yields a Bank shrub leaves patch on Alpine Rev 2 when bank shrubs exist', async () => {
+  it('Trees.precompileMeshes yields a camera-proximal shadow-casting Bank shrub leaves warm mesh on Alpine Rev 2', async () => {
     await initPhysics()
     const world = new RAPIER.World({ x: 0, y: -22, z: 0 })
     const terrain = generateTerrain(4, {
@@ -62,18 +62,28 @@ describe('Alpine Rev 2 driving hitch regressions (#408)', () => {
     const sampler = new HeightSampler(terrain)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
+    camera.position.set(12, 20, -40)
+    camera.lookAt(12, 20, -60)
+    camera.updateMatrixWorld(true)
     const trees = new Trees(scene, sampler, camera, world)
     try {
       const patches = (trees as unknown as { patches: THREE.InstancedMesh[] }).patches
       const hasBankShrubs = patches.some(p => (p.material as THREE.Material)?.name === 'Bank shrub leaves')
       const warmed = [...trees.precompileMeshes()]
       if (hasBankShrubs) {
-        expect(warmed.some(m => (m.material as THREE.Material)?.name === 'Bank shrub leaves')).toBe(true)
-        expect([...trees.precompileQualityMeshes()].some(m => (m.material as THREE.Material)?.name === 'Bank shrub leaves')).toBe(true)
+        const shrubWarm = warmed.find(m => (m.material as THREE.Material)?.name === 'Bank shrub leaves')
+        expect(shrubWarm).toBeDefined()
+        expect(shrubWarm!.visible).toBe(false)
+        expect(shrubWarm!.frustumCulled).toBe(false)
+        expect(shrubWarm!.castShadow).toBe(true)
+        expect(shrubWarm!.receiveShadow).toBe(true)
+        expect(shrubWarm!.position.distanceTo(camera.position)).toBeCloseTo(4, 2)
+        expect([...trees.precompileQualityMeshes()]).toContain(shrubWarm)
       }
     } finally {
       trees.dispose()
       world.free()
     }
+    expect(scene.children).toHaveLength(0)
   })
 })

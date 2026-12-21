@@ -115,16 +115,20 @@ describe('Mire star-blooms', () => {
     for (const dispose of freed) expect(dispose).toHaveBeenCalledOnce()
   })
 
-  it('yields a count=1 hidden warm-up mesh for covered precompile and disposes it cleanly', () => {
+  it('yields all 3 real LOD tier meshes with count=1 hidden warm-up instances and disposes cleanly (#408)', () => {
     const { sampler, water } = mire()
     const scene = new T.Scene(), camera = new T.PerspectiveCamera()
     const atlas = new T.CanvasTexture({} as HTMLCanvasElement)
     const blooms = createStarBlooms(scene, sampler, water, [], () => atlas)!
     const warm = [...blooms.precompileMeshes(camera)] as T.InstancedMesh[]
-    expect(warm).toHaveLength(1)
-    expect(warm[0].count).toBe(1)
-    expect(warm[0].visible).toBe(false)
-    expect(warm[0].material).toBe(blooms.surface.material)
+    expect(warm).toHaveLength(3)
+    expect(warm.map(m => m.name)).toEqual(['Mire star-bloom hero', 'Mire star-bloom mid', 'Mire star-bloom far'])
+    for (const mesh of warm) {
+      expect(mesh.count).toBe(1)
+      expect(mesh.visible).toBe(false)
+      expect(mesh.frustumCulled).toBe(false)
+      expect(mesh.material).toBe(blooms.surface.material)
+    }
     blooms.dispose()
     expect(scene.children).toHaveLength(0)
   })

@@ -516,6 +516,7 @@ export class Trees implements System {
   private lastProj0 = NaN
   private needleMaterial?: THREE.MeshStandardNodeMaterial
   private canopyWarmMeshes?: [THREE.InstancedMesh, THREE.InstancedMesh]
+  private shrubWarmMesh?: THREE.InstancedMesh
   private canopyView?: {
     box: THREE.Box3
     nearby: CanopyPatch[]
@@ -634,8 +635,24 @@ export class Trees implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
     if (this.shrubMaterial) {
-      const shrubPatch = this.patches.find(mesh => mesh.material === this.shrubMaterial)
-      if (shrubPatch) yield shrubPatch
+      if (!this.shrubWarmMesh) {
+        const shrubPatch = this.patches.find(mesh => mesh.material === this.shrubMaterial)
+        if (shrubPatch) {
+          const mesh = new THREE.InstancedMesh(shrubPatch.geometry, this.shrubMaterial, 1)
+          mesh.name = 'Alpine bank shrub warmup'
+          mesh.visible = false
+          mesh.frustumCulled = false
+          mesh.castShadow = mesh.receiveShadow = true
+          mesh.scale.setScalar(0.001)
+          mesh.setColorAt(0, C(0xffffff))
+          this.group.add(mesh)
+          this.shrubWarmMesh = mesh
+        }
+      }
+      if (this.shrubWarmMesh) {
+        this.camera.getWorldDirection(this.shrubWarmMesh.position).multiplyScalar(4).add(this.camera.position)
+        yield this.shrubWarmMesh
+      }
     }
     if (!this.canopyWarmMeshes) return
     for (const mesh of this.canopyWarmMeshes) {
@@ -1330,6 +1347,11 @@ export class Trees implements System {
     this.conifers = undefined
     this.deferredConifers = undefined
     this.canopyView = undefined
+    if (this.shrubWarmMesh) {
+      this.shrubWarmMesh.removeFromParent()
+      this.shrubWarmMesh.dispose()
+      this.shrubWarmMesh = undefined
+    }
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
         mesh.removeFromParent()
