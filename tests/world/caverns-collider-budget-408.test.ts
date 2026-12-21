@@ -68,10 +68,14 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
     const data = generateTerrain(42, currentTerrainSettings()); sealSeam(data)
     const ground = new HeightSampler(data)
     const spawn = materializationPointOf(ground)
-    const c5 = data.caverns![5]
-    expect(c5).toBeDefined()
-    const dist = wrapDistance(spawn.x, spawn.z, c5.centreX, c5.centreZ, data.size)
-    // Verify c5 sits in the non-urgent pre-warm band from spawn (outside urgent margin, inside nearBuildD).
+    const target = (data.caverns ?? [])
+      .map(c => ({ c, dist: wrapDistance(spawn.x, spawn.z, c.centreX, c.centreZ, data.size) }))
+      .filter(({ c, dist }) => dist > c.clearRadius + URGENT_COLLIDER_MARGIN && dist < 240 + c.clearRadius + 40)
+      .sort((a, b) => a.dist - b.dist)[0]
+    expect(target, 'archipelago.42 has a cavern in the non-urgent pre-warm band from spawn').toBeDefined()
+    const c5 = target!.c
+    const dist = target!.dist
+    // Verify the chosen cavern sits in the non-urgent pre-warm band from spawn (outside urgent margin, inside nearBuildD).
     expect(dist).toBeGreaterThan(c5.clearRadius + URGENT_COLLIDER_MARGIN)
     expect(dist).toBeLessThan(240 + c5.clearRadius + 40)
 
@@ -132,6 +136,28 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       caverns.syncColliders(c5.centreX + 900, c5.centreZ + 900)
       expect(physics.colliders.len()).toBe(0)
       expect(caverns.hasPendingNearBuild).toBe(false)
+
+      // Preempting an in-flight non-urgent slice by jumping to a different cavern's urgent approach
+      // attaches its 2 m fallback immediately and starts/drains its 1 m upgrade on the next tick.
+      const other = (data.caverns ?? []).find(c => c !== c5 && wrapDistance(c.centreX, c.centreZ, c5.centreX, c5.centreZ, data.size) > 400)
+      if (other) {
+        caverns.rebuild()
+        caverns.syncColliders(spawn.x, spawn.z)
+        expect(caverns.hasPendingNearBuild).toBe(true)
+        const ox = other.centreX + other.clearRadius + 10, oz = other.centreZ
+        caverns.syncColliders(ox, oz)
+        expect(physics.colliders.len()).toBe(1)
+        caverns.syncColliders(ox, oz)
+        expect(caverns.hasPendingNearBuild).toBe(true)
+        let preemptTicks = 0
+        while (caverns.hasPendingNearBuild && preemptTicks < 120) {
+          caverns.syncColliders(ox, oz)
+          expect(physics.colliders.len()).toBe(1)
+          preemptTicks++
+        }
+        expect(caverns.hasPendingNearBuild).toBe(false)
+        expect(caverns.nearBuiltCount).toBe(1)
+      }
     } finally {
       caverns.dispose()
       rock.dispose()
