@@ -14,7 +14,7 @@ import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
-  uniform, vec2, vec3, vec4, viewportSize, wgslFn,
+  uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { shadeAt } from './seamShift'
@@ -26,7 +26,8 @@ import { glacialSurface } from './glacialMaterial'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
-import { LOOK_ALPINE, terrainRoadStyle } from './settings'
+import { LOOK_ALPINE, isLandlocked, terrainRoadStyle } from './settings'
+import { waterBodiesOf } from '../water/waterBody'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
@@ -595,6 +596,11 @@ export interface TerrainMaterial {
   setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
+  /**
+   * The world's inland lakes and tarns (#762), up to INLAND_WATER_MAX, each (x, z, radius, surface):
+   * ground inside one colours by its own waterline (bed, wet collar, shore) instead of the sea's.
+   */
+  setInlandWater(bodies: readonly { x: number; z: number; radius: number; surface: number }[]): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
   setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
   /** Update the rolling high-resolution RoadField around the active camera position. */
@@ -870,6 +876,25 @@ fn terrainWettedRoughF16(rIn: f32, midIn: f32, shoreWetIn: f32) -> f32 {
 }
 `)
 
+/** Most inland lakes and tarns the ground shades by their own waterline (#762). */
+export const INLAND_WATER_MAX = 8
+
+/**
+ * The lakes and tarns a world's ground shades by their own waterline (setInlandWater), largest first:
+ * a landlocked world's fresh inland bodies; none on any other world, whose ground keeps the sea's
+ * waterline exactly as before (#762).
+ */
+export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: number, seaKind: number): { x: number; z: number; radius: number; surface: number }[] {
+  if (!isLandlocked(world.settings)) return []
+  return waterBodiesOf(world, sea, seaKind)
+    .filter(b => b.center && b.radius && b.kind !== 'lava' && b.kind !== 'ocean')
+    .sort((a, b) => b.radius! - a.radius!)
+    .slice(0, INLAND_WATER_MAX)
+    .map(b => ({ x: b.center!.x, z: b.center!.z, radius: b.radius!, surface: b.elevation }))
+}
+/** How far past a lake's radius its waterline still holds, metres, feathering back to the sea's. */
+const INLAND_WATER_FEATHER = 12
+
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
@@ -894,6 +919,41 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
+  // Inland lakes and tarns (#762): (x, z, radius, surface) each, with their count. A landlocked world
+  // has no sea to set a waterline, so its lake beds were coloured as meadow (green from above, the
+  // arrival descent showed). Count 0, as on every world with none, leaves the sea's waterline exact.
+  // In the render group, as the other uniforms the shared ground helpers read (object-group uniforms
+  // collided by name between the terrain's materials and broke their WGSL: "nodeUniform0 not found").
+  const inlandWater = (uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4') as GroundNode).setGroup(renderGroup)
+  const inlandCount = uniform(0).setGroup(renderGroup)
+  /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
+  const inlandWaterAt = Fn(([at]: [GroundNode]): GroundNode => {
+    const out = vec2(0, 0).toVar()
+    If(inlandCount.greaterThan(0.5), () => {
+      Loop({ start: 0, end: INLAND_WATER_MAX, type: 'int', condition: '<' }, ({ i }) => {
+        If(float(i).lessThan(inlandCount), () => {
+          const b = (inlandWater.element(i) as GroundNode).toVar()
+          // Wrapped on the world's tile, as the ground itself.
+          const d = vec2(at.x.sub(b.x), at.z.sub(b.y)).toVar()
+          d.assign(d.sub(round(d.mul(uInvWorldSize)).mul(uWorldSize)))
+          const w = float(1).sub(smoothstep(b.z, b.z.add(INLAND_WATER_FEATHER), length(d)))
+          If(w.greaterThan(out.x), () => { out.assign(vec2(w, at.y.sub(b.w))) })
+        })
+      })
+    })
+    return out
+    // Inlined at each use, never a WGSL function of its own: a function's uniforms were declared in
+    // only the first material that built it, and the ground failed on the GPU in the others.
+  })
+  /** Height over the water that colours the ground at `at`: the sea's, or an inland lake's inside one. */
+  // The shaded point's, built once and shared by every use (one lake loop per fragment).
+  const inlandP = inlandWaterAt(p)
+  const aboveWaterP = mix(p.y.sub(sea), inlandP.y, inlandP.x)
+  const aboveWaterAt = (at: GroundNode): GroundNode => {
+    if (at === p) return aboveWaterP
+    const rel = inlandWaterAt(at)
+    return mix(at.y.sub(sea), rel.y, rel.x)
+  }
   const uGlacialPhases = uniform(new THREE.Vector3())
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
@@ -1104,7 +1164,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             streak.assign(smoothstep(0.2, 0.65, drift).mul(cliff))
           })
           If(accentMode.y.greaterThan(0.01), () => {
-            const up = at.y.sub(sea).toVar()
+            const up = aboveWaterAt(at).toVar()
             If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
               const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
               margin.assign(upBand.mul(float(1).sub(cliff)).mul(smoothstep(-0.3, 0.3, mid)))
@@ -1234,7 +1294,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const rockOnlyArg = rockOnly === true ? float(1) : isDynamicRock ? (rockOnly as GroundNode) : float(0)
         return terrainBasaltShoreMacroF16({
           baseCIn: preBasalt, rmIn: rockMask, slopeIn: slope, bigIn: big, midIn: mid, gritIn: grit, uBlendIn: uBlend,
-          dyIn: at.y.sub(sea), blendLoIn: uBlendParams.z, blendHiIn: uBlendHi.y, isRockOnly: rockOnlyArg,
+          dyIn: aboveWaterAt(at), blendLoIn: uBlendParams.z, blendHiIn: uBlendHi.y, isRockOnly: rockOnlyArg,
           darkRockA: pal.darkRockA, darkRockB: pal.darkRockB, shoreCol: pal.shore,
           richOn: float(rich ? 1 : 0), m1In: rich ? slow.y : float(0), m2In: rich ? slow.z : float(0), uMacroIn: uMacro,
         })
@@ -1251,13 +1311,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         amt.assign(clamped)
       })
       const rockShore = () => {
-        const dy = at.y.sub(sea).toVar()
+        const dy = aboveWaterAt(at).toVar()
         If(dy.lessThan(5.0), () => {
           c.assign(mix(c, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
         })
       }
       const groundShore = () => {
-        const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+        const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
           c.assign(mix(c, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
@@ -1348,7 +1408,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const cliff = terrainCliff
   const mid = terrainMid
   const big = terrainMidSlow.x
-  const aboveSea = p.y.sub(sea)
+  const aboveSea = aboveWaterAt(p)
   // Wet shores (issue 429, #524, surfaceLook.ts): gradual, multi-scale noise-broken feathering
   // from saturated shore into dry land (0 away from a water sea's edge or on lava/frozen seas).
   const wetOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (wetShoresActive(wetShoresSetting(), glow.value > 0.5, waterSeaFrozen.value === true) ? 1 : 0))
@@ -3461,7 +3521,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
         curPbrAlpine = pbrAlpineSurface(
           p, pN, pDx, pDy, surfaceNormal, summit, bakedCavity, big, mid, fine, bareGround, sunward,
-          clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite,
+          clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, inlandP,
         )
         curAscentGranite = null
         curGraniteGrain = null
@@ -3883,12 +3943,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             rockAmount.assign(clamped)
           })
           If(isRock, () => {
-            const dy = at.y.sub(sea).toVar()
+            const dy = aboveWaterAt(at).toVar()
             If(dy.lessThan(5.0), () => {
               col.assign(mix(col, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
             })
           }).Else(() => {
-            const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+            const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
             If(strand.lessThan(uBlendHi.y), () => {
               col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
             })
@@ -3944,7 +4004,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           pal.groundLight,
           smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))),
         ).toVar()
-        const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+        const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
           col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
@@ -4004,6 +4064,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     setSea(level) {
       sea.value = level
+    },
+    setInlandWater(bodies) {
+      const n = Math.min(INLAND_WATER_MAX, bodies.length)
+      for (let i = 0; i < INLAND_WATER_MAX; i++) {
+        const b = bodies[i]
+        ;(inlandWater.array[i] as THREE.Vector4).set(i < n ? b.x : 0, i < n ? b.z : 0, i < n ? b.radius : 0, i < n ? b.surface : -1000)
+      }
+      inlandCount.value = n
     },
     setSun(dir, daylight) {
       if (dir.x === lastSunX && dir.y === lastSunY && dir.z === lastSunZ && daylight === lastDaylight) return

@@ -393,11 +393,20 @@ export function pbrAlpineSurface(
   zoneTintSetting: GroundNode,
   zoneSnowCover: GroundNode | null,
   rich: boolean,
+  /**
+   * (how far inside an inland lake 0..1, height over its surface) (#762, material.ts inlandWaterAt).
+   * The waterline collar and cobble bed below sit at y = 0, the glacial basin's lake; inside an inland
+   * lake they follow its own surface, so a lake at 10 or 72 m has a cobble bed, not meadow.
+   */
+  inlandWater?: GroundNode,
 ): PbrAlpineSurfaceResult {
   const packNode = runtimeFor('alpine').node
   const up = vec3(normal).normalize().toVar()
   const slope = float(1).sub(up.y).toVar()
   const y = float(p.y).toVar()
+  // Height over the water the banks, collar and bed answer to: y itself (the glacial basin's lake is
+  // at 0) or, inside an inland lake, height over that lake's surface (#762).
+  const yW = inlandWater ? mix(y, vec2(inlandWater).y, vec2(inlandWater).x).toVar() : y
   const hollow = float(cavity).max(0).toVar()
   const w = triWeights(up).toVar()
   const camD = cameraPosition.sub(p).length().toVar()
@@ -435,7 +444,7 @@ export function pbrAlpineSurface(
     alpineBand.mul(float(1).sub(smoothstep(0.10, 0.22, slope))).mul(max(windScour, smoothstep(top.mul(0.55), top.mul(0.72), y))),
   ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92).toVar()
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
-    .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, y)).mul(0.45))).clamp(0, 0.72).toVar()
+    .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 
   const colMask = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
@@ -472,7 +481,7 @@ export function pbrAlpineSurface(
 
     // Crisp cool-granite mineral pebble & gravel scatter in exposed soil pockets and banks (< 95 m on rich tiers).
     if (rich) {
-      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.92)).and(y.greaterThan(-0.1)), () => {
+      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.92)).and(yW.greaterThan(-0.1)), () => {
         const gritUv = xz.mul(1.08).add(warp2.mul(0.22))
         const gritCob = sampleAlbedoGrad(packNode, gritUv, dxzX.mul(1.08), dxzY.mul(1.08), int(LAYER_COBBLE_ALBEDO)).toVar()
         const gritLuma = luma(gritCob)
@@ -484,8 +493,8 @@ export function pbrAlpineSurface(
     }
 
     // Gentle bank transition into deep mossy damp earth near the lake (y < 2.6 m).
-    const bankBand = float(1).sub(smoothstep(0.15, 2.65, y.add(float(mid).mul(0.42))))
-    const bankRich = mix(vec3(0.66, 0.80, 0.62), vec3(0.94, 0.98, 0.90), smoothstep(0.25, 2.3, y))
+    const bankBand = float(1).sub(smoothstep(0.15, 2.65, yW.add(float(mid).mul(0.42))))
+    const bankRich = mix(vec3(0.66, 0.80, 0.62), vec3(0.94, 0.98, 0.90), smoothstep(0.25, 2.3, yW))
     outCol.assign(mix(turfCol, turfCol.mul(bankRich), bankBand))
 
     // High-contrast dappled forest floor under tree crowns: deep cool woodland moss & dark
@@ -560,8 +569,8 @@ export function pbrAlpineSurface(
 
     // 4. Layer 2: Dark damp-earth waterline collar (y -0.4..+0.90 m) + shore pebble creep +
     // submerged river cobbles, eliminating any abrupt green-to-blue seam at the shoreline.
-    If(y.lessThan(0.95), () => {
-      const edge = y.add(float(mid).mul(0.18)).add(float(fine).mul(0.09)).toVar()
+    If(yW.lessThan(0.95), () => {
+      const edge = yW.add(float(mid).mul(0.18)).add(float(fine).mul(0.09)).toVar()
       const dampBand = float(1).sub(smoothstep(0.06, 0.88, edge)).toVar()
       const wetCore = float(1).sub(smoothstep(-0.12, 0.34, edge)).toVar()
       const dampMul = mix(vec3(0.60, 0.62, 0.54), vec3(0.34, 0.36, 0.31), wetCore)
@@ -584,8 +593,14 @@ export function pbrAlpineSurface(
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
         const bankCobble = shorePebble.mul(smoothstep(-0.25, 0.50, float(fine).mul(0.6).add(cobTone.mul(2.2)))).mul(0.65)
         const cobMask = max(submerged, bankCobble).clamp(0, 1)
-        const deep = smoothstep(0.06, 1.6, y.negate())
-        const bedCol = cobCol.mul(mix(vec3(0.84, 0.88, 0.84), vec3(0.40, 0.52, 0.48), deep))
+        const deep = smoothstep(0.06, 1.6, yW.negate())
+        const bedCol = cobCol.mul(mix(vec3(0.84, 0.88, 0.84), vec3(0.40, 0.52, 0.48), deep)).toVar()
+        if (inlandWater) {
+          // An inland lake runs 6 to 22 m deep: its bed goes on darkening into cold slate-teal silt to
+          // some 10 m down, so from above it reads as deep water, never meadow (#762).
+          const silt = smoothstep(1.6, 10.0, yW.negate()).mul(vec2(inlandWater).x)
+          bedCol.assign(mix(bedCol, vec3(luma(bedCol)).mul(vec3(0.42, 0.62, 0.64)).add(vec3(0.010, 0.022, 0.026)), silt.mul(0.85)))
+        }
         outCol.assign(mix(outCol, bedCol, cobMask))
       })
     })
@@ -637,8 +652,8 @@ export function pbrAlpineSurface(
       outRough.assign(mix(outRough, talusNR.z, talusAmt))
     })
 
-    If(y.lessThan(0.95), () => {
-      const edge = y.add(float(mid).mul(0.18)).add(float(fine).mul(0.09)).toVar()
+    If(yW.lessThan(0.95), () => {
+      const edge = yW.add(float(mid).mul(0.18)).add(float(fine).mul(0.09)).toVar()
       // Matte damp earth on natural slopes (0.68..0.80, never glossy plastic), smoother only on wet stones.
       const dampBand = float(1).sub(smoothstep(0.06, 0.88, edge))
       outRough.assign(mix(outRough, float(0.70), dampBand.mul(0.55)))
