@@ -83,50 +83,49 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: Shore
   const p = geometry.getAttribute('position')
   const ao = new Float32Array(p.count)
   const seed = kind === 0 ? 7623 + 17 * form : 7629
-  // Superellipsoid easing toward glacial granite blockiness per form.
-  const ease = [0.22, 0.34, 0.44, 0.24][form]
+  // Gentle glacial dome rounding per form: weathered rounded granite shoulders, never boxy blocks.
+  const ease = [0.13, 0.17, 0.20, 0.15][form]
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i)
     let y = p.getY(i)
-    // A layered slab rises fast to a broad, gently tilted upper table.
-    if (kind === 0 && form === 1 && y > 0) y = Math.min(1, y * 1.65) * (0.9 + 0.1 * y)
-    const loaf = 1 + ease * (1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z), 0.56) - 1)
-    const lump = 1 + 0.11 * perlin(x * 1.35 + y * 0.7 + 3.1, z * 1.35 - y * 0.6, seed)
-      + (kind === 0 ? 0.045 * perlin(x * 3.1 - z, z * 2.9 + y * 1.8, seed + 1) : 0)
-    // A split boulder carries a weathered glacial cleft across its upper shoulder.
+    // Broad glacial dome easing: rounded granite crown without flat table clipping.
+    if (kind === 0 && form === 1 && y > 0) y = Math.pow(y, 0.86) * 0.96
+    const loaf = 1 + ease * (1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z), 0.62) - 1)
+    const lump = 1 + 0.13 * perlin(x * 1.15 + y * 0.65 + 3.1, z * 1.15 - y * 0.55, seed)
+      + (kind === 0 ? 0.055 * perlin(x * 2.55 - z * 0.9, z * 2.45 + y * 1.6, seed + 1) : 0)
+    // A split boulder carries a softly weathered glacial fissure across its upper shoulder.
     const cleftDepth = kind === 0 && form === 3
-      ? Math.exp(-(((x + 0.14 * z) / 0.22) ** 2)) * smoothstep(-0.08, 0.68, y)
+      ? Math.exp(-(((x + 0.16 * z) / 0.26) ** 2)) * smoothstep(-0.04, 0.72, y)
       : 0
-    const cleft = 1 - 0.24 * cleftDepth
+    const cleft = 1 - 0.19 * cleftDepth
     const r = loaf * lump * cleft
-    // Grounded heavy base: keep lower flanks full down to the waterline seam, tucking only the buried bottom.
-    const buried = 1 - smoothstep(-0.55, -0.10, y)
-    const tuck = 1 - 0.10 * buried
+    // Grounded heavy base: keep lower flanks full down into the waterline, tucking only the buried bottom.
+    const buried = 1 - smoothstep(-0.55, -0.08, y)
+    const tuck = 1 - 0.08 * buried
     let px = x * r * tuck
-    let py = (y < 0 ? y * 0.64 : y * 0.94) * r
+    let py = (y < 0 ? y * 0.68 : y * 0.94) * r
     let pz = z * r * tuck
-    let seamDark = cleftDepth * 0.42
+    let seamDark = cleftDepth * 0.36
     if (kind === 0) {
-      // Broad glacially eased granite cleavage planes give each silhouette distinct sunlit vs shaded facets.
+      // Softly eased glacial weathering shoulders (large knees prevent flat concrete faces or sharp edges).
       if (form === 0) {
-        // Monumental whaleback: sweeping upper crown with an oblique lakeward shoulder.
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.52, 0.72, 0.46, 0.78, 0.24)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.68, 0.52, -0.52, 0.80, 0.28)
+        // Monumental weathered granite dome: sweeping rounded crown and broad lakeward flank.
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.48, 0.76, 0.44, 0.88, 0.44)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.62, 0.56, -0.55, 0.90, 0.46)
       } else if (form === 1) {
-        // Layered granite slab: gently canted top shelf and chamfered side joint.
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.16, 0.96, -0.22, 0.70, 0.18)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.78, 0.34, 0.52, 0.82, 0.22)
+        // Low whaleback granite shoulder: softly tilted rounded crest.
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.18, 0.95, -0.24, 0.84, 0.42)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.72, 0.42, 0.55, 0.90, 0.44)
       } else if (form === 2) {
-        // Sculptural jointed block: three oblique fracture faces with eased granite shoulders.
+        // Rounded glacial boulder with subtle weathered shoulders (zero boxy corners).
         let c1 = 0, c2 = 0
-        ;[px, py, pz, c1] = easePlaneCut(px, py, pz, 0.70, 0.58, 0.42, 0.74, 0.20)
-        ;[px, py, pz, c2] = easePlaneCut(px, py, pz, -0.64, 0.46, 0.61, 0.76, 0.22)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.12, 0.78, -0.61, 0.78, 0.22)
-        seamDark += Math.min(0.25, (c1 + c2) * 0.35)
+        ;[px, py, pz, c1] = easePlaneCut(px, py, pz, 0.64, 0.62, 0.45, 0.86, 0.40)
+        ;[px, py, pz, c2] = easePlaneCut(px, py, pz, -0.60, 0.52, 0.61, 0.88, 0.42)
+        seamDark += Math.min(0.18, (c1 + c2) * 0.25)
       } else {
-        // Split boulder: oblique twin shoulders flanking the central cleft.
-        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.62, 0.64, -0.45, 0.78, 0.22)
-        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.58, 0.62, 0.53, 0.78, 0.22)
+        // Split weathered dome: twin rounded shoulders flanking the central groove.
+        ;[px, py, pz] = easePlaneCut(px, py, pz, 0.58, 0.68, -0.45, 0.88, 0.42)
+        ;[px, py, pz] = easePlaneCut(px, py, pz, -0.56, 0.66, 0.50, 0.88, 0.42)
       }
       // Keep horizontal footprint strictly within SHORE_STONE_REACH so layout spacing and colliders match.
       const reach = Math.hypot(px, pz)

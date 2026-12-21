@@ -23,29 +23,27 @@ export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 7 } as const
  * tip; alternate leaflets taper from the middle toward both ends and fold slightly down.
  */
 export function sierraFern(far = false): THREE.BufferGeometry {
-  // A short root fade, so the dark crown reads against the ground from standing height.
-  const b = new Builder(0.04)
-  const crown = C(0x111b0b), rachis = C(0x284016), leaf = C(0x325e1f), sun = C(0x9bc25c), old = C(0xa29454)
+  // A short root fade, so the deep forest-emerald crown anchors cleanly into dark woodland soil.
+  const b = new Builder(0.035)
+  const crown = C(0x0a1c08), rachis = C(0x173a11), leaf = C(0x1f4d16), sun = C(0x4b7d2a)
   const fronds = far ? FERN_SHAPE.farFronds : FERN_SHAPE.fronds
   for (let f = 0; f < fronds; f++) {
     const heading = (f / fronds) * Math.PI * 2 + 0.9 * r01(f + 1, 41)
     const dx = Math.cos(heading), dz = Math.sin(heading)
     // Side vector across the frond, level with the ground.
     const sx = -dz, sz = dx
-    const reach = 0.46 + 0.16 * r01(f + 2, 53)
-    const height = 0.50 + 0.12 * r01(f + 3, 61)
-    const spent = f === fronds - 1 && !far
+    const reach = 0.54 + 0.18 * r01(f + 2, 53)
+    const height = 0.50 + 0.10 * r01(f + 3, 61)
     const on = (t: number) => {
-      // Rises steeply from the crown, peaks two thirds out and droops at the tip.
+      // Rises steeply from the crown, peaks two thirds out and droops gracefully at the tip.
       const y = height * (2.2 * t - 1.5 * t * t) - 0.03
       return [dx * reach * t, y, dz * reach * t]
     }
-    const tipCol = spent ? old : sun
+    const tipCol = sun
     if (far) {
-      // One broad tapered leaf per frond: two triangles, its width the leaflets' span.
+      // One broad tapered leaf per frond: two triangles, wide enough to hold lush fern mass past 40 m.
       const a = on(0), m = on(0.5), t = on(1)
-      // As wide as the leaflets' span, so a far drift keeps its mass.
-      const w = 0.1
+      const w = 0.19
       const l = [m[0] - sx * w, m[1] - 0.02, m[2] - sz * w], r = [m[0] + sx * w, m[1] - 0.02, m[2] + sz * w]
       b.tri(a, r, l, [crown, leaf, leaf], [0, 0.5, 0.5], 1)
       b.tri(l, r, t, [leaf, leaf, tipCol], [0.5, 0.5, 1], 1)
@@ -56,19 +54,19 @@ export function sierraFern(far = false): THREE.BufferGeometry {
       const t0 = (i + 0.35) / (pairs + 0.6), t1 = (i + 1.35) / (pairs + 0.6)
       const p0 = on(t0), p1 = on(Math.min(1, t1))
       // The rachis: one thin triangle per segment, enough to read between the leaflets.
-      const rw = 0.006 * (1 - t0)
+      const rw = 0.007 * (1 - t0)
       b.tri([p0[0] - sx * rw, p0[1], p0[2] - sz * rw], [p0[0] + sx * rw, p0[1], p0[2] + sz * rw], p1,
         [rachis, rachis, rachis], [t0, t0, t1], 1)
-      const span = 0.1 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * t0)), 0.8) + 0.012
-      // Dark at the rachis and the frond's base, light toward each leaflet's tip and the frond's.
-      const colour = leaf.clone().lerp(tipCol, 0.1 + 0.5 * t0 + 0.15 * r01(f * 7 + i, 29))
+      const span = 0.125 * Math.pow(Math.sin(Math.PI * (0.12 + 0.88 * t0)), 0.8) + 0.014
+      // Deep emerald at the rachis and base, natural sunlit fern-green toward each leaflet tip.
+      const colour = leaf.clone().lerp(tipCol, 0.14 + 0.5 * t0 + 0.15 * r01(f * 7 + i, 29))
       const lit = leaf.clone().lerp(tipCol, 0.45 + 0.55 * t0)
       for (const side of [-1, 1]) {
         // Alternate leaflets: one side a little further up the rachis than the other.
         const base = side < 0 ? p0 : on((t0 * 0.55 + t1 * 0.45))
         const st = side < 0 ? t0 : (t0 + t1) * 0.5
-        const tip = [base[0] + sx * side * span + dx * span * 0.42, base[1] - span * 0.32, base[2] + sz * side * span + dz * span * 0.42]
-        const forward = [base[0] + dx * 0.03, base[1] + 0.004, base[2] + dz * 0.03]
+        const tip = [base[0] + sx * side * span + dx * span * 0.42, base[1] - span * 0.30, base[2] + sz * side * span + dz * span * 0.42]
+        const forward = [base[0] + dx * 0.036, base[1] + 0.005, base[2] + dz * 0.036]
         b.tri(base, side < 0 ? tip : forward, side < 0 ? forward : tip,
           side < 0 ? [rachis, lit, colour] : [rachis, colour, lit], side < 0 ? [st, st + 0.1, st + 0.05] : [st, st + 0.05, st + 0.1], 1)
       }
@@ -78,40 +76,39 @@ export function sierraFern(far = false): THREE.BufferGeometry {
 }
 
 /**
- * A low shrub (huckleberry, mountain heather): a few woody stems from a dark seat carrying
- * clusters of small oval leaves, densest toward the top and rim of a knee-high mound.
+ * A low shrub (huckleberry, mountain heather): woody stems from a dark seat carrying
+ * lush clusters of oval woodland leaves, forming a rich knee-high green mound.
  */
 export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
-  const b = new Builder(0.1)
-  // A dwarf willow has grey-green, narrow leaves on more upright, reddish stems.
-  const bark = C(willow ? 0x6a3e2a : 0x4a3d2c), dark = C(willow ? 0x34442e : 0x2a3f22)
-  const leaf = C(willow ? 0x5c7452 : 0x45652f), sun = C(willow ? 0xa4b49a : 0x7a9348), rust = C(willow ? 0xb0a070 : 0x8a5a36)
+  const b = new Builder(0.06)
+  // A dwarf willow has grey-green, narrow leaves on upright stems; woodland shrubs are deep forest green.
+  const bark = C(willow ? 0x5c3a28 : 0x382d1e), dark = C(willow ? 0x263e24 : 0x0f240b)
+  const leaf = C(willow ? 0x456640 : 0x1e4716), sun = C(willow ? 0x7c9e74 : 0x477428)
   const stems = willow ? 6 : 5
   for (let s = 0; s < stems; s++) {
     const a = (s / stems) * Math.PI * 2 + 0.6 * r01(s + 1, 43)
     const ox = Math.cos(a), oz = Math.sin(a)
-    const lean = (willow ? 0.08 : 0.16) + 0.16 * r01(s + 2, 31)
-    const h = 0.30 + 0.12 * r01(s + 3, 37)
+    const lean = (willow ? 0.12 : 0.22) + 0.18 * r01(s + 2, 31)
+    const h = 0.35 + 0.14 * r01(s + 3, 37)
     const top = [ox * lean, h, oz * lean]
     if (!far) {
       const w = 0.012
       b.tri([-oz * w, -0.03, ox * w], [oz * w, -0.03, -ox * w], top, [bark, bark, bark], [0, 0, 0.6], 0.3)
     }
-    // Leaf clusters along the upper half of the stem and round its top.
-    // Many small leaves, never a few big ones: five clusters of five on each stem near the camera.
+    // Leaf clusters along the upper half of the stem and round its crown.
     const clusters = far ? 2 : 5
     for (let c = 0; c < clusters; c++) {
-      const t = far ? 0.6 + 0.35 * c : 0.4 + 0.15 * c
-      const cx = top[0] * t + (r01(s * 5 + c, 23) - 0.5) * 0.12
-      const cy = top[1] * t + 0.02 * c
-      const cz = top[2] * t + (r01(s * 5 + c, 47) - 0.5) * 0.12
+      const t = far ? 0.55 + 0.40 * c : 0.36 + 0.16 * c
+      const cx = top[0] * t + (r01(s * 5 + c, 23) - 0.5) * 0.15
+      const cy = top[1] * t + 0.016 * c
+      const cz = top[2] * t + (r01(s * 5 + c, 47) - 0.5) * 0.15
       const leaves = far ? 3 : 5
       for (let l = 0; l < leaves; l++) {
         const la = a + (l / leaves) * Math.PI * 2 + 1.3 * r01(s * 11 + c * 3 + l, 19)
         const lx = Math.cos(la), lz = Math.sin(la)
-        const len = far ? 0.09 : 0.045 + 0.025 * r01(s + c + l + 4, 59)
-        const wid = len * (willow ? 0.22 : 0.45)
-        const tint = r01(s * 13 + c * 5 + l, 71) < 0.12 ? rust : leaf.clone().lerp(sun, 0.2 + 0.25 * c + 0.3 * r01(l + c + s, 17))
+        const len = far ? 0.165 : 0.068 + 0.034 * r01(s + c + l + 4, 59)
+        const wid = len * (willow ? 0.26 : 0.60)
+        const tint = leaf.clone().lerp(sun, 0.18 + 0.22 * c + 0.26 * r01(l + c + s, 17))
         const base = [cx, cy, cz]
         const end = [cx + lx * len, cy + 0.025 - (far ? 0.03 : 0.01 * l), cz + lz * len]
         const mid = [cx + lx * len * 0.5, cy + 0.03, cz + lz * len * 0.5]
@@ -175,36 +172,38 @@ export function sierraLitter(far = false): THREE.BufferGeometry {
  */
 export const MEADOW_CLUMP = { blades: 22, farBlades: 11 } as const
 export function sierraMeadowClump(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.05)
-  const root = C(0x121a0b), body = C(0x3a5822), tip = C(0xaac270), straw = C(0xc6b27a), dark = C(0x24361a)
+  // Natural wild Yosemite meadow grass: deep shadowed pine-green roots, rich mossy mid-blades,
+  // and earthy sunlit green tips (calibrated for sky.exposure=0.2 without neon saturation).
+  const b = new Builder(0.03)
+  const root = C(0x0c1e09), body = C(0x224b18), tip = C(0x4f782b), warm = C(0x667832), dark = C(0x163210)
   const blades = far ? MEADOW_CLUMP.farBlades : MEADOW_CLUMP.blades
   for (let i = 0; i < blades; i++) {
-    // The far clump keeps every other blade, so mid-range grass keeps its mass at one triangle a blade.
+    // The far clump keeps every other blade, widened so adjacent 0.8 m tufts knit smoothly past 24 m.
     const k = far ? i * 2 : i
-    const a = (k / MEADOW_CLUMP.blades) * Math.PI * 2 + 2.4 * r01(k + 1, 37)
+    const a = 2.39996 * k + 0.35 * r01(k + 1, 37)
     const ox = Math.cos(a), oz = Math.sin(a)
-    // Inner blades stand tall; outer ones are shorter and arch further out.
+    // Overlapping organic tuft footprint (~0.8 m across) with natural height variation.
     const inner = r01(k + 2, 53)
-    const h = 0.26 + 0.24 * inner
-    const lean = 0.22 + 0.32 * (1 - inner) + 0.1 * r01(k + 3, 71)
-    const seat = 0.015 + 0.05 * (1 - inner)
-    // Thin blades: many fine ones read as grass where a few wide ones read as leaves.
-    const width = (far ? 0.016 : 0.0065) + 0.003 * r01(k + 4, 29)
+    const h = 0.28 + 0.24 * inner
+    const lean = 0.32 + 0.36 * (1 - inner) + 0.12 * r01(k + 3, 71)
+    const seat = 0.05 + 0.34 * Math.sqrt((k + 0.5) / MEADOW_CLUMP.blades)
+    // Graceful arching blades (1.6 to 2.4 cm near, 4.6 to 6.0 cm far): crisp close up, zero speckle far.
+    const width = (far ? 0.046 : 0.016) + (far ? 0.014 : 0.008) * r01(k + 4, 29)
     const wx = -oz * width, wz = ox * width
     const cx = ox * seat, cz = oz * seat
-    const dry = r01(k + 5, 43) < 0.18
-    // Some blades sit in the clump's own shade: darker all the way up.
-    const shaded = r01(k + 6, 61) < 0.3
-    const top = dry ? straw : shaded ? body.clone().lerp(tip, 0.35) : tip
+    // Natural wild-meadow depth: shaded emerald inner blades, rich green mid blades, subtle sunlit olive tips.
+    const shaded = r01(k + 6, 61) < 0.36
+    const sunTip = !shaded && r01(k + 5, 43) < 0.14
+    const top = shaded ? body.clone().lerp(tip, 0.38) : sunTip ? warm : tip
     const mid = shaded ? dark : body
-    const m = [cx + ox * h * lean * 0.45, h * 0.62, cz + oz * h * lean * 0.45]
-    const t = [cx + ox * h * lean * 1.25, h * (0.92 - 0.25 * (1 - inner)), cz + oz * h * lean * 1.25]
-    const a0 = [cx - wx, -0.02, cz - wz], a1 = [cx + wx, -0.02, cz + wz]
+    const m = [cx + ox * h * lean * 0.48, h * 0.64, cz + oz * h * lean * 0.48]
+    const t = [cx + ox * h * lean * 1.28, h * (0.94 - 0.22 * (1 - inner)), cz + oz * h * lean * 1.28]
+    const a0 = [cx - wx, -0.025, cz - wz], a1 = [cx + wx, -0.025, cz + wz]
     if (far) {
       b.tri(a0, a1, t, [root, root, top], [0, 0, 1], 1)
       continue
     }
-    const m0 = [m[0] - wx * 0.8, m[1], m[2] - wz * 0.8], m1 = [m[0] + wx * 0.8, m[1], m[2] + wz * 0.8]
+    const m0 = [m[0] - wx * 0.75, m[1], m[2] - wz * 0.75], m1 = [m[0] + wx * 0.75, m[1], m[2] + wz * 0.75]
     b.tri(a0, a1, m1, [root, root, mid], [0, 0, 0.5], 1)
     b.tri(a0, m1, m0, [root, mid, mid], [0, 0.5, 0.5], 1)
     b.tri(m0, m1, t, [mid, mid, top], [0.5, 0.5, 1], 1)
@@ -214,38 +213,37 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
 
 /**
  * A lush arching bank sedge and rush tussock for the damp shoreline and boulder bases (#762):
- * fanning blades dark at the root, rich sedge green through the arch and warm sunlit green at
- * the tips, with occasional straw outer blades and fine seed tufts.
+ * graceful fanning emerald blades arching over wet granite and boulder skirts.
  */
 export function sierraRush(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.04)
-  const root = C(0x141f0d), body = C(0x386022), tip = C(0x9bb85a), straw = C(0xb6a868), seed = C(0x52402b)
+  const b = new Builder(0.03)
+  const root = C(0x0b1d09), body = C(0x1d4815), tip = C(0x4b782b), seed = C(0x3a4420)
   const blades = far ? 6 : 14
   for (let i = 0; i < blades; i++) {
     const k = far ? Math.round((i / blades) * 14) : i
     const a = (k / 14) * Math.PI * 2 + 1.7 * r01(k + 1, 41)
     const ox = Math.cos(a), oz = Math.sin(a)
     const inner = r01(k + 2, 59)
-    const h = 0.30 + 0.19 * inner
-    // Inner blades stand upright-arching; outer blades fan out gracefully around boulder skirts.
-    const arch = 0.16 + 0.38 * (1 - inner) + 0.08 * r01(k + 3, 31)
-    const w = far ? 0.024 : 0.012
+    const h = 0.34 + 0.20 * inner
+    // Inner blades stand tall-arching; outer blades sweep out gracefully around boulder skirts.
+    const arch = 0.24 + 0.42 * (1 - inner) + 0.10 * r01(k + 3, 31)
+    const w = far ? 0.042 : 0.018
     const wx = -oz * w, wz = ox * w
-    const seat = 0.025 + 0.04 * (1 - inner)
+    const seat = 0.04 + 0.20 * (1 - inner)
     const cx = ox * seat, cz = oz * seat
-    const topCol = r01(k + 4, 47) < 0.22 ? straw : tip
-    const t = [cx + ox * h * arch * 1.15, h * (0.94 - 0.18 * (1 - inner)), cz + oz * h * arch * 1.15]
+    const topCol = r01(k + 4, 47) < 0.32 ? body.clone().lerp(tip, 0.50) : tip
+    const t = [cx + ox * h * arch * 1.18, h * (0.94 - 0.18 * (1 - inner)), cz + oz * h * arch * 1.18]
     const a0 = [cx - wx, -0.025, cz - wz], a1 = [cx + wx, -0.025, cz + wz]
     if (far) { b.tri(a0, a1, t, [root, root, topCol], [0, 0, 1], 1); continue }
-    const m = [cx + ox * h * arch * 0.48, h * 0.60, cz + oz * h * arch * 0.48]
-    const m0 = [m[0] - wx * 0.82, m[1], m[2] - wz * 0.82], m1 = [m[0] + wx * 0.82, m[1], m[2] + wz * 0.82]
+    const m = [cx + ox * h * arch * 0.48, h * 0.62, cz + oz * h * arch * 0.48]
+    const m0 = [m[0] - wx * 0.78, m[1], m[2] - wz * 0.78], m1 = [m[0] + wx * 0.78, m[1], m[2] + wz * 0.78]
     b.tri(a0, a1, m1, [root, root, body], [0, 0, 0.45], 1)
     b.tri(a0, m1, m0, [root, body, body], [0, 0.45, 0.45], 1)
     b.tri(m0, m1, t, [body, body, topCol], [0.45, 0.45, 1], 1)
     if (i % 5 === 1) {
-      // A small brown sedge seed spike on upright inner stems.
+      // A small olive-green sedge seed spike on upright inner stems.
       const s0 = [t[0] - ox * 0.02, h * 0.84, t[2] - oz * 0.02]
-      b.tri([s0[0] - wx * 2.0, s0[1], s0[2] - wz * 2.0], [s0[0] + wx * 2.0, s0[1], s0[2] + wz * 2.0],
+      b.tri([s0[0] - wx * 1.4, s0[1], s0[2] - wz * 1.4], [s0[0] + wx * 1.4, s0[1], s0[2] + wz * 1.4],
         [s0[0] + ox * 0.012, s0[1] + 0.045, s0[2] + oz * 0.012], [seed, seed, seed], [0.85, 0.85, 0.95], 1)
     }
   }
@@ -253,29 +251,28 @@ export function sierraRush(far = false): THREE.BufferGeometry {
 }
 
 /**
- * Short sward (#762): a low mat of fine blades about half a metre across, laid densely within
- * some fifteen metres of the camera so the soil between the taller clumps is grass, not dirt.
- * One thin triangle a blade; the far shape keeps a third of them, a little wider.
+ * Lush mossy turf sward (#762): an overlapping mat of natural forest-green blades (~0.95 m across)
+ * laid across meadows and banks so neighbouring mats knit cleanly without bare dirt strips.
  */
 export const SWARD = { blades: 26, farBlades: 14 } as const
 export function sierraSward(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.03)
-  const root = C(0x1a2410), body = C(0x3c5a24), tip = C(0x93b060), straw = C(0xb4a46e)
+  const b = new Builder(0.025)
+  const root = C(0x0e210a), body = C(0x204716), tip = C(0x4b7228)
   const blades = far ? SWARD.farBlades : SWARD.blades
   for (let i = 0; i < blades; i++) {
     const k = far ? i * 2 : i
-    // Spread over a disc with a denser heart, so neighbouring mats knit together.
+    // Broad overlapping disc so adjacent 0.4 m and 0.8 m mats carpet hills without showing bare soil.
     const a = 2.39996 * k
-    const r = 0.36 * Math.sqrt((k + 0.5) / SWARD.blades)
+    const r = 0.48 * Math.sqrt((k + 0.5) / SWARD.blades)
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r
-    const h = 0.09 + 0.13 * r01(k + 1, 53) * (1 - 0.4 * r / 0.36)
-    const lean = 0.25 + 0.35 * r01(k + 2, 31)
+    const h = 0.14 + 0.15 * r01(k + 1, 53) * (1 - 0.25 * r / 0.48)
+    const lean = 0.32 + 0.40 * r01(k + 2, 31)
     const d = a + 1.1 * (r01(k + 3, 71) - 0.5)
     const ox = Math.cos(d), oz = Math.sin(d)
-    const w = far ? 0.012 : 0.006
+    const w = far ? 0.038 : 0.016
     const wx = -oz * w, wz = ox * w
-    const top = r01(k + 4, 43) < 0.15 ? straw : body.clone().lerp(tip, 0.5 + 0.5 * r01(k + 5, 29))
-    b.tri([cx - wx, -0.015, cz - wz], [cx + wx, -0.015, cz + wz], [cx + ox * h * lean, h, cz + oz * h * lean],
+    const top = body.clone().lerp(tip, 0.40 + 0.60 * r01(k + 5, 29))
+    b.tri([cx - wx, -0.02, cz - wz], [cx + wx, -0.02, cz + wz], [cx + ox * h * lean, h, cz + oz * h * lean],
       [root, root, top], [0, 0, 1], 1)
   }
   return b.build()
