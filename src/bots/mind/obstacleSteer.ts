@@ -1,5 +1,6 @@
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BotTerrain } from '../BotBrain'
+import { forEachAstraSolidTrunkNear } from '../../world/terrain/astraFloraPhysics'
 
 /**
  * Extra lateral clearance added to each solid obstacle's physical radius for local steering:
@@ -54,11 +55,11 @@ export class SolidAvoidBuffer {
   /** Populate relative obstacle offsets within `queryRadius` of `(hereX, hereZ)`. Zero allocations. */
   collect(terrain: BotTerrain, hereX: number, hereZ: number, queryRadius: number, margin: number): number {
     this.count = 0
-    if (!terrain.forEachSolidObstacleNear) return 0
     this.refX = hereX
     this.refZ = hereZ
     this.margin = margin
-    terrain.forEachSolidObstacleNear(hereX, hereZ, queryRadius, this.visit)
+    terrain.forEachSolidObstacleNear?.(hereX, hereZ, queryRadius, this.visit)
+    forEachAstraSolidTrunkNear(hereX, hereZ, queryRadius, this.visit)
     return this.count
   }
 

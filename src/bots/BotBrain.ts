@@ -1203,10 +1203,10 @@ export class BotBrain implements System {
       trafficLimit = Math.min(trafficLimit, Math.max(0, allowed))
     }
     if (step) trafficLimit = Math.min(trafficLimit, step.limit)
-    // Steer smoothly around solid tree trunks and boulders while chasing or duckling-following (#762).
+    // Steer smoothly around solid tree trunks, boulders, and #710 Astra flora trunks while chasing or duckling-following (#762, #798).
     let trunkSwerved = false
     this.solidObs.count = 0
-    if (!afloat && !this.backing && this.terrain.forEachSolidObstacleNear) {
+    if (!afloat && !this.backing) {
       const adx = aimX - here.x, adz = aimZ - here.z
       const aimDist = Math.sqrt(adx * adx + adz * adz)
       if (aimDist > 1.5) {

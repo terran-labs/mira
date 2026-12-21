@@ -19,6 +19,26 @@ const TRUNK_WAKE = 65
 const TRUNK_WAKE_SQ = TRUNK_WAKE * TRUNK_WAKE
 const TRUNK_HYSTERESIS_SQ = 12 * 12
 
+/** Live AstraFloraPhysics instances with solid trunk colliders, queried by bot steering (#710, #798). */
+const activeFloraPhysics = new Set<AstraFloraPhysics>()
+
+/**
+ * Invoke `visit(ox, oz, radius)` for every active `#710` Astra solid trunk within
+ * `queryRadius + radius` of `(x, z)`, passing its nearest wrapped periodic image `(ox, oz)`.
+ * Zero allocations; no-op when no Astra biome with solid trunks is active.
+ */
+export function forEachAstraSolidTrunkNear(
+  x: number,
+  z: number,
+  queryRadius: number,
+  visit: (ox: number, oz: number, radius: number) => void,
+): void {
+  if (activeFloraPhysics.size === 0) return
+  for (const flora of activeFloraPhysics) {
+    flora.forEachSolidTrunkNear(x, z, queryRadius, visit)
+  }
+}
+
 export interface SolidTrunkSite {
   x: number
   y: number
@@ -103,6 +123,7 @@ export class AstraFloraPhysics {
   private readonly trunkCells = new Map<number, number[]>()
   private readonly activeTrunks = new Map<number, ActiveTrunk>()
   private cellsPerSide = 1
+  private maxTrunkRadius = 0
   private lastX = NaN
   private lastZ = NaN
   private springs?: SpringFlora
@@ -146,13 +167,17 @@ export class AstraFloraPhysics {
     this.trunks = trunks
     this.cellsPerSide = Math.max(1, Math.round(worldSize / TRUNK_CELL))
     const half = worldSize * 0.5
+    let maxR = 0
     for (let i = 0; i < trunks.length; i++) {
       const t = trunks[i]
+      if (t.radius > maxR) maxR = t.radius
       const key = this.cellKey(Math.floor((t.x + half) / TRUNK_CELL), Math.floor((t.z + half) / TRUNK_CELL))
       let bucket = this.trunkCells.get(key)
       if (!bucket) this.trunkCells.set(key, (bucket = []))
       bucket.push(i)
     }
+    this.maxTrunkRadius = maxR
+    if (trunks.length > 0) activeFloraPhysics.add(this)
     this.lastX = NaN
     this.lastZ = NaN
 
@@ -282,7 +307,51 @@ export class AstraFloraPhysics {
     this.springs?.step(body, dt, extraBodies)
   }
 
+  /** Query nearby solid trunks in this biome's 32 m toroidal grid. Zero allocations. */
+  forEachSolidTrunkNear(
+    x: number,
+    z: number,
+    queryRadius: number,
+    visit: (ox: number, oz: number, radius: number) => void,
+  ): void {
+    const trunks = this.trunks
+    if (trunks.length === 0) return
+    const size = this.worldSize
+    const half = size * 0.5
+    const invSize = size > 0 ? 1 / size : 0
+    const n = this.cellsPerSide
+    const pad = queryRadius + this.maxTrunkRadius
+    let minIx = Math.floor((x - pad + half) / TRUNK_CELL)
+    let maxIx = Math.floor((x + pad + half) / TRUNK_CELL)
+    let minIz = Math.floor((z - pad + half) / TRUNK_CELL)
+    let maxIz = Math.floor((z + pad + half) / TRUNK_CELL)
+    if (maxIx - minIx >= n) { minIx = 0; maxIx = n - 1 }
+    if (maxIz - minIz >= n) { minIz = 0; maxIz = n - 1 }
+    for (let gz = minIz; gz <= maxIz; gz++) {
+      for (let gx = minIx; gx <= maxIx; gx++) {
+        const bucket = this.trunkCells.get(this.cellKey(gx, gz))
+        if (!bucket) continue
+        for (let b = 0; b < bucket.length; b++) {
+          const t = trunks[bucket[b]]
+          const r = t.radius
+          if (r <= 0) continue
+          const reach = queryRadius + r
+          let dx = t.x - x
+          if (size > 0 && (dx > half || dx < -half)) dx -= size * Math.round(dx * invSize)
+          if (dx > reach || dx < -reach) continue
+          let dz = t.z - z
+          if (size > 0 && (dz > half || dz < -half)) dz -= size * Math.round(dz * invSize)
+          if (dz > reach || dz < -reach) continue
+          if (dx * dx + dz * dz <= reach * reach) {
+            visit(x + dx, z + dz, r)
+          }
+        }
+      }
+    }
+  }
+
   clear(): void {
+    activeFloraPhysics.delete(this)
     if (this.world && this.activeTrunks.size > 0) {
       for (const existing of this.activeTrunks.values()) {
         this.world.removeCollider(existing.collider, true)
@@ -291,6 +360,7 @@ export class AstraFloraPhysics {
     this.activeTrunks.clear()
     this.trunkCells.clear()
     this.trunks = []
+    this.maxTrunkRadius = 0
     this.lastX = NaN
     this.lastZ = NaN
     this.springs?.dispose()
