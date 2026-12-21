@@ -35,6 +35,7 @@ import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBa
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
+import type { WaterBody } from '../water/waterBody'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
@@ -338,6 +339,11 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /**
+   * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
+   * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
+   */
+  waterBodies?: WaterBody[]
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
