@@ -756,7 +756,7 @@ export abstract class Vehicle implements System {
     }
     if (speedSq >= 9) { this.stuckSteps = 0; return false }
     const t = knownT ?? b.translation()
-    const ground = knownGround !== undefined && Number.isFinite(knownGround) ? knownGround : this.terrain.heightAt(t.x, t.z)
+    const ground = knownGround !== undefined && Number.isFinite(knownGround) ? knownGround : this.groundUnder(t.x, t.y, t.z)
     const stuck = t.y - ground < 3 && !this.inOrOverLiquid(t)
     this.stuckSteps = stuck ? this.stuckSteps + 1 : 0
     if (this.stuckSteps * FIXED_DT < Vehicle.STUCK_SECONDS) return false
@@ -1228,7 +1228,7 @@ export abstract class Vehicle implements System {
 
   heightAboveSurface(): number {
     const p = this.currPos
-    let surface = this.terrain.heightAt(p.x, p.z)
+    let surface = this.groundUnder(p.x, p.y, p.z)
     // The hovercraft's cushion and a zorb ball ride on liquid; everything else sinks to the bed.
     if ((this.kind === 'hovercraft' || this.zorb.active) && (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(p.x, p.z))) {
       surface = Math.max(surface, this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity)

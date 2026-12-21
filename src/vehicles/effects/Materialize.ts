@@ -190,8 +190,9 @@ const MOTION_LIMIT=250
  * liquid's surface when that is higher, except under water, where the bed is the floor, so a
  * vehicle switched on the sea bed arrives on the bed (issue 81). Lava still lifts it out on top.
  */
-export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'>,x:number,z:number,y:number):number {
-  const ground=terrain.heightAt(x,z),liquid=terrain.liquidHeightAt?.(x,z)??-Infinity
+export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'|'supportBelow'>,x:number,z:number,y:number):number {
+  const ground=terrain.supportBelow&&Number.isFinite(y)?terrain.supportBelow(x,y,z):terrain.heightAt(x,z)
+  const liquid=terrain.liquidHeightAt?.(x,z)??-Infinity
   if(Number.isFinite(y)&&y<liquid&&terrain.liquidKindAt?.(x,z)==='water')return ground
   return Math.max(ground,liquid)
 }
@@ -599,8 +600,11 @@ export class Materialize implements System {
   /** Hold progress per look, written in update and read by updateLooks. */
   private readonly progress=new Map<ArrivalLook,number>()
 
-  private readonly surfaceAt=(x:number,z:number):number=>
-    Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
+  private readonly surfaceAt=(x:number,y:number,z:number):number=>{
+    const ground=this.terrain.supportBelow&&Number.isFinite(y)?this.terrain.supportBelow(x,y,z):this.terrain.heightAt(x,z)
+    const liquid=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+    return Math.max(ground,liquid)
+  }
 
   /** Advance every arrival look, holding or releasing. */
   private updateLooks(dt:number):void {
@@ -608,7 +612,7 @@ export class Materialize implements System {
     for(const look of this.looks){
       if(!look.active)continue
       const c=look.centre
-      const surface=this.surfaceAt(c.x,c.z)
+      const surface=this.surfaceAt(c.x,c.y,c.z)
       const distance=this.game.camera?this.game.camera.position.distanceTo(c):0
       look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance)
     }
