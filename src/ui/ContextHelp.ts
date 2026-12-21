@@ -63,6 +63,8 @@ export interface HelpState {
   readonly jetIntro: boolean
   /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
   readonly nearPad?: boolean
+  /** True while the Grapple cord is attached so V pays out the cord instead of switching vehicles (#735). */
+  readonly grappleAttached?: boolean
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
@@ -111,7 +113,7 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
 export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
-  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
+  if (s.nearPad && !s.grappleAttached) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
   if (jet && (s.touch ? !s.jetIntro : s.locked)) {

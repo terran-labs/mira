@@ -22,6 +22,13 @@ describe('contextual help', () => {
       expect(ids(state)).toEqual(['vehicles'])
     }
   })
+  it('suppresses Switch vehicle while the Grapple cord is attached so V has one meaning (#735)', () => {
+    for (const touch of [false, true]) {
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: false })).toEqual(['vehicles'])
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true })).toEqual([])
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true, locked: true })).toEqual(['unlock'])
+    }
+  })
   it.each([[false, false], [true, false], [true, true]])('names the next mode and flight controls for touch=%s intro=%s', (touch, jetIntro) => {
     const state = { ...base, touch, jetIntro, locked: !touch }
     const hover = helpEntries(state)
