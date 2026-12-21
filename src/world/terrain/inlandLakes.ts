@@ -33,6 +33,15 @@ const PRIMARY_NEAR = 160, PRIMARY_FAR = 460
 const ROAD_CLEAR = 14, PAD_CLEAR = 70, LAKE_GAP = 140
 /** Rim samples. */
 const RIM_SAMPLES = 32
+const RIM_COS = new Float64Array(RIM_SAMPLES)
+const RIM_SIN = new Float64Array(RIM_SAMPLES)
+for (let k = 0; k < RIM_SAMPLES; k++) {
+  const a = (k / RIM_SAMPLES) * Math.PI * 2
+  RIM_COS[k] = Math.cos(a)
+  RIM_SIN[k] = Math.sin(a)
+}
+/** 8 cardinal/diagonal rim indices used for the coarse-to-fine pre-screen. */
+const RIM_COARSE_STEP = 4
 /** The bowl's outline as a share of the lake's radius, before its warp. */
 const BOWL_SHARE = 0.8
 /** Of the bowl's radius, where its bed meets the surface; beyond, its bank rises to the rim. */
@@ -94,8 +103,14 @@ function carvedHeight(lake: { radius: number; surface: number; depth: number; ke
 export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1a4e)): InlandLake[] {
   const s = new HeightSampler(data)
   const size = data.size, half = size / 2
+  const n = data.resolution, period = n - 1, cell = data.cell, invCell = 1 / cell
+  const heights = data.heights
   const pad = data.layout.spawns[0]
   const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapDelta(ax, bx, size), wrapDelta(az, bz, size))
+  const distSq = (ax: number, az: number, bx: number, bz: number) => {
+    const dx = wrapDelta(ax, bx, size), dz = wrapDelta(az, bz, size)
+    return dx * dx + dz * dz
+  }
   // Road points in 64 m buckets: a candidate looks only at the buckets its clearance reaches.
   const BUCKET = 64, buckets = Math.max(1, Math.round(size / BUCKET))
   const roadBuckets: { x: number; z: number; r: number }[][] = Array.from({ length: buckets * buckets }, () => [])
@@ -106,38 +121,92 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
     if (r > roadReach) roadReach = r
     for (const p of road.points) roadBuckets[bucketOf(p.z) * buckets + bucketOf(p.x)].push({ x: p.x, z: p.z, r })
   }
-  const nearRoad = (x: number, z: number, radius: number): boolean => {
-    const span = Math.ceil((radius + roadReach) / BUCKET)
+  const nearRoad = (x: number, z: number, radius: number, roadClear = ROAD_CLEAR): boolean => {
+    const clearDelta = ROAD_CLEAR - roadClear
+    const reach = Math.max(0, roadReach - clearDelta)
+    const span = Math.ceil((radius + reach) / BUCKET)
     const bx = bucketOf(x), bz = bucketOf(z)
-    for (let j = -span; j <= span; j++) for (let i = -span; i <= span; i++) {
-      const list = roadBuckets[(((bz + j) % buckets) + buckets) % buckets * buckets + (((bx + i) % buckets) + buckets) % buckets]
-      for (const p of list) if (dist(x, z, p.x, p.z) < radius + p.r) return true
+    for (let j = -span; j <= span; j++) {
+      const row = ((((bz + j) % buckets) + buckets) % buckets) * buckets
+      for (let i = -span; i <= span; i++) {
+        const list = roadBuckets[row + (((bx + i) % buckets) + buckets) % buckets]
+        for (let m = 0; m < list.length; m++) {
+          const p = list[m]
+          const rr = radius + p.r - clearDelta
+          if (rr > 0 && distSq(x, z, p.x, p.z) < rr * rr) return true
+        }
+      }
     }
     return false
   }
   const water: { x: number; z: number; r: number }[] = []
   if (data.lava.lake) water.push({ x: data.lava.lake.x, z: data.lava.lake.z, r: data.lava.lake.radius })
   for (const p of data.lava.pools) water.push({ x: p.x, z: p.z, r: p.radius })
+  const gridAligned = Math.abs(SCAN_STEP * invCell - Math.round(SCAN_STEP * invCell)) < 1e-6
   const candidates: Candidate[] = []
   for (let z = -half; z < half; z += SCAN_STEP) {
+    const iz0 = gridAligned ? (Math.round((z + half) * invCell) % period + period) % period : 0
     for (let x = -half; x < half; x += SCAN_STEP) {
-      const ground = s.heightAt(x, z)
+      const ground = gridAligned
+        ? heights[iz0 * n + ((Math.round((x + half) * invCell) % period + period) % period)]
+        : s.heightAt(x, z)
+      const minRimExact = ground + 2.3 // rimMin - 0.8 - ground >= 1.5
+      // Conservative slack for nearest-grid 8-sample pre-screen so exact candidates are never dropped.
+      const minRimCoarse = minRimExact - 3.5
       for (const radius of LAKE_RADII) {
         // Clear of the pad and the world's own water (cheap), then a basin (the rim), then of roads.
-        if (pad && dist(x, z, pad.x, pad.z) < radius + PAD_CLEAR) continue
-        if (water.some(w => dist(x, z, w.x, w.z) < radius + w.r + LAKE_GAP / 2)) continue
-        // The rim's lowest point sets the surface; the centre must lie well under it (a basin).
+        if (pad) {
+          const padR = radius + PAD_CLEAR
+          if (distSq(x, z, pad.x, pad.z) < padR * padR) continue
+        }
+        let nearWater = false
+        for (let wi = 0; wi < water.length; wi++) {
+          const w = water[wi]
+          const wr = radius + w.r + LAKE_GAP / 2
+          if (distSq(x, z, w.x, w.z) < wr * wr) { nearWater = true; break }
+        }
+        if (nearWater) continue
+        const maxSpanExact = radius * 1.1
+        const maxSpanCoarse = maxSpanExact + 7.0
+        // Coarse 8-sample rim pre-screen via direct heights[iz * n + ix] indexing.
+        let coarseMin = Infinity, coarseMax = -Infinity, rejected = false
+        for (let k = 0; k < RIM_SAMPLES; k += RIM_COARSE_STEP) {
+          const px = x + RIM_COS[k] * radius
+          const pz = z + RIM_SIN[k] * radius
+          let ix = Math.round((px + half) * invCell) % period
+          if (ix < 0) ix += period
+          let iz = Math.round((pz + half) * invCell) % period
+          if (iz < 0) iz += period
+          const h = heights[iz * n + ix]
+          if (h < minRimCoarse) { rejected = true; break }
+          if (h < coarseMin) coarseMin = h
+          if (h > coarseMax) coarseMax = h
+          if (coarseMax - coarseMin > maxSpanCoarse) { rejected = true; break }
+        }
+        if (rejected) continue
+        // Exact 32-sample rim check (8 coarse angles first, then remaining 24) with immediate early abort.
         let rimMin = Infinity, rimMax = -Infinity
-        for (let k = 0; k < RIM_SAMPLES; k++) {
-          const a = (k / RIM_SAMPLES) * Math.PI * 2
-          const h = s.heightAt(x + Math.cos(a) * radius, z + Math.sin(a) * radius)
+        for (let k = 0; k < RIM_SAMPLES; k += RIM_COARSE_STEP) {
+          const h = s.heightAt(x + RIM_COS[k] * radius, z + RIM_SIN[k] * radius)
+          if (h < minRimExact) { rejected = true; break }
           if (h < rimMin) rimMin = h
           if (h > rimMax) rimMax = h
+          if (rimMax - rimMin > maxSpanExact) { rejected = true; break }
         }
+        if (rejected) continue
+        for (let k = 0; k < RIM_SAMPLES; k++) {
+          if ((k & (RIM_COARSE_STEP - 1)) === 0) continue
+          const h = s.heightAt(x + RIM_COS[k] * radius, z + RIM_SIN[k] * radius)
+          if (h < minRimExact) { rejected = true; break }
+          if (h < rimMin) rimMin = h
+          if (h > rimMax) rimMax = h
+          if (rimMax - rimMin > maxSpanExact) { rejected = true; break }
+        }
+        if (rejected) continue
         const surface = rimMin - 0.8
         const basin = surface - ground
         // A lake stands in a hollow or on a valley floor, not on a mountainside.
-        if (basin < 1.5 || rimMax - rimMin > radius * 1.1) continue
+        if (basin < 1.5 || rimMax - rimMin > maxSpanExact) continue
         // Roads keep their own heights: the carve must not reach under one.
         if (nearRoad(x, z, radius)) continue
         const padDistance = pad ? dist(x, z, pad.x, pad.z) : Infinity
@@ -152,7 +221,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   // The primary lake, beside the pad (#762): a lake on the pad's own valley floor, the nearest that
   // fits, which the arrival's descent faces and a player reaches by driving off the pad; failing one,
   // the best basin at a middle distance.
-  const primary = (pad && valleyLake(data, s, pad, nearRoad, water))
+  const primary = (pad && valleyLake(data, s, pad, nearRoad, water, seed))
     ?? candidates.find(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_FAR + c.radius)
   if (primary) chosen.push(primary)
   for (const c of candidates) {
@@ -164,6 +233,26 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
 
 /** How far a valley lake's circle may lie from the pad's centre, metres (its flat is 26 m), and the bearings tried. */
 const VALLEY_NEAR = 30, VALLEY_FAR = 320, VALLEY_BEARINGS = 64
+const VALLEY_BEARING_COS = new Float64Array(VALLEY_BEARINGS)
+const VALLEY_BEARING_SIN = new Float64Array(VALLEY_BEARINGS)
+for (let b = 0; b < VALLEY_BEARINGS; b++) {
+  const a = (b / VALLEY_BEARINGS) * Math.PI * 2
+  VALLEY_BEARING_COS[b] = Math.cos(a)
+  VALLEY_BEARING_SIN[b] = Math.sin(a)
+}
+/** Wet-ring sampling angles and radial fractions inside the lake bowl. */
+const WET_RING_SAMPLES = 16
+const WET_FRACS = [0.15, 0.35, 0.55, 0.75] as const
+const WET_TOTAL = WET_RING_SAMPLES * WET_FRACS.length
+const WET_RING_ANGLES = new Float64Array(WET_RING_SAMPLES)
+const WET_RING_COS = new Float64Array(WET_RING_SAMPLES)
+const WET_RING_SIN = new Float64Array(WET_RING_SAMPLES)
+for (let k = 0; k < WET_RING_SAMPLES; k++) {
+  const t = (k / WET_RING_SAMPLES) * Math.PI * 2
+  WET_RING_ANGLES[k] = t
+  WET_RING_COS[k] = Math.cos(t)
+  WET_RING_SIN[k] = Math.sin(t)
+}
 /** Of a valley lake's circle, the least share whose ground lies low enough to become water. */
 const VALLEY_WET = 0.35
 /**
@@ -174,6 +263,41 @@ const VALLEY_WET = 0.35
 const VALLEY_KEEP = 14
 /** How far a valley lake's water lies under the pad at least, metres. */
 const PAD_OVER = 4
+
+/**
+ * Tier-2 fallback constants (#762): used ONLY when tier 1 finds no primary lake within 220 m of
+ * the pad that actually holds carved water (e.g. tight road junctions or high flat valley floors
+ * like Seed 4 where a 48 m / 6 m-deep / 14 m-keepAbove carve stays dry). Verified seeds with a
+ * real tier-1 primary lake never enter tier 2.
+ */
+const TIER2_SHORE_MAX = 220
+const TIER2_RADII = [48, 38] as const
+const TIER2_ROAD_CLEAR = 10
+const TIER2_WET = 0.26
+const TIER2_KEEP = 18
+const TIER2_PAD_OVER = 3.0
+
+/** True when carving `c` actually produces real open water (not a dry bowl or tiny puddle). */
+function valleyLakeHasWater(s: HeightSampler, c: Candidate, seed: number): boolean {
+  const depth = lakeDepth(c.radius)
+  const ph = phases(c.x, c.z, seed)
+  const spec = { radius: c.radius, surface: c.surface, depth, keepAbove: c.keepAbove ?? KEEP_ABOVE }
+  let wet = 0, maxDep = 0
+  for (let k = 0; k < WET_RING_SAMPLES; k++) {
+    const t = WET_RING_ANGLES[k], ct = WET_RING_COS[k], st = WET_RING_SIN[k]
+    for (let fi = 0; fi < WET_FRACS.length; fi++) {
+      const rr = c.radius * WET_FRACS[fi] * BOWL_SHARE
+      const h = s.heightAt(c.x + ct * rr, c.z + st * rr)
+      const ch = carvedHeight(spec, rr, t, ph, h)
+      const dep = c.surface - ch
+      if (dep > 0.15) {
+        wet++
+        if (dep > maxDep) maxDep = dep
+      }
+    }
+  }
+  return wet / WET_TOTAL >= 0.20 && maxDep >= 1.5
+}
 
 /**
  * A lake on the pad's own valley floor, for a world whose basins all lie above the pad (every Alpine
@@ -190,42 +314,138 @@ const PAD_OVER = 4
  */
 function valleyLake(
   data: TerrainData, s: HeightSampler, pad: { x: number; z: number },
-  nearRoad: (x: number, z: number, r: number) => boolean, water: { x: number; z: number; r: number }[],
+  nearRoad: (x: number, z: number, r: number, roadClear?: number) => boolean,
+  water: { x: number; z: number; r: number }[],
+  seed: number,
 ): Candidate | undefined {
   const size = data.size
   const padY = s.heightAt(pad.x, pad.z)
+  const minWet1 = Math.ceil(VALLEY_WET * WET_TOTAL)
   let best: Candidate | undefined, bestCost = Infinity
   for (const radius of [85, 65, 48]) {
     for (let d = VALLEY_NEAR + radius; d <= VALLEY_FAR + radius; d += 16) {
+      // Lower bound on cost at this (radius, d) even if 100% of samples were wet; d only grows.
+      if (d - radius - 60 - radius * 0.2 >= bestCost) break
+      let needWet = minWet1
+      if (bestCost < Infinity) {
+        const beat = Math.floor((d - radius - radius * 0.2 - bestCost) * (WET_TOTAL / 60))
+        if (beat > needWet) needWet = beat
+      }
       for (let b = 0; b < VALLEY_BEARINGS; b++) {
-        const a = (b / VALLEY_BEARINGS) * Math.PI * 2
-        const x = pad.x + Math.cos(a) * d, z = pad.z + Math.sin(a) * d
-        if (water.some(w => Math.hypot(wrapDelta(x, w.x, size), wrapDelta(z, w.z, size)) < radius + w.r + LAKE_GAP / 2)) continue
+        const x = pad.x + VALLEY_BEARING_COS[b] * d, z = pad.z + VALLEY_BEARING_SIN[b] * d
+        let nearWater = false
+        for (let wi = 0; wi < water.length; wi++) {
+          const w = water[wi]
+          const wr = radius + w.r + LAKE_GAP / 2
+          const dx = wrapDelta(x, w.x, size), dz = wrapDelta(z, w.z, size)
+          if (dx * dx + dz * dz < wr * wr) { nearWater = true; break }
+        }
+        if (nearWater) continue
+        if (nearRoad(x, z, radius)) continue
         let rimMin = Infinity
         for (let k = 0; k < RIM_SAMPLES; k++) {
-          const t = (k / RIM_SAMPLES) * Math.PI * 2
-          rimMin = Math.min(rimMin, s.heightAt(x + Math.cos(t) * radius, z + Math.sin(t) * radius))
+          const h = s.heightAt(x + RIM_COS[k] * radius, z + RIM_SIN[k] * radius)
+          if (h < rimMin) rimMin = h
         }
         // The water stands clear under the pad, so the pad and its apron stay dry and the bank is real.
         const surface = Math.min(rimMin - 0.8, padY - PAD_OVER)
+        const wetThresh = surface + VALLEY_KEEP / 2
         // Enough of the bowl low enough to hold water once carved.
-        let wet = 0, all = 0
-        for (let k = 0; k < 16; k++) for (const f of [0.15, 0.35, 0.55, 0.75]) {
-          const t = (k / 16) * Math.PI * 2
-          all++
-          if (s.heightAt(x + Math.cos(t) * radius * f * BOWL_SHARE, z + Math.sin(t) * radius * f * BOWL_SHARE) < surface + VALLEY_KEEP / 2) wet++
+        let wet = 0, sampled = 0, aborted = false
+        for (let k = 0; k < WET_RING_SAMPLES; k++) {
+          const ct = WET_RING_COS[k], st = WET_RING_SIN[k]
+          for (let fi = 0; fi < WET_FRACS.length; fi++) {
+            sampled++
+            const rr = radius * WET_FRACS[fi] * BOWL_SHARE
+            if (s.heightAt(x + ct * rr, z + st * rr) < wetThresh) wet++
+            if (wet + (WET_TOTAL - sampled) < needWet) { aborted = true; break }
+          }
+          if (aborted) break
         }
-        if (wet / all < VALLEY_WET) continue
-        if (nearRoad(x, z, radius)) continue
+        if (aborted || wet / WET_TOTAL < VALLEY_WET) continue
         const c: Candidate = { x, z, radius, surface, score: 0, padDistance: d, keepAbove: VALLEY_KEEP }
         // Its shore nearest the pad first (whatever its size), and the more of its bowl that holds water
         // and the larger it is the better.
-        const cost = d - radius - (wet / all) * 60 - radius * 0.2
-        if (cost < bestCost) { bestCost = cost; best = c }
+        const cost = d - radius - (wet / WET_TOTAL) * 60 - radius * 0.2
+        if (cost < bestCost) {
+          bestCost = cost
+          best = c
+          const beat = Math.floor((d - radius - radius * 0.2 - bestCost) * (WET_TOTAL / 60))
+          if (beat > needWet) needWet = beat
+        }
       }
     }
   }
-  return best
+  if (best && best.padDistance - best.radius <= TIER2_SHORE_MAX && valleyLakeHasWater(s, best, seed)) {
+    return best
+  }
+
+  // Tier-2 compact tarn fallback: only runs when tier 1 found no near-pad lake holding real water.
+  const minWet2 = Math.ceil(TIER2_WET * WET_TOTAL)
+  const rimBuf = new Float64Array(RIM_SAMPLES)
+  let best2: Candidate | undefined, best2Cost = Infinity
+  for (const radius of TIER2_RADII) {
+    const depth = lakeDepth(radius)
+    for (let d = VALLEY_NEAR + radius; d <= TIER2_SHORE_MAX + radius; d += 16) {
+      if (d - radius - 60 - radius * 0.2 >= best2Cost) break
+      let needWet = minWet2
+      if (best2Cost < Infinity) {
+        const beat = Math.floor((d - radius - radius * 0.2 - best2Cost) * (WET_TOTAL / 60))
+        if (beat > needWet) needWet = beat
+      }
+      for (let b = 0; b < VALLEY_BEARINGS; b++) {
+        const x = pad.x + VALLEY_BEARING_COS[b] * d, z = pad.z + VALLEY_BEARING_SIN[b] * d
+        let nearWater = false
+        for (let wi = 0; wi < water.length; wi++) {
+          const w = water[wi]
+          const wr = radius + w.r + LAKE_GAP / 2
+          const dx = wrapDelta(x, w.x, size), dz = wrapDelta(z, w.z, size)
+          if (dx * dx + dz * dz < wr * wr) { nearWater = true; break }
+        }
+        if (nearWater) continue
+        if (nearRoad(x, z, radius, TIER2_ROAD_CLEAR)) continue
+        let rimMin = Infinity
+        for (let k = 0; k < RIM_SAMPLES; k++) {
+          const h = s.heightAt(x + RIM_COS[k] * radius, z + RIM_SIN[k] * radius)
+          rimBuf[k] = h
+          if (h < rimMin) rimMin = h
+        }
+        rimBuf.sort()
+        const rimP10 = rimBuf[3]
+        // Keep below both rimMin (no rim spill) and rimP10 - 0.6 / padY - 3.0 (dry pad).
+        const surface = Math.min(rimMin - 0.6, rimP10 - 0.6, padY - TIER2_PAD_OVER)
+        const ph = phases(x, z, seed)
+        const spec = { radius, surface, depth, keepAbove: TIER2_KEEP }
+        let wet = 0, maxDep = 0, sampled = 0, aborted = false
+        for (let k = 0; k < WET_RING_SAMPLES; k++) {
+          const t = WET_RING_ANGLES[k], ct = WET_RING_COS[k], st = WET_RING_SIN[k]
+          for (let fi = 0; fi < WET_FRACS.length; fi++) {
+            sampled++
+            const rr = radius * WET_FRACS[fi] * BOWL_SHARE
+            const h = s.heightAt(x + ct * rr, z + st * rr)
+            const ch = carvedHeight(spec, rr, t, ph, h)
+            const dep = surface - ch
+            if (dep > 0.15) {
+              wet++
+              if (dep > maxDep) maxDep = dep
+            }
+            if (wet + (WET_TOTAL - sampled) < needWet) { aborted = true; break }
+          }
+          if (aborted) break
+        }
+        if (aborted || wet / WET_TOTAL < TIER2_WET || maxDep < 1.8) continue
+        const c: Candidate = { x, z, radius, surface, score: 0, padDistance: d, keepAbove: TIER2_KEEP }
+        const cost = d - radius - (wet / WET_TOTAL) * 60 - radius * 0.2
+        if (cost < best2Cost) {
+          best2Cost = cost
+          best2 = c
+          const beat = Math.floor((d - radius - radius * 0.2 - best2Cost) * (WET_TOTAL / 60))
+          if (beat > needWet) needWet = beat
+        }
+      }
+    }
+  }
+  return best2 ?? best
 }
 
 /** Lower the ground under one lake: a warped bowl to its depth, its bank graded back up to the ground. */

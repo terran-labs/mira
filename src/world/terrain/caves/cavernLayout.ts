@@ -166,8 +166,17 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
+  const n = data.resolution, invCell = 1 / data.cell
+  const roadDist = data.roadDist
   for (let z = -half + edge; z <= half - edge; z += STEP) {
+    const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) * invCell)))
+    const rdRow = iz * n
     for (let x = -half + edge; x <= half - edge; x += STEP) {
+      // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = ±6, li = 0
+      // (within 6 m of mouth); by the parallelogram law min(d(-6), d(+6)) <= sqrt(d^2 + 36), so
+      // roadDist < 31 (allowing half-cell grid rounding) guarantees clearOfEverything rejects.
+      const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) * invCell)))
+      if (roadDist[rdRow + ix] < 31) continue
       const g = s.heightAt(x, z)
       if (g < 12 || g > maxG) continue
       const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
@@ -409,7 +418,14 @@ function findThroughTunnel(
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
+  const n = data.resolution, invCell = 1 / data.cell
+  const roadDist = data.roadDist
   for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = -6 and +8, li = 0;
+    // roadDist < 26 at the entry mouth guarantees clearOfEverything will reject.
+    const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) * invCell)))
+    const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) * invCell)))
+    if (roadDist[iz * n + ix] < 26) continue
     const gA = s.heightAt(x, z)
     if (gA < 6 || gA > maxG) continue
     const gx = (s.heightAt(x + 8, z) - s.heightAt(x - 8, z)) / 16
