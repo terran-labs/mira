@@ -922,8 +922,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Inland lakes and tarns (#762): (x, z, radius, surface) each, with their count. A landlocked world
   // has no sea to set a waterline, so its lake beds were coloured as meadow (green from above, the
   // arrival descent showed). Count 0, as on every world with none, leaves the sea's waterline exact.
-  const inlandWater = uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4')
-  const inlandCount = uniform(0)
+  // In the render group, as the other uniforms the shared ground helpers read (object-group uniforms
+  // collided by name between the terrain's materials and broke their WGSL: "nodeUniform0 not found").
+  const inlandWater = (uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4') as GroundNode).setGroup(renderGroup)
+  const inlandCount = uniform(0).setGroup(renderGroup)
   /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
   const inlandWaterAt = Fn(([at]: [GroundNode]) => {
     const out = vec2(0, 0).toVar()
