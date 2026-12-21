@@ -1,0 +1,46 @@
+import type { Camera, Scene } from 'three/webgpu'
+import type { HeightSampler } from '../sampler'
+import { LOOK_MIRE } from '../SucculentGroves'
+import type { createGrove, Site, Water } from './grove'
+
+/** Only the lifecycle hook loads at boot. A world change invalidates a pending import
+ * before the new ground and its grottos become available in separate rebuild steps. */
+export class MireFlora {
+  private ready = true
+  private revision = 0
+  private grove?: ReturnType<typeof createGrove>
+
+  constructor(
+    private scene: Scene, private sampler: HeightSampler, private camera: Camera,
+    private entered: () => boolean, private grottos: () => readonly Site[],
+    private level: Water, private waves: Water, private sun: () => number,
+  ) {}
+
+  clear() {
+    this.revision++
+    this.ready = false
+    this.grove?.dispose()
+    this.grove = undefined
+  }
+
+  rebuild() {
+    this.clear()
+    this.ready = true
+  }
+
+  update(dt: number) {
+    if (this.ready && this.entered()) {
+      this.ready = false
+      if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return
+      const revision = this.revision
+      void import('./grove').then(({ createGrove }) => {
+        if (revision !== this.revision) return
+        if (!this.entered()) { this.ready = true; return }
+        this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves)
+      })
+    }
+    this.grove?.update(dt, this.camera.position, this.sun())
+  }
+
+  dispose() { this.clear() }
+}
