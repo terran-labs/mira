@@ -10,7 +10,7 @@
  *   impact region before rapidly fading back to completely invisible (~0.5 s).
  */
 import * as THREE from 'three/webgpu'
-import { attachWaterHalf } from '../water/sideOfSurface'
+import { attachWaterHalf, mayHaveWaterSplit } from '../water/sideOfSurface'
 import {
   acquireZorbShieldShared, emitZorbPulse, releaseZorbShieldShared,
   type ShieldData,
@@ -129,6 +129,44 @@ export class CreatureShieldVisual implements ShieldData {
     const lz = state.impactX * s + state.impactZ * c
     this.tetherDir.set(lx, state.impactY, lz).normalize()
     this.cheap = cheap ? 1 : 0
+  }
+
+  /** Park this pooled visual off-scene with zero draw calls and pristine pulse state (#408). */
+  resetForPool(): void {
+    this.alpha = 0
+    this.contact = 0
+    this.tether = 0
+    this.impactRing = 0.98
+    this.cheap = 0
+    this.swell = 0
+    this.pulseAge = Infinity
+    this.lastPulseSeq = 0
+    this.mesh.visible = false
+    this.beyond.visible = false
+    this.mesh.frustumCulled = true
+    this.mesh.scale.setScalar(1)
+    this.mesh.removeFromParent()
+  }
+
+  /** Stage this pooled visual in front of `camera` for covered precompile (near + beyond-water halves). */
+  prepareForWarm(camera: THREE.Camera): void {
+    this.alpha = 0.45
+    this.tether = 1.0
+    this.impactRing = 0.72
+    this.cheap = 0
+    this.mesh.visible = false
+    this.beyond.visible = mayHaveWaterSplit()
+    this.mesh.frustumCulled = false
+    this.mesh.scale.setScalar(1)
+    camera.getWorldDirection(this.mesh.position).multiplyScalar(8).add(camera.position)
+    if (this.mesh.parent !== this.scene) this.scene.add(this.mesh)
+  }
+
+  /** Re-attach a pooled visual cleanly to the live scene for animal impact display. */
+  activateFromPool(): void {
+    this.resetForPool()
+    this.beyond.visible = mayHaveWaterSplit()
+    if (this.mesh.parent !== this.scene) this.scene.add(this.mesh)
   }
 
   dispose(): void {

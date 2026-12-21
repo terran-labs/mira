@@ -318,8 +318,8 @@ const BLOCK = 8
  * where plants have already thinned to nothing, so arriving a few frames late does not show.
  */
 const SLICE_MS = 1.2
-/** Cells replanted between looks at the clock. */
-const SLICE_CELLS = 48
+/** Cells replanted between looks at the clock (kept tight so multi-layer scrolls obey SLICE_MS, #408). */
+const SLICE_CELLS = 16
 
 /**
  * What a device can afford to grow. The graphics level picks a row of COVER_LEVELS; the
@@ -1231,9 +1231,11 @@ class Layer {
     deadline: number,
     sea: number,
     getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
+    compactBudget?: { used: boolean },
   ): boolean {
     const { n } = this.spec
     const count = n * n
+    const wasFilled = this.filled
     const lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
     const lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
     if (!this.filled) {
@@ -1272,7 +1274,10 @@ class Layer {
       }
     }
     let sinceClock = 0
-    const hasWork = this.fullLeft > 0 || this.qCount > 0
+    // Respect the shared cross-layer frame deadline before starting work in subsequent layers (#408).
+    // Initial world fill (!this.filled) still runs completely so worlds start fully planted.
+    const budgetLeft = !this.filled || performance.now() < deadline
+    const hasWork = budgetLeft && (this.fullLeft > 0 || this.qCount > 0)
     const plantStart = hasWork ? longFrames.start() : 0
     const rivers = hasWork ? getRivers() : undefined
     if (hasWork && (lowX !== this.nearLowX || lowZ !== this.nearLowZ)) {
@@ -1280,7 +1285,7 @@ class Layer {
     }
     const remLowX = wrapIndex(lowX + this.slotOffX, n)
     const remLowZ = wrapIndex(lowZ + this.slotOffZ, n)
-    while (this.fullLeft > 0) {
+    while (budgetLeft && this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
       this.fullLeft--
@@ -1299,7 +1304,7 @@ class Layer {
         if (performance.now() >= deadline) break
       }
     }
-    if (this.fullLeft === 0) {
+    if (budgetLeft && this.fullLeft === 0) {
       while (this.qCount > 0) {
         const s = this.queue[this.qHead]
         const next = this.qHead + 1
@@ -1335,10 +1340,15 @@ class Layer {
     // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
     const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
+    // Once a layer has completed its initial fill, stagger extra layers' compact() passes
+    // across frames when the shared frame deadline has already elapsed (#408). Always let
+    // the first pending layer compact so a fast camera never starves updates.
+    if (wasFilled && compactBudget?.used && performance.now() >= deadline) return false
     const changed = this.dirty
     this.dirty = false
     const compactStart = longFrames.start()
     this.compact(camX, camZ)
+    if (compactBudget) compactBudget.used = true
     longFrames.end('terrain.groundCover', compactStart)
     return changed
   }
@@ -3791,6 +3801,7 @@ export class GroundCover implements System {
   private lastSinH = 0
   private lastFootDt = -1
   private lastFootBlend = 0
+  private readonly compactBudget = { used: false }
 
   update(dt = 1 / 60): void {
     const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
@@ -3864,6 +3875,7 @@ export class GroundCover implements System {
       this.riversData = null
       this.riversCache = undefined
     }
+    this.compactBudget.used = false
     for (let li = 0; li < this.layers.length; li++) {
       const l = this.layers[li]
       const kind = l.kind
@@ -3872,7 +3884,7 @@ export class GroundCover implements System {
       // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife
         : l.undergrowth ? flowers * this.plantedUndergrowth : flowers
-      const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound)
+      const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget)
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
       if (kind !== 'motes' && lChanged) plantsChanged = true

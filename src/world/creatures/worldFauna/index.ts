@@ -80,8 +80,12 @@ function wake(root: THREE.Group, mobile: boolean) {
   const ripple = new THREE.Mesh(geometry,scenery(new THREE.MeshBasicNodeMaterial({
     transparent:true, depthWrite:false, vertexColors:true, side:THREE.DoubleSide,
   }),mobile))
+  ripple.name = 'Water wake'
   ripple.material.forceSinglePass = true
   ripple.renderOrder = 3
+  // Swimmer roots are already distance-culled every frame; keeping frustumCulled false
+  // lets covered entry and quality precompiles warm the wake material off-camera (#408).
+  ripple.frustumCulled = false
   registerAcrossWater(ripple, 'above')
   root.add(ripple)
   return ripple
@@ -96,6 +100,7 @@ interface Watcher {
 interface Shielded {
   shieldState: CreatureShieldState
   shieldVisual?: CreatureShieldVisual
+  lastShieldPulseSeq?: number
   shieldRadius: number
   shieldRx: number
   shieldRy: number
@@ -547,10 +552,37 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     })
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
+  // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
+  // one behind entry cover so bumping any animal never triggers a live NodeBuilder build (#408).
+  const MAX_POOLED_CREATURE_SHIELDS = 2
+  const shieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
+  shieldPool[0].resetForPool()
+  const acquireCreatureShield = (): CreatureShieldVisual => {
+    const recycled = shieldPool.pop()
+    if (recycled) {
+      recycled.activateFromPool()
+      return recycled
+    }
+    return new CreatureShieldVisual(scene)
+  }
+  const releaseCreatureShield = (visual: CreatureShieldVisual): void => {
+    if (shieldPool.length < MAX_POOLED_CREATURE_SHIELDS) {
+      visual.resetForPool()
+      shieldPool.push(visual)
+      return
+    }
+    visual.dispose()
+  }
   // The animals' pipelines are built under the loading cover, not when one walks into view.
   const warmWildlifeMeshes = function* (): Iterable<THREE.Mesh> {
     yield* batch.warmMeshes(camera)
     if (herd.length > 0) yield herd[0].shade
+    for (const ripple of ripples) yield ripple
+    const warmShield = shieldPool[0]
+    if (warmShield) {
+      warmShield.prepareForWarm(camera)
+      yield warmShield.mesh
+    }
   }
   const warmUp = { precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes, dispose() {} }
   const warming = typeof game.add === 'function'
@@ -571,7 +603,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const shieldVehicleCooldowns = new Map<number, number>()
   const fallbackSpeed = (id: number) => calm.get(id)?.speed ?? 0
   const hideShield = (s: Shielded) => {
-    if (s.shieldVisual) s.shieldVisual.mesh.visible = false
+    if (!s.shieldVisual) return
+    releaseCreatureShield(s.shieldVisual)
+    s.shieldVisual = undefined
   }
   const placeShieldActor = (
     target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
@@ -592,10 +626,16 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns)) {
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
-    if (target.shieldState.pulseSeq > 0 && (seconds < target.shieldState.activeUntil + 1.0 || target.shieldVisual?.mesh.visible)) {
-      const visual = target.shieldVisual ??= new CreatureShieldVisual(scene)
+    const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
+    if (newPulse || target.shieldVisual) {
+      if (newPulse) target.lastShieldPulseSeq = target.shieldState.pulseSeq
+      const visual = target.shieldVisual ??= acquireCreatureShield()
       visual.update(dt, seconds, target.shieldState, shieldActor.x, shieldActor.y, shieldActor.z,
         target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
+      if (!visual.mesh.visible) {
+        releaseCreatureShield(visual)
+        target.shieldVisual = undefined
+      }
     }
   }
   // The swimming beaver uses its natural defensive state (a calm dive) when shots land nearby
@@ -1075,6 +1115,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       animal.shieldVisual?.dispose()
     }
     for (const actor of actors) actor.shieldVisual?.dispose()
+    for (const pooled of shieldPool) pooled.dispose()
+    shieldPool.length = 0
     retire(group)
     group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
     palette.dispose()
