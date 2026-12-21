@@ -566,7 +566,10 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
-the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling).
+the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
+on a lobby URL (without `?autoplay`) it measures time to the lobby's first galaxy frame
+(`firstLobbyFrameMs`) after the boot veil finishes loading; on an in-world URL (`?autoplay=1`, or
+`--mode world`) it measures time to the game world's first rendered frame (`firstDrawSubmittedMs`).
 
 **The first world draw requests its pipelines, it does not build them in line.** The first
 startup frame behind the opaque galaxy goes through `CoveredPipelines` in discovery
