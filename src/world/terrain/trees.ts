@@ -633,6 +633,10 @@ export class Trees implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
+    if (this.shrubMaterial) {
+      const shrubPatch = this.patches.find(mesh => mesh.material === this.shrubMaterial)
+      if (shrubPatch) yield shrubPatch
+    }
     if (!this.canopyWarmMeshes) return
     for (const mesh of this.canopyWarmMeshes) {
       this.camera.getWorldDirection(mesh.position).multiplyScalar(4).add(this.camera.position)
