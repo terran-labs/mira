@@ -164,6 +164,10 @@ const KALRAITH_OBS_ROCK: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.rockDar
 const BADLANDS_ALKALI: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.alkaliRim, BADLANDS_PROVINCE_COLORS.alkaliFlat, 0.6, [0, 0, 0])
 const BADLANDS_BASALT: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.basaltDark, BADLANDS_PROVINCE_COLORS.basaltLight, 0.55, [0, 0, 0])
 const BADLANDS_HOODOO: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.hoodooOchre, BADLANDS_PROVINCE_COLORS.hoodooCream, 0.45, [0, 0, 0])
+// Alpine rev 1 (Sierra lake lane, #762/#794) renders darker olive-emerald turf (#3a4a28..#46552f)
+// with brown duff (#4a3f2c) in the meadow and muted olive/lichen fell-field above the tree limit.
+const SIERRA_MEADOW: Readonly<RGB> = hexMix(0x3a4a28, 0x484f2d, 0.5, [0, 0, 0])
+const SIERRA_TUNDRA: Readonly<RGB> = hexMix(0x525435, 0x6a6b52, 0.5, [0, 0, 0])
 const badlandsScratch: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
 const shoreDustFast: (RGB | undefined)[] = new Array(32)
 const dustGroundScratch: RGB = [0, 0, 0]
@@ -198,10 +202,17 @@ export function dustGroundColour(
   z: number,
   worldSize: number,
   out: RGB,
+  alpineRev = 0,
 ): RGB {
-  // Coastal beaches on vegetated/non-Desert worlds (e.g. Archipelago coral white sand, Alpine shingle)
-  // are pure shore sand, not a 50/50 mix with bright meadow grass.
-  const base = kind === 'sand' && look !== DESERT ? shoreColour(look) : groundColour(look, kind)
+  // Alpine rev 1 (#762/#794) draws dark emerald/olive meadow turf and olive-lichen alpine tundra
+  // rather than the brighter rev-0 palette average.
+  const base = look === ALPINE && alpineRev >= 1 && kind === 'grass'
+    ? SIERRA_MEADOW
+    : look === ALPINE && alpineRev >= 1 && kind === 'dust'
+      ? SIERRA_TUNDRA
+      : kind === 'sand' && look !== DESERT
+        ? shoreColour(look)
+        : groundColour(look, kind)
   out[0] = base[0]; out[1] = base[1]; out[2] = base[2]
 
   if (kind === 'snow' || kind === 'ice' || kind === 'road') return out
@@ -245,8 +256,9 @@ export function terrainDustColour(
   style: Tone,
   marsReal: boolean,
   out: RGB,
+  alpineRev = 0,
 ): RGB {
-  dustGroundColour(look, kind, x, z, worldSize, dustGroundScratch)
+  dustGroundColour(look, kind, x, z, worldSize, dustGroundScratch, alpineRev)
   tone(dustGroundScratch, style, out)
   if (marsReal && (kind === 'dust' || kind === 'track' || kind === 'sand')) {
     applyMarsDustGlow(out, out)

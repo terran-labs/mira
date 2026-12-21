@@ -170,6 +170,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly surfaceQuery: SurfaceInput = {
     look: 0, slope: 0, height: 0, sea: 0, lavaSea: false,
     snowHeight: 1e6, volcanic: 0, roadDist: 1e6, madeRoad: true, padDist: Infinity,
+    alpineRev: 0, zoneTop: 0,
   }
   private meshes: TerrainMeshes
   /** The last render quality request, re-applied when the meshes are rebuilt or capture far-object reach changes. */
@@ -738,6 +739,11 @@ export class ProceduralTerrain implements Terrain {
     return this.data.settings.look
   }
 
+  /** Alpine terrain revision (`terrain.alpineRevision`), used to match Sierra meadow dust and surfaces (#794). */
+  alpineRevision(): number {
+    return alpineRevision(this.data.settings)
+  }
+
   isFreshwaterSea(): boolean {
     return isGlacialBasin(this.data)
   }
@@ -809,6 +815,9 @@ export class ProceduralTerrain implements Terrain {
       q.waterDepth = 0
     }
     q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
+    const rev = alpineRevision(data.settings)
+    q.alpineRev = rev
+    q.zoneTop = look === 2 && rev >= 1 ? zoneTop(data) : 0
     return classifySurface(q)
   }
 

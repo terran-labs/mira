@@ -8,6 +8,7 @@
  * their midpoints: it names the surface a wheel is on, it does not reproduce every patch.
  */
 import { wrapCoord } from '../../../shared/wrap'
+import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 
@@ -48,6 +49,10 @@ export interface SurfaceInput {
   waterDepth?: number
   /** Optional 0..1 regional obsidian glass share on Kalraith (look 0, #690). */
   obsidianZone?: number
+  /** Alpine revision (`terrain.alpineRevision`): >= 1 uses Sierra zoned elevation bands and turfed banks (#762, #794). */
+  alpineRev?: number
+  /** Reference summit height (`zoneTop(data)`) for zoned Alpine elevation bands (#762, #794). */
+  zoneTop?: number
 }
 
 // Looks, by index into palettes.ts LOOK_NAMES.
@@ -78,8 +83,16 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
     if (i.look === 0 || i.look === OBSIDIAN || i.look === 6 || i.look === MOON) return 'dust'
     return 'sand'
   }
-  // Snow lies above the line and thins on steep faces (material.ts: 45 m ramp, slope 0.22 to 0.5).
-  if (i.height > i.snowHeight + 22 && i.slope < 0.36) return 'snow'
+  const zonedAlpine = i.look === ALPINE && (i.alpineRev ?? 0) >= 1
+  const zonedTop = zonedAlpine && (i.zoneTop ?? 0) > 0 ? i.zoneTop! : 0
+  // Snow lies above the line and thins on steep faces.
+  // Zoned Alpine rev 1 (#762) measures snow against zoneTop(data) * ZONE_BANDS.snow rather than the
+  // basin-only layout summitHeight, which otherwise classified lower green forest as snow (#794).
+  if (zonedTop > 0) {
+    if (i.snowHeight < 1e5 && i.height > zonedTop * ZONE_BANDS.snow && i.slope < 0.42) return 'snow'
+  } else if (i.height > i.snowHeight + 22 && i.slope < 0.36) {
+    return 'snow'
+  }
   // Cliff rock from a slope of 0.16 to 0.38.
   if (i.slope > 0.27) return 'rock'
   // Basalt: the volcanic mask, stronger where it is not flat (max factor is 0.9, so volcanic <= 0.5 cannot exceed 0.45).
@@ -90,12 +103,20 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
     if (i.volcanic * (0.5 + 0.4 * slopeFactor) > 0.45) return 'rock'
   }
   // The shore band, strongest within a few metres of the waterline.
+  // Alpine rev 1 (#762) paints turfed meadow and damp peaty bank all the way to the lake
+  // (sierraLakeBank, gravel only in rare small coves), never a 5 m pale shingle beach (#794).
   if (i.height - i.sea < 5) {
     if (i.lavaSea) return 'rock'
-    if (i.look === DESERT || i.look === ARCHIPELAGO || i.look === ALPINE) return 'sand'
+    if (i.look === DESERT || i.look === ARCHIPELAGO || (i.look === ALPINE && !zonedAlpine)) return 'sand'
   }
-  // Alpine meadow gives way to tundra and scree well below the snow.
-  if (i.look === ALPINE && i.height > i.snowHeight * 0.67) return 'dust'
+  // Alpine meadow gives way to tundra and scree above the tree limit (or below the classic snow line).
+  if (i.look === ALPINE) {
+    if (zonedTop > 0) {
+      if (i.height > zonedTop * ZONE_BANDS.treeLimit) return 'dust'
+    } else if (i.height > i.snowHeight * 0.67) {
+      return 'dust'
+    }
+  }
   // Kalraith regional obsidian provinces classify flat volcanic glass as 'glass', while Martian soil stays 'dust' (#690).
   if (i.look === 0 && (i.obsidianZone ?? 0) > 0.55) return 'glass'
   return BASE[i.look] ?? 'dust'

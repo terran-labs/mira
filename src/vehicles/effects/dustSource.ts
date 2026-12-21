@@ -40,20 +40,20 @@ export type DustSurface = SurfaceKind | 'cave' | 'deck' | 'wet'
  * rock, cave floors, ice and decks give none; wet and packed ground very little.
  */
 export const DUST_AMOUNTS: Readonly<Record<DustSurface, number>> = {
-  sand: 1.4,
-  regolith: 1.25,
-  dust: 1.05,
-  track: 1.05,
-  snow: 0.6,
-  grass: 0.3,
-  glass: 0.15,
-  mud: 0.1,
-  road: 0.05,
+  sand: 0.95,
+  regolith: 0.9,
+  dust: 0.8,
+  track: 0.75,
+  snow: 0.45,
+  grass: 0.08,
+  glass: 0.12,
+  mud: 0.08,
+  road: 0.03,
   ice: 0,
   rock: 0,
   cave: 0,
   deck: 0,
-  wet: 0.05,
+  wet: 0.04,
 }
 
 const LABELS: Readonly<Record<DustSurface, string>> = {
@@ -100,6 +100,7 @@ export interface DustTerrain {
   readonly size: number
   surfaceAt?(x: number, z: number): SurfaceKind
   lookIndex?(): number
+  alpineRevision?(): number
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   liquidHeightAt?(x: number, z: number): number
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
@@ -127,6 +128,7 @@ const scratch: DustSource = { surface: 'dust', kind: 'dust', amount: 0, rgb: [0,
  */
 export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: number, out: DustSource = scratch): DustSource {
   const look = terrain.lookIndex?.() ?? 0
+  const alpineRev = terrain.alpineRevision?.() ?? 0
   const marsReal = marsRealismActive(look, terrainMarsRealism.value)
   const kind = (terrain.surfaceAt?.(x, z) ?? 'dust') as SurfaceKind
   out.kind = kind
@@ -157,7 +159,7 @@ export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: numb
   // Mars's realism plume keeps its share over ordinary dry soil on top of the owner's table.
   const plain = DUSTS[kind]
   out.amount = dustAmount(kind) * (style !== plain && plain && plain.amount > 0 ? style.amount / plain.amount : 1)
-  terrainDustColour(look, kind, x, z, terrain.size, style, marsReal, out.rgb)
+  terrainDustColour(look, kind, x, z, terrain.size, style, marsReal, out.rgb, alpineRev)
   return out
 }
 
