@@ -194,7 +194,7 @@ function caveObstacles(data: TerrainData, c: CavernPlacement, volume: ReturnType
   const egg = grottoEasterEggPlacement(c)
   if (egg) {
     // The sanctum's drawn vertices, placed as createGrottoEasterEggMesh places them.
-    const pos = buildGrottoEasterEggGeometry(egg).getAttribute('position')
+    const pos = buildGrottoEasterEggGeometry(egg, volume.rock).getAttribute('position')
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), egg.yaw), p = new THREE.Vector3()
     for (let k = 0; k < pos.count; k++) {
       p.fromBufferAttribute(pos, k).applyQuaternion(q)

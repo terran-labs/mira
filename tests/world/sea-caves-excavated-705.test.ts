@@ -376,13 +376,13 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
     }
     expect(motifsSeen.size).toBe(4)
 
-    // Shared cavern-crystals pipeline (with Easter-egg geometry) compiles cleanly across WGSL f16/f32 and GLSL ES 3.00.
+    // Shared cavern-crystals pipeline (with Glow-Worm Sky geometry) compiles cleanly across WGSL f16/f32 and GLSL ES 3.00.
     const cryMat = createCavernCrystalMaterial()
     const sampleGeo = buildGrottoEasterEggGeometry({
-      motif: 'tide-ring',
+      motif: 'glow-worm-sky',
       x: 0, y: -4.5, z: 0, localX: 0, localY: -4.5, localZ: 0,
       s: 54, t: 5.5, yaw: 0, plinthHeight: 4.5, maxHeight: 8.5, footprintRadius: 2.6,
-      glowColor: [0.3, 0.9, 0.85], seed: 705,
+      glowColor: [0.25, 0.9, 0.78], seed: 705,
     })
     const sampleMesh = new THREE.InstancedMesh(sampleGeo, cryMat, 1)
     sampleMesh.userData.isSeaCave = true
