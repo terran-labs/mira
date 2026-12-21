@@ -14,6 +14,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
 import { VentFauna } from './ventFauna'
+import type { SpringFlora } from './springFlora'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterRootedContact, waterShaftContact } from '../../../shared/previewParams'
 import { KELP_FOOT_BOTTOM, KELP_FOOT_INDICES, KELP_FOOT_ROWS, KELP_FOOT_SIDES, KELP_FOOT_SPAN, KELP_FOOT_TOP, kelpFootRadius, kelpFootVertices } from './kelpFoot'
@@ -2460,6 +2461,16 @@ export class SeabedLife implements System {
     seaWake.contact(x, y, z, dx, dz, load, keel)
   }
 
+  /** Step hydrothermal vent tube-worm jointed springs for every nearby vehicle (issue 710). */
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    this.ventFauna.stepSprings(body, dt, extraBodies)
+  }
+
+  /** Active seabed spring flora (hydrothermal tube worms) for weapons, blasts, gusts and the grapple. */
+  get floraSprings(): SpringFlora | undefined {
+    return this.ventFauna.floraSprings
+  }
+
   syncColliders(px: number, pz: number): void {
     this.lastSyncX = px
     this.lastSyncZ = pz
@@ -2756,7 +2767,7 @@ export class SeabedLife implements System {
     })
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
-    this.ventFauna = new VentFauna(scene)
+    this.ventFauna = new VentFauna(scene, world)
 
     const FLORA_BAND = 0.3
     // Shared fragment emissive builder for all 4 seabed flora materials (grass, kelp, seaweed,
@@ -3200,6 +3211,7 @@ export class SeabedLife implements System {
     for (const collider of this.holdfasts.values()) this.world?.removeCollider(collider, true)
     this.holdfasts.clear()
     this.visibleFrom.clear()
+    this.ventFauna.clearSprings()
     this.anchorX = this.anchorZ = Infinity
     this.kelp = []
     this.kelpBuckets = []
