@@ -13,7 +13,8 @@
  *
  * No three.js or DOM imports: runs in tests, workers and the server.
  */
-import { PLANETS, planetById, planetName, type PlanetRecipe } from './planets'
+import { PLANETS, planetById, type PlanetRecipe } from './planetRecipes'
+import { seedName as planetName } from './worldName'
 import { generateTerrain, type TerrainData } from './terrain/generate'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './terrain/glacialFields'
 import { paletteFor, SEA_ICE } from './terrain/palettes'

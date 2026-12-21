@@ -4,6 +4,9 @@
  * Generation is pure (a seed and settings in, arrays out), so the result is the same as the
  * main thread's. One request at a time, answered with the arrays transferred.
  */
+import '../../core/clientDefaults'
+import type { ParamValue } from '../../../shared/params'
+import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
@@ -11,10 +14,31 @@ import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { insetHoleCells } from './terrainInsets'
 
+interface PlanetMapRequest {
+  kind: 'planetMap'
+  key: string
+  id: string
+  seed: number
+  width: number
+  height: number
+  overrides?: Record<string, ParamValue>
+  /** Also paint the half-size ground height (planetMap.ts PlanetRelief, #747). */
+  relief?: boolean
+}
+
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
+  // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
+  if (event.data.kind === 'planetMap') {
+    const { key, id, seed, width, height, overrides, relief } = event.data
+    const map = paintPlanetMap(id, seed, width, height, overrides, undefined, relief === true)
+    const transfer: Transferable[] = [map.data.buffer]
+    if (map.relief) transfer.push(map.relief.data.buffer)
+    scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
+    return
+  }
   // A world's far RTIN chunks (#762, rtin/rtinWorkerClient.ts): heights in, meshes out.
   if (event.data.kind === 'rtin') {
     const r = event.data
