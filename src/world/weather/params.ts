@@ -54,6 +54,12 @@ export const nightClouds = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/** Terrain-driven windward cloud build-up and downwind rain-shadow clearing (0 off, 1 default, 1.5 strong). */
+export const weatherOrographic = defineParam({
+  id: 'weather.orographic', label: 'Orographic clouds and rain shadows', group, scope: w,
+  default: 1, min: 0, max: 1.5, step: 0.05,
+})
+
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240
 /** Duration in seconds of each deterministic night comet window. */
