@@ -1,19 +1,9 @@
-/**
- * Deterministic placement of live Glacial (Ice) biome flora (#802):
- *  - Frost-Crowned Bristlecones (`glacial-bristlecone`): sweeping non-collider drivable stands
- *    along lunar-frost ridges, valley flanks, and highland benches.
- *  - Crystalline Ice-Lotus (`glacial-ice-lotus`): luminous sapphire-and-alabaster crystalline
- *    rosette meadows along glacial shelves, opaline ice margins, and sheltered valley ledges.
- *
- * Strictly clears open frozen sea drift flats, spawn pads, roads, space bases and graded ramps
- * (#542), caves, caverns, arches, monument, and lava/water pools.
- */
 import { wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
-import { fbm, hash2, lerp, smoothstep, subSeed } from '../noise'
+import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
@@ -27,7 +17,6 @@ export interface PlacedGlacialPlant {
   girth: number
   height: number
   tint: number
-  variant: number
   kind: GlacialSpeciesKind
 }
 
@@ -37,7 +26,7 @@ export const GLACIAL_SEA_CLEAR_HEIGHT = 2.6
 /** Horizontal clearance from every road centerline (metres). */
 export const GLACIAL_ROAD_CLEAR = ROAD_FLAT_HALF + 6.0
 /** Horizontal clearance around every spawn pad centre (metres). */
-export const GLACIAL_PAD_CLEAR = Math.max(SPAWN_BLEND_RADIUS * 0.65, PAD_VEGETATION_CLEAR + 10)
+export const GLACIAL_PAD_CLEAR = Math.max(38, SPAWN_BLEND_RADIUS * 0.65, PAD_VEGETATION_CLEAR + 10)
 /** Extra clearance beyond each space base's footprint / graded approach ramp (#542). */
 export const GLACIAL_SPACE_BASE_MARGIN = 12
 
@@ -62,7 +51,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const seaDatum = SEA_LEVEL
   const summit = Math.max(seaDatum + 80, data.layout.summitHeight)
   const bristleCeiling = seaDatum + (summit - seaDatum) * 0.84
-  const lotusCeiling = seaDatum + (summit - seaDatum) * 0.90
+  const flowerCeiling = seaDatum + (summit - seaDatum) * 0.9
 
   // Build compact exclusion discs (monument, caves, space bases + ramps, arch piers, pools)
   const excl: { x: number; z: number; r2: number }[] = []
@@ -106,7 +95,8 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     if (nearCavern(data, x, z, 10)) return true
     if (roads.length > 0) {
       for (let i = 0; i < roads.length; i++) {
-        if (distanceToPolylineCapped(roads[i].points, roads[i].closed, x, z, roadCap) < GLACIAL_ROAD_CLEAR) return true
+        if (distanceToPolylineCapped(roads[i].points, roads[i].closed, x, z, roadCap) < GLACIAL_ROAD_CLEAR)
+          return true
       }
     }
     return false
@@ -114,17 +104,38 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
   const out: PlacedGlacialPlant[] = []
   const n = { x: 0, y: 1, z: 0 }
+  const random = rng(seed)
+  // Grow a bell on the sheltered side of a clump. Recheck its own footprint
+  // so a permitted parent can never reach across a pad or graded approach.
+  function chimes(x: number, z: number, angle: number, distance: number) {
+    x += Math.cos(angle) * distance
+    z += Math.sin(angle) * distance
+    const y = sampler.heightAt(x, z)
+    if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z)) return
+    sampler.normalAt(x, z, n)
+    if (n.y < 0.82) return
+    const height = 0.73 + 0.47 * random()
+    out.push({
+      kind: 'chimes',
+      x,
+      y: y - 0.13 * height,
+      z,
+      yaw: random() * 2 * Math.PI,
+      girth: height,
+      height,
+      tint: 0.91 + 0.17 * random(),
+    })
+  }
   const reachSq = (data.layout.islandRadius * 1.28) ** 2
 
-  // Pass 1: Sweeping non-collider drivable Frost-Crowned Bristlecone stands (12 m jittered grid)
+  // Pass 1: Sweeping non-collider drivable Frost Bristlecone stands (12 m jittered grid)
   const treeSpacing = 12
   const treeCells = Math.floor(size / treeSpacing)
-  const maxBristle = Math.floor(GLACIAL_MAX_PLANTS * 0.56)
-  for (let cz = 0; cz < treeCells && out.length < maxBristle; cz++) {
-    for (let cx = 0; cx < treeCells && out.length < maxBristle; cx++) {
+  for (let cz = 0; cz < treeCells; cz++) {
+    for (let cx = 0; cx < treeCells; cx++) {
       const h = hash2(cx, cz, seed)
       const x = -half + (cx + 0.16 + 0.68 * unit(h)) * treeSpacing
-      const z = -half + (cz + 0.16 + 0.68 * unit(h >>> 10)) * treeSpacing
+      const z = -half + (cz + 0.16 + 0.68 * random()) * treeSpacing
       if (x * x + z * z > reachSq) continue
 
       // Sweeping organic stand bands across rocky lunar-frost ridges & valley flanks
@@ -148,10 +159,9 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       const h2 = hash2(cx, cz, seed + 31)
       const scale = lerp(0.74, 1.32, unit(h2))
-      const girth = scale * lerp(0.88, 1.14, unit(h2 >>> 10))
-      const yaw = unit(h2 >>> 20) * Math.PI * 2
-      const tint = lerp(0.90, 1.08, unit(hash2(cx, cz, seed + 53)))
-      const variant = (h2 >>> 24) % 3 // variants 0..2: glacial-bristlecone
+      const girth = scale * lerp(0.88, 1.14, random())
+      const yaw = random() * Math.PI * 2
+      const tint = lerp(0.9, 1.08, unit(hash2(cx, cz, seed + 53)))
 
       out.push({
         x,
@@ -161,20 +171,20 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
         girth,
         height: scale,
         tint,
-        variant,
-        kind: 'glacial-bristlecone',
+        kind: 'bristlecone',
       })
+      if (random() < 0.3) chimes(x, z, yaw + 2.4, 4.6)
     }
   }
 
-  // Pass 2: Crystalline Ice-Lotus colonies along glacial shelves, ice margins & sheltered ledges (11 m grid)
-  const lotusSpacing = 11
-  const lotusCells = Math.floor(size / lotusSpacing)
-  for (let cz = 0; cz < lotusCells && out.length < GLACIAL_MAX_PLANTS; cz++) {
-    for (let cx = 0; cx < lotusCells && out.length < GLACIAL_MAX_PLANTS; cx++) {
+  // Pass 2: Cryo-Sunrose colonies along glacial shelves, ice margins & sheltered ledges (11 m grid)
+  const flowerSpacing = 11
+  const flowerCells = Math.floor(size / flowerSpacing)
+  for (let cz = 0; cz < flowerCells; cz++) {
+    for (let cx = 0; cx < flowerCells; cx++) {
       const h = hash2(cx, cz, seed ^ 0x4c4f5455) // 'LOTU'
-      const x = -half + (cx + 0.15 + 0.70 * unit(h)) * lotusSpacing
-      const z = -half + (cz + 0.15 + 0.70 * unit(h >>> 10)) * lotusSpacing
+      const x = -half + (cx + 0.15 + 0.7 * unit(h)) * flowerSpacing
+      const z = -half + (cz + 0.15 + 0.7 * random()) * flowerSpacing
       if (x * x + z * z > reachSq) continue
 
       const colony = fbm(x * 0.0068 - 5.7, z * 0.0068 + 13.4, seed ^ 0x2468, 3)
@@ -183,7 +193,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (colonyMask < 0.16 || roll > colonyMask * 0.78) continue
 
       const y = sampler.heightAt(x, z)
-      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > lotusCeiling) continue
+      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling) continue
 
       // Flourishes on opaline glacial shelves, ice margins, and frosty benches (glacialMask >= 0.20)
       const glacialMask = sampleGlacialField(x, z, size, phases)
@@ -197,25 +207,34 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (isExcluded(x, z)) continue
 
       const h2 = hash2(cx, cz, seed + 89)
-      const scale = lerp(0.80, 1.38, unit(h2))
-      const girth = scale * lerp(0.92, 1.12, unit(h2 >>> 10))
-      const yaw = unit(h2 >>> 20) * Math.PI * 2
+      const scale = lerp(0.8, 1.38, unit(h2))
+      const girth = scale * lerp(0.92, 1.12, random())
+      const yaw = random() * Math.PI * 2
       const tint = lerp(0.92, 1.08, unit(hash2(cx, cz, seed + 107)))
-      const variant = 3 + ((h2 >>> 24) % 3) // variants 3..5: glacial-ice-lotus
 
       out.push({
         x,
-        y: y - 0.10 * scale,
+        y: y - 0.1 * scale,
         z,
         yaw,
         girth,
         height: scale,
         tint,
-        variant,
-        kind: 'glacial-ice-lotus',
+        kind: 'sunrose',
       })
+      if (random() < 0.72) chimes(x, z, yaw, 3.1 * scale)
     }
   }
 
+  // Thin large worlds across the whole map instead of cutting off the last rows.
+  if (out.length > GLACIAL_MAX_PLANTS) {
+    for (let i = 0; i < GLACIAL_MAX_PLANTS; i++) {
+      const j = i + Math.floor(random() * (out.length - i))
+      const swap = out[i]
+      out[i] = out[j]
+      out[j] = swap
+    }
+    out.length = GLACIAL_MAX_PLANTS
+  }
   return out
 }
