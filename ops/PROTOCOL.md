@@ -13,11 +13,25 @@ The coordinator is an unblocked factory floor foreman, never a solo investigator
   2. Record owner feedback on an existing or new GitHub issue (`(AI Generated)`) so nothing is lost.
   3. Immediately delegate code edits, deep investigations, repros, benchmarks, builds, tests, browser captures, and long release watches to parallel workers via `create_agent` / `send_agent_prompt` with `notifyOnFinish: true`.
   4. Return to `idle` immediately with **zero active `schedule()` timers** and **zero blocking or polling background shells** so queued owner messages drain at once in Vorteo.
-- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (`Fable` for visual/organic craft and shaders, `Astra` for systems, physics, architecture, and UI), and pull high-value backlog. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
-  - **Idle-Capacity Check (Mode 2 / hourly wake):** when 0 builders or reviewers are active and no owner pause is in effect, never silently return to sleep after an empty beta check. Sweep known tool or release blockers, open review follow-ups, unreviewed `built-unshipped` branches, and `factory:ready` backlog, keeping 1 to 2 high-value workers moving (or filing a scoping Question Card if a large item needs owner input).
+- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (`Fable` for visual/organic craft and shaders, `Astra` for systems, physics, architecture, and UI), and pull high-value backlog continuously. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
   - **Same-Turn Blocker and Follow-Up Rule:** never leave a discovered tool blocker, promotion gate failure, or review follow-up solely in chat or journal prose; either immediately dispatch an idle worker or file a `factory:ready` GitHub issue in the same turn.
 - **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers inside the coordinator thread.
 - **Use global Question Cards (`update_questions`) for decisions.** Surface architectural proposals, design choices, and owner confirmations via Open Question cards so they remain answerable across clients. `update_questions` overrides any provider-native tool instruction to ask yes/no or quick confirmations in plain text; never end a turn asking the owner a question without filing a global Question Card.
+
+### Coordinator Continuous Concurrency and Backlog Pull Order
+
+When unpaused and open backlog exists, keep Factory builder capacity continuously filled rather than waiting for releases, manual prompts, or hourly wakeups:
+
+- **Continuous 2 to 3 parallel backlog builders:** keep 2 to 3 dedicated Factory backlog builders active in parallel at all times. Never count a running Release Operator or an external peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots.
+- **Immediate refill on completion:** as soon as a Factory builder completes, refill that slot immediately without waiting for an in-flight release to finish or for an hourly heartbeat tick. `/Users/vtn/dev/Syn3h/tools/heavy.sh` already serializes heavy jobs cleanly across the 3 heavy slots and 2 fast slots.
+- **Never pause builders during a beta deploy:** do not halt or drain Factory backlog builders while a beta train builds, deploys, or runs live verification checks (`tools/heavy.sh` priority and release gates handle contention automatically).
+- **Never hold back a beta deploy for active players:** per the owner's Dec 20, 2026 standing order, never delay or hold a beta deployment to `beta.mira.cc` because players are currently active on beta. Ship verified beta trains as soon as their gates pass.
+- **Full open-backlog pull order (never filter only by `factory:ready`):** when filling builder or reviewer capacity, pull across the full open GitHub backlog in this exact priority order:
+  1. Unreviewed `built-unshipped` branches ahead of live beta.
+  2. Open player-facing `bug` issues.
+  3. Open `performance`, `interface`, `graphics`, `physics`, and `feature` backlog.
+  4. `factory:ready` and tooling debt.
+- **Idle-Capacity Check (Mode 2 / hourly wake):** if fewer than 2 Factory backlog builders are active and no owner pause is in effect, never silently return to sleep after an empty beta check; immediately pull from the 4-tier order above to restore 2 to 3 active builders (or file a scoping Question Card if a large item needs owner input).
 
 ## 2. Tell the development story on GitHub
 
