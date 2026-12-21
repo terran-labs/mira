@@ -236,17 +236,21 @@ export function confluenceLine(points: readonly Point[], stillAt: (x: number, z:
   let head = 0
   while (head < n - 1 && inStill(points[head])) head++
   const headEnd = head > 0 ? along[head - 1] : -Infinity
-  // The mouth: a drape ends on the liquid it reaches (drapeRiver), so its last point is in it.
+  // The mouth: a drape ends on the liquid it reaches (drapeRiver), and any trailing points
+  // already within IN_STILL of the receiving surface belong to that still body (blend = 1),
+  // mirroring the head scan above so no river vertex sitting at pool height carries blend < 1 (#212).
   const last = points[n - 1], level = stillAt(last.x, last.z)
   const arrived = inStill(last)
+  let mouth = n - 1
+  if (arrived) while (mouth > 0 && inStill(points[mouth - 1])) mouth--
+  const mouthStart = along[mouth]
   const invRun = 1 / CONFLUENCE_RUN
-  const totalAlong = along[n - 1]
   const invHeadFade = reach && headEnd > 1 ? 1 / Math.min(headEnd, CONFLUENCE_REACH) : 0
   const out: ConfluencePoint[] = new Array(n)
   for (let i = 0; i < n; i++) {
     const p = points[i]
     const fromHead = head > 0 ? 1 - ease((along[i] - headEnd) * invRun) : 0
-    const fromMouth = arrived ? 1 - ease((totalAlong - along[i]) * invRun) : 0
+    const fromMouth = arrived ? 1 - ease((mouthStart - along[i]) * invRun) : 0
     // Thin in from the start across the stretch that lies in the lake.
     const fade = invHeadFade > 0 ? ease(along[i] * invHeadFade) : 1
     out[i] = { x: p.x, y: p.y, z: p.z, blend: fromHead > fromMouth ? fromHead : fromMouth, fade }
