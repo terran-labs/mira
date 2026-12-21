@@ -266,8 +266,13 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
 
     const count = world.colliders.len()
-    for (const site of sys.layout().sites) sys.syncColliders(site.x, site.z)
-    expect(world.colliders.len()).toBe(count)
+    const sunvault = sys.layout().sites.find(s => s.species === 'Sunvault')
+    expect(sunvault).toBeDefined()
+    sys.syncColliders(sunvault!.x, sunvault!.z)
+    // Solid Sunvault trunk capsules stream within 65 m and stay bounded (#710).
+    expect(sys.colliderCount()).toBeGreaterThan(0)
+    expect(sys.colliderCount()).toBeLessThan(sys.layout().sites.length)
+    expect(world.colliders.len()).toBe(count + sys.colliderCount())
     const resources = sys['resources']!
     const daylight = resources.surface.daylight
     daylight.value = .123

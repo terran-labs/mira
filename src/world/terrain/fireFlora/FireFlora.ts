@@ -1,7 +1,15 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve, curveDrop } from '../../curve'
+import {
+  AstraFloraPhysics,
+  cachedAstraChainShape,
+  composeTiltedMatrix,
+  type SolidTrunkSite,
+  type SpringPlantSite,
+} from '../astraFloraPhysics'
 import { stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
@@ -11,6 +19,86 @@ import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, fireSurface } from './surface'
 
+export interface FireFloraRecord {
+  p: ReturnType<typeof fireSites>[number]
+  index: number
+  variant: number
+  x: number
+  z: number
+  d: number
+  tilt: T.Quaternion
+  wasTilted: boolean
+}
+
+/** Build shared solid-trunk and spring-plant physics registrations for Fire flora (#710, #802). */
+export function buildFireFloraPhysics(
+  records: readonly FireFloraRecord[],
+  midGeometries: readonly [T.BufferGeometry, T.BufferGeometry, T.BufferGeometry, T.BufferGeometry],
+  world: RAPIER.World | undefined,
+  size: number,
+  onTiltDirty?: () => void,
+): AstraFloraPhysics {
+  const physics = new AstraFloraPhysics(world, size, onTiltDirty)
+  const trunks: SolidTrunkSite[] = []
+  const springs: SpringPlantSite[] = []
+  const fernShape = cachedAstraChainShape('fire:fern', midGeometries[1])
+  const cycadShape = cachedAstraChainShape('fire:cycad', midGeometries[2])
+  const rosetteShape = cachedAstraChainShape('fire:rosette', midGeometries[3])
+  for (const entry of records) {
+    const p = entry.p
+    const baseY = p.y - 0.08 * p.scale
+    if (p.kind === 'araucaria') {
+      trunks.push({
+        x: p.x,
+        y: baseY,
+        z: p.z,
+        radius: 0.44 * p.scale,
+        height: 9.5 * p.scale,
+      })
+    } else if (p.kind === 'fern') {
+      springs.push({
+        x: p.x,
+        y: baseY,
+        z: p.z,
+        yaw: p.yaw,
+        girth: p.scale,
+        scale: p.scale,
+        radius: 3.4 * p.scale,
+        shape: fernShape,
+        tilt: entry.tilt,
+      })
+    } else if (p.kind === 'cycad') {
+      springs.push({
+        x: p.x,
+        y: baseY,
+        z: p.z,
+        yaw: p.yaw,
+        girth: p.scale,
+        scale: p.scale,
+        radius: 2.2 * p.scale,
+        shape: cycadShape,
+        tilt: entry.tilt,
+      })
+    } else {
+      springs.push({
+        x: p.x,
+        y: baseY,
+        z: p.z,
+        yaw: p.yaw,
+        girth: p.scale,
+        scale: p.scale,
+        radius: 1.5 * p.scale,
+        shape: rosetteShape,
+        soft: true,
+        softBend: 0.75,
+        tilt: entry.tilt,
+      })
+    }
+  }
+  physics.setSites(size, trunks, springs)
+  return physics
+}
+
 export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
@@ -18,6 +106,7 @@ export function createFireFlora(
   liquid: (x: number, z: number) => number,
   banks: BankSources,
   sun: T.Vector3,
+  world?: RAPIER.World,
 ) {
   const sites = fireSites(sampler, liquid, banks)
   if (!sites.length) return null
@@ -77,9 +166,27 @@ export function createFireFlora(
   impostors.frustumCulled = false
   impostors.receiveShadow = true
   scene.add(impostors)
-  const matrix = new T.Matrix4(),
-    scale = new T.Vector3()
-  const records = sites.map((p, index) => ({ p, index, variant: species.indexOf(p.kind), x: p.x, z: p.z, d: 0 }))
+  const matrix = new T.Matrix4()
+  const records = sites.map((p, index) => ({
+    p,
+    index,
+    variant: species.indexOf(p.kind),
+    x: p.x,
+    z: p.z,
+    d: 0,
+    tilt: new T.Quaternion(),
+    wasTilted: false,
+  }))
+  let tiltDirty = false
+  const physics = buildFireFloraPhysics(
+    records,
+    [tiers[0][1].mesh.geometry, tiers[1][1].mesh.geometry, tiers[2][1].mesh.geometry, tiers[3][1].mesh.geometry],
+    world,
+    size,
+    () => {
+      tiltDirty = true
+    },
+  )
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5
@@ -117,6 +224,24 @@ export function createFireFlora(
     sites,
     stats,
     surface,
+    get floraSprings() {
+      return physics.floraSprings
+    },
+    get solidTrunkCount() {
+      return physics.solidTrunkCount
+    },
+    get springPlantCount() {
+      return physics.springPlantCount
+    },
+    colliderCount() {
+      return physics.activeTrunkColliderCount
+    },
+    syncColliders(px: number, pz: number) {
+      physics.syncColliders(px, pz)
+    },
+    stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+      physics.stepSprings(body, dt, extraBodies)
+    },
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       if (!warmMesh) {
         warmMesh = new T.InstancedMesh(tiers[0][1].mesh.geometry, surface.material, 1)
@@ -160,6 +285,7 @@ export function createFireFlora(
       }
       const small = mobile || qualityLevel.value <= 2
       if (
+        !tiltDirty &&
         small === lastSmall &&
         lastSea === sea &&
         Math.abs(lastRotation.dot(camera.quaternion)) > 0.99999 &&
@@ -167,6 +293,7 @@ export function createFireFlora(
         (eye.x - lastX) ** 2 + (eye.y - lastY) ** 2 + (eye.z - lastZ) ** 2 < 0.25
       )
         return
+      tiltDirty = false
       lastX = eye.x
       lastY = eye.y
       lastZ = eye.z
@@ -229,7 +356,8 @@ export function createFireFlora(
       stats.hero = stats.mid = stats.far = stats.draws = stats.triangles = 0
       let count = 0,
         dirty = false
-      for (const { p, index, variant, x, z, d } of nearby) {
+      for (const entry of nearby) {
+        const { p, index, variant, x, z, d } = entry
         if (small && stats.triangles >= 69500) break
         const lod =
           d < (small ? 16 : 32) ** 2 && stats.hero < (small ? 3 : 18)
@@ -253,15 +381,16 @@ export function createFireFlora(
         if (lod === 2 && batch.count >= (small ? 20 : 60)) continue
         const { mesh, indices } = batch,
           i = batch.count++
+        const tilted = entry.tilt.w < 0.9999995 || entry.tilt.x !== 0 || entry.tilt.z !== 0
         if (
+          tilted ||
+          entry.wasTilted ||
           indices[i] !== index ||
           mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
           mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)
         ) {
-          matrix
-            .makeRotationY(p.yaw)
-            .scale(scale.setScalar(p.scale))
-            .setPosition(x, p.y - 0.08 * p.scale, z)
+          entry.wasTilted = tilted
+          composeTiltedMatrix(matrix, x, p.y - 0.08 * p.scale, z, p.yaw, p.scale, p.scale, p.scale, entry.tilt)
           mesh.setMatrixAt(i, matrix)
           indices[i] = index
           batch.dirty = true
@@ -283,6 +412,7 @@ export function createFireFlora(
       }
     },
     dispose() {
+      physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()
         warmMesh.dispose()

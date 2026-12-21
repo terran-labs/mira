@@ -6,6 +6,12 @@ import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
+import {
+  AstraFloraPhysics,
+  cachedAstraChainShape,
+  type SolidTrunkSite,
+  type SpringPlantSite,
+} from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
 import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
@@ -27,11 +33,11 @@ function makeWarmGeometry(): T.BufferGeometry {
   return geo
 }
 
-/** Keep the existing terrain hooks. Mesh LODs need no renderer for baking
- * and all four species are scenery, including the largest trunks. */
+/** Desert living flora with solid Sunvault trunk capsules and springy cactus/agave/reed chains (#710, #802). */
 export class BiomeFloraSystem implements System {
   readonly group = new T.Group()
   private readonly warmGroup = new T.Group()
+  private readonly physics: AstraFloraPhysics
   private resources?: {
     atlas: ReturnType<typeof desertAtlas>
     surface: ReturnType<typeof desertSurface>
@@ -65,7 +71,7 @@ export class BiomeFloraSystem implements System {
 
   constructor(
     scene: T.Scene,
-    _world: RAPIER.World | undefined,
+    world: RAPIER.World | undefined,
     private readonly sampler: HeightSampler,
     private readonly camera: T.Camera,
     private readonly liquidTop?: (x: number, z: number) => number,
@@ -73,12 +79,16 @@ export class BiomeFloraSystem implements System {
   ) {
     this.group.name = 'biome-flora'
     this.warmGroup.name = 'biome-flora-warm'
+    this.physics = new AstraFloraPhysics(world, sampler.data.size, () => {
+      this.dirty = true
+    })
     scene.add(this.group, this.warmGroup)
     this.rebuild()
   }
 
   get active() { return !!this.resources }
   get plantCount() { return this.currentLayout.sites.length }
+  get floraSprings() { return this.physics.floraSprings }
   get atlasInfo() {
     const a = this.resources?.atlas ?? this.surfaceStage?.atlas
     return a ? { width: SIZE, height: SIZE, bytes: a.bytes } : null
@@ -86,9 +96,14 @@ export class BiomeFloraSystem implements System {
   get materialHandle() { return this.resources?.surface.mat ?? this.surfaceStage?.surface.mat }
   layout() { return this.currentLayout }
   stats() { return this.resources?.forest.stats ?? emptyStats() }
-  colliderCount() { return 0 }
+  colliderCount() { return this.physics.activeTrunkColliderCount }
+  solidTrunkCount() { return this.physics.solidTrunkCount }
+  springPlantCount() { return this.physics.springPlantCount }
   setRenderer(_renderer: () => T.WebGPURenderer | undefined): void {}
-  syncColliders(_px: number, _pz: number): void {}
+  syncColliders(px: number, pz: number): void { this.physics.syncColliders(px, pz) }
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    this.physics.stepSprings(body, dt, extraBodies)
+  }
 
   setDrawDistance(metres: number): void {
     this.drawDistance = Math.max(300, Math.min(effectiveSubsystemCeiling(2000), metres))
@@ -177,6 +192,67 @@ export class BiomeFloraSystem implements System {
       : this.ensureSurfaceStage(mobile)
     this.surfaceStage = undefined
     const forest = new BiomeFloraForest(this.group, this.currentLayout.sites, data.size, stage.surface.mat, prebuiltVariants)
+    const trunks: SolidTrunkSite[] = []
+    const springs: SpringPlantSite[] = []
+    const emberGeo = forest.speciesGeometry(1)
+    const dawnGeo = forest.speciesGeometry(2)
+    const windGeo = forest.speciesGeometry(3)
+    const emberShape = emberGeo ? cachedAstraChainShape('desert:Ember Harp', emberGeo) : null
+    const dawnShape = dawnGeo ? cachedAstraChainShape('desert:Dawnwheel', dawnGeo) : null
+    const windShape = windGeo ? cachedAstraChainShape('desert:Windbells', windGeo) : null
+    for (let i = 0; i < this.currentLayout.sites.length; i++) {
+      const s = this.currentLayout.sites[i]
+      if (s.species === 'Sunvault') {
+        trunks.push({
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          radius: 0.72 * s.girth,
+          height: 5.5 * s.height,
+        })
+      } else if (s.species === 'Ember Harp' && emberShape) {
+        springs.push({
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          yaw: s.yaw,
+          girth: s.girth,
+          scale: s.height,
+          radius: 2.2 * s.girth,
+          shape: emberShape,
+          tilt: forest.tilts[i],
+        })
+      } else if (s.species === 'Dawnwheel' && dawnShape) {
+        springs.push({
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          yaw: s.yaw,
+          girth: s.girth,
+          scale: s.height,
+          radius: 2.4 * s.girth,
+          shape: dawnShape,
+          soft: true,
+          softBend: 0.75,
+          tilt: forest.tilts[i],
+        })
+      } else if (s.species === 'Windbells' && windShape) {
+        springs.push({
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          yaw: s.yaw,
+          girth: s.girth,
+          scale: s.height,
+          radius: 1.5 * s.girth,
+          shape: windShape,
+          soft: true,
+          softBend: 0.85,
+          tilt: forest.tilts[i],
+        })
+      }
+    }
+    this.physics.setSites(data.size, trunks, springs)
     this.resources = { atlas: stage.atlas, surface: stage.surface, forest, mobile }
     this.dirty = true
   }
@@ -281,6 +357,7 @@ export class BiomeFloraSystem implements System {
   }
 
   private release() {
+    this.physics.clear()
     this.clearWarmMeshes()
     this.resources?.forest.dispose()
     this.resources?.surface.mat.dispose()

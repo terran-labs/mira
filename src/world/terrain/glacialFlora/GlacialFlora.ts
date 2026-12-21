@@ -1,9 +1,17 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
+import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { applyCurve } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
+import {
+  AstraFloraPhysics,
+  cachedAstraChainShape,
+  composeTiltedMatrix,
+  type SolidTrunkSite,
+  type SpringPlantSite,
+} from '../astraFloraPhysics'
 import { stationaryHistory } from '../chainSlots'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
@@ -41,6 +49,7 @@ export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDi
 export class GlacialFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
+  private readonly physics: AstraFloraPhysics
   private rendererFn: (() => THREE.WebGPURenderer | null | undefined) | null = null
   private drawDistance = 1400
 
@@ -60,6 +69,7 @@ export class GlacialFlora implements System {
   private readonly lastProjection = new THREE.Matrix4()
   private dusk = 0
   private placed: PlacedGlacialPlant[] = []
+  private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
   private dist = new Float32Array(0)
   private worldSize = 0
@@ -98,12 +108,40 @@ export class GlacialFlora implements System {
     private readonly scene: THREE.Scene,
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera,
+    world?: RAPIER.World,
   ) {
     this.group.name = 'Glacial flora (#802)'
     this.group.matrixAutoUpdate = false
     this.warmGroup.name = 'Glacial flora warm-up (#802)'
+    this.physics = new AstraFloraPhysics(world, sampler.data.size, () => {
+      this.dirty = true
+    })
     this.scene.add(this.group, this.warmGroup)
     this.rebuild()
+  }
+
+  get floraSprings() {
+    return this.physics.floraSprings
+  }
+
+  colliderCount(): number {
+    return this.physics.activeTrunkColliderCount
+  }
+
+  solidTrunkCount(): number {
+    return this.physics.solidTrunkCount
+  }
+
+  springPlantCount(): number {
+    return this.physics.springPlantCount
+  }
+
+  syncColliders(px: number, pz: number): void {
+    this.physics.syncColliders(px, pz)
+  }
+
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    this.physics.stepSprings(body, dt, extraBodies)
   }
 
   private canActivate(): boolean {
@@ -166,6 +204,8 @@ export class GlacialFlora implements System {
   }
 
   private clearInstances(release: boolean) {
+    this.physics.clear()
+    this.tilts = []
     for (const mesh of this.warmList) {
       mesh.removeFromParent()
       mesh.dispose()
@@ -240,10 +280,17 @@ export class GlacialFlora implements System {
     this.dist = new Float32Array(count)
 
     const counts = new Array(variants.length).fill(0)
+    const trunks: SolidTrunkSite[] = []
+    const springs: SpringPlantSite[] = []
+    const sunroseShape = cachedAstraChainShape('glacial:sunrose', variants[1].mid)
+    const chimesShape = cachedAstraChainShape('glacial:chimes', variants[2].mid)
+    this.tilts = new Array(count)
 
     for (let i = 0; i < count; i++) {
       const p = this.placed[i],
         variant = species.indexOf(p.kind)
+      const tilt = new THREE.Quaternion()
+      this.tilts[i] = tilt
       counts[variant]++
       this.data.set([p.x, p.y, p.z, p.yaw, p.girth, p.height, p.tint, variant], i * STRIDE)
       const key = this.cellKey(
@@ -253,7 +300,45 @@ export class GlacialFlora implements System {
       let list = this.cells.get(key)
       if (!list) this.cells.set(key, (list = []))
       list.push(i)
+      if (p.kind === 'bristlecone') {
+        trunks.push({
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          radius: 0.62 * p.girth,
+          height: 7.5 * p.height,
+        })
+      } else if (p.kind === 'sunrose') {
+        springs.push({
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          yaw: p.yaw,
+          girth: p.girth,
+          scale: p.height,
+          radius: 2.4 * p.girth,
+          shape: sunroseShape,
+          soft: true,
+          softBend: 0.75,
+          tilt,
+        })
+      } else {
+        springs.push({
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          yaw: p.yaw,
+          girth: p.girth,
+          scale: p.height,
+          radius: 2.2 * p.girth,
+          shape: chimesShape,
+          soft: true,
+          softBend: 0.85,
+          tilt,
+        })
+      }
     }
+    this.physics.setSites(data.size, trunks, springs)
 
     const make = (
       geometry: THREE.BufferGeometry,
@@ -480,9 +565,7 @@ export class GlacialFlora implements System {
         x -= size * Math.round((x - cam.x) / size)
         z -= size * Math.round((z - cam.z) / size)
       }
-      const halfYaw = d[o + 3] * 0.5
-      this.q.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
-      this.m.compose(this.p.set(x, d[o + 1], z), this.q, this.s.set(d[o + 4], d[o + 5], d[o + 4]))
+      composeTiltedMatrix(this.m, x, d[o + 1], z, d[o + 3], d[o + 4], d[o + 5], d[o + 4], this.tilts[i])
       mesh.setMatrixAt(slot, this.m)
     }
     for (const row of this.batches)
