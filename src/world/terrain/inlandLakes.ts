@@ -188,6 +188,8 @@ const VALLEY_KEEP = 14
  * spawn flat), whose rim hid even a lake beside it from the chase camera.
  */
 const NOTCH_MAX = 5, NOTCH_HALF_WIDTH = 22
+/** How far a valley lake's water lies under the pad at least, metres. */
+const PAD_OVER = 4
 
 /**
  * A lake on the pad's own valley floor, for a world whose basins all lie above the pad (every Alpine
@@ -215,7 +217,9 @@ function valleyLake(
           const t = (k / RIM_SAMPLES) * Math.PI * 2
           rimMin = Math.min(rimMin, s.heightAt(x + Math.cos(t) * radius, z + Math.sin(t) * radius))
         }
-        const surface = Math.min(rimMin, padY) - 0.8
+        // The pad stands as an overlook over the water: a metre or two under it read as a sliver lost in
+        // the grass from the arrival camera (#762), so the water sits PAD_OVER below the pad at least.
+        const surface = Math.min(rimMin - 0.8, padY - PAD_OVER)
         // Enough of the bowl low enough to hold water once carved.
         let wet = 0, all = 0
         for (let k = 0; k < 16; k++) for (const f of [0.15, 0.35, 0.55, 0.75]) {
