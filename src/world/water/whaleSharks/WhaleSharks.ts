@@ -346,6 +346,7 @@ export class WhaleSharks {
 
   /** Each frame: clock, levels of detail, gaze, curious visits, bubbles, breach splashes. */
   update(dt: number): void {
+    if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
     const plan = this.hooks.plan()
     if (whaleSharkBuild.value !== this.build) this.rebuildShape(whaleSharkBuild.value)
     if (plan !== this.lastPlan) {
@@ -425,6 +426,7 @@ export class WhaleSharks {
    * coming step. Called before the world steps.
    */
   fixedUpdate(dt: number): void {
+    if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
     const bodies = this.bodies
     if (!bodies) return
     const plan = this.lastPlan

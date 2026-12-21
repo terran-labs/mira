@@ -1067,6 +1067,7 @@ export class SpaceCrabs implements System {
   }
 
   update(dt: number): void {
+    if (this.game.isPaused) return
     const seaKind = Math.round(worldSeaKind.value)
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
     if (seaKind !== this.builtSeaKind || enabled !== this.builtEnabled) this.rebuild()

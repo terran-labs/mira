@@ -77,8 +77,8 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
       await yieldFrame('whale sharks')
       current()
     },
-    fixedUpdate: (dt: number) => sharks.fixedUpdate(dt),
-    renderUpdate: (dt: number) => sharks.update(dt),
+    fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
+    renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },
     dispose: () => {
       setActiveWhaleSharks(null)
       sharks.dispose()
