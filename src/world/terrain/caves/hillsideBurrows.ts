@@ -15,6 +15,7 @@ import { type TerrainData, rimRadius } from '../generate'
 import { rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
+import { KIND_ALPINE } from '../settings'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
@@ -379,6 +380,8 @@ export function extendCavernDescent(
   original: CavernPlacement,
   existing: readonly CavernPlacement[],
 ): CavernPlacement {
+  // Preserve bit-identical terrain heightfields on saved pre-Sierra Alpine worlds (relief < 4).
+  if (data.settings.kind === KIND_ALPINE && (data.settings.alpineRelief ?? 0) < 4) return original
   if (original.kind !== 'cavern' || original.through || original.descent
     || (original.branches?.length ?? 0) > 2) return original
 
