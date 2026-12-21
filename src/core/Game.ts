@@ -38,7 +38,7 @@ import { snapshotPixelRatio } from './snapshotScale'
 import { ViewFit } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
-import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
+import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
@@ -1471,6 +1471,7 @@ export class Game {
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
         drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
       } finally {
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
@@ -1703,7 +1704,10 @@ export class Game {
           unit.layers.disableAll()
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-        const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        const submit = () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+          if (!this.postChain && !vehicleRoot) warmRideHullDirectFallback(this.renderer)
+        }
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
           if (batch) batch.run(discover, submit)
           else submit()
