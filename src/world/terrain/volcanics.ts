@@ -757,9 +757,14 @@ export class Volcanics implements System {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.userData.spacing = spacing
     mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
-    // A river or fall laid over still water (RIVER_OVER_STILL, FALL_OVER_RIVER) is a water sheet
-    // itself, ordered among the sheets, not something seen through them (#736).
-    if (!hot && order > 0) mesh.userData.waterSortExempt = 'a water sheet itself, layered over still water by its order'
+    // A river or fall sheet lies at or over still water by its order (RIVER_OVER_STILL, FALL_OVER_RIVER),
+    // from above. It never runs below the sea or a lake, so from under one it is on the far side of the
+    // surface and must draw before it, as every transparent thing there does (#738): from below it drew
+    // over the sea's underside without its refraction (a river at order 0 shares the sea's order and
+    // sorted by distance; a seated one or a fall drew after it). While the camera is under water its order
+    // is lowered below the water's, keeping the fall over the river; above water it is left as it is.
+    // Still bodies share the river's material but are laid in world UVs; a lake keeps the water's own order.
+    if (!hot && !worldUv && (material === this.newRiver.material || material === this.fallMaterial)) registerAcrossWater(mesh, 'above')
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.updateMatrix()
@@ -1624,6 +1629,7 @@ export class Volcanics implements System {
     }
     for (const { mesh, collider } of this.meshes) {
       if (collider) this.world?.removeCollider(collider, true)
+      unregisterAcrossWater(mesh)
       this.group.remove(mesh)
       mesh.geometry.dispose()
       retire(mesh)
