@@ -1,7 +1,7 @@
 import { params } from "../../shared/params"
 import { channel } from '../core/channel'
 import { systemReportLines } from '../core/diagnosticSystem'
-import { lateShaderWorkCount } from "../core/diagnosticShaders"
+import { coveredShaderWorkCount, lateShaderWorkCount } from "../core/diagnosticShaders"
 import { fieldSwitchLine } from '../core/fieldSwitches'
 import type { PerformanceSnapshot } from '../core/performance'
 import type { PostTier } from '../core/quality'
@@ -42,7 +42,8 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
       p ? 'p90 / p95: ' + p.p90Ms.toFixed(1) + ' / ' + p.p95Ms.toFixed(1) + ' ms' : 'Frame percentiles unavailable',
       (live ?? p) ? (live ?? p)!.drawCalls.toLocaleString() + ' draws · ' + (live ?? p)!.triangles.toLocaleString() + ' triangles' : 'Draw counts unavailable',
       p ? p.stalls + ' stalls / ' + p.frames + ' frames' : 'Stalls unavailable',
-      'Live pipelines: ' + (snapshot?.pipelines?.live ?? 'unavailable'), "Post-reveal build calls: " + lateShaderWorkCount()],
+      'Live pipelines: ' + (snapshot?.pipelines?.live ?? 'unavailable'),
+      `Builds in view after reveal: ${lateShaderWorkCount()} (${coveredShaderWorkCount()} under the veil)`],
     ['Renderer / device', pick('Renderer').split(';')[0], snapshot?.environment.adapter || pick('Adapter').split(';')[0], pick('Browser'), pick('OS').split(' (')[0],
       'Viewport ' + innerWidth + ' × ' + innerHeight + ' · DPR ' + devicePixelRatio,
       q ? 'Scale ' + (q.pixelRatio / devicePixelRatio).toFixed(2) + ' · shadows ' + q.shadows : 'Render settings unavailable',

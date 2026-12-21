@@ -15,7 +15,7 @@ import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
-import { markShaderReveal } from '../core/diagnosticShaders'
+import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
@@ -547,7 +547,12 @@ export class Shell implements System {
     speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, drive: undefined, driveOpacity: undefined, heading: 0, world: '', hour: 0,
   }
 
+  private readonly shaderCovered: () => boolean
+
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
+    // Match tools/gl-error-probe.mjs: covered only while quality work runs behind a mounted veil (#719).
+    this.shaderCovered = () => this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil'))
+    setShaderCoveredPredicate(this.shaderCovered)
     game.onCoveredClimb = (level, job) => this.showCoveredClimb(level, job)
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
@@ -5691,6 +5696,7 @@ export class Shell implements System {
     if (near && dom.nearInput.checked !== (near.value === true)) dom.nearInput.checked = near.value === true
   }
   dispose(): void {
+    clearShaderCoveredPredicate(this.shaderCovered)
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.pauseFade?.cancel()
