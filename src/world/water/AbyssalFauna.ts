@@ -1241,7 +1241,6 @@ export class AbyssalFauna {
 
   /** Per frame, after the camera is placed. `stimuli` are the vehicles near it, in its image. */
   update(dt: number, stimuli: readonly FaunaStimulus[], knownWaterLevel?: number): void {
-    if (!(dt > 0)) return
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
     const lookIdx = this.terrain.lookIndex?.() ?? 0
@@ -1258,6 +1257,7 @@ export class AbyssalFauna {
       }
       return
     }
+    if (!(dt > 0)) return
     if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
     // Minimal draws none; Low half. Above that the slider alone decides.
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
