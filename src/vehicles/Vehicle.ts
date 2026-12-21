@@ -35,7 +35,7 @@ import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
-import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, ZorbShield, zorbSpeed } from './zorb'
+import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
 
 /** Everything needed to reproduce a vehicle on another client. Plain numbers for the wire. */
 /**
@@ -1204,11 +1204,11 @@ export abstract class Vehicle implements System {
   private updateZorbShield(dt:number,distance:number):void {
     if(!this.zorbShield){
       if(!this.zorb.active)return
-      this.zorbShield=new ZorbShield(this.game.scene)
+      this.zorbShield=acquireZorbShield(this.game.scene)
     }
     const cheap=levelNumber(graphicsLevel.value)===0||(!this.isLocal&&distance>ZORB_CHEAP_DISTANCE)
     if(!this.zorbShield.update(dt,this.zorb,this.object,this.energyTint(),cheap)){
-      this.zorbShield.dispose();this.zorbShield=null
+      releaseZorbShield(this.zorbShield);this.zorbShield=null
     }
   }
 
@@ -1258,8 +1258,7 @@ export abstract class Vehicle implements System {
     this.throttleGesture.reset()
     Object.assign(this.input, emptyInput())
     this.zorb.remove()
-    this.zorbShield?.dispose()
-    this.zorbShield = null
+    if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
     const l = this.liquidState
     l.heat = 0; l.stuck = false; l.lavaDepth = 0; l.entrySpeed = 0; l.hullWet = 0
     this.stuckSteps = 0
@@ -1353,8 +1352,7 @@ export abstract class Vehicle implements System {
     clearMushroomTrip(this.body.handle)
     this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
-    this.zorbShield?.dispose()
-    this.zorbShield = null
+    if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
     this.zorb.remove()
     this.game.world.removeRigidBody(this.body)
     activeVehicles.delete(this)
@@ -1366,8 +1364,7 @@ export abstract class Vehicle implements System {
     clearMushroomTrip(this.body.handle)
     this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
-    this.zorbShield?.dispose()
-    this.zorbShield = null
+    if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
     this.zorb.remove()
     this.visualDetails.clear()
     this.visualDetailList.length = 0

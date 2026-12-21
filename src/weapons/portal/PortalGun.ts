@@ -77,6 +77,7 @@ interface PlacedPortal {
   age: number
   readonly mesh: THREE.Mesh
   readonly rig: PortalMaterialRig
+  readonly pooled: boolean
 }
 
 interface OwnerPair {
@@ -126,8 +127,10 @@ export class PortalGun implements System {
   private readonly sparks: SparkBatch
   private readonly warmRigA: PortalMaterialRig
   private readonly warmRigB: PortalMaterialRig
-  /** Reusable material rigs seeded with the pre-warmed A/B materials so first placement compiles 0 pipelines. */
-  private readonly rigPool: [PortalMaterialRig[], PortalMaterialRig[]]
+  private readonly warmMeshA: THREE.Mesh
+  private readonly warmMeshB: THREE.Mesh
+  private warmAInUse = false
+  private warmBInUse = false
   private readonly unbind: (() => void)[] = []
   private readonly unwarm: () => void
   private readonly unparam: () => void
@@ -146,17 +149,24 @@ export class PortalGun implements System {
     this.geometry = buildPortalGeometry()
     this.warmRigA = createPortalMaterial(0, this.uTime)
     this.warmRigB = createPortalMaterial(1, this.uTime)
-    this.rigPool = [[this.warmRigA], [this.warmRigB]]
+    this.warmMeshA = new THREE.Mesh(this.geometry, this.warmRigA.material)
+    this.warmMeshA.name = 'portal-warm-a'
+    this.warmMeshA.renderOrder = 6
+    this.warmMeshA.visible = false
+    this.warmMeshB = new THREE.Mesh(this.geometry, this.warmRigB.material)
+    this.warmMeshB.name = 'portal-warm-b'
+    this.warmMeshB.renderOrder = 6
+    this.warmMeshB.visible = false
     this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks')
     this.sparks.minWidth.value = 0.008
-    this.root.add(this.sparks.mesh)
+    this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
     this.game.scene.add(this.root)
 
     this.unwarm = warmGear(
       game,
-      [[this.geometry, this.warmRigA.material], [this.geometry, this.warmRigB.material]],
+      [],
       undefined,
-      () => [this.sparks.mesh],
+      () => [this.warmMeshA, this.warmMeshB, this.sparks.mesh],
     )
     this.unparam = params.onChange((id) => {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
@@ -408,6 +418,16 @@ export class PortalGun implements System {
     this.prevVehiclePos.copy(currPos)
   }
 
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    yield this.warmMeshA
+    yield this.warmMeshB
+    yield this.sparks.mesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
   update(dt: number): void {
     // Pause-freeze safe (#796): never advance portal vortex shader time when dt <= 0.
     if (dt > 0) {
@@ -430,18 +450,8 @@ export class PortalGun implements System {
     this.clearAll()
     this.sparks.dispose()
     this.geometry.dispose()
-    const disposed = new Set<THREE.Material>()
-    for (const bucket of this.rigPool) {
-      for (const rig of bucket) {
-        if (!disposed.has(rig.material)) {
-          disposed.add(rig.material)
-          rig.material.dispose()
-        }
-      }
-      bucket.length = 0
-    }
-    if (!disposed.has(this.warmRigA.material)) this.warmRigA.material.dispose()
-    if (!disposed.has(this.warmRigB.material)) this.warmRigB.material.dispose()
+    this.warmRigA.material.dispose()
+    this.warmRigB.material.dispose()
     this.root.removeFromParent()
   }
 
@@ -511,13 +521,29 @@ export class PortalGun implements System {
       existing.pose = pose
       existing.age = 0.05
     } else {
-      const rig = this.rigPool[slot].pop() ?? createPortalMaterial(slot, this.uTime)
-      const mesh = new THREE.Mesh(this.geometry, rig.material)
+      let rig: PortalMaterialRig
+      let mesh: THREE.Mesh
+      let pooled = false
+      if (slot === 0 && !this.warmAInUse) {
+        this.warmAInUse = true
+        rig = this.warmRigA
+        mesh = this.warmMeshA
+        pooled = true
+      } else if (slot === 1 && !this.warmBInUse) {
+        this.warmBInUse = true
+        rig = this.warmRigB
+        mesh = this.warmMeshB
+        pooled = true
+      } else {
+        rig = createPortalMaterial(slot, this.uTime)
+        mesh = new THREE.Mesh(this.geometry, rig.material)
+        mesh.renderOrder = 6
+        this.root.add(mesh)
+      }
       mesh.name = `portal-${owner}-${slot === 0 ? 'a' : 'b'}`
       mesh.frustumCulled = true
-      mesh.renderOrder = 6
-      this.root.add(mesh)
-      const created: PlacedPortal = { owner, slot, pose, age: 0.05, mesh, rig }
+      mesh.visible = true
+      const created: PlacedPortal = { owner, slot, pose, age: 0.05, mesh, rig, pooled }
       if (slot === 0) pair.a = created
       else pair.b = created
     }
@@ -538,8 +564,14 @@ export class PortalGun implements System {
   }
 
   private removePortalMesh(portal: PlacedPortal): void {
+    if (portal.pooled) {
+      portal.mesh.visible = false
+      if (portal.slot === 0) this.warmAInUse = false
+      else this.warmBInUse = false
+      return
+    }
     portal.mesh.removeFromParent()
-    this.rigPool[portal.slot].push(portal.rig)
+    portal.rig.material.dispose()
   }
 
   private updatePairLinks(pair: OwnerPair): void {
