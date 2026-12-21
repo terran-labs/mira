@@ -3095,7 +3095,7 @@ export class Shell implements System {
       "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
         " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
       "Camera " + cameraModeName(camMode.value).toLowerCase() + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
-      "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
+      "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? (this.activeVehicleKind === 'hovercraft' ? " · sub" : this.activeVehicleKind === 'rey' ? " · hoverboard" : " · wings") : ""),
       "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
       "Camera medium: " + (lens ? lens.kind ?? "air" : "unavailable") + (lens?.kind ? " · depth " + lens.depth.toFixed(1) : ""),
       "Ground contacts: " + (vehicle?.wheelsGrounded ?? "unavailable") + " · rescues: " + this.rescueCount,
@@ -5163,7 +5163,8 @@ export class Shell implements System {
     }
     if (wings !== st.wings) {
       st.wings = wings
-      this.toast(wings ? 'Wings deployed' : 'Wings folded', { key: 'wings', durationMs: 2200 })
+      const modeToast = vehicleModeToast(v.kind, wings)
+      if (modeToast) this.toast(modeToast.message, { key: modeToast.key, durationMs: 2200 })
     }
     if (zorbed !== st.zorbed) {
       st.zorbed = zorbed
@@ -6123,6 +6124,15 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
   return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+}
+
+/** Mode toggle toast copy for vehicles that expose their secondary mode through `wingsOpen` (#716). */
+export function vehicleModeToast(kind: string, wingsOpen: boolean): { message: string; key: string } | null {
+  if (kind === 'hovercraft') return { message: wingsOpen ? 'Sub mode' : 'Hover mode', key: 'sub-mode' }
+  if (kind === 'rey') return { message: wingsOpen ? 'Hoverboard' : 'On foot', key: 'hoverboard' }
+  // Jet announces mode switches directly via its dedicated Hover mode / Flight mode toast.
+  if (kind === 'jet') return null
+  return { message: wingsOpen ? 'Wings deployed' : 'Wings folded', key: 'wings' }
 }
 
 /** Call after creating the player, before constructing ParamPanel. */

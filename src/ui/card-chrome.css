@@ -96,6 +96,8 @@ html .mira-shell.exploration-ui .in-play-about > header .card-close { margin: -4
 @media (max-width: 600px), (max-height: 550px) {
   html .mira-shell.exploration-ui .in-play-about > header .card-close { margin-right: 0; }
 }
+/* Modal dialogs (Vehicle Switcher, Color Palette, Creator Portal): align the X glyph with the content right edge (#758). */
+html .mira-shell.exploration-ui dialog.modal-card > header .card-close { margin: -10px -12px -10px 0; }
 /* The lobby Settings card: the X sits in the header's right corner, level with the title. */
 html .mira-shell.exploration-ui .lobby-settings .lobby-settings-head .card-close { margin: -4px -2px -4px 0; }
 
