@@ -36,6 +36,7 @@ button, select, summary, a, .check { cursor:pointer }
 .mast nav a:hover { background:#fff9 }
 .mast nav a[aria-current] { background:#41382d; color:#fffaf1 }
 .mast .card-close { margin-left:auto!important }
+.mast button.card-close:is(:focus,:focus-visible) { outline:none!important; box-shadow:none!important }
 html .mast button.card-close svg { color:#574a32!important; filter:none!important }
 main { flex:1;min-height:0;overflow:auto;padding:0 clamp(15px,4.5vw,76px) max(22px,env(safe-area-inset-bottom));scrollbar-gutter:stable }
 #showcase { max-width:1370px;margin:0 auto; }

@@ -20,6 +20,7 @@ export class PublicPlanetList {
     private readonly join: (row: PublicRoomRow) => void, private readonly onOpen: (open: boolean) => void) {
     const dialog = this.dialog
     dialog.className = 'public-planet-list modal-card wi-glass'
+    dialog.tabIndex = -1
     dialog.setAttribute('aria-labelledby', 'public-planet-list-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="public-planet-list-title"></h2>
       <button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
@@ -64,7 +65,7 @@ export class PublicPlanetList {
     this.dialog.querySelector('h2')!.textContent = `${label} public planets`
     this.dialog.showModal()
     this.onOpen(true)
-    this.dialog.querySelector<HTMLButtonElement>('.card-close')!.focus()
+    this.dialog.focus?.({ preventScroll: true })
     void this.load()
   }
 

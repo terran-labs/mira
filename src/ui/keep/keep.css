@@ -470,7 +470,11 @@ html[data-gfx="0"] .mira-shell.exploration-ui .keep-mobile-nudge,
   background: rgb(255 255 255 / .12);
   color: #fff;
 }
-.mira-shell.exploration-ui .keep-mobile-nudge :is(button.keep-nudge-cta, button.keep-nudge-dismiss):focus-visible {
+.mira-shell.exploration-ui .keep-mobile-nudge button.keep-nudge-dismiss:is(:focus, :focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+.mira-shell.exploration-ui .keep-mobile-nudge button.keep-nudge-cta:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
