@@ -26,6 +26,7 @@ import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
+import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
@@ -195,23 +196,151 @@ function insetGeometry(name: string, positions: Float32Array, normals: Float32Ar
   return g
 }
 
+/** Iso-contour threshold where exterior hill skin hands off to interior cave rock (#762). */
+export const OUTER_ROCK_ISO = 0.14
+
 /**
- * Move the rock's outer triangles (mean skin over a half, not facing down) out of `rockGeo` into an inset geometry,
- * for the ground's material. Returns null when there are none.
+ * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
+ * into exterior hill faces (for the clipmap's `terrain` material) and interior cave rock faces
+ * (kept in `rockGeo`). Straddling triangles are clipped exactly along the contour with shared
+ * edge-split vertices so the rim follows the rock's geology cleanly with zero jagged saw-tooth
+ * voxel triangles and zero cracks (#762). Returns null when no faces lie on the exterior side.
  */
-function splitOuterRock(v: CavernVolume, rockGeo: THREE.BufferGeometry, sampler: HeightSampler, wx: number, wz: number): THREE.BufferGeometry | null {
-  const idx = v.rock.indices, skin = v.rock.skin
+function splitOuterRock(
+  v: CavernVolume,
+  rockGeo: THREE.BufferGeometry,
+  sampler: HeightSampler,
+  wx: number,
+  wz: number,
+  useCavityAO: boolean,
+  submerged: boolean,
+): THREE.BufferGeometry | null {
+  const idx = v.rock.indices
+  const baseCount = v.rock.skin.length
+  const outerScore = new Float32Array(baseCount)
+  let anyOuter = false
+  for (let i = 0; i < baseCount; i++) {
+    // Downward-facing overhang undersides stay cave rock (in shadow, never lit as open ground).
+    const ny = v.rock.normals[i * 3 + 1]
+    const s = v.rock.skin[i] * smoothstep(-0.28, 0.08, ny)
+    outerScore[i] = s
+    if (s >= OUTER_ROCK_ISO) anyOuter = true
+  }
+  if (!anyOuter) return null
+
+  const pos: number[] = Array.from(v.rock.positions)
+  const nor: number[] = Array.from(v.rock.normals)
+  const vol: number[] = Array.from(v.rock.volcanic)
+  const skin: number[] = Array.from(v.rock.skin)
+  const occ: number[] = Array.from(v.rock.occlusion)
+  const ao: number[] = Array.from(v.rock.ao)
+  const fill: number[] = Array.from(v.rock.fill)
+  const mouth: number[] = Array.from(v.rock.mouth)
+  const glow: number[] = Array.from(v.rock.glow)
+
+  const edgeVerts = new Map<number, number>()
+  let nextVert = baseCount
+  const splitEdge = (u: number, w: number): number => {
+    const lo = u < w ? u : w
+    const hi = u < w ? w : u
+    const key = lo * 0x100000 + hi
+    const cached = edgeVerts.get(key)
+    if (cached !== undefined) return cached
+    const su = outerScore[u], sw = outerScore[w]
+    const denom = sw - su
+    const t = Math.abs(denom) > 1e-6 ? Math.min(0.999, Math.max(0.001, (OUTER_ROCK_ISO - su) / denom)) : 0.5
+    const it = 1 - t
+    const u3 = u * 3, w3 = w * 3
+    pos.push(pos[u3] * it + pos[w3] * t, pos[u3 + 1] * it + pos[w3 + 1] * t, pos[u3 + 2] * it + pos[w3 + 2] * t)
+    let nx = nor[u3] * it + nor[w3] * t
+    let ny = nor[u3 + 1] * it + nor[w3 + 1] * t
+    let nz = nor[u3 + 2] * it + nor[w3 + 2] * t
+    const nl = Math.hypot(nx, ny, nz) || 1
+    nor.push(nx / nl, ny / nl, nz / nl)
+    vol.push(vol[u] * it + vol[w] * t)
+    skin.push(skin[u] * it + skin[w] * t)
+    occ.push(occ[u] * it + occ[w] * t)
+    ao.push(ao[u] * it + ao[w] * t)
+    fill.push(fill[u] * it + fill[w] * t)
+    mouth.push(mouth[u] * it + mouth[w] * t)
+    glow.push(glow[u] * it + glow[w] * t)
+    const id = nextVert++
+    edgeVerts.set(key, id)
+    return id
+  }
+
   const inner: number[] = [], outer: number[] = []
   for (let t = 0; t < idx.length; t += 3) {
     const a = idx[t], b = idx[t + 1], c = idx[t + 2]
-    // Faces that look down (a lip's underside) stay cave rock: in shadow, never lit as open ground.
-    const ny = (v.rock.normals[a * 3 + 1] + v.rock.normals[b * 3 + 1] + v.rock.normals[c * 3 + 1]) / 3
-    const list = (skin[a] + skin[b] + skin[c]) / 3 > 0.5 && ny > -0.15 ? outer : inner
-    list.push(a, b, c)
+    const oa = outerScore[a] >= OUTER_ROCK_ISO
+    const ob = outerScore[b] >= OUTER_ROCK_ISO
+    const oc = outerScore[c] >= OUTER_ROCK_ISO
+    if (oa && ob && oc) { outer.push(a, b, c); continue }
+    if (!oa && !ob && !oc) { inner.push(a, b, c); continue }
+    // Rotate (p0, p1, p2) keeping winding so p0 is the lone vertex on its side of the iso-contour.
+    let p0: number, p1: number, p2: number, loneOuter: boolean
+    if (oa !== ob && oa !== oc) { p0 = a; p1 = b; p2 = c; loneOuter = oa }
+    else if (ob !== oa && ob !== oc) { p0 = b; p1 = c; p2 = a; loneOuter = ob }
+    else { p0 = c; p1 = a; p2 = b; loneOuter = oc }
+    const m01 = splitEdge(p0, p1)
+    const m02 = splitEdge(p0, p2)
+    if (loneOuter) {
+      outer.push(p0, m01, m02)
+      inner.push(m01, p1, p2, m01, p2, m02)
+    } else {
+      inner.push(p0, m01, m02)
+      outer.push(m01, p1, p2, m01, p2, m02)
+    }
   }
   if (!outer.length) return null
-  rockGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(inner), 1))
-  return insetGeometry('cavern-outer-rock', v.rock.positions, v.rock.normals, outer, sampler, wx, wz, v.rock.ao)
+
+  const positions = new Float32Array(pos)
+  const normals = new Float32Array(nor)
+  const volcanicF = new Float32Array(vol)
+  const skinF = new Float32Array(skin)
+  const occF = new Float32Array(occ)
+  const aoF = new Float32Array(ao)
+  const fillF = new Float32Array(fill)
+  const mouthF = new Float32Array(mouth)
+  const glowF = new Float32Array(glow)
+
+  // Rebuild rockGeo attributes with the shared contour vertices and inner-only index list.
+  const clippedVol: CavernVolume = {
+    ...v,
+    rock: {
+      positions, normals, volcanic: volcanicF, skin: skinF, occlusion: occF,
+      ao: aoF, fill: fillF, mouth: mouthF, glow: glowF, indices: new Uint32Array(inner),
+    },
+  }
+  const rebuilt = rockGeometry(clippedVol, useCavityAO, submerged)
+  for (const attr of ['position', 'normal', 'cavernData', 'caveFill', 'caveMouth'] as const) {
+    rockGeo.setAttribute(attr, rebuilt.getAttribute(attr))
+  }
+  rockGeo.setIndex(rebuilt.getIndex())
+  rockGeo.computeBoundingBox()
+  rockGeo.computeBoundingSphere()
+
+  // Compact outer vertices so cavern-outer-rock carries only its own exterior rim geometry.
+  const remap = new Int32Array(nextVert).fill(-1)
+  const order: number[] = []
+  const outerIdx = new Uint32Array(outer.length)
+  for (let i = 0; i < outer.length; i++) {
+    const vi = outer[i]
+    let r = remap[vi]
+    if (r < 0) { r = order.length; remap[vi] = r; order.push(vi) }
+    outerIdx[i] = r
+  }
+  const oCount = order.length
+  const oPos = new Float32Array(oCount * 3)
+  const oNor = new Float32Array(oCount * 3)
+  const oAo = new Float32Array(oCount)
+  for (let i = 0; i < oCount; i++) {
+    const vi = order[i], vi3 = vi * 3, i3 = i * 3
+    oPos[i3] = positions[vi3]; oPos[i3 + 1] = positions[vi3 + 1]; oPos[i3 + 2] = positions[vi3 + 2]
+    oNor[i3] = normals[vi3]; oNor[i3 + 1] = normals[vi3 + 1]; oNor[i3 + 2] = normals[vi3 + 2]
+    oAo[i] = aoF[vi]
+  }
+  return insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo)
 }
 
 export class Caverns implements System {
@@ -362,9 +491,9 @@ export class Caverns implements System {
     if (meshGround) ground.userData.clipmapInset = 1
     const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO, submerged), this.caveRock.material)
     if (meshGround) {
-      // The rock's outer faces (the hill's skin, mean skin over a half) wear the ground; the rest,
-      // inside the lip, stays cave rock. One child mesh, so the level's visibility carries it.
-      const outer = splitOuterRock(volume, rock.geometry, this.sampler, wx, wz)
+      // Split along the smooth exterior iso-contour so the outer rim wears the clipmap terrain
+      // material cleanly with zero jagged saw-tooth voxel triangles (#762).
+      const outer = splitOuterRock(volume, rock.geometry, this.sampler, wx, wz, useCavityAO, submerged)
       if (outer) {
         const child = new THREE.Mesh(outer, meshGround)
         child.name = `cavern-outer-rock-${voxel}m`
