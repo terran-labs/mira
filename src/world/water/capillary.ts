@@ -10,7 +10,7 @@
  * Calm water gets them whole; rivers some; the open sea less as its wind rises, keeping its swell.
  * A few ALU a pixel, desktop water only (surface.ts); phones draw mobileSea.ts.
  */
-import { cos, float, sin, smoothstep, vec2 } from 'three/tsl'
+import { Fn, cos, float, sin, smoothstep, vec2 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,6 +51,9 @@ export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
  */
 export function capillarySlope(xz: N, wind: N, time: N, footprint: N, calm: N, gain: N,
   octaves: readonly CapillaryOctave[] = CAPILLARY_OCTAVES): N {
+  // Inside Fn: toVar and addAssign need a stack, and a caller may build this outside one
+  // (surface.ts at material setup logged "No stack defined for assign operation").
+  return Fn(() => {
   const out = vec2(0).toVar()
   for (const { wavelength, slope, turn } of octaves) {
     const c = Math.cos(turn), s = Math.sin(turn)
@@ -67,4 +70,5 @@ export function capillarySlope(xz: N, wind: N, time: N, footprint: N, calm: N, g
     out.addAssign(dir.mul(cos(phase).mul(slope).mul(resolved)))
   }
   return out.mul(calm).mul(gain)
+  })()
 }
