@@ -7,7 +7,9 @@
  *     `crystalAttr = (heightAlongSpire, facetVar, isCollar, 0)`) and shared material inside
  *     `Caverns.ts` via a single-instance `THREE.InstancedMesh` so GPU pipeline count stays fixed.
  *   - Four deterministic seed-selected sanctum motifs:
- *       1. `tide-ring`       : half-submerged ancient crystalline tide-ring altar with floating heart-prism
+ *       1. `glow-worm-sky`   : luminous silk threads and glowing constellation beads draped across the vaulted
+ *                              roof, reflecting in the dark tide water, dimming under headlights and blooming
+ *                              when lamps turn off (#724)
  *       2. `prismatic-geode` : giant split volcanic geode shell erupting with a 2-tier cathedral crystal crown
  *       3. `pearl-basin`     : terraced travertine tide-pool rings cradling a luminous central mother-of-pearl
  *                              orb and 7 orbiting tidal pearls
@@ -21,6 +23,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { freezeMatrix } from '../../staticMatrix'
 import { rng } from '../noise'
 import {
+  CLEAR_LANE_TOP,
   TURN_ROOM_RADIUS,
   besideTurnRoom,
   type CavernPlacement,
@@ -30,15 +33,16 @@ import {
   hasChamber,
   toWorld,
 } from './cavernShape'
+import type { CavernVolume } from './cavernVolume'
 import { isCoastalGrotto, isSeaCavern } from './seaCaveLayout'
 
 /** Plan radius (m) of a sanctum's footprint, its plinth and glow fins, with a margin. */
 const EGG_FOOTPRINT = 3.4
 
-export type GrottoEggMotif = 'tide-ring' | 'prismatic-geode' | 'pearl-basin' | 'ancient-cairn'
+export type GrottoEggMotif = 'glow-worm-sky' | 'prismatic-geode' | 'pearl-basin' | 'ancient-cairn'
 
 export const GROTTO_EGG_MOTIFS: readonly GrottoEggMotif[] = [
-  'tide-ring',
+  'glow-worm-sky',
   'prismatic-geode',
   'pearl-basin',
   'ancient-cairn',
@@ -70,8 +74,16 @@ export interface GrottoEasterEggPlacement {
   seed: number
 }
 
-const MOTIF_GLOW_HEX: Record<GrottoEggMotif, readonly number[]> = {
-  'tide-ring': [0x42f0d8, 0x5ce6ff, 0x4ef0b2],
+/** Living bioluminescent linear RGB palette for Glow-Worm Sky constellations (#724). */
+const GLOW_WORM_LIGHTS: readonly [number, number, number][] = [
+  [0.25, 0.9, 0.78],
+  [1.0, 0.72, 0.36],
+  [0.62, 0.52, 1.0],
+  [1.0, 0.56, 0.66],
+  [0.6, 0.95, 0.42],
+]
+
+const MOTIF_GLOW_HEX: Record<Exclude<GrottoEggMotif, 'glow-worm-sky'>, readonly number[]> = {
   'prismatic-geode': [0x9b7cff, 0x46e8d4, 0xf27ca0],
   'pearl-basin': [0xa6f7ec, 0x8ad8ff, 0xffe4a8],
   'ancient-cairn': [0xffcf6e, 0x56e4d8, 0xc49eff],
@@ -128,9 +140,14 @@ export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPla
       -deepPocket.dirS * c.dirZ - deepPocket.dirT * c.dirX)
     : Math.atan2(-c.dirX, -c.dirZ) + sideSign * 0.35
 
-  const palette = MOTIF_GLOW_HEX[motif]
-  const hex = palette[(seed >>> 9) % palette.length]
-  const col = new THREE.Color(hex)
+  const glowColor: [number, number, number] = motif === 'glow-worm-sky'
+    ? [...GLOW_WORM_LIGHTS[(seed >>> 7) % GLOW_WORM_LIGHTS.length]]
+    : (() => {
+        const palette = MOTIF_GLOW_HEX[motif]
+        const hex = palette[(seed >>> 9) % palette.length]
+        const col = new THREE.Color(hex)
+        return [col.r, col.g, col.b]
+      })()
 
   return {
     motif,
@@ -146,7 +163,7 @@ export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPla
     plinthHeight,
     maxHeight,
     footprintRadius: motif === 'pearl-basin' ? 3.2 : 2.6,
-    glowColor: [col.r, col.g, col.b],
+    glowColor,
     seed,
   }
 }
@@ -372,45 +389,225 @@ function createEggBuilder(): MeshBuilder {
 }
 
 /**
+ * Build Glow-Worm Sky geometry in egg-local coordinates (`y = 0` at `egg.localY`), strictly matching
+ * the shared `cavern-crystals` vertex layout (`crystalAttr = (amount, phase, isSilk, 1)`).
+ *
+ * When `rock` is supplied (every live cavern), each silk thread raycasts straight up against the
+ * carved vaulted roof so every strand anchors cleanly into the rock ceiling; without `rock`
+ * (standalone unit tests), threads anchor to a smooth vaulted dome strictly below `egg.maxHeight`.
+ * Every thread hangs strictly above both the drive-clearance envelope and the tide waterline, with
+ * smooth shared vertex normals on beads and 360-degree double-sided silk ribbons (<= 4,900 tris).
+ */
+function buildGlowWormSkyGeometry(
+  egg: GrottoEasterEggPlacement,
+  rock?: CavernVolume['rock'] | null,
+): THREE.BufferGeometry {
+  const pos: number[] = []
+  const nor: number[] = []
+  const col: number[] = []
+  const attr: number[] = []
+  const idx: number[] = []
+
+  const cosY = Math.cos(egg.yaw)
+  const sinY = Math.sin(egg.yaw)
+
+  // Pre-filter ceiling triangles within the constellation canopy footprint once so 70+ vertical
+  // raycasts complete in < 0.5 ms instead of scanning the entire cavern mesh per thread.
+  const roofTris: number[] = []
+  if (rock) {
+    const P = rock.positions
+    const I = rock.indices
+    const minX = egg.localX - 11.5
+    const maxX = egg.localX + 11.5
+    const minZ = egg.localZ - 11.5
+    const maxZ = egg.localZ + 11.5
+    const minY = egg.localY + 0.5
+    for (let i = 0; i < I.length; i += 3) {
+      const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3
+      const ax = P[a], ay = P[a + 1], az = P[a + 2]
+      const bx = P[b], by = P[b + 1], bz = P[b + 2]
+      const cx = P[c], cy = P[c + 1], cz = P[c + 2]
+      if (Math.max(ay, by, cy) <= minY) continue
+      if (Math.max(ax, bx, cx) < minX || Math.min(ax, bx, cx) > maxX) continue
+      if (Math.max(az, bz, cz) < minZ || Math.min(az, bz, cz) > maxZ) continue
+      roofTris.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+    }
+  }
+
+  const roofAboveCavern = (wx: number, wy: number, wz: number): number | null => {
+    let best = Infinity
+    for (let i = 0; i < roofTris.length; i += 9) {
+      const ax = roofTris[i], ay = roofTris[i + 1], az = roofTris[i + 2]
+      const bx = roofTris[i + 3], by = roofTris[i + 4], bz = roofTris[i + 5]
+      const cx = roofTris[i + 6], cy = roofTris[i + 7], cz = roofTris[i + 8]
+      const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+      if (Math.abs(d) < 1e-9) continue
+      const l1 = ((bz - cz) * (wx - cx) + (cx - bx) * (wz - cz)) / d
+      if (l1 < 0) continue
+      const l2 = ((cz - az) * (wx - cx) + (ax - cx) * (wz - cz)) / d
+      if (l2 < 0 || l1 + l2 > 1) continue
+      const h = l1 * ay + l2 * by + (1 - l1 - l2) * cy
+      if (h > wy && h < best) best = h
+    }
+    return best < Infinity ? best : null
+  }
+
+  const pushVert = (
+    x: number, y: number, z: number,
+    nx: number, ny: number, nz: number,
+    r: number, g: number, b: number,
+    amount: number, phase: number, isSilk: number,
+  ): number => {
+    const id = pos.length / 3
+    pos.push(x, y, z)
+    nor.push(nx, ny, nz)
+    col.push(r, g, b)
+    attr.push(amount, phase, isSilk, 1)
+    return id
+  }
+
+  // Smooth shared-normal sphere bead (3 interior rings x 8 segments + north/south poles = 48 tris).
+  const addBead = (cx: number, cy: number, cz: number, radius: number, amount: number, phase: number) => {
+    const segs = 8
+    const rings = 3
+    const south = pushVert(cx, cy - radius, cz, 0, -1, 0, 1, 1, 1, amount, phase, 0)
+    const ringBase = pos.length / 3
+    for (let r = 1; r <= rings; r++) {
+      const phi = (r / (rings + 1)) * Math.PI
+      const sp = Math.sin(phi)
+      const cp = -Math.cos(phi)
+      for (let s = 0; s < segs; s++) {
+        const theta = (s / segs) * Math.PI * 2
+        const nx = Math.cos(theta) * sp
+        const nz = Math.sin(theta) * sp
+        pushVert(cx + nx * radius, cy + cp * radius, cz + nz * radius, nx, cp, nz, 1, 1, 1, amount, phase, 0)
+      }
+    }
+    const north = pushVert(cx, cy + radius, cz, 0, 1, 0, 1, 1, 1, amount, phase, 0)
+    for (let s = 0; s < segs; s++) {
+      const sn = (s + 1) % segs
+      idx.push(south, ringBase + s, ringBase + sn)
+    }
+    for (let r = 0; r < rings - 1; r++) {
+      const a0 = ringBase + r * segs
+      const b0 = a0 + segs
+      for (let s = 0; s < segs; s++) {
+        const sn = (s + 1) % segs
+        idx.push(a0 + s, b0 + sn, a0 + sn, a0 + s, b0 + s, b0 + sn)
+      }
+    }
+    const topRing = ringBase + (rings - 1) * segs
+    for (let s = 0; s < segs; s++) {
+      const sn = (s + 1) % segs
+      idx.push(topRing + s, north, topRing + sn)
+    }
+  }
+
+  // Double-sided silk ribbon quad so delicate threads remain crisp from 360 degrees.
+  const addSilkRibbon = (
+    sx: number, topY: number, botY: number, sz: number,
+    ox: number, oz: number, nx: number, nz: number, phase: number,
+  ) => {
+    const sr = 0.6, sg = 0.62, sb = 0.6
+    // Front face
+    const f0 = pushVert(sx - ox, topY, sz - oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
+    const f1 = pushVert(sx + ox, topY, sz + oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
+    const f2 = pushVert(sx - ox, botY, sz - oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
+    const f3 = pushVert(sx + ox, botY, sz + oz, nx, 0, nz, sr, sg, sb, 0.08, phase, 1)
+    idx.push(f0, f2, f1, f1, f2, f3)
+    // Back face
+    const b0 = pushVert(sx - ox, topY, sz - oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
+    const b1 = pushVert(sx + ox, topY, sz + oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
+    const b2 = pushVert(sx - ox, botY, sz - oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
+    const b3 = pushVert(sx + ox, botY, sz + oz, -nx, 0, -nz, sr, sg, sb, 0.08, phase, 1)
+    idx.push(b0, b1, b2, b1, b3, b2)
+  }
+
+  const rand = rng(egg.seed ^ 0x9105)
+  const driveFloorClear = Math.max(3.6, CLEAR_LANE_TOP + 0.45)
+  // Coastal tide-grottos (crown above sea level y = 0) keep every silk strand strictly in the dry
+  // air dome above the waterline (1.2 m), rejecting low submerged wall hits; deep submarine caves
+  // (entire chamber below sea level) hang cleanly above the floor drive-clearance envelope.
+  const waterlineClear = egg.localY + egg.maxHeight > 0.5 ? 1.2 : -Infinity
+
+  const hang = (sx: number, sz: number, bright: number) => {
+    let roofCavernY: number | null
+    if (rock) {
+      // Transform egg-local (sx, 0.5, sz) to cavern-local matching createGrottoEasterEggMesh's yaw rotation.
+      const cx = egg.localX + cosY * sx + sinY * sz
+      const cz = egg.localZ - sinY * sx + cosY * sz
+      roofCavernY = roofAboveCavern(cx, egg.localY + 0.5, cz)
+    } else {
+      const rSq = sx * sx + sz * sz
+      const domeY = egg.maxHeight - 0.04 * rSq
+      roofCavernY = domeY > driveFloorClear + 0.35 ? egg.localY + domeY - 0.05 : null
+    }
+    if (roofCavernY === null) return
+
+    const drop = 0.25 + rand() * 1.1
+    const bottomCavernY = Math.max(roofCavernY - drop, egg.localY + driveFloorClear, waterlineClear)
+    if (bottomCavernY >= roofCavernY - 0.1) return
+
+    const topLocalY = roofCavernY + (rock ? 0.05 : 0) - egg.localY
+    const botLocalY = bottomCavernY - egg.localY
+    const phase = rand()
+    const beadRadius = 0.03 + rand() * 0.025
+
+    // Two crossed double-sided ribbons of luminous silk with a glowing bead on the end.
+    addSilkRibbon(sx, topLocalY, botLocalY, sz, 0.004, 0, 0, 1, phase)
+    addSilkRibbon(sx, topLocalY, botLocalY, sz, 0, 0.004, 1, 0, phase)
+    addBead(sx, botLocalY, sz, beadRadius, bright, phase)
+  }
+
+  // Six constellations: winding chains of bright beads across the vault, plus a faint star scatter.
+  for (let k = 0; k < 6; k++) {
+    let x = (rand() - 0.5) * 9
+    let z = (rand() - 0.5) * 9
+    const n = 4 + Math.floor(rand() * 4)
+    let dir = rand() * Math.PI * 2
+    for (let i = 0; i < n; i++) {
+      hang(x, z, 1)
+      dir += (rand() - 0.5) * 1.6
+      const step = 0.45 + rand() * 0.5
+      x += Math.cos(dir) * step
+      z += Math.sin(dir) * step
+    }
+  }
+  for (let i = 0; i < 45; i++) {
+    hang((rand() - 0.5) * 11, (rand() - 0.5) * 11, 0.35 + rand() * 0.3)
+  }
+
+  const g = new THREE.BufferGeometry()
+  g.name = `grotto-easter-egg-${egg.motif}`
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3))
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3))
+  g.setAttribute('crystalAttr', new THREE.BufferAttribute(new Float32Array(attr), 4))
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array(idx), 1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  return g
+}
+
+/**
  * Build the procedural sanctum geometry in local coordinates (`y = 0` at the carved chamber floor),
  * strictly matching the `cavern-crystals` vertex attribute schema.
  */
-export function buildGrottoEasterEggGeometry(egg: GrottoEasterEggPlacement): THREE.BufferGeometry {
+export function buildGrottoEasterEggGeometry(
+  egg: GrottoEasterEggPlacement,
+  rock?: CavernVolume['rock'] | null,
+): THREE.BufferGeometry {
+  if (egg.motif === 'glow-worm-sky') {
+    return buildGlowWormSkyGeometry(egg, rock)
+  }
+
   const b = createEggBuilder()
   const rand = rng(egg.seed)
   const plinth = egg.plinthHeight
   const head = Math.max(2.0, egg.maxHeight - plinth)
   const sR = 0.13, sG = 0.14, sB = 0.16
 
-  if (egg.motif === 'tide-ring') {
-    // Stepped octagonal basalt altar plinth rising cleanly through the grotto waterline.
-    b.addPrism(0, -0.35, 0, 0, 1, 0, plinth * 0.55 + 0.35, 2.5, 2.05, 8, sR, sG, sB, true, false, 0.2)
-    b.addPrism(0, plinth * 0.52, 0, 0, 1, 0, plinth * 0.48, 1.95, 1.55, 8, sR * 1.15, sG * 1.15, sB * 1.18, true, false, 0.6)
-    // Four tilted rune-carved basalt obelisk fins framing the dais.
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.35
-      const ca = Math.cos(a), sa = Math.sin(a)
-      b.addPrism(
-        ca * 1.55, plinth * 0.72, sa * 1.55,
-        ca * 0.22, 0.97, sa * 0.22,
-        Math.min(head * 0.68, 2.3), 0.28, 0.10, 5, sR * 1.25, sG * 1.25, sB * 1.3, true, true, a,
-      )
-    }
-    // Tilted glowing crystalline celestial tide-ring + suspended faceted heart diamond.
-    const ringR = Math.min(1.65, head * 0.44)
-    const ringY = plinth + ringR + 0.25
-    b.addTorusRing(0, ringY, 0, ringR, 0.19, 14, 6, 1.28, 0.22, 1.0, 1.0, 1.0, false)
-    b.addOctaSphere(0, ringY, 0, 0.44, 0.72, 0.44, 1.12, 1.12, 1.12, false, 0.96)
-    // Flanking miniature crystal candles around the dais lip.
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.1
-      b.addPrism(
-        Math.cos(a) * 1.2, plinth - 0.05, Math.sin(a) * 1.2,
-        Math.cos(a) * 0.18, 0.98, Math.sin(a) * 0.18,
-        0.55 + rand() * 0.45, 0.10, 0.06, 6, 0.95, 1.0, 1.05, false, true, a,
-      )
-    }
-  } else if (egg.motif === 'prismatic-geode') {
+  if (egg.motif === 'prismatic-geode') {
     // Cracked hemispherical volcanic basalt geode bowl resting on the sanctum floor.
     b.addPrism(0, -0.35, 0, 0, 1, 0, plinth + 0.35, 2.45, 2.1, 9, sR, sG, sB, true, false, 0.1)
     // Outer fractured basalt rind petals cradling the crystal cathedral crown.
@@ -521,8 +718,9 @@ export function createGrottoEasterEggMesh(
   wx: number,
   wz: number,
   visible: boolean,
+  rock?: CavernVolume['rock'] | null,
 ): THREE.InstancedMesh {
-  const geo = buildGrottoEasterEggGeometry(egg)
+  const geo = buildGrottoEasterEggGeometry(egg, rock)
   const mesh = new THREE.InstancedMesh(geo, material, 1)
   mesh.name = `grotto-egg-${egg.motif}`
   mesh.userData.isSeaCave = true

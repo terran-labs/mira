@@ -760,7 +760,7 @@ export class Caverns implements System {
     const eggSpec = grottoEasterEggPlacement(entry.placement)
     if (eggSpec) {
       if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
-      const eggMesh = createGrottoEasterEggMesh(eggSpec, this.crystalMat, wx, wz, !this.lazyNear)
+      const eggMesh = createGrottoEasterEggMesh(eggSpec, this.crystalMat, wx, wz, !this.lazyNear, volume.rock)
       this.group.add(eggMesh)
       entry.easterEgg = eggMesh
       entry.unregisterEggSkip = registerPrePassSkip(this.scene, eggMesh)
