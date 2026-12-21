@@ -30,6 +30,8 @@ export interface FloraPlant {
   /** Pose the drawing: its tilt about the root, and the same as a lean (x, z radians) for a drawing that bends itself. */
   draw(tilt: THREE.Quaternion, lean?: Readonly<{ x: number; z: number }>): void
   visible(): boolean
+  /** Optional edge-triggered callback when a vehicle body first makes physical contact with this plant. */
+  onContact?: (body: RAPIER.RigidBody) => void
 }
 interface Active {
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
@@ -628,6 +630,7 @@ export class SpringFlora {
           }
         }
         if (touching) {
+          if (!wasTouching) plant.onContact?.(b)
           if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
           if (speed > 0.1) {
             if (bodyMass < 0) bodyMass = b.mass()

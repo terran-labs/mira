@@ -663,6 +663,8 @@ export class ProceduralTerrain implements Terrain {
         this.seabed.interact(otherBodies[i], dt)
         this.benthic.interact(otherBodies[i], dt)
       }
+    } else {
+      this.grottos.checkColliderContacts(f.player.body, otherBodies)
     }
     otherBodies.length = 0
   }
