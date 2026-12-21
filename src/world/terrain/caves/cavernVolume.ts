@@ -27,7 +27,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
-import { fieldGradient, surfaceNets } from './surfaceNets'
+import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -312,37 +312,63 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   return { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit }
 }
 
-export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolume {
-  const start = performance.now()
+export interface CavernVolumeStepper {
+  /** Advance volume construction up to `budgetMs` ms; returns the completed `CavernVolume` when done, else null. */
+  step(budgetMs: number): CavernVolume | null
+  /** Finish all remaining stages synchronously and return the completed `CavernVolume`. */
+  finish(): CavernVolume
+}
+
+/**
+ * Incremental builder for `buildCavernVolume`, sharing 100% of the exact same math so sliced
+ * non-urgent builds produce bit-identical meshes and Rapier colliders while capping per-frame
+ * main-thread work (#408).
+ */
+export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolumeStepper {
   const cell = data.cell, half = data.size / 2
   const g = c.ground
-  const local = { s: 0, t: 0 }, world = { x: 0, z: 0 }
+  const world = { x: 0, z: 0 }
   const heightBefore = (x: number, z: number) => samplePatch(g, g.heights, cell, half, x, z, true)
-  const patchAo = bakePatchCavityAo(data, g)
-  const aoBefore = (x: number, z: number) => samplePatch(g, patchAo, cell, half, x, z, false)
 
-  // --- The terrain's own vertex normals for the uncarved ground, as mesh.ts computes them ----
+  let totalMs = 0
+  let stage: 0 | 1 | 2 | 3 | 4 | 5 = 0
+  let result: CavernVolume | null = null
+
+  // Populated in stage 0
+  let patchAo!: Float32Array
+  let groundNormals!: Float32Array
+  let endS = 0, s0 = 0, s1 = 0, t0 = 0, t1 = 0, maxCavityH = 0, y0 = 0, yTop = 0, limit = 0
+  let pv!: Float32Array, ps!: Float32Array, pt!: Float32Array, covered!: Uint8Array
+  let cellsX = 0, cellsZ = 0
+  let nx = 0, ny = 0, nz = 0
+  let field!: Float32Array
+  let kCursor = 0
+
+  // Populated in stage 2
+  let netStepper: SurfaceNetsStepper | null = null
+  let net!: NetMesh
+
+  // Populated in stage 3
+  let count = 0
+  let vPos!: Float32Array, vNor!: Float32Array
+  let vVol!: Float32Array, vSkin!: Float32Array, vOcc!: Float32Array, vAo!: Float32Array, vFill!: Float32Array, vMouth!: Float32Array, vGlow!: Float32Array
+  let under!: Uint8Array, floorVertex!: Uint8Array
+  let vCursor = 0
+
   const gNx = g.nx, gNz = g.nz
   const invCell = 1 / cell, inv2Cell = 0.5 * invCell
   const nxM1 = gNx - 1, nzM1 = gNz - 1
-  const groundNormals = new Float32Array(gNx * gNz * 3)
-  for (let iz = 0; iz < gNz; iz++) {
-    const scaleZ = iz > 0 && iz < nzM1 ? inv2Cell : invCell
-    const rowOff = iz * gNx
-    const dOff = iz > 0 ? -gNx : 0, uOff = iz < nzM1 ? gNx : 0
-    for (let ix = 0; ix < gNx; ix++) {
-      const i = rowOff + ix, i3 = i * 3
-      const l = g.heights[ix > 0 ? i - 1 : i], r = g.heights[ix < nxM1 ? i + 1 : i]
-      const d = g.heights[i + dOff], u = g.heights[i + uOff]
-      const dx = (r - l) * (ix > 0 && ix < nxM1 ? inv2Cell : invCell)
-      const dz = (u - d) * scaleZ
-      const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
-      groundNormals[i3] = -dx * inv
-      groundNormals[i3 + 1] = inv
-      groundNormals[i3 + 2] = -dz * inv
-    }
-  }
   const maxGx = gNx - 1.0001, maxGz = gNz - 1.0001, gRow3 = gNx * 3
+  const patchCount = gNx * gNz
+  const liftedFloor = hasLiftedRockFloor(c)
+  const sample: RockSample = { value: 0, skin: 0 }
+  const fastSkipPlan = VOLUME_MARGIN + 3
+  const isOutlet = isSpringOutlet(c)
+  const isVolcano = isVolcanoChamber(c)
+  const volcanicGlow = c.volcanicGlow ?? (isVolcano ? 0.85 : 0)
+  const grad = { x: 0, y: 0, z: 0 }, nb = { x: 0, y: 0, z: 0 }
+
+  const aoBefore = (x: number, z: number) => samplePatch(g, patchAo, cell, half, x, z, false)
   const normalBefore = (x: number, z: number, out: { x: number; y: number; z: number }) => {
     let gx = (x + half) * invCell - g.ix0, gz = (z + half) * invCell - g.iz0
     gx = gx < 0 ? 0 : gx > maxGx ? maxGx : gx
@@ -360,296 +386,362 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     out.z = a2 + (b2 - a2) * fz
     return out
   }
-
-  // --- The meshed volume's box, and which grid cells of the hill it draws (cavernGroundPlan) --
-  const { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit } = cavernGroundPlan(data, c)
-  const patchCount = gNx * gNz
-  const liftedFloor = hasLiftedRockFloor(c)
-  /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
     return 2.5 * (1 - smoothstep(0, 3, edge))
   }
-  /** The hill's surface at (s, t) as the field takes it: sunk at the box's sides and on open ground. */
   const fieldGround = (s: number, t: number, before: number) => before - Math.max(
     boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, planDistance(c, s, t)))
-
-  const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
   const coveredAt = (x: number, z: number): boolean => {
     const ix = Math.floor((x + half) * invCell) - g.ix0, iz = Math.floor((z + half) * invCell) - g.iz0
     return ix >= 0 && iz >= 0 && ix < cellsX && iz < cellsZ && covered[iz * cellsX + ix] === 1
   }
 
-  // --- Sample the rock field and mesh it -----------------------------------------------------
-  const field = new Float32Array(nx * ny * nz)
-  const sample: RockSample = { value: 0, skin: 0 }
-  const sliceStride = ny * nx
-  const fastSkipPlan = VOLUME_MARGIN + 3
-  for (let k = 0; k < nz; k++) {
-    const t = t0 + k * voxel
-    const kBase = k * sliceStride
-    for (let i = 0; i < nx; i++) {
-      const s = s0 + i * voxel
-      toWorld(c, s, t, world)
-      const before = heightBefore(world.x, world.z)
-      const pd = planDistance(c, s, t)
-      const ground = before - Math.max(
-        boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
-      // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
-      if (pd > fastSkipPlan) {
-        for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
-        continue
-      }
-      rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
-    }
-  }
-  const net = surfaceNets(field, nx, ny, nz)
-
-  // --- Vertices of the meshed volume ---------------------------------------------------------
-  const count = net.positions.length / 3
-  const vPos = new Float32Array(count * 3), vNor = new Float32Array(count * 3)
-  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count), vAo = new Float32Array(count), vFill = new Float32Array(count), vMouth = new Float32Array(count), vGlow = new Float32Array(count)
-  /** 1 for a vertex nobody can see or touch: the cavity's bottom under the driven floor, or skin under the grid. */
-  const under = new Uint8Array(count)
-  /** 1 for a vertex of the rock's floor inside: drawn, but not collided with (the heightfield is the floor). */
-  const floorVertex = new Uint8Array(count)
-  const isOutlet = isSpringOutlet(c)
-  const isVolcano = isVolcanoChamber(c)
-  const volcanicGlow = c.volcanicGlow ?? (isVolcano ? 0.85 : 0)
-  const maxVaultH = maxCavityH + 2.5
-  const grad = { x: 0, y: 0, z: 0 }, nb = { x: 0, y: 0, z: 0 }
-  for (let v = 0; v < count; v++) {
-    const v3 = v * 3
-    const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
-    const s = s0 + gx * voxel, t = t0 + gz * voxel
-    let y = y0 + gy * voxel
-    toWorld(c, s, t, world)
-    const original = heightBefore(world.x, world.z)
-    const ground = fieldGround(s, t, original)
-    const hillSkin = rockField(c, s, t, y, ground, sample).skin
-    const distIn = c.through && c.exitPortal !== undefined
-      ? Math.min(s - c.portal, c.exitPortal - s)
-      : s - c.portal
-    let skin = hillSkin
-    let onFloor = false, underFloor = false
-    const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
-    const floorY = floorAt(c, sc)
-    if (hillSkin < 0.5) {
-      const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
-      const belowFloor = y < floorY - 0.45
-      if (nearFloor || belowFloor) {
-        const pd = planDistance(c, s, t)
-        if (nearFloor && pd < 0) {
-          floorVertex[v] = 1
-          if (liftedFloor) {
-            onFloor = true
-            skin = 0
+  const step = (budgetMs: number): CavernVolume | null => {
+    if (result) return result
+    const sliceStart = performance.now()
+    const deadline = budgetMs === Infinity ? Infinity : sliceStart + budgetMs
+    try {
+      if (stage === 0) {
+        patchAo = bakePatchCavityAo(data, g)
+        groundNormals = new Float32Array(gNx * gNz * 3)
+        for (let iz = 0; iz < gNz; iz++) {
+          const scaleZ = iz > 0 && iz < nzM1 ? inv2Cell : invCell
+          const rowOff = iz * gNx
+          const dOff = iz > 0 ? -gNx : 0, uOff = iz < nzM1 ? gNx : 0
+          for (let ix = 0; ix < gNx; ix++) {
+            const i = rowOff + ix, i3 = i * 3
+            const l = g.heights[ix > 0 ? i - 1 : i], r = g.heights[ix < nxM1 ? i + 1 : i]
+            const d = g.heights[i + dOff], u = g.heights[i + uOff]
+            const dx = (r - l) * (ix > 0 && ix < nxM1 ? inv2Cell : invCell)
+            const dz = (u - d) * scaleZ
+            const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
+            groundNormals[i3] = -dx * inv
+            groundNormals[i3 + 1] = inv
+            groundNormals[i3 + 2] = -dz * inv
           }
-        } else if (belowFloor && pd < 2.5) {
-          underFloor = true
         }
+        const plan = cavernGroundPlan(data, c)
+        endS = plan.endS; s0 = plan.s0; s1 = plan.s1; t0 = plan.t0; t1 = plan.t1
+        maxCavityH = plan.maxCavityH; y0 = plan.y0; yTop = plan.yTop
+        pv = plan.pv; ps = plan.ps; pt = plan.pt; cellsX = plan.cellsX; cellsZ = plan.cellsZ
+        covered = plan.covered; limit = plan.limit
+        nx = Math.ceil((s1 - s0) / voxel) + 1
+        ny = Math.ceil((yTop - y0) / voxel) + 1
+        nz = Math.ceil((t1 - t0) / voxel) + 1
+        field = new Float32Array(nx * ny * nz)
+        kCursor = 0
+        stage = 1
+        if (deadline !== Infinity && performance.now() >= deadline) return null
       }
-    } else if (distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
-      // Outside a steep portal, drop the sunk openGroundSink vertical skirt below the floor
-      // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
-      underFloor = true
-    }
-    fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
-    // Out of the rock, turned from the cavern's frame into the world's.
-    let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
-    if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
-      normalBefore(world.x, world.z, nb)
-      const aligned = nX * nb.x + nY * nb.y + nZ * nb.z
-      const surfaceFade = isOutlet && !onFloor && !underFloor
-        ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
-        : 0
-      // At the opening's exterior, rock keeps the cliff's band and snow colour even where
-      // the lip bends sharply enough for its own normal to be visible.
-      skin = Math.max(skin, surfaceFade)
-      const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
-      nX += (nb.x - nX) * normalBlend; nY += (nb.y - nY) * normalBlend; nZ += (nb.z - nZ) * normalBlend
-      const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
-      nX *= invL; nY *= invL; nZ *= invL
-    }
-    // Where the rock is the hill it is put exactly on the hill: the heightfield's own surface.
-    if (hillSkin > 0.999) {
-      const skinY = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
-      // The sampled cliff can change by several metres across one voxel. Keep
-      // steep outlet skin vertices near their field intersections at the throat.
-      const delta = skinY - y
-      y += isOutlet ? Math.max(-voxel, Math.min(voxel, delta)) : delta
-    }
-    if (onFloor && c.magmaPool) {
-      y -= magmaBasinDrop(c, world.x, world.z)
-    }
-    vPos[v3] = world.x - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = world.z - c.centreZ
-    vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
-    const rawVol = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
-    vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
-    vSkin[v] = skin
-    vAo[v] = aoBefore(world.x, world.z)
-    // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
-    // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
-    const depth = c.shelter ? smoothstep(-2, Math.max(4, (c.length - c.portal) * 0.6), distIn) : smoothstep(-3, 16, distIn)
-    const darkest = c.shelter ? 0.8 : 0.62
-    vOcc[v] = onFloor ? 1 - darkest * depth : 1 - darkest * depth * (1 - skin)
-    // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
-    // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
-    // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
-    // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
-    const skin32 = Math.fround(skin)
-    vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
-    // The mouth's sky reaches a little further out than the fill, onto each collar's rock, so both
-    // portal lips take the same colour as the rock inside; never the hill's skin (#644, #662).
-    vMouth[v] = smoothstep(-8, -2, distIn) * (1 - skin32)
-    if (volcanicGlow > 0 && skin < 0.5) {
-      const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
-      if (depthFactor > 0.001) {
-        // Light only from what a driver can see (#724): the floor's fissures glow near the magma pool
-        // and only faintly elsewhere, the pool glows and lights the rock round it, and that light falls off
-        // within a few metres of the pool and up the walls. Nothing glows evenly across a chamber,
-        // and a chamber with no pool has no light on its walls at all.
-        const mp = c.magmaPool
-        const poolLight = mp ? 1 - smoothstep(mp.radius * 0.7, mp.radius + 7, Math.hypot(world.x - mp.x, world.z - mp.z)) : 0
-        if (onFloor) {
-          const n1 = 1 - Math.abs(noise3(s * 0.21, 0.4, t * 0.21, c.seed + 7051))
-          const n2 = 1 - Math.abs(noise3(s * 0.48 + 7, 1.3, t * 0.48 - 5, c.seed + 7059))
-          const crack = Math.pow(Math.max(0, n1), 7) * 1.05 + Math.pow(Math.max(0, n2), 9) * 0.55
-          const hearth = mp ? 0.72 * (1 - smoothstep(mp.radius * 0.7, mp.radius + 4.5, Math.hypot(world.x - mp.x, world.z - mp.z))) : 0
-          // The glow is stored per vertex on a 1 m floor, which smears noise cracks into broad
-          // patches: bright only near a pool, faint embers elsewhere (#724 frames: the whole
-          // Volcanic 3 chamber floor read as one orange flood).
-          vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
-        } else if (poolLight > 0) {
-          const hAbove = Math.max(0, y - floorY)
-          const heightFade = 1 - smoothstep(0.4, Math.min(5, maxVaultH), hAbove)
-          vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * 0.55 * poolLight * heightFade)
+
+      if (stage === 1) {
+        const sliceStride = ny * nx
+        for (; kCursor < nz; kCursor++) {
+          const t = t0 + kCursor * voxel
+          const kBase = kCursor * sliceStride
+          for (let i = 0; i < nx; i++) {
+            const s = s0 + i * voxel
+            toWorld(c, s, t, world)
+            const before = heightBefore(world.x, world.z)
+            const pd = planDistance(c, s, t)
+            const ground = before - Math.max(
+              boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
+            // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
+            if (pd > fastSkipPlan) {
+              for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
+              continue
+            }
+            rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
+          }
+          if (deadline !== Infinity && performance.now() >= deadline) {
+            kCursor++
+            return null
+          }
         }
+        netStepper = createSurfaceNetsStepper(field, nx, ny, nz)
+        stage = 2
+        if (deadline !== Infinity && performance.now() >= deadline) return null
       }
-    }
-    if (underFloor) under[v] = 1
-    // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
-    else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
-      && coveredAt(world.x + 1.5, world.z - 1.5) && coveredAt(world.x - 1.5, world.z - 1.5)) under[v] = 1
-  }
 
-  // --- Split the volume's triangles: hill skin (terrain material) or rock, and drop the hidden bottom
-  const skinTris: number[] = [], rockTris: number[] = []
-  /** Rock triangles that are only looked at: the floor inside. Listed last, left out of the collider. */
-  const floorTris: number[] = []
-  for (let i = 0; i < net.indices.length; i += 3) {
-    const a = net.indices[i], b = net.indices[i + 1], d = net.indices[i + 2]
-    if (under[a] && under[b] && under[d]) continue
-    if (vSkin[a] > 0.999 && vSkin[b] > 0.999 && vSkin[d] > 0.999) skinTris.push(a, b, d)
-    else if (floorVertex[a] && floorVertex[b] && floorVertex[d]) floorTris.push(a, b, d)
-    else rockTris.push(a, b, d)
-  }
-  const solidRockIndices = rockTris.length
-  for (let i = 0; i < floorTris.length; i++) rockTris.push(floorTris[i])
-
-  // --- The grid part of the hill's surface ---------------------------------------------------
-  const gridIndex = new Int32Array(patchCount).fill(-1)
-  const gPos: number[] = [], gNor: number[] = [], gVol: number[] = [], gAo: number[] = [], gIdx: number[] = []
-  const gridVertex = (ix: number, iz: number): number => {
-    const i = iz * gNx + ix
-    if (gridIndex[i] >= 0) return gridIndex[i]
-    const x = -half + (g.ix0 + ix) * cell, z = -half + (g.iz0 + iz) * cell
-    // Dive under the terrain toward the edge: it was sunk less than this there, so they cross.
-    const sink = Math.max(2.5 * smoothstep(SKIN_DIVE, limit, pv[i]), openGroundSink(g.heights[i] - floorAt(c, ps[i])))
-    const i3 = i * 3
-    gPos.push(x - c.centreX, g.heights[i] - sink, z - c.centreZ)
-    gNor.push(groundNormals[i3], groundNormals[i3 + 1], groundNormals[i3 + 2])
-    gVol.push(g.volcanic[i])
-    gAo.push(patchAo[i])
-    return (gridIndex[i] = gPos.length / 3 - 1)
-  }
-  for (let iz = 0; iz < cellsZ; iz++) {
-    for (let ix = 0; ix < cellsX; ix++) {
-      if (!covered[iz * cellsX + ix]) continue
-      if (isOutlet) {
-        const i = iz * gNx + ix, whole = (iz + g.iz0) * data.resolution + ix + g.ix0
-        const nextRow = whole + data.resolution
-        const changed = Math.max(g.heights[i] - data.heights[whole], g.heights[i + 1] - data.heights[whole + 1],
-          g.heights[i + gNx] - data.heights[nextRow], g.heights[i + gNx + 1] - data.heights[nextRow + 1])
-        if (changed < UNDERLAP) continue
+      if (stage === 2) {
+        const remaining = deadline === Infinity ? Infinity : Math.max(0.25, deadline - performance.now())
+        const done = netStepper!.step(remaining)
+        if (!done) return null
+        net = done
+        netStepper = null
+        count = net.positions.length / 3
+        vPos = new Float32Array(count * 3); vNor = new Float32Array(count * 3)
+        vVol = new Float32Array(count); vSkin = new Float32Array(count); vOcc = new Float32Array(count)
+        vAo = new Float32Array(count); vFill = new Float32Array(count); vMouth = new Float32Array(count); vGlow = new Float32Array(count)
+        under = new Uint8Array(count)
+        floorVertex = new Uint8Array(count)
+        vCursor = 0
+        stage = 3
+        if (deadline !== Infinity && performance.now() >= deadline) return null
       }
-      const a = gridVertex(ix, iz), b = gridVertex(ix + 1, iz), d = gridVertex(ix, iz + 1), e = gridVertex(ix + 1, iz + 1)
-      // The terrain's and the collider's own split of a cell (mesh.ts, sampler.ts).
-      gIdx.push(a, d, b, b, d, e)
+
+      if (stage === 3) {
+        const maxVaultH = maxCavityH + 2.5
+        for (; vCursor < count; vCursor++) {
+          const v = vCursor
+          const v3 = v * 3
+          const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
+          const s = s0 + gx * voxel, t = t0 + gz * voxel
+          let y = y0 + gy * voxel
+          toWorld(c, s, t, world)
+          const original = heightBefore(world.x, world.z)
+          const ground = fieldGround(s, t, original)
+          const hillSkin = rockField(c, s, t, y, ground, sample).skin
+          const distIn = c.through && c.exitPortal !== undefined
+            ? Math.min(s - c.portal, c.exitPortal - s)
+            : s - c.portal
+          let skin = hillSkin
+          let onFloor = false, underFloor = false
+          const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
+          const floorY = floorAt(c, sc)
+          if (hillSkin < 0.5) {
+            const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
+            const belowFloor = y < floorY - 0.45
+            if (nearFloor || belowFloor) {
+              const pd = planDistance(c, s, t)
+              if (nearFloor && pd < 0) {
+                floorVertex[v] = 1
+                if (liftedFloor) {
+                  onFloor = true
+                  skin = 0
+                }
+              } else if (belowFloor && pd < 2.5) {
+                underFloor = true
+              }
+            }
+          } else if (distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
+            // Outside a steep portal, drop the sunk openGroundSink vertical skirt below the floor
+            // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
+            underFloor = true
+          }
+          fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
+          // Out of the rock, turned from the cavern's frame into the world's.
+          let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
+          if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
+            normalBefore(world.x, world.z, nb)
+            const aligned = nX * nb.x + nY * nb.y + nZ * nb.z
+            const surfaceFade = isOutlet && !onFloor && !underFloor
+              ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
+              : 0
+            // At the opening's exterior, rock keeps the cliff's band and snow colour even where
+            // the lip bends sharply enough for its own normal to be visible.
+            skin = Math.max(skin, surfaceFade)
+            const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
+            nX += (nb.x - nX) * normalBlend; nY += (nb.y - nY) * normalBlend; nZ += (nb.z - nZ) * normalBlend
+            const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
+            nX *= invL; nY *= invL; nZ *= invL
+          }
+          // Where the rock is the hill it is put exactly on the hill: the heightfield's own surface.
+          if (hillSkin > 0.999) {
+            const skinY = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
+            // The sampled cliff can change by several metres across one voxel. Keep
+            // steep outlet skin vertices near their field intersections at the throat.
+            const delta = skinY - y
+            y += isOutlet ? Math.max(-voxel, Math.min(voxel, delta)) : delta
+          }
+          if (onFloor && c.magmaPool) {
+            y -= magmaBasinDrop(c, world.x, world.z)
+          }
+          vPos[v3] = world.x - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = world.z - c.centreZ
+          vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
+          const rawVol = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
+          vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
+          vSkin[v] = skin
+          vAo[v] = aoBefore(world.x, world.z)
+          // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
+          // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
+          const depth = c.shelter ? smoothstep(-2, Math.max(4, (c.length - c.portal) * 0.6), distIn) : smoothstep(-3, 16, distIn)
+          const darkest = c.shelter ? 0.8 : 0.62
+          vOcc[v] = onFloor ? 1 - darkest * depth : 1 - darkest * depth * (1 - skin)
+          // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
+          // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
+          // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
+          // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
+          const skin32 = Math.fround(skin)
+          vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
+          // The mouth's sky reaches a little further out than the fill, onto each collar's rock, so both
+          // portal lips take the same colour as the rock inside; never the hill's skin (#644, #662).
+          vMouth[v] = smoothstep(-8, -2, distIn) * (1 - skin32)
+          if (volcanicGlow > 0 && skin < 0.5) {
+            const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
+            if (depthFactor > 0.001) {
+              // Light only from what a driver can see (#724): the floor's fissures glow near the magma pool
+              // and only faintly elsewhere, the pool glows and lights the rock round it, and that light falls off
+              // within a few metres of the pool and up the walls. Nothing glows evenly across a chamber,
+              // and a chamber with no pool has no light on its walls at all.
+              const mp = c.magmaPool
+              const poolLight = mp ? 1 - smoothstep(mp.radius * 0.7, mp.radius + 7, Math.hypot(world.x - mp.x, world.z - mp.z)) : 0
+              if (onFloor) {
+                const n1 = 1 - Math.abs(noise3(s * 0.21, 0.4, t * 0.21, c.seed + 7051))
+                const n2 = 1 - Math.abs(noise3(s * 0.48 + 7, 1.3, t * 0.48 - 5, c.seed + 7059))
+                const crack = Math.pow(Math.max(0, n1), 7) * 1.05 + Math.pow(Math.max(0, n2), 9) * 0.55
+                const hearth = mp ? 0.72 * (1 - smoothstep(mp.radius * 0.7, mp.radius + 4.5, Math.hypot(world.x - mp.x, world.z - mp.z))) : 0
+                // The glow is stored per vertex on a 1 m floor, which smears noise cracks into broad
+                // patches: bright only near a pool, faint embers elsewhere (#724 frames: the whole
+                // Volcanic 3 chamber floor read as one orange flood).
+                vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
+              } else if (poolLight > 0) {
+                const hAbove = Math.max(0, y - floorY)
+                const heightFade = 1 - smoothstep(0.4, Math.min(5, maxVaultH), hAbove)
+                vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * 0.55 * poolLight * heightFade)
+              }
+            }
+          }
+          if (underFloor) under[v] = 1
+          // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
+          else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
+            && coveredAt(world.x + 1.5, world.z - 1.5) && coveredAt(world.x - 1.5, world.z - 1.5)) under[v] = 1
+
+          if (deadline !== Infinity && (vCursor & 255) === 255 && performance.now() >= deadline) {
+            vCursor++
+            return null
+          }
+        }
+        stage = 4
+        if (deadline !== Infinity && performance.now() >= deadline) return null
+      }
+
+      if (stage === 4) {
+        // --- Split the volume's triangles: hill skin (terrain material) or rock, and drop the hidden bottom
+        const skinTris: number[] = [], rockTris: number[] = []
+        /** Rock triangles that are only looked at: the floor inside. Listed last, left out of the collider. */
+        const floorTris: number[] = []
+        for (let i = 0; i < net.indices.length; i += 3) {
+          const a = net.indices[i], b = net.indices[i + 1], d = net.indices[i + 2]
+          if (under[a] && under[b] && under[d]) continue
+          if (vSkin[a] > 0.999 && vSkin[b] > 0.999 && vSkin[d] > 0.999) skinTris.push(a, b, d)
+          else if (floorVertex[a] && floorVertex[b] && floorVertex[d]) floorTris.push(a, b, d)
+          else rockTris.push(a, b, d)
+        }
+        const solidRockIndices = rockTris.length
+        for (let i = 0; i < floorTris.length; i++) rockTris.push(floorTris[i])
+
+        // --- The grid part of the hill's surface ---------------------------------------------------
+        const gridIndex = new Int32Array(patchCount).fill(-1)
+        const gPos: number[] = [], gNor: number[] = [], gVol: number[] = [], gAo: number[] = [], gIdx: number[] = []
+        const gridVertex = (ix: number, iz: number): number => {
+          const i = iz * gNx + ix
+          if (gridIndex[i] >= 0) return gridIndex[i]
+          const x = -half + (g.ix0 + ix) * cell, z = -half + (g.iz0 + iz) * cell
+          // Dive under the terrain toward the edge: it was sunk less than this there, so they cross.
+          const sink = Math.max(2.5 * smoothstep(SKIN_DIVE, limit, pv[i]), openGroundSink(g.heights[i] - floorAt(c, ps[i])))
+          const i3 = i * 3
+          gPos.push(x - c.centreX, g.heights[i] - sink, z - c.centreZ)
+          gNor.push(groundNormals[i3], groundNormals[i3 + 1], groundNormals[i3 + 2])
+          gVol.push(g.volcanic[i])
+          gAo.push(patchAo[i])
+          return (gridIndex[i] = gPos.length / 3 - 1)
+        }
+        for (let iz = 0; iz < cellsZ; iz++) {
+          for (let ix = 0; ix < cellsX; ix++) {
+            if (!covered[iz * cellsX + ix]) continue
+            if (isOutlet) {
+              const i = iz * gNx + ix, whole = (iz + g.iz0) * data.resolution + ix + g.ix0
+              const nextRow = whole + data.resolution
+              const changed = Math.max(g.heights[i] - data.heights[whole], g.heights[i + 1] - data.heights[whole + 1],
+                g.heights[i + gNx] - data.heights[nextRow], g.heights[i + gNx + 1] - data.heights[nextRow + 1])
+              if (changed < UNDERLAP) continue
+            }
+            const a = gridVertex(ix, iz), b = gridVertex(ix + 1, iz), d = gridVertex(ix, iz + 1), e = gridVertex(ix + 1, iz + 1)
+            // The terrain's and the collider's own split of a cell (mesh.ts, sampler.ts).
+            gIdx.push(a, d, b, b, d, e)
+          }
+        }
+
+        // --- Assemble: ground = grid + meshed skin; rock = everything else -------------------------
+        const pack = (tris: number[]) => {
+          const remap = new Int32Array(count).fill(-1)
+          const order = new Int32Array(count)
+          let orderLen = 0
+          const indices = new Uint32Array(tris.length)
+          for (let i = 0; i < tris.length; i++) {
+            const v = tris[i]
+            let r = remap[v]
+            if (r < 0) { r = orderLen; remap[v] = r; order[orderLen++] = v }
+            indices[i] = r
+          }
+          return { order, orderLen, indices }
+        }
+        const skinPart = pack(skinTris), rockPart = pack(rockTris)
+
+        const gridCount = gPos.length / 3
+        const groundCount = gridCount + skinPart.orderLen
+        const ground: CavernGroundMesh = {
+          positions: new Float32Array(groundCount * 3), normals: new Float32Array(groundCount * 3),
+          volcanic: new Float32Array(groundCount), road: new Float32Array(groundCount).fill(ROAD_DIST_CAP),
+          ao: new Float32Array(groundCount),
+          indices: new Uint32Array(gIdx.length + skinPart.indices.length),
+        }
+        ground.positions.set(gPos); ground.normals.set(gNor); ground.volcanic.set(gVol); ground.ao.set(gAo)
+        ground.indices.set(gIdx)
+        for (let i = 0; i < skinPart.orderLen; i++) {
+          const v = skinPart.order[i], v3 = v * 3, o = gridCount + i, o3 = o * 3
+          ground.positions[o3] = vPos[v3]
+          ground.positions[o3 + 1] = vPos[v3 + 1]
+          ground.positions[o3 + 2] = vPos[v3 + 2]
+          ground.normals[o3] = vNor[v3]
+          ground.normals[o3 + 1] = vNor[v3 + 1]
+          ground.normals[o3 + 2] = vNor[v3 + 2]
+          ground.volcanic[o] = vVol[v]
+          ground.ao[o] = vAo[v]
+        }
+        for (let i = 0; i < skinPart.indices.length; i++) ground.indices[gIdx.length + i] = skinPart.indices[i] + gridCount
+
+        const rockCount = rockPart.orderLen
+        const rock: CavernRockMesh = {
+          positions: new Float32Array(rockCount * 3), normals: new Float32Array(rockCount * 3),
+          volcanic: new Float32Array(rockCount), skin: new Float32Array(rockCount), occlusion: new Float32Array(rockCount),
+          ao: new Float32Array(rockCount), fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount),
+          glow: new Float32Array(rockCount), indices: rockPart.indices,
+        }
+        for (let i = 0; i < rockCount; i++) {
+          const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
+          rock.positions[i3] = vPos[v3]
+          rock.positions[i3 + 1] = vPos[v3 + 1]
+          rock.positions[i3 + 2] = vPos[v3 + 2]
+          rock.normals[i3] = vNor[v3]
+          rock.normals[i3 + 1] = vNor[v3 + 1]
+          rock.normals[i3 + 2] = vNor[v3 + 2]
+          rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
+        }
+
+        // One triangle list for physics: the ground first, then the rock without its floor.
+        const vertices = new Float32Array((groundCount + rockCount) * 3)
+        vertices.set(ground.positions); vertices.set(rock.positions, groundCount * 3)
+        const indices = new Uint32Array(ground.indices.length + solidRockIndices)
+        indices.set(ground.indices)
+        for (let i = 0; i < solidRockIndices; i++) indices[ground.indices.length + i] = rock.indices[i] + groundCount
+
+        // Anything the field could not place is a bug in the field, not something to draw.
+        const assertFinite = (a: Float32Array) => {
+          for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('cavern volume: non-finite vertex')
+        }
+        assertFinite(ground.positions); assertFinite(ground.normals)
+        assertFinite(rock.positions); assertFinite(rock.normals); assertFinite(rock.glow)
+        stage = 5
+        result = { ground, rock, collider: { vertices, indices }, ms: totalMs + (performance.now() - sliceStart) }
+        return result
+      }
+      return result
+    } finally {
+      totalMs += performance.now() - sliceStart
     }
   }
 
-  // --- Assemble: ground = grid + meshed skin; rock = everything else -------------------------
-  const pack = (tris: number[]) => {
-    const remap = new Int32Array(count).fill(-1)
-    const order = new Int32Array(count)
-    let orderLen = 0
-    const indices = new Uint32Array(tris.length)
-    for (let i = 0; i < tris.length; i++) {
-      const v = tris[i]
-      let r = remap[v]
-      if (r < 0) { r = orderLen; remap[v] = r; order[orderLen++] = v }
-      indices[i] = r
-    }
-    return { order, orderLen, indices }
+  return {
+    step,
+    finish: () => step(Infinity)!,
   }
-  const skinPart = pack(skinTris), rockPart = pack(rockTris)
+}
 
-  const gridCount = gPos.length / 3
-  const groundCount = gridCount + skinPart.orderLen
-  const ground: CavernGroundMesh = {
-    positions: new Float32Array(groundCount * 3), normals: new Float32Array(groundCount * 3),
-    volcanic: new Float32Array(groundCount), road: new Float32Array(groundCount).fill(ROAD_DIST_CAP),
-    ao: new Float32Array(groundCount),
-    indices: new Uint32Array(gIdx.length + skinPart.indices.length),
-  }
-  ground.positions.set(gPos); ground.normals.set(gNor); ground.volcanic.set(gVol); ground.ao.set(gAo)
-  ground.indices.set(gIdx)
-  for (let i = 0; i < skinPart.orderLen; i++) {
-    const v = skinPart.order[i], v3 = v * 3, o = gridCount + i, o3 = o * 3
-    ground.positions[o3] = vPos[v3]
-    ground.positions[o3 + 1] = vPos[v3 + 1]
-    ground.positions[o3 + 2] = vPos[v3 + 2]
-    ground.normals[o3] = vNor[v3]
-    ground.normals[o3 + 1] = vNor[v3 + 1]
-    ground.normals[o3 + 2] = vNor[v3 + 2]
-    ground.volcanic[o] = vVol[v]
-    ground.ao[o] = vAo[v]
-  }
-  for (let i = 0; i < skinPart.indices.length; i++) ground.indices[gIdx.length + i] = skinPart.indices[i] + gridCount
-
-  const rockCount = rockPart.orderLen
-  const rock: CavernRockMesh = {
-    positions: new Float32Array(rockCount * 3), normals: new Float32Array(rockCount * 3),
-    volcanic: new Float32Array(rockCount), skin: new Float32Array(rockCount), occlusion: new Float32Array(rockCount),
-    ao: new Float32Array(rockCount), fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount),
-    glow: new Float32Array(rockCount), indices: rockPart.indices,
-  }
-  for (let i = 0; i < rockCount; i++) {
-    const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
-    rock.positions[i3] = vPos[v3]
-    rock.positions[i3 + 1] = vPos[v3 + 1]
-    rock.positions[i3 + 2] = vPos[v3 + 2]
-    rock.normals[i3] = vNor[v3]
-    rock.normals[i3 + 1] = vNor[v3 + 1]
-    rock.normals[i3 + 2] = vNor[v3 + 2]
-    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
-  }
-
-  // One triangle list for physics: the ground first, then the rock without its floor.
-  const vertices = new Float32Array((groundCount + rockCount) * 3)
-  vertices.set(ground.positions); vertices.set(rock.positions, groundCount * 3)
-  const indices = new Uint32Array(ground.indices.length + solidRockIndices)
-  indices.set(ground.indices)
-  for (let i = 0; i < solidRockIndices; i++) indices[ground.indices.length + i] = rock.indices[i] + groundCount
-
-  // Anything the field could not place is a bug in the field, not something to draw.
-  const assertFinite = (a: Float32Array) => {
-    for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('cavern volume: non-finite vertex')
-  }
-  assertFinite(ground.positions); assertFinite(ground.normals)
-  assertFinite(rock.positions); assertFinite(rock.normals); assertFinite(rock.glow)
-  return { ground, rock, collider: { vertices, indices }, ms: performance.now() - start }
+export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolume {
+  return createCavernVolumeStepper(data, c, voxel).finish()
 }
 
 /** Height of the hill's surface over a cavern at a world position, as it was before the carve. */
