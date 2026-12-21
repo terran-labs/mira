@@ -268,7 +268,7 @@ function findOneLakeCave(
       const facingLake = (-dirX * toCentreX - dirZ * toCentreZ) / toCentreLen
       if (facingLake < 0.25) continue
 
-      const floor = reachableMouthFloor(s, x, z, dirX, dirZ, g - 0.35)
+      const floor = reachableMouthFloor(s, x, z, dirX, dirZ, g - 0.35, true)
       if (floor === null) continue
       // Strictly keep mouth crown AND vaulted chamber ceiling submerged below waterY.
       if (floor + spec.tunnelHeight > maxCrownY) continue
