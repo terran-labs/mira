@@ -5,13 +5,24 @@ import { grow, species, type Tier } from './desertSpecies'
 
 const tiers = ['hero', 'mid', 'far'] as const
 
-export function buildDesertVariants() {
-  return species.map(name => ({
+export interface DesertVariant {
+  species: (typeof species)[number]
+  hero: T.BufferGeometry
+  mid: T.BufferGeometry
+  far: T.BufferGeometry
+}
+
+export function buildDesertVariant(name: (typeof species)[number]): DesertVariant {
+  return {
     species: name,
     hero: grow(name, 0, 802),
     mid: grow(name, 1, 802),
     far: grow(name, 2, 802),
-  }))
+  }
+}
+
+export function buildDesertVariants(): DesertVariant[] {
+  return species.map(buildDesertVariant)
 }
 
 function batch(geometry: T.BufferGeometry, material: T.Material, count: number, name: string) {
@@ -56,8 +67,9 @@ export class BiomeFloraForest {
     private readonly sites: readonly DesertFloraSite[],
     private readonly size: number,
     material: T.Material,
+    variants: readonly DesertVariant[] = buildDesertVariants(),
   ) {
-    for (const v of buildDesertVariants()) {
+    for (const v of variants) {
       const count = Math.max(1, sites.filter(s => s.species === v.species).length)
       const set = tiers.map(t => batch(v[t], material, count, v.species + ' ' + t))
       for (const b of set) group.add(b.mesh)

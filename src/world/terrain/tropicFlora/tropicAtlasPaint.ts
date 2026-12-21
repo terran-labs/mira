@@ -47,6 +47,7 @@ class PaintCanvas {
     opacity = 1,
   ): void {
     const k = this.res
+    let cx = clip.x, cy = clip.y, cw = clip.w, ch = clip.h
     if (k !== 1) {
       x0 *= k
       y0 *= k
@@ -54,7 +55,10 @@ class PaintCanvas {
       y1 *= k
       w0 *= k
       w1 *= k
-      clip = { x: clip.x * k, y: clip.y * k, w: clip.w * k, h: clip.h * k }
+      cx *= k
+      cy *= k
+      cw *= k
+      ch *= k
     }
     const gutter = GUTTER * k
     const W = this.W
@@ -62,51 +66,64 @@ class PaintCanvas {
     const dy = y1 - y0
     const len2 = dx * dx + dy * dy
     if (len2 < 1e-6) return
+    const invLen2 = 1 / len2
     const pad = Math.max(w0, w1) + 1.5
-    const minX = Math.max(clip.x + gutter, Math.floor(Math.min(x0, x1) - pad))
-    const maxX = Math.min(clip.x + clip.w - gutter - 1, Math.ceil(Math.max(x0, x1) + pad))
-    const minY = Math.max(clip.y + gutter, Math.floor(Math.min(y0, y1) - pad))
-    const maxY = Math.min(clip.y + clip.h - gutter - 1, Math.ceil(Math.max(y0, y1) + pad))
+    const minX = Math.max(cx + gutter, Math.floor(Math.min(x0, x1) - pad))
+    const maxX = Math.min(cx + cw - gutter - 1, Math.ceil(Math.max(x0, x1) + pad))
+    const minY = Math.max(cy + gutter, Math.floor(Math.min(y0, y1) - pad))
+    const maxY = Math.min(cy + ch - gutter - 1, Math.ceil(Math.max(y0, y1) + pad))
+    const rArr = this.r, gArr = this.g, bArr = this.b, aArr = this.a
+    const c0r = c0[0], c0g = c0[1], c0b = c0[2]
+    const dcr = c1[0] - c0r, dcg = c1[1] - c0g, dcb = c1[2] - c0b
+    const dw = w1 - w0
     for (let y = minY; y <= maxY; y++) {
+      const py = y + 0.5 - y0
+      const pyDy = py * dy
+      const rowOff = y * W
       for (let x = minX; x <= maxX; x++) {
         const px = x + 0.5 - x0
-        const py = y + 0.5 - y0
-        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / len2))
+        let t = (px * dx + pyDy) * invLen2
+        if (t < 0) t = 0
+        else if (t > 1) t = 1
         const ex = px - t * dx
         const ey = py - t * dy
-        const half = (w0 + (w1 - w0) * t) * 0.5
-        const reach = half + 0.5
+        const reach = (w0 + dw * t) * 0.5 + 0.5
         const d2 = ex * ex + ey * ey
         if (d2 >= reach * reach) continue
-        const cover = Math.min(1, reach - Math.sqrt(d2)) * opacity
+        let cover = reach - Math.sqrt(d2)
+        if (cover > 1) cover = 1
+        cover *= opacity
         if (cover <= 0) continue
-        const i = y * W + x
+        const i = rowOff + x
         const keep = 1 - cover
-        this.r[i] = this.r[i] * keep + (c0[0] + (c1[0] - c0[0]) * t) * cover
-        this.g[i] = this.g[i] * keep + (c0[1] + (c1[1] - c0[1]) * t) * cover
-        this.b[i] = this.b[i] * keep + (c0[2] + (c1[2] - c0[2]) * t) * cover
-        this.a[i] = this.a[i] * keep + cover
+        rArr[i] = rArr[i] * keep + (c0r + dcr * t) * cover
+        gArr[i] = gArr[i] * keep + (c0g + dcg * t) * cover
+        bArr[i] = bArr[i] * keep + (c0b + dcb * t) * cover
+        aArr[i] = aArr[i] * keep + cover
       }
     }
   }
 
-  fillTile(tile: Rect, fn: (u: number, v: number) => readonly [number, number, number, number]): void {
+  fillOpaqueGrayTile(tile: Rect, fn: (u: number, v: number) => number): void {
     const k = this.res
     const tx = tile.x * k
     const ty = tile.y * k
     const tw = tile.w * k
     const th = tile.h * k
+    const invW = 1 / tw
+    const invH = 1 / th
+    const rArr = this.r, gArr = this.g, bArr = this.b, aArr = this.a
     for (let y = 0; y < th; y++) {
-      const v = (y + 0.5) / th
+      const v = (y + 0.5) * invH
       const rowOff = (ty + y) * this.W + tx
       for (let x = 0; x < tw; x++) {
-        const u = (x + 0.5) / tw
-        const [cr, cg, cb, ca] = fn(u, v)
+        const u = (x + 0.5) * invW
+        const shade = fn(u, v)
         const i = rowOff + x
-        this.r[i] = cr * ca
-        this.g[i] = cg * ca
-        this.b[i] = cb * ca
-        this.a[i] = ca
+        rArr[i] = shade
+        gArr[i] = shade
+        bArr[i] = shade
+        aArr[i] = 1
       }
     }
   }
@@ -177,8 +194,9 @@ function finalizeAtlasLevels(c: PaintCanvas, alphaRects: Rect[], res: number): T
 
   for (let level = 0; ; level++) {
     const data = new Uint8Array(w * h * 4)
-    const gains = new Float32Array(w * h).fill(1)
+    const activeRects: { x0: number; y0: number; x1: number; y1: number; gain: number }[] = []
     if (level > 0) {
+      const s = 1 << level
       scaledRects.forEach((tile, k) => {
         if (tile.w >> level < 2) return
         const cov = coverageTable(a, w, tile, level)
@@ -189,20 +207,43 @@ function finalizeAtlasLevels(c: PaintCanvas, alphaRects: Rect[], res: number): T
           if (cov(mid) < targets[k]) lo = mid
           else hi = mid
         }
-        const s = 1 << level
-        for (let y = tile.y / s; y < (tile.y + tile.h) / s; y++) {
-          for (let x = tile.x / s; x < (tile.x + tile.w) / s; x++) {
-            gains[y * w + x] = hi
-          }
-        }
+        activeRects.push({
+          x0: tile.x / s,
+          y0: tile.y / s,
+          x1: (tile.x + tile.w) / s,
+          y1: (tile.y + tile.h) / s,
+          gain: hi,
+        })
       })
     }
-    for (let i = 0; i < w * h; i++) {
-      const o = i * 4
-      data[o] = Math.round(255 * clamp01(r[i]))
-      data[o + 1] = Math.round(255 * clamp01(g[i]))
-      data[o + 2] = Math.round(255 * clamp01(b[i]))
-      data[o + 3] = Math.round(255 * clamp01(a[i] * gains[i]))
+    if (activeRects.length === 0) {
+      for (let i = 0; i < w * h; i++) {
+        const o = i * 4
+        data[o] = Math.round(255 * clamp01(r[i]))
+        data[o + 1] = Math.round(255 * clamp01(g[i]))
+        data[o + 2] = Math.round(255 * clamp01(b[i]))
+        data[o + 3] = Math.round(255 * clamp01(a[i]))
+      }
+    } else {
+      for (let y = 0; y < h; y++) {
+        const rowOff = y * w
+        for (let x = 0; x < w; x++) {
+          const i = rowOff + x
+          let gain = 1
+          for (let k = 0; k < activeRects.length; k++) {
+            const ar = activeRects[k]
+            if (x >= ar.x0 && x < ar.x1 && y >= ar.y0 && y < ar.y1) {
+              gain = ar.gain
+              break
+            }
+          }
+          const o = i * 4
+          data[o] = Math.round(255 * clamp01(r[i]))
+          data[o + 1] = Math.round(255 * clamp01(g[i]))
+          data[o + 2] = Math.round(255 * clamp01(b[i]))
+          data[o + 3] = Math.round(255 * clamp01(a[i] * gain))
+        }
+      }
     }
     levels.push({ data, width: w, height: h })
     if (w === 1 && h === 1) break
@@ -291,15 +332,14 @@ export function paintTropicAtlasLevels(res = 1): TropicAtlasLevels {
   }
   const { sin, cos, abs } = Math
   for (const bark of [true, false])
-    c.fillTile({ x: bark ? 0 : 512, y: 512, w: 512, h: 512 }, (u, v) => {
+    c.fillOpaqueGrayTile({ x: bark ? 0 : 512, y: 512, w: 512, h: 512 }, (u, v) => {
       const x = u * 512,
         y = v * 512,
         f = x + sin(y * 0.04 + x * 0.01) * 3
       const k = bark
         ? 174 + 29 * sin(f * 0.19) + 21 * cos(f * 0.52) + 15 * sin(y * 0.15 + x * 0.014)
         : 222 + 10 * sin(f * 0.7) + 8 * sin(f * 0.2) + 17 * cos(y * 0.29 - abs(x - 256) * 0.21)
-      const shade = (k + 17 * next()) / 255
-      return [shade, shade, shade, 1]
+      return (k + 17 * next()) / 255
     })
   return finalizeAtlasLevels(c, sprays, res)
 }

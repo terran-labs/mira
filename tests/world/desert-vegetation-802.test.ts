@@ -312,4 +312,84 @@ describe('Live Desert procedural vegetation (#802)', () => {
     expect(scene.children).toHaveLength(0)
     world.free()
   })
+
+  it('prepares surface, warm-up pipeline meshes, and sliced CPU forest behind entry cover without idle-lobby work', async () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 2000)
+    params.set(qualityProfile.def.id, 1)
+    params.set(qualityLevel.def.id, 2)
+    applyPlanet('desert', 8021)
+    snapSeaLevel()
+    const desertData = sharedTerrain(8021, currentTerrainSettings())
+    const sampler = new HeightSampler(desertData)
+    const sys = new BiomeFloraSystem(scene, world, sampler, camera)
+
+    const classes = new Set<string>(['is-galaxy'])
+    const overlay = { inert: false }
+    let progressMounted = false
+    const progressEl = {}
+    const shell = {
+      classList: { contains: (name: string) => classes.has(name) },
+      querySelector: (selector: string) => (selector === '.shell-overlay' ? overlay : null),
+    }
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === '.mira-shell' ? shell : selector === '.entry-warm-progress' && progressMounted ? progressEl : null,
+    })
+
+    try {
+      // 1. Idle lobby stays completely cold.
+      sys.prepareCoveredDraw()
+      expect(sys.atlasInfo).toBeNull()
+      expect(sys.active).toBe(false)
+      expect([...sys.precompileMeshes()]).toHaveLength(0)
+
+      // 2. Entry starts: prepareCoveredDraw stages atlas+surface and precompileMeshes yields count=1 warm meshes.
+      overlay.inert = true
+      progressMounted = true
+      sys.prepareCoveredDraw()
+      expect(sys.atlasInfo?.width).toBe(512)
+      const warmMeshes = [...sys.precompileMeshes()] as THREE.InstancedMesh[]
+      expect(warmMeshes.length).toBeGreaterThanOrEqual(2)
+      for (const m of warmMeshes) {
+        expect(m.count).toBe(1)
+        expect(m.material).toBe(sys.materialHandle)
+      }
+
+      // 3. warmCpuDuringBatch finishes layout + variant meshes behind cover with frame yields.
+      const yields: string[] = []
+      await sys.warmCpuDuringBatch(async (label) => { yields.push(label) })
+      expect(yields.length).toBeGreaterThanOrEqual(2)
+      expect(sys.active).toBe(true)
+      expect(sys.plantCount).toBeGreaterThan(80)
+      const matBeforeReveal = sys.materialHandle
+
+      // 4. Handoff gap (progress removed before is-playing arrives while overlay is inert) retains warmed resources.
+      progressMounted = false
+      sys.update(1 / 60)
+      expect(sys.active).toBe(true)
+      expect(sys.materialHandle).toBe(matBeforeReveal)
+
+      // 5. Reveal arrives: reuses the exact same material and forest with zero rebuild.
+      classes.delete('is-galaxy')
+      classes.add('is-playing')
+      sys.update(1 / 60)
+      expect(sys.active).toBe(true)
+      expect(sys.materialHandle).toBe(matBeforeReveal)
+
+      // 6. Returning to idle lobby releases cleanly.
+      classes.delete('is-playing')
+      classes.add('is-galaxy')
+      overlay.inert = false
+      sys.update(1 / 60)
+      expect(sys.active).toBe(false)
+      expect(sys.atlasInfo).toBeNull()
+      expect(sys.group.children).toHaveLength(0)
+    } finally {
+      vi.unstubAllGlobals()
+      sys.dispose()
+      world.free()
+    }
+  })
 })

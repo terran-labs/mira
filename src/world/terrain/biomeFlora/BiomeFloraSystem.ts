@@ -8,29 +8,58 @@ import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
-import { BiomeFloraForest, emptyStats } from './biomeFloraForest'
+import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
 import { desertSurface } from './biomeFloraMaterial'
 import { buildDesertFloraLayout, LOOK_DESERT, type DesertFloraLayout } from './desertLayout'
+import { species } from './desertSpecies'
 
 export { LOOK_DESERT } from './desertLayout'
+
+function makeWarmGeometry(): T.BufferGeometry {
+  const geo = new T.BufferGeometry()
+  geo.setIndex([0, 1, 2])
+  geo.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3))
+  geo.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3))
+  geo.setAttribute('sap', new T.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2))
+  geo.computeBoundingSphere()
+  return geo
+}
 
 /** Keep the existing terrain hooks. Mesh LODs need no renderer for baking
  * and all four species are scenery, including the largest trunks. */
 export class BiomeFloraSystem implements System {
   readonly group = new T.Group()
+  private readonly warmGroup = new T.Group()
   private resources?: {
     atlas: ReturnType<typeof desertAtlas>
     surface: ReturnType<typeof desertSurface>
     forest: BiomeFloraForest
     mobile: boolean
   }
+  private surfaceStage?: {
+    atlas: ReturnType<typeof desertAtlas>
+    surface: ReturnType<typeof desertSurface>
+    mobile: boolean
+  }
+  private warmMeshes: T.InstancedMesh[] = []
+  private warmGeometry?: T.BufferGeometry
   private shell?: Element | null
+  private warmedForEntry = false
   private currentLayout: DesertFloraLayout = { sites: [], groves: [] }
   private pending = false
+  private revision = 0
+  private disposed = false
   private drawDistance = 1800
   private readonly projection = new T.Matrix4()
   private readonly frustum = new T.Frustum()
   private readonly previous = new T.Matrix4()
+  private readonly warmPos = new T.Vector3()
+  private readonly warmQuat = new T.Quaternion()
+  private readonly warmScale = new T.Vector3(0.001, 0.001, 0.001)
+  private readonly warmMatrix = new T.Matrix4()
+  private readonly warmColor = new T.Color(1, 1, 1)
   private dirty = true
   private shadows = false
 
@@ -43,16 +72,18 @@ export class BiomeFloraSystem implements System {
     private readonly wet?: (x: number, z: number) => boolean,
   ) {
     this.group.name = 'biome-flora'
-    scene.add(this.group)
+    this.warmGroup.name = 'biome-flora-warm'
+    scene.add(this.group, this.warmGroup)
     this.rebuild()
   }
 
   get active() { return !!this.resources }
   get plantCount() { return this.currentLayout.sites.length }
   get atlasInfo() {
-    return this.resources ? { width: SIZE, height: SIZE, bytes: this.resources.atlas.bytes } : null
+    const a = this.resources?.atlas ?? this.surfaceStage?.atlas
+    return a ? { width: SIZE, height: SIZE, bytes: a.bytes } : null
   }
-  get materialHandle() { return this.resources?.surface.mat }
+  get materialHandle() { return this.resources?.surface.mat ?? this.surfaceStage?.surface.mat }
   layout() { return this.currentLayout }
   stats() { return this.resources?.forest.stats ?? emptyStats() }
   colliderCount() { return 0 }
@@ -64,34 +95,174 @@ export class BiomeFloraSystem implements System {
     this.dirty = true
   }
 
-  rebuild(): void {
-    this.release()
-    this.pending = this.sampler.data.settings.look === LOOK_DESERT
+  private wantMobile(): boolean {
+    return resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
   }
 
-  private plant(mobile: boolean) {
-    this.pending = false
-    const { data } = this.sampler
-    this.currentLayout = buildDesertFloraLayout(data, this.sampler, this.liquidTop, this.wet)
-    if (!this.plantCount) return
+  private canActivate(): boolean {
+    if (this.disposed || this.sampler.data.settings.look !== LOOK_DESERT) return false
+    if (typeof document === 'undefined') return true
+    this.shell ??= document.querySelector('.mira-shell')
+    const cls = this.shell?.classList
+    if (viewState(cls) === 'playing') {
+      this.warmedForEntry = false
+      return true
+    }
+    const progress = document.querySelector('.entry-warm-progress')
+    if (progress && progress !== this.shell) {
+      this.warmedForEntry = true
+      return true
+    }
+    if (this.warmedForEntry) {
+      if (cls?.contains('is-descending')) return true
+      const overlay = this.shell?.querySelector?.('.shell-overlay') as HTMLElement | null
+      if (overlay?.inert) return true
+    }
+    this.warmedForEntry = false
+    return false
+  }
+
+  rebuild(): void {
+    this.revision++
+    this.release()
+    this.pending = !this.disposed && this.sampler.data.settings.look === LOOK_DESERT
+  }
+
+  private ensureSurfaceStage(mobile: boolean): {
+    atlas: ReturnType<typeof desertAtlas>
+    surface: ReturnType<typeof desertSurface>
+    mobile: boolean
+  } {
+    if (this.resources && this.resources.mobile === mobile) {
+      return { atlas: this.resources.atlas, surface: this.resources.surface, mobile }
+    }
+    if (this.surfaceStage && this.surfaceStage.mobile === mobile) return this.surfaceStage
+    this.clearWarmMeshes()
+    if (this.surfaceStage) {
+      this.surfaceStage.surface.mat.dispose()
+      this.surfaceStage.atlas.atlas.dispose()
+      this.surfaceStage = undefined
+    }
     const atlas = desertAtlas(802)
     const surface = desertSurface(atlas.atlas, mobile)
-    const forest = new BiomeFloraForest(this.group, this.currentLayout.sites, data.size, surface.mat)
-    this.resources = { atlas, surface, forest, mobile }
+    this.surfaceStage = { atlas, surface, mobile }
+    return this.surfaceStage
+  }
+
+  private clearWarmMeshes(): void {
+    for (const mesh of this.warmMeshes) {
+      mesh.removeFromParent()
+      mesh.dispose()
+    }
+    this.warmMeshes.length = 0
+    this.warmGeometry?.dispose()
+    this.warmGeometry = undefined
+  }
+
+  private plant(mobile: boolean, prebuiltLayout?: DesertFloraLayout, prebuiltVariants?: readonly DesertVariant[]) {
+    this.pending = false
+    const { data } = this.sampler
+    this.currentLayout = prebuiltLayout ?? buildDesertFloraLayout(data, this.sampler, this.liquidTop, this.wet)
+    if (!this.plantCount) {
+      if (this.surfaceStage) {
+        this.clearWarmMeshes()
+        this.surfaceStage.surface.mat.dispose()
+        this.surfaceStage.atlas.atlas.dispose()
+        this.surfaceStage = undefined
+      }
+      return
+    }
+    const stage = this.surfaceStage && this.surfaceStage.mobile === mobile
+      ? this.surfaceStage
+      : this.ensureSurfaceStage(mobile)
+    this.surfaceStage = undefined
+    const forest = new BiomeFloraForest(this.group, this.currentLayout.sites, data.size, stage.surface.mat, prebuiltVariants)
+    this.resources = { atlas: stage.atlas, surface: stage.surface, forest, mobile }
     this.dirty = true
   }
 
-  update(dt: number): void {
-    if (!this.pending && !this.resources) return
-    // A Desert can be selected behind the galaxy before the first drive.
-    if (typeof document !== 'undefined') {
-      this.shell ??= document.querySelector('.mira-shell')
-      if (viewState(this.shell?.classList) !== 'playing') {
-        if (this.resources) this.rebuild()
-        return
+  prepareCoveredDraw(): void {
+    if (!this.pending && !this.resources && !this.surfaceStage) return
+    if (!this.canActivate()) {
+      if (this.resources || this.surfaceStage) this.rebuild()
+      return
+    }
+    const mobile = this.wantMobile()
+    if (this.resources && this.resources.mobile !== mobile) this.rebuild()
+    if (this.pending && !this.resources) this.ensureSurfaceStage(mobile)
+  }
+
+  *precompileMeshes(): Iterable<T.Mesh> {
+    const mat = this.materialHandle
+    if (!mat || !this.canActivate()) return
+    if (!this.warmMeshes.length) {
+      this.warmGeometry = makeWarmGeometry()
+      for (const castShadow of [true, false]) {
+        const mesh = new T.InstancedMesh(this.warmGeometry, mat, 1)
+        mesh.name = 'Desert flora warm-up'
+        mesh.visible = false
+        mesh.frustumCulled = false
+        mesh.castShadow = castShadow
+        mesh.receiveShadow = true
+        mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+        mesh.setColorAt(0, this.warmColor)
+        mesh.instanceColor!.setUsage(T.StreamDrawUsage)
+        this.warmGroup.add(mesh)
+        this.warmMeshes.push(mesh)
       }
     }
-    const mobile = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
+    this.camera.getWorldDirection(this.warmPos).multiplyScalar(4).add(this.camera.position)
+    this.warmMatrix.compose(this.warmPos, this.warmQuat.identity(), this.warmScale)
+    for (const mesh of this.warmMeshes) {
+      mesh.setMatrixAt(0, this.warmMatrix)
+      mesh.instanceMatrix.needsUpdate = true
+      yield mesh
+    }
+  }
+
+  precompileQualityMeshes(): Iterable<T.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.pending || this.resources || !this.canActivate()) return
+    const rev = this.revision
+    const mobile = this.wantMobile()
+    if (!this.surfaceStage || this.surfaceStage.mobile !== mobile) {
+      this.ensureSurfaceStage(mobile)
+      await yieldFrame('Desert flora')
+      if (rev !== this.revision || this.disposed || this.resources) return
+    }
+    const { data } = this.sampler
+    const layout = buildDesertFloraLayout(data, this.sampler, this.liquidTop, this.wet)
+    await yieldFrame('Desert flora')
+    if (rev !== this.revision || this.disposed || this.resources) return
+    if (!layout.sites.length) {
+      this.plant(mobile, layout)
+      return
+    }
+    const variants: DesertVariant[] = []
+    for (let i = 0; i < species.length; i++) {
+      variants.push(buildDesertVariant(species[i]))
+      if (i === 1) {
+        await yieldFrame('Desert flora')
+        if (rev !== this.revision || this.disposed || this.resources) {
+          for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
+          return
+        }
+      }
+    }
+    this.plant(mobile, layout, variants)
+  }
+
+  update(dt: number): void {
+    if (!this.pending && !this.resources && !this.surfaceStage) return
+    // A Desert can be selected behind the galaxy before the first drive.
+    if (!this.canActivate()) {
+      if (this.resources || this.surfaceStage) this.rebuild()
+      return
+    }
+    const mobile = this.wantMobile()
     if (this.resources && this.resources.mobile !== mobile) this.rebuild()
     if (this.pending) this.plant(mobile)
     if (!this.resources) return
@@ -110,16 +281,26 @@ export class BiomeFloraSystem implements System {
   }
 
   private release() {
+    this.clearWarmMeshes()
     this.resources?.forest.dispose()
     this.resources?.surface.mat.dispose()
     this.resources?.atlas.atlas.dispose()
     this.resources = undefined
+    if (this.surfaceStage) {
+      this.surfaceStage.surface.mat.dispose()
+      this.surfaceStage.atlas.atlas.dispose()
+      this.surfaceStage = undefined
+    }
     this.currentLayout = { sites: [], groves: [] }
   }
 
   dispose(): void {
+    this.disposed = true
+    this.revision++
     this.pending = false
+    this.warmedForEntry = false
     this.release()
     this.group.removeFromParent()
+    this.warmGroup.removeFromParent()
   }
 }
