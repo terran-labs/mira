@@ -82,7 +82,7 @@ export class HillMarker implements System {
     }
     // Posts live in world space (each stands on the ground), not in the wall group.
     this.postMaterial = new THREE.MeshBasicMaterial({ color: TINTS.free.clone(), transparent: true, opacity: 0.9 })
-    const postGeo = new THREE.CylinderGeometry(0.18, 0.18, POST_HEIGHT, 6, 1).translate(0, POST_HEIGHT / 2, 0)
+    const postGeo = new THREE.CylinderGeometry(0.18, 0.18, POST_HEIGHT, 12, 1).translate(0, POST_HEIGHT / 2, 0)
     this.posts = new THREE.InstancedMesh(postGeo, this.postMaterial, MAX_POSTS)
     this.posts.frustumCulled = false
     this.posts.count = 0
