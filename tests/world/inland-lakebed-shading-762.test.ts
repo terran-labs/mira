@@ -47,6 +47,8 @@ describe('inland lakebed shading (#762)', () => {
     for (const l of data.inlandLakes ?? []) {
       expect(inland.some(b => b.x === l.x && b.z === l.z && b.radius === l.radius && b.surface === l.surface), `lake at (${l.x}, ${l.z})`).toBe(true)
     }
+    // The core high-altitude summit tarn (y > 150 m) is also included so its bed gets cobbles and damp rims.
+    expect(inland.some(b => b.surface > 150), 'summit tarn included in inland lakebed shader list').toBe(true)
     expect(inlandWaterFor(generateTerrain(373048, sierra(1)), 0, 1), 'the glacial basin').toEqual([])
     applyPlanet('archipelago', 1, { nameSeed: 1, fresh: true })
     expect(inlandWaterFor(generateTerrain(1, currentTerrainSettings()), 0, 1), 'a sea world').toEqual([])

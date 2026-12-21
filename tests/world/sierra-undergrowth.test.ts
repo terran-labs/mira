@@ -79,9 +79,11 @@ describe('Alpine lake cover by height zone', () => {
     let rock = 0, valley = 0
     for (let z = -data.size / 2; z < data.size / 2; z += 37) for (let x = -data.size / 2; x < data.size / 2; x += 37) {
       const y = sampler.heightAt(x, z)
-      // Clear of every band edge's aspect, shelter and noise allowance.
-      if (y / top > ZONE_BANDS.treeLimit + 0.12 && y / top < ZONE_BANDS.snow + 0.3) { expect(field(x, z)).toBe(0); rock++ }
-      if (y > 2 && y / top < ZONE_BANDS.subalpine - 0.15) { expect(field(x, z)).toBe(1); valley++ }
+      // Clear of every band edge's aspect, shelter, noise and 8 m bilinear grid allowance.
+      const hi8 = Math.max(y, sampler.heightAt(x + 8, z), sampler.heightAt(x - 8, z), sampler.heightAt(x, z + 8), sampler.heightAt(x, z - 8))
+      const lo8 = Math.min(y, sampler.heightAt(x + 8, z), sampler.heightAt(x - 8, z), sampler.heightAt(x, z + 8), sampler.heightAt(x, z - 8))
+      if (lo8 / top > ZONE_BANDS.treeLimit + 0.12 && hi8 / top < ZONE_BANDS.snow + 0.3) { expect(field(x, z)).toBe(0); rock++ }
+      if (y > 2 && hi8 / top < ZONE_BANDS.subalpine - 0.15) { expect(field(x, z)).toBe(1); valley++ }
     }
     expect(rock).toBeGreaterThan(0)
     expect(valley).toBeGreaterThan(0)

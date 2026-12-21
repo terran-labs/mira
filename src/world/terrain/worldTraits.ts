@@ -76,7 +76,5 @@ export function usesGlacialBasinPasses(data: WorldSettings): boolean {
 
 /** The world hosts deterministic Alpine valley fauna herds and shore residents. */
 export function hasAlpineFaunaHabitat(data: WorldSettings): boolean {
-  // The basin frame's habitat (homes by its lake at height 0): revisions 0 and 1 until it follows
-  // every lake (#762, Option B).
-  return isSierra(data) && alpineRevision(data.settings) <= 1
+  return isSierra(data)
 }

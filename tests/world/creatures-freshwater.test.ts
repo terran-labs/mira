@@ -18,6 +18,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
+import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
@@ -328,14 +329,20 @@ it('populates all land and freshwater wildlife at true elevated waterY on Alpine
       let clock = 1_800_000_000
       setDayClock(() => clock)
       const mockGame = { scene, camera, isPaused: false }
+      const lakeFloorLayout = buildLakeFloorLayout(data, sampler)
+      expect(lakeFloorLayout.lodges.length, `seed ${seed} rev-2 beaver lodges`).toBeGreaterThanOrEqual(1)
+      expect(lakeFloorLayout.logs.length, `seed ${seed} rev-2 sunken logs`).toBeGreaterThanOrEqual(4)
       const fauna = createWorldFauna({
         data,
         game: mockGame as unknown as Game,
         sampler,
         liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, x, z, -80),
+        lakeHabitat: lakeFloorLayout.habitat,
       })!
       expect(fauna, `seed ${seed} fauna handle`).toBeTruthy()
       try {
+        expect(fauna.freshwater?.beaverLodge, `seed ${seed} inhabited real lodge`).toBe(lakeFloorLayout.habitat.beaverLodge)
+        expect(fauna.freshwater?.sunkenLogs.length, `seed ${seed} real sunken logs`).toBe(lakeFloorLayout.habitat.sunkenLogs?.length)
         // Update near the shore so land residents (cottontails, chipmunk, bank beaver, deer) are posed live.
         const sp = data.layout.spawns[0]
         camera.position.set((sp.x + primary.x) * 0.5, primary.elevation + 3, (sp.z + primary.z) * 0.5)
