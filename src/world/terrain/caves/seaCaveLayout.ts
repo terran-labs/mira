@@ -656,7 +656,7 @@ function findSubmarineChamber(
     const slopeSq = gx * gx + gz * gz
     if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
     const slope = Math.sqrt(slopeSq)
-    const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35)
+    const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35, true)
     if (floor === null) { approachRefusedAt.push([x, z]); continue }
     cand.x = x; cand.z = z; cand.y = floor; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
@@ -863,8 +863,9 @@ function findCoastalGrottoWithSpec(
       const slopeSq = gx * gx + gz * gz
       if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
       const slope = Math.sqrt(slopeSq)
-      // A grotto's floor is held at the waterline: refuse the site rather than lower it (#720).
-      if (reachableMouthFloor(s, x, z, gx / slope, gz / slope, floorY) !== floorY) continue
+      // A grotto's floor is held at the waterline with an open-water ocean approach: refuse steep
+      // inshore ramps rather than lower it, and skip the dry-land 36 m cliff-wall scan (#720).
+      if (reachableMouthFloor(s, x, z, gx / slope, gz / slope, floorY, true) !== floorY) continue
       cand.x = x; cand.z = z; cand.y = floorY; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
       // Open ocean approach directly in front of the coastal cliff mouth.
