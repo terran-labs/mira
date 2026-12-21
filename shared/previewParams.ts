@@ -474,7 +474,7 @@ export const alpineValleyPilot = defineParam<number>({
 
 export const alpineAscent = defineParam<number>({
   id: 'terrain.alpineAscent', label: 'Alpine Ascent landscape',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -485,7 +485,7 @@ export const alpineAscent = defineParam<number>({
  */
 export const alpineRevisionParam = defineParam<number>({
   id: 'terrain.alpineRevision', label: 'Alpine world revision',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
 })
 
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,

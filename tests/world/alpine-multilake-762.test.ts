@@ -11,6 +11,7 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
+import { alpineAscent, alpineRevisionParam } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
@@ -26,6 +27,12 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0 })
 
 describe('Alpine on the core generator, with lakes (#762)', () => {
+  it('lets a client build revision 2 (it advertises the revision parameter\'s maximum)', () => {
+    // An edit once raised alpineAscent's range instead, and every new world was lowered to 1.
+    expect(alpineRevisionParam.def.max).toBe(2)
+    expect(alpineAscent.def.max).toBe(1)
+  })
+
   it('runs the core passes from revision 2 and keeps the basin before it', () => {
     applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
     for (const revision of [0, 1]) {
