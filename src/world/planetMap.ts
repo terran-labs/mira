@@ -33,6 +33,29 @@ export interface PlanetMap {
   height: number
   /** RGBA, row 0 is the north pole, column 0 is longitude -180. */
   data: Uint8ClampedArray
+  /** Ground height for directional relief (#747), only when asked for: see PlanetRelief. */
+  relief?: PlanetRelief
+}
+
+/**
+ * Ground height over the same equirectangular uv as the map, at half its size (R8, row 0 the north
+ * pole). Each byte is (height - base) / spanM * 255. Liquid (the sea, frozen or not, the lake, a
+ * river or a pool) is 0, as is the polar noise beyond the tile, faded through as the colour fades;
+ * the polar caldera projection carries its real height, as its colour does.
+ */
+export interface PlanetRelief {
+  data: Uint8Array
+  width: number
+  height: number
+  /** Metres: the sea level, or on a dry world its lowest ground. */
+  base: number
+  /** Metres from base to the highest ground (1 if the ground is flat or not finite). */
+  spanM: number
+  /**
+   * Nominal globe radius in metres for display scale only: the map lays two tiles round the
+   * equator, so one radian of longitude is size / pi metres of ground. Not a physical radius.
+   */
+  worldRadiusM: number
 }
 
 export interface PlanetCard {
@@ -206,7 +229,7 @@ function landShareOf(data: TerrainData, seaLevel: number): number {
  * latitude down (row 0 at the north pole). Deterministic for the same inputs.
  * Overrides come from the sanitized parameter snapshot; this painter does not mutate it.
  */
-export function paintPlanetMap(recipeId: string, seed: number, width = 1024, height = 512, overrides: PlanetRecipe['values'] = {}, resolution = MAP_RESOLUTION): PlanetMap {
+export function paintPlanetMap(recipeId: string, seed: number, width = 1024, height = 512, overrides: PlanetRecipe['values'] = {}, resolution = MAP_RESOLUTION, relief = false): PlanetMap {
   const base = planetById(recipeId) ?? PLANETS[0]
   const recipe = { ...base, values: { ...base.values, ...overrides } }
   const settings = settingsForRecipe(recipe)
@@ -666,5 +689,58 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const pad = data.layout.spawns[0]
   const lon = pad.x / perRadian, lat = -pad.z / perRadian
   const site: PlanetMap['site'] = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)]
-  return { width, height, data: out, site }
+  if (!relief) return { width, height, data: out, site }
+
+  // Relief (#747): a separate pass at half size, read the way the colour is, so it never changes
+  // the RGBA above. Base and span from the generated heights.
+  let lo = Infinity, hi = -Infinity
+  for (let i = 0; i < H.length; i++) { const v = H[i]; if (v < lo) lo = v; if (v > hi) hi = v }
+  const heightBase = dry ? (Number.isFinite(lo) ? lo : 0) : seaLevel
+  const rawSpan = hi - heightBase
+  const spanM = Number.isFinite(rawSpan) && rawSpan > 0 ? rawSpan : 1
+  const rw = Math.max(1, width >> 1), rh = Math.max(1, height >> 1)
+  const rdata = new Uint8Array(rw * rh)
+  // Ground above base at world (x, z); 0 under the sea or any lake, river or pool, eased across the
+  // same coast and shore bands the colour uses.
+  const groundAbove = (wx: number, wz: number): number => {
+    let gx = (wx + half) * invCell, gz = (wz + half) * invCell
+    gx = gx < 0 ? 0 : gx > maxIdx ? maxIdx : gx
+    gz = gz < 0 ? 0 : gz > maxIdx ? maxIdx : gz
+    const ix = gx | 0, iz = gz | 0
+    const h = bilerp(H, n, iz * n + ix, gx - ix, gz - iz)
+    const land = dry ? 1 : smooth(seaLevel - 1.5, seaLevel + 1.5, h)
+    if (land <= 0) return 0
+    let ogx = (wx + half) * ovInvCell, ogz = (wz + half) * ovInvCell
+    ogx = ogx < 0 ? 0 : ogx > ovMaxIdx ? ovMaxIdx : ogx
+    ogz = ogz < 0 ? 0 : ogz > ovMaxIdx ? ovMaxIdx : ogz
+    const oix = ogx | 0, oiz = ogz | 0
+    const liquid = bilerp(ov.liquid, ovN, oiz * ovN + oix, ogx - oix, ogz - oiz)
+    return Math.max(0, h - heightBase) * land * (1 - smooth(0.42, 0.58, liquid))
+  }
+  for (let ry = 0; ry < rh; ry++) {
+    const rlat = Math.PI / 2 - ((ry + 0.5) / rh) * Math.PI
+    const rcos = Math.cos(rlat), ny = Math.sin(rlat)
+    const away = smooth(0.8, 0.94, Math.abs(ny))
+    const polarBlend = ny > 0.92 ? smooth(0.92, 0.96, ny) : 0
+    const wz = wrap(-rlat * perRadian), dzVSq = (wz - vz) * (wz - vz)
+    for (let rx = 0; rx < rw; rx++) {
+      const rlon = ((rx + 0.5) / rw) * Math.PI * 2 - Math.PI
+      let r = 0
+      if (away < 1) {
+        const wx = wrap(rlon * perRadian)
+        r = groundAbove(wx, wz)
+        // The equatorial bands do not repeat the caldera: the colour paints lowland there.
+        const rSq = (wx - vx) * (wx - vx) + dzVSq
+        if (rSq < vRadSq) r *= 1 - smooth(0.95, 0.6, Math.sqrt(rSq) * invVRad)
+      }
+      // Beyond the tile the ground is noise with no height: fade out as the colour fades in.
+      r *= 1 - away
+      if (polarBlend > 0) {
+        const nx = rcos * Math.cos(rlon), nz = rcos * Math.sin(rlon)
+        r += (groundAbove(wrap(vx + nx * polarScale), wrap(vz + nz * polarScale)) - r) * polarBlend
+      }
+      rdata[ry * rw + rx] = (clamp01(r / spanM) * 255 + 0.5) | 0
+    }
+  }
+  return { width, height, data: out, site, relief: { data: rdata, width: rw, height: rh, base: heightBase, spanM, worldRadiusM: perRadian } }
 }
