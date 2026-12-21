@@ -65,6 +65,12 @@ body:has(.mira-shell.is-playing .spawn-help:not([hidden])) .touch-controls .touc
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   .touch-controls .touch-stick-hint { left: var(--edge-left); }
   .touch-controls .touch-stick-ghost { width: 72px; height: 72px; }
+  /* Landscape phones (#714): when contextual piloting hints (such as Jet's flight rows) occupy
+     the narrow band between the gear list and the minimap, step the first-run stick ghost aside
+     so the two never stack on top of each other. */
+  body:has(.mira-shell.is-playing.has-touch .hud-help:not([hidden]) .hh-row:not([data-id="vehicles"], .is-learned, .is-leaving)) .touch-controls .touch-stick-hint {
+    opacity: 0; visibility: hidden; transition: opacity .3s ease-out, visibility 0s linear .3s;
+  }
 }
 @media (prefers-reduced-motion: reduce) { .touch-controls .touch-stick-ghost > span { animation: none; transform: translate(10px, -12px); } }
 
@@ -208,8 +214,13 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   -webkit-mask: var(--throttle-lock) center / contain no-repeat;
   mask: var(--throttle-lock) center / contain no-repeat;
 }
-/* Labels stay in one type style and wrap inside the circle rather than resize it. */
-.touch-controls .touch-actions button { min-height: 0; padding: 0 4px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
+/* Keep single-word action labels intact instead of breaking mid-word (e.g. WING/S); two-word
+   labels like PORTAL A or LET OUT still wrap cleanly at spaces. Compact 56 px landscape/narrow
+   buttons tighten type slightly so WINGS, BRAKE, THRUST, and CRAB L/R stay on one crisp line (#714). */
+.touch-controls .touch-actions button { min-height: 0; padding: 0 4px; line-height: 1.1; white-space: normal; overflow-wrap: normal; word-break: normal; }
+@media (max-width: 350px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .touch-controls .touch-actions button:not(.is-sub-arrow) { font-size: 10px; letter-spacing: .04em; padding: 0 3px; }
+}
 /* Submerged hovercraft surface/dive arrow buttons (#676): crisp, immediately legible directional glyphs. */
 .touch-controls .touch-actions button.is-sub-arrow { font-size: 18px; font-weight: 700; }
 
