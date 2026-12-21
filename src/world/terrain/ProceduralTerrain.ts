@@ -66,7 +66,7 @@ import { glacialFieldPhases } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import { type TerrainMaterial, createTerrainMaterial } from './material'
+import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -737,6 +737,9 @@ export class ProceduralTerrain implements Terrain {
     }
     if (lake && hot) this.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
     else this.look.setLake(0, 0, 0, -1000)
+    // A landlocked world's lakes and tarns shade their beds and banks by their own waterline (#762).
+    const inland = inlandWaterFor(this.data, seaLevel(), worldSeaKind.value)
+    this.look.setInlandWater(inland); this.clip?.look.setInlandWater(inland)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
     this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
