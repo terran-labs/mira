@@ -24,7 +24,7 @@ import { paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
-import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
+import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { GRANITE_FRACTURE } from './alpineGranite'
@@ -1615,6 +1615,32 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const patternStrength = select(lookOverride.equal(1), smoothstep(float(0), float(0.48), weight.sub(0.5).abs()), float(1)).toVar()
   const uLegacyDetail = uniform(1)
   const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1)).toVar()
+  // Biome-adaptive procedural road surface palette (#319): updated in setLook() from PLANET_ROAD_SURFACES
+  // so every planet gets its own cohesive flagstones, kerbs, mineral pass, bedrock, cobbles, and verge
+  // with zero extra textures and zero extra shader pipelines.
+  const initRoutePal = roadSurfacePaletteFor(LOOK_ALPINE)
+  const routePal = {
+    stoneDark: uniform(new THREE.Color(initRoutePal.stoneDark)),
+    stoneLight: uniform(new THREE.Color(initRoutePal.stoneLight)),
+    stoneWarm: uniform(new THREE.Color(initRoutePal.stoneWarm)),
+    accentDark: uniform(new THREE.Color(initRoutePal.accentDark)),
+    accentLight: uniform(new THREE.Color(initRoutePal.accentLight)),
+    kerbDark: uniform(new THREE.Color(initRoutePal.kerbDark)),
+    kerbLight: uniform(new THREE.Color(initRoutePal.kerbLight)),
+    joint: uniform(new THREE.Color(initRoutePal.joint)),
+    passDark: uniform(new THREE.Color(initRoutePal.passDark)),
+    passLight: uniform(new THREE.Color(initRoutePal.passLight)),
+    bedrockDark: uniform(new THREE.Color(initRoutePal.bedrockDark)),
+    bedrockLight: uniform(new THREE.Color(initRoutePal.bedrockLight)),
+    cobbleDark: uniform(new THREE.Color(initRoutePal.cobbleDark)),
+    cobbleLight: uniform(new THREE.Color(initRoutePal.cobbleLight)),
+    vergeSoil: uniform(new THREE.Color(initRoutePal.vergeSoil)),
+    vergeCast: uniform(new THREE.Color(initRoutePal.vergeCast)),
+    vergeGrowthDark: uniform(new THREE.Color(initRoutePal.vergeGrowthDark)),
+    vergeGrowthLight: uniform(new THREE.Color(initRoutePal.vergeGrowthLight)),
+  }
+  const routeRough = uniform(new THREE.Vector4(...initRoutePal.roughness))
+  const routeParams = uniform(new THREE.Vector2(initRoutePal.vergeGrowthStrength, initRoutePal.passStrength))
   const FLAG = 1.45 // m, causeway flagstone spacing
   const COBBLE = 0.32 // m, the pass's loose stone spacing
   const HEX = 2.8 // m, decking panel across flats
@@ -1766,7 +1792,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(vec4(
           stone,
           stoneShade,
-          invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8),
+          invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8).mul(routeParams.y),
           tyreShade,
         ))
       }
@@ -1852,8 +1878,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const damp = hermite(bg.add(m.mul(0.35)), -0.1, 1 / 0.6)
       const causewayAux = () => {
         const slate = step(0.74, pat.x)
-        const stone = mix(float(0.86), float(0.9), slate).sub(damp.mul(0.08))
-        const rough = mix(mix(stone, float(0.78), pat.w), float(0.96), hermite(pat.y, 0.4, 2.5))
+        const stone = mix(routeRough.x, min(float(0.96), routeRough.x.add(0.04)), slate).sub(damp.mul(0.08))
+        const rough = mix(mix(stone, routeRough.w, pat.w), float(0.96), hermite(pat.y, 0.4, 2.5))
         // Snow drifts in from the shoulders, lies in the joints and dusts the crown; skip 4 Hermites when snowless.
         const snowOut = float(0).toVar()
         If(sn.greaterThan(0.001), () => {
@@ -1865,7 +1891,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(vec4(rough, snowOut, 0, verge))
       }
       const passAux = () => {
-        const rough = mix(mix(mix(float(0.94), float(0.84), pat.w), float(0.66).sub(damp.mul(0.14)), pat.x), float(0.72), step(0.01, pat.y))
+        const rough = mix(mix(mix(routeRough.y, routeRough.y.sub(0.1).max(0.32), pat.w), routeRough.z.sub(damp.mul(0.14)).max(0.24), pat.x), routeRough.z.add(0.06).min(0.96), step(0.01, pat.y))
         // Snow lies on the crown and shoulders; wheels keep the ruts clear and wind the bedrock. Skip 3 Hermites when snowless.
         const snow = float(0).toVar()
         If(sn.greaterThan(0.001), () => {
@@ -1933,51 +1959,52 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(gritSeen.greaterThan(0.01), () => { grit.assign(mx_noise_float(pN.mul(5.5)).mul(gritSeen)) })
     }
     const causewayCol = () => {
-      const moss = mix(color(0x34401f), color(0x4c552b), hermite(m, -0.3, 1 / 0.7)).toVar()
+      const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
+      const moss = mix(routePal.vergeGrowthDark, routePal.vergeGrowthLight, hermite(m, -0.3, 1 / 0.7)).toVar()
       const within = pat.x.mul(7.31).fract().toVar()
       const warm = pat.x.mul(13.7).fract()
-      // Mostly granite in a narrow run of warm greys; about one stone in four a darker slate.
-      const granite = mix(mix(color(0x57534c), color(0x7b766c), within), color(0x74695a), warm.mul(0.35))
-      const slate = mix(color(0x3d3833), color(0x514a42), within)
-      // Lichen and weather: blotches a metre across that ignore the joints, and grain within them.
+      // Primary fitted stone in a natural mineral run; roughly one stone in four a darker accent stone.
+      const primaryStone = mix(mix(routePal.stoneDark, routePal.stoneLight, within), routePal.stoneWarm, warm.mul(0.35))
+      const accentStone = mix(routePal.accentDark, routePal.accentLight, within)
+      // Weather blotches a metre across that ignore joints, plus fine mineral grit.
       const blotch = hermite(m.mul(0.7).add(f.mul(0.9)), -0.45, 1)
-      const stone = mix(granite, slate, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
+      const stone = mix(primaryStone, accentStone, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
       // Each stone is worn round at its shoulder: darker toward the joint.
       stone.assign(stone.mul(float(1).sub(pat.y.mul(1 / 0.35).min(1).mul(0.2))))
-      stone.assign(mix(stone, mix(color(0x716d64), color(0x959085), grainTone).mul(grit.mul(0.09).add(1)), pat.w.mul(float(1).sub(pat.y.mul(0.5)))))
-      // Moss works in from the verge across the outer stones, in meadow only.
-      const creep = meadowAmt.mul(hermite(d.add(m.mul(1.3)), edge - 2.4, 1 / 2.2)).mul(hermite(f.add(m.mul(0.5)).add(grit.mul(0.5)), -0.1, 1 / 0.6)).mul(0.55)
-      stone.assign(mix(stone, moss, creep))
-      const jointCol = mix(color(0x1d1b18), moss.mul(0.75), meadowAmt.mul(0.7))
+      stone.assign(mix(stone, mix(routePal.kerbDark, routePal.kerbLight, grainTone).mul(grit.mul(0.09).add(1)), pat.w.mul(float(1).sub(pat.y.mul(0.5)))))
+      // Vegetation/moss works in from the verge on vegetated worlds only (vergeGrowthStrength > 0).
+      const creep = growthAmt.mul(hermite(d.add(m.mul(1.3)), edge - 2.4, 1 / 2.2)).mul(hermite(f.add(m.mul(0.5)).add(grit.mul(0.5)), -0.1, 1 / 0.6)).mul(0.55)
+      stone.assign(mix(stone, moss, creep.clamp(0, 0.85)))
+      const jointCol = mix(routePal.joint, moss.mul(0.75), growthAmt.mul(0.7).clamp(0, 0.85))
       stone.assign(mix(stone, jointCol, hermite(pat.y, 0.4, 2.5).mul(0.9)))
-      const gravel = mix(color(0x4a453c), color(0x756f62), grainTone).mul(grit.mul(0.2).add(1))
-      const vergeCol = mix(gravel, moss, meadowAmt.mul(hermite(m.add(f.mul(0.3)), -0.25, 1 / 0.7)))
+      const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
+      const vergeCol = mix(gravel, moss, growthAmt.mul(hermite(m.add(f.mul(0.3)), -0.25, 1 / 0.7)).clamp(0, 0.9))
       outCol.assign(mix(outCol, vergeCol, aux.w.mul(0.8)))
       outCol.assign(mix(outCol, stone, pat.z))
     }
     const passCol = () => {
-      // Crushed granite: two tones of fines with paler pebbles standing out of them.
-      const gravel = mix(color(0x564f42), color(0x7c7462), grainTone).mul(grit.mul(0.2).add(1))
+      const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
+      // Compacted biome mineral gravel: two tones of fines with lighter pebbles standing out.
+      const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
         .add(hermite(grit, 0.25, 4).mul(0.035))
-      // Where traffic has worn through: paler, smoother bedrock with no hard outline.
-      const bedrock = mix(color(0x6d6960), color(0x8d897e), hermite(m, -0.4, 1.25)).mul(grit.mul(0.07).add(1))
+      // Where traffic has worn through: exposed underlying biome bedrock with soft edges.
+      const bedrock = mix(routePal.bedrockDark, routePal.bedrockLight, hermite(m, -0.4, 1.25)).mul(grit.mul(0.07).add(1))
       const surface = mix(gravel, bedrock, pat.x.mul(0.85)).toVar()
       surface.assign(surface.mul(float(1).sub(pat.w.mul(0.3))))
-      // A strip of turf between the ruts, in meadow.
-      const crown = invHermite(d.add(m.mul(0.25)), 0.3, 1 / 0.55).mul(nearTex).mul(meadowAmt).mul(float(1).sub(pat.x))
+      // A strip of turf/moss between the ruts on vegetated worlds.
+      const crown = invHermite(d.add(m.mul(0.25)), 0.3, 1 / 0.55).mul(nearTex).mul(growthAmt).mul(float(1).sub(pat.x))
         .mul(hermite(m.add(f.mul(0.6)).add(grit.mul(0.6)), -0.35, 1 / 0.6))
-      surface.assign(mix(surface, outCol.mul(0.9), crown.mul(0.75)))
-      const soil = mix(outCol, color(0x4b4439), aux.w.mul(0.55).mul(float(1).sub(pat.z)))
+      surface.assign(mix(surface, outCol.mul(0.9), crown.mul(0.75).clamp(0, 0.8)))
+      const soil = mix(outCol, routePal.vergeSoil, aux.w.mul(0.55).mul(float(1).sub(pat.z)))
       const withRoad = mix(soil, surface, pat.z)
       if (leanMobileRoute) {
-        outCol.assign(mix(withRoad, color(0x8a857a), aux.w.mul(0.3)))
+        outCol.assign(mix(withRoad, routePal.vergeCast, aux.w.mul(0.3)))
       } else {
-        // Loose stones, each its own shade, lit from above and shaded at the foot.
+        // Loose shoulder stones, each its own shade.
         const has = step(0.01, pat.y)
-        const stoneCol = mix(color(0x4c483f), color(0x77726a), pat.y).mul(grit.mul(0.1).add(1))
-        // Too far to count stones: the shoulders keep their paler cast.
+        const stoneCol = mix(routePal.cobbleDark, routePal.cobbleLight, pat.y).mul(grit.mul(0.1).add(1))
         const farCast = aux.w.mul(float(1).sub(seen(foot, COBBLE * 0.7))).mul(0.3)
-        outCol.assign(mix(mix(withRoad, color(0x8a857a), farCast), stoneCol, has.mul(hermite(pat.y, 0, 1 / 0.3))))
+        outCol.assign(mix(mix(withRoad, routePal.vergeCast, farCast), stoneCol, has.mul(hermite(pat.y, 0, 1 / 0.3))))
       }
     }
     if (includeDecking) {
@@ -2503,8 +2530,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(lookAmt!.greaterThan(0.001), () => {
             const lFoot = lFootSq!.sqrt().toVar()
             const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking)
-            const aggregate = mix(color(0x564f42), color(0x7c7462), hermite(lF!, -0.5, 1))
-            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)))
+            const aggregate = mix(routePal.passDark, routePal.passLight, hermite(lF!, -0.5, 1))
+            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)).mul(routeParams.y))
             c.assign(mix(join, coloured, patternStrength))
           })
         }
@@ -2656,7 +2683,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const obsRoadBlend = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1))
           const obsCol = mix(obsTerrain, obsRoad, obsRoadBlend.mul(0.92))
           const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
-          out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95)))
+          // Keep procedural route-look flagstones/pass readable where routes cross obsidian provinces (#319).
+          const routeKeep = withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1)
+          out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95).mul(routeKeep)))
         })
       }
       if (withBadlands) {
@@ -2666,18 +2695,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const roadMix = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1)).toVar()
         const rutDim = mix(float(1), float(0.84), rut.mul(0.75).mul(nearRoadFade)).toVar()
         const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).toVar()
+        const routeKeepB = withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1)
         If(alkaliAmt.greaterThan(0.005), () => {
           const saltMottle = smoothstep(-0.7, 0.7, mid.mul(0.65).add(fine.mul(0.35)))
           const saltCol = mix(color(BADLANDS_PROVINCE_COLORS.alkaliRim), color(BADLANDS_PROVINCE_COLORS.alkaliFlat), saltMottle)
           const saltFinal = mix(saltCol, color(BADLANDS_PROVINCE_COLORS.alkaliRoad).mul(rutDim), roadMix.mul(0.78))
-          out.assign(mix(out, saltFinal, alkaliAmt.mul(0.82)))
+          out.assign(mix(out, saltFinal, alkaliAmt.mul(0.82).mul(routeKeepB)))
         })
         const basaltAmt = bp.z.mul(max(cliff, base.rockAmount).mul(0.72).add(0.22)).toVar()
         If(basaltAmt.greaterThan(0.005), () => {
           const capTone = smoothstep(-0.75, 0.75, big.mul(0.55).add(mid.mul(0.45)))
           const basaltCol = mix(color(BADLANDS_PROVINCE_COLORS.basaltDark), color(BADLANDS_PROVINCE_COLORS.basaltLight), capTone)
           const basaltFinal = mix(basaltCol, color(BADLANDS_PROVINCE_COLORS.basaltRoad).mul(rutDim), roadMix.mul(0.78))
-          out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88)))
+          out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88).mul(routeKeepB)))
         })
         const hoodooAmt = bp.w.toVar()
         If(hoodooAmt.greaterThan(0.005), () => {
@@ -3590,10 +3620,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     track.value = t > 0 ? 1 : 0
     wear.value = t
   }
-  // A look applies to Alpine's made roads only. One uniform picks it, so a change builds nothing.
+  // Multi-style procedural road looks (#319) apply to every biome wired in PLANET_ROAD_SURFACES
+  // unless the player explicitly forces plain worn tracks (terrain.roadStyle === 2).
   let hasRoutePalette = false
   const applyRoadLook = (allowRebuild = true) => {
-    const look = hasRoutePalette && track.value === 0 ? Math.round(alpineRoadLook.value) : 0
+    const look = hasRoutePalette && (terrainRoadStyle.value as number) !== 2 ? Math.round(alpineRoadLook.value) : 0
     lookOverride.value = look
     uLookOn.value = look > 0 ? 1 : 0
     // The composite's guide-channel ribs stay under the decking's wheel troughs only.
@@ -3688,6 +3719,27 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       applyBlendAndSnow()
       alpine.value = look === LOOK_ALPINE ? 1 : 0
       hasRoutePalette = !!PLANET_ROAD_SURFACES[look]
+      const rPal = roadSurfacePaletteFor(look)
+      routePal.stoneDark.value.setHex(rPal.stoneDark)
+      routePal.stoneLight.value.setHex(rPal.stoneLight)
+      routePal.stoneWarm.value.setHex(rPal.stoneWarm)
+      routePal.accentDark.value.setHex(rPal.accentDark)
+      routePal.accentLight.value.setHex(rPal.accentLight)
+      routePal.kerbDark.value.setHex(rPal.kerbDark)
+      routePal.kerbLight.value.setHex(rPal.kerbLight)
+      routePal.joint.value.setHex(rPal.joint)
+      routePal.passDark.value.setHex(rPal.passDark)
+      routePal.passLight.value.setHex(rPal.passLight)
+      routePal.bedrockDark.value.setHex(rPal.bedrockDark)
+      routePal.bedrockLight.value.setHex(rPal.bedrockLight)
+      routePal.cobbleDark.value.setHex(rPal.cobbleDark)
+      routePal.cobbleLight.value.setHex(rPal.cobbleLight)
+      routePal.vergeSoil.value.setHex(rPal.vergeSoil)
+      routePal.vergeCast.value.setHex(rPal.vergeCast)
+      routePal.vergeGrowthDark.value.setHex(rPal.vergeGrowthDark)
+      routePal.vergeGrowthLight.value.setHex(rPal.vergeGrowthLight)
+      routeRough.value.set(rPal.roughness[0], rPal.roughness[1], rPal.roughness[2], rPal.roughness[3])
+      routeParams.value.set(rPal.vergeGrowthStrength, rPal.passStrength)
       const prevDecking = includeDecking
       applyRoadLook(false)
       const nextLava = lavaSea || lavaLake
