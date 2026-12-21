@@ -62,7 +62,6 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { SIERRA_CLOUD_FILL } from './cloudLook'
 import { CLOUD_SUN_HDR_CEIL, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -74,7 +73,7 @@ import { taau } from './TAAUNode'
 import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
-import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds'
+import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
@@ -2444,29 +2443,20 @@ export class PostChain {
     // one skyBankFactor expansion instead of duplicating the fog-bank shader in two passes.
     const skyBanks = (this.sun as SunSource).fogLayers
     const cloudStages: Array<(inHdr: N, ctx: HdrPixelCtx, opacity?: N) => N> = backdrop ? [] : hdrStages
-    const edgeSky = inlineCloud ? this.sky : null
+    const edgeSky = inlineCloud && backdrop ? this.sky : null
     const compositeAtmosphere = (inHdr: N, rawCloud: N, bankShare: N, ctx: HdrPixelCtx, opacity?: N): N => {
       const cloud = edgeSky ? vec4(rawCloud).toVar() : rawCloud
       if (edgeSky) {
         const daylight = edgeSky.cloudGlacialDaylight
-        const sheets = edgeSky.cloudGlacialSheets
-        const enabled = backdrop ? daylight : sheets
-        // Reuse clear depth on both composites. The cloud keeps its original alpha,
-        // so the sun and silhouettes still attenuate through the same path.
-        If(enabled.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
+        // Reuse clear depth on the backdrop composite so thin Alpine cloud edges blend cleanly
+        // into the rendered sky without overriding the 3D volume with 2D white sheets (#800).
+        If(daylight.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
           .and(ctx.hasDepth.greaterThan(0.5)).and(ctx.d0.equal(1)), () => {
           ctx.ensureRay()
           const peak = max(inHdr.r, max(inHdr.g, inHdr.b)).toVar()
           If(peak.lessThanEqual(CLOUD_SUN_HDR_CEIL).and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
             const diffuse = inHdr.mul(cloud.a).toVar()
-            if (backdrop) cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
-            If(sheets.greaterThan(0.001), () => {
-              const look = SIERRA_CLOUD_FILL
-              const core = smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, cloud.a)
-              const lit = vec3(...look.cream).mul(peak.mul(look.sheetWhiteScale)).mul(cloud.a)
-              const scattered = mix(diffuse, max(diffuse, lit), core)
-              cloud.rgb.assign(mix(cloud.rgb, max(cloud.rgb, scattered), sheets))
-            })
+            cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
           })
         })
       }
@@ -2482,11 +2472,10 @@ export class PostChain {
       const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const vis = ctx.vis
         const cloud = vec4(0).toVar()
-        // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
+        // Skip full-res cloud bilateral upsample while clouds are off or submerged underwater.
         if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
-          const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          cloud.assign(layers.mul(vis.mul(u.cloudActive)))
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          cloud.assign(deck.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
         const weights = skyBanks.openBank!.input.weights
@@ -2536,9 +2525,8 @@ export class PostChain {
         const result = vec3(opacity ? vec3(0) : inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
-          const layers = cloudHighRes ? compositeHighLayers(deck, cloudDepth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          const cloud = layers.mul(vis.mul(u.cloudActive)).toVar()
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          const cloud = deck.mul(vis.mul(u.cloudActive)).toVar()
           result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result

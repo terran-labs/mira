@@ -509,14 +509,17 @@ export function cloudVolume(
   return target
 }
 
-/** Compile only the thin-shell portion of the strata shader into the full-resolution pass.
- * Insert the reconstructed deck at its original position in the shell integration. */
+/**
+ * Pass through the reconstructed 3D volumetric cloud deck directly (#800).
+ * Zero-thickness 2D mid/cirrus spherical shells are retired in the volumetric path so clouds
+ * remain true 3D raymarched volumes at every altitude without extra full-res shell shaders.
+ */
 export function compositeHighLayers(
   deck: N,
-  depth: N,
-  camera: { projInv: N; camWorld: N; camPos: N },
-  source: SunSource & { clouds: CloudInputs },
-  sharedView?: CloudSharedView,
+  _depth: N,
+  _camera: { projInv: N; camWorld: N; camPos: N },
+  _source: SunSource & { clouds: CloudInputs },
+  _sharedView?: CloudSharedView,
 ): N {
-  return cloudVolumeStrata(depth, camera, source, { steps: 0, lightTaps: 0, scale: 1 }, deck, sharedView)
+  return deck
 }
