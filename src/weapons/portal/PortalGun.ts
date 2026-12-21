@@ -27,7 +27,9 @@ import {
   PORTAL_COOLDOWN_S,
   PORTAL_GROUND_NORMAL_Y,
   PORTAL_MIN_SEPARATION,
+  PORTAL_WALL_CEIL_CLEARANCE,
   PORTAL_WALL_CLEARANCE,
+  PORTAL_WALL_FLOOR_CLEARANCE,
   type PortalPose,
   type Vec3Tuple,
   checkPortalCrossing,
@@ -75,6 +77,7 @@ interface PlacedPortal {
   age: number
   readonly mesh: THREE.Mesh
   readonly rig: PortalMaterialRig
+  readonly pooled: boolean
 }
 
 interface OwnerPair {
@@ -124,6 +127,10 @@ export class PortalGun implements System {
   private readonly sparks: SparkBatch
   private readonly warmRigA: PortalMaterialRig
   private readonly warmRigB: PortalMaterialRig
+  private readonly warmMeshA: THREE.Mesh
+  private readonly warmMeshB: THREE.Mesh
+  private warmAInUse = false
+  private warmBInUse = false
   private readonly unbind: (() => void)[] = []
   private readonly unwarm: () => void
   private readonly unparam: () => void
@@ -142,16 +149,24 @@ export class PortalGun implements System {
     this.geometry = buildPortalGeometry()
     this.warmRigA = createPortalMaterial(0, this.uTime)
     this.warmRigB = createPortalMaterial(1, this.uTime)
+    this.warmMeshA = new THREE.Mesh(this.geometry, this.warmRigA.material)
+    this.warmMeshA.name = 'portal-warm-a'
+    this.warmMeshA.renderOrder = 6
+    this.warmMeshA.visible = false
+    this.warmMeshB = new THREE.Mesh(this.geometry, this.warmRigB.material)
+    this.warmMeshB.name = 'portal-warm-b'
+    this.warmMeshB.renderOrder = 6
+    this.warmMeshB.visible = false
     this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks')
     this.sparks.minWidth.value = 0.008
-    this.root.add(this.sparks.mesh)
+    this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
     this.game.scene.add(this.root)
 
     this.unwarm = warmGear(
       game,
-      [[this.geometry, this.warmRigA.material], [this.geometry, this.warmRigB.material]],
+      [],
       undefined,
-      () => [this.sparks.mesh],
+      () => [this.warmMeshA, this.warmMeshB, this.sparks.mesh],
     )
     this.unparam = params.onChange((id) => {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
@@ -227,12 +242,25 @@ export class PortalGun implements System {
     return { a: pair?.a?.pose ?? null, b: pair?.b?.pose ?? null }
   }
 
+  /** Which portal slot the next touch tap will place (0 = Portal A, 1 = Portal B). */
+  get nextSlot(): 0 | 1 {
+    const own = this.pairs.get(this.hooks.self())
+    if (own?.a && !own.b) return 1
+    if (!own?.a && own?.b) return 0
+    return this.nextTouchSlot
+  }
+
   /** Touch action: alternate placing Portal A and Portal B. */
   placeNext(): boolean {
-    const slot = this.nextTouchSlot
+    const slot = this.nextSlot
     const ok = this.placeFromAim(slot)
     if (ok) this.nextTouchSlot = slot === 0 ? 1 : 0
     return ok
+  }
+
+  /** Local supporting floor height at (x, y, z): honours #705 real-cut cavern floors & stacked crossings. */
+  private supportHeight(terrain: Terrain, x: number, y: number, z: number): number {
+    return terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
   }
 
   /** Place Portal A (0) or B (1) along the current aim ray against GROUP_TERRAIN. */
@@ -252,7 +280,8 @@ export class PortalGun implements System {
     const liqY = terrain.liquidHeightAt?.(hit.point.x, hit.point.z)
     if (liqY !== undefined && Number.isFinite(liqY) && hit.point.y < liqY + 0.15) return false
 
-    const pose = computePortalPlacement(hit.point, hit.normal, aim.d, (x, z) => terrain.heightAt(x, z))
+    const probeY = hit.point.y + 1.5
+    const pose = computePortalPlacement(hit.point, hit.normal, aim.d, (x, z) => this.supportHeight(terrain, x, probeY, z))
     // Steep walls require radial clearance so vehicles do not emerge embedded inside a corner.
     if (hit.normal.y <= PORTAL_GROUND_NORMAL_Y && !this.hasWallClearance(pose, vehicle.body)) return false
 
@@ -389,6 +418,16 @@ export class PortalGun implements System {
     this.prevVehiclePos.copy(currPos)
   }
 
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    yield this.warmMeshA
+    yield this.warmMeshB
+    yield this.sparks.mesh
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
   update(dt: number): void {
     // Pause-freeze safe (#796): never advance portal vortex shader time when dt <= 0.
     if (dt > 0) {
@@ -428,6 +467,8 @@ export class PortalGun implements System {
     const lv = vehicle.body.linvel()
     const av = vehicle.body.angvel()
     const terrain = this.hooks.terrain()
+    const size = this.hooks.wrapSize()
+    const exitProbeY = exit.p[1] + 2.0
 
     const result = computePortalTransit(
       entry,
@@ -437,10 +478,14 @@ export class PortalGun implements System {
       lv,
       av,
       vehicle.bottomOffset ?? 0.9,
-      (x, z) => terrain.heightAt(x, z),
+      (x, z) => this.supportHeight(terrain, x, exitProbeY, z),
     )
 
-    _tmpPos.set(result.pos.x, result.pos.y, result.pos.z)
+    // Wrap exit coordinates into canonical [-size/2, size/2) when crossing the toroidal seam so
+    // the vehicle lands directly inside active terrain/cavern colliders with zero 1-tick jump.
+    const outX = size > 0 ? wrapCoord(result.pos.x, size) : result.pos.x
+    const outZ = size > 0 ? wrapCoord(result.pos.z, size) : result.pos.z
+    _tmpPos.set(outX, result.pos.y, outZ)
     _tmpQuat.set(result.rot.x, result.rot.y, result.rot.z, result.rot.w).normalize()
     _tmpVel.set(result.vel.x, result.vel.y, result.vel.z)
     _tmpAng.set(result.angvel.x, result.angvel.y, result.angvel.z)
@@ -448,11 +493,14 @@ export class PortalGun implements System {
     vehicle.teleportPose(_tmpPos, _tmpQuat, _tmpVel, _tmpAng)
     this.prevVehiclePos.copy(_tmpPos)
     this.cooldownUntil = this.game.time + PORTAL_COOLDOWN_S
+    this.syncWorldTransforms()
 
-    // Burst sparks + audio + world disturbance at both ends.
-    this.burstSparks(entry, entrySlot, 18)
-    this.burstSparks(exit, exitSlot, 24)
-    emitDisturbance(exit.p[0], exit.p[1], exit.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
+    // Re-image both ends around the post-transit exit position so sparks & audio spawn locally.
+    const entryLocal = this.imagedPose(entry, _tmpPos.x, _tmpPos.z, size)
+    const exitLocal = this.imagedPose(exit, _tmpPos.x, _tmpPos.z, size)
+    this.burstSparks(entryLocal, entrySlot, 18)
+    this.burstSparks(exitLocal, exitSlot, 24)
+    emitDisturbance(exitLocal.p[0], exitLocal.p[1], exitLocal.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
     try { this.hooks.cue?.('portalTransit', _tmpPos) } catch { /* audio cue optional */ }
 
     if (this.hooks.onTransit) {
@@ -473,13 +521,29 @@ export class PortalGun implements System {
       existing.pose = pose
       existing.age = 0.05
     } else {
-      const rig = createPortalMaterial(slot, this.uTime)
-      const mesh = new THREE.Mesh(this.geometry, rig.material)
+      let rig: PortalMaterialRig
+      let mesh: THREE.Mesh
+      let pooled = false
+      if (slot === 0 && !this.warmAInUse) {
+        this.warmAInUse = true
+        rig = this.warmRigA
+        mesh = this.warmMeshA
+        pooled = true
+      } else if (slot === 1 && !this.warmBInUse) {
+        this.warmBInUse = true
+        rig = this.warmRigB
+        mesh = this.warmMeshB
+        pooled = true
+      } else {
+        rig = createPortalMaterial(slot, this.uTime)
+        mesh = new THREE.Mesh(this.geometry, rig.material)
+        mesh.renderOrder = 6
+        this.root.add(mesh)
+      }
       mesh.name = `portal-${owner}-${slot === 0 ? 'a' : 'b'}`
       mesh.frustumCulled = true
-      mesh.renderOrder = 6
-      this.root.add(mesh)
-      const created: PlacedPortal = { owner, slot, pose, age: 0.05, mesh, rig }
+      mesh.visible = true
+      const created: PlacedPortal = { owner, slot, pose, age: 0.05, mesh, rig, pooled }
       if (slot === 0) pair.a = created
       else pair.b = created
     }
@@ -500,6 +564,12 @@ export class PortalGun implements System {
   }
 
   private removePortalMesh(portal: PlacedPortal): void {
+    if (portal.pooled) {
+      portal.mesh.visible = false
+      if (portal.slot === 0) this.warmAInUse = false
+      else this.warmBInUse = false
+      return
+    }
     portal.mesh.removeFromParent()
     portal.rig.material.dispose()
   }
@@ -596,19 +666,22 @@ export class PortalGun implements System {
     }
   }
 
-  /** Verify 4.2 m radial clearance around wall-mounted portals so vehicles never clip into corners. */
+  /**
+   * Verify radial clearance around wall-mounted portals so vehicles never clip into tight corners,
+   * while allowing drivable wall portals seated near cavern floors or cliff bases.
+   */
   private hasWallClearance(pose: PortalPose, skip: RAPIER.RigidBody): boolean {
     const frame = orthonormalPortalFrame(pose.n, pose.up)
     const ox = pose.p[0] + frame.n[0] * 0.65
     const oy = pose.p[1] + frame.n[1] * 0.65
     const oz = pose.p[2] + frame.n[2] * 0.65
-    const dirs: readonly Vec3Tuple[] = [
-      frame.right,
-      [-frame.right[0], -frame.right[1], -frame.right[2]],
-      frame.up,
-      [-frame.up[0], -frame.up[1], -frame.up[2]],
+    const checks: readonly [Vec3Tuple, number][] = [
+      [frame.right, PORTAL_WALL_CLEARANCE * 0.85],
+      [[-frame.right[0], -frame.right[1], -frame.right[2]], PORTAL_WALL_CLEARANCE * 0.85],
+      [frame.up, PORTAL_WALL_CEIL_CLEARANCE],
+      [[-frame.up[0], -frame.up[1], -frame.up[2]], PORTAL_WALL_FLOOR_CLEARANCE],
     ]
-    for (const d of dirs) {
+    for (const [d, minDist] of checks) {
       _rayOrigin.x = ox; _rayOrigin.y = oy; _rayOrigin.z = oz
       _rayDir.x = d[0]; _rayDir.y = d[1]; _rayDir.z = d[2]
       _probeRay.origin = _rayOrigin
@@ -617,7 +690,7 @@ export class PortalGun implements System {
         _probeRay, PORTAL_WALL_CLEARANCE, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
         TERRAIN_RAY_GROUPS, undefined, skip,
       )
-      if (hit && hit.timeOfImpact < PORTAL_WALL_CLEARANCE * 0.85) return false
+      if (hit && hit.timeOfImpact < minDist) return false
     }
     return true
   }

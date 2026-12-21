@@ -32,8 +32,12 @@ export const PORTAL_RADIUS = 3.2
 export const PORTAL_GROUND_LIFT = 2.6
 /** Minimum surface-normal Y component treated as near-horizontal ground (portal stands upright). */
 export const PORTAL_GROUND_NORMAL_Y = 0.7
-/** Radial clearance check around wall-mounted portals in metres. */
+/** Radial horizontal clearance check around wall-mounted portals in metres. */
 export const PORTAL_WALL_CLEARANCE = 4.2
+/** Upward clearance above a wall portal centre (fits cleanly inside 5.5 to 6 m cavern walls). */
+export const PORTAL_WALL_CEIL_CLEARANCE = 2.4
+/** Downward clearance below a wall portal centre so drivable walls right above a floor succeed. */
+export const PORTAL_WALL_FLOOR_CLEARANCE = 1.4
 /** Minimum separation between Portal A and Portal B centres in metres. */
 export const PORTAL_MIN_SEPARATION = 6.5
 /** Minimum front-to-back speed along -n_in (m/s) required to trigger active transit. */

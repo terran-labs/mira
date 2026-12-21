@@ -109,7 +109,7 @@ export class GearRack implements System {
   private systems: GearSystems | null = null
   private shown: GearControls | null = null
   /** What `shown` was built from; `detail` is cord metres or the carried vehicle's id. */
-  private shownKey = { gear: '' as GearId | '', state: '', detail: NaN, bound: false, units: NaN }
+  private shownKey = { gear: '' as GearId | '', state: '', detail: NaN, nextSlot: -1, bound: false, units: NaN }
   private actions: Partial<Record<string, readonly GearAction[]>> = {}
   /** A one press action raised the tag control; drop it once a step has seen it. */
   private pulse = false
@@ -129,7 +129,7 @@ export class GearRack implements System {
       if (
         id === lasersAllowed.def.id || id === bigRedAllowed.def.id
         || id === pesterAllowed.def.id || id === bungeeAllowed.def.id
-        || id === yoinkAllowed.def.id
+        || id === yoinkAllowed.def.id || id === portalAllowed.def.id
       ) this.notifyIfChanged()
     })
   }
@@ -205,16 +205,17 @@ export class GearRack implements System {
         detail = Math.round(sys.portals.statusDetail)
       }
     }
+    const nextSlot = gear === 'portal' && sys?.portals ? (sys.portals.nextSlot ?? 0) : -1
     const k = this.shownKey
     const bound = sys !== null
     const units = displayUnits.value
     if (
       this.shown && k.gear === gear && k.state === state
       && (k.detail === detail || (k.detail !== k.detail && detail !== detail))
-      && k.bound === bound && k.units === units
+      && k.nextSlot === nextSlot && k.bound === bound && k.units === units
     ) return this.shown
-    k.gear = gear; k.state = state; k.detail = detail; k.bound = bound; k.units = units
-    this.shown = this.build(gear, state, detail)
+    k.gear = gear; k.state = state; k.detail = detail; k.nextSlot = nextSlot; k.bound = bound; k.units = units
+    this.shown = this.build(gear, state, detail, nextSlot)
     return this.shown
   }
 
@@ -225,6 +226,11 @@ export class GearRack implements System {
 
   /** Press the tag control for exactly one physics step: the touch Tag stick's shot on release. */
   tap(): void {
+    // On touch, Portal Gun's primary tap alternates Portal A and Portal B directly (#37).
+    if (this.current === 'portal' && this.systems?.portals) {
+      this.systems.portals.placeNext()
+      return
+    }
     this.game.input.external.fire = true
     this.pulse = true
   }
@@ -253,7 +259,7 @@ export class GearRack implements System {
     this.padWas.right = right
   }
 
-  private build(gear: GearId, state: string, detail: number): GearControls {
+  private build(gear: GearId, state: string, detail: number, nextSlot: number): GearControls {
     const sys = this.systems
     let status: string | undefined
     if (gear === 'bungee' && detail === detail) status = `Cord ${distanceText(detail)}`
@@ -263,7 +269,7 @@ export class GearRack implements System {
     }
     const base = {
       gear, name: GEAR_LABELS[gear], description: GEAR_DESCRIPTIONS[gear], state, status,
-      actions: sys ? this.actionsFor(gear, state, sys) : NO_ACTIONS,
+      actions: sys ? this.actionsFor(gear, state, sys, nextSlot) : NO_ACTIONS,
     }
     if (!sys || (gear !== 'bungee' && gear !== 'yoink' && gear !== 'red')) return Object.freeze(base)
     return Object.freeze(Object.defineProperty(base, 'level', {
@@ -275,8 +281,8 @@ export class GearRack implements System {
   }
 
   /** Action lists, made once per gear and state and then reused. */
-  private actionsFor(gear: GearId, state: string, sys: GearSystems): readonly GearAction[] {
-    const key = `${gear}:${state}`
+  private actionsFor(gear: GearId, state: string, sys: GearSystems, nextSlot = 0): readonly GearAction[] {
+    const key = gear === 'portal' ? `${gear}:${state}:${nextSlot}` : `${gear}:${state}`
     const made = this.actions[key]
     if (made) return made
     const input = this.game.input
@@ -326,10 +332,14 @@ export class GearRack implements System {
         list = [act({ id: 'fire', label: 'Let go to send', keys: ['Let go of click'], hold: true, start: press, stop: unpress })]
         break
       case 'portal:idle':
+        list = [
+          act({ id: nextSlot === 1 ? 'placeB' : 'placeA', label: 'Place A/B', keys: ['Click', 'E'], hold: false, start: () => { sys.portals?.placeNext() } }),
+        ]
+        break
       case 'portal:one':
       case 'portal:linked':
         list = [
-          act({ id: 'placeNext', label: 'Place A/B', keys: ['Click', 'E'], hold: false, start: () => { sys.portals?.placeNext() } }),
+          act({ id: nextSlot === 1 ? 'placeB' : 'placeA', label: 'Place A/B', keys: ['Click', 'E'], hold: false, start: () => { sys.portals?.placeNext() } }),
           act({ id: 'clear', label: 'Close pair', keys: ['R'], hold: false, start: () => { sys.portals?.clearOwn() } }),
         ]
         break

@@ -66,7 +66,7 @@ import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './
 import { hotExposureNode } from './skins/hotExposure'
 import { luminousEnergyNode } from './effects/energyTint'
 import { hexCell } from './skins/showroom'
-import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+import { attachWaterHalf, holdWaterHalves, mayHaveWaterSplit, waterHalfWeight } from '../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../world/water/glowSight'
 // Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
 import { fastNoise3 } from '../core/shaderF16'
@@ -1662,46 +1662,72 @@ export function releaseZorbShieldShared(): void {
   releaseShared()
 }
 
+const MAX_POOLED_SHIELDS = 2
+const pooledShields = new WeakMap<THREE.Object3D, ZorbShield[]>()
+
+/** Acquire a prewarmed ZorbShield for `scene` when available, avoiding live NodeBuilder builds (#408). */
+export function acquireZorbShield(scene: THREE.Object3D): ZorbShield {
+  const pool = pooledShields.get(scene)
+  while (pool && pool.length > 0) {
+    const shield = pool.pop()!
+    if (!shield.isDisposed) {
+      shield.activateFromPool(scene)
+      return shield
+    }
+  }
+  return new ZorbShield(scene)
+}
+
+/** Return a faded ZorbShield to its scene pool, or dispose it if no pool is active or full. */
+export function releaseZorbShield(shield: ZorbShield): void {
+  if (shield.isDisposed) return
+  const pool = pooledShields.get(shield.targetScene)
+  if (pool && pool.length < MAX_POOLED_SHIELDS) {
+    shield.resetForPool()
+    pool.push(shield)
+    return
+  }
+  shield.dispose()
+}
+
 /** Real shield layout for local and remote Zorbs (shield + morph unified in one pipeline). Keep one
  * material lease for the session so the last fading shield cannot evict the warm state. */
 export function warmZorbShields(game: Game): System {
   let materials: ReturnType<typeof acquireShared> | undefined = acquireShared()
-  const meshes: THREE.Mesh[] = []
-  let earlyDraw = true
+  const pool: ZorbShield[] = []
+  pooledShields.set(game.scene, pool)
+  const initialShield = new ZorbShield(game.scene)
+  initialShield.resetForPool()
+  pool.push(initialShield)
+  const fallbackMeshes: THREE.Mesh[] = []
   const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
     const { geometry, shield } = materials
     // One unified pipeline covers shield (full/cheap), morph (all 3 styles), and both water halves.
-    const variants = [shield]
+    if (index !== undefined && index !== 0) return []
     const forward = game.camera.getWorldDirection(tmpV)
-    const selected = index === undefined ? variants : variants.slice(index, index + 1)
-    return selected.map((material, offset) => {
-      const i = (index ?? 0) + offset
-      // The first layouts are attached after the covered draw's scene curve sync.
-      if (worldCurve.value > 0) applyCurve(material)
-      const mesh = meshes[i] ??= new THREE.Mesh(geometry, material)
-      mesh.material = material
-      mesh.renderOrder = 2
-      mesh.frustumCulled = false
-      mesh.visible = false
-      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1, cheap: 0 }
-      game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
-      if (!mesh.parent) game.scene.add(mesh)
-      return mesh
-    })
+    if (worldCurve.value > 0) applyCurve(shield)
+    const idle = pool.find(s => !s.isDisposed)
+    if (idle) {
+      idle.prepareForWarm(game.scene, game.camera, forward)
+      return [idle.mesh]
+    }
+    const mesh = fallbackMeshes[0] ??= new THREE.Mesh(geometry, shield)
+    mesh.material = shield
+    mesh.renderOrder = 2
+    mesh.frustumCulled = false
+    mesh.visible = false
+    mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1, cheap: 0 }
+    game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8)
+    if (!mesh.parent) game.scene.add(mesh)
+    return [mesh]
   }
   return {
     // The first Zorb can open on either the full or the reduced post target.
     warmInLobby: true,
     precompileFirstMeshes: prepare,
     precompileQualityMeshes: prepare,
-    precompileMeshes() {
-      // The first covered world draw can run even when entry runs out of time before
-      // the per-system warm pass. Game reveals these meshes only for that draw.
-      if (!earlyDraw) return []
-      earlyDraw = false
-      return prepare()
-    },
+    precompileMeshes: prepare,
     async warmCovered(warm) {
       const variants = 1
       for (let i = 0; i < variants; i++) {
@@ -1711,16 +1737,25 @@ export function warmZorbShields(game: Game): System {
         coverPose(warm, key, key, draw => {
           const mesh = prepare(i)[0]
           if (!mesh) return
+          const pooled = mesh.userData.zorbShield instanceof ZorbShield ? mesh.userData.zorbShield : null
+          holdWaterHalves(true)
           try {
             mesh.visible = true
             draw(undefined, mesh, key)
-          } finally { mesh.visible = false; mesh.removeFromParent() }
+          } finally {
+            holdWaterHalves(false)
+            if (pooled) pooled.resetForPool()
+            else { mesh.visible = false; mesh.removeFromParent() }
+          }
         })
       }
     },
     dispose() {
-      for (const mesh of meshes) mesh.removeFromParent()
-      meshes.length = 0
+      if (pooledShields.get(game.scene) === pool) pooledShields.delete(game.scene)
+      for (const s of pool) s.dispose()
+      pool.length = 0
+      for (const mesh of fallbackMeshes) mesh.removeFromParent()
+      fallbackMeshes.length = 0
       if (materials) { releaseShared(); materials = undefined }
     },
   }
@@ -1927,6 +1962,80 @@ export class ZorbShield implements ShieldData {
     }
     if (Math.abs(x) < 1e-5 && Math.abs(v) < 1e-4 || !Number.isFinite(x + v)) { x = 0; v = 0 }
     this.wobble = x; this.wobbleRate = v
+  }
+
+  get targetScene(): THREE.Object3D { return this.scene }
+  get isDisposed(): boolean { return this.disposed }
+
+  /** Reset simulation state and park off-scene so pooled shields incur zero idle draws. */
+  resetForPool(): void {
+    this.fold = 0
+    this.morphLight = 0
+    this.morphStyle = 1
+    this.morphDetail = 1
+    this.light = 0
+    this.morphDir = 0
+    this.morphStartRadius = 0
+    this.morphS = 0
+    this.foldFrom = 0
+    this.lastAccent = null
+    this.alpha = 0
+    this.contact = 0
+    this.contactDir.set(0, -1, 0)
+    this.tether = 0
+    this.tetherDir.set(0, 1, 0)
+    this.cheap = 0
+    this.swell = 0
+    this.wobble = 0
+    this.wobbleRate = 0
+    this.springy = false
+    this.lastCurveOwner = null
+    this.mesh.visible = false
+    this.morph.visible = false
+    this.beyond.visible = false
+    this.morphBeyond.visible = false
+    this.mesh.frustumCulled = true
+    this.mesh.scale.setScalar(1)
+    this.mesh.position.set(0, 0, 0)
+    this.mesh.quaternion.set(0, 0, 0, 1)
+    this.mesh.removeFromParent()
+  }
+
+  /** Stage this pooled shield in front of the camera for covered precompile (main + morph + water halves). */
+  prepareForWarm(scene: THREE.Object3D, camera: THREE.Camera, forward: THREE.Vector3): void {
+    this.tint.setRGB(1, 1, 1)
+    this.lastAccent = null
+    this.alpha = ZORB_REST_ALPHA
+    this.contact = 0
+    this.contactDir.set(0, -1, 0)
+    this.tether = 0
+    this.tetherDir.set(0, 1, 0)
+    this.fold = 0.5
+    this.morphLight = 1
+    this.morphStyle = 1
+    this.morphDetail = 1
+    this.cheap = 0
+    const water = mayHaveWaterSplit()
+    this.mesh.frustumCulled = false
+    this.mesh.visible = false
+    this.beyond.visible = water
+    this.morph.visible = true
+    this.morphBeyond.visible = water
+    this.mesh.scale.setScalar(1)
+    this.mesh.quaternion.set(0, 0, 0, 1)
+    camera.getWorldPosition(this.mesh.position).addScaledVector(forward, 8)
+    if (this.mesh.parent !== scene) scene.add(this.mesh)
+  }
+
+  /** Re-attach a pooled shield to the live scene cleanly for vehicle Zorb activation. */
+  activateFromPool(scene: THREE.Object3D): void {
+    this.resetForPool()
+    this.mesh.visible = true
+    this.mesh.frustumCulled = true
+    this.beyond.visible = mayHaveWaterSplit()
+    this.morph.visible = false
+    this.morphBeyond.visible = false
+    if (this.mesh.parent !== scene) scene.add(this.mesh)
   }
 
   dispose(): void {

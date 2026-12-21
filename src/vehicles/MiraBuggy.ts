@@ -893,15 +893,13 @@ export class MiraBuggy extends Vehicle {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.skin?.motorSparksMesh) yield this.skin.motorSparksMesh
-  }
-
-  // First throttle can follow a switch to the reduced post target.
-  *precompileQualityMeshes(): Iterable<THREE.Mesh> {
-    yield* this.precompileMeshes()
     if (this.skin?.coveredWingMeshes) yield* this.skin.coveredWingMeshes
     if (this.skin?.coveredExtraMeshes) yield* this.skin.coveredExtraMeshes
   }
-  precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileQualityMeshes() }
+
+  // First throttle and first wing deploy can follow a switch to the reduced post target.
+  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+  precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   drawCoveredMotorSparks(draw: () => void): void {
     if (this.skin?.drawCoveredMotorSparks) this.skin.drawCoveredMotorSparks(draw)

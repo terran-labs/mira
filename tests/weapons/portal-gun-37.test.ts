@@ -292,15 +292,188 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     expect(rack.list()).toContain('portal')
     rack.select('portal')
     expect(rack.current).toBe('portal')
+    let mockState: 'idle' | 'one' | 'linked' = 'idle'
+    let mockNext: 0 | 1 = 0
+    let placeNextCalls = 0
+    const mockPortals = {
+      get state() { return mockState },
+      get statusDetail() { return mockState === 'idle' ? NaN : mockState === 'one' ? -1 : 40 },
+      get nextSlot() { return mockNext },
+      placeNext: () => {
+        placeNextCalls++
+        if (mockNext === 0) { mockState = mockState === 'idle' ? 'one' : 'linked'; mockNext = 1 }
+        else { mockState = 'linked'; mockNext = 0 }
+        return true
+      },
+      clearOwn: () => { mockState = 'idle'; mockNext = 0 },
+    }
     rack.bind({
       bungee: { mine: null, lengthRatio: 0 } as never,
       yoink: { holding: null } as never,
       bigRed: { charge: -1 } as never,
       pesters: {} as never,
-      portals: { state: 'idle', statusDetail: NaN, placeNext: () => true, clearOwn: () => {} } as never,
+      portals: mockPortals as never,
     })
-    const controls = rack.controls()
-    expect(controls.name).toBe('Portal Gun')
-    expect(controls.actions.map(a => a.label)).toEqual(['Place A/B', 'Close pair'])
+    // Idle state: primary touch action is Portal A with no dead Close pair clutter.
+    const idleControls = rack.controls()
+    expect(idleControls.name).toBe('Portal Gun')
+    expect(idleControls.actions.map(a => a.id)).toEqual(['placeA'])
+
+    // First touch tap places Portal A via placeNext(), advancing button to Portal B and revealing Close pair.
+    rack.tap()
+    expect(placeNextCalls).toBe(1)
+    expect(fakeGame.input.external.fire).toBe(false)
+    const oneControls = rack.controls()
+    expect(oneControls.actions.map(a => a.id)).toEqual(['placeB', 'clear'])
+
+    // Second touch tap places Portal B, linking the pair.
+    rack.tap()
+    expect(placeNextCalls).toBe(2)
+    expect(rack.controls().state).toBe('linked')
+    expect(rack.controls().actions.map(a => a.id)).toEqual(['placeA', 'clear'])
+
+    // Toggling portal.allowed off notifies GearRack listeners immediately.
+    const changes: string[] = []
+    const off = rack.onChange(id => changes.push(id))
+    params.set(portalAllowed.def.id, false)
+    off()
+    expect(changes.length).toBe(1)
+    expect(rack.current).not.toBe('portal')
+  })
+
+  it('places and transits portals inside #705 real-cut caverns without clamping onto the hill roof, handles +/-half wrap seams, and reuses warmed materials', async () => {
+    await initPhysics()
+    const WRAP = 2048
+    const world = new RAPIER.World({ x: 0, y: -22, z: 0 })
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+
+    // Synthetic terrain with an uncarved hill roof at y = 48 around x = 60, z = 0,
+    // and an interior #705 real-cut cavern floor at y = 18 (supportBelow = 18 inside, 48 on roof).
+    const cavernBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(60, 17.5, 0))
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(14, 0.5, 14).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+      cavernBody,
+    )
+    const cavernWall = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(72, 22, 0))
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.5, 5, 14).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+      cavernWall,
+    )
+    const exteriorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 19.5, 0))
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(30, 0.5, 30).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+      exteriorBody,
+    )
+    const terrain = {
+      size: WRAP,
+      wrapSize: WRAP,
+      heightAt: (x: number, _z: number) => (x > 40 && x < 80 ? 48 : 20),
+      supportBelow: (x: number, y: number, _z: number) => {
+        if (x > 40 && x < 80) return y < 38 ? 18 : 48
+        return 20
+      },
+      normalAt: (_x: number, _z: number, out = new THREE.Vector3()) => out.set(0, 1, 0),
+      spawnPoint: () => ({ position: new THREE.Vector3(0, 21.2, 0), heading: 0 }),
+      surfaceAt: () => 'rock',
+      gripAt: () => 1,
+      liquidHeightAt: () => -1e6,
+      liquidKindAt: () => null,
+      windAt: (_x: number, _y: number, _z: number, out = new THREE.Vector3()) => out.set(0, 0, 0),
+    } as unknown as Terrain
+
+    let simTime = 20
+    const game = {
+      scene,
+      camera,
+      world,
+      input: { state: { fire: false }, external: { fire: false }, suspended: false },
+      get time() { return simTime },
+      invalidatePostHistory() {},
+    } as unknown as Game
+
+    const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 21.2, 6))
+    buggy.isLocal = true
+    const rescues: string[] = []
+    const offRescue = onRescue((cause) => rescues.push(cause))
+
+    const gun = new PortalGun(game, {
+      self: () => 1,
+      localVehicle: () => buggy as unknown as PortalVehicle,
+      terrain: () => terrain,
+      wrapSize: () => WRAP,
+      inHand: () => true,
+    })
+
+    try {
+      // 1. Place Portal A outside (y = 20 ground -> 22.6) and aim into the cavern wall at (71.5, 20.6, 0)
+      //    under the 48 m hill roof: wall portal must stay inside the cavern (~20.6 m), NOT clamp to 48 m!
+      expect(gun.placeLocalPose(0, { p: [0, 22.6, 0], n: [0, 0, 1], up: [0, 1, 0] })).toBe(true)
+      const faceEast = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2)
+      buggy.body.setTranslation({ x: 56, y: 20.2, z: 0 }, true)
+      buggy.body.setRotation({ x: faceEast.x, y: faceEast.y, z: faceEast.z, w: faceEast.w }, true)
+      world.step()
+      simTime += 0.3
+      expect(gun.placeFromAim(1)).toBe(true)
+      const pairInCave = gun.getPair(1)
+      expect(pairInCave.b).not.toBeNull()
+      expect(pairInCave.b!.p[1]).toBeGreaterThan(19)
+      expect(pairInCave.b!.p[1]).toBeLessThan(26)
+
+      // 2. Drive through exterior Portal A into cavern Portal B: vehicle must emerge inside the cavern
+      //    near floor y = 18 (NOT clamped up to roof y = 48!) with zero groundGuardHits and zero rescues.
+      buggy.body.setTranslation({ x: 0, y: 21.2, z: 2.0 }, true)
+      buggy.body.setLinvel({ x: 0, y: 0, z: -18 }, true)
+      gun.fixedUpdate(1 / 60)
+      simTime += 1 / 60
+      buggy.body.setTranslation({ x: 0, y: 21.2, z: -0.2 }, true)
+      buggy.body.setLinvel({ x: 0, y: 0, z: -18 }, true)
+      gun.fixedUpdate(1 / 60)
+
+      const caveExit = buggy.body.translation()
+      expect(caveExit.x).toBeGreaterThan(60)
+      expect(caveExit.x).toBeLessThan(71)
+      expect(caveExit.y).toBeGreaterThanOrEqual(18 + buggy.bottomOffset - 0.05)
+      expect(caveExit.y).toBeLessThan(26)
+      expect(buggy.groundGuardHits).toBe(0)
+      expect(rescues).toEqual([])
+
+      // 3. Reusing pre-warmed materials across clearOwn() + re-place allocates zero fresh materials.
+      const meshesBefore = scene.children.flatMap(c => c.children).filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.name.startsWith('portal-1-'))
+      const matsBefore = new Set(meshesBefore.map(m => m.material))
+      expect(matsBefore.size).toBe(2)
+      gun.clearOwn()
+      expect(gun.activeCount).toBe(0)
+
+      // 4. World wrap (+/-1024 seam): Portal A at x = +1018, Portal B at x = -1018 (12 m across seam).
+      simTime += PORTAL_COOLDOWN_S + 0.2
+      expect(gun.placeLocalPose(0, { p: [1018, 22.6, 0], n: [-1, 0, 0], up: [0, 1, 0] })).toBe(true)
+      expect(gun.placeLocalPose(1, { p: [-1018, 22.6, 0], n: [1, 0, 0], up: [0, 1, 0] })).toBe(true)
+      // Same pre-warmed materials reused after clear + re-place!
+      const meshesAfter = scene.children.flatMap(c => c.children).filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.name.startsWith('portal-1-'))
+      for (const m of meshesAfter) expect(matsBefore.has(m.material)).toBe(true)
+      // Shortest wrapped separation is 12 m (not 2036 m).
+      expect(gun.statusDetail).toBeCloseTo(12, 2)
+
+      // Cross Portal A heading +X across the seam -> emerge cleanly at canonical wrapped x ~ -1014.4 inside [-1024, +1024).
+      buggy.body.setTranslation({ x: 1016.5, y: 21.2, z: 0 }, true)
+      buggy.body.setLinvel({ x: 20, y: 0, z: 0 }, true)
+      gun.fixedUpdate(1 / 60)
+      simTime += 1 / 60
+      buggy.body.setTranslation({ x: 1018.3, y: 21.2, z: 0 }, true)
+      buggy.body.setLinvel({ x: 20, y: 0, z: 0 }, true)
+      gun.fixedUpdate(1 / 60)
+
+      const wrappedExit = buggy.body.translation()
+      expect(wrappedExit.x).toBeGreaterThanOrEqual(-WRAP * 0.5)
+      expect(wrappedExit.x).toBeLessThan(WRAP * 0.5)
+      expect(wrappedExit.x).toBeCloseTo(-1014.4, 0)
+      expect(buggy.body.linvel().x).toBeGreaterThan(15)
+    } finally {
+      offRescue()
+      gun.dispose()
+      buggy.dispose()
+      world.free()
+    }
   })
 })
