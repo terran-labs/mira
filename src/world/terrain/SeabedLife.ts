@@ -47,6 +47,7 @@ import { seaFrozen } from './seaIce'
 import { hasMarsOceans, worldSeaKind } from './settings'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
+import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
 import { isGlacialBasin } from './sierraBasin'
@@ -55,7 +56,9 @@ import { isGlacialBasin } from './sierraBasin'
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
   if (data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) return true
   if (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea) return true
-  return false
+  // #563: any recorded inland body standing above the sea (water/waterProperties.ts) also keeps sea life out.
+  // An added exclusion only: it never lets marine life in where the tests above keep it out.
+  return inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)
 }
 
 /** How far a vehicle close by leans kelp, seaweed, plumes and seagrass away from itself: 0 not at all, 1 as tuned. */

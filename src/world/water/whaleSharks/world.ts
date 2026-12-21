@@ -27,6 +27,7 @@ import { springCavePoolSurfaceAt } from '../../terrain/springCaveLayout'
 import { buildSunkenLayout, SUNKEN_KIND_HEIGHT } from '../../terrain/sunkenStructures'
 import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharks, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
 import { vetPlan } from './pose'
+import { inlandBodyClaims, waterBodiesForData } from '../waterProperties'
 
 /** Rough standing height of a reef formation per unit of its vertical scale, metres. Generous: it only keeps routes above. */
 const REEF_TOP = 7
@@ -40,7 +41,9 @@ const OBSTACLE_CELL = 16
 export function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
   if (data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) return true
   if (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea) return true
-  return false
+  // #563: any recorded inland body standing above the sea (water/waterProperties.ts) also keeps sea life out.
+  // An added exclusion only: it never lets marine life in where the tests above keep it out.
+  return inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)
 }
 
 /** The sea a family can live in. */

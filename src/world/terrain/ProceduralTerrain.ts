@@ -109,6 +109,8 @@ import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
 import { buildFireHistory } from './fireHistory'
 import { fireHistoryOwner, releaseFireHistory, setFireHistory, terrainFireHistory } from './fireHistoryShading'
+import { type WaterBodyProperties, type WaterProbe, type WaterWorld, waterBodiesFor, waterPropertiesAt } from '../water/waterProperties'
+import { INLAND_BODY, SEA_BODY, localWaterFieldAt, type LocalWaterField } from '../water/localSurface'
 import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** Groundcover reads vehicle physics. A detached departure mesh can still be drawn. */
@@ -1278,6 +1280,33 @@ export class ProceduralTerrain implements Terrain {
     if (roof === roof && roof - ground > 1 && y > roof - 2) return roof
     return ground
   }
+
+  /**
+   * The water at (x, z) and what it can hold (#563, water/waterProperties.ts), written into `out`; null where
+   * the local water field has none there, or is not built yet (so nothing marine is assumed while it is pending).
+   * One index per world, kept with the world's data; a query allocates nothing.
+   */
+  waterPropertiesAt(x: number, z: number, out?: WaterBodyProperties): WaterBodyProperties | null {
+    const f = localWaterFieldAt(x, z, this.waterFieldScratch)
+    if (!f.wet) return null
+    const data = this.data
+    const probe = this.waterProbe
+    // Fresh glacial Alpine basins (#762) are inland freshwater lakes even at sea level, never ocean.
+    probe.body = f.sea >= 0.5 && !isGlacialBasin(data) ? SEA_BODY : INLAND_BODY
+    probe.level = f.level
+    probe.depth = f.depth
+    let world = this.waterWorld
+    if (!world || world.lava !== data.lava) {
+      world = this.waterWorld = {
+        look: Math.round(data.settings.look), seaLevel: seaLevel(), dry: data.settings.dry > 0, size: data.size, lava: data.lava,
+        caves: data.caves ?? [], summit: data.layout.summitHeight, snowLine: data.settings.snowLine,
+      }
+    }
+    return waterPropertiesAt(waterBodiesFor(world), x, z, probe, out)
+  }
+  private readonly waterFieldScratch: LocalWaterField = { wet: false, level: 0, depth: 0, sea: 0 }
+  private readonly waterProbe: WaterProbe = { body: null, level: 0, depth: 0 }
+  private waterWorld: WaterWorld | null = null
 
   isInsideCavernAt(x: number, y: number, z: number): boolean {
     return nearCavern(this.data, x, z, 0, y)
