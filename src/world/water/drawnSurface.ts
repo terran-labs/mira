@@ -146,6 +146,8 @@ let lensCamera: THREE.Camera | null = null
 let near = 0
 /** The drawn sea asks for the per-pixel medium (updateDrawnSea). */
 let seaNear = 0
+/** 1 while the camera sits inside a dry vehicle cockpit cutout (#424): suppresses near-plane waterline split. */
+let lensCockpitDry = 0
 
 /**
  * A liquid surface fitted as a plane at the lens (lakes, rivers, pools, lava): its height under the
@@ -161,7 +163,13 @@ const planeAt = uniform(planeAtVal).setGroup(renderGroup).onRenderUpdate(() => p
 const planeSlope = uniform(planeSlopeVal).setGroup(renderGroup).onRenderUpdate(() => planeSlopeVal.set(planeState.slopeX, planeState.slopeZ))
 /** 0 while the lens's liquid is lava: the water surface's underside must not follow it. */
 const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : (seaState.lava ? 0 : 1)))
-const refreshNear = () => { near = planeState.on ? 1 : seaNear }
+const refreshNear = () => { near = lensCockpitDry ? 0 : (planeState.on ? 1 : seaNear) }
+
+/** Suppress per-pixel near-plane waterline splitting while the camera sits inside a dry cockpit cutout (#424). */
+export function setLensCockpitDry(dry: boolean): void {
+  lensCockpitDry = dry ? 1 : 0
+  refreshNear()
+}
 
 const seaState = {
   level: 0,
