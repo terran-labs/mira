@@ -631,28 +631,27 @@ function sierraLakeBank(p: GroundNode, gravel: GroundNode, meadow: GroundNode, b
     // A few small coves keep their sand and gravel: a field about 50 m across, nudged by the 11 m one.
     const coveField = mx_noise_float(vec3(float(p.x).mul(0.021), float(7.3), float(p.z).mul(0.021))).add(float(broad).mul(0.22))
     const cove = smoothstep(0.34, 0.5, coveField).toVar()
-    // Turf: tussocky, darker and greener nearer the water.
+    // Turf: tussocky deep woodland emerald moss, darker and damper nearer the water.
     const tussock = smoothstep(-0.35, 0.45, float(mid).mul(0.55).add(float(fine).mul(0.65))).toVar()
-    const turf = mix(color(0x2c3820), color(0x46532f), tussock).mul(mix(float(0.84), float(1), smoothstep(0.2, 2.2, y)))
-    // A narrow strip of dark peaty soil at the edge, broken by the tussocks.
-    const edge = float(1).sub(smoothstep(0.1, 0.6, y.add(float(fine).mul(0.14))))
-    const soil = mix(color(0x29231a), color(0x3b3226), float(fine).mul(0.5).add(0.5))
-    const bank = mix(turf, soil, edge.mul(float(1).sub(tussock.mul(0.55))))
+    const turf = mix(color(0x214822), color(0x3b6e2e), tussock).mul(mix(float(0.62), float(1), smoothstep(0.15, 2.2, y)))
+    // Rich dark damp woodland humus & wet peaty earth at the waterline (-0.4..+0.88 m).
+    const edge = float(1).sub(smoothstep(0.08, 0.88, y.add(float(fine).mul(0.16)).add(float(mid).mul(0.12))))
+    const soil = mix(color(0x1f1d1a), color(0x312c26), float(fine).mul(0.5).add(0.5))
+    const bank = mix(turf, soil, edge.mul(float(1).sub(tussock.mul(0.38))))
     // Meet the meadow at the top of the band.
     const banked = mix(bank, meadow, smoothstep(1.3, 2.6, y))
-    return mix(banked, vec3(gravel).mul(0.88), cove)
+    return mix(banked, vec3(gravel).mul(0.82), cove)
   })()
 }
 /**
- * The meadow and forest floor (#762, the lake lane). Dark olive near the grass blades' bodies
- * (#3a4a28 to #46552f) so the gaps between plants read as turf; the close-grain pale patches
- * turn into brown duff and needle litter (#4a3f2c to #5a4c34) rather than beige soil.
+ * The meadow and forest floor (#762, procedural fallback): fresh lush mountain-meadow green
+ * (#265424 to #457a34) broken by cool dark woodland humus and pine-needle duff (#2c2620 to #443728).
  */
 function sierraMeadowFloor(mottled: GroundNode, pale: GroundNode, dark: GroundNode, soilTone: GroundNode, warmLight: GroundNode): GroundNode {
-  const turf = mix(color(0x3a4a28), color(0x46552f), mottled)
-  const duff = mix(color(0x4a3f2c), color(0x5a4c34), float(warmLight).mul(0.5))
-  return mix(turf, duff, float(pale).mul(2.6).clamp(0, 0.85))
-    .mul(float(1).add(soilTone).sub(float(dark).mul(0.48)))
+  const turf = mix(color(0x265424), color(0x457a34), mottled)
+  const duff = mix(color(0x2c2620), color(0x443728), float(warmLight).mul(0.55))
+  return mix(turf, duff, float(pale).mul(1.8).clamp(0, 0.62))
+    .mul(float(1).add(soilTone).sub(float(dark).mul(0.45)))
 }
 
 /**
@@ -667,16 +666,18 @@ function sierraTurfedSlope(hillside: GroundNode, meadow: GroundNode, slope: Grou
   return mix(hillside, meadow, grassy)
 }
 /**
- * The floor under a grove (#762, the lake lane): duff and needle litter, darker and damper in the
- * trees' shade, from the atlas's canopy value (clipmapField.ts, canopyCover.ts). Open meadow and
- * bare rock are untouched; a lone tree leaves a soft brown ring, a closed stand a continuous floor.
+ * The floor under a grove (#762): deep cool woodland humus and rusty pine-needle litter in
+ * canopy shadow, broken by dappled sunlit shafts through gaps in the crowns.
  */
 function sierraForestFloor(ground: GroundNode, canopy: GroundNode, rock: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
-  const shade = smoothstep(0.08, 0.7, float(canopy)).mul(float(1).sub(float(rock).clamp(0, 1))).toVar()
-  const litter = mix(color(0x2f271c), color(0x4a3f2c), smoothstep(-0.5, 0.6, float(fine).mul(0.7).add(float(mid).mul(0.3))))
-  // Needles collect in a rusty mat where the stand is densest.
-  const needles = mix(litter, color(0x553a24), smoothstep(0.55, 0.95, float(canopy)).mul(0.45))
-  return mix(ground, needles, shade.mul(0.85))
+  const can = float(canopy).toVar()
+  const shade = smoothstep(0.08, 0.72, can).mul(float(1).sub(float(rock).clamp(0, 1))).toVar()
+  const dapple = smoothstep(0.14, 0.68, float(fine).mul(0.62).add(float(mid).mul(0.38)))
+    .mul(float(1).sub(smoothstep(0.64, 0.94, can)))
+  const litter = mix(color(0x1c1711), color(0x362a1c), smoothstep(-0.5, 0.6, float(fine).mul(0.7).add(float(mid).mul(0.3))))
+  const needles = mix(litter, color(0x4b311c), smoothstep(0.45, 0.90, can).mul(0.52))
+  const dappled = mix(needles, vec3(ground).mul(vec3(0.90, 0.93, 0.80)), dapple.mul(0.55))
+  return mix(ground, dappled, shade.mul(0.88))
 }
 // ---- end of the lake lane's block ----
 
