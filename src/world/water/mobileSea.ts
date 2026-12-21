@@ -162,7 +162,7 @@ export interface MobileSeaHelpers {
   riverSkirt: number
 }
 
-export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false): WaterSurface {
+export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
@@ -236,7 +236,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ;(material as unknown as { setupEnvironment: () => null }).setupEnvironment = () => null
   // Distinct node-builder cache key per mode prevents Ocean bindings from aliasing onto Inland water,
   // while identical WGSL/GLSL between 'sea' and 'river' hits Three's native GPURenderPipeline cache.
-  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
   if (!alpineAscentLake) material.userData.noAlpineMist = true
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
@@ -248,7 +248,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
   const p = positionWorld
   const bedMap = texture(NO_BED)
-  const glacialGravel = alpineAscentLake && mode === 'sea' ? uniform(0).setGroup(renderGroup) : null
+  const glacialGravel = alpineAscentLake && (mode === 'sea' || calmLake) ? uniform(0).setGroup(renderGroup) : null
   const canopyBed = glacialGravel ? createCanopyBed((texture, glacial) => {
     bedMap.value = texture
     glacialGravel.value = Number(glacial)
