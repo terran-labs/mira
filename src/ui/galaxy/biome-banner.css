@@ -262,7 +262,7 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
     max-height: none;
   }
   .biome-pane-content {
-    grid-template-columns: minmax(0, 1fr) 48px;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: max-content max-content;
     align-content: start;
     gap: 6px;
@@ -270,18 +270,17 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
     overflow-y: auto;
   }
   .biome-pane-content > .card-close {
-    position: sticky;
-    inset: 0 auto auto auto;
-    grid-area: 1 / 2 / 3 / 3;
-    align-self: start;
+    position: absolute;
+    inset: 4px 6px auto auto;
+    z-index: 1;
   }
   .biome-pane .biome-banner-facts { grid-area: 1 / 1; max-height: none; overflow: visible; }
-  .biome-pane .pc-history { margin-bottom: 10px; }
+  .biome-pane .pc-history { display: block; margin-bottom: 10px; font-size: 12px; line-height: 1.45; }
   .biome-pane .pc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 10px; padding-bottom: 4px; }
   .biome-pane .pc-fact { grid-template-columns: minmax(0, 1fr); }
   .biome-pane .pc-icon, .biome-pane .pc-fact small { display: none; }
   .biome-pane .biome-banner-facts .biome-banner-title {
-    padding-inline-end: 0;
+    padding-inline-end: 40px;
     grid-template-columns: auto minmax(0, 1fr);
     row-gap: 6px;
     margin-block-end: 8px;

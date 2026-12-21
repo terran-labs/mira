@@ -224,9 +224,10 @@
    slide and nothing moves: they are back the moment the card goes. */
 .mira-shell.card-over-dock .lobby-gear-dock { visibility: hidden; }
 .mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }
-/* A phone on its side is short: the held card drops its history so the button stays on screen. */
+/* A phone on its side is short: the held floating card drops its history so the button stays on
+   screen. The full-height scrollable BiomeBanner rail (.biome-pane) keeps its biome story (#779, #781). */
 @media (max-height: 460px) {
-  .planet-card.is-pinned .pc-history { display: none; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-history { display: none; }
   .planet-card.is-pinned .pc-enter { margin-top: 10px; min-height: 44px; }
 }
 /* The history and facts are one body, laid out as if the wrapper were not there... */

@@ -4282,7 +4282,12 @@ export class Galaxy {
       } : undefined)
     }
     const extraPan = details?.pan ?? 0
-    const frameGoal: Readonly<Vec> = extraPan > 0 ? [fittedFrame[0], fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]] : fittedFrame
+    // Full-width centered lobby sheets (Welcome, Updates, Keep Mira) center the lifted MIRA
+    // wordmark horizontally even in short landscape where the idle sky shifts left for the rail (#779).
+    const frameX = this.markLift > 0 ? 0.5 : fittedFrame[0]
+    const frameGoal: Readonly<Vec> = extraPan > 0
+      ? [frameX, fittedFrame[1] + extraPan / this.hostHeight, fittedFrame[2]]
+      : [frameX, fittedFrame[1], fittedFrame[2]]
     const detailsPanGoal = fitOverview && bannerTop !== undefined
       ? extraPan + (compactLandscape ? 0 : Math.max(0, (fittedFrame[1] - frame[1]) * this.hostHeight)) : 0
     const snapFraming = snapBannerFit || behindVeil || this.reduced.matches
