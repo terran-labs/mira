@@ -193,6 +193,7 @@ describe('emissive output keeps its light', () => {
       'world/terrain/caves/rockMaterial.ts',
       'world/terrain/material.ts',
       'world/water/mist.ts',
+      'world/water/mobileSea.ts',
       'world/water/spray.ts',
       'world/water/surface.ts',
     ])

@@ -15,7 +15,8 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
+import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { useShaderF16 } from '../../../core/shaderF16'
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
@@ -56,9 +57,11 @@ const bU: N[] = slotB.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate((
 /** (texel u0, texel v0, ns, nt), per slot. */
 const cU: N[] = slotC.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
 const countU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => live.count)
-const invSizeU: N = uniform(live.invSize).setGroup(renderGroup)
-const falloffU: N = uniform(caveFalloff.value).setGroup(renderGroup).onRenderUpdate(() => caveFalloff.value)
-const floorU: N = uniform(caveFloor.value).setGroup(renderGroup).onRenderUpdate(() => Math.min(1, Math.max(0, caveFloor.value)))
+const skyParams = new Vector4(1, 1, caveFalloff.value, Math.min(1, Math.max(0, caveFloor.value)))
+const skyParamsU: N = uniform(skyParams).setGroup(renderGroup).onRenderUpdate(() => {
+  skyParams.set(live.invSize.x, live.invSize.y, Math.max(caveFalloff.value, 1e-3), Math.min(1, Math.max(0, caveFloor.value)))
+  return skyParams
+})
 
 /** Milliseconds a cave's darkness takes to fade in once its grid is ready, so nothing pops. */
 export const ACCESS_FADE_MS = 900
@@ -210,6 +213,8 @@ export function skyAccessHere(x: number, y: number, z: number, now = performance
 export function skyAccessSlotsInUse(): number { return live.count }
 
 const INV_CELL = 1 / ACCESS_CELL
+const skyAccessUvWgsl: N = wgslFn(`fn skyAccessUv(p:vec3<f32>,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,s:vec4<f32>)->vec3<f32>{let dx=p.x-a.x;let dz=p.z-a.y;let fi=(dx*a.z+dz*a.w-b.x)*${INV_CELL};let fj=(dz*a.z-dx*a.w-b.y)*${INV_CELL};let ok=select(0.0,1.0,fi>=0.0&&fj>=0.0&&fi<=c.z-1.0&&fj<=c.w-1.0);return vec3<f32>((c.x+fi+0.5)*s.x,(c.y+fj+0.5)*s.y,ok);}`)
+const skyAccessEvalWgsl: N = wgslFn(`fn skyAccessEval(y:f32,v:vec2<f32>,b:vec4<f32>,s:vec4<f32>)->f32{if(y>=v.y+b.z-${ROOF_SKIN}){return 1.0;}return mix(1.0,s.w+(1.0-s.w)*exp(-max(v.x,0.0)/s.z),b.w);}`)
 const terrainSkyHeight = new WeakMap<Material, (xz: N) => N>()
 
 /** The clipmap's source surface keeps its identity when coarse triangles dip below a cave roof. */
@@ -225,28 +230,37 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
  * body once and reuses it in later materials, with the uniform and texture names of the first, which
  * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
  */
-export const caveSkyAccess = (world: N): N => Fn((_: unknown[], builder: NodeBuilder) => {
+export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: unknown[], builder: NodeBuilder) => {
   const out = float(1).toVar()
+  const slots = Math.max(1, Math.min(ACCESS_SLOTS, maxSlots))
+  const compactWgsl = useShaderF16(builder)
   If(countU.greaterThan(0.5), () => {
     const sampleNative = terrainSkyHeight.get(builder.material)
     const nativeY = sampleNative ? float(0).toVar() : null
     const sampled = sampleNative ? bool(false).toVar() : null
-    for (let k = 0; k < ACCESS_SLOTS; k++) {
-      If(countU.greaterThan(k + 0.5), () => {
+    for (let k = 0; k < slots; k++) {
+      const evalSlot = () => {
         const a = aU[k], b = bU[k], c = cU[k]
+        if (compactWgsl && !sampleNative) {
+          const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
+          If(hit.z.greaterThan(0.5), () => {
+            const cell = atlasNode.sample(hit.xy).level(0).xy
+            out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell, b, s: skyParamsU })))
+          })
+          return
+        }
         const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
-        const s = dx.mul(a.z).add(dz.mul(a.w))
-        const t = dz.mul(a.z).sub(dx.mul(a.w))
-        const fi = s.sub(b.x).mul(INV_CELL).toVar(), fj = t.sub(b.y).mul(INV_CELL).toVar()
+        const fi = dx.mul(a.z).add(dz.mul(a.w)).sub(b.x).mul(INV_CELL).toConst()
+        const fj = dz.mul(a.z).sub(dx.mul(a.w)).sub(b.y).mul(INV_CELL).toConst()
         const inside = fi.greaterThanEqual(0).and(fj.greaterThanEqual(0)).and(fi.lessThanEqual(c.z.sub(1))).and(fj.lessThanEqual(c.w.sub(1)))
         If(inside, () => {
           // Texel centres sit at (u0 + i + 0.5): reading at the cell's fraction filters between cells.
-          const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(invSizeU)
+          const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
           // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
-          const cell = atlasNode.sample(uv).level(0).toVar()
+          const cell = atlasNode.sample(uv).level(0).toConst()
           // Crown samples are zero off the passage. Divide by the covered weight so filtering
           // across a wall does not pull the interpolated crown down toward the floor.
-          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toVar()
+          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toConst()
           const belowRoof = sampleNative
             ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
             : world.y.lessThan(roof)
@@ -260,12 +274,14 @@ export const caveSkyAccess = (world: N): N => Fn((_: unknown[], builder: NodeBui
           }
           const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
           If(insideRoof, () => {
-            const access = floorU.add(float(1).sub(floorU).mul(exp(max(cell.x, 0).negate().div(max(falloffU, 1e-3)))))
+            const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
             // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
             out.assign(min(out, mix(float(1), access, b.w)))
           })
         })
-      })
+      }
+      if (k === 0) evalSlot()
+      else If(countU.greaterThan(k + 0.5), evalSlot)
     }
   })
   return out

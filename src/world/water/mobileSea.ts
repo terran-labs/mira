@@ -43,6 +43,7 @@ import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
+import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -61,85 +62,18 @@ const fallbackEnvCube = new THREE.CubeTexture()
 
 function createMobileSeaSunF16(fineGlint: boolean) {
   // Specialize only the Sierra graph so the shared ocean/river shader keeps its compact signature.
-  const specNormal = fineGlint ? 'G' : 'N'
-  const specDotV = fineGlint ? 'GdotV' : 'NdotV'
-  const specDotH = fineGlint ? 'GdotH' : 'NdotH'
-  return wgslFn(`
-fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(
-  upNormal : vec3<f32>, viewDir : vec3<f32>, sunDir : vec3<f32>,
-  sunLightCol : vec3<f32>, shallowCol : vec3<f32>,
-  px : f32, pz : f32, tNow : f32,
-  rough : f32, foam : f32, crestN : f32,
-  sunPathStrength : f32, glitter : f32, sunPathParams : vec4<f32>,
-  sunLowShare : f32, opticalOn : f32, dayAt : f32${fineGlint ? ', glintNormal : vec3<f32>' : ''}
-) -> vec3<f32> {
-  if (sunDir.y <= 0.001) { return vec3<f32>(0.0); }
-  let N = vec3<f16>(upNormal);
-  let V = vec3<f16>(viewDir);
-  let L = vec3<f16>(sunDir);
-  let sunCol = vec3<f16>(sunLightCol);
-${fineGlint ? '  let G = vec3<f16>(glintNormal);\n' : ''}  let NdotL = max(dot(${specNormal}, L), 0.0h);
-  let NdotV = max(dot(N, V), 0.002h);
-  let foamMask = max(1.0h - f16(foam) * 0.85h, 0.0h);
-  let hRaw = sunDir + viewDir + vec3<f32>(0.0, 1e-4, 0.0);
-  let invH = inverseSqrt(max(dot(hRaw, hRaw), 1e-12));
-  let H = vec3<f16>(hRaw * invH);
-  let NdotH = max(dot(N, H), 0.0h);
-${fineGlint ? '  let GdotV = max(dot(G, V), 0.002h);\n  let GdotH = max(dot(G, H), 0.0h);\n' : ''}  var spec = vec3<f16>(0.0h);
-  if (NdotL > 0.001h && ${specDotH} > 0.001h) {
-    // Keep alpha^2 in f32 so glossy water (r = 0.05 -> a2 = 6.25e-6) never flushes to zero in f16 FTZ.
-    let rF = clamp(rough, 0.05, 1.0);
-    let aF = rF * rF;
-    let a2 = aF * aF;
-    let nhF = f32(${specDotH});
-    let dTerm = nhF * nhF * (a2 - 1.0) + 1.0;
-    let D = a2 / max(3.14159265 * dTerm * dTerm, 1e-7);
-    let nlF = f32(NdotL);
-    let nvF = f32(${specDotV});
-    let v1 = nlF * sqrt(nvF * nvF * (1.0 - a2) + a2);
-    let v2 = nvF * sqrt(nlF * nlF * (1.0 - a2) + a2);
-    let Vis = 0.5 / max(v1 + v2, 1e-6);
-    let VdotH = max(dot(V, H), 0.0h);
-    let fv = 1.0h - VdotH;
-    let fv2 = fv * fv;
-    let F = 0.04h + 0.96h * fv2 * fv2 * fv;
-    let ggx = f16(min(D * Vis * f32(F) * nlF, 8.0));
-    spec += sunCol * (ggx * foamMask);
-  }
-  if (sunPathStrength > 0.001 && glitter > 0.001 && NdotH > 0.001h) {
-    let vhX = viewDir.x + 1e-4;
-    let vhZ = viewDir.z + 1e-5;
-    let crossNum = abs(hRaw.z * vhX - hRaw.x * vhZ);
-    let vhSq = max(vhX * vhX + vhZ * vhZ, 1e-12);
-    let crossWidth = 0.05 + foam * 0.03;
-    let crossFrac = crossNum * invH * inverseSqrt(vhSq) / crossWidth;
-    if (crossFrac < 1.0) {
-      let crossLobe = 1.0h - smoothstep(0.0h, 1.0h, f16(crossFrac));
-      let alongLobe = f16(pow(max(f32(NdotH), 0.0), sunPathParams.y));
-      let spWave = sin(px * 0.85 + tNow * 1.1) * cos(pz * 0.95 - tNow * 0.9) * 0.5 + 0.5;
-      let s2 = f16(spWave) * f16(spWave);
-      let sparkle = s2 * s2 * 1.6h + 0.45h;
-      let fr1 = 1.0h - NdotV;
-      let fr2 = fr1 * fr1;
-      let fres = fr2 * fr2 * fr1 * 0.98h + 0.02h;
-      let spScalar = crossLobe * alongLobe * sparkle * fres * foamMask * f16(glitter) * f16(sunPathStrength) * f16(sunPathParams.x);
-      let gain = min(spScalar * f16(sunPathParams.z), 3.2h) * f16(sunPathParams.w) * f16(dayAt);
-      spec += sunCol * gain;
-    }
-  }
-  if (opticalOn > 0.5 && sunLowShare > 0.001 && crestN > ${SSS_CREST[0].toFixed(4)}) {
-    let bend = normalize(L + N * ${SSS_NORMAL_BEND.toFixed(4)}h);
-    let against = max(dot(V, -bend), 0.0h);
-    if (against > 0.2h) {
-      let ag2 = against * against;
-      let thin = smoothstep(${SSS_CREST[0].toFixed(4)}h, ${SSS_CREST[1].toFixed(4)}h, f16(crestN));
-      let sssGain = ag2 * ag2 * thin * f16(sunLowShare) * ${SSS_GAIN.toFixed(4)}h * f16(dayAt) * foamMask;
-      spec += vec3<f16>(shallowCol) * sunCol * sssGain;
-    }
-  }
-  return vec3<f32>(spec);
-}
-`)
+  // Keep alpha^2 in f32 so glossy water (r = 0.05 -> a2 = 6.25e-6) never flushes to zero in f16 FTZ.
+  const sN = fineGlint ? 'G' : 'N', sV = fineGlint ? 'Gv' : 'Nv', sH = fineGlint ? 'Gh' : 'Nh'
+  return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,px:f32,pz:f32,t:f32,r:f32,fm:f32,cn:f32,sp:f32,gl:f32,pp:vec4<f32>,sl:f32,op:f32,da:f32${fineGlint ? ',gn:vec3<f32>' : ''})->vec3<f32>{
+if(l.y<=0.001){return vec3<f32>(0.0);}
+let N=vec3<f16>(u);let V=vec3<f16>(v);let L=vec3<f16>(l);let C=vec3<f16>(sc);
+${fineGlint ? 'let G=vec3<f16>(gn);' : ''}let Nl=max(dot(${sN},L),0.0h);let Nv=max(dot(N,V),0.002h);let fmM=max(1.0h-f16(fm)*0.85h,0.0h);
+let hr=l+v+vec3<f32>(0.0,1e-4,0.0);let ih=inverseSqrt(max(dot(hr,hr),1e-12));let H=vec3<f16>(hr*ih);let Nh=max(dot(N,H),0.0h);
+${fineGlint ? 'let Gv=max(dot(G,V),0.002h);let Gh=max(dot(G,H),0.0h);' : ''}var o=vec3<f16>(0.0h);
+if(Nl>0.001h&&${sH}>0.001h){let rf=clamp(r,0.05,1.0);let af=rf*rf;let a2=af*af;let nh=f32(${sH});let d=nh*nh*(a2-1.0)+1.0;let D=a2/max(3.14159265*d*d,1e-7);let nl=f32(Nl);let nv=f32(${sV});let v1=nl*sqrt(nv*nv*(1.0-a2)+a2);let v2=nv*sqrt(nl*nl*(1.0-a2)+a2);let fv=1.0h-max(dot(V,H),0.0h);let fv2=fv*fv;let F=0.04h+0.96h*fv2*fv2*fv;o+=C*(f16(min(D*(0.5/max(v1+v2,1e-6))*f32(F)*nl,8.0))*fmM);}
+if(sp>0.001&&gl>0.001&&Nh>0.001h){let vx=v.x+1e-4;let vz=v.z+1e-5;let cf=abs(hr.z*vx-hr.x*vz)*ih*inverseSqrt(max(vx*vx+vz*vz,1e-12))/(0.05+fm*0.03);if(cf<1.0){let cl=1.0h-smoothstep(0.0h,1.0h,f16(cf));let al=f16(pow(max(f32(Nh),0.0),pp.y));let sw=f16(sin(px*0.85+t*1.1)*cos(pz*0.95-t*0.9)*0.5+0.5);let s2=sw*sw;let fr=1.0h-Nv;let fr2=fr*fr;let sc2=cl*al*(s2*s2*1.6h+0.45h)*(fr2*fr2*fr*0.98h+0.02h)*fmM*f16(gl)*f16(sp)*f16(pp.x);o+=C*(min(sc2*f16(pp.z),3.2h)*f16(pp.w)*f16(da));}}
+if(op>0.5&&sl>0.001&&cn>${SSS_CREST[0].toFixed(4)}){let ag=max(dot(V,-normalize(L+N*${SSS_NORMAL_BEND.toFixed(4)}h)),0.0h);if(ag>0.2h){let a2=ag*ag;o+=vec3<f16>(sh)*C*(a2*a2*smoothstep(${SSS_CREST[0].toFixed(4)}h,${SSS_CREST[1].toFixed(4)}h,f16(cn))*f16(sl)*${SSS_GAIN.toFixed(4)}h*f16(da)*fmM);}}
+return vec3<f32>(o);}`)
 }
 
 const mobileSeaSunF16 = createMobileSeaSunF16(false)
@@ -799,13 +733,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       let sunSpec: N
       if (f16) {
         const sunInputs = {
-          upNormal, viewDir, sunDir, sunLightCol, shallowCol: shallowColour,
-          px: p.x, pz: p.z, tNow: time,
-          rough: glintRoughness, foam, crestN,
-          sunPathStrength, glitter, sunPathParams,
-          sunLowShare, opticalOn, dayAt,
+          u: upNormal, v: viewDir, l: sunDir, sc: sunLightCol, sh: shallowColour,
+          px: p.x, pz: p.z, t: time,
+          r: glintRoughness, fm: foam, cn: crestN,
+          sp: sunPathStrength, gl: glitter, pp: sunPathParams,
+          sl: sunLowShare, op: opticalOn, da: dayAt,
         }
-        sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, glintNormal }) : mobileSeaSunF16(sunInputs)
+        sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunF16(sunInputs)
       } else {
         const sp = vec3(0).toVar()
         If(sunDir.y.greaterThan(0.001), () => {
@@ -832,7 +766,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       }
 
         const glint = calm ? sunSpec.mul(calm.glint(depth, lakeGust)) : clearLook ? sunSpec.mul(clearLook.glint) : sunSpec
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint)
+        // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
+        // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
+        const skyOpen = caveSkyAccess(p, 1).toConst()
+        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).mul(skyOpen)
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
