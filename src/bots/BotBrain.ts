@@ -41,7 +41,10 @@ export function isSafeGround(terrain: BotTerrain, x: number, z: number): boolean
   if (!terrain.wrapSize && (Math.abs(x) > terrain.size / 2 - 3 || Math.abs(z) > terrain.size / 2 - 3)) return false
   const ground = terrain.heightAt(x, z)
   if (!Number.isFinite(ground)) return false
-  const liquid = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
+  // Read liquidHeightAt directly without short-circuiting on liquidKindAt: ProceduralTerrain's
+  // liquidKindAt returns null on dry shoreline banks (ground >= surface), which previously skipped
+  // the 0.5 m dry-ground clearance margin along gentle lake shores (#798).
+  const liquid = terrain.liquidHeightAt?.(x, z)
   return liquid == null || !Number.isFinite(liquid) || ground > liquid + 0.5 || isRoadFord(terrain, x, z)
 }
 function flatDistSq(ax: number, az: number, bx: number, bz: number, wrap?: number): number {
@@ -307,7 +310,7 @@ export class BotBrain implements System {
   }
   private afloatAt(p: { x: number; z: number }): boolean {
     const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(p.x, p.z) ? undefined : this.terrain.liquidHeightAt?.(p.x, p.z)
-    return liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) <= liquid + 0.5 && !isRoadFord(this.terrain, p.x, p.z)
+    return liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) <= liquid + 0.15 && !isRoadFord(this.terrain, p.x, p.z)
   }
   private targetAshore = true
   private clearLine(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
@@ -334,7 +337,10 @@ export class BotBrain implements System {
       const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(here.x, here.z) ? undefined : this.terrain.liquidHeightAt?.(here.x, here.z)
       if (liquid != null && Number.isFinite(liquid)) {
         groundY = this.terrain.heightAt(here.x, here.z)
-        afloat = groundY <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+        afloat = groundY <= liquid + 0.15 && !isRoadFord(this.terrain, here.x, here.z)
+      }
+      if (!afloat && p.canDrive.value && p.topThrottle.value > 0) {
+        this.applyLiquidGuard(input, here, false, false, true)
       }
     }
     // In liquid counts as trouble only while it is trying to drive and getting nowhere: a buggy
@@ -396,27 +402,78 @@ export class BotBrain implements System {
   private static readonly SHORE_RADII = [8, 16, 32, 64, 128, 256] as const
   private static readonly SHORE_COS = Array.from({ length: 16 }, (_, i) => Math.cos(i * (Math.PI / 8)))
   private static readonly SHORE_SIN = Array.from({ length: 16 }, (_, i) => Math.sin(i * (Math.PI / 8)))
-  /** The nearest safe dry ground to `here`, preferring the side towards `towards`; at most 256 m. */
+  private static readonly GENTLE_SHORE_NORMAL_Y = 0.88
+  /**
+   * The nearest safe dry ground to `here`, preferring gentle ground (`normal.y >= 0.88`) on the
+   * side towards `towards`; at most 256 m. Steep banks are kept only as a fallback when no gentle
+   * shore exists within reach (#798).
+   */
   private shoreNear(here: { x: number; z: number }, towards: { x: number; z: number }): { x: number; z: number } | null {
+    let fallbackBest = Infinity, fallbackX = 0, fallbackZ = 0, hasFallback = false
     for (let r = 0; r < BotBrain.SHORE_RADII.length; r++) {
       const radius = BotBrain.SHORE_RADII[r]
-      let best = Infinity, bestX = 0, bestZ = 0, found = false
+      let gentleBest = Infinity, gentleX = 0, gentleZ = 0, hasGentle = false
       for (let i = 0; i < 16; i++) {
         const x = here.x + BotBrain.SHORE_COS[i] * radius, z = here.z + BotBrain.SHORE_SIN[i] * radius
         if (!isSafeGround(this.terrain, x, z)) continue
-        // A bank too steep to climb out on only drops the bot back in: gentle ground counts as
-        // twice as close.
-        const steep = this.terrain.normalAt(x, z, this.shoreNormal).y < 0.85
+        const ny = this.terrain.normalAt(x, z, this.shoreNormal).y
+        const passable = !this.navigator || this.navigator.passable(x, z, GROUND_PROFILE)
         const tdx = x - towards.x, tdz = z - towards.z
-        const d = Math.sqrt(tdx * tdx + tdz * tdz) * (steep ? 2 : 1) + (steep ? radius : 0)
-        if (d < best) { best = d; bestX = x; bestZ = z; found = true }
+        const dist = Math.sqrt(tdx * tdx + tdz * tdz)
+        if (ny >= BotBrain.GENTLE_SHORE_NORMAL_Y && passable) {
+          if (dist < gentleBest) { gentleBest = dist; gentleX = x; gentleZ = z; hasGentle = true }
+        } else {
+          const steepPenalty = ny < 0.85 ? 2 : 1.35
+          const score = dist * steepPenalty + radius
+          if (score < fallbackBest) { fallbackBest = score; fallbackX = x; fallbackZ = z; hasFallback = true }
+        }
       }
-      if (found) {
-        this.shoreScratch.x = bestX; this.shoreScratch.z = bestZ
+      if (hasGentle) {
+        this.shoreScratch.x = gentleX; this.shoreScratch.z = gentleZ
         return this.shoreScratch
       }
     }
+    if (hasFallback) {
+      this.shoreScratch.x = fallbackX; this.shoreScratch.z = fallbackZ
+      return this.shoreScratch
+    }
     return null
+  }
+  private readonly shoreWaitScratch = { x: 0, z: 0 }
+  /**
+   * Pick a gentle, dry holding spot well back from the waterline when the target is in liquid or
+   * on impassable terrain, so holding bots do not slide down steep Alpine banks into the lake (#798).
+   */
+  private shoreWaitSpot(there: { x: number; z: number }, here: { x: number; z: number }): { x: number; z: number } | null {
+    const shore = this.shoreNear(there, here)
+    if (!shore) return null
+    const ax = shore.x - there.x, az = shore.z - there.z
+    const invL = 1 / (Math.sqrt(ax * ax + az * az) || 1)
+    const ux = ax * invL, uz = az * invL
+    // Pick the nearest inland offset that sits on gentle dry ground with at least 8 m of dry buffer
+    // toward the waterline (avoiding both steep lakeside ramps and needlessly distant waiting spots).
+    const offsets = [0, 4, 8, 12]
+    let fallbackX = shore.x, fallbackZ = shore.z, hasFallback = false
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const off = offsets[oi]
+      const px = shore.x + ux * off, pz = shore.z + uz * off
+      if (!this.standable(px, pz)) continue
+      const ny = this.terrain.normalAt(px, pz, this.shoreNormal).y
+      const buffered =
+        isSafeGround(this.terrain, px - ux * 6, pz - uz * 6) &&
+        isSafeGround(this.terrain, px - ux * 8, pz - uz * 8) &&
+        isSafeGround(this.terrain, px + uz * 4, pz - ux * 4) &&
+        isSafeGround(this.terrain, px - uz * 4, pz + ux * 4)
+      if (ny >= BotBrain.GENTLE_SHORE_NORMAL_Y && buffered) {
+        this.shoreWaitScratch.x = px; this.shoreWaitScratch.z = pz
+        return this.shoreWaitScratch
+      }
+      if (!hasFallback && ny >= 0.85) {
+        fallbackX = px; fallbackZ = pz; hasFallback = true
+      }
+    }
+    this.shoreWaitScratch.x = fallbackX; this.shoreWaitScratch.z = fallbackZ
+    return this.shoreWaitScratch
   }
   private readonly shoreNormal = new Vector3()
   /** Moving slower over the ground than a buggy paddles or crawls along a bed. */
@@ -476,13 +533,53 @@ export class BotBrain implements System {
     this.flippedTime = 0
   }
   private isWaterAt(px: number, pz: number): boolean {
-    if (this.terrain.liquidKindAt && this.terrain.liquidKindAt(px, pz) !== 'water') return false
+    if (this.terrain.liquidKindAt) {
+      const kind = this.terrain.liquidKindAt(px, pz)
+      if (kind && kind !== 'water') return false
+    }
     const lh = this.terrain.liquidHeightAt?.(px, pz)
     if (lh == null || !Number.isFinite(lh)) return false
     return this.terrain.heightAt(px, pz) <= lh + 0.3
   }
-  /** Playful ground bots intermittently activate Zorb mode on slopes or water approaches (#134). */
+  /** True when a wheeled Zorb roll along `(dirX, dirZ)` and velocity `(vx, vz)` stays well clear of liquid/edges (#798). */
+  private zorbTrajectorySafe(here: { x: number; z: number }, dirX: number, dirZ: number, vx: number, vz: number): boolean {
+    if (!isSafeGround(this.terrain, here.x, here.z) || this.isWaterAt(here.x, here.z)) return false
+    // Immediate 6 m collar around the bot: never Zorb right on a shoreline lip.
+    if (
+      !isSafeGround(this.terrain, here.x + 6, here.z) ||
+      !isSafeGround(this.terrain, here.x - 6, here.z) ||
+      !isSafeGround(this.terrain, here.x, here.z + 6) ||
+      !isSafeGround(this.terrain, here.x, here.z - 6)
+    ) return false
+    const dl = Math.sqrt(dirX * dirX + dirZ * dirZ)
+    if (dl > 1e-4) {
+      const ux = dirX / dl, uz = dirZ / dl
+      // Zorb weaves laterally (+/- 0.35), so check center ray out to 36 m and +/- 0.35 rad fan out to 28 m.
+      const c = 0.93937, s = 0.34290 // cos(0.35), sin(0.35)
+      const lx = ux * c - uz * s, lz = ux * s + uz * c
+      const rx = ux * c + uz * s, rz = -ux * s + uz * c
+      for (let d = 4; d <= 36; d += 4) {
+        const px = here.x + ux * d, pz = here.z + uz * d
+        if (!isSafeGround(this.terrain, px, pz) || this.isWaterAt(px, pz)) return false
+        if (d <= 28) {
+          if (!isSafeGround(this.terrain, here.x + lx * d, here.z + lz * d)) return false
+          if (!isSafeGround(this.terrain, here.x + rx * d, here.z + rz * d)) return false
+        }
+      }
+    }
+    const vSq = vx * vx + vz * vz
+    if (vSq > 2.25) {
+      const invV = 1 / Math.sqrt(vSq), vux = vx * invV, vuz = vz * invV
+      for (let d = 4; d <= 28; d += 4) {
+        const px = here.x + vux * d, pz = here.z + vuz * d
+        if (!isSafeGround(this.terrain, px, pz) || this.isWaterAt(px, pz)) return false
+      }
+    }
+    return true
+  }
+  /** Playful ground bots intermittently activate Zorb mode on dry slopes (hovercrafts also on water, #134, #798). */
   private stepPlayfulZorb(input: InputState): boolean {
+    const wheeled = this.vehicle.kind !== 'jet' && this.vehicle.kind !== 'hovercraft'
     const eligible =
       this.vehicle.kind !== 'jet' &&
       this.mood === 'roam' &&
@@ -501,19 +598,38 @@ export class BotBrain implements System {
       if (this.zorbUntil > 0 || this.vehicle.zorbView) this.clearZorb()
       return false
     }
-    if (this.clock >= this.zorbUntil) {
+    const wasActive = this.clock < this.zorbUntil
+    if (!wasActive) {
       if (this.vehicle.zorbView) this.clearZorb()
       if (this.clock < this.zorbCooldownUntil || this.clock < this.zorbCheckAt) return false
     }
     // Snapshot reads (vehicles/bodyState.ts), as in drive: nothing below moves the body.
     const here = this.vehicle.state.translation()
-    let haveNormal = false
-    if (this.clock >= this.zorbUntil) {
+    const v = this.vehicle.state.linvel()
+    this.terrain.normalAt(here.x, here.z, this.zorbNormal)
+    let dirX = this.zorbNormal.x, dirZ = this.zorbNormal.z
+    if (this.zorbNormal.y >= 0.96 || dirX * dirX + dirZ * dirZ < 0.0025) {
+      if (v.x * v.x + v.z * v.z > 2.25) { dirX = v.x; dirZ = v.z }
+      else {
+        const r = this.vehicle.state.rotation()
+        dirX = -2 * (r.x * r.z + r.w * r.y)
+        dirZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
+      }
+    }
+    // Wheeled bots never Zorb toward liquid or world edges; cancel immediately if nearing water (#798).
+    if (wheeled && !this.zorbTrajectorySafe(here, dirX, dirZ, v.x, v.z)) {
+      if (wasActive || this.vehicle.zorbView) {
+        this.clearZorb()
+        this.zorbCooldownUntil = Math.max(this.zorbCooldownUntil, this.clock + 10)
+      } else {
+        this.zorbCheckAt = this.clock + 2
+      }
+      return false
+    }
+    if (!wasActive) {
       this.zorbCheckAt = this.clock + 2
-      this.terrain.normalAt(here.x, here.z, this.zorbNormal)
-      haveNormal = true
       let triggered = this.zorbNormal.y < 0.94
-      if (!triggered) {
+      if (!triggered && !wheeled) {
         const r = this.vehicle.state.rotation()
         const fwdX = -2 * (r.x * r.z + r.w * r.y), fwdZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
         const invFl = 1 / (Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1)
@@ -525,17 +641,6 @@ export class BotBrain implements System {
       if (this.random() >= chance) return false
       this.zorbUntil = this.clock + 5 + this.random() * 4
       this.zorbCooldownUntil = this.zorbUntil + 25 + this.random() * 25
-    }
-    if (!haveNormal) this.terrain.normalAt(here.x, here.z, this.zorbNormal)
-    let dirX = this.zorbNormal.x, dirZ = this.zorbNormal.z
-    if (this.zorbNormal.y >= 0.96 || dirX * dirX + dirZ * dirZ < 0.0025) {
-      const v = this.vehicle.state.linvel()
-      if (v.x * v.x + v.z * v.z > 2.25) { dirX = v.x; dirZ = v.z }
-      else {
-        const r = this.vehicle.state.rotation()
-        dirX = -2 * (r.x * r.z + r.w * r.y)
-        dirZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
-      }
     }
     const halfYaw = Math.atan2(-dirX, -dirZ) * 0.5
     this.zorbQuat.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
@@ -549,6 +654,134 @@ export class BotBrain implements System {
     this.liquidTime = 0
     this.immobileTime = 0
     return true
+  }
+  /** True when `(x, z)` is dry, inside the world, and (when `checkCliff` is set) passable for wheels. */
+  private corridorPointSafe(x: number, z: number, checkCliff: boolean): boolean {
+    if (!isSafeGround(this.terrain, x, z)) return false
+    if (checkCliff && this.navigator !== null && !this.navigator.passable(x, z, GROUND_PROFILE)) return false
+    return true
+  }
+  /**
+   * Sample a braking corridor every 3 m (center + +/- 1.8 m lateral track) along `(ux, uz)` up to
+   * `reach` metres. Returns the distance of the nearest hazard, or Infinity when completely clear.
+   */
+  private probeCorridor(here: { x: number; z: number }, ux: number, uz: number, reach: number, checkCliff: boolean, lateralWidth = 1.8): number {
+    const rx = -uz * lateralWidth, rz = ux * lateralWidth
+    for (let d = 3; d < reach; d += 3) {
+      const cx = here.x + ux * d, cz = here.z + uz * d
+      if (!this.corridorPointSafe(cx, cz, checkCliff)) return d
+      if (lateralWidth > 0 && (
+        !this.corridorPointSafe(cx + rx, cz + rz, checkCliff) ||
+        !this.corridorPointSafe(cx - rx, cz - rz, checkCliff)
+      )) return d
+    }
+    const ex = here.x + ux * reach, ez = here.z + uz * reach
+    if (!this.corridorPointSafe(ex, ez, checkCliff)) return reach
+    if (lateralWidth > 0 && (
+      !this.corridorPointSafe(ex + rx, ez + rz, checkCliff) ||
+      !this.corridorPointSafe(ex - rx, ez - rz, checkCliff)
+    )) return reach
+    return Infinity
+  }
+  /**
+   * Choose steering side (+1 right, -1 left) away from water/cliffs along `(ux, uz)`.
+   * Compares dry clearance on +/- 30 deg and +/- 60 deg fans; falls back to per-bot parity when tied.
+   */
+  private steerAwayFromWet(here: { x: number; z: number }, ux: number, uz: number, checkCliff: boolean): number {
+    // 30 deg (cos=0.866, sin=0.5) and 60 deg (cos=0.5, sin=0.866). Right turn in XZ (fwd=-Z) rotates +angle: (ux*c - uz*s, ux*s + uz*c).
+    let rightScore = 0, leftScore = 0
+    for (let ai = 0; ai < 2; ai++) {
+      const c = ai === 0 ? 0.866025 : 0.5, s = ai === 0 ? 0.5 : 0.866025
+      const rux = ux * c - uz * s, ruz = ux * s + uz * c
+      const lux = ux * c + uz * s, luz = -ux * s + uz * c
+      for (let d = 4; d <= 16; d += 4) {
+        if (this.corridorPointSafe(here.x + rux * d, here.z + ruz * d, checkCliff)) rightScore += 1
+        else break
+      }
+      for (let d = 4; d <= 16; d += 4) {
+        if (this.corridorPointSafe(here.x + lux * d, here.z + luz * d, checkCliff)) leftScore += 1
+        else break
+      }
+    }
+    if (rightScore !== leftScore) return rightScore > leftScore ? 1 : -1
+    return this.index % 2 ? -1 : 1
+  }
+  /**
+   * Multi-point braking-corridor guard for wheeled bots (chase, duckling, and roam/shore-hold):
+   * stops bots with firm `input.brakes = true` before they coast or slide downhill into water,
+   * then backs/steers toward the dry side without reversing over another wet edge (#798).
+   */
+  private applyLiquidGuard(input: InputState, here: { x: number; z: number }, waypointActive: boolean, checkCliff: boolean, mindDriven = false): void {
+    const r = this.vehicle.state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    const rawFx = -2 * (qx * qz + qw * qy), rawFz = -(1 - 2 * (qx * qx + qy * qy))
+    const invF = 1 / (Math.sqrt(rawFx * rawFx + rawFz * rawFz) || 1)
+    const fx = rawFx * invF, fz = rawFz * invF
+    const v = this.vehicle.state.linvel()
+    const speed = Math.sqrt(v.x * v.x + v.z * v.z)
+    const fwdSpeed = v.x * fx + v.z * fz
+    const onSafeHere = isSafeGround(this.terrain, here.x, here.z)
+    const commandingMove = !input.brakes && Math.abs(input.y) > 0.05
+    // Peacefully parked on dry ground with brakes held: do not twitch.
+    if (onSafeHere && !commandingMove && speed < 0.6) return
+
+    const direction = input.y < -0.05 || (Math.abs(input.y) <= 0.05 && fwdSpeed < -0.6) ? -1 : 1
+    const ux = fx * direction, uz = fz * direction
+    const lateral = mindDriven ? 0 : 1.8
+    // When Mind is already routing/swerving around a lake, use a tight centerline emergency braking
+    // envelope so Mind can skirt shorelines cleanly while still braking before any plunge.
+    const lookAhead = mindDriven
+      ? Math.max(4, Math.min(16, speed * speed * (1 / 14) + 3))
+      : waypointActive
+        ? Math.max(5, Math.min(18, speed * 0.9 + 3))
+        : Math.max(6, Math.min(45, Math.max(speed * 0.9 + 3, speed * speed * (1 / 10) + 4)))
+
+    let hazard = !onSafeHere
+    if (!hazard && (commandingMove || fwdSpeed * direction > 0.6)) {
+      const hitDist = this.probeCorridor(here, ux, uz, lookAhead, checkCliff, lateral)
+      if (hitDist < Infinity) {
+        const emergencyDist = Math.max(4, speed * speed * (1 / 14) + 2.5)
+        hazard = !mindDriven || Math.abs(input.x) < 0.35 || hitDist <= emergencyDist
+      }
+    }
+    let velHazard = false
+    if (!hazard && speed > 0.8) {
+      const invV = 1 / speed
+      const velReach = mindDriven
+        ? Math.max(4, Math.min(16, speed * speed * (1 / 14) + 3))
+        : Math.max(5, Math.min(45, speed * speed * (1 / 10) + 4))
+      // Always guard velocity corridor against liquid & world edge (never cliffs in roam so roads stay smooth).
+      velHazard = this.probeCorridor(here, v.x * invV, v.z * invV, velReach, false, lateral) < Infinity
+      hazard = velHazard
+    }
+    if (!hazard) return
+
+    // Signed speed moving toward the detected hazard.
+    const speedIntoHazard = velHazard ? speed : fwdSpeed * direction
+    const awaySide = this.steerAwayFromWet(here, ux, uz, checkCliff)
+    if (speedIntoHazard > 0.8) {
+      // Rolling or sliding toward water: slam firm brakes instead of coasting in on weak reverse throttle.
+      input.brakes = true
+      input.y = 0
+      if (!mindDriven) input.x = awaySide * direction
+      return
+    }
+    // In Mind-driven mode, once slow on safe ground, let Mind turn along its planned route unless
+    // the bot is actively commanding throttle into immediate water (< 4.5 m) or standing on the wet band.
+    if (mindDriven && onSafeHere && (!commandingMove || this.probeCorridor(here, ux, uz, 4.5, false, 0) === Infinity)) {
+      return
+    }
+    // Crawling or stopped near the edge: reverse away only if the opposite direction is dry; otherwise hold brakes.
+    const backClear = this.probeCorridor(here, -ux, -uz, 9, false) === Infinity
+    if (backClear) {
+      input.brakes = false
+      input.y = -direction * p.topThrottle.value * 0.55
+      // Reversing swings the nose away from the steered side, so invert awaySide when direction > 0.
+      input.x = awaySide * -direction
+    } else {
+      input.brakes = true
+      input.y = 0
+      input.x = 0
+    }
   }
   /**
    * The hill in turns. A bot holds the zone for 20 to 35 seconds, then goes elsewhere for 15
@@ -794,22 +1027,18 @@ export class BotBrain implements System {
       this.lineTime -= dt
       if (this.lineTime <= 0) {
         // A target where wheels cannot go (in lava or water, on a cliff) is not followed in: the
-        // bot waits on the shore nearest it, and the chase picks up once it is back on land.
+        // bot waits on gentle dry ground well back from the shore, and the chase resumes on land.
         // Close in, the straight line is still checked for liquid (a bank, a lava tongue).
         this.targetAshore = this.standable(there.x, there.z)
         this.lineClear = this.targetAshore && (distance < 18 ? !this.liquidBetween(here, there) : this.clearLine(here, there))
-        this.lineTime = 0.5
+        // Refresh promptly when moving fast or near the shore so bots never coast 10 m blindly (#798).
+        this.lineTime = speed > 6 || !this.targetAshore || distance < 40 ? 0.15 : 0.4
         if (!this.targetAshore && !this.afloatAt(here)) {
-          const shore = this.shoreNear(there, here)
-          if (shore) {
-            // Wait a few metres back from the edge, not on it: a holding bot drifts.
-            const ax = shore.x - there.x, az = shore.z - there.z, invL = 1 / (Math.sqrt(ax * ax + az * az) || 1)
-            const bx = shore.x + ax * invL * 6, bz = shore.z + az * invL * 6
-            const back = this.standable(bx, bz), wx = back ? bx : shore.x, wz = back ? bz : shore.z
-            // Re-planned only when the waiting place moves: a fresh hold drops the route.
-            const d = this.mind.activity.kind === 'hold' ? this.mind.activity.destination : null
-            if (!d || (d.x - wx) * (d.x - wx) + (d.z - wz) * (d.z - wz) > 9) this.mind.hold({ x: wx, y: here.y, z: wz }, 4, 30)
-          }
+          const waitSpot = this.shoreWaitSpot(there, here)
+          const wx = waitSpot ? waitSpot.x : here.x, wz = waitSpot ? waitSpot.z : here.z
+          // Re-planned only when the waiting place moves: a fresh hold drops the route.
+          const d = this.mind.activity.kind === 'hold' ? this.mind.activity.destination : null
+          if (!d || (d.x - wx) * (d.x - wx) + (d.z - wz) * (d.z - wz) > 9) this.mind.hold({ x: wx, y: here.y, z: wz }, 4, 30)
         }
       }
       if (!this.targetAshore) { this.roam(dt, input, here); return }
@@ -839,7 +1068,7 @@ export class BotBrain implements System {
     let afloat = false
     if (liquid != null && Number.isFinite(liquid)) {
       groundY = this.terrain.heightAt(here.x, here.z)
-      afloat = groundY <= liquid + 0.5 && !isRoadFord(this.terrain, here.x, here.z)
+      afloat = groundY <= liquid + 0.15 && !isRoadFord(this.terrain, here.x, here.z)
     }
     // Chasing, a bot in liquid always heads for the shore (below): trouble only while slow.
     this.liquidTime = afloat && p.canDrive.value && velocity.x * velocity.x + velocity.z * velocity.z < 2.25 ? this.liquidTime + dt : 0
@@ -1100,19 +1329,9 @@ export class BotBrain implements System {
       } else {
         this.trunkBackTime = 0
       }
-      // Probe the intended travel direction. Reverse and steer away from water or world edges.
-      const direction = this.reversing || this.trunkBackTime > 0 ? -1 : 1
-      // Far enough ahead to stop in: reaction distance, or braking distance at about 7 m/s^2.
-      // Far enough ahead to stop in off road; on a road the bends make a long probe see
-      // the bank it is about to turn away from.
-      const lookAhead = waypoint ? Math.max(4, Math.min(16, speed * 0.7)) : Math.max(4, Math.min(45, Math.max(speed * 0.7, speed * speed * (1 / 14))))
-      const probeX = here.x + this.forward.x * direction * lookAhead, probeZ = here.z + this.forward.z * direction * lookAhead
-      // On a road the bank beside a bend is steep but the road is fine, so the cliff check
-      // applies only off road; the liquid and world edge check applies everywhere.
-      const cliff = !waypoint && this.navigator !== null && !this.navigator.passable(probeX, probeZ, GROUND_PROFILE)
-      if (!afloat && (cliff || !isSafeGround(this.terrain, probeX, probeZ))) {
-        input.y = -direction * p.topThrottle.value * 0.5
-        input.x = (this.index % 2 ? -1 : 1) * -direction
+      // Multi-point braking-corridor probe: brake firmly before rolling into water, cliffs or edges (#798).
+      if (!afloat) {
+        this.applyLiquidGuard(input, here, waypoint !== null, !waypoint)
       }
       // Whatever the pursuit asked for, the wheel gets there at the rate hands can move it:
       // quick when crawling, slower at speed. The original snapped lock to lock every step.
