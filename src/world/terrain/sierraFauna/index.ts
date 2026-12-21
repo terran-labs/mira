@@ -78,6 +78,7 @@ interface Shielded {
   shieldRx: number
   shieldRy: number
   shieldRz: number
+  shieldOffsetX: number
   shieldOffsetY: number
 }
 interface Deer extends Watcher, Shielded, CreatureTripState {
@@ -240,6 +241,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
       shieldRx: isBuck ? .96 : isFawn ? .58 : .86,
       shieldRy: isBuck ? .88 : isFawn ? .50 : .74,
       shieldRz: isBuck ? .58 : isFawn ? .36 : .52,
+      shieldOffsetX: 0,
       shieldOffsetY: (isBuck ? .82 : .74) * member.spec.scale,
     }
   })
@@ -284,7 +286,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
         ...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
-        shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetY: sOffY,
+        shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
       })
     }
   }
@@ -333,7 +335,7 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     actors.push({
       root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       shieldState: createCreatureShieldState(),
-      shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetY: .10,
+      shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetX: 0, shieldOffsetY: .10,
     })
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
@@ -359,13 +361,22 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const hideShield = (s: Shielded) => {
     if (s.shieldVisual) s.shieldVisual.mesh.visible = false
   }
+  const placeShieldActor = (
+    target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
+  ) => {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw)
+    shieldActor.x = x + target.shieldOffsetX * cy
+    shieldActor.y = y + target.shieldOffsetY
+    shieldActor.z = z - target.shieldOffsetX * sy
+    shieldActor.radius = target.shieldRadius
+    shieldActor.naturalEscape = naturalEscape
+  }
   const syncShield = (
     target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
     dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean,
   ) => {
     if (!(faunaShield.value > 0)) { hideShield(target); return }
-    shieldActor.x = x; shieldActor.y = y + target.shieldOffsetY; shieldActor.z = z
-    shieldActor.radius = target.shieldRadius; shieldActor.naturalEscape = naturalEscape
+    placeShieldActor(target, x, y, z, yaw, naturalEscape)
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns)) {
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
@@ -390,14 +401,12 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!(faunaShield.value > 0)) return
     for (const deer of herd) {
       if (!deer.root.visible) continue
-      shieldActor.x = deer.pose.x; shieldActor.y = deer.pose.y + deer.shieldOffsetY; shieldActor.z = deer.pose.z
-      shieldActor.radius = deer.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
       absorbCreatureShieldLaser(deer.shieldState, shieldActor, x, y, z, radius, last)
     }
     for (const animal of small) {
       if (!animal.root.visible) continue
-      shieldActor.x = animal.pose.x; shieldActor.y = animal.pose.y + animal.shieldOffsetY; shieldActor.z = animal.pose.z
-      shieldActor.radius = animal.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(animal, animal.pose.x, animal.pose.y, animal.pose.z, animal.pose.yaw, false)
       absorbCreatureShieldLaser(animal.shieldState, shieldActor, x, y, z, radius, last)
     }
   })
@@ -407,14 +416,12 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
   const scanActiveShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
     for (const deer of herd) {
       if (!deer.root.visible) continue
-      shieldActor.x = deer.pose.x; shieldActor.y = deer.pose.y + deer.shieldOffsetY; shieldActor.z = deer.pose.z
-      shieldActor.radius = deer.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
       absorbCreatureShieldShot(deer.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
     }
     for (const animal of small) {
       if (!animal.root.visible) continue
-      shieldActor.x = animal.pose.x; shieldActor.y = animal.pose.y + animal.shieldOffsetY; shieldActor.z = animal.pose.z
-      shieldActor.radius = animal.shieldRadius; shieldActor.naturalEscape = false
+      placeShieldActor(animal, animal.pose.x, animal.pose.y, animal.pose.z, animal.pose.yaw, false)
       absorbCreatureShieldShot(animal.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
     }
   }
@@ -733,6 +740,55 @@ export function createSierraFauna(game: Game, ground: Ground, water?: Ground, gl
     actors.length = 0
     group.clear()
   }
+  // Fit each animal's protective Zorb ellipsoid to its full posed near-detail silhouette
+  // (including buck antlers, raised heads, turned necks, sitting-up ears, tails, and hooves)
+  // plus a comfortable visible margin, independent of where the camera starts (#797).
+  const applyFittedShield = (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]) => {
+    const fitted = batch.fitEllipsoid(root, poses)
+    if (!fitted) return
+    target.shieldOffsetX = fitted.offsetX
+    target.shieldOffsetY = fitted.offsetY
+    target.shieldRx = fitted.rx
+    target.shieldRy = fitted.ry
+    target.shieldRz = fitted.rz
+    target.shieldRadius = fitted.radius
+    root.userData.shieldBounds = fitted
+  }
+  const flatGround: Ground = () => 0
+  shown = 0
+  for (let i = 0; i < herd.length; i++) {
+    const deer = herd[i]
+    creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+    applyCreaturePose(deer.rig, deer.member, deer.pose)
+    applyFittedShield(deer, deer.root, [
+      () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+    ])
+  }
+  for (const animal of small) {
+    const poseFor = (look: SmallLook) => {
+      creaturePose(smallPlan, animal.group, animal.index, 0, flatGround, animal.pose)
+      animal.posture(animal.pose, animal.member, look)
+      applyCreaturePose(animal.rig, animal.member, animal.pose)
+      animal.animate(0, look)
+    }
+    applyFittedShield(animal, animal.root, [
+      () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => poseFor({ feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
+      () => poseFor({ feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+    ])
+  }
+  for (const actor of actors) {
+    applyFittedShield(actor, actor.root, [
+      () => actor.animate(0, 1, 0, 0, 0),
+      () => actor.animate(0, 0, .64, 0, 0),
+      () => actor.animate(0, 0, -.64, 0, 0),
+    ])
+  }
+  shown = Number.NaN
   update(0)
   return { update, dispose, creatures: plan, smallCreatures: smallPlan }
 }
