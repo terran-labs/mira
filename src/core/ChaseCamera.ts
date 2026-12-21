@@ -7,6 +7,7 @@ import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { CameraDirector } from './CameraDirector'
+import { LivePhotoCamera, type LivePhotoAxes } from './livePhotoCamera'
 import {
   CAMERA_MODE,
   CAMERA_MODE_ALIASES,
@@ -1271,6 +1272,46 @@ export class ChaseCamera implements System {
 
   /** Chooses shots while the vehicle drives itself. Started and stopped by Daydream's event. */
   readonly director = new CameraDirector()
+  /** Optional detached live photo camera (#597): composes freely while the world keeps moving. */
+  readonly livePhoto = new LivePhotoCamera()
+  get livePhotoActive(): boolean { return this.livePhoto.active }
+
+  /** Enter detached Live Photo Camera seeded from the current live or paused camera pose (#597). */
+  enterLivePhoto(): boolean {
+    if (!this.target) return false
+    if (this.directed || this.cinematic) {
+      this.yieldDirector(true)
+      this.cinematic = null
+      this.blend = null
+    }
+    this.pausedFramingActive = false
+    // Reveal the player's own vehicle if entered from Ride camera so they can photograph it.
+    this.restoreVisibility()
+    this.livePhoto.enter(this.game.camera, this.terrain, camClearance.value)
+    this.livePhoto.applyTo(this.game.camera, camClearance.value)
+    return true
+  }
+
+  /** Exit detached Live Photo Camera and ease back to the active camera mode without moving the vehicle (#597). */
+  exitLivePhoto(blendSeconds = 0.35): boolean {
+    if (!this.livePhoto.active) return false
+    const camera = this.game.camera
+    const mode = normalizeCameraMode(camMode.value)
+    this.livePhoto.exit()
+    const easeLen = mode === CAMERA_MODE.ride ? 0 : Math.max(0, blendSeconds)
+    this.blend = easeLen > 0
+      ? { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: easeLen, own: null }
+      : null
+    this.lastManual = -Infinity
+    return true
+  }
+
+  setLivePhotoAxes(axes: LivePhotoAxes): void { this.livePhoto.setAxes(axes) }
+  livePhotoLook(dx: number, dy: number): boolean { return this.livePhoto.look(dx, dy, camSensitivity.value) }
+  livePhotoPan(dx: number, dy: number): boolean { return this.livePhoto.pan(dx, dy, this.terrain, camClearance.value) }
+  livePhotoDolly(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): boolean {
+    return this.livePhoto.dolly(deltaY, deltaMode, source, this.terrain, camClearance.value)
+  }
   /** True while the current cinematic pose is the director's, not the attract mode's. */
   private directed = false
   /** Elapsed time until which CameraDirector holds off after manual scenic orbit/zoom in Daydream. */
@@ -1455,10 +1496,17 @@ export class ChaseCamera implements System {
       if (this.blend.own) { this.blend.own.position.x += dx; this.blend.own.position.z += dz }
     }
     this.director.shift(dx, dz)
+    this.livePhoto.shift(dx, dz)
   }
 
   update(dt: number): void {
     const camera = this.game.camera, before = this.blend
+    if (this.livePhoto.active) {
+      this.elapsed += clamp(dt, 0, 0.25)
+      this.livePhoto.step(dt, this.terrain, camClearance.value, this.target?.position)
+      this.livePhoto.applyTo(camera, camClearance.value)
+      return
+    }
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(dt)
