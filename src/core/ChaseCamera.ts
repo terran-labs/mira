@@ -1328,9 +1328,9 @@ export class ChaseCamera implements System {
 
   setLivePhotoAxes(axes: LivePhotoAxes): void { this.livePhoto.setAxes(axes) }
   livePhotoLook(dx: number, dy: number): boolean { return this.livePhoto.look(dx, dy, camSensitivity.value) }
-  livePhotoPan(dx: number, dy: number): boolean { return this.livePhoto.pan(dx, dy, this.terrain, camClearance.value) }
+  livePhotoPan(dx: number, dy: number): boolean { return this.livePhoto.pan(dx, dy, this.terrain, camClearance.value, this.game.world) }
   livePhotoDolly(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): boolean {
-    return this.livePhoto.dolly(deltaY, deltaMode, source, this.terrain, camClearance.value)
+    return this.livePhoto.dolly(deltaY, deltaMode, source, this.terrain, camClearance.value, this.game.world)
   }
   /** True while the current cinematic pose is the director's, not the attract mode's. */
   private directed = false
@@ -1523,7 +1523,7 @@ export class ChaseCamera implements System {
     const camera = this.game.camera, before = this.blend
     if (this.livePhoto.active) {
       this.elapsed += clamp(dt, 0, 0.25)
-      this.livePhoto.step(dt, this.terrain, camClearance.value, this.target?.position)
+      this.livePhoto.step(dt, this.terrain, camClearance.value, this.target?.position, this.game.world)
       this.livePhoto.applyTo(camera, camClearance.value)
       return
     }

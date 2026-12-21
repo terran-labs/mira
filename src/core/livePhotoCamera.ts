@@ -5,11 +5,13 @@
  */
 import * as THREE from 'three/webgpu'
 import { nearestImage } from '../../shared/wrap'
+import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { waterUnderwater } from '../world/water/underwater'
 
 export interface LivePhotoTerrain {
   heightAt(x: number, z: number): number
   viewHeightAt?(x: number, z: number, refY?: number): number
+  supportBelow?(x: number, y: number, z: number): number
   liquidHeightAt?(x: number, z: number): number | null | undefined
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null | undefined
   readonly wrapSize?: number
@@ -29,9 +31,20 @@ const MAX_PITCH = Math.PI * 0.49
 const BASE_MOVE_SPEED = 14
 const BOOST_MULTIPLIER = 2.6
 const MIN_CLEARANCE = 0.6
+const WALL_SKIN = 0.85
+const RING_STEP_LIMIT = 3.0
+const TERRAIN_CAM_GROUPS = groups(GROUP_PROJECTILE, GROUP_TERRAIN)
+
+const _rayOrigin = { x: 0, y: 0, z: 0 }
+const _rayDir = { x: 0, y: 0, z: 1 }
+const _probeRay = new RAPIER.Ray(_rayOrigin, _rayDir)
 
 export function photoFloorHeight(terrain: LivePhotoTerrain, x: number, z: number, refY?: number): number {
-  const ground = terrain.viewHeightAt ? terrain.viewHeightAt(x, z, refY) : terrain.heightAt(x, z)
+  const ground = terrain.viewHeightAt
+    ? terrain.viewHeightAt(x, z, refY)
+    : refY !== undefined && terrain.supportBelow
+      ? terrain.supportBelow(x, refY, z)
+      : terrain.heightAt(x, z)
   let floor = Number.isFinite(ground) ? ground : -Infinity
   const liq = terrain.liquidHeightAt?.(x, z)
   if (liq != null && Number.isFinite(liq)) {
@@ -42,6 +55,11 @@ export function photoFloorHeight(terrain: LivePhotoTerrain, x: number, z: number
     }
   }
   return floor
+}
+
+function isUnderCavernRoof(terrain: LivePhotoTerrain, x: number, y: number, z: number, localFloor: number): boolean {
+  const roof = terrain.heightAt(x, z)
+  return Number.isFinite(roof) && Number.isFinite(localFloor) && roof - localFloor > 2.5 && y < roof - 1.5
 }
 
 export class LivePhotoCamera {
@@ -55,6 +73,8 @@ export class LivePhotoCamera {
   private readonly forwardVec = new THREE.Vector3()
   private readonly rightVec = new THREE.Vector3()
   private readonly upVec = new THREE.Vector3()
+  private readonly prevPos = new THREE.Vector3()
+  private readonly moveDelta = new THREE.Vector3()
   private readonly axes: LivePhotoAxes = { forward: 0, right: 0, up: 0, boost: false }
 
   /** Seed detached pose directly from the live camera with zero visual jump. */
@@ -97,24 +117,38 @@ export class LivePhotoCamera {
   }
 
   /** Pan camera laterally and vertically in its own view plane (touch 2-finger pan / Shift+drag). */
-  pan(dx: number, dy: number, terrain: LivePhotoTerrain, clearance: number): boolean {
+  pan(
+    dx: number,
+    dy: number,
+    terrain: LivePhotoTerrain,
+    clearance: number,
+    world?: RAPIER.World | null,
+  ): boolean {
     if (!this.active || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false
     this.syncBasis()
     const scale = 0.032
-    this.position.addScaledVector(this.rightVec, -dx * scale)
-    this.position.addScaledVector(this.upVec, dy * scale)
-    this.clampAboveFloor(terrain, clearance)
+    this.moveDelta.set(0, 0, 0)
+      .addScaledVector(this.rightVec, -dx * scale)
+      .addScaledVector(this.upVec, dy * scale)
+    this.applyConstrainedMove(this.moveDelta, terrain, clearance, world)
     return true
   }
 
   /** Dolly forward/back along the view ray on mouse wheel or touch pinch. */
-  dolly(deltaY: number, deltaMode: number, source: 'wheel' | 'pinch', terrain: LivePhotoTerrain, clearance: number): boolean {
+  dolly(
+    deltaY: number,
+    deltaMode: number,
+    source: 'wheel' | 'pinch',
+    terrain: LivePhotoTerrain,
+    clearance: number,
+    world?: RAPIER.World | null,
+  ): boolean {
     if (!this.active || !Number.isFinite(deltaY) || deltaY === 0) return false
     const notches = clamp(deltaY / (deltaMode === 0 ? 100 : 1), -1.5, 1.5)
     const step = source === 'pinch' ? 2.4 : 2.8
     this.syncBasis()
-    this.position.addScaledVector(this.forwardVec, -notches * step)
-    this.clampAboveFloor(terrain, clearance)
+    this.moveDelta.copy(this.forwardVec).multiplyScalar(-notches * step)
+    this.applyConstrainedMove(this.moveDelta, terrain, clearance, world)
     return true
   }
 
@@ -124,6 +158,7 @@ export class LivePhotoCamera {
     terrain: LivePhotoTerrain,
     clearance: number,
     wrapAnchor?: { readonly x: number; readonly z: number },
+    world?: RAPIER.World | null,
   ): void {
     if (!this.active) return
     const safeDt = clamp(dt, 0, 0.25)
@@ -133,16 +168,19 @@ export class LivePhotoCamera {
       const speed = BASE_MOVE_SPEED * (boost ? BOOST_MULTIPLIER : 1)
       const len = Math.hypot(forward, right, up)
       const scale = (speed * safeDt) / (len > 1 ? len : 1)
-      if (forward !== 0) this.position.addScaledVector(this.forwardVec, forward * scale)
-      if (right !== 0) this.position.addScaledVector(this.rightVec, right * scale)
-      if (up !== 0) this.position.y += up * scale
+      this.moveDelta.set(0, 0, 0)
+      if (forward !== 0) this.moveDelta.addScaledVector(this.forwardVec, forward * scale)
+      if (right !== 0) this.moveDelta.addScaledVector(this.rightVec, right * scale)
+      if (up !== 0) this.moveDelta.y += up * scale
+      this.applyConstrainedMove(this.moveDelta, terrain, clearance, world)
+    } else {
+      this.clampAboveFloor(terrain, clearance)
     }
     const size = terrain.wrapSize
     if (wrapAnchor && size && size > 0) {
       this.position.x = nearestImage(this.position.x, wrapAnchor.x, size)
       this.position.z = nearestImage(this.position.z, wrapAnchor.z, size)
     }
-    this.clampAboveFloor(terrain, clearance)
   }
 
   /** Write detached pose directly to the scene PerspectiveCamera. */
@@ -152,7 +190,9 @@ export class LivePhotoCamera {
     this.quat.setFromEuler(this.euler)
     camera.position.copy(this.position)
     camera.quaternion.copy(this.quat)
-    const near = Math.min(0.5, Math.max(0.1, clearance * 0.5))
+    // Tight near plane (<= 0.18 m) keeps the 16:9 frustum corners strictly inside WALL_SKIN
+    // so framing flush against a #705 cavern wall never grazes through rock into sky void.
+    const near = Math.min(0.18, Math.max(0.1, clearance * 0.25))
     if (camera.fov !== this.fov || camera.near !== near) {
       camera.fov = this.fov
       camera.near = near
@@ -170,14 +210,101 @@ export class LivePhotoCamera {
     this.upVec.set(0, 1, 0).applyQuaternion(this.quat)
   }
 
+  /**
+   * Move along `delta` while respecting solid 3D terrain/cavern walls & ceilings via Rapier
+   * raycast sliding, and preventing a camera inside a #705 real-cut cavern from stepping past
+   * the cavern wall and snapping onto the uncarved hill roof overhead.
+   */
+  private applyConstrainedMove(
+    delta: THREE.Vector3,
+    terrain: LivePhotoTerrain,
+    clearance: number,
+    world?: RAPIER.World | null,
+  ): void {
+    const dist = delta.length()
+    if (!(dist > 1e-5)) {
+      this.clampAboveFloor(terrain, clearance)
+      return
+    }
+    this.prevPos.copy(this.position)
+    const startFloor = photoFloorHeight(terrain, this.prevPos.x, this.prevPos.z, this.prevPos.y)
+    const startedUnderRoof = isUnderCavernRoof(terrain, this.prevPos.x, this.prevPos.y, this.prevPos.z, startFloor)
+
+    if (world && typeof world.castRayAndGetNormal === 'function') {
+      const inv = 1 / dist
+      const dx = delta.x * inv, dy = delta.y * inv, dz = delta.z * inv
+      _rayOrigin.x = this.prevPos.x; _rayOrigin.y = this.prevPos.y; _rayOrigin.z = this.prevPos.z
+      _rayDir.x = dx; _rayDir.y = dy; _rayDir.z = dz
+      _probeRay.origin = _rayOrigin
+      _probeRay.dir = _rayDir
+      const hit = world.castRayAndGetNormal(
+        _probeRay, dist + WALL_SKIN, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, TERRAIN_CAM_GROUPS,
+      )
+      if (hit && hit.timeOfImpact < dist + WALL_SKIN) {
+        const travel = Math.max(0, hit.timeOfImpact - WALL_SKIN)
+        this.position.set(
+          this.prevPos.x + dx * travel,
+          this.prevPos.y + dy * travel,
+          this.prevPos.z + dz * travel,
+        )
+        // Slide the remaining displacement along the wall/ceiling tangent plane with a second ray guard.
+        const rem = dist - travel
+        if (rem > 1e-3) {
+          const hn = hit.normal
+          const nLen = Math.hypot(hn.x, hn.y, hn.z) || 1
+          const nx = hn.x / nLen, ny = hn.y / nLen, nz = hn.z / nLen
+          const rx = dx * rem, ry = dy * rem, rz = dz * rem
+          const into = rx * nx + ry * ny + rz * nz
+          const sx = rx - into * nx, sy = ry - into * ny, sz = rz - into * nz
+          const sLen = Math.hypot(sx, sy, sz)
+          if (sLen > 1e-4) {
+            _rayOrigin.x = this.position.x; _rayOrigin.y = this.position.y; _rayOrigin.z = this.position.z
+            _rayDir.x = sx / sLen; _rayDir.y = sy / sLen; _rayDir.z = sz / sLen
+            _probeRay.origin = _rayOrigin
+            _probeRay.dir = _rayDir
+            const hit2 = world.castRay(
+              _probeRay, sLen + WALL_SKIN, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, TERRAIN_CAM_GROUPS,
+            )
+            const sTravel = hit2 && hit2.timeOfImpact < sLen + WALL_SKIN ? Math.max(0, hit2.timeOfImpact - WALL_SKIN) : sLen
+            this.position.x += _rayDir.x * sTravel
+            this.position.y += _rayDir.y * sTravel
+            this.position.z += _rayDir.z * sTravel
+          }
+        }
+      } else {
+        this.position.add(delta)
+      }
+    } else {
+      this.position.add(delta)
+    }
+
+    // Cavern-roof backstop: if the camera started inside a #705 real-cut cavern under an uncarved
+    // hill roof and the proposed step crossed outside the cavern footprint (where supportBelow falls
+    // back to the hill roof metres overhead), block the wall penetration instead of catapulting up.
+    if (startedUnderRoof) {
+      const nextFloor = photoFloorHeight(terrain, this.position.x, this.position.z, this.position.y)
+      if (Number.isFinite(nextFloor) && nextFloor > this.prevPos.y + RING_STEP_LIMIT) {
+        this.position.x = this.prevPos.x
+        this.position.z = this.prevPos.z
+      }
+    }
+
+    this.clampAboveFloor(terrain, clearance)
+  }
+
   private clampAboveFloor(terrain: LivePhotoTerrain, clearance: number): void {
     const margin = Math.max(MIN_CLEARANCE, clearance)
     const x = this.position.x, z = this.position.z, y = this.position.y
-    let floor = photoFloorHeight(terrain, x, z, y)
-    // Sample a small 0.9 m ring so sloping hillsides never clip the near plane corners.
+    const centerFloor = photoFloorHeight(terrain, x, z, y)
+    let floor = centerFloor
+    // Sample a small 0.9 m ring so sloping hillsides never clip the near plane corners,
+    // while ignoring abrupt >3 m vertical jumps (cavern walls / sheer cliff overhangs) so
+    // an adjacent cavern wall sample never catapults an interior camera onto the hill roof.
     for (const [ox, oz] of [[0.9, 0], [-0.9, 0], [0, 0.9], [0, -0.9]] as const) {
       const h = photoFloorHeight(terrain, x + ox, z + oz, y)
-      if (h > floor) floor = h
+      if (h > floor && (!Number.isFinite(centerFloor) || h <= centerFloor + RING_STEP_LIMIT)) {
+        floor = h
+      }
     }
     if (Number.isFinite(floor) && this.position.y < floor + margin) {
       this.position.y = floor + margin

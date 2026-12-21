@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { CAMERA_MODE, ChaseCamera, camMode, normalizeCameraMode } from '../../src/core/ChaseCamera'
 import { LivePhotoCamera, type LivePhotoTerrain } from '../../src/core/livePhotoCamera'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { LivePhotoInputController } from '../../src/ui/livePhoto'
 
 const ROOT = resolve(__dirname, '../..')
@@ -187,7 +188,71 @@ describe('Live Photo Camera (#597)', () => {
     expect(shell).toContain('exitLivePhoto(')
     expect(css).toContain('.mira-shell.is-live-photo')
     expect(css).toContain('.mira-shell.is-live-photo.is-photo-hud-hidden .live-photo-bar')
+    expect(css).toContain('.mira-shell .live-photo-bar .live-photo-hide:is(:focus, :focus-visible)')
     expect(css).toContain('.mira-shell .live-photo-bar .live-photo-exit:is(:focus, :focus-visible)')
     expect(css).toContain('outline: none !important; box-shadow: none !important;')
+    // Bar must anchor left+right (never left: 50% shrink-to-fit 50vw) so phones never stack 3-4 rows.
+    const barBlock = css.slice(css.indexOf('.mira-shell .live-photo-bar {'), css.indexOf('.mira-shell .live-photo-bar[hidden]'))
+    expect(barBlock).not.toContain('left: 50%')
+  })
+
+  it('stays inside #705 real-cut caverns without snapping onto the uncarved hill roof or clipping walls', async () => {
+    await initPhysics()
+    const world = new RAPIER.World({ x: 0, y: -22, z: 0 })
+    // Cavern tunnel along Z with x in [-4, +4], floor at y = 18, solid rock wall at x = +4, hill roof at y = 46.
+    const wallBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(4.5, 22, 0))
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.5, 6, 30).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+      wallBody,
+    )
+    const ceilBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 26.5, 0))
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(6, 0.5, 30).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+      ceilBody,
+    )
+    world.step()
+
+    const cavernTerrain: LivePhotoTerrain = {
+      heightAt: () => 46,
+      viewHeightAt: (x: number, _z: number, refY?: number) => {
+        if (Math.abs(x) <= 4 && (refY ?? 20) < 40) return 18
+        return 46
+      },
+      supportBelow: (x: number, y: number) => (Math.abs(x) <= 4 && y < 40 ? 18 : 46),
+      wrapSize: 2048,
+    }
+
+    const photo = new LivePhotoCamera()
+    const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.5, 1000)
+    // Enter only 0.4 m from the cavern wall (ring sample at +0.9 m crosses into hill roof = 46 m!).
+    cam.position.set(3.6, 20.5, 0)
+    cam.rotation.order = 'YXZ'
+    cam.rotation.set(0, 0, 0)
+    cam.updateMatrixWorld(true)
+
+    try {
+      photo.enter(cam, cavernTerrain, 1.0)
+      expect(photo.position.y).toBeLessThan(24)
+
+      // Strafe hard right directly into the cavern wall with Rapier world collision:
+      // must stop short of x = 4.0 and NEVER snap onto the y = 46 hill roof!
+      photo.setAxes({ forward: 0, right: 1, up: 0, boost: true })
+      for (let i = 0; i < 20; i++) photo.step(0.05, cavernTerrain, 1.0, { x: 0, z: 0 }, world)
+      expect(photo.position.x).toBeLessThanOrEqual(4.0)
+      expect(photo.position.y).toBeLessThan(24)
+
+      // Rise directly into the cavern ceiling (y = 26): must stay cleanly under the ceiling!
+      photo.setAxes({ forward: 0, right: 0, up: 1, boost: false })
+      for (let i = 0; i < 20; i++) photo.step(0.05, cavernTerrain, 1.0, { x: 0, z: 0 }, world)
+      expect(photo.position.y).toBeLessThanOrEqual(26.0)
+
+      // Even without Rapier world (CPU fallback), stepping across the cavern wall boundary blocks roof snap.
+      photo.position.set(3.4, 20.5, 0)
+      photo.setAxes({ forward: 0, right: 1, up: 0, boost: false })
+      photo.step(0.1, cavernTerrain, 1.0, { x: 0, z: 0 }, null)
+      expect(photo.position.y).toBeLessThan(24)
+    } finally {
+      world.free()
+    }
   })
 })
