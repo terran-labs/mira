@@ -732,6 +732,10 @@ export class ArrivalLook {
     const renderHeightAt = terrain.renderHeightAt
     const liquidHeightAt = terrain.liquidHeightAt
     const surfaceAt = terrain.surfaceAt
+    const centerGround = renderHeightAt ? renderHeightAt.call(terrain, x, z) : terrain.heightAt(x, z)
+    // When arriving beneath a #705 cavern roof or stacked crossing, keep the ground flash ring
+    // on the cavern floor (`surface`) instead of warping it up onto the mountain peak overhead.
+    const underRoof = Number.isFinite(centerGround) && surface < centerGround - 2
     let pOff = 0, uOff = 0
     for (let row = 0; row <= FLASH_SEGMENTS; row++) {
       const wz = back + row * pitch
@@ -740,10 +744,13 @@ export class ArrivalLook {
       for (let col = 0; col <= FLASH_SEGMENTS; col++) {
         const wx = left + col * pitch
         const dx = wx - x
-        const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
-        const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
-        const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
-        const height = Math.max(ground, ice, liquid)
+        let height = surface
+        if (!underRoof) {
+          const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
+          const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
+          const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
+          height = Math.max(ground, ice, liquid)
+        }
         posArr[pOff++] = dx; posArr[pOff++] = height - surface + .12; posArr[pOff++] = dz
         uvArr[uOff++] = .5 + dx * inv2Reach; uvArr[uOff++] = vCoord
       }

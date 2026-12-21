@@ -1051,7 +1051,7 @@ class VehicleEffects {
     const needsHoverWash=!this.buggy && v.kind!=='tank' && (v.kind==='hovercraft'||(v.kind==='jet'&&!v.input.special)) && this.dustTimer>=1/(50*rateScale)
     let ground=0,height=0,isDry=false
     if(impact>2||needsHoverWash){
-      ground=this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
+      ground=this.terrain.supportBelow?this.terrain.supportBelow(p.x,p.y,p.z):this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
       if(impact>2&&isDry){const under=this.surfaceUnder(p,ground,4);at.set(p.x,under+.15,p.z);const amount=this.dustAt(p.x,under,p.z,groundDust);if(amount>0)w.puff(at,Math.min(2,impact*.125)*Math.min(1,.4+amount*.6),groundDust)}
     }
     this.pendingLanding=0
@@ -1090,7 +1090,7 @@ class VehicleEffects {
           if(contact){
             y=wp.y
           }else{
-            y=this.terrain.heightAt(wp.x,wp.z)
+            y=this.terrain.supportBelow?this.terrain.supportBelow(wp.x,wp.y,wp.z):this.terrain.heightAt(wp.x,wp.z)
             if(!(wp.y-y<1.4&&wp.y-y>-.3)){this.endMark(i);continue}
           }
           const wheelLiq=this.terrain.liquidHeightAt?.(wp.x,wp.z)??-Infinity
