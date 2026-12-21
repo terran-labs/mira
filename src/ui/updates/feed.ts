@@ -11,6 +11,7 @@
  * (?v=) page's assets by its Referer, and these must describe the live site, not the pin.
  */
 import { olderUrl, parseDaySummaries, parseFeed, type DaySummaries, type Release } from './days'
+import { parseWeeklyVideos, type WeeklyVideos } from './video'
 import { bareVersion, isNewer, latestVersion } from './version'
 
 declare const __MIRA_BUILD__: string | undefined
@@ -36,11 +37,16 @@ export function pinnedVersion(search = entrySearch): string | null {
 
 const rootFetch = (url: string) => fetch(url, { cache: 'no-cache', referrerPolicy: 'no-referrer', credentials: 'omit' })
 
-/** The feed: its releases, and where the older history is when there is more (days.ts olderUrl). */
-export interface Feed { releases: Release[]; days: DaySummaries; older: string | null }
+/** The feed: its releases, curated days, optional weekly videos, and older history path. */
+export interface Feed { releases: Release[]; days: DaySummaries; videos: WeeklyVideos; older: string | null }
 
 function readFeed(body: unknown): Feed {
-  return { releases: parseFeed(body, location.hostname), days: parseDaySummaries(body), older: olderUrl(body) }
+  return {
+    releases: parseFeed(body, location.hostname),
+    days: parseDaySummaries(body),
+    videos: parseWeeklyVideos(body),
+    older: olderUrl(body),
+  }
 }
 
 let feed: Promise<Feed> | undefined

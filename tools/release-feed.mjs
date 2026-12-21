@@ -41,6 +41,8 @@ export const OLDER_FILE = 'releases-older.json'
 // About 18 days at four releases a day: the view folds each day into one entry.
 const LIMIT = 60
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/
+export const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/
+const DAY_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 const GITHUB = 'https://github.com/terran-labs/mira/releases/tag/'
 // A beta has no GitHub release (only production is published): link its notes file instead.
 const BETA_NOTES = 'https://github.com/terran-labs/mira/blob/main/release-notes/releases/'
@@ -116,6 +118,73 @@ export function requireDaySummary(version, notesRoot) {
   const summary = readDaySummary(day, notesRoot)
   if (summary === null) throw new Error(`No day summary for ${day}. Write ${join(notesRoot, 'days', day + '.md')} before building this release.`)
   return summary
+}
+
+/** Map any valid Pacific calendar day YYYY-MM-DD to its ISO Monday YYYY-MM-DD; null for invalid dates. */
+export function weekKey(dayKey) {
+  const m = DAY_KEY_RE.exec(String(dayKey ?? '').trim())
+  if (!m) return null
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
+  const utc = new Date(Date.UTC(y, mo - 1, d))
+  if (utc.getUTCFullYear() !== y || utc.getUTCMonth() !== mo - 1 || utc.getUTCDate() !== d) return null
+  const offsetFromMonday = (utc.getUTCDay() + 6) % 7
+  utc.setUTCDate(utc.getUTCDate() - offsetFromMonday)
+  return `${utc.getUTCFullYear()}-${String(utc.getUTCMonth() + 1).padStart(2, '0')}-${String(utc.getUTCDate()).padStart(2, '0')}`
+}
+
+/**
+ * Parse release-notes/weeks.tsv: tab-separated `week_start\tyoutube_id[\ttitle]`.
+ * Each week_start must be a Monday YYYY-MM-DD and youtube_id must be an 11-char YouTube ID.
+ */
+export function parseWeeklyVideos(tsv) {
+  const videos = {}
+  const problems = []
+  const lines = String(tsv ?? '').replace(/\r\n?/g, '\n').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].trim()
+    if (!raw || raw.startsWith('#')) continue
+    const cols = lines[i].split('\t').map(c => c.trim())
+    const [week, id, title = ''] = cols
+    const lineNo = i + 1
+    if (cols.length < 2 || cols.length > 3) {
+      problems.push(`line ${lineNo}: expected "YYYY-MM-DD<TAB>youtube_id[<TAB>title]"`)
+      continue
+    }
+    const monday = weekKey(week)
+    if (!monday) {
+      problems.push(`line ${lineNo}: invalid date "${week}"`)
+      continue
+    }
+    if (monday !== week) {
+      problems.push(`line ${lineNo}: week_start "${week}" must be a Monday (use "${monday}")`)
+      continue
+    }
+    if (!YOUTUBE_ID_RE.test(id)) {
+      problems.push(`line ${lineNo}: invalid YouTube video id "${id}" (expected 11 characters: A-Z, a-z, 0-9, _, -)`)
+      continue
+    }
+    if (Object.hasOwn(videos, week)) {
+      problems.push(`line ${lineNo}: duplicate week "${week}"`)
+      continue
+    }
+    if (title) {
+      if (title.length >= 80) problems.push(`line ${lineNo}: title must be under 80 characters`)
+      if (/\b(?:TODO|FIXME)\b/i.test(title)) problems.push(`line ${lineNo}: remove editorial placeholder in title`)
+      if (/[\u2013\u2014]|--/.test(title)) problems.push(`line ${lineNo}: remove long or doubled dashes in title`)
+      const banned = bannedWords(title)
+      if (banned.length) problems.push(`line ${lineNo}: remove banned words in title: ${banned.join(', ')}`)
+    }
+    videos[week] = title ? { id, title } : { id }
+  }
+  return { videos, problems }
+}
+
+export function readWeeklyVideos(notesRoot) {
+  const file = join(notesRoot, 'weeks.tsv')
+  if (!existsSync(file)) return {}
+  const { videos, problems } = parseWeeklyVideos(readFileSync(file, 'utf8'))
+  if (problems.length) throw new Error(`Weekly videos ${file} is not ready:\n  ${problems.join('\n  ')}`)
+  return videos
 }
 
 /** Production releases from history.tsv: version to its Pacific time. */
@@ -328,6 +397,7 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
     for (const beta of release.betas ?? []) included.add(beta.version)
   }
   const incompleteDays = new Set(unpromoted.filter(b => !included.has(b.version)).map(b => versionDay(b.version)))
+  const allVideos = readWeeklyVideos(join(repo, 'release-notes'))
   const chunk = releases => {
     const keys = new Set()
     for (const release of releases) {
@@ -335,12 +405,16 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
       for (const beta of release.betas ?? []) keys.add(versionDay(beta.version))
     }
     const days = {}
+    const videos = {}
     for (const day of keys) {
-      if (!day || incompleteDays.has(day)) continue
+      if (!day) continue
+      const week = weekKey(day)
+      if (week && Object.hasOwn(allVideos, week)) videos[week] = allVideos[week]
+      if (incompleteDays.has(day)) continue
       const summary = readDaySummary(day, join(repo, 'release-notes'))
       if (summary !== null) days[day] = summary
     }
-    return { releases, days }
+    return Object.keys(videos).length ? { releases, days, videos } : { releases, days }
   }
   const recent = chunk(releases)
   if (own) recent.build = own
@@ -371,7 +445,7 @@ function gitHead(repo) {
  */
 export function feedInputs(repo = REPO) {
   const notes = join(repo, 'release-notes')
-  const files = ['history.tsv', 'betas.tsv']
+  const files = ['history.tsv', 'betas.tsv', 'weeks.tsv']
   for (const dir of ['releases', 'player', 'days']) {
     if (existsSync(join(notes, dir))) for (const name of readdirSync(join(notes, dir)).sort()) files.push(`${dir}/${name}`)
   }
