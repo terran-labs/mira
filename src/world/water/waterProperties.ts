@@ -182,9 +182,13 @@ export function buildWaterBodies(world: WaterWorld): WaterBodyIndex {
   return { world, entries }
 }
 
+/** Fallback for minimal test stubs that omit `data.lava`. Never cached in `indexByLava`. */
+const EMPTY_LAVA: LavaFeatures = { lake: null, rivers: [], pools: [] }
+
 /** One index per world, kept as long as the world's lava data lives (a new world brings new data). */
 const indexByLava = new WeakMap<LavaFeatures, WaterBodyIndex>()
 export function waterBodiesFor(world: WaterWorld): WaterBodyIndex {
+  if (world.lava === EMPTY_LAVA) return buildWaterBodies(world)
   let index = indexByLava.get(world.lava)
   if (!index) { index = buildWaterBodies(world); indexByLava.set(world.lava, index) }
   return index
@@ -297,12 +301,13 @@ export function inlandBodyClaims(index: WaterBodyIndex, x: number, z: number, se
 
 /** The index for a placement pass's data, cached with the data's water: no allocation once built. */
 export function waterBodiesForData(data: Parameters<typeof waterWorldOf>[0], sea: number): WaterBodyIndex {
-  return indexByLava.get(data.lava) ?? waterBodiesFor(waterWorldOf(data, sea))
+  return (data.lava && indexByLava.get(data.lava)) ?? waterBodiesFor(waterWorldOf(data, sea))
 }
 
 /** The data a placement pass holds, as a WaterWorld (sea given by the caller, as its own checks take it). */
-export function waterWorldOf(data: { size: number; lava: LavaFeatures; caves?: readonly SpringCavePlacement[]; settings: { look: number; dry: number; snowLine?: number }; layout?: { summitHeight?: number } }, sea: number): WaterWorld {
-  return { look: Math.round(data.settings.look), seaLevel: sea, dry: data.settings.dry > 0, size: data.size, lava: data.lava, caves: data.caves ?? [], summit: data.layout?.summitHeight, snowLine: data.settings.snowLine }
+export function waterWorldOf(data: { size: number; lava?: LavaFeatures; caves?: readonly SpringCavePlacement[]; settings?: { look?: number; dry?: number; snowLine?: number }; layout?: { summitHeight?: number } }, sea: number): WaterWorld {
+  const s = data.settings
+  return { look: Math.round(s?.look ?? 0), seaLevel: sea, dry: (s?.dry ?? 0) > 0, size: data.size, lava: data.lava ?? EMPTY_LAVA, caves: data.caves ?? [], summit: data.layout?.summitHeight, snowLine: s?.snowLine }
 }
 
 /** Why a point's water is what it is, in words. Allocates: for diagnostics and records, never per frame. */
