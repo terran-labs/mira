@@ -97,7 +97,7 @@ function paint(ctx: CanvasRenderingContext2D, item: ReturnType<typeof makeCutawa
   for (const c of item.channels) { ctx.lineWidth = c.width + 1.3; ctx.stroke(c.bore) }
   ctx.lineWidth = 1.25
   ctx.stroke(item.rooms)
-  ctx.fillStyle = ctx.strokeStyle = 'rgba(22, 17, 31, .88)'
+  ctx.fillStyle = ctx.strokeStyle = 'rgba(22, 17, 31, .65)'
   ctx.fill(item.rooms)
   for (const c of item.channels) { ctx.lineWidth = c.width; ctx.stroke(c.bore) }
   ctx.strokeStyle = 'rgba(255, 216, 158, .55)'

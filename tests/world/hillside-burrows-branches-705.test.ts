@@ -195,7 +195,7 @@ describe('#705 Phase 4: Hillside burrows and branching subterranean chambers', (
         const branches = c.branches ?? []
         if (branches.length === 0) continue
         verifiedBranchedCaverns++
-        expect(branches.length).toBeLessThanOrEqual(2)
+        expect(branches.length).toBeLessThanOrEqual(c.descent ? 3 : 2)
 
         const vol = buildCavernVolume(data, c, 1)
         const rock = meshHealth(vol.rock.positions, vol.rock.normals, vol.rock.indices)

@@ -44,7 +44,7 @@ import type { TerrainData } from '../generate'
 import { rng } from '../noise'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
-  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, clearLaneDistance, floorAt, hasChamber, isBurrow, toLocal,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, branchPlanDistance, clearLaneDistance, floorAt, hasChamber, isBurrow, toLocal,
 } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
@@ -593,7 +593,7 @@ function rockLightNear(rock: CavernVolume['rock'], x: number, y: number, z: numb
 /** How many finds a cave holds (FINDS_PER_CAVE). */
 export function findCount(c: CavernPlacement): number {
   if (isSeaCavern(c)) return FINDS_PER_CAVE.sea
-  if (c.archetype === 'grand-cathedral') return FINDS_PER_CAVE.grandCathedral
+  if (c.archetype === 'grand-cathedral' || c.descent?.cathedral) return FINDS_PER_CAVE.grandCathedral
   if (isBurrow(c)) return FINDS_PER_CAVE.burrow
   if (hasChamber(c)) return Math.min(FINDS_PER_CAVE.maxChamber, FINDS_PER_CAVE.chamber + (c.branches?.length ?? 0) * FINDS_PER_CAVE.perBranchPocket)
   return FINDS_PER_CAVE.tunnel
@@ -630,17 +630,21 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       toLocal(c, x + c.centreX, z + c.centreZ, local)
       if (local.s < sMin) continue
       const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)))
+      const deepPocket = c.descent?.cathedral ? c.branches?.at(-1) : undefined
+      const inCathedral = Boolean(deepPocket && branchPlanDistance(deepPocket, local.s, local.t) <= 3)
       // Where each family is seen best: geodes and slabs on walls at headlight height, clusters
       // high on a wall or hanging from the roof.
       // Geodes and seams sit where a driver's lamps reach them (#724 frames: a seam above the beam
       // hung white against unlit rock).
       if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 0.8 && h < 2.6)) continue
       if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.5 && h < 2.2)) continue
-      if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < 7) || (ny < -0.55 && h > 3.2))) continue
+      if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < (inCathedral ? 15 : 7)) || (ny < -0.55 && h > 3.2))) continue
       if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
       const ci = (colourStart + k) % palette.length
-      const size = family === 'cluster' ? 0.9 + rand() * 0.9 : family === 'geode' ? 0.45 + rand() * 0.5 : 0.9 + rand() * 1.1
+      const size = family === 'cluster'
+        ? (inCathedral ? 1.5 + rand() * 1.2 : 0.9 + rand() * 0.9)
+        : family === 'geode' ? 0.45 + rand() * 0.5 : 0.9 + rand() * 1.1
       const find: CaveFind = {
         family, x, y, z, nx, ny, nz, size, twist: family === 'slab' ? (rand() - 0.5) * 0.5 : rand() * Math.PI * 2,
         colour: palette[ci], accent: palette[(ci + 1 + Math.floor(rand() * 2)) % palette.length], seed: (c.seed ^ (k * 0x9e3779b1) ^ v) >>> 0,
