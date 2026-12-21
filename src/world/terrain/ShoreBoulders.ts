@@ -162,6 +162,9 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   const p = positionWorld
   const ny = normalWorld.y
   const stoneAo = attribute('aStoneAo', 'float')
+  // Per-instance settled lake elevation (0 on sea-level rev-1 basins; true `body.elevation` on elevated multi-lake rev >= 2).
+  const stoneWaterY = attribute('aStoneWaterY', 'float')
+  const pRel = vec3(p.x, p.y.sub(stoneWaterY), p.z)
   const distance = cameraPosition.distance(p).toVarying('vShoreBoulderDistance')
   const near = float(1).sub(nodeSmoothstep(12, 58, distance))
 
@@ -202,10 +205,10 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
   const groundAo = seamHeight.mul(underShade)
   const grounded = mix(color(0x1f231b), dryStone, float(0.30).add(groundAo.mul(0.70)))
 
-  // Dark glossy wet waterline rim (lake level y = 0) with organic capillary-damp transition above it.
+  // Dark glossy wet waterline rim (relative to each stone's lake `waterY`) with organic capillary-damp transition above it.
   const waterBias = patches.sub(0.5).mul(0.22)
-  const wetRim = float(1).sub(nodeSmoothstep(0.05, 0.50, p.y.add(waterBias)))
-  const dampZone = float(1).sub(nodeSmoothstep(0.36, 0.92, p.y.add(waterBias)))
+  const wetRim = float(1).sub(nodeSmoothstep(0.05, 0.50, pRel.y.add(waterBias)))
+  const dampZone = float(1).sub(nodeSmoothstep(0.36, 0.92, pRel.y.add(waterBias)))
   const surface = grounded.mul(float(1).sub(wetRim.mul(0.52)).sub(dampZone.mul(0.14)))
 
   const procColor = skipInNormalsPrePass(surface, vec3(0.5))
@@ -237,7 +240,7 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
     if (pbrRocksActive('alpine')) {
       void ensureTerrainPbrPackLoaded('alpine')
       if (!pbrNodes) {
-        const pbr = pbrShoreBoulderSurface(p, normalWorld, stoneAo)
+        const pbr = pbrShoreBoulderSurface(pRel, normalWorld, stoneAo)
         const nW = normalWorld.normalize()
         const delta = pbr.normalDelta
         const tangent = delta.sub(nW.mul(nW.dot(delta)))
@@ -357,7 +360,10 @@ export class ShoreBoulders {
         // Ascending rank, so the stones a level draws are always the first `count` instances.
         const list = [...unsorted].sort((a, b) => a.rank - b.rank)
         const ranks = new Float32Array(list.length)
-        const fine = new THREE.InstancedMesh(fineGeometry, this.material, list.length)
+        const waterYs = new Float32Array(list.length)
+        const fineGeo = fineGeometry.clone()
+        const coarseGeo = coarseGeometry.clone()
+        const fine = new THREE.InstancedMesh(fineGeo, this.material, list.length)
         for (let i = 0; i < list.length; i++) {
           const s = list[i]
           e.set(s.pitch, s.yaw, s.roll, 'YXZ')
@@ -365,13 +371,17 @@ export class ShoreBoulders {
           m.compose(v.set(s.x - cx, s.y, s.z - cz), q, sc.set(s.sx, s.sy, s.sz))
           fine.setMatrixAt(i, m)
           ranks[i] = s.rank
+          waterYs[i] = s.waterY ?? 0
           block.minX = Math.min(block.minX, s.x - cx - s.radius)
           block.maxX = Math.max(block.maxX, s.x - cx + s.radius)
           block.minZ = Math.min(block.minZ, s.z - cz - s.radius)
           block.maxZ = Math.max(block.maxZ, s.z - cz + s.radius)
         }
         fine.instanceMatrix.needsUpdate = true
-        const coarse = new THREE.InstancedMesh(coarseGeometry, this.material, list.length)
+        const waterAttr = new THREE.InstancedBufferAttribute(waterYs, 1)
+        fineGeo.setAttribute('aStoneWaterY', waterAttr)
+        coarseGeo.setAttribute('aStoneWaterY', waterAttr)
+        const coarse = new THREE.InstancedMesh(coarseGeo, this.material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
         for (const mesh of [fine, coarse]) {
           mesh.computeBoundingSphere()
@@ -396,7 +406,9 @@ export class ShoreBoulders {
       if (allBoulders.length) {
         allBoulders.sort((a, b) => a.rank - b.rank)
         const farRanks = new Float32Array(allBoulders.length)
-        const farMesh = new THREE.InstancedMesh(this.boulderGeometries[0].far, this.material, allBoulders.length)
+        const farWaterYs = new Float32Array(allBoulders.length)
+        const farGeo = this.boulderGeometries[0].far.clone()
+        const farMesh = new THREE.InstancedMesh(farGeo, this.material, allBoulders.length)
         for (let i = 0; i < allBoulders.length; i++) {
           const s = allBoulders[i]
           e.set(s.pitch, s.yaw, s.roll, 'YXZ')
@@ -404,8 +416,10 @@ export class ShoreBoulders {
           m.compose(v.set(s.x - cx, s.y, s.z - cz), q, sc.set(s.sx, s.sy, s.sz))
           farMesh.setMatrixAt(i, m)
           farRanks[i] = s.rank
+          farWaterYs[i] = s.waterY ?? 0
         }
         farMesh.instanceMatrix.needsUpdate = true
+        farGeo.setAttribute('aStoneWaterY', new THREE.InstancedBufferAttribute(farWaterYs, 1))
         farMesh.computeBoundingSphere()
         farMesh.castShadow = false
         farMesh.receiveShadow = true
@@ -425,15 +439,20 @@ export class ShoreBoulders {
 
   /** One mesh of each shape and detail, for the covered preparation. All share one material. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    const seen = new Set<THREE.BufferGeometry>()
+    const seen = new Set<string>()
     for (const b of this.blocks) {
-      for (const lods of b.cobbles ? [...b.boulders, b.cobbles] : b.boulders) {
-        for (const mesh of [lods.fine, lods.coarse]) {
-          if (!seen.has(mesh.geometry)) { seen.add(mesh.geometry); yield mesh }
-        }
+      for (let fi = 0; fi < b.boulders.length; fi++) {
+        const lods = b.boulders[fi]
+        const kf = `bf-${fi}`, kc = `bc-${fi}`
+        if (!seen.has(kf)) { seen.add(kf); yield lods.fine }
+        if (!seen.has(kc)) { seen.add(kc); yield lods.coarse }
       }
-      if (b.boulderFar && !seen.has(b.boulderFar.mesh.geometry)) {
-        seen.add(b.boulderFar.mesh.geometry)
+      if (b.cobbles) {
+        if (!seen.has('cf')) { seen.add('cf'); yield b.cobbles.fine }
+        if (!seen.has('cc')) { seen.add('cc'); yield b.cobbles.coarse }
+      }
+      if (b.boulderFar && !seen.has('far')) {
+        seen.add('far')
         yield b.boulderFar.mesh
       }
     }
@@ -491,9 +510,9 @@ export class ShoreBoulders {
     for (const b of this.blocks) {
       this.group.remove(b.group)
       for (const lods of b.cobbles ? [...b.boulders, b.cobbles] : b.boulders) {
-        for (const mesh of [lods.fine, lods.coarse]) mesh.dispose()
+        for (const mesh of [lods.fine, lods.coarse]) { mesh.geometry.dispose(); mesh.dispose() }
       }
-      b.boulderFar?.mesh.dispose()
+      if (b.boulderFar) { b.boulderFar.mesh.geometry.dispose(); b.boulderFar.mesh.dispose() }
     }
     this.blocks = []
     this.stats = { boulders: 0, cobbles: 0, solid: 0, blocks: 0 }

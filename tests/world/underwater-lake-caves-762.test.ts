@@ -162,4 +162,43 @@ describe('Secret underwater lake caves (#762)', () => {
     const rev0 = generateTerrain(373048, { ...currentTerrainSettings(), alpineRevision: 0, caves: 1 })
     expect(rev0.caverns ?? []).toEqual([])
   })
+
+  it('carves secret submerged lake caves and an above-water lakeside cliff shelter across elevated Alpine rev-2 lakes', () => {
+    for (const seed of [373048, 1, 4242, 680636]) {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 2, landlocked: 1, caves: 1 })
+      const lakes = data.inlandLakes ?? []
+      expect(lakes.length, `seed ${seed} rev-2 inland lakes`).toBeGreaterThanOrEqual(3)
+
+      const lakeCaves = (data.caverns ?? []).filter(isSubmergedCavern)
+      const shelters = (data.caverns ?? []).filter(c => c.shelter)
+      expect(lakeCaves.length, `seed ${seed} rev-2 submerged lake caves`).toBeGreaterThanOrEqual(1)
+      expect(lakeCaves.length, `seed ${seed} rev-2 submerged lake cave cap`).toBeLessThanOrEqual(2)
+      expect(shelters.length, `seed ${seed} rev-2 lakeside cliff shelter`).toBe(1)
+
+      for (const c of lakeCaves) {
+        const nearestLake = lakes.slice().sort((a, b) =>
+          Math.hypot(wrapDelta(c.x, a.x, data.size), wrapDelta(c.z, a.z, data.size))
+          - Math.hypot(wrapDelta(c.x, b.x, data.size), wrapDelta(c.z, b.z, data.size)),
+        )[0]
+        const waterY = nearestLake.surface
+        expect(waterY, `seed ${seed} elevated lake surface`).toBeGreaterThan(5)
+        expect(c.y, `seed ${seed} cave floor below elevated lake surface`).toBeLessThan(waterY - 8.0)
+        expect(c.y + c.tunnelHeight, `seed ${seed} cave mouth crown submerged below lake`).toBeLessThanOrEqual(waterY - LAKE_CAVE_MIN_CROWN_DEPTH)
+        expect(c.y + c.chamberHeight, `seed ${seed} cave chamber submerged below lake`).toBeLessThanOrEqual(waterY - 0.8)
+        expect(c.hasCrystals).toBe(true)
+
+        const vol = buildCavernVolume(data, c, 2)
+        expect(vol.rock.indices.length, `seed ${seed} rock tris`).toBeGreaterThan(0)
+        let maxGlow = 0
+        for (let i = 0; i < vol.rock.glow.length; i++) if (vol.rock.glow[i] > maxGlow) maxGlow = vol.rock.glow[i]
+        expect(maxGlow, `seed ${seed} cold granite cave zero glow`).toBe(0)
+        expect(grottoEasterEggPlacement(c), `seed ${seed} underwater sanctum`).not.toBeNull()
+      }
+
+      const sh = shelters[0]
+      expect(sh.profile).toBe('karst-ledge')
+      expect(sh.y, `seed ${seed} shelter above elevated primary lake`).toBeGreaterThan(10)
+    }
+  }, 90_000)
 })

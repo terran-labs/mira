@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { alpineRevisionParam, terrainSierraShoreStones, weatherAlpineValleyMist } from '../../shared/previewParams'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
-import { applyWorldLink } from '../../src/world/planets'
+import { applyPlanet, applyWorldLink } from '../../src/world/planets'
 import { alpineValleyMistFactorCpu, alpineValleyMistStrengthNow } from '../../src/world/weather/fog'
 import { sierraShoreBoulderProximity } from '../../src/world/terrain/sceneryFootprints'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
@@ -234,5 +234,48 @@ describe('Alpine lake shore stones', () => {
     expect(alpineValleyMistStrengthNow()).toBe(1)
     params.set(weatherAlpineValleyMist.def.id, 0)
     expect(alpineValleyMistStrengthNow()).toBe(0)
+  })
+
+  it('populates weathered shoreline boulders and cobbles across elevated Alpine rev-2 lakes relative to each lake waterY', () => {
+    for (const seed of [373048, 1]) {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 2, landlocked: 1 })
+      const sampler = new HeightSampler(data)
+      const stones = plantShoreBoulders(data, sampler)
+      const boulders = stones.filter(s => s.kind === 0)
+      const solids = stones.filter(s => s.solid)
+      const cobbles = stones.filter(s => s.kind === 1)
+
+      expect(boulders.length, `seed ${seed} rev-2 boulders`).toBeGreaterThanOrEqual(50)
+      expect(solids.length, `seed ${seed} rev-2 solids`).toBeGreaterThanOrEqual(30)
+      expect(solids.length, `seed ${seed} rev-2 solid cap`).toBeLessThanOrEqual(SHORE_SOLID_CAP)
+      expect(cobbles.length, `seed ${seed} rev-2 cobbles`).toBeGreaterThanOrEqual(50)
+
+      // Stones span multiple elevated lakes (waterY > 5 m) and never sit mis-anchored at y = 0.
+      const distinctElevs = new Set(boulders.map(s => Math.round((s.waterY ?? 0) * 10) / 10))
+      expect(distinctElevs.size, `seed ${seed} multi-lake elevations`).toBeGreaterThanOrEqual(3)
+      for (const s of stones) {
+        const wy = s.waterY ?? 0
+        expect(wy, `seed ${seed} elevated lake waterY`).toBeGreaterThan(5)
+        const h = sampler.heightAt(s.x, s.z)
+        expect(h, `seed ${seed} stone above lake bed`).toBeGreaterThanOrEqual(wy - 2.6)
+        expect(h, `seed ${seed} stone within shore bank of its lake`).toBeLessThanOrEqual(wy + 8.1)
+        expect(s.y - s.sy, `seed ${seed} stone grounded`).toBeLessThanOrEqual(h + 0.15)
+      }
+
+      // Single shader pipeline + per-instance waterY precompiles cleanly.
+      const shore = new ShoreBoulders(new THREE.Scene())
+      try {
+        shore.rebuild(stones, data.size)
+        const arr = [...shore.precompileMeshes()]
+        expect(arr.length).toBeGreaterThanOrEqual(8)
+        expect(arr.length).toBeLessThanOrEqual(14)
+        expect(new Set(arr.map(m => m.material)).size).toBe(1)
+        expect(arr[0].geometry.getAttribute('aStoneWaterY')).toBeDefined()
+        expect(validateShaderMesh(arr[0])).toEqual([])
+      } finally {
+        shore.dispose()
+      }
+    }
   })
 })

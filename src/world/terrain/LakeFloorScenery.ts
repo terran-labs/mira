@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, color, cos, float, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep as nodeSmoothstep, time, uniform, vec3,
+  attribute, color, cos, float, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep as nodeSmoothstep, time, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { resolvedQualityProfile } from '../../core/quality'
@@ -43,7 +43,8 @@ import type { TerrainData } from './generate'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { hash2, smoothstep, subSeed } from './noise'
 import type { HeightSampler } from './sampler'
-import { alpineRevision } from './settings'
+import { alpineRevision, isLandlocked } from './settings'
+import { waterBodiesOf } from '../water/waterBody'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { isFreshwaterWorld } from './worldTraits'
 
@@ -117,10 +118,50 @@ const TAU = Math.PI * 2
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
 
-/** Resolve freshwater lake basins from terrain data (defaults to the glacial basin on Alpine rev >= 1). */
+/** Resolve freshwater lake basins from terrain data (single glacial basin on rev 1; multi-lake waterBodies on rev >= 2). */
 export function resolveLakeBasins(data: TerrainData): readonly LakeBasinDescriptor[] {
   if (data.settings.dry > 0) return []
   if (!isFreshwaterWorld(data) || alpineRevision(data.settings) < 1) return []
+  if (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings)) {
+    const pad = data.layout.spawns[0]
+    const padKeepOut = pad ? { x: pad.x, z: pad.z, radius: 42 } : undefined
+    const raw: Array<{ x: number; z: number; radius: number; waterY: number; primary: boolean }> = []
+    for (const lake of data.inlandLakes ?? []) {
+      raw.push({ x: lake.x, z: lake.z, radius: lake.radius, waterY: lake.surface, primary: lake.primary })
+    }
+    // Sort primary first, then largest secondary lakes so pad-side lake is always basin 0.
+    raw.sort((a, b) => (a.primary === b.primary ? b.radius - a.radius : a.primary ? -1 : 1))
+    // Supplement with any large freshwater lake/tarn waterBody not already covered by inlandLakes.
+    const bodies = waterBodiesOf(data, -80, 1)
+    for (const b of bodies) {
+      if (b.salinity > 0.05 || (b.kind !== 'lake' && b.kind !== 'tarn')) continue
+      if (!b.center || !b.radius || b.radius < 36) continue
+      const bx = b.center.x, bz = b.center.z, br = b.radius
+      const dup = raw.some(r => {
+        const dx = wrapDelta(r.x, bx, data.size), dz = wrapDelta(r.z, bz, data.size)
+        return dx * dx + dz * dz < 42 * 42
+      })
+      if (!dup) raw.push({ x: bx, z: bz, radius: br, waterY: b.elevation, primary: false })
+    }
+    const kept = raw.slice(0, 4)
+    return kept.map((lk, idx) => {
+      let nearFocus: { x: number; z: number } = { x: lk.x, z: lk.z }
+      if (idx === 0 && pad) {
+        const dx = wrapDelta(lk.x, pad.x, data.size)
+        const dz = wrapDelta(lk.z, pad.z, data.size)
+        const d = Math.hypot(dx, dz) || 1
+        const reach = Math.min(lk.radius * 0.72, d * 0.55)
+        nearFocus = { x: lk.x + (dx / d) * reach, z: lk.z + (dz / d) * reach }
+      }
+      return {
+        centre: { x: lk.x, z: lk.z },
+        radius: lk.radius,
+        waterY: lk.waterY,
+        padKeepOut,
+        nearFocus,
+      }
+    })
+  }
   const frame = sierraBasinFrame(data)
   return [{
     centre: frame.lake.centre,
@@ -153,84 +194,112 @@ function findBeaverLodge(
   preferredSwim: { x: number; z: number } | undefined,
 ): LakeFloorBeaverLodge | undefined {
   const waterY = basin.waterY
-  const focus = preferredSwim ?? basin.inlet ?? basin.centre
+  const focus = preferredSwim ?? basin.inlet ?? basin.nearFocus ?? basin.centre
   const lodgeRadius = 2.15
   const domeHeight = 1.48
 
-  let best: {
-    x: number; y: number; z: number
-    outX: number; outZ: number
-    score: number
-  } | undefined
+  const runSearch = (minEntDepth: number, minExitDepth: number, minFarDepth: number) => {
+    let best: {
+      x: number; y: number; z: number
+      outX: number; outZ: number
+      score: number
+    } | undefined
 
-  const evaluateCandidate = (cx: number, cz: number, outX: number, outZ: number, focusPenalty: number) => {
-    if (insideKeepOut(cx, cz, basin, 6)) return
-    const h = land(cx, cz)
-    if (!Number.isFinite(h) || h < waterY - 0.35 || h > waterY + 0.38) return
-    // Lakeward water must deepen cleanly for the underwater plunge-tunnel entrance and swim exit.
-    const entDist = lodgeRadius + 0.65
-    const exitDist = lodgeRadius + 3.4
-    const hEnt = land(cx + outX * entDist, cz + outZ * entDist)
-    const hExit = land(cx + outX * exitDist, cz + outZ * exitDist)
-    const hFar = land(cx + outX * (lodgeRadius + 5.8), cz + outZ * (lodgeRadius + 5.8))
-    if (!(hEnt < waterY - 0.65 && hExit < waterY - 0.95 && hFar < waterY - 1.15)) return
-    // Back side should stay gently grounded (shallow bank or shore, not a vertical cliff or deep channel).
-    const hBack = land(cx - outX * 2.8, cz - outZ * 2.8)
-    if (!Number.isFinite(hBack) || hBack < waterY - 0.1 || hBack > waterY + 2.8) return
-    // Check both dam wing tips sit in shallow water or shoreline (not hanging over an abyss).
-    const sideX = -outZ, sideZ = outX
-    const wingL = land(cx - sideX * 5.2 + outX * 1.1, cz - sideZ * 5.2 + outZ * 1.1)
-    const wingR = land(cx + sideX * 5.2 + outX * 1.1, cz + sideZ * 5.2 + outZ * 1.1)
-    if (wingL < waterY - 2.6 || wingR < waterY - 2.6) return
-    // Keep clear of the immediate inlet centerline if present so the arrival sightline stays open.
-    let inletBonus = 0
-    if (basin.inlet) {
-      const id = Math.hypot(cx - basin.inlet.x, cz - basin.inlet.z)
-      if (id < 9) return
-      inletBonus = -Math.abs(id - 26) * 0.08
-    }
-    const idealH = waterY + 0.08
-    const slopeBack = Math.abs(hBack - h)
-    const score =
-      -Math.abs(h - idealH) * 5.0
-      - slopeBack * 1.2
-      - Math.abs(hEnt - (waterY - 1.15)) * 1.8
-      - focusPenalty
-      + inletBonus
-    if (!best || score > best.score) {
-      best = { x: cx, y: Math.max(waterY + 0.04, h), z: cz, outX, outZ, score }
-    }
-  }
-
-  // Primary radial shore search around the swimming beaver's cove (`focus`), extending past
-  // `basin.radius` so circular or multi-lake basins without an explicit outline always hit shore.
-  const maxReach = Math.max(40, basin.radius + 14)
-  for (let ai = 0; ai < 48; ai++) {
-    const a = (ai / 48) * TAU
-    const dx = Math.cos(a), dz = Math.sin(a)
-    for (let d = 5; d <= maxReach; d += d < 40 ? 1.0 : 2.0) {
-      const x = focus.x + dx * d
-      const z = focus.z + dz * d
-      const h = land(x, z)
-      if (h >= waterY - 0.32 && h <= waterY + 0.36) {
-        evaluateCandidate(x, z, -dx, -dz, d * 0.14)
-        break
+    const evaluateCandidate = (cx: number, cz: number, outX: number, outZ: number, focusPenalty: number) => {
+      if (insideKeepOut(cx, cz, basin, 6)) return
+      const h = land(cx, cz)
+      if (!Number.isFinite(h) || h < waterY - 0.35 || h > waterY + 0.38) return
+      // Lakeward water must deepen cleanly for the underwater plunge-tunnel entrance and swim exit.
+      const entDist = lodgeRadius + 0.65
+      const exitDist = lodgeRadius + 3.4
+      const hEnt = land(cx + outX * entDist, cz + outZ * entDist)
+      const hExit = land(cx + outX * exitDist, cz + outZ * exitDist)
+      const hFar = land(cx + outX * (lodgeRadius + 5.8), cz + outZ * (lodgeRadius + 5.8))
+      if (!(hEnt < waterY - minEntDepth && hExit < waterY - minExitDepth && hFar < waterY - minFarDepth)) return
+      // Back side should stay gently grounded (shallow bank or shore, not a vertical cliff or deep channel).
+      const hBack = land(cx - outX * 2.8, cz - outZ * 2.8)
+      if (!Number.isFinite(hBack) || hBack < waterY - 0.1 || hBack > waterY + 2.8) return
+      // Check both dam wing tips sit in shallow water or shoreline (not hanging over an abyss).
+      const sideX = -outZ, sideZ = outX
+      const wingL = land(cx - sideX * 5.2 + outX * 1.1, cz - sideZ * 5.2 + outZ * 1.1)
+      const wingR = land(cx + sideX * 5.2 + outX * 1.1, cz + sideZ * 5.2 + outZ * 1.1)
+      if (wingL < waterY - 2.6 || wingR < waterY - 2.6) return
+      // Keep clear of the immediate inlet centerline if present so the arrival sightline stays open.
+      let inletBonus = 0
+      if (basin.inlet) {
+        const id = Math.hypot(cx - basin.inlet.x, cz - basin.inlet.z)
+        if (id < 9) return
+        inletBonus = -Math.abs(id - 26) * 0.08
+      }
+      const idealH = waterY + 0.08
+      const slopeBack = Math.abs(hBack - h)
+      const score =
+        -Math.abs(h - idealH) * 5.0
+        - slopeBack * 1.2
+        - Math.abs(hEnt - (waterY - 1.15)) * 1.8
+        - focusPenalty
+        + inletBonus
+      if (!best || score > best.score) {
+        best = { x: cx, y: Math.max(waterY + 0.04, h), z: cz, outX, outZ, score }
       }
     }
-  }
 
-  // Fallback sweep along the basin outline if the cove search missed (e.g. synthetic basins).
-  if (!best && basin.outline && basin.outline.length >= 8) {
-    for (let i = 0; i < basin.outline.length; i++) {
-      const pt = basin.outline[i]
-      const tox = basin.centre.x - pt.x, toz = basin.centre.z - pt.z
-      const len = Math.hypot(tox, toz) || 1
-      const ox = tox / len, oz = toz / len
-      const dFocus = Math.hypot(pt.x - focus.x, pt.z - focus.z)
-      evaluateCandidate(pt.x, pt.z, ox, oz, dFocus * 0.05)
+    if (preferredSwim || basin.inlet) {
+      // Primary radial shore search around the swimming beaver's cove (`focus`), extending past
+      // `basin.radius` so circular or multi-lake basins without an explicit outline always hit shore.
+      const maxReach = Math.max(40, basin.radius + 14)
+      for (let ai = 0; ai < 48; ai++) {
+        const a = (ai / 48) * TAU
+        const dx = Math.cos(a), dz = Math.sin(a)
+        for (let d = 5; d <= maxReach; d += d < 40 ? 1.0 : 2.0) {
+          const x = focus.x + dx * d
+          const z = focus.z + dz * d
+          const h = land(x, z)
+          if (h >= waterY - 0.32 && h <= waterY + 0.36) {
+            evaluateCandidate(x, z, -dx, -dz, d * 0.14)
+            break
+          }
+        }
+      }
+    } else {
+      // Multi-lake organic contour scan: radiate from lake centre outward to find every cove shoreline,
+      // preferring coves near `nearFocus` (pad-facing side on primary lake).
+      const maxReach = Math.max(40, basin.radius + 22)
+      for (let ai = 0; ai < 64; ai++) {
+        const a = (ai / 64) * TAU
+        const dx = Math.cos(a), dz = Math.sin(a)
+        for (let d = 6; d <= maxReach; d += 1.25) {
+          const x = basin.centre.x + dx * d
+          const z = basin.centre.z + dz * d
+          const h = land(x, z)
+          if (h >= waterY - 0.32 && h <= waterY + 0.36) {
+            const dFocus = Math.hypot(x - focus.x, z - focus.z)
+            evaluateCandidate(x, z, -dx, -dz, dFocus * 0.06)
+            break
+          }
+        }
+      }
     }
+
+    // Fallback sweep along the basin outline if the radial search missed.
+    if (!best && basin.outline && basin.outline.length >= 8) {
+      for (let i = 0; i < basin.outline.length; i++) {
+        const pt = basin.outline[i]
+        const tox = basin.centre.x - pt.x, toz = basin.centre.z - pt.z
+        const len = Math.hypot(tox, toz) || 1
+        const ox = tox / len, oz = toz / len
+        const dFocus = Math.hypot(pt.x - focus.x, pt.z - focus.z)
+        evaluateCandidate(pt.x, pt.z, ox, oz, dFocus * 0.05)
+      }
+    }
+    return best
   }
 
+  let best = runSearch(0.65, 0.95, 1.15)
+  if (!best && !preferredSwim && !basin.inlet) {
+    // Shallower valley lakes (3.5..6 m deep) can slope gently at the shore: allow a slightly shallower tunnel bed.
+    best = runSearch(0.42, 0.62, 0.78)
+  }
   if (!best) return undefined
 
   const { x: lx, y: ly, z: lz, outX, outZ } = best
@@ -239,7 +308,7 @@ function findBeaverLodge(
   const entZ = lz + outZ * (lodgeRadius + 0.65)
   const entFloor = land(entX, entZ)
   const entY = Number.isFinite(entFloor)
-    ? clamp(entFloor + 0.38, waterY - 1.45, waterY - 0.58)
+    ? clamp(entFloor + 0.34, waterY - 1.45, waterY - 0.45)
     : waterY - 0.85
   const exitX = lx + outX * (lodgeRadius + 3.4)
   const exitZ = lz + outZ * (lodgeRadius + 3.4)
@@ -304,9 +373,11 @@ export function buildLakeFloorLayout(
   const allBubbles: LakeBubbleVent[] = []
   const primaryWaterY = basins[0].waterY
 
-  const isDefaultBasin = isFreshwaterWorld(data) && alpineRevision(data.settings) >= 1
-  const defaultFrame = isDefaultBasin ? sierraBasinFrame(data) : undefined
+  const isRev1Glacial = isFreshwaterWorld(data) && alpineRevision(data.settings) === 1 && !isLandlocked(data.settings)
+  const defaultFrame = isRev1Glacial ? sierraBasinFrame(data) : undefined
   const defaultSwim = defaultFrame ? swimHome(land, defaultFrame) : undefined
+  const isMultiLake = basins.length > 1 || (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings))
+  let globalOtterPlaced = false
 
   for (let bi = 0; bi < basins.length; bi++) {
     const basin = basins[bi]
@@ -323,7 +394,9 @@ export function buildLakeFloorLayout(
     }
 
     // 1. Beaver lodge & woven stick dam on a calm shallow cove edge.
-    const lodge = findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined)
+    // On multi-lake worlds, keep at most 2 lodges (primary lake + largest secondary lake) to stay <= 4 draws.
+    const wantLodge = !isMultiLake || bi === 0 || (allLodges.length < 2 && basin.radius >= 60)
+    const lodge = wantLodge ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined) : undefined
     if (lodge) {
       allLodges.push(lodge)
       placed.push({ x: lodge.anchor.lodgeCenter.x, z: lodge.anchor.lodgeCenter.z, r: 9.5 })
@@ -332,7 +405,7 @@ export function buildLakeFloorLayout(
       const bx = ent.x + lodge.outX * 0.45
       const bz = ent.z + lodge.outZ * 0.45
       const bFloor = land(bx, bz)
-      if (Number.isFinite(bFloor) && bFloor < waterY - 0.5) {
+      if (Number.isFinite(bFloor) && bFloor < waterY - 0.4) {
         allBubbles.push({ x: bx, y: bFloor + 0.08, z: bz, waterY, seed: bSeed ^ 0x411 })
       }
     }
@@ -363,14 +436,17 @@ export function buildLakeFloorLayout(
 
     const focus = basin.inlet ?? basin.nearFocus ?? basin.centre
 
-    // 2. Hero Otter Play Log (placed first so `sunkenLogs[0]` anchors `otterHome` with >= 6.8 m clear deep water).
-    let otterLogPlaced = false
+    // 2. Hero Otter Play Log (placed first so `sunkenLogs[0]` anchors `otterHome` with clear deep water).
+    let otterLogPlaced = isMultiLake && globalOtterPlaced
     const toCentreX = basin.centre.x - focus.x
     const toCentreZ = basin.centre.z - focus.z
     const toCentreLen = Math.hypot(toCentreX, toCentreZ)
     const lakeDirX = toCentreLen > 1 ? toCentreX / toCentreLen : 0
     const lakeDirZ = toCentreLen > 1 ? toCentreZ / toCentreLen : -1
     const lakeSideX = -lakeDirZ, lakeSideZ = lakeDirX
+    const otterClearR = isMultiLake && basin.radius <= 90 ? 4.5 : 6.8
+    const otterMinDepth = isMultiLake && basin.radius <= 90 ? 1.25 : 1.55
+    const otterClearDepth = isMultiLake && basin.radius <= 90 ? 0.85 : 1.15
     for (let tries = 0; tries < 360 && !otterLogPlaced; tries++) {
       const r0 = unit(hash2(tries, 1, bSeed))
       const r1 = unit(hash2(tries, 2, bSeed))
@@ -378,15 +454,15 @@ export function buildLakeFloorLayout(
       const r3 = unit(hash2(tries, 4, bSeed))
       let cx: number, cz: number
       if (tries < 180) {
-        // First half: favor clear lakeward shelves 18..75 m out from the near shore / inlet.
-        const forward = 18 + r0 * Math.min(58, basin.radius * 0.55)
+        // First half: favor clear lakeward shelves out from the near shore / inlet.
+        const forward = Math.min(18, basin.radius * 0.22) + r0 * Math.min(58, basin.radius * 0.55)
         const lateral = (r1 - 0.5) * Math.min(72, basin.radius * 0.7)
         cx = focus.x + lakeDirX * forward + lakeSideX * lateral
         cz = focus.z + lakeDirZ * forward + lakeSideZ * lateral
       } else {
         // Broad fallback across the entire basin.
         const ang = r0 * TAU
-        const dist = (0.15 + 0.72 * Math.sqrt(r1)) * basin.radius
+        const dist = (0.12 + 0.72 * Math.sqrt(r1)) * basin.radius
         cx = basin.centre.x + Math.cos(ang) * dist
         cz = basin.centre.z + Math.sin(ang) * dist
       }
@@ -395,12 +471,12 @@ export function buildLakeFloorLayout(
       const bed = land(cx, cz)
       const depth = waterY - bed
       const maxOtterDepth = tries < 180 ? 5.8 : 9.5
-      if (depth < 1.55 || depth > maxOtterDepth) continue
-      // Verify 6.8 m radius around the otter play log stays deep enough for corkscrew figure-8 loops.
+      if (depth < otterMinDepth || depth > maxOtterDepth) continue
+      // Verify surrounding water stays deep enough for corkscrew figure-8 loops.
       let clearDeep = true
       for (let k = 0; k < 8; k++) {
         const ka = (k / 8) * TAU
-        if (!(land(cx + Math.cos(ka) * 6.8, cz + Math.sin(ka) * 6.8) < waterY - 1.15)) {
+        if (!(land(cx + Math.cos(ka) * otterClearR, cz + Math.sin(ka) * otterClearR) < waterY - otterClearDepth)) {
           clearDeep = false
           break
         }
@@ -413,27 +489,29 @@ export function buildLakeFloorLayout(
       const hA = land(cx - dx, cz - dz)
       const hB = land(cx + dx, cz + dz)
       const hMid = land(cx, cz)
-      if (waterY - hA < 1.2 || waterY - hB < 1.2) continue
+      if (waterY - hA < otterClearDepth || waterY - hB < otterClearDepth) continue
       if (Math.abs(hA - hB) > 2.2 || Math.abs((hA + hB) * 0.5 - hMid) > 0.85) continue
       const sy = hA + radius * 0.65
       const ey = hB + radius * 0.65
       tryAddLog('otterPlay', cx - dx, sy, cz - dz, cx + dx, ey, cz + dz, radius, r0 * TAU, 0.45 + 0.35 * r1)
       allBubbles.push({ x: cx + dx * 0.2, y: hMid + 0.1, z: cz + dz * 0.2, waterY, seed: bSeed ^ 0x521 })
       otterLogPlaced = true
+      globalOtterPlaced = true
     }
 
-    // 3. Sunlit Half-Submerged Shoreline Basking Logs (3 to 4 per lake, with exact `baskSpot` for pond turtles).
+    // 3. Sunlit Half-Submerged Shoreline Basking Logs (3 to 4 on primary/rev-1 lake, 1 to 2 on secondary lakes).
     let halfCount = 0
-    const targetHalf = 4
+    const targetHalf = isMultiLake ? (bi === 0 ? 3 : 2) : 4
     // Sample shoreline candidates around the near shore first, then around the wider lake outline.
     const shoreCandidates: Array<{ x: number; z: number; outX: number; outZ: number }> = []
     for (let ai = 0; ai < 64; ai++) {
       const a = (ai / 64) * TAU
       const dx = Math.cos(a), dz = Math.sin(a)
-      const originX = (ai % 2 === 0 ? focus.x : basin.centre.x)
-      const originZ = (ai % 2 === 0 ? focus.z : basin.centre.z)
-      const maxR = ai % 2 === 0 ? 75 : basin.radius + 20
-      for (let d = 10; d <= maxR; d += 2.0) {
+      const useFocus = !isMultiLake && ai % 2 === 0
+      const originX = useFocus ? focus.x : basin.centre.x
+      const originZ = useFocus ? focus.z : basin.centre.z
+      const maxR = useFocus ? 75 : basin.radius + 22
+      for (let d = 8; d <= maxR; d += 1.75) {
         const x = originX + dx * d, z = originZ + dz * d
         const h = land(x, z)
         if (h >= waterY + 0.08 && h <= waterY + 0.42) {
@@ -478,7 +556,7 @@ export function buildLakeFloorLayout(
       const hEnd = land(ex, ez)
       if (!Number.isFinite(hStart) || !Number.isFinite(hEnd)) continue
       if (hStart < waterY + 0.04 || hStart > waterY + 0.55) continue
-      if (hEnd > waterY - 0.65 || hEnd < waterY - 3.6) continue
+      if (hEnd > waterY - 0.55 || hEnd < waterY - 4.2) continue
       // Check mid-span does not bridge high over air or burrow deep underground.
       const hMid = land((sx + ex) * 0.5, (sz + ez) * 0.5)
       if (Math.abs((hStart + hEnd) * 0.5 - hMid) > 0.65) continue
@@ -506,10 +584,13 @@ export function buildLakeFloorLayout(
       halfCount++
     }
 
-    // 4. Shallow-to-Mid Underwater Fallen Logs (depth 1.2..5.5 m) & Deep Drop-Off Logs (depth 5.0..15.0 m).
+    // 4. Shallow-to-Mid Underwater Fallen Logs (depth 1.2..5.5 m) & Deep Drop-Off Logs (depth 5.0..18.0 m).
+    const shallowTarget = isMultiLake ? (bi === 0 ? 4 : 2) : 8
+    const deepTarget = isMultiLake ? (bi === 0 ? 3 : 2) : 11
+    const maxBubbles = isMultiLake ? 6 : 5
     const bands: ReadonlyArray<{ kind: LakeLogKind; dMin: number; dMax: number; target: number; nearBias: boolean; salt: number }> = [
-      { kind: 'shallow', dMin: 1.2, dMax: 5.5, target: 8, nearBias: true, salt: 101 },
-      { kind: 'deep', dMin: 5.0, dMax: 15.2, target: 11, nearBias: false, salt: 211 },
+      { kind: 'shallow', dMin: 1.2, dMax: 5.5, target: shallowTarget, nearBias: true, salt: 101 },
+      { kind: 'deep', dMin: 5.0, dMax: isMultiLake ? 19.5 : 15.2, target: deepTarget, nearBias: false, salt: 211 },
     ]
     for (const band of bands) {
       let count = 0
@@ -521,8 +602,8 @@ export function buildLakeFloorLayout(
         const ang = r0 * TAU
         const span = band.nearBias ? Math.min(basin.radius * 0.72, 110) : basin.radius * 0.92
         const dist = Math.sqrt(r1) * span
-        const originX = band.nearBias && tries < 120 ? focus.x : basin.centre.x
-        const originZ = band.nearBias && tries < 120 ? focus.z : basin.centre.z
+        const originX = band.nearBias && !isMultiLake && tries < 120 ? focus.x : basin.centre.x
+        const originZ = band.nearBias && !isMultiLake && tries < 120 ? focus.z : basin.centre.z
         const cx = originX + Math.cos(ang) * dist
         const cz = originZ + Math.sin(ang) * dist
         if (insideKeepOut(cx, cz, basin, 4)) continue
@@ -545,7 +626,7 @@ export function buildLakeFloorLayout(
         const sy = hStart + radius * 0.62
         const ey = hEnd + radius * 0.62
         tryAddLog(band.kind, sx, sy, sz, ex, ey, ez, radius, r0 * TAU, 0.30 + 0.45 * r3)
-        if (allBubbles.length < 5 && band.kind === 'shallow' && depth >= 1.8 && depth <= 4.8) {
+        if (allBubbles.length < maxBubbles && band.kind === 'shallow' && depth >= 1.8 && depth <= 4.8) {
           allBubbles.push({ x: cx, y: hMid + 0.1, z: cz, waterY, seed: bSeed ^ (0x700 + tries * 13) })
         }
         count++
@@ -1030,8 +1111,12 @@ export function buildBeaverLodgeGeometry(
   }
 
   const g = new THREE.BufferGeometry()
+  const vCount = buf.pos.length / 3
+  const waterYs = new Float32Array(vCount)
+  waterYs.fill(waterY)
   g.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3))
   g.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3))
+  g.setAttribute('aWaterY', new THREE.Float32BufferAttribute(waterYs, 1))
   g.setIndex(buf.index)
   g.computeVertexNormals()
   g.computeBoundingSphere()
@@ -1039,7 +1124,8 @@ export function buildBeaverLodgeGeometry(
 }
 
 /** Shared procedural wet timber, driftwood, moss, and underwater caustic material (zero extra textures). */
-export function createLakeWoodMaterial(waterY: number): THREE.MeshStandardNodeMaterial {
+export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMaterial {
+  void waterY
   const mat = new THREE.MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 0.84,
@@ -1049,7 +1135,7 @@ export function createLakeWoodMaterial(waterY: number): THREE.MeshStandardNodeMa
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(mat, 0.84)
 
-  const waterYU = uniform(waterY)
+  const waterYNode = attribute('aWaterY', 'float')
   const p = positionWorld
   const ny = normalWorld.y
 
@@ -1058,8 +1144,8 @@ export function createLakeWoodMaterial(waterY: number): THREE.MeshStandardNodeMa
   const fine = fastNoise3(p.mul(11.5)).mul(0.5).add(0.5)
   const barkMod = float(0.76).add(grain.mul(0.32)).add(fine.sub(0.5).mul(0.14))
 
-  // Height relative to settled lake surface drives sun-bleached dry tops vs wet waterlogged submerged wood.
-  const relY = p.y.sub(waterYU)
+  // Height relative to each lake's own settled surface drives sun-bleached dry tops vs wet waterlogged submerged wood.
+  const relY = p.y.sub(waterYNode)
   const dryTop = nodeSmoothstep(0.08, 0.34, relY).mul(nodeSmoothstep(0.35, 0.85, ny))
   const dampBand = float(1).sub(nodeSmoothstep(0.02, 0.34, relY))
   const submerged = float(1).sub(nodeSmoothstep(-0.14, 0.02, relY))
@@ -1138,6 +1224,7 @@ export class LakeFloorScenery implements System {
   private logCenterX = 0
   private logCenterZ = 0
   private logRadius = 0
+  private basinBounds: Array<{ x: number; z: number; radius: number; waterY: number }> = []
   private builtMobile = false
   private disposed = false
 
@@ -1212,10 +1299,12 @@ export class LakeFloorScenery implements System {
     this.colliderSyncZ = NaN
     if (this.logMesh) {
       this.group.remove(this.logMesh)
+      this.logMesh.geometry.dispose()
       this.logMesh.dispose()
       retire(this.logMesh)
       this.logMesh = null
     }
+    this.basinBounds = []
     for (const l of this.lodgeMeshes) {
       this.group.remove(l.mesh)
       l.mesh.geometry.dispose()
@@ -1236,11 +1325,13 @@ export class LakeFloorScenery implements System {
     this.clear()
     const data = this.sampler.data
     const mobile = resolvedQualityProfile() === 'mobile'
-    this.layout = buildLakeFloorLayout(data, this.sampler, customBasins)
+    const resolvedBasins = customBasins ?? resolveLakeBasins(data)
+    this.layout = buildLakeFloorLayout(data, this.sampler, resolvedBasins)
     if (!this.active) {
       this.group.visible = false
       return
     }
+    this.basinBounds = resolvedBasins.map(b => ({ x: b.centre.x, z: b.centre.z, radius: b.radius + 16, waterY: b.waterY }))
     this.group.visible = true
     if (!this.woodMat) this.woodMat = createLakeWoodMaterial(this.layout.waterY)
     if (!this.logGeo || this.builtMobile !== mobile) {
@@ -1249,10 +1340,14 @@ export class LakeFloorScenery implements System {
       this.builtMobile = mobile
     }
 
-    // 1. Fallen logs (1 single instanced mesh sharing woodMat).
+    // 1. Fallen logs (1 single instanced mesh sharing woodMat, with per-instance lake waterY).
     const logs = this.layout.logs
     if (logs.length > 0) {
-      const mesh = new THREE.InstancedMesh(this.logGeo, this.woodMat, logs.length)
+      const instGeo = this.logGeo.clone()
+      const logWaterYs = new Float32Array(logs.length)
+      for (let i = 0; i < logs.length; i++) logWaterYs[i] = logs[i].waterY
+      instGeo.setAttribute('aWaterY', new THREE.InstancedBufferAttribute(logWaterYs, 1))
+      const mesh = new THREE.InstancedMesh(instGeo, this.woodMat, logs.length)
       mesh.name = 'Lake floor fallen logs'
       mesh.castShadow = !mobile
       mesh.receiveShadow = true
@@ -1456,14 +1551,24 @@ export class LakeFloorScenery implements System {
       return d > half || d < -half ? size * Math.round(d * inv) : 0
     }
     if (this.logMesh) {
-      const ox = shift(this.logCenterX, c.x)
-      const oz = shift(this.logCenterZ, c.z)
+      let refX = this.logCenterX, refZ = this.logCenterZ, refR = this.logRadius
+      if (this.basinBounds.length > 1) {
+        let bestD = Infinity
+        for (let i = 0; i < this.basinBounds.length; i++) {
+          const b = this.basinBounds[i]
+          const dx = wrapDelta(b.x, c.x, size), dz = wrapDelta(b.z, c.z, size)
+          const d = Math.hypot(dx, dz) - b.radius
+          if (d < bestD) { bestD = d; refX = b.x; refZ = b.z; refR = b.radius }
+        }
+      }
+      const ox = shift(refX, c.x)
+      const oz = shift(refZ, c.z)
       if (ox !== this.logMesh.position.x || oz !== this.logMesh.position.z) {
         this.logMesh.position.set(ox, 0, oz)
         this.logMesh.updateMatrix()
       }
-      const dist = Math.hypot(this.logCenterX + ox - c.x, this.logCenterZ + oz - c.z)
-      this.logMesh.visible = dist < this.drawDistance + this.logRadius
+      const dist = Math.hypot(refX + ox - c.x, refZ + oz - c.z)
+      this.logMesh.visible = dist < this.drawDistance + refR
     }
     for (let i = 0; i < this.lodgeMeshes.length; i++) {
       const l = this.lodgeMeshes[i]
@@ -1477,15 +1582,25 @@ export class LakeFloorScenery implements System {
       l.mesh.visible = Math.hypot(nx - c.x, nz - c.z) < this.drawDistance + l.radius
     }
     if (this.bubbleMesh) {
-      const ox = shift(this.logCenterX, c.x)
-      const oz = shift(this.logCenterZ, c.z)
+      let refX = this.logCenterX, refZ = this.logCenterZ, refWaterY = this.layout.waterY, nearestDist = Infinity
+      if (this.layout.bubbles.length > 0) {
+        for (let i = 0; i < this.layout.bubbles.length; i++) {
+          const v = this.layout.bubbles[i]
+          const dx = wrapDelta(v.x, c.x, size), dz = wrapDelta(v.z, c.z, size)
+          const d = Math.hypot(dx, dz)
+          if (d < nearestDist) { nearestDist = d; refX = v.x; refZ = v.z; refWaterY = v.waterY }
+        }
+      } else {
+        nearestDist = Math.hypot(wrapDelta(refX, c.x, size), wrapDelta(refZ, c.z, size))
+      }
+      const ox = shift(refX, c.x)
+      const oz = shift(refZ, c.z)
       if (ox !== this.bubbleMesh.position.x || oz !== this.bubbleMesh.position.z) {
         this.bubbleMesh.position.set(ox, 0, oz)
         this.bubbleMesh.updateMatrix()
       }
-      // Show subtle bubble streams underwater and at low water-level viewpoints only.
-      this.bubbleMesh.visible = c.y < this.layout.waterY + 4.5
-        && Math.hypot(this.logCenterX + ox - c.x, this.logCenterZ + oz - c.z) < 130
+      // Show subtle bubble streams underwater and at low water-level viewpoints near any lake's surface.
+      this.bubbleMesh.visible = c.y < refWaterY + 4.5 && nearestDist < 130
     }
   }
 
