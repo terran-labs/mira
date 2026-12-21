@@ -13,7 +13,7 @@
  * the world, no texture.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, clamp, float, instanceColor, instanceIndex, select, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, instanceIndex, select, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { lavaBankEmbers } from '../../../shared/previewParams'
@@ -220,7 +220,10 @@ export class LavaBankEmbers {
       })
       return vec2(alpha, soft)
     })().toVar()
-    this.material.colorNode = vec3(instanceColor).mul(bankShaded.y)
+    // No instanceColor here: three 0.187's NodeMaterial.setupDiffuseColor already multiplies
+    // colorNode by the InstancedMesh's instanceColor once (#728). Reading it here too squared
+    // every ember and fume colour.
+    this.material.colorNode = vec3(bankShaded.y)
     this.material.opacityNode = bankShaded.x
     applyCurve(this.material)
     this.embers.userData.lavaFume = false

@@ -1,0 +1,164 @@
+/**
+ * #728: Instanced materials never apply `instanceColor` twice.
+ *
+ * In Three.js 0.187, `NodeMaterial.setupDiffuseColor` multiplies `colorNode` by `instanceColor`
+ * automatically whenever the `InstancedMesh` has an `instanceColor` attribute. Reading
+ * `instanceColor` inside `colorNode` as well squares every instance colour (blowing out bright
+ * HDR particles like embers and crushing sub-1 colours like fumes and crystal collars).
+ *
+ * Invariants held:
+ *  1. Compiled WGSL for LavaBankEmbers (embers + fumes), cavernCrystals, and headlight cones
+ *     references `vInstanceColor` strictly once in `DiffuseColor` (zero on cones, which carry
+ *     their own `coneColour` attribute) and at most once in `EmissiveColor`.
+ *  2. Across all of `src/`, no TSL material imports `instanceColor` into a `colorNode` or binds
+ *     `attribute('instanceColor', ...)`.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { WGSLNodeBuilder } from 'three/webgpu'
+import { LavaBankEmbers } from '../../src/world/terrain/LavaBankEmbers'
+import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
+import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
+import { createPulseGlowMaterial } from '../../src/weapons/pulse'
+
+function compileFragmentWgsl(mesh: T.Mesh): string {
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+  const scene = new T.Scene()
+  const camera = new T.PerspectiveCamera()
+  const sun = new T.DirectionalLight(0xffffff, 1)
+  scene.add(mesh, sun)
+  try {
+    const b = new WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string
+    }
+    b.scene = scene
+    b.camera = camera
+    b.lightsNode = new T.LightsNode().setLights([sun])
+    b.build()
+    return b.fragmentShader
+  } finally {
+    scene.remove(mesh)
+  }
+}
+
+function countOccurrences(text: string, token: string): number {
+  let count = 0
+  let idx = 0
+  while ((idx = text.indexOf(token, idx)) !== -1) {
+    count++
+    idx += token.length
+  }
+  return count
+}
+
+function statementFor(wgsl: string, target: 'DiffuseColor' | 'EmissiveColor'): string {
+  const match = wgsl.match(new RegExp(`\\b${target}\\s*=\\s*[^;]+;`))
+  return match ? match[0] : ''
+}
+
+function walkTs(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry)
+    const st = statSync(full)
+    if (st.isDirectory()) walkTs(full, out)
+    else if (entry.endsWith('.ts')) out.push(full)
+  }
+  return out
+}
+
+describe('instanced material instanceColor applied at most once (#728)', () => {
+  it('applies vInstanceColor strictly once in LavaBankEmbers (embers and fumes) compiled WGSL', () => {
+    const parent = new T.Group()
+    const fx = new LavaBankEmbers(parent)
+    try {
+      for (const [label, mesh] of [['embers', fx.embers], ['fumes', fx.fumes]] as const) {
+        expect(mesh.instanceColor, `${label} carries instanceColor`).toBeTruthy()
+        const frag = compileFragmentWgsl(mesh)
+        const diffuse = statementFor(frag, 'DiffuseColor')
+        expect(diffuse, `${label} DiffuseColor statement`).toBeTruthy()
+        expect(countOccurrences(diffuse, 'vInstanceColor'), `${label}: vInstanceColor in DiffuseColor`).toBe(1)
+      }
+    } finally {
+      fx.dispose()
+    }
+  })
+
+  it('applies vInstanceColor strictly once in DiffuseColor and EmissiveColor of cavernCrystals compiled WGSL', () => {
+    const geo = new T.BoxGeometry(1, 1, 1)
+    const count = geo.getAttribute('position').count
+    geo.setAttribute('color', new T.BufferAttribute(new Float32Array(count * 3).fill(1), 3))
+    geo.setAttribute('crystalAttr', new T.BufferAttribute(new Float32Array(count * 4).fill(0.5), 4))
+    const mat = createCavernCrystalMaterial()
+    const mesh = new T.InstancedMesh(geo, mat, 1)
+    mesh.setColorAt(0, new T.Color(0.4, 0.8, 1.0))
+    try {
+      const frag = compileFragmentWgsl(mesh)
+      const diffuse = statementFor(frag, 'DiffuseColor')
+      const emissive = statementFor(frag, 'EmissiveColor')
+      expect(countOccurrences(diffuse, 'vInstanceColor'), 'cavern-crystals DiffuseColor').toBe(1)
+      expect(countOccurrences(emissive, 'vInstanceColor'), 'cavern-crystals EmissiveColor').toBe(1)
+    } finally {
+      mat.dispose()
+      geo.dispose()
+    }
+  })
+
+  it('uses custom coneColour with zero instanceColor on headlight cone batches', () => {
+    const haze = createConeHaze()
+    const near = createConeBatch(haze, 'near')
+    const far = createConeBatch(haze, 'far', near)
+    try {
+      for (const [label, mesh] of [['near', near], ['far', far]] as const) {
+        expect(mesh.instanceColor, `${label} cone has no instanceColor`).toBeNull()
+        expect(mesh.geometry.getAttribute('coneColour'), `${label} cone carries coneColour`).toBeTruthy()
+        const frag = compileFragmentWgsl(mesh)
+        expect(countOccurrences(frag, 'vInstanceColor'), `${label} cone WGSL has no vInstanceColor`).toBe(0)
+      }
+    } finally {
+      near.geometry.dispose()
+      ;(near.material as T.Material).dispose()
+    }
+  })
+
+  it('applies vInstanceColor strictly once in shared instanced pulse glow/ring compiled WGSL', () => {
+    const geo = new T.PlaneGeometry(1, 1)
+    const mat = createPulseGlowMaterial('glow', 'pulse-glow-728')
+    const mesh = new T.InstancedMesh(geo, mat, 1)
+    mesh.setColorAt(0, new T.Color(1, 0.7, 0.2))
+    try {
+      expect(mesh.instanceColor).toBeTruthy()
+      const frag = compileFragmentWgsl(mesh)
+      const diffuse = statementFor(frag, 'DiffuseColor')
+      expect(countOccurrences(diffuse, 'vInstanceColor'), 'PulseGlow DiffuseColor').toBe(1)
+    } finally {
+      mat.dispose()
+      geo.dispose()
+    }
+  })
+
+  it('forbids TSL colorNode double-application of instanceColor across all of src/', () => {
+    const srcRoot = new URL('../../src', import.meta.url).pathname
+    const offenders: string[] = []
+    for (const file of walkTs(srcRoot)) {
+      const text = readFileSync(file, 'utf8')
+      const rel = relative(srcRoot, file)
+      if (/attribute\s*\(\s*['"]instanceColor['"]/.test(text)) {
+        offenders.push(`${rel}: raw attribute('instanceColor') in TSL`)
+      }
+      // Only allow importing TSL `instanceColor` in files explicitly verified to use it outside colorNode
+      // (currently cavernCrystals.ts reads it solely inside emissiveNode).
+      if (/import\s*\{[^}]*\binstanceColor\b[^}]*\}\s*from\s*['"]three\/tsl['"]/.test(text)) {
+        if (rel !== 'world/terrain/caves/cavernCrystals.ts') {
+          offenders.push(`${rel}: imports TSL instanceColor (verify it is never multiplied into colorNode)`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})
