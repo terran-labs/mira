@@ -33,11 +33,25 @@ function makeDummyColor(): THREE.DataTexture {
   return tex
 }
 
-function makeDummyDepth(): THREE.DepthTexture {
-  const tex = new THREE.DepthTexture(1, 1)
-  tex.wrapS = THREE.ClampToEdgeWrapping
-  tex.wrapT = THREE.ClampToEdgeWrapping
-  return tex
+function makeDummyDepthTarget(): { target: THREE.RenderTarget; depth: THREE.DepthTexture } {
+  const depth = new THREE.DepthTexture(1, 1)
+  depth.name = 'ride-hull-dummy-depth'
+  depth.isRenderTargetTexture = true
+  depth.wrapS = THREE.ClampToEdgeWrapping
+  depth.wrapT = THREE.ClampToEdgeWrapping
+  // Attach to a 1x1 single-sample RenderTarget (samples: 0) so WebGPU never infers
+  // `renderer.currentSamples` (MSAA 4x) when warming directly on an MSAA canvas (#749).
+  const target = new THREE.RenderTarget(1, 1, {
+    depthBuffer: true,
+    samples: 0,
+    generateMipmaps: false,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+  })
+  target.depthTexture = depth
+  return { target, depth }
 }
 
 /**
@@ -449,7 +463,9 @@ export interface RideHullMatchPass {
  */
 export class RideHullOverlayPass {
   private readonly dummyColor = makeDummyColor()
-  private readonly dummyDepth = makeDummyDepth()
+  private readonly dummyDepthHolder = makeDummyDepthTarget()
+  private readonly dummyDepth = this.dummyDepthHolder.depth
+  private readonly dummyDepthTarget = this.dummyDepthHolder.target
   private target: THREE.RenderTarget | null = null
   private targetLayoutKey = ''
   private readonly drawSize = new THREE.Vector2()
@@ -736,11 +752,17 @@ export class RideHullOverlayPass {
     this.releaseTarget()
     this.dummyColor.dispose()
     this.dummyDepth.dispose()
+    this.dummyDepthTarget.dispose()
   }
 }
 
 /** Shared singleton for direct-canvas fallback when PostChain is null (?post=off without chain). */
 let sharedFallbackOverlay: RideHullOverlayPass | null = null
+/** Warm the `?post=off` direct-canvas Ride fallback quad behind cover at 1x1 (#749, #782). */
+export function warmRideHullDirectFallback(renderer: THREE.WebGPURenderer): void {
+  sharedFallbackOverlay ??= new RideHullOverlayPass()
+  sharedFallbackOverlay.warmFallback(renderer)
+}
 export function renderRideHullDirectFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {
   if (!rideOverlayState.active) return
   sharedFallbackOverlay ??= new RideHullOverlayPass()

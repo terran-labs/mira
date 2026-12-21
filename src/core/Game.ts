@@ -38,7 +38,7 @@ import { snapshotPixelRatio } from './snapshotScale'
 import { ViewFit } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
-import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
+import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
@@ -1471,6 +1471,7 @@ export class Game {
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
         drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
       } finally {
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
@@ -1703,7 +1704,10 @@ export class Game {
           unit.layers.disableAll()
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-        const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        const submit = () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+          if (!this.postChain && (this.holdDraws || this.applyingQuality)) warmRideHullDirectFallback(this.renderer)
+        }
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
           if (batch) batch.run(discover, submit)
           else submit()
@@ -2316,7 +2320,10 @@ export class Game {
     for (const system of this.systems) system.prepareCoveredDraw?.()
     for (const system of this.systems) system.prepareWorldDraw?.()
     if (phase === 'catch-up') {
-      batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+      batch.run(true, () => {
+        drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
+      })
       if (batch.pendingCount === 0) return null
       recordStartupPhase('frame 1 straggler pipelines requested asynchronously', start, `${batch.pendingCount} pipelines`)
       return batch.ready().then(ok => {
@@ -2342,13 +2349,19 @@ export class Game {
       const masks = omit.map(o => o.layers.mask)
       for (const o of omit) o.layers.disableAll()
       try {
-        batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+        batch.run(true, () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+          if (!this.postChain && groupIndex === 0) warmRideHullDirectFallback(this.renderer)
+        })
       } finally {
         for (let i = 0; i < omit.length; i++) omit[i].layers.mask = masks[i]
       }
     }
     if (activeGroups.length <= 1) {
-      batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+      batch.run(true, () => {
+        drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
+      })
       if (!batch.needsConfirmation) return null
       recordStartupPhase('frame 1 pipelines requested asynchronously (built beside the GPU thread)', start)
       return batch.ready().then(ok => {
