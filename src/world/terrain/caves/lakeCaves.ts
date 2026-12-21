@@ -364,6 +364,31 @@ function findOneLakeCave(
 }
 
 /**
+ * Fast O(basin cells) direct-grid depth pre-screen: returns false when no heightfield vertex in
+ * the basin reaches `waterY - LAKE_GROTTO_FALLBACK.minDepth` (8.9 m). Because `HeightSampler`
+ * interpolates convexly between vertices, such a shallow tarn can never satisfy any cave spec.
+ */
+function basinCanHoldLakeCave(data: TerrainData, basin: LakeCaveBasin): boolean {
+  const n = data.resolution
+  const half = data.size * 0.5
+  const invCell = 1 / data.cell
+  const heights = data.heights
+  const maxFloorY = basin.waterY - LAKE_GROTTO_FALLBACK.minDepth
+  const scanR = basin.radius + 20
+  const ix0 = Math.max(0, Math.floor((basin.centre.x - scanR + half) * invCell))
+  const ix1 = Math.min(n - 1, Math.ceil((basin.centre.x + scanR + half) * invCell))
+  const iz0 = Math.max(0, Math.floor((basin.centre.z - scanR + half) * invCell))
+  const iz1 = Math.min(n - 1, Math.ceil((basin.centre.z + scanR + half) * invCell))
+  for (let iz = iz0; iz <= iz1; iz++) {
+    const row = iz * n
+    for (let ix = ix0; ix <= ix1; ix++) {
+      if (heights[row + ix] <= maxFloorY) return true
+    }
+  }
+  return false
+}
+
+/**
  * Find 1 to 2 secret submerged underwater lake caves along steep drop-off walls of a freshwater lake
  * basin, cleanly spaced from each other and from existing caverns/shelters.
  */
@@ -374,6 +399,7 @@ export function findUnderwaterLakeCaves(
   maxCaves = 2,
 ): SeaCavernPlacement[] {
   if (!data.settings.caves || data.settings.dry > 0 || maxCaves <= 0) return []
+  if (!basinCanHoldLakeCave(data, basin)) return []
   const s = new HeightSampler(data)
   const placed: SeaCavernPlacement[] = []
   const all: CavernPlacement[] = [...existing]

@@ -379,25 +379,57 @@ export function findMultiLakeCliffShelter(
   const scan = (minSlope: number, minRise: number): CavernPlacement | null => {
     let bestPlacement: CavernPlacement | null = null
     let bestScore = -Infinity
+    const minSlopeSq = minSlope * minSlope
+    const invCell = 1 / cell
+    const heights = data.heights
     for (let li = 0; li < ordered.length; li++) {
       const lk = ordered[li]
       const minR = lk.radius + 14
       const maxR = lk.radius + 240
+      const minRSq = minR * minR
+      const maxRSq = maxR * maxR
       const minX = Math.max(-half + edge, lk.x - maxR)
       const maxX = Math.min(half - edge, lk.x + maxR)
       const minZ = Math.max(-half + edge, lk.z - maxR)
       const maxZ = Math.min(half - edge, lk.z + maxR)
+      // When minX/minZ fall on half-cell or cell coordinates, central differences at ±2 m can use
+      // exact direct grid reads where aligned (4 m grid: x±2 hits exact nodes when (x+half)%4 === 2).
+      const xHalfAligned = Math.abs((((minX + half) * invCell) % 1) - 0.5) < 1e-6
+      const zHalfAligned = Math.abs((((minZ + half) * invCell) % 1) - 0.5) < 1e-6
+      const xNodeAligned = Math.abs(((minX + half) * invCell) - Math.round((minX + half) * invCell)) < 1e-6
+      const zNodeAligned = Math.abs(((minZ + half) * invCell) - Math.round((minZ + half) * invCell)) < 1e-6
+      const directGrad = (xHalfAligned && zNodeAligned) || (xNodeAligned && zHalfAligned)
       for (let z = minZ; z <= maxZ; z += 8) {
+        const dzLk = z - lk.z
+        const dzLkSq = dzLk * dzLk
+        const izExact = Math.round((z + half) * invCell)
         for (let x = minX; x <= maxX; x += 8) {
-          const dLake = Math.hypot(x - lk.x, z - lk.z)
-          if (dLake < minR || dLake > maxR) continue
-          const gx = (s.heightAt(x + 2, z) - s.heightAt(x - 2, z)) / 4
-          const gz = (s.heightAt(x, z + 2) - s.heightAt(x, z - 2)) / 4
-          const g = Math.hypot(gx, gz)
-          if (g < minSlope) continue
+          const dxLk = x - lk.x
+          const dLakeSq = dxLk * dxLk + dzLkSq
+          if (dLakeSq < minRSq || dLakeSq > maxRSq) continue
+          // Conservative pad & road rejection before slope sampling or 14-step foot walk (max walk 28 m).
+          let tooClosePad = false
+          for (let pi = 0; pi < pads.length; pi++) {
+            const p = pads[pi]
+            const pdx = wrapDelta(x, p.x, data.size), pdz = wrapDelta(z, p.z, data.size)
+            if (pdx * pdx + pdz * pdz < 52 * 52) { tooClosePad = true; break }
+          }
+          if (tooClosePad) continue
+          let gx: number, gz: number
+          if (directGrad && xHalfAligned && zNodeAligned) {
+            const ix0 = Math.floor((x + half) * invCell)
+            gx = (heights[izExact * n + ix0 + 1] - heights[izExact * n + ix0]) * 0.25
+            gz = (s.heightAt(x, z + 2) - s.heightAt(x, z - 2)) * 0.25
+          } else {
+            gx = (s.heightAt(x + 2, z) - s.heightAt(x - 2, z)) * 0.25
+            gz = (s.heightAt(x, z + 2) - s.heightAt(x, z - 2)) * 0.25
+          }
+          const gSq = gx * gx + gz * gz
+          if (gSq < minSlopeSq) continue
+          const g = Math.sqrt(gSq)
           const ix = gx / g, iz = gz / g
-          const tx = lk.x - x, tz = lk.z - z
-          const facingCos = (-ix * tx - iz * tz) / dLake
+          const dLake = Math.sqrt(dLakeSq)
+          const facingCos = (ix * dxLk + iz * dzLk) / dLake
           if (facingCos < 0.50) continue
 
           // Walk out of the sheer wall to its drivable foot (or lower slightly at the wall base).
@@ -405,27 +437,30 @@ export function findMultiLakeCliffShelter(
           let foundFoot = false
           for (let step = 1; step <= 14; step++) {
             const px = x - ix * 2 * step, pz = z - iz * 2 * step
-            const sx = (s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz)) / 4
-            const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) / 4
-            if (Math.hypot(sx, sz) < 0.48) { fx = px; fz = pz; foundFoot = true; break }
+            const sx = (s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz)) * 0.25
+            const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) * 0.25
+            if (sx * sx + sz * sz < 0.48 * 0.48) { fx = px; fz = pz; foundFoot = true; break }
           }
           if (fx < -half + edge || fx > half - edge || fz < -half + edge || fz > half - edge) continue
+          // Hoist O(1) road, pad, and existing-cavern checks ahead of 36-sample reachableMouthFloor.
+          if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR + 4) continue
+          let nearPad = false
+          for (let pi = 0; pi < pads.length; pi++) {
+            const p = pads[pi]
+            const pdx = wrapDelta(fx, p.x, data.size), pdz = wrapDelta(fz, p.z, data.size)
+            if (pdx * pdx + pdz * pdz < 80 * 80) { nearPad = true; break }
+          }
+          if (nearPad) continue
+          if (!clearOfExisting(fx, fz)) continue
           const ground = s.heightAt(fx, fz)
           const top = foundFoot ? ground : ground - 0.5
+          if (top < lk.surface + FLOOR_ABOVE_LAKE) continue
           const floor = foundFoot
             ? reachableMouthFloor(s, fx, fz, ix, iz, top)
             : reachableFloor(s, fx, fz, ix, iz, top, top - BUTTRESS_MAX_LOWER)
           if (floor === null || (!foundFoot && top - floor > BUTTRESS_MAX_LOWER)) continue
           if (floor < lk.surface + FLOOR_ABOVE_LAKE) continue
           if (!aboveAllLakes(fx, fz, floor)) continue
-          if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR + 4) continue
-          let nearPad = false
-          for (const p of pads) {
-            const pd = Math.hypot(wrapDelta(fx, p.x, data.size), wrapDelta(fz, p.z, data.size))
-            if (pd < 80) { nearPad = true; break }
-          }
-          if (nearPad) continue
-          if (!clearOfExisting(fx, fz)) continue
 
           const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
           if (rise < minRise) continue

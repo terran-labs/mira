@@ -16,7 +16,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { alpineAscent, alpineRevisionParam } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
+import { defaultPasses, generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { inlandLakesPass } from '../../src/world/terrain/inlandLakes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -27,6 +27,31 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 // Revision 2 alone makes the world landlocked (settings.ts isLandlocked): no landlocked flag is set.
 const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0 })
+
+/** Frozen rev-0 and rev-1 checksums so multi-lake rev-2 work never moves saved basin worlds. */
+const SAVED_BASIN_CHECKSUMS: ReadonlyArray<[revision: number, seed: number, checksum: number]> = [
+  [0, 373048, 4200248396],
+  [0, 1, 2227894310],
+  [1, 373048, 3226333531],
+  [1, 1, 2701953861],
+]
+
+function primaryCarvedWater(s: HeightSampler, lake: { x: number; z: number; radius: number; surface: number }): { wetCells: number; maxDepth: number } {
+  let wetCells = 0
+  let maxDepth = 0
+  const r2 = lake.radius * lake.radius
+  for (let dz = -lake.radius; dz <= lake.radius; dz += 4) {
+    for (let dx = -lake.radius; dx <= lake.radius; dx += 4) {
+      if (dx * dx + dz * dz > r2) continue
+      const dep = lake.surface - s.heightAt(lake.x + dx, lake.z + dz)
+      if (dep > 0) {
+        wetCells++
+        if (dep > maxDepth) maxDepth = dep
+      }
+    }
+  }
+  return { wetCells, maxDepth }
+}
 
 describe('Alpine on the core generator, with lakes (#762)', () => {
   it('lets a client build revision 2 (it advertises the revision parameter\'s maximum)', () => {
@@ -49,7 +74,14 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     expect(core).toContain('caverns')
   })
 
-  for (const seed of [373048, 1, 4242, 680636]) {
+  it.each(SAVED_BASIN_CHECKSUMS)('keeps rev-%i seed %i terrain bit-for-bit identical', (revision, seed, checksum) => {
+    applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+    const data = generateTerrain(seed, sierra(revision))
+    expect(data.inlandLakes ?? []).toEqual([])
+    expect(terrainChecksum(data)).toBe(checksum)
+  }, 60_000)
+
+  for (const seed of [373048, 1, 4, 4242, 680636]) {
     it(`gives seed ${seed} lakes and no sea, drowning nothing`, () => {
       applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
       const data = generateTerrain(seed, sierra(2))
@@ -74,6 +106,9 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
       const s0 = new HeightSampler(data)
       expect(primary!.surface, 'the primary lake under the pad').toBeLessThan(s0.heightAt(pad.x, pad.z))
       expect(dist(primary!, pad) - primary!.radius, 'the primary lake beside the pad').toBeLessThan(160)
+      const water = primaryCarvedWater(s0, primary!)
+      expect(water.wetCells, `seed ${seed} primary lake holds open water`).toBeGreaterThanOrEqual(40)
+      expect(water.maxDepth, `seed ${seed} primary lake real carved depth`).toBeGreaterThanOrEqual(1.8)
       // Nothing under an inland lake: its surface over the ground within its radius.
       const s = s0
       const under = (x: number, z: number) => inland.some(l => dist(l, { x, z }) < l.radius && l.surface > s.heightAt(x, z))
@@ -82,4 +117,34 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) expect(under(data.trees[i], data.trees[i + 2]), `tree ${i / TREE_STRIDE}`).toBe(false)
     }, 60_000)
   }
+
+  it('gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads', () => {
+    const passes = defaultPasses()
+    const lakePasses = passes.slice(0, passes.findIndex(p => p.name === inlandLakesPass.name) + 1)
+    const outliers: string[] = []
+    for (let seed = 1; seed <= 20; seed++) {
+      applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+      const data = generateTerrain(seed, sierra(2), { passes: lakePasses })
+      const size = data.size
+      const pad = data.layout.spawns[0]
+      const inland = data.inlandLakes ?? []
+      const primary = inland.find(l => l.primary)
+      const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size))
+      const s = new HeightSampler(data)
+      if (!primary) {
+        outliers.push(`seed ${seed}: no primary lake`)
+        continue
+      }
+      const shore = dist(primary, pad) - primary.radius
+      const water = primaryCarvedWater(s, primary)
+      const under = (x: number, z: number) => inland.some(l => dist(l, { x, z }) < l.radius && l.surface > s.heightAt(x, z))
+      const padWet = under(pad.x, pad.z)
+      let drownedRoads = 0
+      for (const r of data.roads) for (const p of r.points) if (under(p.x, p.z)) drownedRoads++
+      if (shore > 200 || primary.surface >= s.heightAt(pad.x, pad.z) || water.wetCells < 40 || water.maxDepth < 1.5 || padWet || drownedRoads > 0) {
+        outliers.push(`seed ${seed}: shore=${shore.toFixed(1)}m wetCells=${water.wetCells} maxDepth=${water.maxDepth.toFixed(1)}m padWet=${padWet} drownedRoads=${drownedRoads}`)
+      }
+    }
+    expect(outliers, outliers.join('\n')).toEqual([])
+  }, 60_000)
 })
