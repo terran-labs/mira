@@ -2063,6 +2063,7 @@ export class AlienSkyMesh extends Mesh {
           const shell = cloudShellNode(direction)
           const toward = select(atmoOn, shell.dir, direction).toVar() as N
           const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y))
+            .mul(smoothstep(0.08, 0.24, direction.y))
             .mul(float(1.0).sub(smoothstep(MARS_WISP_SUN_OUTER, MARS_WISP_SUN_INNER, cosTheta))).toVar() as N
           If(fade.greaterThan(0.001), () => {
             const uv = toward.xz.div(max(toward.y, 0.04)).mul(cirrus.z).toVar() as N
@@ -2096,11 +2097,13 @@ export class AlienSkyMesh extends Mesh {
                 const fd = max(float(1.25).sub(cosTheta.mul(1.0)), 0.25)
                 const invF = inverseSqrt(fd).toVar() as N
                 const forward = invF.mul(invF).mul(invF).mul(0.25)
-                const behind = graded.add(night).toVar() as N
-                const wisp = behind.mul(0.6).add(sunColor.mul(this.cloudLitTint as N).mul(forward.add(0.3))).toVar() as N
-                // Never the brightest thing in the sky: at most a little brighter than the sky behind it.
-                const lumBehind = dot(texColor, vec3(0.2126, 0.7152, 0.0722)), lumWisp = dot(wisp, vec3(0.2126, 0.7152, 0.0722))
-                const capped = wisp.mul(min(1.0, lumBehind.mul(MARS_WISP_MAX_GAIN).add(1e-4).div(max(lumWisp, 1e-6))))
+                const wisp = texColor.mul(0.95).add(sunColor.mul(this.cloudLitTint as N).mul(forward.add(0.35))).toVar() as N
+                // High-altitude Martian ice wisps stay subtly luminous (never darkening a bright sunset horizon
+                // into a grey smudge, and never brighter than the sky behind them by more than MARS_WISP_MAX_GAIN).
+                const lumBehind = dot(texColor, vec3(0.2126, 0.7152, 0.0722)).toVar() as N
+                const lumWisp = dot(wisp, vec3(0.2126, 0.7152, 0.0722)).toVar() as N
+                const targetLum = clamp(lumWisp, lumBehind.mul(1.03), lumBehind.mul(MARS_WISP_MAX_GAIN))
+                const capped = wisp.mul(targetLum.add(1e-4).div(max(lumWisp, 1e-6)))
                 texColor.addAssign(capped.sub(texColor).mul(Fex.mul(alpha)))
               })
             })

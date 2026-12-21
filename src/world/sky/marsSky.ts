@@ -277,7 +277,7 @@ export function marsWispAlpha(dir: [number, number, number], sky: WispSky, sun: 
   if (!(t.amount > 0.001) || !(dir[1] > 0)) return 0
   const cosSun = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
   const sunFade = 1 - smooth(MARS_WISP_SUN_OUTER, MARS_WISP_SUN_INNER, cosSun)
-  const fade = (sky.on > 0 ? shellGrazingFade(dir, sky) : smooth(0, 0.08, dir[1])) * sunFade
+  const fade = (sky.on > 0 ? shellGrazingFade(dir, sky) : smooth(0, 0.08, dir[1])) * smooth(0.08, 0.24, dir[1]) * sunFade
   if (!(fade > 0.001)) return 0
   const uv = wispUv(dir, sky)
   if (!uv) return 0

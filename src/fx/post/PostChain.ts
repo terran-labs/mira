@@ -102,7 +102,11 @@ import type { CoveredWarm } from '../../core/Game'
 import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
-import { type Grade, type Look, gradeFor, lookForScene } from './looks'
+import {
+  BLUE_HALO_DOM_HI, BLUE_HALO_DOM_LO, BLUE_HALO_LUM_HI, BLUE_HALO_LUM_LO, BLUE_HALO_RESTORE,
+  type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene,
+} from './looks'
+import { skyMarsRealism } from '../../../shared/previewParams'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
 import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import * as P from './params'
@@ -389,17 +393,19 @@ export interface SunSource {
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
 const TONE_MAPS = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
 
+function postDisplayMappingNode(hdr: N, toneMap: THREE.ToneMapping, outputColorSpace: string, builder: N): N {
+  const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
+  if (useF16Aces && useShaderF16(builder)) {
+    enableF16(builder)
+    return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
+  }
+  return renderOutput(vec4(hdr, 1), toneMap, outputColorSpace)
+}
+
 export function postDisplayMapping(hdr: N, toneMap: THREE.ToneMapping, renderer: Pick<THREE.WebGPURenderer, 'outputColorSpace'>): N {
   // RenderPipeline switches the renderer to linear output while compiling and drawing this pass.
   const outputColorSpace = renderer.outputColorSpace
-  const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
-  return Fn((_: unknown[], builder: N) => {
-    if (useF16Aces && useShaderF16(builder)) {
-      enableF16(builder)
-      return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
-    }
-    return renderOutput(vec4(hdr, 1), toneMap, outputColorSpace)
-  })()
+  return Fn((_: unknown[], builder: N) => postDisplayMappingNode(hdr, toneMap, outputColorSpace, builder))()
 }
 
 /** Fully resolved preset values, including player overrides. Undefined falls back to the live value. */
@@ -654,6 +660,8 @@ export class PostChain {
     lift: uniform(new THREE.Vector3(0, 0, 0)),
     contrast: uniform(0),
     saturation: uniform(1),
+    /** Low-sun Mars highlight blue-chroma preservation weight (0 off Mars and at midday; #493). */
+    blueHaloPreserve: uniform(0),
     vignette: uniform(0.3),
     grain: uniform(0.35),
     sharpen: uniform(0),
@@ -1023,6 +1031,7 @@ export class PostChain {
     const kindParam = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
     const lookParam = this.terrainLookParam ?? (this.terrainLookParam = params.get('terrain.look'))
     const kindVal = kindParam?.value
+    u.blueHaloPreserve.value = blueHaloPreserveStrength(lookParam?.value, skyMarsRealism.value, this.sun.sunDirection.y)
     const sceneLook = lookForScene(kindVal, lookParam?.value, P.postBiomeLooks.value)
     const postLook = P.postLook.value
     const postContrast = P.postContrast.value
@@ -3542,22 +3551,43 @@ export class PostChain {
       return cur
     })()
 
-    const mapped = postDisplayMapping(hdr, toneMap, renderer)
+    // Capture outputColorSpace at build() time before RenderPipeline temporarily switches it to linear at compile time.
+    const outputColorSpace = renderer.outputColorSpace
     const sanctuaryOptics = Boolean(monumentPhenomena.value)
     const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
+      const hdrCol = hdr.toVar()
+      const mappedRgb = postDisplayMappingNode(hdrCol, toneMap, outputColorSpace, builder).rgb.toVar()
+      // Preserve Martian low-sun blue halo chroma through ACES/AgX highlight compression (#493).
+      // Zero extra pass, zero extra texture samples, skipped completely off Mars and at midday.
+      If(u.blueHaloPreserve.greaterThan(0.001), () => {
+        const hdrSafe = max(hdrCol, vec3(0)).toVar() as N
+        const hdrMax = max(hdrSafe.x, max(hdrSafe.y, max(hdrSafe.z, float(1e-4)))).toVar() as N
+        const blueDom = clamp(hdrSafe.z.sub(hdrSafe.x).div(hdrMax), 0, 1)
+        const coolMask = smoothstep(BLUE_HALO_DOM_LO, BLUE_HALO_DOM_HI, blueDom)
+        const disp = clamp(mappedRgb, 0, 1).toVar() as N
+        const dispLum = dot(disp, vec3(0.2126, 0.7152, 0.0722)).toVar() as N
+        const shoulder = smoothstep(BLUE_HALO_LUM_LO, BLUE_HALO_LUM_HI, dispLum)
+        const w = u.blueHaloPreserve.mul(coolMask).mul(shoulder).mul(BLUE_HALO_RESTORE).toVar() as N
+        If(w.greaterThan(1e-5), () => {
+          const hue = clamp(hdrSafe.div(hdrMax), 0, 1).sqrt().toVar() as N
+          const hueLum = max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), float(1e-4))
+          const restored = clamp(hue.mul(dispLum.div(hueLum)), 0, 1)
+          mappedRgb.assign(mix(disp, restored, w))
+        })
+      })
       let c3: N
       let lum: N
       if (useF16) {
         const g = (gradeDisplayF16({
-          col: mapped.rgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
+          col: mappedRgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
         }) as N).toVar()
         c3 = g.xyz
         lum = g.w
       } else {
-        const c0 = clamp(mapped.rgb, 0, 1).mul(u.gain).toVar()
+        const c0 = clamp(mappedRgb, 0, 1).mul(u.gain).toVar()
         const inv = float(1).sub(c0).toVar()
         const c1 = c0.add(u.lift.mul(inv).mul(inv)).toVar()
         const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
@@ -3621,7 +3651,7 @@ export class PostChain {
       return vec4(cX, 1)
     })
 
-    const display: N = spec.glassOnly ? mapped : graded()
+    const display: N = spec.glassOnly ? postDisplayMapping(hdr, toneMap, renderer) : graded()
     // Frame-varying 1-LSB TPDF dither: transpose the second sample to decorrelate gradients without locking to screen glass (#667).
     const ditherCoord = screenCoordinate.add(u.ditherOffset).toVar()
     const a = interleavedGradientNoise(ditherCoord)
