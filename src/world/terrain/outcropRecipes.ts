@@ -43,6 +43,7 @@ import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { sierraBasinFrame } from './glacialBasinFrame'
+import { HERO_CLIFF_SKIRT_LOCAL_Y } from './heroCliffKit'
 import { homeIn, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
 import { sierraWildlifeClear } from './forestLayout'
@@ -761,22 +762,28 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const slopeSpan = footMaxY - footMinY
     if (slopeSpan > sy * 0.95) return null
 
-    // Deeply grounded skirt: skirtBottomY = y - 0.75 * sy <= footMinY - 0.27 * sy (strictly underground everywhere!).
-    const y = Math.min(centerY, footMinY + sy * 0.48)
-    const skirtBottomY = y + OUTCROP_SKIRT_LOCAL_Y * sy
+    // Deeply grounded skirt: hero cliffs (archetype <= 1) normalize down to HERO_CLIFF_SKIRT_LOCAL_Y
+    // (-0.50) while procedural hillside outcrops extend to OUTCROP_SKIRT_LOCAL_Y (-0.75). Seat hero
+    // cliffs lower so BOTH the lazy Hero Cliff Kit and the procedural fallback stay >= 2 m underground
+    // around all 8 perimeter samples on steep 55-deg slopes.
+    const skirtLocalY = archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+    const seatLift = archetype <= 1 ? 0.30 : 0.48
+    const y = Math.min(centerY, footMinY + sy * seatLift)
+    const skirtBottomY = y + skirtLocalY * sy
     if (skirtBottomY > footMinY - 2.0) return null
 
     const exposedAboveCenter = (y + sy * 0.88) - centerY
     const exposedAboveUphill = (y + sy * 0.88) - footMaxY
-    if (exposedAboveCenter < sy * 0.36 || exposedAboveUphill < -sy * 0.20) return null
+    if (exposedAboveCenter < sy * 0.34 || exposedAboveUphill < -sy * 0.22) return null
 
     // Keep conifer trunks clear of lower/mid-slope outcrop cores while letting trees hug the outer skirt.
     if (checkTrees && centerY < treeLineCeiling + 15 && !treeClear(x, z, radius * 0.62)) return null
 
     const pitch = Math.max(-0.12, Math.min(0.12, normal.z * 0.14))
     const roll = Math.max(-0.12, Math.min(0.12, -normal.x * 0.14))
-    const solid = (archetype === 2 || archetype === 3) && centerY < 145 && normal.y >= 0.56
-    const topY = y + sy * 1.08
+    const solid = ((archetype === 2 || archetype === 3) && centerY < 145 && normal.y >= 0.56)
+      || (archetype <= 1 && centerY < 105 && normal.y >= 0.52)
+    const topY = y + sy * 1.05
 
     const item: TerrainOutcropping = {
       x, y, z, sx, sy, sz, yaw, pitch, roll, radius, archetype, solid,
@@ -799,10 +806,10 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     minY: number, maxY: number,
   ): number {
     const id = nextAssemblyId++
-    const coreArch: OutcropArchetype = unit(bits, 2) < 0.52 ? 0 : 1
-    const coreSy = lerp(52, 84, unit(bits, 8))
-    const coreSx = lerp(22, 34, unit(bits, 14))
-    const coreSz = coreSx * lerp(0.76, 0.94, unit(bits, 20))
+    const coreArch: OutcropArchetype = 0
+    const coreSy = lerp(62, 94, unit(bits, 8))
+    const coreSx = lerp(28, 42, unit(bits, 14))
+    const coreSz = coreSx * lerp(0.76, 0.92, unit(bits, 20))
     const core = tryPlace(cx, cz, coreArch, coreSx, coreSy, coreSz, facingYaw, minY, maxY, 0.44, 0.88, false, id)
     if (!core) return 0
 
@@ -817,12 +824,12 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
       let anchor = core
       for (let w = 1; w <= wingPairs; w++) {
         const wBits = hash2(id * 17 + w, side > 0 ? 501 : 701, seed)
-        const wingArch: OutcropArchetype = w === 1 ? (coreArch === 0 ? 1 : 0) : 3
-        const falloff = w === 1 ? lerp(0.76, 0.92, unit(wBits, 4)) : lerp(0.58, 0.74, unit(wBits, 4))
+        const wingArch: OutcropArchetype = w === 1 ? 1 : 3
+        const falloff = w === 1 ? lerp(0.74, 0.90, unit(wBits, 4)) : lerp(0.56, 0.72, unit(wBits, 4))
         const wsx = coreSx * falloff
-        const wsy = coreSy * lerp(0.72, 0.94, unit(wBits, 10)) * (w === 1 ? 1 : 0.84)
-        const wsz = wsx * lerp(0.76, 0.96, unit(wBits, 16))
-        const stepAlong = (anchor.radius + Math.max(wsx, wsz) * 1.12) * 0.76
+        const wsy = coreSy * lerp(0.72, 0.92, unit(wBits, 10)) * (w === 1 ? 1 : 0.80)
+        const wsz = wsx * lerp(0.76, 0.94, unit(wBits, 16))
+        const stepAlong = (anchor.radius + Math.max(wsx, wsz) * 1.12) * 0.74
         const stepBack = (unit(wBits, 22) - 0.55) * 10
         const wx = anchor.x + tx * side * stepAlong - fx * stepBack
         const wz = anchor.z + tz * side * stepAlong - fz * stepBack
@@ -958,6 +965,7 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
+  heroCliffKitId: 'alpine',
   matches: (data: TerrainData) => hasGlacialLandform(data),
   plant: plantAlpineOutcroppings,
   buildGeometry: buildOutcropGeometry,

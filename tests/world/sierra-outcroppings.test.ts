@@ -36,6 +36,7 @@ import {
   buildOutcropGeometry, createOutcropMaterial, plantAlpineOutcroppings,
   type OutcropArchetype,
 } from '../../src/world/terrain/outcropRecipes'
+import { HERO_CLIFF_SKIRT_LOCAL_Y } from '../../src/world/terrain/heroCliffKit'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
 import { currentTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
@@ -192,7 +193,8 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
           expect(h).toBeGreaterThanOrEqual(2.0)
           if (h < minGround) minGround = h
         }
-        const skirtBottom = it.y + OUTCROP_SKIRT_LOCAL_Y * it.sy
+        const skirtLocalY = it.archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+        const skirtBottom = it.y + skirtLocalY * it.sy
         expect(skirtBottom, `floating skirt at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeLessThanOrEqual(minGround - 1.8)
 
         // Strictly clear of roads.
