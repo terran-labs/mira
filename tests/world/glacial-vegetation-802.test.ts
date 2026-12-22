@@ -7,6 +7,7 @@ import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -20,6 +21,7 @@ import { buildGlacialVariants, species } from '../../src/world/terrain/glacialFl
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import {
   GLACIAL_PAD_CLEAR,
+  GLACIAL_RIVER_MARGIN,
   GLACIAL_ROAD_CLEAR,
   GLACIAL_SEA_CLEAR_HEIGHT,
   GLACIAL_SPACE_BASE_MARGIN,
@@ -326,6 +328,37 @@ describe('Live Glacial procedural vegetation (#802)', () => {
       vi.unstubAllGlobals()
       flora.dispose()
       expect(scene.children).toHaveLength(0)
+    }
+  })
+
+  it('keeps glacial rivers, summit lakes, pools, and wrapped tile bounds clear across multiple seeds', () => {
+    const glacial = planetById('ice')!
+    const recipe = settingsForRecipe(glacial)
+    for (const seed of [canonicalSeed(glacial.id), 1, 4, 42]) {
+      const data = generateTerrain(seed, recipe)
+      sealSeam(data)
+      const sampler = new HeightSampler(data)
+      const placed = planGlacialFlora(sampler)
+      expect(placed.length, `seed ${seed}`).toBeGreaterThan(200)
+      const half = data.size * 0.5
+      for (const p of placed) {
+        expect(p.x, `seed ${seed}`).toBeGreaterThanOrEqual(-half)
+        expect(p.x, `seed ${seed}`).toBeLessThan(half)
+        expect(p.z, `seed ${seed}`).toBeGreaterThanOrEqual(-half)
+        expect(p.z, `seed ${seed}`).toBeLessThan(half)
+        const groundY = sampler.heightAt(p.x, p.z)
+        const surface = lavaSurfaceAt(data.lava, p.x, p.z, SEA_LEVEL)
+        expect(groundY, `seed ${seed} (${p.x.toFixed(1)},${p.z.toFixed(1)})`).toBeGreaterThanOrEqual(surface + 0.59)
+        if (data.lava.lake) {
+          const dLake = Math.hypot(wrapDelta(p.x, data.lava.lake.x, data.size), wrapDelta(p.z, data.lava.lake.z, data.size))
+          expect(dLake, `seed ${seed} lake`).toBeGreaterThanOrEqual(data.lava.lake.radius + 5 - 1e-3)
+        }
+        for (const river of data.lava.rivers) {
+          const clear = river.width * 0.5 + GLACIAL_RIVER_MARGIN
+          const dRiver = distanceToPolylineCapped(river.points, false, p.x, p.z, clear)
+          expect(dRiver, `seed ${seed} river`).toBeGreaterThanOrEqual(clear - 1e-3)
+        }
+      }
     }
   })
 })
