@@ -45,6 +45,9 @@ export const MOVE_KEY = 'mira.roomMove'
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const session = (): Store | null => { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage } catch { return null } }
 
+const VALID_MOVE_REASONS = new Set<RoomMove['reason']>(['full', 'chosen', 'still-full', 'returning'])
+const SAFE_BACK_URL_RE = /^(?:https?:\/\/|\/(?!\/)|\?)/i
+
 /** The move that opened this page, read once and removed: a later reload is not a move. */
 export function takeMove(store: Store | null = session(), now = Date.now()): RoomMove | null {
   if (!store) return null
@@ -53,8 +56,15 @@ export function takeMove(store: Store | null = session(), now = Date.now()): Roo
   if (raw === null) return null
   try {
     const m = JSON.parse(raw) as RoomMove | null
-    // A stale note (a tab left for long between the two pages) says nothing about this page.
-    return m && typeof m.asked === 'string' && typeof m.hops === 'number' && now - m.at < 120_000 ? m : null
+    if (!m || typeof m !== 'object') return null
+    if (!VALID_MOVE_REASONS.has(m.reason)) return null
+    if (typeof m.asked !== 'string') return null
+    if (typeof m.hops !== 'number' || !Number.isFinite(m.hops) || m.hops < 0) return null
+    if (typeof m.at !== 'number' || !Number.isFinite(m.at)) return null
+    if (m.back !== undefined && typeof m.back !== 'string') return null
+    const age = now - m.at
+    // Reject stale or far-future timestamps so tampered storage cannot persist forever.
+    return age >= -5_000 && age < 120_000 ? m : null
   } catch { return null }
 }
 export function putMove(move: RoomMove, store: Store | null = session()): void {
@@ -87,9 +97,12 @@ export type Refusal =
  * local play.
  */
 export function onRefused(arrived: RoomMove | null, room: string, now = Date.now(), name = parallelRoomName): Refusal {
-  const hops = (arrived?.hops ?? 0) + 1
+  const prevHops = arrived && Number.isFinite(arrived.hops) && arrived.hops > 0 ? arrived.hops : 0
+  const hops = prevHops + 1
   if (hops >= MAX_HOPS) return { go: 'local' }
-  if (arrived?.reason === 'returning' && arrived.back) return { go: 'back', url: arrived.back, move: { reason: 'still-full', asked: arrived.asked, hops, at: now } }
+  if (arrived?.reason === 'returning' && typeof arrived.back === 'string' && SAFE_BACK_URL_RE.test(arrived.back)) {
+    return { go: 'back', url: arrived.back, move: { reason: 'still-full', asked: arrived.asked, hops, at: now } }
+  }
   return { go: 'universe', room: name(), move: { reason: 'full', asked: canonicalRoom(room || DEFAULT_ROOM), hops, at: now } }
 }
 

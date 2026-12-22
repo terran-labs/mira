@@ -29,6 +29,7 @@ export class BotRamReporter {
       if (this.pairs.size > 0) this.pairs.clear()
       return out
     }
+    if (!Number.isFinite(now)) return out
     const stamp = ++this.tick
     for (let i = 0; i < bots.length; i++) {
       const bi = bots[i]
@@ -55,7 +56,9 @@ export class BotRamReporter {
           entry.seen = stamp
         }
         if (!entry.touching && now - entry.at > this.repeat) {
-          out.push(speedA >= speedB ? { bot: idA, other: idB } : { bot: idB, other: idA })
+          const sA = Number.isFinite(speedA) ? speedA : -Infinity
+          const sB = Number.isFinite(speedB) ? speedB : -Infinity
+          out.push(sA >= sB ? { bot: idA, other: idB } : { bot: idB, other: idA })
           entry.touching = true
           entry.at = now
         } else {

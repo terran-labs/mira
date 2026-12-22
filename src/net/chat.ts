@@ -60,6 +60,7 @@ export class ChatChannel {
   private awaitingEcho = 0
   private echoTimer: ReturnType<typeof setTimeout> | undefined
   private refusedUntil = 0
+  private disposed = false
 
   constructor(private readonly host: ChatHost, private readonly now: () => number = () => performance.now()) {}
 
@@ -100,6 +101,7 @@ export class ChatChannel {
 
   /** Send a line typed by this player. Returns false if it was not sent. */
   send(raw: string): boolean {
+    if (this.disposed) return false
     const text = cleanChatText(raw)
     if (!text || !this.canSend().ok) return false
     if (this.now() < this.refusedUntil) { this.note('Slow down a little: one line every couple of seconds.'); return false }
@@ -107,7 +109,8 @@ export class ChatChannel {
     this.awaitingEcho++
     clearTimeout(this.echoTimer)
     this.echoTimer = setTimeout(() => {
-      if (this.awaitingEcho > 0) this.note('That line did not reach the room. It may be running an older version without chat.')
+      this.echoTimer = undefined
+      if (!this.disposed && this.awaitingEcho > 0) this.note('That line did not reach the room. It may be running an older version without chat.')
       this.awaitingEcho = 0
     }, ECHO_MS)
     return true
@@ -121,9 +124,11 @@ export class ChatChannel {
   /** Feed every server message through here; returns true if it was a chat message. */
   receive(msg: ServerMessage): boolean {
     if (msg.type !== 'chat' && msg.type !== 'chat-refused') return false
+    if (this.disposed) return true
     if (msg.type === 'chat-refused') {
       if (msg.reason === 'rate') {
-        this.refusedUntil = this.now() + (msg.wait ?? 2) * 1000
+        const waitSec = typeof msg.wait === 'number' && Number.isFinite(msg.wait) ? Math.max(0, Math.min(60, msg.wait)) : 2
+        this.refusedUntil = this.now() + waitSec * 1000
         this.note('Slow down a little: one line every couple of seconds.')
       } else if (msg.reason === 'muted') {
         this.note('You are muted in this room.')
@@ -133,7 +138,7 @@ export class ChatChannel {
     }
     // The room relays only clean text, but this screen does not take that on trust.
     const text = typeof msg.text === 'string' ? cleanChatText(msg.text) : null
-    if (!text || typeof msg.from !== 'number') return true
+    if (!text || typeof msg.from !== 'number' || !Number.isFinite(msg.from)) return true
     const mine = msg.from === this.host.selfId()
     if (mine) this.awaitingEcho = Math.max(0, this.awaitingEcho - 1)
     const bot = isBotId(msg.from), role = bot ? undefined : this.host.roleOf?.(msg.from)
@@ -143,6 +148,7 @@ export class ChatChannel {
 
   /** A line from this screen to this player only. */
   note(text: string): void {
+    if (this.disposed) return
     this.add({ from: 0, name: '', color: '', bot: false, text, mine: false, system: true })
   }
 
@@ -161,7 +167,10 @@ export class ChatChannel {
   onChange(listener: () => void): () => void { this.changed.add(listener); return () => this.changed.delete(listener) }
 
   dispose(): void {
+    this.disposed = true
     clearTimeout(this.echoTimer)
+    this.echoTimer = undefined
+    this.awaitingEcho = 0
     this.shown.clear(); this.heard.clear(); this.changed.clear()
   }
 
