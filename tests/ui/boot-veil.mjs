@@ -50,7 +50,7 @@ try {
     // The lobby underneath takes the taps, once the opening (src/ui/galaxy/opening.ts) has
     // brought its controls in.
     await page.waitForFunction(() => document.querySelector('.lobby-panels')?.dataset.busy === 'false' && !document.documentElement.dataset.opening, null, { timeout: 60000 })
-    await page.locator('.lobby-gear-dock .lobby-gear').click({ trial: true })
+    await page.locator(view.hasTouch ? '.lobby-gear-dock .lobby-menu-button' : '.lobby-gear-dock .lobby-gear').click({ trial: true })
     await page.screenshot({ path: `${out}/${view.name}-lobby.png` })
     await context.close()
   }

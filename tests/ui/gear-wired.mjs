@@ -29,7 +29,7 @@ const apart = (a, b) => !a || !b || a.r <= b.x || b.r <= a.x || a.b <= b.y || b.
     await page.goto(`${base}?room=gear-wired-${Date.now()}&autoplay=1`)
     await page.waitForFunction(() => window.mira?.shell.playing && !mira.shell.dropping && window.miraNet?.gear, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-    if (await page.locator('.world-inspector').isVisible() && await page.locator('.inspector-toggle').isVisible()) await page.locator('.inspector-toggle').click()
+    if (await page.locator('aside.world-inspector').isVisible() && await page.locator('.inspector-toggle').isVisible()) await page.locator('.inspector-toggle').click()
     await page.mouse.click(720, 300)
     await page.waitForFunction(() => document.pointerLockElement === mira.game.canvas, null, { timeout: 10000 })
     await page.waitForFunction(() => !document.querySelector('.gear-selector').hidden && document.querySelector('.gear-selector').dataset.mode === 'locked')

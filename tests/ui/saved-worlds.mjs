@@ -226,7 +226,11 @@ try {
       return window.__restoreAttempted && !window.mira.shell.dropping && !window.mira.shell.savedEntering && text && text !== previous
     }, beforeRestore?.trim(), 30)
     assert.equal(await page.evaluate(() => window.mira.shell.galaxy.savedTarget), false)
-    assert.equal(await page.evaluate(() => window.mira.game.input.suspended), false)
+    assert.deepEqual(await page.evaluate(() => ({
+      playing: window.mira.shell.playing,
+      inert: window.mira.shell.overlay.inert,
+      suspended: window.mira.game.input.suspended,
+    })), { playing: false, inert: false, suspended: true })
     assert.equal(await page.evaluate(() => JSON.stringify(window.mira.shell.galaxy.options.worlds.find(world => world.id === 'custom'))), custom)
     await page.evaluate(() => { window.mira.params.applySnapshot = window.__apply })
     assert.deepEqual(errors, [])

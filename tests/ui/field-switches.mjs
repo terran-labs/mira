@@ -21,7 +21,7 @@ try {
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
   if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-  await page.locator('.world-inspector').waitFor({ state: 'visible' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
   const card = page.locator('.wi-card[data-section=performance]')
   if (!(await card.evaluate(el => el.classList.contains('is-open')))) await card.locator('.wi-head').click()
   await card.locator('details.performance-diagnostics > summary').click()
@@ -88,7 +88,7 @@ try {
   await tap.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
   await tap.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   if (await tap.evaluate(() => mira.game.backend === 'webgpu')) {
-    if (!(await tap.locator('.world-inspector').isVisible())) await tap.locator('.inspector-toggle').tap()
+    if (!(await tap.locator('aside.world-inspector').isVisible())) await tap.locator('.inspector-toggle').tap()
     const pcard = tap.locator('.wi-card[data-section=performance]')
     await pcard.locator('.wi-head').tap()
     await pcard.locator('details.performance-diagnostics > summary').tap()

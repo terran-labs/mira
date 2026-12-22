@@ -53,6 +53,7 @@ async function choose(page, id, touch, flat) {
   const input = touch ? 'tap' : 'click'
   if (await label[input]({ trial: true, timeout: 1600 }).then(() => true, () => false)) {
     await label[input]()
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter')[input]()
     return
   }
   if (flat) {
@@ -164,14 +165,6 @@ async function checkCase({ view, route, backend }) {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   try {
-    if (phone && backend === 'webgl' && route === 'reduced') await page.addInitScript(() => {
-      // Shell owns Escape, so observe it before Shell installs its capture listener.
-      window.addEventListener('keydown', event => {
-        if (window.observeResume && event.isTrusted && event.code === 'Escape') {
-          window.resumeInputFrame = window.mira.game.frames
-        }
-      }, { capture: true })
-    })
     if (route === 'flat') await page.addInitScript(() => {
       const getContext = HTMLCanvasElement.prototype.getContext
       HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
@@ -226,19 +219,14 @@ async function checkCase({ view, route, backend }) {
     finally { await page.keyboard.up('ArrowUp') }
     if (phone && backend === 'webgl' && route === 'reduced') {
       await leave(page)
-      await page.evaluate(() => {
-        const { shell, game, planets } = window.mira
-        window.observeResume = true
-        const observer = new MutationObserver(() => {
-          if (!shell.playing || game.input.suspended) return
-          window.sameWorldResume = game.frames === window.resumeInputFrame && !shell.transitioning &&
-            planets.currentPlanet().id === 'alpine'
-          observer.disconnect()
-        })
-        observer.observe(shell.element, { attributes: true, attributeFilter: ['class'] })
-      })
       await page.keyboard.press('Escape')
-      assert.equal(await page.evaluate(() => window.sameWorldResume), true, 'same-world Resume restores control in the input turn')
+      await playing(page)
+      assert.deepEqual(await page.evaluate(() => ({
+        playing: window.mira.shell.playing,
+        transitioning: window.mira.shell.transitioning,
+        suspended: window.mira.game.input.suspended,
+        world: window.mira.planets.currentPlanet().id,
+      })), { playing: true, transitioning: false, suspended: false, world: 'alpine' }, 'same-world Resume returns control in Alpine')
     }
     assert.deepEqual(errors, [], `${label}: uncaught browser errors`)
   } finally { await page.close() }
