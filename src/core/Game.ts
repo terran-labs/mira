@@ -19,6 +19,7 @@ import { installLightingSkip } from './lightingSkip'
 import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
+import type { Vehicle } from '../vehicles/Vehicle'
 
 type SavedDrawRange = { geometry: THREE.BufferGeometry; start: number; count: number }
 
@@ -373,6 +374,11 @@ export class Game {
   private readonly traceLabels = new WeakMap<System, { name: string; singleton: System[] }>()
   private readonly systems: System[] = []
   private readonly fixedSystems: System[] = []
+  /**
+   * Take hook (issue 619; captureTake.ts, loaded on first use): records or replays vehicle inputs
+   * and transforms during a capture. Null in ordinary play.
+   */
+  captureTake: { input(vehicle: Vehicle): void; afterPhysics(): void } | null = null
   private readonly postPhysicsSystems: System[] = []
   private readonly updateSystems: System[] = []
   private readonly lobbyUpdateSystems: System[] = []
@@ -1010,6 +1016,7 @@ export class Game {
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
       stepPhysicsWorld(this.world)
+      this.captureTake?.afterPhysics()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
       if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)

@@ -5,8 +5,9 @@ import type { Terrain } from '../world/Terrain'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT } from './physics'
 import { CameraDirector } from './CameraDirector'
+import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
 import { LivePhotoCamera, type LivePhotoAxes } from './livePhotoCamera'
 import {
   CAMERA_MODE,
@@ -28,7 +29,7 @@ export {
   normalizeCameraMode,
   type CameraMode,
 }
-import { curveOffset, curveRadius, curveParam } from '../world/curve'
+import { copyCurveState, curveOffset, curveOffsetAt, curveRadius, curveParam } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 
 /** Express a camera arm in the target tangent frame as a ground arc and radial altitude. */
@@ -1557,9 +1558,65 @@ export class ChaseCamera implements System {
    */
   private blend: { from: THREE.Vector3; turn: THREE.Quaternion; fov: number; time: number; length: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
 
+  /**
+   * A scripted camera path for a filmed shot (src/core/CameraPath.ts, issue 535 / 619).
+   * Loads lazily on first call; zero cost in ordinary play.
+   */
+  async playPath(spec: CameraPathSpec, options: { at?: number; clock?: () => number } = {}): Promise<{ duration: number; shots: number }> {
+    const { CameraPathPlayer, parseCameraPath } = await import('./CameraPath')
+    const parsed = parseCameraPath(spec, this.terrain)
+    const at = options.at ?? this.game.time ?? 0
+    if (!Number.isFinite(at)) throw new TypeError('playPath: options.at must be a finite simulation time')
+    if (this.directed) this.yieldDirector(false)
+    this.directed = false
+    this.cinematic = null; this.blend = null
+    this.path = new CameraPathPlayer(parsed, at, options.clock ?? null)
+    return { duration: parsed.duration, shots: parsed.shots.length }
+  }
+  /** Stop a scripted path and go back to following the vehicle, easing over `blendSeconds` (0 cuts). */
+  stopPath(blendSeconds = 0): void {
+    if (!this.path) return
+    this.path = null
+    this.clearCinematicPose(blendSeconds)
+  }
+  /** True while a scripted path owns the camera (including holding its last pose). */
+  get pathActive(): boolean { return this.path !== null }
+  /** Seconds into the playing path at the last frame, or NaN. */
+  pathTime = Number.NaN
+  private path: CameraPathPlayer | null = null
+  private readonly pathPose: CameraPose = { position: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, roll: 0 }
+  /** The curve's state about this frame's camera, for the path's bend (centre x, z; inverse radius). */
+  private readonly pathBend = new THREE.Vector3()
+  /** Apply the scripted path's pose for this frame. False when the path has ended and handed back. */
+  private applyPath(alpha: number): boolean {
+    const path = this.path!
+    const blend = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1
+    const own = path.clock?.()
+    const time = Math.max(0, own !== undefined && Number.isFinite(own) ? own : (this.game.time ?? 0) - (1 - blend) * FIXED_DT - path.start)
+    if (time > path.path.duration && path.path.end === 'release') { this.stopPath(0); this.pathTime = Number.NaN; return false }
+    this.pathTime = time
+    const pose = this.pathPose
+    const player = this.vehicle && this.vehicle.body.isValid() ? this.vehicle : null
+    if (!path.sample(time, { terrain: this.terrain, player, alpha: blend }, pose)) return true
+    const camera = this.game.camera
+    this.restoreVisibility()
+    camera.userData.firstPerson = false
+    camera.position.copy(pose.position)
+    // Aim round the curve about this frame's camera so a tile wrap never swings aim to the old copy (#619).
+    copyCurveState(this.pathBend)
+    this.pathBend.x = pose.position.x; this.pathBend.y = pose.position.z
+    curveOffsetAt(this.pathBend, pose.target.x, pose.target.y, pose.target.z, this.bend)
+    camera.up.set(0, 1, 0)
+    camera.lookAt(this.lookAt.set(pose.target.x + this.bend.x, pose.target.y + this.bend.y, pose.target.z + this.bend.z))
+    if (pose.roll) camera.rotateZ(pose.roll * Math.PI / 180)
+    if (camera.fov !== pose.fov) { camera.fov = pose.fov; camera.updateProjectionMatrix() }
+    return true
+  }
+
   /** Follow the target across the seam of a wrapping world: move everything by a whole tile. */
   shift(dx: number, dz: number): void {
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || (!dx && !dz)) return
+    this.path?.shift(dx, dz)
     this.previousPosition.x += dx; this.previousPosition.z += dz
     this.pivot.x += dx; this.pivot.z += dz
     this.desired.x += dx; this.desired.z += dz
@@ -1579,7 +1636,9 @@ export class ChaseCamera implements System {
     this.livePhoto.shift(dx, dz)
   }
 
-  update(dt: number): void {
+  update(dt: number, alpha = 1): void {
+    // A scripted path (issue 535 / 619) owns the camera outright while it plays.
+    if (this.path && this.applyPath(alpha)) return
     const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
     const camera = this.game.camera, before = this.blend
     if (this.livePhoto.active) {
