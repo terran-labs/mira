@@ -648,36 +648,69 @@ export function realHoleSkinFor(data: TerrainData, c: CavernPlacement): HoleSkin
 /** What `supportBelow` found: the ground's height and where it came from. */
 export interface Support { y: number; kind: 'exterior' | 'cave' | 'none' }
 
+const supportLocal = { s: 0, t: 0 }
+const supportSample: RockSample = { value: 0, skin: 0 }
+/**
+ * Maximum outward plan distance past the un-relieved `planDistance === 0` outline where `rockField`
+ * smooth-min joins (tunnel/chamber/branches), asymmetric profiles, and wall relief can still carve
+ * open air or contactable wall skin inside a real-hole cavern (#705).
+ */
+const CAVITY_WALL_REACH = 3.5
+/**
+ * Signed-distance allowance (metres) on the 3D cavity `rockField` past `planDistance > 0`:
+ * negative is open air inside a wall alcove or tunnel-to-chamber smooth-min join; the positive
+ * margin covers Surface Nets mesh offset and transient chassis contact against a curving rock wall
+ * so `Vehicle.guardGround` never teleports a wall-scraping vehicle onto the hill roof overhead.
+ */
+const CAVITY_WALL_ROCK_TOL = 0.85
+
 /**
  * The highest ground at or just below height `y` at (x, z) on a world with real holes, from the
  * terrain's heights and the trial caves' own shapes, on the CPU, whether or not a cave's collider
  * is built: the terrain's surface unless a trial cave opens it there, and the floor of any trial
- * tunnel whose plan holds the point. `h` is the terrain's height there. `kind` 'none' only where
- * neither applies (the exterior's height is still returned, so callers keep their old answer).
+ * tunnel whose carved cavity holds the point. `h` is the terrain's height there. `kind` 'none'
+ * only where neither applies (the exterior's height is still returned, so callers keep their old
+ * answer).
  */
 export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number): Support {
   const state = states.get(data)
   if (!state) return { y: h, kind: 'exterior' }
   const tol = 0.5
   let best = -Infinity, kind: Support['kind'] = 'none'
+  let nearestCaveFloor = Infinity
   let opened = false
-  const local = { s: 0, t: 0 }
   for (const i of state.caverns) {
     const c = data.caverns![i]
     const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
     const wx = c.centreX - dx, wz = c.centreZ - dz
-    toLocal(c, wx, wz, local)
-    const pd = planDistance(c, local.s, local.t)
+    toLocal(c, wx, wz, supportLocal)
+    const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
-    if (pd <= 0) {
-      const floor = floorAt(c, local.s) + FLOOR_LIFT
+    const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT
+    let inCavity = pd <= 0
+    if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {
+      const maxCrown = floor + Math.max(c.tunnelHeight, c.chamberHeight) + 2.5
+      if (y >= floor - 2.0 && y <= maxCrown) {
+        const probeY = y > floor + 0.4 ? y : floor + 0.4
+        // Pass ground >= probeY + 6 so hill = ground - probeY stays deep inside rock and
+        // rockField evaluates purely the carved cavity SDF (never air above an exterior slope).
+        const cavityGround = h > probeY + 6 ? h : probeY + 6
+        if (rockField(c, supportLocal.s, supportLocal.t, probeY, cavityGround, supportSample).value < CAVITY_WALL_ROCK_TOL) {
+          inCavity = true
+        }
+      }
+    }
+    if (inCavity && floor <= h + 0.15) {
       // A cave's rock floor only exists inside the hill (below or flush with the terrain surface);
       // outside a downhill portal where the slope drops below `floor`, rockField clips the cave
       // against the hill, so never return a phantom cave floor hovering above exterior ground.
-      if (floor <= h + 0.15 && floor <= y + tol && floor > best) { best = floor; kind = 'cave' }
+      if (floor <= y + tol && floor > best) { best = floor; kind = 'cave' }
+      else if (floor > y + tol && floor - y <= 3.5 && floor < nearestCaveFloor) nearestCaveFloor = floor
     }
     if (pd < 14 && surfaceField(data, c, wx, wz) < 0) opened = true
   }
   if (!opened && h <= y + tol && h > best) { best = h; kind = 'exterior' }
-  return best > -Infinity ? { y: best, kind } : { y: h, kind: 'none' }
+  if (best > -Infinity) return { y: best, kind }
+  if (nearestCaveFloor < Infinity) return { y: nearestCaveFloor, kind: 'cave' }
+  return { y: h, kind: 'none' }
 }
