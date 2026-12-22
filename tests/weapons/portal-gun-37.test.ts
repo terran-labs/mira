@@ -9,7 +9,7 @@
  *    loops (#775), 2 draw calls per active pair (0 when none exist).
  *  - GearRack registration (`Portal Gun`), touch actions, and #680 beta/production parity.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { initPhysics, RAPIER } from '../../src/core/physics'
@@ -505,6 +505,95 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       offRescue()
       gun.dispose()
       buggy.dispose()
+      world.free()
+    }
+  })
+
+  it('ignores Portal Gun keys, right-click, primary fire, and GearRack digits while Chat typing, and resets state on clearAll()', async () => {
+    await initPhysics()
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    world.createCollider(RAPIER.ColliderDesc.cuboid(200, 1, 200).setTranslation(0, -1, 0))
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    camera.position.set(0, 4, 8)
+    camera.lookAt(0, 2, -20)
+    camera.updateMatrixWorld()
+
+    const winEvents = new EventTarget()
+    const canvasEvents = new EventTarget()
+    vi.stubGlobal('window', winEvents)
+    vi.stubGlobal('HTMLInputElement', class {})
+    vi.stubGlobal('HTMLTextAreaElement', class {})
+    vi.stubGlobal('HTMLSelectElement', class {})
+
+    const inputState = { fire: false }
+    const clearListeners = new Set<() => void>()
+    const input = {
+      state: inputState,
+      suspended: false,
+      typing: true,
+      onClear(fn: () => void) { clearListeners.add(fn); return () => clearListeners.delete(fn) },
+    }
+    const game = {
+      world, scene, camera, canvas: canvasEvents, time: 1, input,
+      invalidatePostHistory() {},
+    } as unknown as Game
+    const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1.5, 0))
+    world.createCollider(RAPIER.ColliderDesc.ball(0.8), body)
+    world.step()
+    const vehicle = {
+      body,
+      object: new THREE.Object3D(),
+      bottomOffset: 0.9,
+      teleportPose: vi.fn(),
+    }
+
+    const rack = new GearRack(game, winEvents as unknown as Window)
+    rack.select('portal')
+    const gun = new PortalGun(game, {
+      self: () => 1,
+      localVehicle: () => vehicle,
+      terrain: () => terrain,
+      wrapSize: () => 2048,
+      inHand: () => rack.current === 'portal',
+    })
+
+    try {
+      const placeSpy = vi.spyOn(gun, 'placeFromAim').mockReturnValue(true)
+      const clearSpy = vi.spyOn(gun, 'clearOwn')
+
+      // While typing (Chat open), Digit1, KeyE, KeyR, right-click, and primary fire must all be ignored.
+      winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Digit1', repeat: false }))
+      expect(rack.current).toBe('portal')
+      winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE', repeat: false }))
+      winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyR', repeat: false }))
+      canvasEvents.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 2, pointerType: 'mouse' }))
+      inputState.fire = true
+      gun.fixedUpdate(1 / 60)
+      expect(placeSpy).not.toHaveBeenCalled()
+      expect(clearSpy).not.toHaveBeenCalled()
+
+      // Clear typing and verify KeyE and right-click place Portal B, clearAll resets cleanly, and Digit1 switches gear.
+      input.typing = false
+      inputState.fire = false
+      for (const fn of clearListeners) fn()
+      winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE', repeat: false }))
+      canvasEvents.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 2, pointerType: 'mouse' }))
+      expect(placeSpy).toHaveBeenCalledTimes(2)
+      expect(placeSpy).toHaveBeenCalledWith(1)
+
+      expect(gun.placeLocalPose(0, { p: [10, 2, 0], n: [0, 0, 1], up: [0, 1, 0] })).toBe(true)
+      expect(gun.activeCount).toBe(1)
+      gun.clearAll()
+      expect(gun.activeCount).toBe(0)
+
+      winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Digit1', repeat: false }))
+      expect(rack.current).toBe('beam')
+    } finally {
+      gun.dispose()
+      vi.unstubAllGlobals()
+      expect(clearListeners.size).toBe(0)
       world.free()
     }
   })

@@ -117,7 +117,7 @@ export class GearRack implements System {
   constructor(private readonly game: Game, target: Window = window) {
     this.last = this.current
     target.addEventListener('keydown', (e) => {
-      if (e.repeat || game.input.suspended) return
+      if (e.repeat || game.input.suspended || game.input.typing) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
       const m = DIGIT_RE.exec(e.code)
       if (m) {
