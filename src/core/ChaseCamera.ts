@@ -616,7 +616,7 @@ const DISTANCE_KEY = 'mira.cameraDistance'
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const clamp = THREE.MathUtils.clamp
 
-type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'hasLava' | 'isInsideCavernAt'>>
+type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
 /**
  * Whether third-person Orbit clearance may let the lens dip below liquid (#777):
  * true only when `water.underwater` is enabled and either the vehicle is a Hovercraft in active
@@ -716,7 +716,7 @@ export function breachLensOver(vehicleY: number, lensY: number, share: number): 
 }
 
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
-export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3(), subLava = false, underwater = Boolean(waterUnderwater.value)): THREE.Vector3 {
+export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3(), subLava = false, underwater = Boolean(waterUnderwater.value), roam = false): THREE.Vector3 {
   const start = constrainStart.copy(pivot), result = out.copy(desired)
   const skipLiquid = cameraIgnoresLiquid(terrain, subLava, underwater)
   // Lift a submerged arm instead of collapsing it onto the vehicle at the shore.
@@ -730,6 +730,9 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   const steps = Math.min(160, Math.max(1, Math.ceil(distance * 4)))
   const invSteps = 1 / steps
   const viewHeight = terrain.viewHeightAt
+  const supportBelow = roam ? terrain.supportBelow : undefined
+  const sampleGround = (x: number, y: number, z: number): number =>
+    supportBelow ? supportBelow.call(terrain, x, y, z) : (viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z))
   // `from` skips the start of the arm: on a road cut into a hillside the ground beside the
   // car is above the arm's first metre, and that is the car's own ground, not an obstacle.
   let collided = false
@@ -739,7 +742,7 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   let x = start.x + stepX * firstStep, y = start.y + stepY * firstStep, z = start.z + stepZ * firstStep
   for (let i = firstStep; i <= steps; i++) {
     const minY = y - clearance
-    const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
+    const ground = sampleGround(x, y, z)
     if (ground > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); collided = true; break }
     const liq = skipLiquid ? -Infinity : liquidHeightKnown(terrain, x, z, underwater, subLava)
     if (liq > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); collided = true; break }
@@ -748,7 +751,7 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   }
   // Essential after collision shortening, teleports and interpolation; reuse final step sample when uncollided.
   if (collided || firstStep > steps) {
-    const endGround = viewHeight ? viewHeight.call(terrain, result.x, result.z, result.y) : terrain.heightAt(result.x, result.z)
+    const endGround = sampleGround(result.x, result.y, result.z)
     endSurface = skipLiquid ? endGround : Math.max(endGround, liquidHeightKnown(terrain, result.x, result.z, underwater, subLava))
   }
   result.y = Math.max(result.y, endSurface + clearance)
@@ -1876,7 +1879,7 @@ export class ChaseCamera implements System {
         camera.position.y = ground + Math.min(0.5, clearance)
       }
     } else {
-      camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava, allowUnderwater))
+      camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava, allowUnderwater, mode === CAMERA_MODE.roam))
       if (mode !== CAMERA_MODE.roam) {
         // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516, #554).
         const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
