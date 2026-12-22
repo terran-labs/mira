@@ -302,9 +302,11 @@ export interface Terrain {
 export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
   const size = 600
   const segments = 128
-  const s = seed * 0.37
-  const height = (x: number, z: number) =>
-    Math.sin(x * 0.02 + s) * 6 + Math.cos(z * 0.025 - s) * 5 + Math.sin((x + z) * 0.07) * 1.2
+  const s = (Number.isFinite(seed) ? seed : 0) * 0.37
+  const height = (x: number, z: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
+    return Math.sin(x * 0.02 + s) * 6 + Math.cos(z * 0.025 - s) * 5 + Math.sin((x + z) * 0.07) * 1.2
+  }
 
   const geometry = new THREE.PlaneGeometry(size, size, segments, segments)
   geometry.rotateX(-Math.PI / 2)
@@ -312,7 +314,8 @@ export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
   for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)))
   geometry.computeVertexNormals()
 
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x9a4b2b, roughness: 1 }))
+  const material = new THREE.MeshStandardMaterial({ color: 0x9a4b2b, roughness: 1 })
+  const mesh = new THREE.Mesh(geometry, material)
   mesh.receiveShadow = true
   game.scene.add(mesh)
 
@@ -329,14 +332,16 @@ export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
     size,
     heightAt: height,
     normalAt(x, z, out) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return out.set(0, 1, 0)
       const e = 0.5
       return out
         .set(height(x - e, z) - height(x + e, z), 2 * e, height(x, z - e) - height(x, z + e))
         .normalize()
     },
     spawnPoint(index) {
-      const a = index * 2.399963 // golden angle, so spawns spread without overlapping
-      const r = 12 + index * 3
+      const idx = Number.isFinite(index) ? index : 0
+      const a = idx * 2.399963 // golden angle, so spawns spread without overlapping
+      const r = 12 + idx * 3
       const x = Math.cos(a) * r
       const z = Math.sin(a) * r
       return { position: new THREE.Vector3(x, height(x, z) + 2, z), heading: 0 }
@@ -344,6 +349,7 @@ export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
     dispose() {
       game.scene.remove(mesh)
       geometry.dispose()
+      material.dispose()
       game.world.removeCollider(collider, false)
     },
   }

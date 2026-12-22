@@ -120,5 +120,7 @@ export function randomNameSeed(): number {
  * of its own stays; one still read from the old seed is pinned to it, so it does not change.
  */
 export function nameSeedKeptAcross(nameSeed: number, seed: number): number {
-  return nameSeed === 0 ? -seed : nameSeed
+  const ns = Number.isFinite(nameSeed) ? nameSeed : 0
+  const s = Number.isFinite(seed) ? seed : 0
+  return ns === 0 ? -s : ns
 }
