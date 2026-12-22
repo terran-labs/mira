@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "name": "Mira show look v2",
+  "notes": "v1 with no black lift (the game's blacks stay where they are) and a slightly later highlight roll-off, after checking the Mars sun and the cave mouth in week 50 (10 December 2026). Every stage keeps its strength; 0 switches it off.",
+  "lut": {
+    "strength": 1,
+    "size": 33,
+    "contrast": 0.06,
+    "pivot": 0.42,
+    "blackLift": 0.0,
+    "highlightRolloff": 0.92,
+    "saturation": 0.97,
+    "warmth": 0.006,
+    "tint": 0,
+    "shadowTint": [
+      -0.006,
+      0.002,
+      0.01
+    ],
+    "highlightTint": [
+      0.004,
+      0.0015,
+      -0.003
+    ]
+  },
+  "halation": {
+    "strength": 0.32,
+    "threshold": 0.78,
+    "radius": 0.005,
+    "tint": [
+      1,
+      0.4,
+      0.2
+    ]
+  },
+  "bloom": {
+    "strength": 0.08,
+    "threshold": 0.85,
+    "radius": 0.02
+  },
+  "vignette": {
+    "strength": 0.11
+  },
+  "grain": {
+    "strength": 0.35
+  }
+}

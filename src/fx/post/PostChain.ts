@@ -102,6 +102,7 @@ import type { CoveredWarm } from '../../core/Game'
 import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
+import { roomSeconds } from '../../core/clock'
 import {
   BLUE_HALO_DOM_HI, BLUE_HALO_DOM_LO, BLUE_HALO_LUM_HI, BLUE_HALO_LUM_LO, BLUE_HALO_RESTORE,
   type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene,
@@ -1759,6 +1760,13 @@ export class PostChain {
   /** Seed the next draw from the new scene even after a short background interval. */
   invalidateHistory(): void { this.hasPrev = false }
 
+  /**
+   * Forget every previous frame (Game.beginCapture, issue 535): the next frame is drawn as after a
+   * camera jump, so temporal anti-aliasing, cloud and froxel fog histories are cleared and the
+   * previous camera matrices are taken from that frame itself.
+   */
+  restartHistory(): void { this.hasPrev = false }
+
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
@@ -1909,7 +1917,7 @@ export class PostChain {
    */
   private updateBurst(camera: THREE.Camera, skyStrength: number): void {
     const sun = this.sun.sunDirection
-    if (!this.reducedMotion?.matches || this.burstClock === 0) this.burstClock = Date.now() * 0.001
+    if (!this.reducedMotion?.matches || this.burstClock === 0) this.burstClock = roomSeconds()
     if (!this.worldSeedParam) this.worldSeedParam = params.get('world.seed')
     const seed = Number(this.worldSeedParam?.value ?? 0)
     // Longer streaks as the sun drops toward the horizon.

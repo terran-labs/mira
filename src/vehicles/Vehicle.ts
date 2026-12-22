@@ -589,6 +589,8 @@ export abstract class Vehicle implements System {
         this.flipReadyFor = canFlipNow ? this.flipReadyFor + dt : 0
       }
     }
+    // Take hook (issue 619, core/captureTake.ts): a capture records these controls, or a replay sets them.
+    this.game.captureTake?.input(this)
     // Sanitize numeric axes so a non-finite remote/bot/gamepad input can never poison vehicle forces.
     const inp = this.input
     if (!Number.isFinite(inp.x)) inp.x = 0
@@ -1131,6 +1133,16 @@ export abstract class Vehicle implements System {
     const p = this.prevPos, c = this.currPos
     if (alpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) return out.copy(c)
     return out.lerpVectors(p, c, alpha)
+  }
+
+  /**
+   * The vehicle's orientation as `update` draws it at blend `alpha`, written into `out`: between its
+   * last two physics steps, as drawnCentre is for its position (CameraPath, issue 535 / 619).
+   */
+  drawnQuaternion(alpha: number, out: THREE.Quaternion): THREE.Quaternion {
+    const pq = this.prevQuat, cq = this.currQuat
+    if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) return out.copy(cq)
+    return out.slerpQuaternions(pq, cq, alpha)
   }
 
   /** The cockpit's middle as `update` draws it at blend `alpha`: where the tag beam's tail sits. */

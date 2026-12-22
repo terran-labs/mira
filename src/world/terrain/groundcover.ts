@@ -87,6 +87,7 @@ import {
 } from './vegBlend'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { onCaptureClock } from '../../core/clock'
 export const groundCover = terrainGroundCover
 
 export const groundCoverShade = defineParam({
@@ -2718,6 +2719,18 @@ export class GroundCover implements System {
   private trailOf: THREE.Object3D | null = null
   private readonly trail: { x: number; z: number; t: number; r: number; w: number }[] = []
   private readonly trailPool: { x: number; z: number; t: number; r: number; w: number }[] = []
+  /**
+   * A capture (core/clock.ts; issue 535/619) starts the grass where every run starts it: gust
+   * phase, cover clock, and vehicle trails/pulses reset to zero on the capture's clock.
+   */
+  private readonly stopCaptureReset = onCaptureClock(on => {
+    if (!on) return
+    gustPhase.value = 0
+    this.clock = 0
+    while (this.trail.length) this.trailPool.push(this.trail.pop()!)
+    this.trailOf = null
+    for (const p of this.pulses) { p.age = p.life; p.w = 0 }
+  })
   private riversLoaded = false
   private riversData: HeightSampler['data'] | null = null
   private riversSea = Number.NaN
@@ -4195,6 +4208,7 @@ export class GroundCover implements System {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.stopCaptureReset()
     this.disposeLayers()
     this.resetTransientEffects()
     shadeStrength.value = 0
