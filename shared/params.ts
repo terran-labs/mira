@@ -334,6 +334,15 @@ export const vehicleAirArmLanding = defineParam({
   id: 'vehicle.airArmLanding', label: 'Air control: landing hold (s)', group: 'Vehicle', scope: 'world',
   default: 0.1, min: 0, max: 0.5, step: 0.01,
 })
+/**
+ * Powered e-brake drift trial (#550): off by default (identical on beta and production per #680).
+ * Keeps the stock initial rear-lock breakaway, then eases sustained rear brake drag while keeping
+ * rear side grip loose so wheeled builds (especially 6x6 Leviathans) carry speed through wide arcs.
+ */
+export const vehicleEbrakeDriftTrial = defineParam<boolean>({
+  id: 'vehicle.ebrakeDriftTrial', label: 'Longer e-brake drift (trial)', group: 'Vehicle', scope: 'world',
+  default: false,
+})
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
   id: 'buggy.airGyroRoll', label: 'Airborne roll authority', group: 'Buggy', scope: 'world',

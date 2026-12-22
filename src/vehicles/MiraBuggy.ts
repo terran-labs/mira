@@ -45,6 +45,7 @@ import {
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
+import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
@@ -684,6 +685,10 @@ export class MiraBuggy extends Vehicle {
   /** Shift + throttle as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
+  private readonly driftTrial = new DriftTrialState()
+  /** This step's share of the stock rear handbrake drag (1 is stock). */
+  private driftLock = 1
   /** Off-throttle service braking for a person: rear brakes first, front keeps ABS steering (#550). */
   private serviceBrake = false
   /** Slow-speed / stopped brake + throttle precision creep (issue 463). */
@@ -1084,6 +1089,8 @@ export class MiraBuggy extends Vehicle {
     this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && hasThrottle
     this.serviceBrake = i.brakes && humanNextGen && !this.handbrake && !this.creep
     this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
+    this.driftTrial.step(this.chassis === BUGGY_CHASSIS ? 'buggy' : null, this.handbrake, this.serviceBrake, dt)
+    this.driftLock = this.driftTrial.lock()
     // Vhicl 266-270.
     this.inputSmoothed.lerp(raw, Math.min(1, dt * INPUT_SMOOTHING))
   }
@@ -1100,6 +1107,8 @@ export class MiraBuggy extends Vehicle {
   private readonly vLocal = new THREE.Vector3()
   private readonly v3 = new THREE.Vector3()
   private readonly v4 = new THREE.Vector3()
+  /** The drift probe's own scratch (#550), so a probed run reuses no other temporary. */
+  private readonly vProbe = new THREE.Vector3()
   private readonly vFly = new THREE.Vector3()
 
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
@@ -2100,7 +2109,7 @@ export class MiraBuggy extends Vehicle {
       const scale = (1 + creepCurvature * o.x) * this.steerCos + (creepCurvature * -o.z) * this.steerSin
       wheelTarget = this.motorStep * THREE.MathUtils.clamp(scale, 0.1, 2.2)
     }
-    const slipZ = rearLoose ? hv.z * (1 - recovery) : this.serviceBrake ? hv.z : hv.z - wheelTarget
+    const slipZ = rearLoose ? hv.z * (1 - recovery) * this.driftLock : this.serviceBrake ? hv.z : hv.z - wheelTarget
     // Each wheel drives its share of the motor; all of them see the same motor speed this step.
     const locked = rearLoose || this.serviceBrake || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
     const longMass = locked ? this.tyreMass : freeLongMass
@@ -2131,12 +2140,11 @@ export class MiraBuggy extends Vehicle {
       const u = (slip - SLIP_GRIP) / (SLIP_SLIDE - SLIP_GRIP)
       mu = grip * lerp(1, SLIDE_RATIO, u * u * (3 - 2 * u))
     }
-    if (rearLoose) {
-      const hbBase = this.wheelCount > 4
-        ? lerp(handbrakeGrip, 1, this.wheels[i].steerShare < 1 ? 0.6 : 0.45)
-        : handbrakeGrip
-      mu *= lerp(hbBase, 1, recovery)
-    }
+    const hbBase = this.wheelCount > 4
+      ? lerp(handbrakeGrip, 1, this.wheels[i].steerShare < 1 ? 0.6 : 0.45)
+      : handbrakeGrip
+    if (rearLoose) mu *= lerp(this.driftTrial.rearGrip(hbBase), 1, recovery)
+    else if (!isFront && !serviceAbs) mu *= this.driftTrial.releaseGrip(hbBase)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
@@ -2189,6 +2197,12 @@ export class MiraBuggy extends Vehicle {
     }
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
+    if (driftForceProbe) {
+      const fx2 = this.v2.x, fz2 = this.v2.z
+      if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(0, 0, fz, this.vProbe)
+      else this.ub.transformDirectionUnity(-fz * this.steerSin, 0, fz * this.steerCos, this.vProbe)
+      driftForceProbe(isFront, fx2, fz2, this.vProbe.x, this.vProbe.z)
+    }
     const relief = this.chassis.rollRelief ?? 0
     if (relief > 0) {
       const p = this.body.translation()
@@ -2536,6 +2550,8 @@ export class MiraBuggy extends Vehicle {
     this.inLiquid = false
     this.brakes = false
     this.handbrake = false
+    this.driftTrial.reset()
+    this.driftLock = 1
     this.serviceBrake = false
     this.creep = false
     this.stuckSteps = 0
