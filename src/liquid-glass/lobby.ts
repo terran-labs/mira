@@ -47,12 +47,12 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     // Compiled ahead when the lobby comes back from a world (programWarm.ts).
     const p = linkProgram(gl, vertexSource, source)
     if (!p) throw Error('Lobby glass link failed (context unavailable)')
-    dispose.push(() => gl.deleteProgram(p))
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(p) || 'Lobby glass link failed'
       gl.deleteProgram(p)
       throw Error(log)
     }
+    dispose.push(() => gl.deleteProgram(p))
     return p
   }
   function uniforms<T extends string>(p: WebGLProgram, keys: T[]) {
@@ -118,9 +118,10 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   if (galaxyUI) membership.observe(galaxyUI, { childList: true })
   for (const dialog of scope.querySelectorAll('.lobby-sheet')) membership.observe(dialog, { childList: true, subtree: true })
   let lastBlur = 0
+  let disposed = false
   const resize = () => {
     lastBlur = 0
-    width = canvas.width; height = canvas.height
+    width = Math.max(1, canvas.width); height = Math.max(1, canvas.height)
     pw = Math.max(1, canvas.clientWidth); ph = Math.max(1, canvas.clientHeight)
     tw = Math.max(1, Math.ceil(pw/4)); th = Math.max(1, Math.ceil(ph/4))
     for (const [tex, w, h] of [[scene,width,height],[horizontal.tex,tw,th],[vertical.tex,tw,th]] as const) {
@@ -213,8 +214,12 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       if (host && host.scrollHeight > host.clientHeight) scrollHosts.set(el, host)
       const half = Math.min(box.width,box.height) * 0.5
       const r = style.borderTopLeftRadius
+      const parsedRadius = parseFloat(r)
+      const rawRadius = Number.isFinite(parsedRadius)
+        ? (r.endsWith('%') ? half*parsedRadius*0.02 : parsedRadius*box.width/(el.offsetWidth || box.width))
+        : 0
       shapes.push({el,x:box.x-rect.x+box.width*0.5,y:box.y-rect.y+box.height*0.5,w:box.width*0.5,h:box.height*0.5,
-        radius:Math.min(half,r.endsWith('%') ? half*parseFloat(r)*0.02 : parseFloat(r)*box.width/(el.offsetWidth || box.width)),
+        radius:Math.max(0, Math.min(half, rawRadius)),
         panel:el.id==='lobby-settings',clip:clip && new DOMRect(clip.x-rect.x,clip.y-rect.y,clip.width,clip.height),alpha,pressed:el.matches('button:is(:active, .held, .is-current)')})
     }
     stylesScratch.clear()
@@ -257,23 +262,46 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
     const right = x + Math.ceil((s.w * 2 + 28) * sx) + 1, top = y + Math.ceil((s.h * 2 + 28) * sy) + 1
     if (s.clip) {
       const left = Math.max(x, Math.floor(s.clip.left * sx)), bottom = Math.max(y, Math.floor(height - s.clip.bottom * sy))
-      gl.scissor(left, bottom, Math.max(0, Math.min(right, Math.ceil(s.clip.right * sx)) - left),
-        Math.max(0, Math.min(top, Math.ceil(height - s.clip.top * sy)) - bottom))
-    } else gl.scissor(x, y, right - x, top - y)
+      const sw = Math.max(0, Math.min(right, Math.ceil(s.clip.right * sx)) - left)
+      const sh = Math.max(0, Math.min(top, Math.ceil(height - s.clip.top * sy)) - bottom)
+      if (sw < 1 || sh < 1) return
+      gl.scissor(left, bottom, sw, sh)
+    } else {
+      const sw = Math.max(0, right - x), sh = Math.max(0, top - y)
+      if (sw < 1 || sh < 1) return
+      gl.scissor(x, y, sw, sh)
+    }
     gl.uniform4f(u.box, s.x, s.y, s.w, s.h); gl.uniform1f(u.radius, s.radius)
     gl.uniform1f(u.panel, Number(s.panel)); gl.uniform1f(u.opacity, s.alpha); gl.uniform1f(u.pressed, Number(s.pressed))
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     mark(s.el, 'shader')
   }
+  const releaseLayoutRefs = () => {
+    size.disconnect(); attributes.disconnect()
+    observing = false
+    registered = []; observed = []; shapes = []
+    scrollHosts.clear(); stylesScratch.clear(); currentSet.clear(); ancestorsSet.clear()
+  }
   return {
-    get available() { return !(tuning.respectReducedTransparency && reduced.matches) },
-    get dirty() { return changed || clock.active || (active && shapes.length > 0 && revision !== tuning.revision()) },
+    get available() { return !disposed && !(tuning.respectReducedTransparency && reduced.matches) },
+    get dirty() { return !disposed && (changed || clock.active || (active && shapes.length > 0 && revision !== tuning.revision())) },
     draw(enabled) {
+      if (disposed) return
       if (!enabled) {
         setLobbyPresent(false)
-        if (active) { captions?.style.removeProperty('clip-path'); scope.removeAttribute('data-lobby-glass'); clock.release(); clearMarkers() }
+        if (active) {
+          captions?.style.removeProperty('clip-path')
+          scope.removeAttribute('data-lobby-glass')
+          clock.release()
+          clearMarkers()
+          releaseLayoutRefs()
+        }
         lastBlur = 0
         active = false; changed = false
+        return
+      }
+      if (canvas.width < 1 || canvas.height < 1) {
+        clearScrollFaces()
         return
       }
       if (canvas.width !== width || canvas.height !== height) resize()
@@ -308,6 +336,7 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       const x1 = Math.min(width, Math.ceil(maxX * sx))
       const y0 = Math.max(0, Math.floor(height - maxY * sy))
       const y1 = Math.min(height, Math.ceil(height - minY * sy))
+      if (x1 <= x0 || y1 <= y0) { clearScrollFaces(); setLobbyPresent(true); return }
       gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,scene)
       gl.copyTexSubImage2D(gl.TEXTURE_2D,0,x0,y0,x0,y0,x1-x0,y1-y0)
       gl.useProgram(blur); gl.uniform2f(b.targetSize,tw,th)
@@ -350,12 +379,17 @@ export function createLobbyGlass(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
       setLobbyPresent(true)
     },
     dispose() {
+      if (disposed) return
+      disposed = true
+      active = false; changed = false
       setLobbyPresent(false)
       captions?.style.removeProperty('clip-path')
       scope.removeAttribute('data-lobby-glass')
-      clock.release(); size.disconnect(); membership.disconnect(); attributes.disconnect(); events.abort()
+      clock.release(); membership.disconnect(); events.abort()
       clearMarkers()
+      releaseLayoutRefs()
       for (const free of dispose) free()
+      dispose.length = 0
     }
   }
 }
