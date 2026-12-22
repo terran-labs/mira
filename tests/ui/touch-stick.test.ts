@@ -266,4 +266,50 @@ describe('touch stick maths', () => {
     touch.update()
     expect(resets).toBe(2)
   })
+
+  it('releases held BRAKE and FLIP state when setFlipReady hides either button', () => {
+    const input = new Input(new EventTarget() as Window)
+    const makeBtn = () => {
+      const classes = new Set<string>(['held'])
+      return {
+        hidden: false,
+        classList: {
+          remove(name: string) { classes.delete(name) },
+          contains(name: string) { return classes.has(name) },
+        },
+      }
+    }
+    const brakesButton = makeBtn()
+    const flipButton = makeBtn()
+    flipButton.hidden = true
+    let brakeReleases = 0
+    let flipReleases = 0
+    const buttonReleasers = new Map<unknown, () => void>([
+      [brakesButton, () => { brakeReleases++; input.external.brakes = false; brakesButton.classList.remove('held') }],
+      [flipButton, () => { flipReleases++; flipButton.classList.remove('held') }],
+    ])
+    const touch = Object.assign(Object.create(TouchControls.prototype), {
+      available: true,
+      flipReady: false,
+      brakesButton,
+      flipButton,
+      buttonReleasers,
+    }) as TouchControls
+
+    // Holding BRAKE while capsizing must release external.brakes and visual highlight once FLIP replaces BRAKE.
+    input.external.brakes = true
+    touch.setFlipReady(true)
+    expect(brakesButton.hidden).toBe(true)
+    expect(flipButton.hidden).toBe(false)
+    expect(brakeReleases).toBe(1)
+    expect(input.external.brakes).toBe(false)
+    expect(brakesButton.classList.contains('held')).toBe(false)
+
+    // Returning upright hides FLIP, restores BRAKE, and clears any held state on FLIP.
+    touch.setFlipReady(false)
+    expect(flipButton.hidden).toBe(true)
+    expect(brakesButton.hidden).toBe(false)
+    expect(flipReleases).toBe(1)
+    expect(flipButton.classList.contains('held')).toBe(false)
+  })
 })
