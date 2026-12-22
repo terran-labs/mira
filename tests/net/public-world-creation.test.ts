@@ -7,6 +7,7 @@ import { PublicWorldClaims, publicWorldReservation, type PublicWorldClaim } from
 import { RoomRegistry } from '../../server/registry'
 import { IDLE_RESET_MS, Room } from '../../server/room'
 import worker, { RoomDO } from '../../server/worker'
+import { parseRequestUrl } from '../../server/util'
 
 const attempt = (number: number) => `9808ab44-ad88-46ac-a408-${String(number).padStart(12, '0')}`
 const proposal = { recipeId: 'alpine' as const, seed: 42318, nameSeed: 88432, attempt: attempt(1) }
@@ -418,6 +419,26 @@ describe('player-created public worlds', () => {
     expect(await live.json()).toEqual(created)
     await report(0)
     expect((await lookup()).status).toBe(404)
+  })
+
+  it('returns 400 on POST /public-worlds when the request body stream aborts, and parseRequestUrl rejects malformed targets', async () => {
+    const env = {
+      ROOMS: { idFromName: (room: string) => room, get: () => ({ fetch: async () => new Response('unexpected', { status: 500 }) }) },
+    } as never
+    const brokenBody = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.error(new Error('client disconnected')) },
+    })
+    const req = new Request('https://mira.cc/public-worlds', {
+      method: 'POST',
+      headers: { origin: 'https://mira.cc', 'content-type': 'application/json' },
+      body: brokenBody,
+      duplex: 'half',
+    } as RequestInit)
+    const res = await worker.fetch(req, env)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(parseRequestUrl('//[::1/ws')).toBeNull()
+    expect(parseRequestUrl('/ws?room=public-alpine')?.pathname).toBe('/ws')
   })
 })
 

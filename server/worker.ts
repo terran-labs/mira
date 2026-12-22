@@ -308,7 +308,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (req.method !== 'POST') return new Response('GET or POST only', { status: 405, headers: { allow: 'GET, POST' } })
     const origin = req.headers.get('Origin')
     if (origin && origin !== url.origin) return new Response('forbidden origin', { status: 403 })
-    const proposal = await readCapped(req.body, 512)
+    const proposal = await readCapped(req.body, 512).catch(() => null)
     if (proposal === null) return new Response('invalid public world proposal', { status: 400 })
     return registry.fetch(new Request('https://registry/public-worlds', { method: 'POST', body: proposal }))
   }

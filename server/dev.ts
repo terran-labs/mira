@@ -11,7 +11,7 @@ import type { Channel } from '../shared/channel'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { CLOCK_MS, type Peer, Room } from './room'
-import { roomName } from './util'
+import { parseRequestUrl, roomName } from './util'
 import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { isPublicBase, PRESENCE_TTL_MS, RoomRegistry } from './registry'
@@ -94,7 +94,8 @@ const http = createServer((req, res) => {
     if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end('GET only'); return }
   }
   if (path === '/public-rooms') {
-    const directory = registry.publicDirectory(new URL(req.url ?? '/', 'http://localhost').searchParams, Date.now(), MAX_ROOM_PLAYERS)
+    const url = parseRequestUrl(req.url)
+    const directory = url ? registry.publicDirectory(url.searchParams, Date.now(), MAX_ROOM_PLAYERS) : null
     if (directory === 'expired') { res.writeHead(409, { 'cache-control': 'no-store' }); res.end('public room ranking expired'); return }
     if (!directory) { res.writeHead(400); res.end('invalid public room query'); return }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -163,7 +164,7 @@ async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): P
     res.end(JSON.stringify(body))
   }
   if (req.method === 'GET') {
-    const room = new URL(req.url ?? '/', 'http://localhost').searchParams.get('room') ?? ''
+    const room = parseRequestUrl(req.url)?.searchParams.get('room') ?? ''
     const world = publicWorlds.forGuest(room, Date.now())
     send(world ? 200 : 404, world)
     return
@@ -187,8 +188,8 @@ async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): P
 }
 
 http.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url ?? '/', 'http://localhost')
-  if (url.pathname !== '/ws' || !allowedDevOrigin(req.headers.origin)) {
+  const url = parseRequestUrl(req.url)
+  if (!url || url.pathname !== '/ws' || !allowedDevOrigin(req.headers.origin)) {
     socket.destroy()
     return
   }
