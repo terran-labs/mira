@@ -764,16 +764,7 @@ export class NetClient implements System {
     this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, portals: this.portals, nameOf: (id) => this.displayName(id) })
     this.bots?.setGear?.(this.botDecisionHooks)
     this.bots?.setCreatureTow?.(this.creatureTowHooks)
-    if (this.bots) this.bots.onBotBeforeSwap = (index, oldBot) => {
-      const botId = BOT_ID_BASE + index
-      const controller = this.botGear.get(botId)
-      if (controller && controller.vehicle === oldBot) {
-        if (this.isHost) controller.reset()
-        controller.dispose()
-        this.botGear.delete(botId)
-        this.pesters.forget(botId)
-      }
-    }
+    if (this.bots) this.bots.onBotBeforeSwap = this.handleBotBeforeSwap
     this.marker = new TagMarker(game)
     this.marker.local = player
     this.tags = new NameTags(() => game.camera, {
@@ -1304,12 +1295,25 @@ export class NetClient implements System {
   leaveRace(): void { this.raceBridge.leave() }
   cancelRace(): void { this.raceBridge.cancel() }
 
+  private readonly handleBotBeforeSwap = (index: number, oldBot: Vehicle): void => {
+    const botId = BOT_ID_BASE + index
+    const controller = this.botGear.get(botId)
+    if (controller && controller.vehicle === oldBot) {
+      if (this.isHost) controller.reset()
+      controller.dispose()
+      this.botGear.delete(botId)
+      this.pesters.forget(botId)
+    }
+  }
+
   /** Attach the bot manager once it exists. */
   attachBots(bots: NetBots): void {
+    if (this.bots && this.bots.onBotBeforeSwap === this.handleBotBeforeSwap) this.bots.onBotBeforeSwap = undefined
     this.bots?.setCreatureTow?.(null)
     this.bots?.setGear?.(null)
     this.bots?.setPlayerCount?.(1)
     this.bots = bots
+    bots.onBotBeforeSwap = this.handleBotBeforeSwap
     bots.setGear?.(this.botDecisionHooks)
     bots.setCreatureTow?.(this.creatureTowHooks)
     bots.remote = !this.isHost
@@ -1653,6 +1657,7 @@ export class NetClient implements System {
     this.offRescue()
     this.resetGear()
     this.raceBridge.disconnect()
+    if (this.bots && this.bots.onBotBeforeSwap === this.handleBotBeforeSwap) this.bots.onBotBeforeSwap = undefined
     this.bots?.setCreatureTow?.(null)
     this.bots?.setGear?.(null)
     this.bots?.setPlayerCount?.(1)
@@ -2018,16 +2023,30 @@ export class NetClient implements System {
     if (host === this.wasHost) return
     this.wasHost = host
     if (!host) {
-      for (const controller of this.botGear.values()) controller.dispose()
-      this.botGear.clear()
+      if (this.botGear) {
+        for (const controller of this.botGear.values()) controller.dispose()
+        this.botGear.clear()
+      }
+      if (this.bots) this.bots.remote = true
+      this.syncBotPlayerCount()
+      this.botKinds.clear()
+      return
     }
-    if (this.bots) this.bots.remote = !host
+    // Take over: drop our replicas (and any still-dissolving departures) of the old host's bots
+    // first so pooled bot vehicles return to BotManager before it starts simulating.
+    for (const [id] of [...this.remotes]) if (isBotId(id)) this.removeRemote(id)
+    if (this.departing) {
+      for (const [id, departure] of [...this.departing]) {
+        if (!isBotId(id)) continue
+        try { this.ctx.cancelRemoteDeparture?.(departure.vehicle) }
+        catch (error) { console.warn('Remote departure cancellation failed', error) }
+        finally { departure.finish() }
+      }
+    }
+    if (this.bots) this.bots.remote = false
     this.syncBotPlayerCount()
     // A new host, or a new connection, must announce its bots' kinds afresh.
     this.botKinds.clear()
-    if (!host) return
-    // Take over: drop our replicas of the old host's bots; our own manager simulates them now.
-    for (const [id] of [...this.remotes]) if (isBotId(id)) this.removeRemote(id)
     if (this.bots?.vehicles.length) this.event('You are host: simulating bots')
   }
 
@@ -2170,7 +2189,7 @@ export class NetClient implements System {
     if (this.botKinds.get(id) !== bot.kind) {
       this.botKinds.set(id, bot.kind)
       // With its personality, so every screen can show it (only this host can know it: the seed is local).
-      const traits = this.ctx.bots?.traitsOf?.(id - BOT_ID_BASE)
+      const traits = this.bots?.traitsOf?.(id - BOT_ID_BASE)
       this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
     }
     const seq = bot.teleportSeq ?? 0
@@ -2845,6 +2864,8 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
         this.botKinds.clear()
+        this.updateBotRole()
+        this.applyHostBotOverrides()
         this.bounds.slot = msg.slot
         if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
@@ -3101,8 +3122,8 @@ export class NetClient implements System {
     if (!this.moderation(bot).ok || !isBotId(bot)) return false
     const kind = cleanBotKind(rawKind)
     if (!kind) return false
-    const swapped = this.ctx.bots?.setBotKind?.(bot - BOT_ID_BASE, kind) ?? false
-    if (!swapped && this.ctx.bots?.setBotKind) return false
+    const swapped = this.bots?.setBotKind?.(bot - BOT_ID_BASE, kind) ?? false
+    if (!swapped && this.bots?.setBotKind) return false
     this.botKindOverrides.set(bot, kind)
     this.botKinds.set(bot, kind)
     const info = this.players.get(bot)
@@ -3122,7 +3143,7 @@ export class NetClient implements System {
   /** One bot's overrides: kept for display, and applied to its mind where this client simulates it. */
   private applyBotTraits(bot: number, traits: BotTraits): void {
     this.botTraits.set(bot, traits)
-    if (this.isHost) this.ctx.bots?.setBotTraits?.(bot - BOT_ID_BASE, traits)
+    if (this.isHost) this.bots?.setBotTraits?.(bot - BOT_ID_BASE, traits)
   }
   /** One bot's vehicle override: kept across hosts and applied immediately when simulating. */
   private applyBotKindOverride(bot: number, kind: BotVehicleKind): void {
@@ -3130,8 +3151,17 @@ export class NetClient implements System {
     const info = this.players.get(bot)
     if (info && info.kind !== kind) { info.kind = kind; this.uiDirty = true }
     if (this.isHost) {
-      this.ctx.bots?.applyBotKindOverride?.(bot - BOT_ID_BASE, kind)
+      this.bots?.applyBotKindOverride?.(bot - BOT_ID_BASE, kind)
       this.botKinds.set(bot, kind)
+    }
+  }
+  /** Apply the room's stored bot overrides once this client holds host authority. */
+  private applyHostBotOverrides(): void {
+    if (!this.isHost) return
+    for (const [id, traits] of this.botTraits) this.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
+    for (const [id, kind] of this.botKindOverrides) {
+      this.bots?.applyBotKindOverride?.(id - BOT_ID_BASE, kind)
+      this.botKinds.set(id, kind)
     }
   }
   /** Ejected, or turned away as banished: no reconnecting, and the UI takes it from here. */
@@ -3147,6 +3177,7 @@ export class NetClient implements System {
     if (msg.game.host !== before.host) this.hostTerm++
     this.game = normalizeGame(msg.game)
     msg.game = this.game
+    if (msg.game.host !== before.host) this.updateBotRole()
     for (const [id, score] of Object.entries(msg.game.scores)) {
       const p = this.players.get(Number(id))
       if (p) p.score = score
@@ -3171,17 +3202,14 @@ export class NetClient implements System {
         else if (!msg.reason) this.event('You are now the host of this world.')
         try { this.ctx.onHostChange?.(msg.actor ?? 0, msg.from, msg.reason) } catch (error) { console.error('Mira: the host change hook failed', error) }
         // The room's bot overrides outlast the host: the new host's bots take them on.
-        if (msg.actor === this.id) {
-          for (const [id, traits] of this.botTraits) this.ctx.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
-          for (const [id, kind] of this.botKindOverrides) this.ctx.bots?.applyBotKindOverride?.(id - BOT_ID_BASE, kind)
-        }
+        if (msg.actor === this.id) this.applyHostBotOverrides()
         break
       }
       case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break
       case 'eject':
         this.event(`${b} was ejected from this world`)
         // The host's simulation drops that very bot (the room has already lowered the count).
-        if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.ctx.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
+        if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
         break
       case 'mode': this.event(msg.game.mode === MODE_KOTH ? 'King of the Hill: get to the rim and hold it' : msg.game.mode === MODE_TAG ? 'Tag: ram or beam whoever is it' : 'Explore: no game running'); break
       case 'capture': this.event(`${a} ${msg.actor === this.id ? 'hold' : 'holds'} the hill`); break

@@ -178,6 +178,118 @@ describe('reconnection as before', () => {
     expect(sockets).toHaveLength(2)
     expect(live()).toHaveLength(1)
   })
+
+  it('reconnects immediately on window online while waiting in backoff, resets backoff on open(), and detaches listener on close()', () => {
+    const listeners = new Map<string, Set<() => void>>()
+    const fakeWindow = {
+      addEventListener: (type: string, fn: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)!.add(fn)
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        listeners.get(type)?.delete(fn)
+      },
+    }
+    vi.stubGlobal('window', fakeWindow)
+
+    const c = connected()
+    sockets[0].end(1006)
+    // Back off to 4000 ms (500 -> 1000 -> 2000 -> 4000 pending).
+    for (const wait of [500, 1000, 2000]) {
+      vi.advanceTimersByTime(wait)
+      sockets[sockets.length - 1].end(1006)
+    }
+    expect(sockets).toHaveLength(4)
+    expect(listeners.get('online')?.size).toBe(1)
+
+    // Browser regains connectivity: reconnect fires immediately instead of waiting 4000 ms.
+    for (const fn of listeners.get('online') ?? []) fn()
+    expect(sockets).toHaveLength(5)
+    expect(live()).toHaveLength(1)
+
+    // Deliberate close removes the online listener and resets backoff for the next fresh open().
+    c.close()
+    expect(listeners.get('online')?.size).toBe(0)
+    for (const fn of listeners.get('online') ?? []) fn()
+    expect(sockets).toHaveLength(5)
+
+    // Re-opening starts with a fresh 500 ms backoff instead of inheriting the old 4000 ms wait.
+    c.open()
+    expect(sockets).toHaveLength(6)
+    sockets[5].end(1006)
+    vi.advanceTimersByTime(500)
+    expect(sockets).toHaveLength(7)
+    c.close()
+    expect(listeners.get('online')?.size).toBe(0)
+  })
+})
+
+describe('host migration and bot authority handoff hygiene', () => {
+  it('cancels departing bot replicas before flipping bots.remote = false and applies host bot overrides on welcome and host takeover', async () => {
+    const { NetClient } = await import('../../src/net')
+    const { BOT_ID_BASE } = await import('../../shared/protocol')
+    const order: string[] = []
+    const cancelRemoteDeparture = vi.fn(() => order.push('cancel-departing'))
+    const depVehicle = { dispose: vi.fn() }
+    let isRemote = true
+    const bots = {
+      vehicles: [],
+      get remote() { return isRemote },
+      set remote(v: boolean) { isRemote = v; order.push(`remote:${v}`) },
+      setBotTraits: vi.fn((idx: number, t: unknown) => order.push(`traits:${idx}:${JSON.stringify(t)}`)),
+      applyBotKindOverride: vi.fn((idx: number, k: string) => order.push(`kind:${idx}:${k}`)),
+      setPlayerCount: vi.fn(),
+    }
+    const net = Object.create(NetClient.prototype)
+    const departing = new Map<number, { vehicle: unknown; finish: () => void }>()
+    departing.set(BOT_ID_BASE, {
+      vehicle: depVehicle,
+      finish: () => { departing.delete(BOT_ID_BASE); order.push('finish-departing') },
+    })
+    Object.assign(net, {
+      id: 2,
+      conn: { state: 'open' },
+      welcomed: true,
+      localAfterFull: false,
+      hostThroughDrop: false,
+      wasHost: false,
+      game: { host: 2, scores: {}, it: 0, locked: false, mode: 0, koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {} } },
+      players: new Map([[2, { id: 2, name: 'HostB', bot: false }]]),
+      remotes: new Map(),
+      departing,
+      bots,
+      botGear: new Map(),
+      botKinds: new Map(),
+      botTraits: new Map([[BOT_ID_BASE, { daring: 0.91 }]]),
+      botKindOverrides: new Map([[BOT_ID_BASE, 'hovercraft']]),
+      ctx: { cancelRemoteDeparture },
+      event: vi.fn(),
+    })
+
+    net.updateBotRole()
+    net.applyHostBotOverrides()
+
+    expect(cancelRemoteDeparture).toHaveBeenCalledWith(depVehicle)
+    expect(departing.size).toBe(0)
+    expect(isRemote).toBe(false)
+    expect(order).toEqual([
+      'cancel-departing',
+      'finish-departing',
+      'remote:false',
+      'traits:0:{"daring":0.91}',
+      'kind:0:hovercraft',
+    ])
+    expect(net.botKinds.get(BOT_ID_BASE)).toBe('hovercraft')
+
+    // Losing host via onGame immediately switches bots.remote = true without waiting for a render frame.
+    net.onGame({
+      type: 'game',
+      event: 'host',
+      actor: 3,
+      game: { host: 3, scores: {}, it: 0, locked: false, mode: 0, koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {} } },
+    })
+    expect(isRemote).toBe(true)
+  })
 })
 
 describe('the game client on a lost connection', () => {
