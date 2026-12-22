@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Vector2 } from 'three/webgpu'
 import { ASPECT_SLACK, ViewFit } from '../../src/core/viewFit'
+import { createClampedSizedRenderer, MIN_RENDER_BUFFER_CSS_PX } from '../../src/core/Game'
 
 /**
  * The bug a player hit (v26.11.2201, iPhone): after turning the phone a few times the world
@@ -47,5 +48,37 @@ describe('ViewFit', () => {
     camera.aspect = Math.floor(844 * 1.25) / Math.floor(390 * 1.25)
     expect(fit.fit()).toBe(false)
     expect(sets).toBe(0)
+  })
+
+  it('floors collapsed 1x1 buffers to MIN_RENDER_BUFFER_CSS_PX without redundant clears or non-finite aspect', () => {
+    const calls: [number, number][] = []
+    const raw = {
+      w: 1280,
+      h: 720,
+      getSize: (t: Vector2) => t.set(raw.w, raw.h),
+      setSize(w: number, h: number) { raw.w = w; raw.h = h; calls.push([w, h]) },
+    }
+    const camera = { aspect: 1280 / 720, updateProjectionMatrix() {} }
+    const fit = new ViewFit(createClampedSizedRenderer(raw), camera, new Vector2())
+
+    fit.measure(1, 1)
+    fit.fit()
+    expect([raw.w, raw.h]).toEqual([MIN_RENDER_BUFFER_CSS_PX, MIN_RENDER_BUFFER_CSS_PX])
+    expect(camera.aspect).toBe(1)
+    expect(calls).toEqual([[MIN_RENDER_BUFFER_CSS_PX, MIN_RENDER_BUFFER_CSS_PX]])
+
+    // Repeated fit calls while collapsed at 1x1 must not redundantly call raw.setSize (which clears the canvas).
+    fit.fit()
+    fit.measure(4, 2)
+    fit.fit()
+    expect(calls).toEqual([[MIN_RENDER_BUFFER_CSS_PX, MIN_RENDER_BUFFER_CSS_PX]])
+    expect(camera.aspect).toBe(2)
+
+    // Expanding back to 1280x720 restores exact native size immediately.
+    fit.measure(1280, 720)
+    fit.fit()
+    expect([raw.w, raw.h]).toEqual([1280, 720])
+    expect(camera.aspect).toBeCloseTo(1280 / 720, 5)
+    expect(calls).toEqual([[MIN_RENDER_BUFFER_CSS_PX, MIN_RENDER_BUFFER_CSS_PX], [1280, 720]])
   })
 })
