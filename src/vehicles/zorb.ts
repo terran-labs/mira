@@ -1714,7 +1714,23 @@ export function warmZorbShields(game: Game): System {
   const initialShield = new ZorbShield(game.scene)
   initialShield.resetForPool()
   pool.push(initialShield)
+  // Dedicated hidden warm anchors keep both the full and shed/quality post-target RenderObjects
+  // alive in Three's WebGPU nodeBuilderCache/Pipelines across target switches and final entry
+  // redraws so first local or remote Zorb activation never rebuilds on shed post targets (#408).
+  const fullAnchor = new ZorbShield(game.scene)
+  fullAnchor.mesh.name = 'zorb-shield-warm-full'
+  fullAnchor.resetForPool()
+  const qualityAnchor = new ZorbShield(game.scene)
+  qualityAnchor.mesh.name = 'zorb-shield-warm-quality'
+  qualityAnchor.resetForPool()
   const fallbackMeshes: THREE.Mesh[] = []
+  const stageAnchor = (anchor: ZorbShield): THREE.Mesh[] => {
+    if (!materials || anchor.isDisposed) return []
+    const forward = game.camera.getWorldDirection(tmpV)
+    if (worldCurve.value > 0) applyCurve(materials.shield)
+    anchor.prepareForWarm(game.scene, game.camera, forward)
+    return [anchor.mesh]
+  }
   const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
     const { geometry, shield } = materials
@@ -1740,8 +1756,8 @@ export function warmZorbShields(game: Game): System {
   return {
     // The first Zorb can open on either the full or the reduced post target.
     warmInLobby: true,
-    precompileFirstMeshes: prepare,
-    precompileQualityMeshes: prepare,
+    precompileFirstMeshes: () => stageAnchor(fullAnchor),
+    precompileQualityMeshes: () => stageAnchor(qualityAnchor),
     precompileMeshes: prepare,
     async warmCovered(warm) {
       const variants = 1
@@ -1769,6 +1785,8 @@ export function warmZorbShields(game: Game): System {
       if (pooledShields.get(game.scene) === pool) pooledShields.delete(game.scene)
       for (const s of pool) s.dispose()
       pool.length = 0
+      fullAnchor.dispose()
+      qualityAnchor.dispose()
       for (const mesh of fallbackMeshes) mesh.removeFromParent()
       fallbackMeshes.length = 0
       if (materials) { releaseShared(); materials = undefined }
