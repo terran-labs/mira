@@ -209,6 +209,8 @@ export class LobbyWarm {
     if (stored?.settings !== settings) {
       stored = { settings, looks: new Set() }
       this.contexts.set(context, stored)
+      this.finished = false
+      this.complete = false
     }
     return stored.looks
   }
@@ -230,10 +232,27 @@ export class LobbyWarm {
     // A new animation frame gives the galaxy and its input a turn even on a fast driver.
     const yieldFrame = async () => {
       check()
-      await wait(new Promise<void>(resolve => requestAnimationFrame(() => {
-        if (!signal.aborted && typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 100 })
-        else resolve()
-      })))
+      await wait(new Promise<void>(resolve => {
+        let rafId: number | undefined
+        let idleId: number | undefined
+        const finish = () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve()
+        }
+        const onAbort = () => {
+          if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+          if (idleId !== undefined && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
+          rafId = undefined
+          idleId = undefined
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        rafId = requestAnimationFrame(() => {
+          rafId = undefined
+          if (!signal.aborted && typeof requestIdleCallback === 'function') {
+            idleId = requestIdleCallback(() => { idleId = undefined; finish() }, { timeout: 100 })
+          } else finish()
+        })
+      }))
       check()
     }
     const run = async () => {

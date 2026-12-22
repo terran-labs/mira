@@ -84,9 +84,10 @@ export function guardDevice(renderer: GuardedRenderer): boolean {
   let summaryTimer: ReturnType<typeof setTimeout> | undefined
   const recordCancellation = (kind: keyof typeof cancelled) => {
     cancelled[kind]++
-    if (reported) return
+    if (reported || disposing) return
     clearTimeout(summaryTimer)
     summaryTimer = setTimeout(() => {
+      summaryTimer = undefined
       reported = true
       console.warn('WebGPU device lost during pipeline preparation; outstanding render pipelines and shader diagnostics were cancelled.', cancelled)
     }, 100)
@@ -136,7 +137,12 @@ export function guardDevice(renderer: GuardedRenderer): boolean {
   // renderer is being disposed.
   if (renderer.dispose) {
     const dispose = renderer.dispose.bind(renderer)
-    renderer.dispose = () => { disposing = true; renderer.__miraDisposing = true; dispose() }
+    renderer.dispose = () => {
+      disposing = true
+      renderer.__miraDisposing = true
+      if (summaryTimer !== undefined) { clearTimeout(summaryTimer); summaryTimer = undefined }
+      dispose()
+    }
   }
   // Safari gives no message, and reports a GPU process that crashed or was killed with reason
   // 'destroyed' (lossRecord.ts): the message is passed on as given, never invented, and the
@@ -180,7 +186,7 @@ function holdGpuError(renderer: GuardedRenderer, error: unknown): boolean {
   held.add(renderer)
   setTimeout(() => {
     held.delete(renderer)
-    if (!renderer._isDeviceLost) throw error
+    if (!renderer._isDeviceLost && !renderer.__miraDisposing) throw error
   }, LOSS_CONFIRM_MS)
   return true
 }

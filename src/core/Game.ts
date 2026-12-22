@@ -70,7 +70,7 @@ import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
-import { freeRetired, type RetireRenderer } from './retire'
+import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { setNativeFrameRate, thermalStatus } from './thermal'
@@ -534,13 +534,17 @@ export class Game {
     // the menu or a veil) or thinned (the world behind the galaxy menu, twice a second), a resize
     // here would leave the canvas cleared until the next draw: only measure then; every drawn frame
     // applies the size just before it draws. A stopped loop applies and redraws at once.
-    watchCanvasViewport(this.canvas, fit, syncMeasured, viewportEnv)
+    this.stopViewportWatch = watchCanvasViewport(this.canvas, fit, syncMeasured, viewportEnv)
     const initialSize = measureCanvasViewport(this.canvas, viewportEnv)
     fit.measure(initialSize.width, initialSize.height)
     if (!this.holdDraws) fit.fit()
     // Without physics there is no game: stop the one loop already running (the display probe)
     // and let the failure reach the page, which asks for a reload. Nothing else has started.
-    try { await timeStartup('wait for physics after the renderer', () => physics) } catch (error) { this.quality.dispose(); throw error }
+    try { await timeStartup('wait for physics after the renderer', () => physics) } catch (error) {
+      this.stopViewportWatch?.(); this.stopViewportWatch = undefined
+      this.quality.dispose()
+      throw error
+    }
     this.world = createWorld(worldGravity.value)
     // Bot and player vehicles use the same Rapier world. Capture actual collider creation
     // inside construction separately from mesh creation and the enclosing bot spawn.
@@ -550,7 +554,7 @@ export class Game {
       try { return createCollider.call(this, descriptor, parent) }
       finally { longFrames.end('Physics collider creation', start) }
     }
-    params.onChange((id, value) => {
+    this.unparam = params.onChange((id, value) => {
       if (id === worldGravity.def.id) this.world.gravity = { x: 0, y: -(value as number), z: 0 }
       if (id === lobbyVehiclePreload.def.id && !value) this.lobbyWarm?.cancel()
     })
@@ -637,9 +641,33 @@ export class Game {
 
   private started = false
   private paused = false
+  private disposed = false
   private viewFit?: ViewFit
+  private stopViewportWatch?: () => void
+  private unparam?: () => void
   /** True while the loop is stopped because nobody can see the page. */
   get isPaused(): boolean { return this.paused }
+
+  /** Stop the loop, cancel in-flight warm/climb jobs, release viewport/param listeners, and dispose systems. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.pause()
+    this.lobbyWarm?.cancel()
+    this.abortCoveredClimb()
+    this.finishHeldClimb()
+    this.stopViewportWatch?.(); this.stopViewportWatch = undefined
+    this.unparam?.(); this.unparam = undefined
+    if (this.climbHold) { this.climbHold.dispose(); this.climbHold = null }
+    this.probeSun = null
+    this.presentedWorldSurface = null
+    const snapshot = [...this.systems].reverse()
+    this.systems.length = 0
+    this.rebuildHookLists()
+    for (const system of snapshot) system.dispose?.()
+    this.quality.dispose()
+    clearRetired()
+  }
 
   /**
    * Stops everything the loop drives: physics steps, every system's updates and rendering.
@@ -1311,13 +1339,44 @@ export class Game {
    */
   private async runCoveredClimb(): Promise<void> {
     const q = this.quality, from = q.governor.level, start = performance.now()
-    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const run = this.climbRun = new CoveredClimbRun(CLIMB_VEIL_MS)
     const check = () => run.check()
+    const frame = () => new Promise<void>((resolve, reject) => {
+      if (run.signal.aborted) { reject(run.signal.reason); return }
+      let rafId: number | undefined
+      const onAbort = () => {
+        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+        rafId = undefined
+        reject(run.signal.reason)
+      }
+      run.signal.addEventListener('abort', onAbort, { once: true })
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        run.signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
     // Between slices: behind an open menu, after input has had its turn (idle callback), then the
     // next frame; behind the veil, the next frame.
     const next = async () => {
-      if (!this.climbVeiled && typeof requestIdleCallback === 'function') await new Promise<void>(resolve => requestIdleCallback(() => resolve(), { timeout: 100 }))
+      if (!this.climbVeiled && typeof requestIdleCallback === 'function') {
+        await new Promise<void>((resolve, reject) => {
+          if (run.signal.aborted) { reject(run.signal.reason); return }
+          let idleId: number | undefined
+          const onAbort = () => {
+            if (idleId !== undefined && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
+            idleId = undefined
+            reject(run.signal.reason)
+          }
+          run.signal.addEventListener('abort', onAbort, { once: true })
+          idleId = requestIdleCallback(() => {
+            idleId = undefined
+            run.signal.removeEventListener('abort', onAbort)
+            resolve()
+          }, { timeout: 100 })
+        })
+        check()
+      }
       await frame(); check()
     }
     const progress = (phase: string) => this.climbStatus?.(phase)
@@ -1563,7 +1622,21 @@ export class Game {
 
   private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,
     shadingOnly: boolean): Promise<void> {
-    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const frame = () => new Promise<void>((resolve, reject) => {
+      if (signal.aborted) { reject(signal.reason); return }
+      let rafId: number | undefined
+      const onAbort = () => {
+        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+        rafId = undefined
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
     const submit = () => {
       signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
@@ -1581,8 +1654,10 @@ export class Game {
         }
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
-        drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
-        if (!this.postChain) warmRideHullDirectFallback(this.renderer)
+        runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+          if (!this.postChain) warmRideHullDirectFallback(this.renderer)
+        })
       } finally {
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
@@ -1597,6 +1672,7 @@ export class Game {
       batch.run(true, submit)
       progress('Compiling graphics pipelines')
       await batch.ready()
+      signal.throwIfAborted()
     }
     // A player enabling Liquid mid-drive missed entry's covered preset sweep.
     // Reserve the lower eligible presets before any automatic quality change can reveal them.
@@ -1610,7 +1686,7 @@ export class Game {
             draw: () => { if (batch) batch.run(true, submit); else submit() } }, target)
         }
       }
-      if (batch) await batch.ready()
+      if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
     // Every look of every bot kind and every parked player vehicle at the new level. This draws
     // only what is on screen now: a look no bot shows at this moment (another detail level, another
@@ -1622,6 +1698,7 @@ export class Game {
     // frame, then one wait for them all. One look a frame where it has not.
     for (const system of this.systems) {
       if (!system.warmClimbLooks) continue
+      signal.throwIfAborted()
       progress('Preparing vehicles')
       // Only the bot reserve owns drawReliefFleet. Stage its full manual sweep and
       // confirm each pose with a fresh set for the selected shading tier.
@@ -1644,10 +1721,12 @@ export class Game {
         yieldFrame: async () => { if (!batch) await frame(); signal.throwIfAborted() },
       })
       signal.throwIfAborted()
-      if (batch) await batch.ready()
+      if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
+    signal.throwIfAborted()
     progress('Drawing the new level')
     await frame()
+    signal.throwIfAborted()
     submit()
     await this.finishWorldFrame(signal, () => signal.throwIfAborted(), false)
     signal.throwIfAborted()
