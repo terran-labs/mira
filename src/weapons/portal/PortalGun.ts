@@ -175,10 +175,13 @@ export class PortalGun implements System {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
     })
 
+    const unsubClear = game.input?.onClear?.(() => { this.fireWas = false })
+    if (unsubClear) this.unbind.push(unsubClear)
+
     if (typeof window !== 'undefined') {
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
-        if (this.game.input.suspended || !this.hooks.inHand() || !portalAllowed.value) return
+        if (this.game.input.suspended || this.game.input.typing || !this.hooks.inHand() || !portalAllowed.value) return
         if (isEditableTarget(e.target)) return
         if (e.code === 'KeyE') {
           e.preventDefault()
@@ -190,7 +193,7 @@ export class PortalGun implements System {
       }
       const onPointerDown = (e: PointerEvent) => {
         if (e.button !== 2 || e.pointerType === 'touch') return
-        if (this.game.input.suspended || !this.hooks.inHand() || !portalAllowed.value) return
+        if (this.game.input.suspended || this.game.input.typing || !this.hooks.inHand() || !portalAllowed.value) return
         if (e.target !== this.game.canvas) return
         e.preventDefault()
         this.placeFromAim(1)
@@ -351,6 +354,11 @@ export class PortalGun implements System {
   clearAll(): void {
     for (const owner of [...this.pairs.keys()]) this.forgetOwner(owner)
     this.nextTouchSlot = 0
+    this.fireWas = false
+    this.hasPrevPos = false
+    this.lastVehicleBody = -1
+    this.lastPlaceTime = -Infinity
+    this.cooldownUntil = -Infinity
   }
 
   /** Shift live spark pool and local crossing history across toroidal world seams (`tileshift`). */
@@ -365,7 +373,7 @@ export class PortalGun implements System {
 
   fixedUpdate(_dt: number): void {
     // Rising-edge primary click / L trigger when Portal Gun is held.
-    const fire = this.hooks.inHand() && this.game.input.state.fire && !this.game.input.suspended
+    const fire = this.hooks.inHand() && this.game.input.state.fire && !this.game.input.suspended && !this.game.input.typing
     if (fire && !this.fireWas && portalAllowed.value) {
       this.placeFromAim(0)
     }
