@@ -564,4 +564,33 @@ describe('the Omega from its driver\'s seat', () => {
     expect(cockpitDistance(0.45, 0.2, 1.2, volume)).toBeLessThan(0)
     for (const [px, py, pz] of [[0, 0.3, -1.6], [0, 0.3, 2.3], [1.3, 0.3, 0.5], [-1.3, 0.3, 0.5], [0, 1.2, 0.5], [0, -0.7, 0.5]]) expect(cockpitDistance(px, py, pz, volume), `${px}, ${py}, ${pz}`).toBeGreaterThan(0)
   })
+
+  it('clears underwaterSeal, wheel load/effects, and roofOpen cleanly across teleport, park, and world reset', () => {
+    const { h, v, input } = truck(0)
+    h.terrain.liquidKindAt = () => 'water'
+    h.terrain.liquidHeightAt = () => 6
+    h.step(v, 90)
+    expect(v.underwaterSeal).toBe(true)
+    expect(Math.max(...v.load)).toBeGreaterThan(0)
+    expect(v.getWheelEffects().some(e => e.grounded)).toBe(true)
+
+    v.teleport(new THREE.Vector3(0, 10, 0), 0)
+    expect(v.underwaterSeal).toBe(false)
+    expect(Math.max(...v.load)).toBe(0)
+    expect(v.wheelsGrounded).toBe(0)
+    expect(v.getWheelEffects().every(e => !e.grounded && e.slip === 0)).toBe(true)
+
+    h.terrain.liquidKindAt = () => null
+    Object.assign(input.state, { special: true })
+    h.step(v, 40)
+    expect(v.roofOpen).toBeGreaterThan(0.2)
+
+    v.setParked(true)
+    expect(Math.max(...v.load)).toBe(0)
+    v.setParked(false)
+
+    v.resetForWorld()
+    expect(v.roofOpen).toBe(0)
+    expect(v.underwaterSeal).toBe(false)
+  })
 })

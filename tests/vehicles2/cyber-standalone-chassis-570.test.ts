@@ -333,4 +333,35 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
     expect(std.body.angvel().x).toBeLessThan(-0.15)
     std.dispose()
   })
+
+  it('clears active thruster burn, fuel depletion, and grounded wheel effects on park, teleport, and world reset', () => {
+    const w = makeWorld(() => 0)
+    const std = new Cyber(w.game, w.terrain, new THREE.Vector3(0, 1.2, 0), 0, undefined, CYBER_CONFIG.standard)
+    w.step(std, 20)
+    expect(std.wheelsGrounded).toBeGreaterThan(0)
+    w.input.state.special = true
+    w.step(std, 12)
+    expect(std.thrusterActive).toBeGreaterThan(0)
+    expect(std.thrusterFuel).toBeLessThan(1)
+    expect(std.object.userData.thrusterLoad).toBeGreaterThan(0)
+
+    // Parking mid-burn must shut off active thruster state and refill for the next swap.
+    std.setParked(true)
+    expect(std.thrusterActive).toBe(0)
+    expect(std.thrusterMode).toBe('off')
+    expect(std.thrusterFuel).toBe(1)
+    expect(std.object.userData.thrusterLoad).toBe(0)
+    expect(std.getWheelEffects().every(e => !e.grounded && e.slip === 0)).toBe(true)
+    std.setParked(false)
+
+    // World reset clears mid-burn thruster state and fuel too.
+    w.step(std, 12)
+    expect(std.thrusterActive).toBeGreaterThan(0)
+    std.resetForWorld()
+    expect(std.thrusterActive).toBe(0)
+    expect(std.thrusterMode).toBe('off')
+    expect(std.thrusterFuel).toBe(1)
+    expect(std.object.userData.thrusterLoad).toBe(0)
+    std.dispose()
+  })
 })

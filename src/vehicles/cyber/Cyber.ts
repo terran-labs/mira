@@ -1538,12 +1538,7 @@ export class Cyber extends Vehicle {
     }
   }
 
-  override teleport(position: THREE.Vector3, heading = 0): void {
-    this.tyre = this.build.tyreMul * cyberTireScale.value
-    this.lift = cyberSuspensionLift.value
-    const extra = this.wheelRadius - this.build.baseRadius
-    const floor = extra === 0 && this.lift === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
-    super.teleport(new THREE.Vector3(position.x, Math.max(position.y, floor), position.z), heading)
+  private resetTransientState(): void {
     this.contactNormals.resetAll()
     this.thrusters.refill()
     this.thrusterFuel = 1
@@ -1553,8 +1548,13 @@ export class Cyber extends Vehicle {
     this.airTime = 0
     this.impactSpeed = 0
     this.sinceImpact = Infinity
+    this.spaceWasHeld = false
+    this.inLiquid = false
     this.parkedTime = 0
     this.solarDeploying = false
+    this.sideCheckIn = 0
+    this.sidesClear = false
+    this.lastPos.set(NaN, 0, 0)
     this.motorSpeed = 0
     this.forwardSpeed = 0
     this.steerInput = this.crabInput = this.throttle = 0
@@ -1566,9 +1566,38 @@ export class Cyber extends Vehicle {
     this.podRock.fill(0); this.lastPodRock.fill(0)
     this.load.fill(0)
     this.wheelsGrounded = 0
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
     resetAirGyroState(this.airGyro)
     resetAirGyroState(this.thrusterArming)
     this.setThrust('off', 0)
+    this.skin?.setThrusters(0, 'off', 0, 0, 0, this.terrain)
+  }
+
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetTransientState()
+  }
+
+  override resetForWorld(): void {
+    super.resetForWorld()
+    this.tyre = this.build.tyreMul * cyberTireScale.value
+    this.lift = cyberSuspensionLift.value
+    this.resetTransientState()
+    if (this.skinReady && this.skin) {
+      this.skin.setTyreScale(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
+    }
+  }
+
+  override teleport(position: THREE.Vector3, heading = 0): void {
+    this.tyre = this.build.tyreMul * cyberTireScale.value
+    this.lift = cyberSuspensionLift.value
+    const extra = this.wheelRadius - this.build.baseRadius
+    const floor = extra === 0 && this.lift === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
+    super.teleport(new THREE.Vector3(position.x, Math.max(position.y, floor), position.z), heading)
+    this.resetTransientState()
     if (this.skinReady && this.skin) {
       this.skin.setTyreScale(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
     }

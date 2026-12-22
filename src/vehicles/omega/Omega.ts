@@ -1314,8 +1314,7 @@ export class Omega extends Vehicle {
     }
   }
 
-  override teleport(position: THREE.Vector3, heading = 0): void {
-    super.teleport(position, heading)
+  private resetTransientState(closeRoof = false): void {
     this.contactNormals.resetAll()
     this.handbrake = false
     this.creep = false
@@ -1323,13 +1322,48 @@ export class Omega extends Vehicle {
     this.airReach = 0
     resetAirGyroState(this.airGyro)
     this.rimSpeed.fill(0)
+    this.underwaterSeal = false
     this.sealAhead = false
+    this.shoulderBite = 0
+    this.shoulderEase = 0
     this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
     this.pitchState.charge = 0; this.pitchState.t = 0; this.pitchCharge = 0
     this.windS.fill(0); this.windF.fill(0)
+    this.drop.fill(this.build.travel / 2); this.lastDrop.fill(this.build.travel / 2)
+    this.load.fill(0)
+    this.wheelsGrounded = 0
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
     this.steer.fill(0); this.lastSteer.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
+    this.forwardSpeed = 0
+    this.accel = 0
+    this.bump = 0
     this.instrumentDrive = 0
+    if (closeRoof) {
+      this.roofOpen = 0
+      this.sentRoof = 0
+      this.craft.setRoofOpen(0)
+    }
+  }
+
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetTransientState()
+  }
+
+  override resetForWorld(): void {
+    super.resetForWorld()
+    this.resetTransientState(true)
+    this.tyre = this.build.tyre * omegaTireScale.value
+    this.lift = this.build.lift + omegaSuspensionLift.value
+  }
+
+  override teleport(position: THREE.Vector3, heading = 0): void {
+    super.teleport(position, heading)
+    this.resetTransientState()
     this.tyre = this.build.tyre * omegaTireScale.value
     this.lift = this.build.lift + omegaSuspensionLift.value
   }
