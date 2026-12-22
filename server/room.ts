@@ -1052,6 +1052,17 @@ export class Room {
     }
     const id = player.info.id
     delete this.scores[id]
+    this.holdFrac.delete(id)
+    this.lastContact.delete(id)
+    for (const other of this.players.values()) {
+      other.shoved.delete(id)
+      other.gusted.delete(id)
+    }
+    if (this.players.size === 0) {
+      this.roomMuted.clear()
+      this.holdFrac.clear()
+      this.lastContact.clear()
+    }
     this.broadcast({ type: 'leave', id })
     const now = this.now()
     const hostLeft = this.host === id
@@ -1191,7 +1202,10 @@ export class Room {
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
     this.resetParamValues()
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
-    for (const [id, traits] of Object.entries(s.botTraits ?? {})) if (traits && typeof traits === 'object') this.botTraits.set(Number(id), traits)
+    for (const [id, traits] of Object.entries(s.botTraits ?? {})) {
+      const botId = Number(id)
+      if (isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && traits && typeof traits === 'object') this.botTraits.set(botId, traits)
+    }
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
       const botId = Number(id), kind = cleanBotKind(rawKind)
       if (isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
@@ -1754,6 +1768,7 @@ export class Room {
       if (now - bot.lastStateAt < BOT_EXPIRY_MS) continue
       this.removeBot(id, bot)
       this.botKinds.delete(id)
+      this.botBase.delete(id)
     }
   }
 
@@ -1761,6 +1776,7 @@ export class Room {
   private clearBots(): void {
     for (const [id, bot] of this.bots) this.removeBot(id, bot)
     this.botKinds.clear()
+    this.botBase.clear()
   }
 
   private removeBot(id: number, bot: Player): void {
@@ -1771,6 +1787,12 @@ export class Room {
     this.releaseCreatures(id)
     this.bots.delete(id)
     delete this.scores[id]
+    this.holdFrac.delete(id)
+    this.lastContact.delete(id)
+    for (const other of this.players.values()) {
+      other.shoved.delete(id)
+      other.gusted.delete(id)
+    }
     this.broadcast({ type: 'leave', id })
     if (this.it === id) {
       const nextIt = this.nextItHolder(this.now())
@@ -2221,6 +2243,9 @@ export class Room {
       player.carry = null
     } else {
       if (now - (player.gusted.get(y.to) ?? -Infinity) < recharge) return
+      if (player.gusted.size >= 32) {
+        for (const [k, at] of player.gusted) if (now - at >= recharge) player.gusted.delete(k)
+      }
       player.gusted.set(y.to, now)
     }
     player.yoinkAt = now
@@ -2593,6 +2618,9 @@ export class Room {
     if (limit < MIN_CLOSING * SHOVE_SHARE) return null
     const len = Math.hypot(...clean)
     const k = len > limit ? limit / len : 1
+    if (reporter.shoved.size >= 32) {
+      for (const [id, at] of reporter.shoved) if (now - at >= SHOVE_REPEAT_MS) reporter.shoved.delete(id)
+    }
     reporter.shoved.set(other.info.id, now)
     return [clean[0] * k, clean[1] * k, clean[2] * k]
   }
@@ -2645,6 +2673,7 @@ export class Room {
    * stored: an emptied, hibernated or released room starts with nobody muted.
    */
   private readonly roomMuted = new Set<string>()
+  private static readonly MAX_ROOM_MUTED = 256
   private mutedKeys(p: Player): string[] {
     if (p.info.bot) return []
     return [...(p.aid ? [`a:${p.aid}`] : []), ...(p.token ? [`t:${p.token}`] : [])]
@@ -2655,7 +2684,19 @@ export class Room {
     if (!target || typeof muted !== 'boolean' || !canModerate(this.moderator(actor), this.moderator(target), this.kind()).ok) return
     if (Boolean(target.info.muted) === muted) return
     if (muted) target.info.muted = true; else delete target.info.muted
-    for (const key of this.mutedKeys(target)) if (muted) this.roomMuted.add(key); else this.roomMuted.delete(key)
+    for (const key of this.mutedKeys(target)) {
+      if (muted) {
+        this.roomMuted.delete(key)
+        this.roomMuted.add(key)
+        while (this.roomMuted.size > Room.MAX_ROOM_MUTED) {
+          const oldest = this.roomMuted.values().next().value
+          if (oldest !== undefined) this.roomMuted.delete(oldest)
+          else break
+        }
+      } else {
+        this.roomMuted.delete(key)
+      }
+    }
     this.noteCreator('mute', actor)
     this.voice.muteChanged(target)
     this.broadcast({ type: 'profile', player: target.info })
@@ -2674,6 +2715,7 @@ export class Room {
       const botId = target.info.id
       this.botTraits.delete(botId)
       this.botKindOverrides.delete(botId)
+      this.botBase.delete(botId)
       this.broadcastGame('eject', actor.info.id, botId)
       const gone = this.bots.get(botId)
       if (gone) { this.removeBot(botId, gone); this.botKinds.delete(botId) }
@@ -2779,7 +2821,7 @@ export class Room {
   /** The host's own values for a bot's personality, as it announces the bot (each 0..1). */
   private readonly botBase = new Map<number, BotTraits>()
   private onBotBase(sender: Player, id: unknown, raw: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || !raw || typeof raw !== 'object') return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS || !raw || typeof raw !== 'object') return
     this.botBase.set(id, cleanTraits(raw))
     this.refreshBotTraits(id)
   }
