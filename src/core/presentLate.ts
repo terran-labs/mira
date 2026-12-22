@@ -19,6 +19,7 @@ export function installPresentLate(canvas: HTMLCanvasElement): boolean {
   const context = canvas.getContext('webgpu') as GPUCanvasContext | null
   if (!context) return false
   const configure = context.configure.bind(context)
+  const unconfigure = typeof context.unconfigure === 'function' ? context.unconfigure.bind(context) : null
   const canvasTexture = context.getCurrentTexture.bind(context)
   let device: GPUDevice | null = null, format: GPUTextureFormat = 'bgra8unorm'
   let own: GPUTexture | null = null, pending = false
@@ -26,6 +27,13 @@ export function installPresentLate(canvas: HTMLCanvasElement): boolean {
     device = config.device; format = config.format
     own?.destroy(); own = null
     configure({ ...config, usage: (config.usage ?? T.RENDER_ATTACHMENT) | T.COPY_DST })
+  }
+  if (unconfigure) {
+    context.unconfigure = () => {
+      device = null
+      own?.destroy(); own = null
+      unconfigure()
+    }
   }
   const encoderDesc = { label: 'presentLate copy' }
   const srcDesc: { texture: GPUTexture } = { texture: null as unknown as GPUTexture }
@@ -50,7 +58,7 @@ export function installPresentLate(canvas: HTMLCanvasElement): boolean {
     submitList[0] = null as unknown as GPUCommandBuffer
   }
   context.getCurrentTexture = () => {
-    if (!device) return canvasTexture()
+    if (!device || canvas.width <= 0 || canvas.height <= 0) return canvasTexture()
     if (!own || own.width !== canvas.width || own.height !== canvas.height) {
       own?.destroy()
       own = device.createTexture({ label: 'presentLate frame', size: [canvas.width, canvas.height], format, usage: T.RENDER_ATTACHMENT | T.COPY_SRC | T.TEXTURE_BINDING })
