@@ -102,6 +102,7 @@ export class MotorSparks {
 
   /** Place halo `i`; a zero size or black tint turns it off. */
   setHalo(i:number,x:number,y:number,z:number,size:number,r:number,g:number,b:number):void {
+    if(i<0||i>=this.halos||!Number.isFinite(x+y+z+size+r+g+b))return
     const a=this.rec, k=i*RECORD
     const fx=fround(x), fy=fround(y), fz=fround(z), fs=fround(size), fr=fround(r), fg=fround(g), fb=fround(b)
     if(a[k+O]!==fx||a[k+O+1]!==fy||a[k+O+2]!==fz||a[k+I+2]!==fs||a[k+C]!==fr||a[k+C+1]!==fg||a[k+C+2]!==fb){
@@ -112,7 +113,7 @@ export class MotorSparks {
   }
 
   emit(x:number,y:number,z:number,vx:number,vy:number,vz:number,life:number,size:number,r:number,g:number,b:number):void {
-    if(this.sparks===0)return
+    if(this.sparks===0||!(life>0&&Number.isFinite(life))||!Number.isFinite(x+y+z+vx+vy+vz+size+r+g+b))return
     const i=this.halos+this.next
     let next=this.next+1;if(next===this.sparks)next=0
     this.next=next
@@ -128,6 +129,7 @@ export class MotorSparks {
 
   /** Call once per frame after the halos and emissions. */
   commit(time:number,allowed:boolean):void {
+    if(!Number.isFinite(time)){this.halosLit=false;return}
     this.clock.value=time
     const hasSparks=time<this.sparksUntil
     const active=allowed&&(this.halosLit||hasSparks)

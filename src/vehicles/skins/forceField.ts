@@ -103,6 +103,7 @@ export function createForceFieldState(): ForceFieldState {
 }
 
 export function hitForceFieldState(state: ForceFieldState, point: T.Vector3, strength: number): void {
+  if (!Number.isFinite(point.x + point.y + point.z + strength) || strength <= 0) return
   const now = fieldNow()
   const s = Math.min(1.5, Math.max(0, strength))
   const idx = state.next
@@ -258,7 +259,7 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   return {
     grazing, lattice, contact, absorb,
     hit(point, strength) {
-      if (perObject) return
+      if (perObject || !Number.isFinite(point.x + point.y + point.z + strength) || strength <= 0) return
       const now = fieldNow()
       const s = Math.min(1.5, Math.max(0, strength))
       impacts![next].set(point.x, point.y, point.z, now)

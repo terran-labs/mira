@@ -105,7 +105,7 @@ export class ThrusterPack {
   step(input: ThrusterInput, grounded: boolean, dt: number, mass: number, inertia: { x: number; y: number; z: number }): ThrusterOut {
     const t = this.tune, o = this.out
     o.fx = o.fy = o.fz = o.tx = o.ty = o.tz = o.firing = 0
-    if (!(dt > 0)) return o
+    if (!(dt > 0 && Number.isFinite(dt)) || !Number.isFinite(mass + inertia.x + inertia.y + inertia.z)) return o
     const y = clamp1(input.y), x = clamp1(input.x), w = clamp1(input.w)
     if (!input.space) {
       this.popLatched = false

@@ -108,7 +108,11 @@ export class DynamicMeshBatch extends THREE.Mesh {
 
   /** Transform slot `index` vertices and normals in place using `matrix` (zero allocations). */
   setMatrixAt(index: number, matrix: THREE.Matrix4, immediate = true): void {
+    if (index < 0 || index >= this.slotCount) return
     const e = matrix.elements
+    for (let k = 0; k < 16; k++) {
+      if (!Number.isFinite(e[k])) return
+    }
     const mOff = index * 16
     const mats = this.matrices
     if (this.written[index]) {

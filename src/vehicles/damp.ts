@@ -9,8 +9,14 @@ export interface Eased { x: number; v: number }
 let lastWdt = -1, lastE = 1
 
 export function criticalEase(state: Eased, target: number, time: number, dt: number): number {
-  if (time <= 0) { state.x = target; state.v = 0; return target }
-  if (dt <= 0) return state.x
+  if (!Number.isFinite(target)) {
+    if (!Number.isFinite(state.x)) state.x = 0
+    if (!Number.isFinite(state.v)) state.v = 0
+    return state.x
+  }
+  if (!Number.isFinite(time) || time <= 0) { state.x = target; state.v = 0; return target }
+  if (!Number.isFinite(state.x + state.v)) { state.x = target; state.v = 0; return target }
+  if (!Number.isFinite(dt) || dt <= 0) return state.x
   const x = state.x - target
   if (x === 0 && state.v === 0) return target
   const w = 2 / time, wdt = w * dt

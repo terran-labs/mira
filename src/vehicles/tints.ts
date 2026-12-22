@@ -28,7 +28,7 @@ type Lab = [number, number, number]
 const srgbToLinear = (c: number) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 const linearToSrgb = (c: number) => c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055
 const HEX_BYTE: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
-const clampByte = (c: number) => Math.round(Math.min(1, Math.max(0, linearToSrgb(Math.min(1, Math.max(0, c))))) * 255)
+const clampByte = (c: number) => Number.isFinite(c) ? Math.round(Math.min(1, Math.max(0, linearToSrgb(Math.min(1, Math.max(0, c))))) * 255) : 0
 
 /** #rrggbb to OKLab. */
 export function hexToOklab(hex: string): Lab {
@@ -84,7 +84,7 @@ function prepMixArc(from: string, to: string): MixArc {
 }
 
 function evalMixArc(arc: MixArc, from: string, to: string, t: number): string {
-  if (t <= 0) return from
+  if (!Number.isFinite(t) || t <= 0) return from
   if (t >= 1) return to
   const L = arc.L1 + arc.dL * t, C = arc.C1 + arc.dC * t, h = arc.h1 + arc.dh * t
   return oklabScalarsToHex(L, C * Math.cos(h), C * Math.sin(h))
@@ -96,7 +96,7 @@ function evalMixArc(arc: MixArc, from: string, to: string, t: number): string {
  * its hue means nothing, so the blend borrows the other end's hue rather than swinging.
  */
 export function mixTint(from: string, to: string, t: number): string {
-  if (t <= 0) return from
+  if (!Number.isFinite(t) || t <= 0) return from
   if (t >= 1) return to
   const [L1, a1, b1] = hexToOklab(from), [L2, a2, b2] = hexToOklab(to)
   const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2)
@@ -135,8 +135,9 @@ export class TintTransition {
   /** Ease to `target` over `seconds`, from wherever the colours are now. */
   set(target: TintPair, seconds = TINT_SECONDS): void {
     if (target.body === this.to.body && target.accent === this.to.accent && this.active) return
-    this.from = { ...this.current }; this.to = { ...target }; this.elapsed = 0; this.duration = seconds
-    if (seconds <= 0) {
+    const dur = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+    this.from = { ...this.current }; this.to = { ...target }; this.elapsed = 0; this.duration = dur
+    if (dur <= 0) {
       this.current = { ...target }
       this.bodyArc = null
       this.accentArc = null
@@ -149,7 +150,7 @@ export class TintTransition {
   jump(target: TintPair): void { this.set(target, 0) }
   /** Advance; true when the showing colours changed. */
   update(dt: number): boolean {
-    if (!this.active) return false
+    if (!this.active || !Number.isFinite(dt) || dt <= 0) return false
     this.elapsed = Math.min(this.duration, this.elapsed + dt)
     const t = easeInOut(this.elapsed / this.duration)
     const body = this.bodyArc ? evalMixArc(this.bodyArc, this.from.body, this.to.body, t) : mixTint(this.from.body, this.to.body, t)

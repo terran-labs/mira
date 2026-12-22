@@ -48,6 +48,7 @@ export class WheelRenderSupport {
 
   height(hub: Vector3, treadExtent: number): number {
     const n = this.normal, p = this.point
+    if (!(n.y > 1e-4) || !Number.isFinite(treadExtent + hub.x + hub.y + hub.z)) return hub.y
     return p.y + (treadExtent + n.x * (p.x - hub.x) + n.z * (p.z - hub.z)) / n.y
   }
 }

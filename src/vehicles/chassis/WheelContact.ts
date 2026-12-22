@@ -56,8 +56,8 @@ export function wheelCylinderDimensions(
   halfWidth: number,
   out: { coreHalfHeight: number; coreRadius: number; bevel: number } = { coreHalfHeight: 0, coreRadius: 0, bevel: 0 },
 ): { coreHalfHeight: number; coreRadius: number; bevel: number } {
-  const r = Math.max(0.05, radius)
-  const hw = Math.max(0.03, halfWidth)
+  const r = Number.isFinite(radius) ? Math.max(0.05, radius) : 0.05
+  const hw = Number.isFinite(halfWidth) ? Math.max(0.03, halfWidth) : 0.03
   const bevel = Math.min(hw * 0.35, r * 0.16, 0.08)
   out.coreHalfHeight = Math.max(0.01, hw - bevel)
   out.coreRadius = Math.max(0.02, r - bevel)

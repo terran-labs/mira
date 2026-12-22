@@ -40,7 +40,9 @@ export const DEFAULT_BRUSH: Readonly<BrushTune> = { k: 225, damp: 0.5 }
  * units, for a wheel carrying `share` of the mass.
  */
 export function brushForce(wind: number[], i: number, slip: number, dt: number, share: number, tune: BrushTune = DEFAULT_BRUSH): number {
-  wind[i] += slip * dt
+  if (!(dt > 0 && Number.isFinite(dt)) || !Number.isFinite(slip + share)) return 0
+  const prev = Number.isFinite(wind[i]) ? wind[i] : 0
+  wind[i] = prev + slip * dt
   return -(tune.k * wind[i] + tune.damp / dt * slip) * share
 }
 
@@ -49,6 +51,7 @@ export function brushForce(wind: number[], i: number, slip: number, dt: number, 
  * load), less beyond it. Multiply both forces and both winds by it.
  */
 export function frictionCircle(side: number, along: number, cap: number): number {
+  if (!Number.isFinite(side + along + cap)) return 0
   const asked = Math.hypot(side, along)
   if (!(asked > cap)) return 1
   return asked > 0 && cap > 0 ? cap / asked : 0
@@ -138,12 +141,15 @@ export const DEFAULT_MOTOR: Readonly<MotorTune> = { pull: 1.45, brake: 2.4, topF
  *   power     this wheel's power, force units times m/s
  */
 export function motorForce(throttle: number, vF: number, share: number, g: number, top: number, power: number, tune: MotorTune = DEFAULT_MOTOR): number {
+  if (!Number.isFinite(throttle + vF + share + g + top + power)) return 0
   if (throttle === 0) return -vF * share * tune.coast
   const sign = throttle > 0 ? 1 : -1, speed = vF * sign
   // Rolling the other way: the motor brakes first.
   if (speed < -0.5) return throttle * tune.brake * share * g
   const limit = sign > 0 ? top : top * tune.reverseShare
-  const fade = Math.max(0, Math.min(1, (limit - speed) / (tune.topFade * limit)))
+  if (!(limit > 0)) return 0
+  const fadeDenom = tune.topFade * limit
+  const fade = fadeDenom > 0 ? Math.max(0, Math.min(1, (limit - speed) / fadeDenom)) : (speed < limit ? 1 : 0)
   return throttle * Math.min(tune.pull * share * g, power / Math.max(speed, 1)) * fade
 }
 
@@ -152,9 +158,11 @@ export function motorForce(throttle: number, vF: number, share: number, g: numbe
  * wheel's power into `out` and returns it. `front[i]` marks a front wheel.
  */
 export function torqueSplit(total: number, front: readonly boolean[], bias: number, out: number[]): number[] {
+  const safeTotal = Number.isFinite(total) ? total : 0
+  const safeBias = Number.isFinite(bias) ? bias : 0.5
   const nf = front.filter(Boolean).length, nr = front.length - nf
-  const b = nf === 0 ? 0 : nr === 0 ? 1 : Math.max(0, Math.min(1, bias))
-  for (let i = 0; i < front.length; i++) out[i] = front[i] ? total * b / Math.max(1, nf) : total * (1 - b) / Math.max(1, nr)
+  const b = nf === 0 ? 0 : nr === 0 ? 1 : Math.max(0, Math.min(1, safeBias))
+  for (let i = 0; i < front.length; i++) out[i] = front[i] ? safeTotal * b / Math.max(1, nf) : safeTotal * (1 - b) / Math.max(1, nr)
   out.length = front.length
   return out
 }
@@ -557,13 +565,19 @@ export interface ShoulderOut {
  */
 export function shoulderCatch(c: ShoulderContact, tune: ShoulderTune = DEFAULT_SHOULDER, motor: MotorTune = DEFAULT_MOTOR, out: ShoulderOut = { normal: 0, drive: 0 }): ShoulderOut {
   out.normal = 0; out.drive = 0
-  if (!(c.depth > 0) || !(c.share > 0)) return out
+  if (
+    !(c.depth > 0 && Number.isFinite(c.depth)) ||
+    !(c.share > 0 && Number.isFinite(c.share)) ||
+    !(c.g > 0 && Number.isFinite(c.g)) ||
+    !(tune.compression > 0 && Number.isFinite(tune.compression))
+  ) return out
   const k = c.share * c.g / tune.compression
   const damper = 2 * tune.damping * Math.sqrt(k * c.share)
   const vN = Number.isFinite(c.vN) ? c.vN : 0
+  const grip = Number.isFinite(c.grip) ? Math.max(0, c.grip) : 0
   out.normal = Math.max(0, Math.min(k * c.depth - damper * vN, c.share * c.g * tune.loadMax))
   const t = Math.max(-1, Math.min(1, Number.isFinite(c.throttle) ? c.throttle : 0))
-  out.drive = Math.min(Math.abs(t) * motor.pull * c.share * c.g, Math.max(0, c.grip) * out.normal)
+  out.drive = Math.min(Math.abs(t) * motor.pull * c.share * c.g, grip * out.normal)
   return out
 }
 
@@ -617,7 +631,7 @@ export interface RollAssistInput {
  * Returns the angular acceleration toward upright, rad/s^2, never negative. Updates `state`.
  */
 export function rollAssist(state: RollAssistState, input: RollAssistInput, dt: number, tune: RollAssistTune = DEFAULT_ROLL_ASSIST): number {
-  if (!(dt > 0)) return 0
+  if (!(dt > 0 && Number.isFinite(dt))) return 0
   const into = Math.max(0, Math.min(1, Number.isFinite(input.into) ? input.into : 0))
   const rev = Math.max(0, Math.min(1, Math.abs(Number.isFinite(input.throttle) ? input.throttle : 0)))
   const upY = Number.isFinite(input.upY) ? input.upY : 1
@@ -687,7 +701,7 @@ export interface PitchRockInput {
  * Returns the angular acceleration toward level, rad/s^2, never negative. Updates `state`.
  */
 export function pitchRockAssist(state: RollAssistState, input: PitchRockInput, dt: number, tune: PitchRockTune = DEFAULT_PITCH_ROCK): number {
-  if (!(dt > 0)) return 0
+  if (!(dt > 0 && Number.isFinite(dt))) return 0
   const rev = Math.max(0, Math.min(1, Math.abs(Number.isFinite(input.throttle) ? input.throttle : 0)))
   const pitchSin = Number.isFinite(input.pitchSin) ? Math.max(0, Math.min(1, input.pitchSin)) : 0
   const asking = input.engaged && rev > 0 && pitchSin > tune.fadeTo

@@ -94,9 +94,11 @@ export interface WaterKnown {
   kinematic?: boolean
 }
 export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,kind:string,dt:number, radius=0,centre?:THREE.Vector3,bulk=1,known?:WaterKnown):void {
+ if(!(dt>0&&Number.isFinite(dt)))return
  const liquidKindAt = terrain.liquidKindAt, liquidHeightAt = terrain.liquidHeightAt
  if(!liquidKindAt || !liquidHeightAt || (known?.kinematic ?? body.isKinematic()))return
  const p=centre??known?.pos??body.translation()
+ if(!Number.isFinite(p.x+p.y+p.z)||!Number.isFinite(bulk))return
  let rxX=0,rxY=0,rxZ=0,rzX=0,rzY=0,rzZ=0
  if(!radius){
   const r=known?.rot??body.rotation()
@@ -125,15 +127,18 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const fraction=rawFrac>1?1:rawFrac
   if(!wetInit){
    wetInit=true
-   const profile=waterProfileOf(kind)
-   const mass=known?.mass??body.mass(),g=-world.gravity.y,share=mass/n
+   const mass=known?.mass??body.mass(),g=-world.gravity.y
+   if(!(mass>0&&Number.isFinite(mass))||!Number.isFinite(g))return
+   const share=mass/n
    buoyCoeff=buoyancyOf(kind);buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
    maxDrag=.8/Math.max(dt,.001);linDrag=waterLinearDrag.value;quadDrag=waterQuadraticDrag.value
   }
   flow.x=0;flow.z=0
   if(liquidFlowAt) liquidFlowAt.call(terrain,px,pz,flow)
+  const fxFlow=Number.isFinite(flow.x)?flow.x:0,fzFlow=Number.isFinite(flow.z)?flow.z:0
   // The surface's own rise and fall: its waves, and the sea gliding to a new level (terrain).
-  const surfaceSpeed=kind==='jet' && fraction===1 ? 0 : (liquidVerticalSpeedAt ? liquidVerticalSpeedAt.call(terrain,px,pz) : 0)
+  const rawSurfaceSpeed=kind==='jet' && fraction===1 ? 0 : (liquidVerticalSpeedAt ? liquidVerticalSpeedAt.call(terrain,px,pz) : 0)
+  const surfaceSpeed=Number.isFinite(rawSurfaceSpeed)?rawSurfaceSpeed:0
   // Sample the actual surface, including shoaling and geometric waves only (skip when buoyancy is 0).
   if (buoyCoeff !== 0) {
     const hx=liquidHeightAt.call(terrain,px+.25,pz)
@@ -145,9 +150,9 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   }
   if(!ang){if(!lin)lin=body.linvel();ang=body.angvel();com=body.worldCom()}
   const rx=px-com!.x,ry=py-com!.y,rz=pz-com!.z
-  const vx=lin!.x+(ang!.y*rz-ang!.z*ry)-flow.x
+  const vx=lin!.x+(ang!.y*rz-ang!.z*ry)-fxFlow
   const vy=lin!.y+(ang!.z*rx-ang!.x*rz)-surfaceSpeed
-  const vz=lin!.z+(ang!.x*ry-ang!.y*rx)-flow.z
+  const vz=lin!.z+(ang!.x*ry-ang!.y*rx)-fzFlow
   const speed = quadDrag > 0 ? Math.sqrt(vx*vx+vy*vy+vz*vz) : 0
   // F/m = -(linear + quadratic |v|) v. Limit only the numerical decay per step.
   const drag=Math.min(maxDrag,linDrag+quadDrag*speed)*fraction*bulkShare
@@ -164,10 +169,10 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   netFx+=fx;netFy+=fy;netFz+=fz
   netTx+=ry*fz-rz*fy;netTy+=rz*fx-rx*fz;netTz+=rx*fy-ry*fx
  }
- if(hasForce){
+ if(hasForce&&Number.isFinite(netFx+netFy+netFz)){
   buoyForce.x=netFx;buoyForce.y=netFy;buoyForce.z=netFz
   body.addForce(buoyForce,true)
-  if(netTx!==0||netTy!==0||netTz!==0){
+  if((netTx!==0||netTy!==0||netTz!==0)&&Number.isFinite(netTx+netTy+netTz)){
    buoyTorque.x=netTx;buoyTorque.y=netTy;buoyTorque.z=netTz
    body.addTorque(buoyTorque,true)
   }

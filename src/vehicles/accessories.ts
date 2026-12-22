@@ -139,7 +139,8 @@ export const COLD_GAS: Accessory = {
   title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air: Space nose boost, Shift belly lift, W / S pitch, A / D yaw, Q / E roll. The ring is the tank, refilling when nothing fires.',
   read(vehicle, input, out) {
     const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
-    const tank = Math.max(0, Math.min(1, vehicle.thrusterFuel ?? 1))
+    const rawFuel = vehicle.thrusterFuel
+    const tank = typeof rawFuel === 'number' && Number.isFinite(rawFuel) ? Math.max(0, Math.min(1, rawFuel)) : 1
     const fuel = Math.round(tank * 100)
     out.on = active
     out.value = active ? 'Firing' : fuel >= 100 ? 'Ready' : `${fuel}%`
