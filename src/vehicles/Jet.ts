@@ -1095,7 +1095,7 @@ export class Jet extends Vehicle {
     this.model.plume.setWater(this.terrain, dt)
   }
   /** The existing gear batch and plume can be submitted even when gameplay hides them. */
-  drawCoveredGear(deploy: boolean, draw: () => void): void {
+  drawCoveredLandingGear(deploy: boolean, draw: () => void): void {
     const near = this.model.near
     const gear = near.gear, plume = this.model.plume.mesh
     const bodyVisible = near.object.visible, gearVisible = gear.visible, plumeVisible = plume.visible

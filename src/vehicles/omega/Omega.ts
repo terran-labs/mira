@@ -422,7 +422,7 @@ export class Omega extends Vehicle {
     this.object.add(this.gear.object)
     this.linkage = build.gear === 'tracks' ? null : new OmegaLinkage(n)
     if (this.linkage) this.object.add(this.linkage.object)
-    // A spare of each other running gear, hidden, for the covered warm-up (drawCoveredGear): after
+    // A spare of each other running gear, hidden, for the covered warm-up (drawCoveredRunningGear): after
     // it, changing build compiles nothing. Not for a gear only lab builds use (Tracks, #482) outside
     // the Solar Laboratory: no one can drive it there, and its 70 KB track shader was compiled on
     // every cold entry for nothing.
@@ -622,7 +622,7 @@ export class Omega extends Vehicle {
    * Draw with every roof panel in place, the driver showing and every build's running gear
    * out, for a covered warm-up: after it, taking the roof off or changing build compiles nothing.
    */
-  drawCoveredGear(draw: () => void): void {
+  drawCoveredRunningGear(draw: () => void): void {
     const restore = this.craft.exposeAllForWarm()
     for (const spare of this.spares) spare.object.visible = true
     try { draw() } finally {

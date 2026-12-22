@@ -249,7 +249,7 @@ describe('the Omega\'s sky roof', () => {
     h.step(v, 150)
     v.update(0.02, 1)
     let seen = 0
-    v.drawCoveredGear(() => { seen = v.craft.roof.panels.filter(panel => panel.visible).length })
+    v.drawCoveredRunningGear(() => { seen = v.craft.roof.panels.filter(panel => panel.visible).length })
     expect(seen).toBe(4)
     expect(v.craft.roof.panels.every(panel => !panel.visible)).toBe(true)
   })
@@ -445,7 +445,7 @@ describe('the Omega\'s looks', () => {
     const gears = () => { const out = new Set<string>(); v.object.traverse(o => { if (o.name.startsWith('omega-') && ['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); return [...out].sort() }
     expect(gears()).toEqual([`omega-${v.build.gear}`])
     let during: string[] = []
-    v.drawCoveredGear(() => { during = gears() })
+    v.drawCoveredRunningGear(() => { during = gears() })
     // Every build a player can pick; the lab-only Tracks (#482) only where it is the build.
     expect(during).toEqual(v.build.labOnly ? ['omega-offroad', 'omega-road', 'omega-tracks'] : ['omega-offroad', 'omega-road'])
     expect(gears()).toEqual([`omega-${v.build.gear}`])
@@ -457,7 +457,7 @@ describe('the Omega\'s looks', () => {
     try {
       const { v } = truck(0)
       let during: string[] = []
-      v.drawCoveredGear(() => { const out = new Set<string>(); v.object.traverse(o => { if (['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); during = [...out].sort() })
+      v.drawCoveredRunningGear(() => { const out = new Set<string>(); v.object.traverse(o => { if (['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); during = [...out].sort() })
       expect(during).toEqual(['omega-offroad', 'omega-road', 'omega-tracks'])
     } finally {
       if (had) Object.defineProperty(globalThis, 'location', had)
