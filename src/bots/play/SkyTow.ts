@@ -6,7 +6,7 @@
  * Host only, ticked from HostBanter alongside PlayDirector and GrappleRideDirector.
  */
 import { isBotId } from '../../../shared/protocol'
-import { wrapDistance } from '../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BotBrain, BotTerrain } from '../BotBrain'
@@ -66,6 +66,8 @@ interface ActiveSkyTow {
   readonly hoisterId: number
   readonly targetId: number
   readonly target: Vehicle
+  readonly hoisterTeleportSeq: number
+  readonly targetTeleportSeq: number
   readonly gear: TowGear
   readonly pilot: Pilot
   readonly holdS: number
@@ -106,6 +108,7 @@ export class SkyTowDirector {
   /** Ticked every host sample (~0.5 s). */
   update(): void {
     const now = this.hooks.now()
+    if (!Number.isFinite(now)) return
     if (!botsSkyTow.value || !this.hooks.explore()) {
       this.endActive(now)
       return
@@ -191,6 +194,8 @@ export class SkyTowDirector {
       hoisterId: hoister.id,
       targetId: target.id,
       target: target.vehicle,
+      hoisterTeleportSeq: hoister.vehicle.teleportSeq ?? 0,
+      targetTeleportSeq: target.vehicle.teleportSeq ?? 0,
       gear,
       pilot,
       holdS,
@@ -227,7 +232,10 @@ export class SkyTowDirector {
     const invalid =
       !hoister.vehicle.body.isValid() ||
       !target.vehicle.body.isValid() ||
+      hoister.vehicle.zorbed ||
       target.vehicle.zorbed ||
+      (hoister.vehicle.teleportSeq ?? 0) !== tow.hoisterTeleportSeq ||
+      (target.vehicle.teleportSeq ?? 0) !== tow.targetTeleportSeq ||
       hoister.brain.directive !== tow.directive ||
       this.hooks.rescuing(tow.hoisterId) ||
       this.hooks.rescuing(tow.targetId)
@@ -267,14 +275,26 @@ export class SkyTowDirector {
   }
 
   private stepTow(tow: ActiveSkyTow, hoister: Vehicle, dt: number, input: InputState): boolean {
-    if (this.activeTow !== tow || !botsSkyTow.value || !this.hooks.explore() || !hoister.body.isValid() || !tow.target.body.isValid()) {
+    if (
+      this.activeTow !== tow ||
+      !botsSkyTow.value ||
+      !this.hooks.explore() ||
+      !hoister.body.isValid() ||
+      !tow.target.body.isValid() ||
+      hoister.zorbed ||
+      tow.target.zorbed ||
+      (hoister.teleportSeq ?? 0) !== tow.hoisterTeleportSeq ||
+      (tow.target.teleportSeq ?? 0) !== tow.targetTeleportSeq
+    ) {
       tow.gear.release(tow.target)
       tow.phase = 'done'
       return false
     }
-    tow.elapsed += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    tow.elapsed += safeDt
     const hp = hoister.body.translation()
     const tp = tow.target.body.translation()
+    const wrap = this.hooks.terrain.wrapSize
     const goal = this.goal
     goal.stopWithin = undefined
     goal.noReverse = false
@@ -284,8 +304,8 @@ export class SkyTowDirector {
     goal.tow = tow.phase === 'hoist'
 
     if (tow.phase === 'approach' || tow.phase === 'hook') {
-      goal.x = tp.x
-      goal.z = tp.z
+      goal.x = wrap ? nearestImage(tp.x, hp.x, wrap) : tp.x
+      goal.z = wrap ? nearestImage(tp.z, hp.z, wrap) : tp.z
       goal.speed = tow.phase === 'hook' ? 8 : 24
       goal.altitude = 16
     } else if (tow.phase === 'hoist') {
@@ -297,7 +317,7 @@ export class SkyTowDirector {
       goal.speed = 18
       goal.altitude = 45
     }
-    tow.pilot.drive(goal, input, dt)
+    tow.pilot.drive(goal, input, safeDt)
     return true
   }
 

@@ -161,11 +161,12 @@ export class Daydream implements System {
   }
 
   update(dt: number): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const input = this.game.input
     const limit = daydreamSeconds.value
     const allowed = this.manual || limit > 0
     if (
-      input.suspended || !this.pilot || !allowed || this.player.detached
+      input.suspended || input.typing || !this.pilot || !allowed || this.player.detached
       || this.blocked?.() || (typeof document !== 'undefined' && document.hidden)
       || !this.player.body.isValid()
     ) {
@@ -187,7 +188,7 @@ export class Daydream implements System {
       if (this.active) this.release()
       return
     }
-    this.idleFor += dt
+    this.idleFor += safeDt
     if (!this.active && limit > 0 && this.idleFor >= limit) this.engage()
     // Every frame while daydreaming, so the text node is edited in place and only when the caption
     // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
@@ -202,9 +203,10 @@ export class Daydream implements System {
 
   fixedUpdate(dt: number): void {
     if (!this.active || !this.mind) return
-    // Physics runs before update. A pause or gamepad input must win on this step too.
-    if (!(this.manual || daydreamSeconds.value > 0) || this.game.input.suspended || this.blocked?.() || (typeof document !== 'undefined' && document.hidden) || this.gamepadBusy()) { this.noteActivity(); return }
-    this.mind.step(dt, this.auto)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    // Physics runs before update. A pause, chat typing, or gamepad input must win on this step too.
+    if (!(this.manual || daydreamSeconds.value > 0) || this.game.input.suspended || this.game.input.typing || this.blocked?.() || (typeof document !== 'undefined' && document.hidden) || !this.player.body.isValid() || this.gamepadBusy()) { this.noteActivity(); return }
+    this.mind.step(safeDt, this.auto)
     this.write(this.auto.x, this.auto.y, this.auto.z, this.auto.w, this.auto.brakes, this.auto.special)
   }
 
@@ -256,11 +258,15 @@ export class Daydream implements System {
    * steps of this frame already see it.
    */
   private write(x: number, y: number, z: number, w: number, brakes: boolean, special: boolean): void {
+    const sx = Number.isFinite(x) ? x : 0
+    const sy = Number.isFinite(y) ? y : 0
+    const sz = Number.isFinite(z) ? z : 0
+    const sw = Number.isFinite(w) ? w : 0
     const { state, external } = this.game.input
-    state.x = x; state.y = y; state.z = z; state.w = w
+    state.x = sx; state.y = sy; state.z = sz; state.w = sw
     state.brakes = brakes; state.fire = false; state.special = special
     if (external) {
-      external.x = x; external.y = y; external.z = z; external.w = w
+      external.x = sx; external.y = sy; external.z = sz; external.w = sw
       external.brakes = brakes; external.fire = false
     }
   }

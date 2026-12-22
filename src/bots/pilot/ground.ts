@@ -3,6 +3,7 @@
  * the tank. It holds a speed, slows into corners, comes to rest when asked, and backs out
  * when it stops making progress. It never touches the rigid body; it only writes controls.
  */
+import { wrapDelta } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
@@ -41,19 +42,27 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
     profile: GROUND_PROFILE,
     reset() { status.stuckFor = 0; checkTime = reverseTime = brakeTime = 0; lastX = lastZ = NaN; steer = throttle = 0; braking = false; air?.reset() },
     drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
+      if (!Number.isFinite(dt) || dt < 0) dt = 0
       const pose = goal.pose
       const here = pose ? pose.pos : vehicle.body.translation()
       const r = pose ? pose.rot : vehicle.body.rotation()
       const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+      input.x = input.y = input.z = input.w = 0
+      input.brakes = input.fire = false
+      input.special = Boolean(goal.special)
+      if (!Number.isFinite(here.x + here.y + here.z + qx + qy + qz + qw) || !Number.isFinite(goal.x + goal.z + goal.speed)) {
+        input.brakes = true
+        return status
+      }
       const upY = 1 - 2 * (qx * qx + qz * qz)
-      const dx = goal.x - here.x, dz = goal.z - here.z, distSq = dx * dx + dz * dz
+      const wrap = terrain?.wrapSize
+      const dx = wrap ? wrapDelta(here.x, goal.x, wrap) : goal.x - here.x
+      const dz = wrap ? wrapDelta(here.z, goal.z, wrap) : goal.z - here.z
+      const distSq = dx * dx + dz * dz
       const arrived = goal.stopWithin !== undefined && distSq <= goal.stopWithin * goal.stopWithin
       const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
       status.flipped = upY < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
-      input.x = input.y = input.z = input.w = 0
-      input.brakes = input.fire = false
-      input.special = Boolean(goal.special)
       if (Number.isNaN(lastX)) { lastX = here.x; lastZ = here.z }
 
       if (!status.airborne) {
@@ -134,6 +143,7 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
       if (status.airborne) { input.y = throttle = 0.3; input.x = steer = approach(steer, 0, 2 * dt); return status }
 
       const v = pose ? pose.linvel : vehicle.body.linvel()
+      if (!Number.isFinite(v.x + v.y + v.z)) { input.brakes = true; return status }
       const flatSq = fwdX * fwdX + fwdZ * fwdZ
       const flat = flatSq > 0 ? Math.sqrt(flatSq) : 1
       const invFlat = 1 / flat

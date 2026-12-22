@@ -77,7 +77,7 @@ export class BotGearController {
   }
   step(dt: number, target: Vehicle | null, input: InputState, mayFire: boolean, mayDrive: boolean) {
     if (!this.hooks) return
-    dt = Math.max(0, Math.min(dt, 0.1))
+    dt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0
     this.wait = Math.max(0, this.wait - dt)
     if (!this.vehicle.body.isValid()) { this.cancel(); return }
     this.rotation.copy(this.vehicle.state.rotation())

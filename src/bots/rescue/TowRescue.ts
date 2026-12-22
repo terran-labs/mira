@@ -17,6 +17,7 @@
  * effect the same pull would have if the hook sat on its roof (see `rightingTorque`).
  */
 import { Vector3 } from 'three/webgpu'
+import { wrapDelta } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { DriveGoal, Navigator, NavPoint, Pilot } from '../pilot/types'
@@ -110,6 +111,8 @@ export class TowRescue {
   private routeIdx = 0
   private waypoint: NavPoint | null = null
   private waypointTime = 0
+  private readonly stuckTeleportSeq: number
+  private readonly rescuerTeleportSeq: number
 
   constructor(
     readonly rescuer: Vehicle,
@@ -122,9 +125,21 @@ export class TowRescue {
     this.pull = { ...options.pull }
     this.anchorDistance = this.baseDistance = options.anchor ?? (options.kind === 'wedged' ? 11 : 16)
     this.maxAttempts = options.attempts ?? 3
+    this.stuckTeleportSeq = stuck.teleportSeq ?? 0
+    this.rescuerTeleportSeq = rescuer.teleportSeq ?? 0
     const p = stuck.body.translation()
     this.start.set(p.x, p.y, p.z)
     this.anchorDistance = this.inSight(this.anchorDistance)
+  }
+
+  private deltaX(fromX: number, toX: number): number {
+    const w = this.terrain.wrapSize
+    return w ? wrapDelta(fromX, toX, w) : toX - fromX
+  }
+
+  private deltaZ(fromZ: number, toZ: number): number {
+    const w = this.terrain.wrapSize
+    return w ? wrapDelta(fromZ, toZ, w) : toZ - fromZ
   }
 
   get finished(): boolean { return this.phase === 'done' || this.phase === 'failed' }
@@ -153,23 +168,35 @@ export class TowRescue {
     const fx = -2 * (q.x * q.z + q.w * q.y)
     const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
     const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
-    const towards = fx * (r.x - s.x) + fz * (r.z - s.z)
+    const towards = fx * this.deltaX(s.x, r.x) + fz * this.deltaZ(s.z, r.z)
     input.y = towards >= 0 ? 1 : -1
   }
 
   /** One physics step. Writes the rescuer's controls into `input`. */
   step(dt: number, input: InputState): TowPhase {
     if (this.finished) return this.phase
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     this.elapsed += dt
     this.inPhase += dt
-    if (!this.rescuer.body.isValid() || !this.stuck.body.isValid()) { this.gear.release(this.stuck); return this.set('failed') }
+    if (
+      !this.rescuer.body.isValid() ||
+      !this.stuck.body.isValid() ||
+      this.rescuer.zorbed ||
+      this.stuck.zorbed ||
+      (this.stuck.teleportSeq ?? 0) !== this.stuckTeleportSeq ||
+      (this.rescuer.teleportSeq ?? 0) !== this.rescuerTeleportSeq
+    ) {
+      this.gear.release(this.stuck)
+      return this.set('failed')
+    }
     // Freed on its own (it self-righted, or another rescuer did it): stand down.
     if (this.phase !== 'tow' && this.phase !== 'ease' && this.free(dt)) { this.gear.release(this.stuck); return this.set('done') }
     const here = this.rescuer.body.translation()
     switch (this.phase) {
       case 'approach': {
         const a = this.anchorInto(this.anchorPt)
-        const adx = a.x - here.x, adz = a.z - here.z
+        const adx = this.deltaX(here.x, a.x), adz = this.deltaZ(here.z, a.z)
+        a.x = here.x + adx; a.z = here.z + adz
         const dSq = adx * adx + adz * adz
         // Far off, the planner's route (it sees cliffs and seas, not narrow notches); close in,
         // a straight drive if the ground on the way is level and dry, or round by the nearest
@@ -194,7 +221,7 @@ export class TowRescue {
           this.pulled = true
           this.freedFor = 0; this.checkAt = 0; this.pullUntil = 0
           const s0 = this.stuck.body.translation()
-          this.checkAlong = (s0.x - this.start.x) * this.pull.x + (s0.z - this.start.z) * this.pull.z
+          this.checkAlong = this.deltaX(this.start.x, s0.x) * this.pull.x + this.deltaZ(this.start.z, s0.z) * this.pull.z
           return this.set('tow')
         }
         // Do not reel while the hook is still flying or anchored to a missed ground obstacle (#693).
@@ -212,7 +239,7 @@ export class TowRescue {
         // back into the hole. Reel while the cord is long; once it is short, hold the line
         // and let driving away take up the strain.
         const s = this.stuck.body.translation()
-        const sdx = s.x - here.x, sdy = s.y - here.y, sdz = s.z - here.z
+        const sdx = this.deltaX(here.x, s.x), sdy = s.y - here.y, sdz = this.deltaZ(here.z, s.z)
         const spanSq = sdx * sdx + sdy * sdy + sdz * sdz
         // Wheels near water: never reel. The grapple pulls the rescuer as hard as the stuck one,
         // and a buggy dragged into the shallows helps nobody. Hold the line and drive instead.
@@ -224,13 +251,14 @@ export class TowRescue {
         }
         if (doReel) this.gear.reel(this.stuck); else this.gear.hold(this.stuck)
         const a = this.anchorInto(this.anchorPt)
+        a.x = here.x + this.deltaX(here.x, a.x); a.z = here.z + this.deltaZ(here.z, a.z)
         if (this.rescuer.kind === 'hovercraft') this.drive(input, dt, a.x + this.pull.x * 40, a.z + this.pull.z * 40, 24, undefined, true)
         else this.drive(input, dt, a.x + this.pull.x * 30, a.z + this.pull.z * 30, 6)
         if (this.options.kind === 'flipped') this.rightingTorque(dt)
         if (this.free(dt)) { this.gear.release(this.stuck); return this.set('ease') }
         // Keep pulling while it is coming: every few seconds of real progress along the pull
         // line buys another pull, up to a ceiling. A slow drag out of deep water is not a failure.
-        const along = (s.x - this.start.x) * this.pull.x + (s.z - this.start.z) * this.pull.z
+        const along = this.deltaX(this.start.x, s.x) * this.pull.x + this.deltaZ(this.start.z, s.z) * this.pull.z
         if (this.inPhase - this.checkAt > PROGRESS_S) {
           if (along - this.checkAlong > PROGRESS_M && this.inPhase < PULL_MAX_S) this.pullUntil = this.inPhase + PULL_S
           this.checkAt = this.inPhase; this.checkAlong = along
@@ -265,12 +293,13 @@ export class TowRescue {
     }
     if (this.clear(here, a)) return a
     const s = this.stuck.body.translation()
+    const sx = here.x + this.deltaX(here.x, s.x), sz = here.z + this.deltaZ(here.z, s.z)
     let hasBest = false, cost = Infinity
     const cand = this.candPt
     for (let ri = 0; ri < CHOOSE_REACHES.length; ri++) {
       const reach = CHOOSE_REACHES[ri]
       for (let k = 0; k < 8; k++) {
-        const wx = s.x + RING8_COS[k] * reach, wz = s.z + RING8_SIN[k] * reach
+        const wx = sx + RING8_COS[k] * reach, wz = sz + RING8_SIN[k] * reach
         const dx1 = wx - here.x, dz1 = wz - here.z, dx2 = a.x - wx, dz2 = a.z - wz
         const c = Math.sqrt(dx1 * dx1 + dz1 * dz1) + Math.sqrt(dx2 * dx2 + dz2 * dz2)
         if (c < cost && this.level(wx, wz)) {
@@ -355,7 +384,7 @@ export class TowRescue {
     const liquid = this.terrain.liquidHeightAt?.(p.x, p.z)
     // Free of the water once it is shallower than 30 cm: a vehicle can drive out of that itself.
     const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(p.x, p.z) < liquid - 0.3
-    const mdx = p.x - this.start.x, mdz = p.z - this.start.z
+    const mdx = this.deltaX(this.start.x, p.x), mdz = this.deltaZ(this.start.z, p.z)
     const ok = upY > 0.75 && !wet && (this.options.kind === 'flipped' ? true : mdx * mdx + mdz * mdz > 12.25)
     this.freedFor = ok ? this.freedFor + dt : 0
     return this.freedFor > 0.5
@@ -387,20 +416,21 @@ export class TowRescue {
    * bot), and stops once upright (`uy >= 0.75`) so the vehicle settles onto its wheels.
    */
   private rightingTorque(dt: number): void {
+    if (!(dt > 0) || !Number.isFinite(dt)) return
     const q = this.stuck.body.rotation()
     const uy = 1 - 2 * (q.x * q.x + q.z * q.z)
     if (uy >= 0.75) return
     const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
-    let dx = r.x - s.x, dy = r.y - s.y, dz = r.z - s.z
+    let dx = this.deltaX(s.x, r.x), dy = r.y - s.y, dz = this.deltaZ(s.z, r.z)
     const lenSq = dx * dx + dy * dy + dz * dz
-    if (lenSq > 0) {
-      const invLen = 1 / Math.sqrt(lenSq)
-      dx *= invLen; dy *= invLen; dz *= invLen
-    }
+    if (!Number.isFinite(lenSq) || lenSq <= 0) return
+    const invLen = 1 / Math.sqrt(lenSq)
+    dx *= invLen; dy *= invLen; dz *= invLen
     // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
     // Hitch offset sits at the top of the capsized hull (+Y world, opposite ground contact) so
     // torque = (0, HITCH_UP, 0) x d rolls the top toward the rescuer with ground friction.
     const forceDt = this.stuck.body.mass() * 19.62 * dt
+    if (!Number.isFinite(forceDt)) return
     const imp = this.torqueOut
     imp.x = HITCH_UP * dz * forceDt
     imp.y = 0

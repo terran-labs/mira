@@ -1,5 +1,5 @@
 import type { RaceState, RaceUpdate } from '../../shared/protocol'
-import { nearestImage, wrapCoord } from '../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Terrain } from '../world/Terrain'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Navigator } from './pilot/types'
@@ -33,7 +33,7 @@ export class BotRaces {
   private endsAt = 0
   private nextAt = 0
   private serial = 0
-  private readonly previous = new Map<number, { x: number; y: number; z: number }>()
+  private readonly previous = new Map<number, { x: number; y: number; z: number; teleportSeq: number }>()
   private readonly candidateById = new Map<number, BotRaceCandidate>()
   constructor(private readonly terrain: Terrain, private readonly navigator: Navigator, private readonly places: () => readonly PointOfInterest[]) {}
   setHooks(hooks: BotRaceHooks | null) {
@@ -145,12 +145,16 @@ export class BotRaces {
       const p = participants[i]
       if (p.status !== 'racing') continue
       const c = byId.get(p.id)!, raw = c.vehicle.body.translation()
+      if (!Number.isFinite(raw.x + raw.y + raw.z)) continue
       const hx = w ? nearestImage(raw.x, goal.x, w) : raw.x, hy = raw.y, hz = w ? nearestImage(raw.z, goal.z, w) : raw.z
+      const seq = c.vehicle.teleportSeq ?? 0
       const prev = this.previous.get(p.id)
       const ox0 = prev ? prev.x : hx, oy0 = prev ? prev.y : hy, oz0 = prev ? prev.z : hz
-      if (prev) { prev.x = hx; prev.y = hy; prev.z = hz }
-      else this.previous.set(p.id, { x: hx, y: hy, z: hz })
-      // A recovery teleport cannot win. The next ordinary step may cross the finish.
+      const teleported = prev !== undefined && prev.teleportSeq !== seq
+      if (prev) { prev.x = hx; prev.y = hy; prev.z = hz; prev.teleportSeq = seq }
+      else this.previous.set(p.id, { x: hx, y: hy, z: hz, teleportSeq: seq })
+      // A recovery or portal teleport cannot win. The next ordinary step may cross the finish.
+      if (teleported) continue
       const dx = hx - ox0, dy = hy - oy0, dz = hz - oz0
       if (dx * dx + dy * dy + dz * dz > 225) continue
       const length2 = dx * dx + dz * dz
@@ -232,22 +236,25 @@ export class BotRaces {
       }
       if (!safe || !this.navigator.passable(cx, cz, GROUND_PROFILE)) continue
       const eligible: BotRaceCandidate[] = []
+      const dest = { x: cx, z: cz }
       for (let ci = 0; ci < nearby.length; ci++) {
         const c = nearby[ci]
         const p = c.vehicle.body.translation()
         const start = { x: w ? wrapCoord(p.x, w) : p.x, z: w ? wrapCoord(p.z, w) : p.z }
-        const route = this.navigator.route(start, place, GROUND_PROFILE)
+        const route = this.navigator.route(start, dest, GROUND_PROFILE)
         if (!route?.reached || !route.points.length) continue
         const pts = route.points
         let length = 0
         for (let k = 1; k < pts.length; k++) {
-          const rdx = pts[k].x - pts[k - 1].x, rdz = pts[k].z - pts[k - 1].z
+          const rdx = w ? wrapDelta(pts[k - 1].x, pts[k].x, w) : pts[k].x - pts[k - 1].x
+          const rdz = w ? wrapDelta(pts[k - 1].z, pts[k].z, w) : pts[k].z - pts[k - 1].z
           length += Math.sqrt(rdx * rdx + rdz * rdz)
         }
         // The grid may route the long way round a seam. Do not announce a two-minute race
         // that requires circumnavigating the planet; use only routes the planner can deliver.
         const last = pts[pts.length - 1]
-        const ex = last.x - place.x, ez = last.z - place.z
+        const ex = w ? wrapDelta(cx, last.x, w) : last.x - cx
+        const ez = w ? wrapDelta(cz, last.z, w) : last.z - cz
         if (length <= 500 && ex * ex + ez * ez < 144) eligible.push(c)
       }
       if (!eligible.includes(human) || eligible.length < 2) continue

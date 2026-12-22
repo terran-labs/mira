@@ -125,6 +125,7 @@ export class DuckFollower {
     knownVel?: { x: number; y: number; z: number },
     knownOwnSpeed?: number,
   ): DuckAim {
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const leader = this.leader!
     const v = knownVel ?? leader.state.linvel(), q = leader.state.rotation()
     // The leader's nose: three's (0, 0, -1) turned by its rotation, flattened.

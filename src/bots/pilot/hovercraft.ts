@@ -17,6 +17,7 @@
  * stuckFor so the mind can choose another route.
  */
 import * as THREE from 'three/webgpu'
+import { wrapDelta } from '../../../shared/wrap'
 import { hoverSubMode } from '../../../shared/previewParams'
 import type { InputState } from '../../core/Input'
 import type { RAPIER } from '../../core/physics'
@@ -98,6 +99,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?
   }
 
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const tune = hovercraftPilotTuning
     const body = vehicle.body
     const pose = goal.pose
@@ -105,6 +107,16 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?
     const v = pose ? pose.linvel : body.linvel()
     const r = pose ? pose.rot : body.rotation()
     const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    let subLatch = vehicle.input.special
+    input.special = false; input.fire = false; input.z = 0; input.w = 0
+    input.x = 0; input.y = 0; input.brakes = false
+    if (
+      !Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + qx + qy + qz + qw) ||
+      !Number.isFinite(goal.x + goal.z + goal.speed)
+    ) {
+      input.brakes = true
+      return status
+    }
     const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
     const upY = 1 - 2 * (qx * qx + qz * qz)
     const fLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
@@ -113,9 +125,6 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?
     const vx = v.x, vz = v.z
     const speedSq = vx * vx + vz * vz
     const speedNow = speedSq > 0 ? Math.sqrt(speedSq) : 0
-    let subLatch = vehicle.input.special
-    input.special = false; input.fire = false; input.z = 0; input.w = 0
-    input.x = 0; input.y = 0; input.brakes = false
 
     status.flipped = upY < .3
     status.airborne = vehicle.wheelsGrounded === 0
@@ -126,14 +135,17 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?
       return status
     }
 
-    const dx = goal.x - p.x, dz = goal.z - p.z
+    const wrap = terrain.wrapSize
+    const dx = wrap ? wrapDelta(p.x, goal.x, wrap) : goal.x - p.x
+    const dz = wrap ? wrapDelta(p.z, goal.z, wrap) : goal.z - p.z
     const distSq = dx * dx + dz * dz
     const dist = distSq > 0 ? Math.sqrt(distSq) : 0
     const invDist = dist > 1e-3 ? 1 / dist : 0
     const ux = invDist > 0 ? dx * invDist : fx, uz = invDist > 0 ? dz * invDist : fz
 
     // Progress bookkeeping first: the back off below depends on it.
-    const gdx = goal.x - goalX, gdz = goal.z - goalZ
+    const gdx = wrap && Number.isFinite(goalX) ? wrapDelta(goalX, goal.x, wrap) : goal.x - goalX
+    const gdz = wrap && Number.isFinite(goalZ) ? wrapDelta(goalZ, goal.z, wrap) : goal.z - goalZ
     if (!(gdx * gdx + gdz * gdz <= 25)) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0; holding = false; tryBest = dist; tryTime = 0; backOff = 0 }
     const stop = goal.stopWithin
     if (stop !== undefined) {
