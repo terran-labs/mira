@@ -113,7 +113,13 @@ export class ReportSheet {
     // The dialog's own Escape (cancel) and any other close go through close().
     sheet.addEventListener('cancel', event => { event.preventDefault(); this.close() }, { signal })
     sheet.addEventListener('close', () => { if (!sheet.open) this.close() }, { signal })
-    signal.addEventListener('abort', () => { this.generation++; this.release() }, { once: true })
+    signal.addEventListener('abort', () => {
+      this.generation++
+      if (this.element.open) this.element.close()
+      this.element.parentElement?.classList.remove('is-reporting')
+      this.release()
+      this.element.remove()
+    }, { once: true })
   }
 
   get isOpen(): boolean { return this.element.open }

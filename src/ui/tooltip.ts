@@ -88,8 +88,8 @@ export function installTooltips(signal: AbortSignal): void {
   tip.innerHTML = '<svg class="ui-tip-plate" aria-hidden="true" focusable="false"><path/></svg><span class="ui-tip-text"></span>'
   const outline = tip.querySelector('path')!, words = tip.querySelector<HTMLElement>('.ui-tip-text')!
   document.body.append(tip)
-  signal.addEventListener('abort', () => tip.remove())
   let owner: HTMLElement | null = null, timer: ReturnType<typeof setTimeout> | undefined
+  signal.addEventListener('abort', () => { clearTimeout(timer); owner = null; tip.remove() }, { once: true })
   const view = { width: 0, height: 0 }
 
   const place = (el: HTMLElement) => {

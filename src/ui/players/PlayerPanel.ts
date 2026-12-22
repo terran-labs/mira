@@ -144,6 +144,7 @@ export class PlayerPanel {
   private resets = new Map<BotTrait, ResetButton>()
   private resetAll: ResetAllButton | null = null
   private readonly hoverMedia = typeof matchMedia === 'function' ? matchMedia('(hover: hover)') : null
+  private readonly abort = new AbortController()
   private subEl: HTMLElement | null = null
   private closeBtnEl: HTMLButtonElement | null = null
   private factDeviceEl: HTMLElement | null = null
@@ -176,15 +177,16 @@ export class PlayerPanel {
     el.addEventListener('focusin', () => { this.pinned = true })
     el.addEventListener('pointerup', () => { this.dragging = false })
     this.dialog = new EjectDialog(host, actions.ejectVisibilityChanged)
+    const signal = this.abort.signal
     document.addEventListener('pointerdown', event => {
       if (el.hidden || this.dialog.open) return
       const target = event.target as Element
       // The row's own click toggles (pick); anything else outside closes, returning focus.
       if (el.contains(target) || target.closest?.('.score-row.is-rich')) return
       this.close(false)
-    }, { capture: true })
-    window.addEventListener('resize', () => { if (!el.hidden) this.place() })
-    document.addEventListener('pointermove', event => { if (event.movementX || event.movementY) this.hoverArmed = true }, { passive: true })
+    }, { capture: true, signal })
+    window.addEventListener('resize', () => { if (!el.hidden) this.place() }, { signal })
+    document.addEventListener('pointermove', event => { if (event.movementX || event.movementY) this.hoverArmed = true }, { passive: true, signal })
   }
 
   get openId(): number | null { return this.id }
@@ -669,5 +671,18 @@ export class PlayerPanel {
       this.resetAll.count(traits.overridden.length)
       if (!mod.ok) this.resetAll.element.disabled = true
     }
+  }
+
+  dispose(): void {
+    this.close(false)
+    clearTimeout(this.hoverTimer); clearTimeout(this.leaveTimer)
+    this.hoverTimer = 0; this.leaveTimer = 0
+    this.abort.abort()
+    this.dialog.dispose()
+    this.resets.clear()
+    this.traitControls.clear()
+    this.muteBtns.length = 0
+    this.vehicleBtns.length = 0
+    this.element.remove()
   }
 }

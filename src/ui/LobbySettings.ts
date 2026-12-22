@@ -633,5 +633,9 @@ export class LobbySettings {
     }
   }
 
-  dispose(): void { this.abort.abort(); this.performance.dispose(); this.inspector.dispose(); this.detach(); this.dock.remove() }
+  dispose(): void {
+    clearTimeout(this.liquidGone); this.liquidGone = 0
+    this.closing?.cancel(); this.closing = undefined
+    this.abort.abort(); this.performance.dispose(); this.inspector.dispose(); this.detach(); this.dock.remove()
+  }
 }

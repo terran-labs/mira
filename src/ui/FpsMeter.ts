@@ -215,5 +215,5 @@ export class FpsMeter {
     }
   }
 
-  dispose(): void { if (this.profiler) this.profiler.meter = false; this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) cancelAnimationFrame(this.frame); this.element.remove() }
+  dispose(): void { if (this.profiler) this.profiler.meter = false; this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0 } this.element.remove() }
 }

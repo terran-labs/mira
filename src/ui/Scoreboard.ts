@@ -81,9 +81,12 @@ export class Scoreboard {
   private rows = new Map<string, RowEntry>()
 
   private fitQueued = 0
+  private readonly abort = new AbortController()
+  private readonly resize?: ResizeObserver
   private readonly measure = document.createElement('canvas').getContext('2d')
 
   constructor(private readonly host: HTMLElement, private readonly notify: (text: string) => void, private readonly panel?: RowPanel) {
+    const signal = this.abort.signal
     host.addEventListener('click', (event) => {
       if (panel) {
         // Anywhere on a player's row opens their panel; the name is the row's real button.
@@ -96,21 +99,24 @@ export class Scoreboard {
       // The local text mute menu, from a name on a board without the panel.
       const name = (event.target as Element).closest<HTMLButtonElement>('button.score-name')
       if (name) chatLink.openPersonMenu(Number(name.dataset.id), name, name.dataset.name ?? '')
-    })
+    }, { signal })
     if (panel) {
       host.addEventListener('pointerover', event => {
         if (event.pointerType !== 'mouse') return
         const button = (event.target as Element).closest('.score-row.is-rich')?.querySelector<HTMLButtonElement>('button.score-name')
         if (button) panel.hoverRow(Number(button.dataset.id), button)
-      })
+      }, { signal })
       host.addEventListener('pointerout', event => {
         if (event.pointerType !== 'mouse') return
         const from = (event.target as Element).closest('.score-row.is-rich')
         if (from && !from.contains(event.relatedTarget as Node | null)) panel.leave()
-      })
+      }, { signal })
     }
     // The sidebar is resizable: the label is chosen by the width each row actually has.
-    if (panel && typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.queueFit()).observe(host)
+    if (panel && typeof ResizeObserver !== 'undefined') {
+      this.resize = new ResizeObserver(() => this.queueFit())
+      this.resize.observe(host)
+    }
   }
 
   /** The name button of a player's row in this board, if shown. */
@@ -276,8 +282,16 @@ export class Scoreboard {
   }
 
   private queueFit(): void {
-    if (this.fitQueued || typeof requestAnimationFrame === 'undefined') return
-    this.fitQueued = requestAnimationFrame(() => { this.fitQueued = 0; this.fit() })
+    if (this.fitQueued || this.abort.signal.aborted || typeof requestAnimationFrame === 'undefined') return
+    this.fitQueued = requestAnimationFrame(() => { this.fitQueued = 0; if (!this.abort.signal.aborted) this.fit() })
+  }
+
+  dispose(): void {
+    if (this.fitQueued) { cancelAnimationFrame(this.fitQueued); this.fitQueued = 0 }
+    this.resize?.disconnect()
+    this.abort.abort()
+    this.rows.clear()
+    this.previousEvents.clear()
   }
 
   /**
