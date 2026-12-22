@@ -259,8 +259,9 @@ export function desertCactusShare(data: TerrainData, x: number, z: number, half:
   const edge = smoothstep(0.15, 0.4, rock) * (1 - 0.75 * smoothstep(0.6, 0.9, rock))
   let water = riverEdgeDistance(data, x, z, 30) < 30 ? 1 : 0
   if (!water) {
+    const size = data.size
     for (const p of data.lava.pools) {
-      const dx = x - p.x, dz = z - p.z, r = p.radius + 30
+      const dx = wrapDelta(x, p.x, size), dz = wrapDelta(z, p.z, size), r = p.radius + 30
       if (dx * dx + dz * dz < r * r) { water = 1; break }
     }
   }
@@ -556,8 +557,12 @@ export const forestPass: TerrainPass = {
             minNormal = 0.8
           } else continue
         } else if (isDesert) {
-          const oasis = lake !== null && y > lakeSurfacePad &&
-            (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < lakeOasisR2
+          let oasis = false
+          if (lake !== null && y > lakeSurfacePad) {
+            let ldx = x - lake.x; if (ldx > half) ldx -= worldSize; else if (ldx < -half) ldx += worldSize
+            let ldz = z - lake.z; if (ldz > half) ldz -= worldSize; else if (ldz < -half) ldz += worldSize
+            oasis = ldx * ldx + ldz * ldz < lakeOasisR2
+          }
           if (oasis) {
             if (roll >= desertOasisRoll) continue
             species = SPECIES.palm
@@ -589,8 +594,11 @@ export const forestPass: TerrainPass = {
         const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
         if (data.roadDist[i] < ROAD_CLEARANCE) continue
         if (respectVolcanic && data.volcanic[i] > 0.75) continue
-        if (lake && y < lakeSurfacePad &&
-          (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < lakeEdgeR2) continue
+        if (lake && y < lakeSurfacePad) {
+          let ldx = x - lake.x; if (ldx > half) ldx -= worldSize; else if (ldx < -half) ldx += worldSize
+          let ldz = z - lake.z; if (ldz > half) ldz -= worldSize; else if (ldz < -half) ldz += worldSize
+          if (ldx * ldx + ldz * ldz < lakeEdgeR2) continue
+        }
         let clear = true
         for (let si = 0; si < spawns.length; si++) {
           const p = spawns[si]
@@ -604,8 +612,8 @@ export const forestPass: TerrainPass = {
         if (!multiLake) {
           for (let pi = 0; pi < pools.length; pi++) {
             const p = pools[pi]
-            const dx = x - p.x
-            const dz = z - p.z
+            let dx = x - p.x; if (dx > half) dx -= worldSize; else if (dx < -half) dx += worldSize
+            let dz = z - p.z; if (dz > half) dz -= worldSize; else if (dz < -half) dz += worldSize
             if (dx * dx + dz * dz < p.r2) { clear = false; break }
           }
           if (!clear) continue
@@ -636,8 +644,17 @@ export const forestPass: TerrainPass = {
             if (wetLake) continue
           } else {
             if (nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
-            if (ascentPools.some(p => p && Math.hypot(x - p.x, z - p.z) < p.radius + radius + 4)) continue
-            if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.sqrt(p.r2) + radius)) continue
+            if (ascentPools.some(p => {
+              if (!p) return false
+              let pdx = x - p.x; if (pdx > half) pdx -= worldSize; else if (pdx < -half) pdx += worldSize
+              let pdz = z - p.z; if (pdz > half) pdz -= worldSize; else if (pdz < -half) pdz += worldSize
+              return Math.hypot(pdx, pdz) < p.radius + radius + 4
+            })) continue
+            if (pools.some(p => {
+              let pdx = x - p.x; if (pdx > half) pdx -= worldSize; else if (pdx < -half) pdx += worldSize
+              let pdz = z - p.z; if (pdz > half) pdz -= worldSize; else if (pdz < -half) pdz += worldSize
+              return Math.hypot(pdx, pdz) < Math.sqrt(p.r2) + radius
+            })) continue
           }
           if (riverEdgeDistance(data, x, z, radius + 4) < radius + 4) continue
           if (spawns.some(p => {

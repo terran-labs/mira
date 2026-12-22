@@ -104,15 +104,18 @@ export class SanctuaryVisit {
 
   /** Returns true once at ignition, for one-shot sounds and the lightning strike. */
   step(dt: number, inside: boolean, slow: boolean, delay: number, forced: number) {
+    if (!(dt > 0 && Number.isFinite(dt))) return false
     if (this.effect === -1) {
       if (!inside || !slow) {
         this.charge = 0
         return false
       }
+      if (!(delay > 0 && Number.isFinite(delay))) return false
       const next = this.charge + dt / delay
       this.charge = next < 1 ? next : 1
       if (this.charge < 1) return false
-      this.effect = forced < 0 ? this.draw() : forced
+      const chosen = forced >= 0 && forced < durations.length && Number.isInteger(forced) ? forced : this.draw()
+      this.effect = chosen
       this.previous = this.effect
       this.elapsed = this.charge = this.strength = 0
       this.remaining = durations[this.effect]

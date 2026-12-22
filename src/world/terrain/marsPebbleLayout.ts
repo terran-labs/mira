@@ -14,6 +14,7 @@
  * flat pans, thin in the sand corridors between megaripple trains, in hollows and on steep
  * slopes, and none on roads, pads, caves or structures.
  */
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { LOOK_MARS } from './marsRegolith'
@@ -69,14 +70,17 @@ export interface PebbleField {
   cell: number
   reachSq: number
   occupancy: ReturnType<typeof structuralOccupancy>
-  /** Phase 1 boulders bucketed by 16 m square: their x, z, radius. */
+  /** Phase 1 boulders bucketed by 16 m square (toroidally wrapped): their x, z, radius. */
   boulders: Map<number, number[]>
+  /** Number of 16 m boulder buckets per world side for toroidal wrap lookups. */
+  boulderBuckets: number
   /** The clipmap's packed flags (RGBA floats, alpha carries MICRO_FLAG) and its side, if any. */
   atlas: { data: ArrayLike<number>; n: number } | null
 }
 
 const BOULDER_BUCKET = 16
-const bucketKey = (bx: number, bz: number): number => (bx + 32768) * 65536 + (bz + 32768)
+const modBucket = (b: number, n: number): number => ((b % n) + n) % n
+const bucketKey = (bx: number, bz: number, n: number): number => modBucket(bx, n) * n + modBucket(bz, n)
 const unit = (h: number, shift: number): number => ((h >>> shift) & 1023) / 1023
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
 const smooth = (lo: number, hi: number, x: number): number => {
@@ -96,9 +100,11 @@ export function createPebbleField(
 ): PebbleField | null {
   if (Math.round(data.settings.look) !== LOOK_MARS) return null
   const cellsPerSide = Math.max(1, Math.round(data.size / PEBBLE_CELL_TARGET))
+  const boulderBuckets = Math.max(1, Math.round(data.size / BOULDER_BUCKET))
+  const boulderStep = data.size / boulderBuckets
   const boulders = new Map<number, number[]>()
   for (const r of rocks) {
-    const key = bucketKey(Math.floor(r.x / BOULDER_BUCKET), Math.floor(r.z / BOULDER_BUCKET))
+    const key = bucketKey(Math.floor(r.x / boulderStep), Math.floor(r.z / boulderStep), boulderBuckets)
     let list = boulders.get(key)
     if (!list) boulders.set(key, list = [])
     list.push(r.x, r.z, r.radius)
@@ -114,6 +120,7 @@ export function createPebbleField(
     reachSq: reach * reach,
     occupancy: structuralOccupancy(data),
     boulders,
+    boulderBuckets,
     atlas,
   }
 }
@@ -166,25 +173,29 @@ const densityBound = (near: number, cluster: number): number => PEBBLE_BASE_DENS
 
 /** Phase 1's rocks within 20 m of a point, as `PebbleSignals.cluster`: 0 with none, 1 with three or more. */
 export function rockCluster(field: PebbleField, x: number, z: number): number {
-  const bx = Math.floor(x / BOULDER_BUCKET), bz = Math.floor(z / BOULDER_BUCKET)
+  const size = field.data.size, bn = field.boulderBuckets, step = size / bn
+  const bx = Math.floor(x / step), bz = Math.floor(z / step)
   let n = 0
   for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
-    const list = field.boulders.get(bucketKey(bx + a, bz + b))
+    const list = field.boulders.get(bucketKey(bx + a, bz + b, bn))
     if (!list) continue
-    for (let i = 0; i < list.length; i += 3) if (Math.hypot(x - list[i], z - list[i + 1]) < 20) n++
+    for (let i = 0; i < list.length; i += 3) {
+      if (Math.hypot(wrapDelta(x, list[i], size), wrapDelta(z, list[i + 1], size)) < 20) n++
+    }
   }
   return smooth(0.5, 3, n)
 }
 
 /** How near a point is to Phase 1's boulders (`PebbleSignals.boulder`), or -1 inside one. */
 export function boulderNearness(field: PebbleField, x: number, z: number): number {
-  const bx = Math.floor(x / BOULDER_BUCKET), bz = Math.floor(z / BOULDER_BUCKET)
+  const size = field.data.size, bn = field.boulderBuckets, step = size / bn
+  const bx = Math.floor(x / step), bz = Math.floor(z / step)
   let near = 0
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-    const list = field.boulders.get(bucketKey(bx + a, bz + b))
+    const list = field.boulders.get(bucketKey(bx + a, bz + b, bn))
     if (!list) continue
     for (let i = 0; i < list.length; i += 3) {
-      const d = Math.hypot(x - list[i], z - list[i + 1]), r = list[i + 2]
+      const d = Math.hypot(wrapDelta(x, list[i], size), wrapDelta(z, list[i + 1], size)), r = list[i + 2]
       if (d < r * 0.95) return -1
       near = Math.max(near, 1 - smooth(r, r * 3 + 2.5, d))
     }
@@ -212,7 +223,9 @@ export function microWeightAt(field: PebbleField, x: number, z: number): number 
 
 const cellRoadIndex = (data: TerrainData, x: number, z: number): number => {
   const half = data.size * 0.5, invCell = 1 / data.cell, n = data.resolution
-  let ix = Math.round((x + half) * invCell), iz = Math.round((z + half) * invCell)
+  const wx = x >= -half && x < half ? x : wrapCoord(x, data.size)
+  const wz = z >= -half && z < half ? z : wrapCoord(z, data.size)
+  let ix = Math.round((wx + half) * invCell), iz = Math.round((wz + half) * invCell)
   if (ix < 0) ix = 0; else if (ix >= n) ix = n - 1
   if (iz < 0) iz = 0; else if (iz >= n) iz = n - 1
   return iz * n + ix
@@ -309,7 +322,10 @@ export function plantPebbleCell(field: PebbleField, ci: number, cj: number, opts
       }
       for (let i = 0; i < caves.length && !blocked; i++) {
         const c = caves[i]
-        blocked = Math.hypot(x - c.x, z - c.z) < c.clearRadius + 1
+        let dx = x - c.x, dz = z - c.z
+        if (dx > half) dx -= data.size; else if (dx < -half) dx += data.size
+        if (dz > half) dz -= data.size; else if (dz < -half) dz += data.size
+        blocked = Math.hypot(dx, dz) < c.clearRadius + 1
       }
       if (blocked || nearCavern(data, x, z, 2) || field.occupancy.overlaps(x, z, 0.3, 0.5)) continue
 
