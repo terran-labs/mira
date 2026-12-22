@@ -11,16 +11,24 @@
  * it, or one whose order above water changes (the look from above must stay as it was), or a lake
  * swept in with them (it shares the river's material; lowering it would put it behind what is in it).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { FALL_OVER_RIVER, RIVER_OVER_STILL, Volcanics, WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
-import { AcrossSurface, trackedAcrossWater, waterSortOf } from '../../src/world/water/acrossSurface'
+import { AcrossSurface, cameraSubmergedInRiver, riverMeshCoversCamera, trackedAcrossWater, waterSortOf } from '../../src/world/water/acrossSurface'
+import { drapedRivers } from '../../src/world/water/falls'
 
 type Entry = { mesh: THREE.Mesh; worldUv: boolean }
+
+afterEach(() => {
+  params.set('terrain.alpineRelief', params.get('terrain.alpineRelief')!.def.default)
+  params.set('terrain.alpineRevision', params.get('terrain.alpineRevision')!.def.default)
+  applyPlanet('volcanic', 1)
+})
 
 describe('river and waterfall sheets against the sea from below (#738)', () => {
   it('draw before the water while the camera is under it, and exactly as before above it', () => {
@@ -79,5 +87,85 @@ describe('river and waterfall sheets against the sea from below (#738)', () => {
     }
     expect(rivers, 'rivers built').toBeGreaterThan(0)
     expect(falls, 'falls built').toBeGreaterThan(0)
+  })
+
+  it('keeps the overhead river above waterfalls when the camera is submerged inside that river (#738)', () => {
+    params.set('terrain.alpineRelief', 4)
+    params.set('terrain.alpineRevision', 2)
+    applyPlanet('alpine', 1)
+    const data = generateTerrain(1, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const camera = new THREE.PerspectiveCamera()
+    // Submerged inside river 3 directly at the plunge foot of its waterfall on Alpine Rev 2.
+    const camX = 257.89, camZ = -561.89
+    const lines = drapedRivers(data.lava, sampler, -Infinity, !!data.settings.riverSeating)
+    const nearPt = lines[3].reduce((best, pt) =>
+      Math.hypot(pt.x - camX, pt.z - camZ) < Math.hypot(best.x - camX, best.z - camZ) ? pt : best,
+    )
+    const camSurface = nearPt.y
+    camera.position.set(camX, camSurface - 1.0, camZ)
+    const volcanics = new Volcanics(new THREE.Scene(), sampler, () => 1, () => 1, camera)
+    const inner = volcanics as unknown as {
+      meshes: Entry[]
+      fallMaterial: THREE.Material
+      newRiver: { material: THREE.Material }
+      calmLake: { material: THREE.Material } | null
+    }
+    try {
+      const mockTerrain = {
+        data,
+        liquidBodyAt: (x: number, z: number) => ({
+          kind: 'inland' as const,
+          liquid: 'water' as const,
+          frozen: false,
+        }),
+      }
+      // Inside river 3 (outside every lake/pool disc): camera is submerged in a river.
+      expect(cameraSubmergedInRiver(mockTerrain, camX, camZ, camSurface)).toBe(true)
+      // Inside a still lake disc at the lake's elevation: camera is in a still lake, not a river.
+      const lake = data.lava.lake!
+      expect(cameraSubmergedInRiver(mockTerrain, lake.x, lake.z, lake.surface)).toBe(false)
+      // Under the ocean: never a river.
+      expect(cameraSubmergedInRiver({
+        data,
+        liquidBodyAt: () => ({ kind: 'sea', liquid: 'water', frozen: false }),
+      }, camX, camZ, 0)).toBe(false)
+
+      const riverMeshes = inner.meshes
+        .filter(e => !e.worldUv && (e.mesh.material === inner.newRiver.material || e.mesh.material === inner.calmLake?.material))
+        .map(e => e.mesh)
+      const fallMeshes = inner.meshes
+        .filter(e => e.mesh.material === inner.fallMaterial)
+        .map(e => e.mesh)
+      expect(riverMeshes.length).toBeGreaterThan(0)
+      expect(fallMeshes.length).toBeGreaterThan(0)
+      for (const m of riverMeshes) expect(m.userData.waterRiverSheet).toBe(true)
+      for (const m of fallMeshes) expect(m.userData.waterRiverSheet).toBeUndefined()
+
+      const covering = riverMeshes.filter(m => riverMeshCoversCamera(m, camX, camZ, camSurface))
+      expect(covering.length).toBeGreaterThan(0)
+
+      // Simulate WaterEffects.sortTracked while submerged inside river 3:
+      const across = new AcrossSurface()
+      across.begin(true, () => camSurface, camSurface)
+      for (const m of fallMeshes) across.place(m, 1, 0)
+      for (const m of riverMeshes) {
+        across.place(m, riverMeshCoversCamera(m, camX, camZ, camSurface) ? -1 : 1, 0)
+      }
+      // Every waterfall sheet draws BEFORE the river surface overhead so TIR occludes it and
+      // Snell's window refracts it, instead of the waterfall painting on top of the river underside.
+      for (const river of covering) {
+        expect(river.renderOrder).toBeGreaterThanOrEqual(WATER_RENDER_ORDER)
+        for (const fall of fallMeshes) {
+          expect(fall.renderOrder).toBeLessThan(river.renderOrder)
+        }
+      }
+      // Non-covering distant rivers still lower before the overhead water surface.
+      for (const river of riverMeshes) {
+        if (!covering.includes(river)) expect(river.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+      }
+    } finally {
+      volcanics.dispose()
+    }
   })
 })

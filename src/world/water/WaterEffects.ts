@@ -29,7 +29,8 @@ import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { CAMERA_MODE, camMode, normalizeCameraMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
-import { AcrossSurface, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
+import { AcrossSurface, cameraSubmergedInRiver, riverMeshCoversCamera, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
+import type { TerrainData } from '../terrain/generate'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
@@ -62,6 +63,7 @@ export class WaterEffects implements System {
   private lastCamQz=NaN
   private lastCamQw=NaN
   private lastAcrossBelow:boolean|null=null
+  private lastAcrossInRiver=false
   private syncedStaticAcross=new WeakSet<THREE.Object3D>()
   /** When each vehicle last planed on the water, by this system's clock. */
   private readonly planingAt=new WeakMap<object,number>()
@@ -608,8 +610,10 @@ export class WaterEffects implements System {
     const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0?1/size:0
     const camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(camX,camZ)
     const camBelow=c.y<camSurface
-    if(camBelow!==this.lastAcrossBelow){
+    const camInRiver=camBelow&&cameraSubmergedInRiver(this.terrain as Terrain & { data?: TerrainData },camX,camZ,camSurface)
+    if(camBelow!==this.lastAcrossBelow||camInRiver!==this.lastAcrossInRiver){
       this.lastAcrossBelow=camBelow
+      this.lastAcrossInRiver=camInRiver
       this.syncedStaticAcross=new WeakSet()
     }
     across.begin(camBelow,this.waterAt,camSurface)
@@ -625,16 +629,21 @@ export class WaterEffects implements System {
     for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size,halfSize,invSize))across.visit(o)}
     // Map.forEach with a bound visitor: the same entries in the same order, without an iterator
     // and an entry array for every tracked object every frame.
-    const t=this.trackScratch;t.camX=camX;t.camZ=camZ;t.size=size;t.halfSize=halfSize;t.invSize=invSize
+    const t=this.trackScratch;t.camX=camX;t.camZ=camZ;t.size=size;t.halfSize=halfSize;t.invSize=invSize;t.camSurface=camSurface;t.camInRiver=camInRiver
     trackedAcrossWater().forEach(this.sortTracked)
   }
-  private readonly trackScratch={camX:0,camZ:0,size:0,halfSize:0,invSize:0}
+  private readonly trackScratch={camX:0,camZ:0,size:0,halfSize:0,invSize:0,camSurface:-Infinity,camInRiver:false}
   private readonly sortTracked=(mode:AcrossWaterMode,o:THREE.Object3D)=>{
     if(!o.parent||!o.visible)return
-    const across=this.across,syncedStatic=this.syncedStaticAcross,{camX,camZ,size,halfSize,invSize}=this.trackScratch
+    const across=this.across,syncedStatic=this.syncedStaticAcross,{camX,camZ,size,halfSize,invSize,camSurface,camInRiver}=this.trackScratch
     if(mode==='above'){
-      if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
-      else o.traverseVisible(this.placeAbove)
+      if((o as THREE.Mesh).isMesh&&o.children.length===0){
+        if(o.userData.waterRiverSheet===true&&camInRiver){
+          across.place(o,riverMeshCoversCamera(o as THREE.Mesh,camX,camZ,camSurface)?-1:1,0)
+        }else if(!syncedStatic.has(o)){
+          across.place(o,1,0);syncedStatic.add(o)
+        }
+      }else o.traverseVisible(this.placeAbove)
     }else if(mode==='below'){
       if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
       else o.traverseVisible(this.placeBelow)

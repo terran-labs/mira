@@ -1,4 +1,7 @@
 import type * as THREE from 'three/webgpu'
+import { wrapCoord } from '../../../shared/wrap'
+import type { Terrain } from '../Terrain'
+import type { TerrainData } from '../terrain/generate'
 import { WATER_RENDER_ORDER } from '../terrain/volcanics'
 
 /**
@@ -231,4 +234,87 @@ export function unsortedTransparent(root: THREE.Object3D): THREE.Mesh[] {
     if ((mesh.isMesh || (o as THREE.Sprite).isSprite || (o as THREE.Points).isPoints) && mesh.material && transparent(mesh.material) && waterSortOf(mesh) === null) out.push(mesh)
   })
   return out
+}
+
+/**
+ * True when `(x, z)` at water elevation `camSurface` lies inside a still inland water body
+ * (summit lake, pool, river source disc, or spring-cave pool) drawn at `WATER_RENDER_ORDER` (#738).
+ */
+export function pointInStillWaterBody(
+  data: Pick<TerrainData, 'size' | 'lava' | 'caves'>,
+  x: number,
+  z: number,
+  camSurface: number,
+): boolean {
+  const size = data.size
+  const half = size * 0.5
+  const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+  const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+  const inDisc = (cx: number, cz: number, r: number, surf: number): boolean => {
+    if (!(r > 0) || Math.abs(camSurface - surf) > 1.2) return false
+    let dx = wx - cx
+    let dz = wz - cz
+    if (dx > half) dx -= size; else if (dx < -half) dx += size
+    if (dz > half) dz -= size; else if (dz < -half) dz += size
+    return dx * dx + dz * dz <= r * r
+  }
+  const lava = data.lava
+  if (lava.lake && inDisc(lava.lake.x, lava.lake.z, lava.lake.radius, lava.lake.surface)) return true
+  for (let i = 0; i < lava.pools.length; i++) {
+    const p = lava.pools[i]
+    if (inDisc(p.x, p.z, p.radius, p.surface)) return true
+  }
+  for (let i = 0; i < lava.rivers.length; i++) {
+    const src = lava.rivers[i].source
+    if (src && inDisc(src.x, src.z, src.radius, src.surface)) return true
+  }
+  const caves = data.caves
+  if (caves) {
+    for (let i = 0; i < caves.length; i++) {
+      const c = caves[i]
+      if (c.poolRadius > 0 && inDisc(c.poolX, c.poolZ, c.poolRadius + 0.85, c.surfaceY)) return true
+    }
+  }
+  return false
+}
+
+/**
+ * True when an underwater camera at `(camX, camZ)` under `camSurface` is submerged beneath a
+ * flowing river ribbon rather than the sea or a still lake/pool (#738).
+ */
+export function cameraSubmergedInRiver(
+  terrain: Pick<Terrain, 'liquidBodyAt'> & { data?: TerrainData },
+  camX: number,
+  camZ: number,
+  camSurface: number,
+): boolean {
+  if (!Number.isFinite(camSurface)) return false
+  const body = terrain.liquidBodyAt?.(camX, camZ)
+  if (!body || body.kind !== 'inland' || body.liquid !== 'water' || body.frozen) return false
+  const data = terrain.data
+  if (!data?.lava) return false
+  return !pointInStillWaterBody(data, camX, camZ, camSurface)
+}
+
+/**
+ * True when a toroidally placed river ribbon mesh spans the underwater camera's `(camX, camSurface, camZ)`.
+ * Used so the river surface directly overhead keeps its un-lowered water render order while waterfall
+ * sheets, mist, spray, and above-water vehicle parts draw before it (#738).
+ */
+export function riverMeshCoversCamera(
+  mesh: THREE.Mesh,
+  camX: number,
+  camZ: number,
+  camSurface: number,
+): boolean {
+  const bb = mesh.geometry?.boundingBox
+  if (!bb) return false
+  const ox = mesh.position.x, oy = mesh.position.y, oz = mesh.position.z
+  const padXZ = 4
+  const padY = 2
+  return (
+    camX >= bb.min.x + ox - padXZ && camX <= bb.max.x + ox + padXZ &&
+    camZ >= bb.min.z + oz - padXZ && camZ <= bb.max.z + oz + padXZ &&
+    camSurface >= bb.min.y + oy - padY && camSurface <= bb.max.y + oy + padY
+  )
 }
