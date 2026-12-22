@@ -840,6 +840,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   // ---- public -----------------------------------------------------------------------------
 
   function route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null {
+    if (!Number.isFinite(from.x) || !Number.isFinite(from.z) || !Number.isFinite(to.x) || !Number.isFinite(to.z)) return null
     if (profile.flies) return flyRoute(from, to, profile)
     if (!roadsReady) buildRoads()
     if (groundObs === null) ensureObstacles()

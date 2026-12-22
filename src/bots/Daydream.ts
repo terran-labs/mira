@@ -65,6 +65,7 @@ export class Daydream implements System {
   mind: Mind | null = null
   private pilot: Pilot | null
   private readonly auto = emptyInput()
+  private wroteAuto = false
   private touched = false
   private manual = false
   private specialBefore = false
@@ -212,6 +213,8 @@ export class Daydream implements System {
 
   private engage(): void {
     this.specialBefore = this.game.input.state.special
+    this.wroteAuto = false
+    Object.assign(this.auto, emptyInput())
     // A fresh mind each time, seeded so no two daydreams in a session take the same drive.
     const mind = new Mind(this.player, this.terrain, this.pilot!, {
       seed: `${worldSeed.value}:daydream:${this.engagements++}:${this.game.tick}`,
@@ -240,13 +243,15 @@ export class Daydream implements System {
     const auto = this.auto
     state.x = 0; state.y = 0; state.z = 0; state.w = 0
     state.brakes = false; state.special = this.specialBefore
-    if (external) {
+    if (external && this.wroteAuto) {
       if (external.x === auto.x) external.x = 0
       if (external.y === auto.y) external.y = 0
       if (external.z === auto.z) external.z = 0
       if (external.w === auto.w) external.w = 0
       if (external.brakes === auto.brakes) external.brakes = false
     }
+    this.wroteAuto = false
+    Object.assign(auto, emptyInput())
     this.pilot?.reset()
     if (this.pill) this.pill.hidden = true
     this.announce()
@@ -262,6 +267,9 @@ export class Daydream implements System {
     const sy = Number.isFinite(y) ? y : 0
     const sz = Number.isFinite(z) ? z : 0
     const sw = Number.isFinite(w) ? w : 0
+    this.auto.x = sx; this.auto.y = sy; this.auto.z = sz; this.auto.w = sw
+    this.auto.brakes = brakes; this.auto.fire = false; this.auto.special = special
+    this.wroteAuto = true
     const { state, external } = this.game.input
     state.x = sx; state.y = sy; state.z = sz; state.w = sw
     state.brakes = brakes; state.fire = false; state.special = special

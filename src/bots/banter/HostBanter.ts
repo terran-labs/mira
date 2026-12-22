@@ -221,6 +221,7 @@ export class HostBanter implements System {
   }
 
   update(dt: number): void {
+    if (!Number.isFinite(dt) || dt < 0) return
     const host = this.syncHost()
     this.sampleTime += dt; this.thinkTime += dt
     if (this.sampleTime < SAMPLE) {
@@ -514,6 +515,7 @@ export class HostBanter implements System {
   private world() {
     const self = this
     return {
+      get wrapSize() { return self.terrain.wrapSize },
       now: () => this.game.time,
       bots: () => self.botViews,
       players: () => self.playerViews,

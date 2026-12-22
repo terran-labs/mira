@@ -257,7 +257,9 @@ export class Mind {
     // Snapshot reads (vehicles/bodyState.ts): the numbers Rapier gives, without a new object
     // per read. Nothing in a mind's step moves a body, so none of them goes stale here.
     const state = this.vehicle.state
-    const here = knownPos ?? state.translation(), v = state.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
+    const here = knownPos ?? state.translation(), v = state.linvel()
+    if (!Number.isFinite(here.x) || !Number.isFinite(here.y) || !Number.isFinite(here.z)) return this.idle
+    const speed = Number.isFinite(v.x) && Number.isFinite(v.z) ? Math.sqrt(v.x * v.x + v.z * v.z) : 0
     const r = state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     const pp = this.pilotPose
@@ -360,8 +362,10 @@ export class Mind {
       if (!a.leader?.body.isValid()) a.until = 0
       else if (this.fleeTime <= 0 || !a.destination) {
         this.fleeTime = 2
-        const t = a.leader.state.translation()
-        const tdx = t.x - here.x, tdz = t.z - here.z
+        const rawT = a.leader.state.translation(), wrap = this.terrain.wrapSize
+        const tx = wrap ? nearestImage(rawT.x, here.x, wrap) : rawT.x
+        const tz = wrap ? nearestImage(rawT.z, here.z, wrap) : rawT.z
+        const tdx = tx - here.x, tdz = tz - here.z
         const distSq = tdx * tdx + tdz * tdz
         const invAway = distSq > 1e-12 ? 1 / Math.sqrt(distSq) : 0
         const ax = invAway > 0 ? -tdx * invAway : 1, az = invAway > 0 ? -tdz * invAway : 0
@@ -436,8 +440,16 @@ export class Mind {
       // stand on, that is the end of the show.
       for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 12, here.z + HEX_SIN[i] * 12)) { act.until = 0; break }
     } else {
-      // A follow chosen this step has no offset point yet: aim at the leader itself for now.
-      const target = act.destination ?? act.leader?.body.translation() ?? here
+      // A follow chosen this step has no offset point yet: aim at the nearest image of the leader for now.
+      let target: NavPoint = here
+      if (act.destination) {
+        target = act.destination
+      } else if (act.leader?.body.isValid()) {
+        const rawL = act.leader.state.translation(), wrap = this.terrain.wrapSize
+        this.followDest.x = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
+        this.followDest.z = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
+        target = this.followDest
+      }
       this.aimFor(here, target, speed, dt)
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
       if (act.kind === 'weave') {

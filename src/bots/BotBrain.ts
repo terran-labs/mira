@@ -39,7 +39,8 @@ const CHASE_COS = CHASE_SWERVES.map(a => Math.cos(a))
 const CHASE_SIN = CHASE_SWERVES.map(a => Math.sin(a))
 /** Positive means turn right. Our forward is -Z; positive Y rotation turns left. */
 export function steeringError(forward: { x: number; z: number }, delta: { x: number; z: number }): number {
-  return Math.atan2(forward.x * delta.z - forward.z * delta.x, forward.x * delta.x + forward.z * delta.z)
+  const err = Math.atan2(forward.x * delta.z - forward.z * delta.x, forward.x * delta.x + forward.z * delta.z)
+  return Number.isFinite(err) ? err : 0
 }
 export function isSafeGround(terrain: BotTerrain, x: number, z: number): boolean {
   // A wrapping world has no edge to stay away from: the far side of the seam is more ground.
@@ -936,6 +937,7 @@ export class BotBrain implements System {
   private drive(dt: number) {
     // Do not even clear input: network playback owns this state.
     if (this.remote) return
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const input = this.vehicle.input
     input.x = 0; input.y = 0; input.z = 0; input.w = 0
     input.brakes = false; input.fire = false; input.zorb = false
@@ -1147,7 +1149,7 @@ export class BotBrain implements System {
           const wx = waitSpot ? waitSpot.x : here.x, wz = waitSpot ? waitSpot.z : here.z
           // Re-planned only when the waiting place moves: a fresh hold drops the route.
           const d = this.mind.activity.kind === 'hold' ? this.mind.activity.destination : null
-          if (!d || (d.x - wx) * (d.x - wx) + (d.z - wz) * (d.z - wz) > 9) this.mind.hold({ x: wx, y: here.y, z: wz }, 4, 30)
+          if (!d || flatDistSq(d.x, d.z, wx, wz, this.terrain.wrapSize) > 9) this.mind.hold({ x: wx, y: here.y, z: wz }, 4, 30)
         }
       }
       if (!this.targetAshore) { this.roam(dt, input, here); return }
@@ -1533,7 +1535,9 @@ export class BotBrain implements System {
       // Whatever the pursuit asked for, the wheel gets there at the rate hands can move it:
       // quick when crawling, slower at speed. The original snapped lock to lock every step.
       const rate = (speed < 20 ? 3.6 - speed * 0.09 : 1.8) * dt
-      this.steer += Math.max(-rate, Math.min(rate, input.x - this.steer)); input.x = this.steer
+      const wantSteer = Number.isFinite(input.x) ? input.x : 0
+      if (!Number.isFinite(this.steer)) this.steer = 0
+      this.steer += Math.max(-rate, Math.min(rate, wantSteer - this.steer)); input.x = this.steer
       if (this.lost(here, groundY) || (!this.holdRecovery && (this.liquidTime >= p.recoveryTime.value || this.immobileTime >= p.recoveryTime.value || this.flippedTime >= p.recoveryTime.value / 2))) this.rescue()
     } else {
       // VehicleBot.js:118-120 disables driving. Pausing must not trigger a rescue.
