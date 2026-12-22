@@ -71,23 +71,51 @@ let placed: Placed[] = []
 let worldSize = 0
 let atlasData: Uint16Array | null = null
 let atlasWidth = 1
+let atlasHeight = 1
 let atlasTex: DataTexture | null = null
+/**
+ * Monotonically increasing initial texture version so every allocated backing DataTexture gets
+ * a strictly unique WebGPU `textureData.generation` (`blank` starts at 1). Three.js WebGPU
+ * `_createBindings()` does not add new bind groups to `textureData.bindGroups`, and
+ * `Bindings._update()` only rebuilds a bind group when `binding.generation !== generation`:
+ * without a unique version per replacement texture, a new `DataTexture` (version 1) collides
+ * with a disposed texture's generation (1) and leaves stale bind groups referencing a
+ * destroyed GPUTexture.
+ */
+let nextAtlasVersion = 1
+
+/** Quantize atlas height to 64-row steps (256-row floor = 2 MiB at 1024 px wide) so normal world switches reuse one GPU texture in place. */
+const MIN_ATLAS_HEIGHT = 256
+const ATLAS_HEIGHT_STEP = 64
+
+function deferDispose(tex: DataTexture): void {
+  // Never destroy a replaced GPU texture synchronously during a world-switch slice while a
+  // frame or render context may still submit it; two animation frames ensure in-flight submits
+  // have completed and active bind groups have moved to the new generation.
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => requestAnimationFrame(() => tex.dispose()))
+  } else {
+    tex.dispose()
+  }
+}
 
 /**
  * Lay out a world's grids in the texture before any is built (#715): their sizes are known from
  * their frames. The texture starts all zero, which reads as open sky (sky access 1) everywhere,
  * so the world looks exactly as it would without caves until each grid is filled. Returns the
- * texture's bytes. Call while the world is being built; it costs an allocation and one upload.
+ * texture's bytes. Call while the world is being built; normal world switches reuse the existing
+ * backing GPU texture in place without disposing it.
  */
 export function beginSkyAccess(frames: readonly GridFrame[], size: number): number {
   worldSize = size
   placed = []
   live.count = 0
-  const old = atlasNode.value as DataTexture
   if (frames.length === 0) {
-    atlasData = null; atlasTex = null
-    if (old !== blank) { atlasNode.value = blank; old.dispose() }
-    live.invSize.set(1, 1)
+    // Keep the allocated backing GPU texture alive across cave-less worlds and lobby exits:
+    // `live.count = 0` skips every shader lookup, and keeping the backing texture avoids
+    // destroying and re-binding GPU textures across world transitions.
+    if (atlasTex) live.invSize.set(1 / atlasWidth, 1 / atlasHeight)
+    else live.invSize.set(1, 1)
     return 0
   }
   // Shelf packing, tallest first.
@@ -103,21 +131,45 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
     shelf = Math.max(shelf, f.nt + PAD)
   }
   const height = y + shelf
-  atlasData = new Uint16Array(width * height * 4)
-  atlasWidth = width
   for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: -1 })
-  const tex = new DataTexture(atlasData, width, height, RGBAFormat, HalfFloatType)
+
+  // Fast path: reuse the live backing texture in place whenever the packed atlas fits.
+  if (atlasTex && atlasData && width <= atlasWidth && height <= atlasHeight) {
+    atlasData.fill(0)
+    atlasTex.needsUpdate = true
+    live.invSize.set(1 / atlasWidth, 1 / atlasHeight)
+    return atlasData.byteLength
+  }
+
+  // First allocation or growth: allocate a quantized backing texture with a strictly unique
+  // initial version so Three.js WebGPU always invalidates and rebuilds every cached bind group.
+  const allocWidth = Math.max(width, atlasWidth)
+  const allocHeight = Math.max(MIN_ATLAS_HEIGHT, Math.ceil(Math.max(height, atlasHeight) / ATLAS_HEIGHT_STEP) * ATLAS_HEIGHT_STEP)
+  atlasData = new Uint16Array(allocWidth * allocHeight * 4)
+  atlasWidth = allocWidth
+  atlasHeight = allocHeight
+  const old = atlasNode.value as DataTexture
+  const tex = new DataTexture(atlasData, allocWidth, allocHeight, RGBAFormat, HalfFloatType)
   tex.name = 'Cave sky access'
   tex.magFilter = LinearFilter
   tex.minFilter = LinearFilter
   tex.wrapS = tex.wrapT = ClampToEdgeWrapping
   tex.generateMipmaps = false
+  nextAtlasVersion = Math.max(nextAtlasVersion, old.version)
+  tex.version = nextAtlasVersion
   tex.needsUpdate = true
+  nextAtlasVersion = tex.version
   atlasTex = tex
   atlasNode.value = tex
-  if (old !== blank) old.dispose()
-  live.invSize.set(1 / width, 1 / height)
+  if (old !== blank) deferDispose(old)
+  live.invSize.set(1 / allocWidth, 1 / allocHeight)
   return atlasData.byteLength
+}
+
+/** Read-only snapshot of the active Cave sky access texture binding, for lifecycle tests. */
+export function skyAccessTextureState(): { texture: DataTexture; version: number; width: number; height: number } {
+  const tex = atlasNode.value as DataTexture
+  return { texture: tex, version: tex.version, width: atlasWidth, height: atlasHeight }
 }
 
 /** Write one finished grid into its place and start its fade in. A texture upload, never a shader build. */
