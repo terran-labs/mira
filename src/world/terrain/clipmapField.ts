@@ -444,8 +444,9 @@ export class ClipmapField {
    * micro-relief into the vertex graph and notifies attached terrain materials to rebuild once.
    */
   setMicroGain(gain: number): void {
-    this.microGain.value = gain
-    if (gain > 0 && !this.microInGraph) {
+    const safeGain = Number.isFinite(gain) && gain > 0 ? gain : 0
+    this.microGain.value = safeGain
+    if (safeGain > 0 && !this.microInGraph) {
       this.microInGraph = true
       for (const fn of this.microListeners) fn()
     }

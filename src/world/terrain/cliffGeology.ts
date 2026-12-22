@@ -23,7 +23,7 @@
  * The formulas here are the shader's (material.ts), as plain functions for tests.
  */
 
-const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
+const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const hermite = (x: number, lo: number, invSpan: number): number => {
   const u = clamp01((x - lo) * invSpan)
   return u * u * (3 - 2 * u)
@@ -79,7 +79,9 @@ export const geologyStyle = (look: number): GeologyStyle => GEOLOGY_STYLES[Math.
 
 /** Where a point lies in the beds, counted in beds: the whole part is the bed's number, the fraction how far through it. */
 export function bedCoord(x: number, y: number, z: number, big: number, mid: number, bedMetres: number): number {
-  const b0 = (y + Math.sin(x * BED_WAVE.kx) * BED_WAVE.ax + Math.sin(z * BED_WAVE.kz) * BED_WAVE.az + big * BED_WAVE.big + mid * BED_WAVE.mid) / Math.max(0.1, bedMetres)
+  if (!Number.isFinite(x + y + z + big + mid)) return 0
+  const safeBed = Number.isFinite(bedMetres) ? Math.max(0.1, bedMetres) : 1
+  const b0 = (y + Math.sin(x * BED_WAVE.kx) * BED_WAVE.ax + Math.sin(z * BED_WAVE.kz) * BED_WAVE.az + big * BED_WAVE.big + mid * BED_WAVE.mid) / safeBed
   return b0 + Math.sin(b0 * BED_UNEVEN.k + BED_UNEVEN.p) * BED_UNEVEN.a
 }
 /** A bed's hardness, 0 soft to 1 hard, and its cast, -1 to 1. */

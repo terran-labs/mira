@@ -96,11 +96,16 @@ export function refineCliffs(base: THREE.BufferGeometry, data: TerrainData, x0: 
     const nx = normArr[p0] + normArr[p1]
     const ny = normArr[p0 + 1] + normArr[p1 + 1]
     const nz = normArr[p0 + 2] + normArr[p1 + 2]
-    const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    const lenSq = nx * nx + ny * ny + nz * nz
     const gx = x0 + x2 * 0.5, gz = z0 + z2 * 0.5
     extraPositions.push(gx * cellSize - halfSize,
       cubic ? bicubicElevation(data, gx, gz) : (posArr[p0 + 1] + posArr[p1 + 1]) * 0.5, gz * cellSize - halfSize)
-    extraNormals.push(nx * invLen, ny * invLen, nz * invLen)
+    if (lenSq > 1e-12) {
+      const invLen = 1 / Math.sqrt(lenSq)
+      extraNormals.push(nx * invLen, ny * invLen, nz * invLen)
+    } else {
+      extraNormals.push(0, 1, 0)
+    }
     extraVolcanic.push((volcArr[i0] + volcArr[i1]) * 0.5)
     extraRoad.push((roadArr[i0] + roadArr[i1]) * 0.5)
     return index
@@ -115,10 +120,15 @@ export function refineCliffs(base: THREE.BufferGeometry, data: TerrainData, x0: 
     const nx = normArr[p0] + normArr[p1] + normArr[p2] + normArr[p3]
     const ny = normArr[p0 + 1] + normArr[p1 + 1] + normArr[p2 + 1] + normArr[p3 + 1]
     const nz = normArr[p0 + 2] + normArr[p1 + 2] + normArr[p2 + 2] + normArr[p3 + 2]
-    const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    const lenSq = nx * nx + ny * ny + nz * nz
     const gx = x0 + x2 * 0.5, gz = z0 + z2 * 0.5
     extraPositions.push(gx * cellSize - halfSize, bicubicElevation(data, gx, gz), gz * cellSize - halfSize)
-    extraNormals.push(nx * invLen, ny * invLen, nz * invLen)
+    if (lenSq > 1e-12) {
+      const invLen = 1 / Math.sqrt(lenSq)
+      extraNormals.push(nx * invLen, ny * invLen, nz * invLen)
+    } else {
+      extraNormals.push(0, 1, 0)
+    }
     extraVolcanic.push((volcArr[i0] + volcArr[i1] + volcArr[i2] + volcArr[i3]) * 0.25)
     extraRoad.push((roadArr[i0] + roadArr[i1] + roadArr[i2] + roadArr[i3]) * 0.25)
     return index

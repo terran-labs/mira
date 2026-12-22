@@ -397,6 +397,7 @@ export class RoadField {
   }
 
   update(camX: number, camZ: number): void {
+    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return
     if (this.slices.length === 0 && this.cleared) return
     const nx = Math.floor(camX * INV_ROAD_TEX_CELL) - ROAD_TEX_HALF
     const nz = Math.floor(camZ * INV_ROAD_TEX_CELL) - ROAD_TEX_HALF
@@ -4187,10 +4188,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.needsUpdate = true
     },
     setLake(x, z, radius, surface) {
+      if (!Number.isFinite(x + z + radius + surface)) return
       lake.value.set(x, z, radius, surface)
       uLakeInvReach.value = radius > 0 ? 1 / (radius * 1.7) : 0
     },
     setSea(level) {
+      if (!Number.isFinite(level)) return
       sea.value = level
     },
     setInlandWater(bodies) {
@@ -4202,7 +4205,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       inlandCount.value = n
     },
     setSun(dir, daylight) {
+      if (!Number.isFinite(dir.x + dir.y + dir.z + daylight)) return
       if (dir.x === lastSunX && dir.y === lastSunY && dir.z === lastSunZ && daylight === lastDaylight) return
+      const lenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z
+      if (!(lenSq > 1e-12)) return
       lastSunX = dir.x; lastSunY = dir.y; lastSunZ = dir.z; lastDaylight = daylight
       sunDir.value.copy(dir).normalize()
       sunDaylight.value = daylight

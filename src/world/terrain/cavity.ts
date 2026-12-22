@@ -121,6 +121,7 @@ export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 
 /** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */
 export function sampleCavity(field: CavityField, size: number, cell: number, x: number, z: number): number {
   const n = field.n
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(size > 0) || !(cell > 0) || !(n > 0)) return 0
   const half = size * 0.5
   let wx = x
   if (wx < -half || wx >= half) { wx = ((wx + half) % size + size) % size - half }
@@ -155,6 +156,7 @@ export function packCavity(volcanic: number, ao: number, cavity: number): number
 
 /** What the shader reads back from a packed value: the same sums, in the same order. */
 export function unpackCavity(packed: number): { volcanic: number; ao: number; cavity: number } {
+  if (!Number.isFinite(packed)) return { volcanic: 0, ao: 1, cavity: 0 }
   const code = Math.floor(packed)
   const hi = Math.floor(code * (1 / CAVITY_LEVELS)), lo = code - hi * CAVITY_LEVELS
   return { volcanic: (packed - code) * 2, ao: AO_LEAST + lo * ((1 - AO_LEAST) / (CAVITY_LEVELS - 1)), cavity: hi * (1 / CAVITY_ZERO) - 1 }
