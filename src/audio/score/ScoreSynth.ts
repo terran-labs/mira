@@ -35,6 +35,18 @@ export function scoreAirShare(air: number, wind: number): number {
   return Math.max(.2 * air, air - .8 * unit(wind))
 }
 
+/** Nominal [minValue, maxValue] ranges declared by the score's AudioWorklet processors. */
+export const WORKLET_PARAM_RANGES = {
+  choir: { men: [0, 1], women: [0, 1], open: [0, 1] },
+  hall: { decay: [0.2, 30], damping: [0, 0.95] },
+  shimmer: { feedback: [0, 0.7] },
+} as const
+
+function clampRange(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return value < min ? min : value > max ? max : value
+}
+
 const BRAAM_RATIOS = [1, 1.5, 1, 2] as const
 const noteTime = (note: Note, time: number, duration: number): number =>
   time + Math.min(0.45, unit(note.offset ?? 0)) * duration
@@ -607,10 +619,13 @@ export class ScoreSynth {
   private activeProfile: SoundscapeProfile | null | undefined
 
   private glide(slot: number, param: AudioParam, value: number, now: number, tau = 0.5, eps = 1e-4): void {
+    let clamped = Number.isFinite(value) ? value : 0
+    if (typeof param.minValue === 'number' && Number.isFinite(param.minValue) && clamped < param.minValue) clamped = param.minValue
+    if (typeof param.maxValue === 'number' && Number.isFinite(param.maxValue) && clamped > param.maxValue) clamped = param.maxValue
     const prev = this.lvlTargets[slot]
-    if (Math.abs(value - prev) <= eps) return
-    this.lvlTargets[slot] = value
-    param.setTargetAtTime(value, now, tau)
+    if (Math.abs(clamped - prev) <= eps) return
+    this.lvlTargets[slot] = clamped
+    param.setTargetAtTime(clamped, now, tau)
   }
 
   /** Move every layer toward the levels the mood asks for. Called every frame. */
@@ -651,7 +666,7 @@ export class ScoreSynth {
     const warmthQ = Math.max(0.55, 1.35 - warmth * 0.7)
     const space = world ? unit(travel * (1 - 0.65 * arc.release)) : 0
     this.glide(1, this.padBus.gain, level.pad * (world ? (road || orbit ? 0.64 : 0.74) - 0.18 * space : 0.9) * pTrim('pad') * (lobby?.pad ?? 1), now)
-    this.glide(2, this.padFilter.frequency, 320 + bright * Math.sqrt(bright) * 4200 * (p?.padCutoffScale ?? 1) * warmthCutoff, now, 0.5, 0.5)
+    this.glide(2, this.padFilter.frequency, clampAudioHz(this.context, 320 + bright * Math.sqrt(bright) * 4200 * (p?.padCutoffScale ?? 1) * warmthCutoff, 1), now, 0.5, 0.5)
     this.glide(33, this.padFilter.Q, Math.max(0.5, (p?.padQ ?? 2.2) * warmthQ), now, 0.5, 0.01)
     this.glide(3, this.droneGain.gain, level.drone * (0.4 - 0.14 * space) * pTrim('drone') * (lobby?.pad ?? 1) * (p?.droneMix ?? 1), now)
     this.glide(34, this.drone[1].detune, p?.droneDetune ?? 9, now, 0.6, 0.05)
@@ -691,9 +706,10 @@ export class ScoreSynth {
       const pMen = this.choirMen ??= this.choir.parameters.get('men')
       const pWomen = this.choirWomen ??= this.choir.parameters.get('women')
       const pOpen = this.choirOpen ??= this.choir.parameters.get('open')
-      if (pMen) this.glide(10, pMen, men * 0.9, now, 1.2)
-      if (pWomen) this.glide(11, pWomen, women, now, 0.6)
-      if (pOpen) this.glide(12, pOpen, unit(0.15 + 0.6 * arc.tension + 0.25 * level.choir), now, 1)
+      const r = WORKLET_PARAM_RANGES.choir
+      if (pMen) this.glide(10, pMen, clampRange(men * 0.9, r.men[0], r.men[1]), now, 1.2)
+      if (pWomen) this.glide(11, pWomen, clampRange(women, r.women[0], r.women[1]), now, 0.6)
+      if (pOpen) this.glide(12, pOpen, clampRange(0.15 + 0.6 * arc.tension + 0.25 * level.choir, r.open[0], r.open[1]), now, 1)
     }
     const worldShimmer = arc.shimmer !== undefined
       ? unit(arc.shimmer) * (0.45 + 0.35 * arc.tension + 0.35 * level.choir + 0.3 * arc.release)
@@ -756,8 +772,9 @@ export class ScoreSynth {
       const pDecay = this.hallDecay ??= this.hall.parameters.get('decay')
       const pDamp = this.hallDamping ??= this.hall.parameters.get('damping')
       const decayScale = p ? p.hallDecayScale : (lobby ? 1.35 : 1)
-      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (decayScale + 0.6 * arc.release + 0.5 * dUnit), now, 0.5, 1e-3)
-      if (pDamp) this.glide(35, pDamp, p ? p.hallDamping : 0.45, now, 0.5, 1e-3)
+      const hr = WORKLET_PARAM_RANGES.hall
+      if (pDecay) this.glide(31, pDecay, clampRange((this.lite ? 4 : 5.5) * (decayScale + 0.6 * arc.release + 0.5 * dUnit), hr.decay[0], hr.decay[1]), now, 0.5, 1e-3)
+      if (pDamp) this.glide(35, pDamp, clampRange(p ? p.hallDamping : 0.45, hr.damping[0], hr.damping[1]), now, 0.5, 1e-3)
     }
     if (this.braamUntil >= 0 && now > this.braamUntil) { this.braamVca.disconnect(); this.braamUntil = -1 }
     this.drumPlug.step(now); this.drumVerbPlug.step(now)
