@@ -100,4 +100,11 @@ export class HitchEvidence {
   coverage() {
     return { enabled: this.enabled, observedTypes: [...this.observedTypes], browserEntriesEvicted: Math.max(0, this.browserCount - this.browser.length) }
   }
+
+  dispose(): void {
+    for (let i = 0; i < this.observers.length; i++) this.observers[i].disconnect()
+    this.observers.length = 0
+    this.browser.fill(undefined)
+    this.browserCount = 0
+  }
 }
