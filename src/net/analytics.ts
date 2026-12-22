@@ -219,7 +219,8 @@ export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void 
       if (tag) body.ref = tag
       else delete body.ref
     }
-    send(JSON.stringify({ ...body, type: 'event', kind, attempt }), key)
+    const safeAttempt = Number.isFinite(attempt) ? Math.max(0, Math.round(attempt)) : 0
+    send(JSON.stringify({ ...body, type: 'event', kind, attempt: safeAttempt }), key)
   } catch { /* never affects play */ }
 }
 
@@ -284,9 +285,15 @@ export function reportPerf(perf: object | null): void {
   } catch { /* never affects play */ }
 }
 export function installPerfReporting(read: () => object | null, playedSeconds: () => number, target: Pick<Document, 'addEventListener' | 'visibilityState'> = document, win: Pick<Window, 'addEventListener'> = window): void {
-  const send = (force: boolean) => { if (!perfSent && (force || playedSeconds() >= PERF_AFTER_S)) reportPerf(read()) }
+  const send = (force: boolean) => {
+    try {
+      if (!perfSent && (force || playedSeconds() >= PERF_AFTER_S)) reportPerf(read())
+    } catch { /* never affects play */ }
+  }
   target.addEventListener('visibilitychange', () => { if (target.visibilityState === 'hidden') send(false) })
-  win.addEventListener('pagehide', () => send(playedSeconds() >= 10))
+  win.addEventListener('pagehide', () => {
+    try { send(playedSeconds() >= 10) } catch { /* never affects play */ }
+  })
 }
 /** Tests. */
 export function resetPerfReport(): void { perfSent = false }

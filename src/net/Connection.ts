@@ -6,6 +6,8 @@ export type ConnectionState = 'connecting' | 'open' | 'closed'
 
 /** Close code for a socket this client gave up on because its open handler failed. */
 const CLOSE_HANDLER_FAILED = 4010
+/** Upper bound on frames buffered on a preconnected socket before Connection.open() adopts it. */
+const MAX_PRECONNECT_BUFFERED = 512
 
 type Handler = 'open' | 'text' | 'binary' | 'close' | 'failed'
 
@@ -37,7 +39,15 @@ export function preconnectRoomSocket(url: string): boolean {
   ws.onmessage = (e) => {
     if (preconnectedSocket !== entry || entry.closed) return
     const raw = e.data
-    if (typeof raw === 'string' || raw instanceof ArrayBuffer) entry.buffered.push(raw)
+    if (typeof raw !== 'string' && !(raw instanceof ArrayBuffer)) return
+    if (entry.buffered.length >= MAX_PRECONNECT_BUFFERED) {
+      // Drop the oldest binary snapshot first so welcome/config text frames survive a slow dive.
+      const binIdx = entry.buffered.findIndex(item => item instanceof ArrayBuffer)
+      if (binIdx >= 0) entry.buffered.splice(binIdx, 1)
+      else if (raw instanceof ArrayBuffer) return
+      else entry.buffered.shift()
+    }
+    entry.buffered.push(raw)
   }
   ws.onclose = () => {
     entry.closed = true
@@ -143,7 +153,9 @@ export class Connection {
     const ws = this.ws
     this.ws = null
     this.state = 'closed'
-    ws?.close()
+    if (ws) {
+      try { ws.close() } catch { /* already closing */ }
+    }
   }
 
   private attachOnline(): void {
@@ -171,13 +183,18 @@ export class Connection {
       try { ws.close() } catch { /* already closing */ }
     }
     this.state = 'closed'
-    this.backoff = Math.max(0, delayMs)
+    this.backoff = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 150
     this.scheduleRetry()
     this.backoff = 500
   }
 
   send(data: string | Uint8Array<ArrayBuffer>): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) { this.ws.send(data); this.lastTx = performance.now() }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(data)
+        this.lastTx = performance.now()
+      } catch { /* socket closing or dropped mid-send; onclose schedules retry */ }
+    }
   }
 
   /** Record a handler throw (logged first time, counted thereafter). */
@@ -213,7 +230,13 @@ export class Connection {
       try { previous.close() } catch { /* already closing */ }
     }
     this.state = 'connecting'
-    const targetUrl = typeof this.url === 'function' ? this.url() : this.url
+    let targetUrl: string
+    try {
+      targetUrl = typeof this.url === 'function' ? this.url() : this.url
+    } catch {
+      this.scheduleRetry()
+      return
+    }
     const adopted = takePreconnectedSocket(targetUrl)
     let ws: WebSocket
     if (adopted) {
