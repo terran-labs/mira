@@ -1365,9 +1365,9 @@ export class NetClient implements System {
         if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
           r.releasePose()
           this.remotes.delete(id)
-          this.struck.delete(id)
-          this.hitAt.delete(id)
-          this.botShotAt.delete(id)
+          this.struck?.delete(id)
+          this.hitAt?.delete(id)
+          this.botShotAt?.delete(id)
           this.uiDirty = true
           continue
         }
@@ -2509,9 +2509,9 @@ export class NetClient implements System {
     const r = this.remotes.get(id)
     if (!r) return
     this.remotes.delete(id)
-    this.struck.delete(id)
-    this.hitAt.delete(id)
-    this.botShotAt.delete(id)
+    this.struck?.delete(id)
+    this.hitAt?.delete(id)
+    this.botShotAt?.delete(id)
     this.remoteTints?.delete(id)
     this.shoves?.remove(id)
     r.releasePose()
