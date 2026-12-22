@@ -28,6 +28,9 @@ export interface InputState {
 /** Input states whose next Zorb close keeps `special` on (Input.pressSpecial). */
 export const KEEP_SPECIAL_ON_EXIT = new WeakSet<InputState>()
 
+const finiteAxis = (v: number | undefined): number => Number.isFinite(v) ? Math.max(-1, Math.min(1, v!)) : 0
+const finiteTrigger = (v: number | undefined): number => Number.isFinite(v) ? Math.max(0, Math.min(1, v!)) : 0
+
 export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
@@ -102,12 +105,28 @@ export class Input {
     return this.strafeEnabled && !this.hoverSubTrim ? Number(this.held('KeyE')) - Number(this.held('KeyQ')) : 0
   }
   private readonly keys = new Set<string>()
+  private readonly clearListeners = new Set<() => void>()
+  /** Subscribe to synchronous input-clear transitions (suspend, typing, blur, tab hide, releaseHeld). */
+  onClear(listener: () => void): () => void {
+    this.clearListeners.add(listener)
+    return () => { this.clearListeners.delete(listener) }
+  }
+  private notifyClear(): void {
+    for (const fn of this.clearListeners) fn()
+  }
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
   private paused = false
   get suspended(): boolean { return this.paused }
   set suspended(value: boolean) {
-    if (value && !this.paused) this.cancelThrottle()
+    const entering = value && !this.paused
     this.paused = value
+    if (entering) {
+      this.cancelThrottle()
+      this.mouseFire = false
+      this.mouseRollLeft = false
+      this.mouseRollRight = false
+      this.notifyClear()
+    }
   }
   /**
    * Set by the chat field while it has focus (src/ui/chat). Separate from `suspended`, which
@@ -117,15 +136,23 @@ export class Input {
   private editing = false
   get typing(): boolean { return this.editing }
   set typing(value: boolean) {
-    if (value && !this.editing) this.cancelThrottle()
+    const entering = value && !this.editing
     this.editing = value
+    if (entering) this.releaseHeld()
   }
 
   private veilBlocksThrottle = false
   get throttleBlocked() { return this.veilBlocksThrottle }
   set throttleBlocked(value: boolean) {
+    const entering = value && !this.veilBlocksThrottle
     if (value !== this.veilBlocksThrottle) this.cancelThrottle()
     this.veilBlocksThrottle = value
+    if (entering) {
+      this.mouseFire = false
+      this.mouseRollLeft = false
+      this.mouseRollRight = false
+      this.notifyClear()
+    }
   }
 
   throttleRevision = 0
@@ -201,6 +228,7 @@ export class Input {
    */
   releaseHeld(): void {
     this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseFire = false; this.mouseRollLeft = false; this.mouseRollRight = false
+    this.notifyClear()
   }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
@@ -234,6 +262,7 @@ export class Input {
       if (e.code === 'KeyU') this.requestFlip()
     })
     target.addEventListener('gamepaddisconnected', event => {
+      this.padSpecialWasDown = false
       // A replacement can occupy the same slot with the same model before the next poll.
       if (this.throttlePad?.index === event.gamepad.index && this.throttlePad?.id === event.gamepad.id) {
         this.forgetThrottlePad()
@@ -256,10 +285,25 @@ export class Input {
       if (e.button === 3) this.mouseRollLeft = false
       else if (e.button === 4) this.mouseRollRight = false
     })
+    target.addEventListener('pointercancel', () => {
+      this.mouseFire = false
+      this.mouseRollLeft = false
+      this.mouseRollRight = false
+    })
     target.addEventListener('auxclick', (e) => {
       if ((e.button === 3 || e.button === 4) && !this.suspended && !this.typing) e.preventDefault()
     })
-    target.addEventListener('blur', () => { this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseRollLeft = false; this.mouseRollRight = false })
+    const clearHeldAndAxes = () => {
+      this.releaseHeld()
+      const s = this.state
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
+    }
+    target.addEventListener('blur', clearHeldAndAxes)
+    const doc = (target as { document?: Document }).document
+      ?? (typeof document !== 'undefined' && typeof window !== 'undefined' && target === window ? document : undefined)
+    if (typeof doc?.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', () => { if (doc.hidden) clearHeldAndAxes() })
+    }
   }
 
   /**
@@ -274,6 +318,7 @@ export class Input {
     const s = this.state
     if (this.typing) {
       if (this.keys.size) this.keys.clear()
+      this.mouseFire = false
       this.mouseRollLeft = false; this.mouseRollRight = false
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
@@ -336,7 +381,7 @@ export class Input {
       this.forgetThrottlePad()
     }
     this.throttlePad = pad
-    const rt = pad?.buttons[7]?.value ?? 0, lt = pad?.buttons[6]?.value ?? 0
+    const rt = finiteTrigger(pad?.buttons[7]?.value), lt = finiteTrigger(pad?.buttons[6]?.value)
     const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
     const bothTriggers = rt > NEUTRAL && lt > NEUTRAL
     const opposed = bothTriggers || (up && down)
@@ -346,27 +391,27 @@ export class Input {
     // release can rearm them for the next stroke.
     if (bothTriggers) this.triggers.waitForNeutral = true
     else this.triggers.sample(rt - lt, this)
-    this.rightStick.sample(-(pad?.axes[3] ?? 0), this)
+    this.rightStick.sample(-finiteAxis(pad?.axes[3]), this)
     if (up && down) this.dpad.waitForNeutral = true
     else this.dpad.sample(Number(up) - Number(down), this)
-    this.driveStick.sample(-(pad?.axes[1] ?? 0), this)
-    this.touchDrive.sample(this.external.y ?? 0, this)
-    this.externalThrottle.sample(this.touchThrottleHeld ? 0 : this.external.z ?? 0, this)
+    this.driveStick.sample(-finiteAxis(pad?.axes[1]), this)
+    this.touchDrive.sample(finiteAxis(this.external.y), this)
+    this.externalThrottle.sample(this.touchThrottleHeld ? 0 : finiteAxis(this.external.z), this)
     if (pad) {
-      const a0 = pad.axes[0] ?? 0
+      const a0 = finiteAxis(pad.axes[0])
       const px = Math.abs(a0) < 0.12 ? 0 : a0
       const trigger = rt - lt
-      const a1 = pad.axes[1] ?? 0
+      const a1 = finiteAxis(pad.axes[1])
       const py = Math.abs(trigger) > 0.05 ? trigger : -(Math.abs(a1) < 0.12 ? 0 : a1)
       if (px !== 0) s.x = px
       if (py !== 0) s.y = py
       if (!s.w) {
-        const a2 = pad.axes[2] ?? 0
+        const a2 = finiteAxis(pad.axes[2])
         s.w = Math.abs(a2) < 0.12 ? 0 : a2
       }
       // Throttle (z) on the right stick's vertical axis, with the D-pad as a digital fallback.
       // The jet uses z to lift off. The hovercraft uses it for submarine trim.
-      const a3 = pad.axes[3] ?? 0
+      const a3 = finiteAxis(pad.axes[3])
       const pz = -(Math.abs(a3) < 0.12 ? 0 : a3) || (Number(up) - Number(down))
       if (pz !== 0) s.z = pz
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
@@ -374,12 +419,14 @@ export class Input {
       const specialDown = Boolean(pad.buttons[3]?.pressed)
       if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
       this.padSpecialWasDown = specialDown
+    } else {
+      this.padSpecialWasDown = false
     }
     const ext = this.external
-    if (ext.x !== undefined) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
-    if (ext.y !== undefined) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
-    if (ext.z !== undefined) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
-    if (ext.w !== undefined) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
+    if (ext.x !== undefined && Number.isFinite(ext.x)) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
+    if (ext.y !== undefined && Number.isFinite(ext.y)) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
+    if (ext.z !== undefined && Number.isFinite(ext.z)) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
+    if (ext.w !== undefined && Number.isFinite(ext.w)) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes

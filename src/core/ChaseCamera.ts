@@ -984,7 +984,7 @@ export class ChaseCamera implements System {
     const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target.tagName))
     listen(window, 'keydown', ((event: KeyboardEvent) => {
       // Ctrl or Command with a key is a shortcut (browser zoom, Search), never the camera (#747).
-      if (editable(event.target) || this.game.input.suspended || event.ctrlKey || event.metaKey) return
+      if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
       if (event.code === 'KeyC' && !event.repeat) {
         // Release old driving keys before entering roam, then capture its controls below.
@@ -1001,25 +1001,43 @@ export class ChaseCamera implements System {
       if (normalizeCameraMode(camMode.value) === CAMERA_MODE.roam && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyF') this.scopeHeld = false }) as EventListener)
-    listen(window, 'blur', () => { this.keys.clear(); this.scopeHeld = false; this.dragging = false })
+    const clearCameraInputs = () => {
+      this.keys.clear(); this.scopeHeld = false; this.dragging = false
+      if (typeof document !== 'undefined' && document.pointerLockElement === game.canvas) document.exitPointerLock?.()
+    }
+    listen(window, 'blur', clearCameraInputs)
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      listen(document, 'visibilitychange', () => { if (document.hidden) clearCameraInputs() })
+      listen(document, 'pointerlockchange', () => { if (document.pointerLockElement !== game.canvas) this.dragging = false })
+    }
+    if (typeof game.input.onClear === 'function') {
+      this.unbind.push(game.input.onClear(() => {
+        this.dragging = false
+        this.keys.clear()
+        if (this.game.input.typing) this.scopeHeld = false
+      }))
+    }
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
+      if (this.game.input.suspended || this.game.input.typing) return
       if (event.button === 2) {
         toggleRide(); event.preventDefault()
         if (this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
       }
-      const unlockedDaydreamDrag = event.button === 0 && event.pointerType !== 'touch' && this.director.active && document.pointerLockElement !== game.canvas && !this.game.input.suspended
+      const unlockedDaydreamDrag = event.button === 0 && event.pointerType !== 'touch' && this.director.active && document.pointerLockElement !== game.canvas
       if (event.button === 1 || (event.button === 0 && event.altKey) || unlockedDaydreamDrag) {
         this.dragging = true; event.stopImmediatePropagation(); event.preventDefault()
       }
     }) as EventListener, { capture: true })
     listen(window, 'pointerup', () => { this.dragging = false })
+    listen(window, 'pointercancel', () => { this.dragging = false })
     listen(game.canvas, 'contextmenu', event => event.preventDefault())
     listen(window, 'mira:daydream', ((event: CustomEvent<{ active: boolean }>) => {
       this.directorHoldUntil = -Infinity
       if (event.detail?.active) this.director.start(); else this.director.stop()
     }) as EventListener)
     listen(window, 'pointermove', ((event: PointerEvent) => {
-      if ((!this.dragging && document.pointerLockElement !== game.canvas) || this.game.input.suspended) return
+      if (this.game.input.suspended || this.game.input.typing) { this.dragging = false; return }
+      if (!this.dragging && document.pointerLockElement !== game.canvas) return
       if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) this.lastMouseLook = this.elapsed
       this.look(event.movementX, event.movementY)
     }) as EventListener)
@@ -1027,17 +1045,17 @@ export class ChaseCamera implements System {
     listen(window, 'mira:look', ((event: CustomEvent<{ dx: number; dy: number }>) => this.look(event.detail.dx, event.detail.dy)) as EventListener)
     // Touch pinch in the orbit camera (src/ui/tagStick.ts AimTouches): wheel pixels, positive out.
     listen(window, 'mira:toggleRide', () => {
-      if (this.game.input.suspended) return
+      if (this.game.input.suspended || this.game.input.typing) return
       toggleRide()
       if (this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
     })
-    listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
+    listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended && !this.game.input.typing) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
     const unlistenCamMode = params.onChange(id => {
       if (id === camMode.def.id && this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
     })
     this.unbind.push(unlistenCamMode)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
-      if (this.game.input.suspended) return
+      if (this.game.input.suspended || this.game.input.typing) return
       event.preventDefault()
       // Browsers deliver a trackpad pinch as a Ctrl-wheel event.
       this.zoom(event.deltaY, event.deltaMode, event.ctrlKey ? 'pinch' : 'wheel')
@@ -1066,7 +1084,7 @@ export class ChaseCamera implements System {
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
-    if (this.game.input.suspended || !Number.isFinite(dx) || !Number.isFinite(dy)) return
+    if (this.game.input.suspended || this.game.input.typing || !Number.isFinite(dx) || !Number.isFinite(dy)) return
     if (this.director.active) this.yieldDirector(true)
     const sensitivity = camSensitivity.value * (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
     this.yaw -= dx * sensitivity; this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
@@ -1551,8 +1569,14 @@ export class ChaseCamera implements System {
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(dt)
+    const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
-      normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !this.game.input.suspended && !this.game.input.typing
+      normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !input?.suspended && !input?.typing
+    if (input?.suspended || input?.typing) {
+      this.dragging = false
+      this.keys.clear()
+      if (input?.typing) this.scopeHeld = false
+    }
     if (!drivingView) this.lastMouseLook = -Infinity
     camera.userData.mouseLookActive = drivingView && this.elapsed - this.lastMouseLook < MOUSE_LOOK_CONTROL_SECONDS
     // Read the blend again: following can end one (a new shot) or begin one (the director
