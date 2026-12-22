@@ -150,7 +150,7 @@ export class BotBrain implements System {
     }, (x, z) => isSafeGround(this.terrain, x, z) && (this.navigator?.passable(x, z, GROUND_PROFILE) ?? this.terrain.normalAt(x, z, this.passNormal).y > 0.85))
     this.gear?.setHooks(hooks)
   }
-  dispose() { this.clearZorb(); this.gear?.setHooks(null) }
+  dispose() { this.clearZorb(); this.duck.follow(null); this.gear?.setHooks(null) }
   requestRecovery?: () => boolean
   target: Vehicle | null = null
   /**

@@ -297,5 +297,7 @@ export class Daydream implements System {
   dispose(): void {
     if (this.active) this.release()
     this.abort?.abort(); this.unsubscribe?.(); this.pill?.remove()
+    this.pill = undefined
+    this.mind = null
   }
 }

@@ -144,6 +144,7 @@ export class HostBanter implements System {
   private playerViews: BanterPlayer[] = []
   private readonly humanVehicles: Vehicle[] = []
   private pois: PointOfInterest[] | null = null
+  private readonly offWorld?: () => void
   private readonly unsubscribe: () => void
   private hour = 12
   /** Time spent in update, ms, for the cost report. */
@@ -157,7 +158,20 @@ export class HostBanter implements System {
     private readonly environment?: { readonly hour: number },
     private readonly onLine?: (bot: number, name: string, text: string) => void,
   ) {
-    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear(); this.creatureLines.clear(); this.wildlifeWatch?.clear() })
+    this.offWorld = terrain.onRegenerate?.(() => {
+      this.pois = null
+      this.structures.clear()
+      this.creatureLines.clear()
+      this.wildlifeWatch?.clear()
+      this.solarCampfire?.dispose(); this.solarCampfire = null
+      this.skyTow?.dispose(); this.skyTow = null
+      this.podBreach?.dispose(); this.podBreach = null
+      this.grappleRide?.dispose(); this.grappleRide = null
+      this.play?.dispose(); this.play = null
+      this.rescue?.dispose(); this.rescue = null
+      this.tracks.clear()
+      this.grappleTargets.clear()
+    })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       if (line.bot || line.system || !this.syncHost()) return
@@ -388,7 +402,7 @@ export class HostBanter implements System {
       (key, context) => director.sayEvent(sighting.botId, key, context))
   }
 
-  dispose(): void { this.unsubscribe(); this.clearHost() }
+  dispose(): void { this.offWorld?.(); this.unsubscribe(); this.clearHost() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,
@@ -419,7 +433,7 @@ export class HostBanter implements System {
     if (asked !== null) return asked
     const brain = this.bots.brainList[bot - BOT_ID_BASE]
     const host = this.net.vehicleOf(this.net.id)
-    if (!brain || !host || brain.mood !== 'chase') return null
+    if (!brain || !host || brain.mood !== 'chase' || !brain.vehicle.body.isValid() || !host.body.isValid()) return null
     const a = brain.vehicle.body.translation(), b = host.body.translation()
     const dx = a.x - b.x, dz = a.z - b.z
     return dx * dx + dz * dz < 2500 ? this.net.id : null
@@ -469,7 +483,7 @@ export class HostBanter implements System {
     for (const b of views) {
       const brain = brains[b.id - BOT_ID_BASE]
       const d = brain?.directive
-      if (d?.kind !== 'chase') continue
+      if (d?.kind !== 'chase' || !d.leader.body.isValid()) continue
       const q = d.leader.body.translation()
       const cdx = q.x - b.x, cdz = q.z - b.z
       if (cdx * cdx + cdz * cdz < 36) this.director?.caught(b.id)
