@@ -88,10 +88,14 @@ export class DuckFollower {
 
   /** Start or stop following `leader`. Null leaves the line. */
   follow(leader: Vehicle | null): void {
-    if (leader === this.leader) return
+    if (leader === this.leader) {
+      if (!leader) this.active = false
+      return
+    }
     if (this.leader) lines.get(this.leader)?.delete(this)
     this.leader = leader; this.crumbHead = 0; this.crumbCount = 0; this.stoppedFor = 0; this.arrived = false; this.flourish = null
     if (leader) { let set = lines.get(leader); if (!set) lines.set(leader, set = new Set()); set.add(this) }
+    else this.active = false
   }
 
   get following(): Vehicle | null { return this.leader }

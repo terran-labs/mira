@@ -124,10 +124,16 @@ export class BotManager implements System {
   set remote(value: boolean) {
     const was = this.isRemote
     this.isRemote = value
-    if (value) { this.raceUnderway = false; this.races.setHooks(null); this.clearBots() }
-    // Becoming the host: the race hooks handed over while these bots were still remote (the
-    // race bridge installs in the same frame, before networking flips this) take effect now.
-    else if (was) this.races.setHooks(this.raceHooks)
+    if (value) {
+      this.raceUnderway = false
+      this.races.setHooks(null)
+      this.clearBots()
+      this.pacer.restart()
+    } else if (was) {
+      this.pacer.restart()
+      this.budgetHold.reset()
+      this.races.setHooks(this.raceHooks)
+    }
   }
   suspendDiagnosticPacing = false
   private playerCount = 1
@@ -518,8 +524,9 @@ export class BotManager implements System {
     if (!targetKind || index < 0 || index >= this.bots.length) return false
     this.kindOverrides.set(index, targetKind)
     const oldBot = this.bots[index], oldBrain = this.brains[index]
-    if (!oldBot || !oldBrain) return false
+    if (!oldBot || !oldBrain || !oldBot.body.isValid()) return false
     if (canonicalVehicleKind(oldBot.kind) === targetKind) return true
+    if (this.creatureTrip?.brain === oldBrain) this.endCreatureTrip()
     this.onBotBeforeSwap?.(index, oldBot)
     this.effect?.cancel(oldBot)
     const place = swapPlacement({
@@ -532,14 +539,13 @@ export class BotManager implements System {
     const prevNature = prevPersonality ? { ...natureOf(prevPersonality, this.natures) } : undefined
     const oldId = oldBot.id, oldName = oldBot.name
     const oldBody = oldBot.colors.body, oldAccent = oldBot.colors.accent
-    const oldRecovery = oldBrain.requestRecovery
     this.effects.get(oldBot)?.(); this.effects.delete(oldBot)
     this.game.remove(oldBrain); this.removeBotVehicle(oldBot)
     const nextBot = this.acquireBotVehicle(targetKind, place.position, place.heading)
     nextBot.isLocal = false; nextBot.id = oldId; nextBot.name = oldName
     nextBot.setColors(oldBody, oldAccent)
     const nextBrain = new BotBrain(this.game, this.terrain, nextBot, this.player, index)
-    nextBrain.requestRecovery = oldRecovery
+    nextBrain.requestRecovery = this.makeRecovery(nextBot, index)
     const pilot = createPilot(nextBot, this.terrain, this.game.world)
     if (pilot) {
       nextBrain.encounterPilot = pilot
@@ -555,10 +561,11 @@ export class BotManager implements System {
       if (prevNature) this.natures.set(nextBrain.mind.personality, prevNature)
     }
     nextBrain.navigator = this.navigator
-    nextBrain.setGear(this.gearHooks)
+    nextBrain.setGear(this.remote ? null : this.gearHooks)
     nextBrain.match = this.match
     nextBrain.remote = this.remote
     nextBrain.setTargets(this.targets)
+    if (this.lastIt === oldBot) this.lastIt = nextBot
     this.bots[index] = nextBot; this.brains[index] = nextBrain
     this.syncAllVehicles()
     this.game.add(nextBrain, 'Bot brain'); this.game.add(nextBot)
@@ -582,6 +589,8 @@ export class BotManager implements System {
   ejectBot(index: number): void {
     const bot = this.bots[index], brain = this.brains[index]
     if (!bot || !brain) return
+    if (this.creatureTrip?.brain === brain) this.endCreatureTrip()
+    if (this.lastIt === bot) this.lastIt = null
     shiftOverrides(this.traitOverrides, index)
     shiftOverrides(this.kindOverrides, index)
     this.bots.splice(index, 1); this.brains.splice(index, 1)
@@ -601,9 +610,12 @@ export class BotManager implements System {
     try {
       longFrames.event('bot.remove')
       const bot = this.bots.pop()!
+      const brain = this.brains.pop()!
+      if (this.creatureTrip?.brain === brain) this.endCreatureTrip()
+      if (this.lastIt === bot) this.lastIt = null
       this.syncAllVehicles()
       this.effects.get(bot)?.(); this.effects.delete(bot)
-      this.game.remove(this.brains.pop()!); this.removeBotVehicle(bot)
+      this.game.remove(brain); this.removeBotVehicle(bot)
       for (const controller of this.brains) controller.setPeers(this.bots)
     } finally {
       longFrames.end('bot.remove', spanStart)
@@ -620,6 +632,8 @@ export class BotManager implements System {
       // Out of the count now, so the next decision sees one fewer; gone once its cloud has gathered.
       const index = this.bots.length - 1
       this.bots.splice(index, 1); const brain = this.brains.splice(index, 1)[0]
+      if (this.creatureTrip?.brain === brain) this.endCreatureTrip()
+      if (this.lastIt === bot) this.lastIt = null
       this.syncAllVehicles()
       for (const controller of this.brains) controller.setPeers(this.bots)
       this.leaving.set(bot, brain)
@@ -642,6 +656,20 @@ export class BotManager implements System {
       longFrames.end('bot.remove', spanStart)
     }
   }
+  private clearScratch(): void {
+    this.lastIt = null
+    this.isBotScratch.clear()
+    this.posOfScratch.clear()
+    this.everyoneScratch.length = 0
+    this.idOfScratch.clear()
+    this.byIdScratch.clear()
+    this.distOfScratch.clear()
+    this.slotsScratch.clear()
+    this.hunterSetScratch.clear()
+    this.huntersScratch.length = 0
+    this.candidatesScratch.length = 0
+    this.orderScratch.length = 0
+  }
   private clearBots() {
     this.endCreatureTrip()
     while (this.bots.length) this.removeLast()
@@ -651,6 +679,7 @@ export class BotManager implements System {
       this.leaving.delete(bot)
       this.removeDeparting(bot, brain)
     }
+    this.clearScratch()
   }
   private isSpotSafe(x: number, z: number, floats: boolean): MaterializationSurface | null {
     const ground = this.terrain.heightAt(x, z)
@@ -785,53 +814,59 @@ export class BotManager implements System {
     }
   }
 
+  /** Build a recovery callback bound to `bot` so vehicle swaps never teleport a retired/pooled hull. */
+  private makeRecovery(bot: Vehicle, index: number): () => boolean {
+    return () => {
+      if (bot.detached || !bot.body.isValid()) return false
+      // Reuse the same vehicle and stable identity when sticky terrain defeats it, keeping clear
+      // of both human players and other bots so recovery never teleports inside another hull.
+      const humans: { x: number; z: number }[] = []
+      const otherBots: { x: number; z: number }[] = []
+      const isAlive = (v: Vehicle) => typeof v.body.isValid !== 'function' || v.body.isValid()
+      for (const o of this.materializationOccupants()) {
+        if (o.human) humans.push(o)
+      }
+      for (const other of this.bots) {
+        if (other === bot || !isAlive(other)) continue
+        otherBots.push(other.body.translation())
+      }
+      for (const other of this.leaving.keys()) {
+        if (other === bot || !isAlive(other)) continue
+        otherBots.push(other.body.translation())
+      }
+      const wrap = this.terrain.wrapSize ?? 0
+      const minHuman = Math.max(HUMAN_CLEAR_RADIUS, 10)
+      const minBot = 8.5
+      const clear = (x: number, z: number) =>
+        !humans.some(h => flatDistXZ(h.x, h.z, x, z, wrap) < minHuman) &&
+        !otherBots.some(b => flatDistXZ(b.x, b.z, x, z, wrap) < minBot)
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const spawn = this.terrain.spawnPoint(index + attempt + 1)
+        if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
+        if (!clear(spawn.position.x, spawn.position.z)) continue
+        bot.teleport(spawn.position, spawn.heading); return true
+      }
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const spawn = this.terrain.spawnPoint(index + attempt + 1)
+        for (let side = 0; side < 4; side++) {
+          const a = spawn.heading + side * (Math.PI / 2)
+          const x = spawn.position.x + Math.sin(a) * 10, z = spawn.position.z + Math.cos(a) * 10
+          if (!isSafeGround(this.terrain, x, z)) continue
+          if (!clear(x, z)) continue
+          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
+        }
+      }
+      return false
+    }
+  }
+
   /** Put a built bot into play: its brain, mind, effects and the arrival cloud. */
   private enter(bot: Vehicle, place: { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } }, index: number): void {
     const spanStart = longFrames.start()
     try {
       longFrames.event('bot.add')
       const brain = new BotBrain(this.game, this.terrain, bot, this.player, index)
-      brain.requestRecovery = () => {
-        // Reuse the same vehicle and stable identity when sticky terrain defeats it, keeping clear
-        // of both human players and other bots so recovery never teleports inside another hull.
-        const humans: { x: number; z: number }[] = []
-        const otherBots: { x: number; z: number }[] = []
-        const isAlive = (v: Vehicle) => typeof v.body.isValid !== 'function' || v.body.isValid()
-        for (const o of this.materializationOccupants()) {
-          if (o.human) humans.push(o)
-        }
-        for (const other of this.bots) {
-          if (other === bot || !isAlive(other)) continue
-          otherBots.push(other.body.translation())
-        }
-        for (const other of this.leaving.keys()) {
-          if (other === bot || !isAlive(other)) continue
-          otherBots.push(other.body.translation())
-        }
-        const wrap = this.terrain.wrapSize ?? 0
-        const minHuman = Math.max(HUMAN_CLEAR_RADIUS, 10)
-        const minBot = 8.5
-        const clear = (x: number, z: number) =>
-          !humans.some(h => flatDistXZ(h.x, h.z, x, z, wrap) < minHuman) &&
-          !otherBots.some(b => flatDistXZ(b.x, b.z, x, z, wrap) < minBot)
-        for (let attempt = 0; attempt < 16; attempt++) {
-          const spawn = this.terrain.spawnPoint(index + attempt + 1)
-          if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
-          if (!clear(spawn.position.x, spawn.position.z)) continue
-          bot.teleport(spawn.position, spawn.heading); return true
-        }
-        for (let attempt = 0; attempt < 16; attempt++) {
-          const spawn = this.terrain.spawnPoint(index + attempt + 1)
-          for (let side = 0; side < 4; side++) {
-            const a = spawn.heading + side * (Math.PI / 2)
-            const x = spawn.position.x + Math.sin(a) * 10, z = spawn.position.z + Math.cos(a) * 10
-            if (!isSafeGround(this.terrain, x, z)) continue
-            if (!clear(x, z)) continue
-            bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
-          }
-        }
-        return false
-      }
+      brain.requestRecovery = this.makeRecovery(bot, index)
       // Each bot gets a character from the world seed and its own id, and a mind to act on it.
       const pilot = createPilot(bot, this.terrain, this.game.world)
       brain.encounterPilot = pilot
@@ -839,7 +874,7 @@ export class BotManager implements System {
       // A moderator's overrides for this place in the line-up (the room keeps them across hosts).
       if (brain.mind) { natureOf(brain.mind.personality, this.natures); applyTraits(brain.mind.personality, this.traitOverrides.get(index)) }
       brain.navigator = this.navigator
-      brain.setGear(this.gearHooks)
+      brain.setGear(this.remote ? null : this.gearHooks)
       brain.match = this.match
       brain.remote = this.remote
       brain.setTargets(this.targets)
@@ -943,6 +978,9 @@ export class BotManager implements System {
     this.races.setHooks(null)
     this.daydream.dispose(); this.navigator.dispose?.()
     this.clearBots()
+    this.targets = []
+    this.allVehicles.length = 0
+    this.sights = null
   }
 }
 
