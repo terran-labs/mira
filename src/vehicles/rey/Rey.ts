@@ -1089,6 +1089,18 @@ export class Rey extends Vehicle {
     this.resetMotion = false
   }
 
+  protected override onShiftBy(dx: number, dz: number): void {
+    if (this.towTimer > 0) {
+      this.towCraftPos.x += dx
+      this.towCraftPos.z += dz
+    }
+  }
+
+  protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    this.resetMotion = true
+    this.towTimer = 0
+  }
+
   override resetForWorld(): void {
     super.resetForWorld()
     this.resetMotion = true

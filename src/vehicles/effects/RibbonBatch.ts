@@ -336,7 +336,7 @@ export class RibbonBatch {
    * Returns an id for `endAt` and `into`, or -1 if the quad was refused.
    */
   mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1,tint=0):number{
-    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
+    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+side.x+side.y+side.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
     const serial=this.takenSerial
@@ -472,6 +472,7 @@ export class RibbonBatch {
    * uploads the buffer once.
    */
   shift(dx:number,dz:number){
+    if(!Number.isFinite(dx)||!Number.isFinite(dz)||(dx===0&&dz===0))return
     const a=this.vertices.array as Float32Array
     for(let i=POS;i<a.length;i+=this.stride){a[i]+=dx;a[i+2]+=dz}
     // One range over the whole buffer. Emits later this frame add their own small ranges, which

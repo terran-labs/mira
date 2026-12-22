@@ -481,6 +481,7 @@ export class ParticleBatch {
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
   emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0){
+    if(!Number.isFinite(position.x+position.y+position.z+velocity.x+velocity.y+velocity.z+life+size+grow+color.r+color.g+color.b+delay)||!(life>0)||!(size>=0))return
     const cap=this.capacity
     const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
     const expiry = this.clock.value + delay + life
@@ -515,6 +516,7 @@ export class ParticleBatch {
    * later emit would have to subtract the running offset; a shift is a rare event.
    */
   shift(dx:number,dz:number){
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || (dx === 0 && dz === 0)) return
     if (this.emitted === 0 || this.clock.value > this.maxExpiry) return
     const { records } = this.buffers
     const a=records.array as Float32Array

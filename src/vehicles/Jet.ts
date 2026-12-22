@@ -1015,6 +1015,7 @@ export class Jet extends Vehicle {
   private lastCtrlDt = -1
   private lastCtrlAlpha = 0
   override update(dt:number,alpha:number):void {
+    if(!Number.isFinite(dt)||dt<0)dt=0
     super.update(dt,alpha)
     // Visual only: the moving parts follow the stick in both modes. Pulling back (y below 0) is
     // nose up; x is roll right, and in hover also a turn (the hover torque yaws on x + w); w is

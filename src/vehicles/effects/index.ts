@@ -422,10 +422,22 @@ class EffectWorld implements System {
     }
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
-  shift(dx:number,dz:number){this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
+  shift(dx:number,dz:number,source?:VehicleEffects){
+    if(!Number.isFinite(dx)||!Number.isFinite(dz)||(dx===0&&dz===0))return
+    // End and detach non-local vehicles' live ribbon handles before shifting shared buffers so no
+    // bot or remote player can overwrite or fade a quad after it shifted across the tile seam.
+    const list=this.vehicleList
+    for(let i=0;i<list.length;i++){
+      const item=list[i]
+      if(item!==source)item.reset()
+    }
+    this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)
+  }
   postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
-    const start=performance.now(),lightDt=dt;dt=Math.min(.1,dt);this.clock+=dt
+    const start=performance.now()
+    const safeRawDt=Number.isFinite(dt)&&dt>0?dt:0
+    const lightDt=safeRawDt;dt=Math.min(.1,safeRawDt);this.clock+=dt
     this.coneFrame=-1;this.lampFrame=-1;this.lampBatchFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
@@ -706,8 +718,9 @@ class VehicleEffects {
     // near the player: what it left behind stays put and its history resets, as it would after
     // any long move. Nothing runs on frames without a shift.
     this.onTileShift=({dx,dz})=>{
+      if(!Number.isFinite(dx)||!Number.isFinite(dz))return
       if(local){
-        world.shift(dx,dz)
+        world.shift(dx,dz,this)
         for(const q of this.previousMarks){q.x+=dx;q.z+=dz}
         for(const q of this.previousTips){q.x+=dx;q.z+=dz}
         this.lastPosition.x+=dx;this.lastPosition.z+=dz
@@ -937,7 +950,7 @@ class VehicleEffects {
     return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed&&(this.coneFade.value===undefined?(headlightsEnabled.value||headlightCones.value>0):this.coneFade.value>0))
   }
   captureLanding(){if(this.vehicle.landedThisStep)this.pendingLanding=Math.max(this.pendingLanding,this.vehicle.landingImpact)}
-  private reset(){
+  reset(){
     this.pendingLanding=0
     for(let i=0;i<MARK_WHEELS;i++)this.endMark(i)
     this.stopTrails()
@@ -1253,6 +1266,10 @@ class VehicleEffects {
         }else{const t=MK2_FITTINGS.wingTips[i];this.point(t.x,t.y,t.z,tip)}
         // Laid where the bent ribbon meets the rigidly drawn wingtip at any height (issue 528).
         trailAnchor(p,tip,trailInvR)
+        if(!Number.isFinite(tip.x+tip.y+tip.z)){this.hasTip[i]=false;this.tipQuad[i]=-1;continue}
+        if(this.hasTip[i]&&isEffectDiscontinuity(prev.distanceToSquared(tip),speed,dt)){
+          prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;continue
+        }
         if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),trailLife.value,trailColor,this.tipQuad[i])
         if(lay||!this.hasTip[i]){prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;this.hasTip[i]=true}
       }
