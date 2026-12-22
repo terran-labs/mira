@@ -530,6 +530,20 @@ export class Waterline {
     this.invDripDur.value = 1 / dripSeconds
   }
 
+  /** Clear lens-drip and crossing state on world switch so the next world starts dry. */
+  reset(): void {
+    this.wasUnder = false
+    this.emergedFromWater = false
+    this.lastSubmergedKind = null
+    this.surfaced = 99
+    this.crossing.value = 0
+    this.sinceUp.value = 99
+    this.dropGain.value = 0
+    this.previewFilm.value = 0
+    this.lava.value = 0
+    this.mesh.visible = false
+  }
+
   dispose(): void {
     this.scene.remove(this.mesh)
     this.mesh.geometry.dispose()

@@ -320,6 +320,8 @@ export class Ripples {
     this.pulses.clear()
     this.sleep.reset()
   }
+  /** Put the ripple field back to sleep and clear queued disturbances on world switch. */
+  clear() { this.resetField() }
   private readonly emitDisturb = (x: number, z: number, r: number, s: number) => this.disturb(x, z, r, s)
   update(dt:number,cameraX:number,cameraZ:number) {
     if(!this.renderer)return

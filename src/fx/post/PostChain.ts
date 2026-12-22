@@ -1081,8 +1081,9 @@ export class PostChain {
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
     const lens = cameraMediumFor(camera)
-    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
     const submergedNow = cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
+    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
+    else if (submergedNow <= 0) this.lensInLava = false
     const activeLiquidKind: 'water' | 'lava' | null = lens?.kind ?? (submergedNow > 0 ? (this.lensInLava ? 'lava' : 'water') : null)
     const aoLiquidFade = submergedAoFactor(activeLiquidKind, submergedNow, lens?.depth ?? 0)
     const aoStrength = P.postAO.value * fade * aoLiquidFade
@@ -1288,6 +1289,7 @@ export class PostChain {
       this.sky = sky
       this.scope = { renderer, backend, context, device, scene, camera }
       this.hasPrev = false
+      this.lensInLava = false
     }
   }
 
@@ -1819,6 +1821,7 @@ export class PostChain {
     this.velocityMrtEverOn = false
     this.glass?.dispose()
     this.disposed = true
+    this.lensInLava = false
     this.release()
     this.rideOverlay.dispose()
     this.scope = null

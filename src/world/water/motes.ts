@@ -283,6 +283,15 @@ export class Motes {
 
   get count(): number { return this.mesh.geometry.instanceCount }
 
+  clear(): void {
+    this.amount.value = 0
+    this.lava.value = 0
+    this.plankton.value = 0
+    this.parting.value = 0
+    this.mesh.geometry.instanceCount = 0
+    if (this.warmed) this.mesh.visible = false
+  }
+
   dispose(): void {
     unregisterAcrossWater(this.mesh)
     this.scene.remove(this.mesh)
