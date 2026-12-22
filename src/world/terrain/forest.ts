@@ -168,8 +168,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
   const cache = new Map<number, AlpineForestFloor>()
 
   function at(ix: number, iz: number): AlpineForestFloor {
-    ix %= cells
-    iz %= cells
+    ix = ((ix % cells) + cells) % cells
+    iz = ((iz % cells) + cells) % cells
     const key = iz * cells + ix
     const cached = cache.get(key)
     if (cached) return cached
@@ -181,8 +181,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
       open *= 1 - 0.76 * smoothstep(crown.radius + crown.clearance, crown.radius * 0.6, distance)
       rootOpen *= 1 - smoothstep(crown.radius + 3, crown.radius * 0.28, distance)
     }
-    const row = Math.round(iz * spacing / data.cell)
-    const col = Math.round(ix * spacing / data.cell)
+    const row = Math.min(data.resolution - 1, Math.max(0, Math.round(iz * spacing / data.cell)))
+    const col = Math.min(data.resolution - 1, Math.max(0, Math.round(ix * spacing / data.cell)))
     const rock = data.volcanic[row * data.resolution + col]
     const result = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
     alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, 1 - rootOpen, result)
@@ -192,6 +192,10 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
   }
 
   return (x: number, z: number, out: AlpineForestFloor): void => {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      out.shelter = 0; out.root = 0; out.dry = 0; out.meadow = 0; out.soil = 0
+      return
+    }
     const fx = (wrapCoord(x, data.size) + half) / spacing
     const fz = (wrapCoord(z, data.size) + half) / spacing
     const ix = Math.floor(fx), iz = Math.floor(fz)

@@ -135,13 +135,16 @@ function gustNoise(t: number, seed: number): number {
 
 /** Effective mean summit speed for a frame, m/s. */
 function meanSpeed(f: WindFrame): number {
-  const air = Math.max(0, f.atmosphere)
-  return air > 0 ? f.speed * (f.storminess / STORMINESS_REFERENCE) * Math.min(1, air * 4) : 0
+  const air = Number.isFinite(f.atmosphere) ? Math.max(0, f.atmosphere) : 0
+  if (!(air > 0) || !(f.speed > 0) || !Number.isFinite(f.speed) || !(f.storminess > 0) || !Number.isFinite(f.storminess)) return 0
+  return f.speed * (f.storminess / STORMINESS_REFERENCE) * Math.min(1, air * 4)
 }
 
 /** Effective gustiness for a frame, 0..1+. */
 function gustAmount(f: WindFrame): number {
-  return f.gustiness * (0.6 + 0.8 * f.storminess)
+  if (!(f.gustiness > 0) || !Number.isFinite(f.gustiness)) return 0
+  const st = Number.isFinite(f.storminess) && f.storminess > 0 ? f.storminess : 0
+  return f.gustiness * (0.6 + 0.8 * st)
 }
 
 /** Scaled height at which the wind stops growing: ALTITUDE_CAP times the summit value. */
@@ -150,9 +153,11 @@ const HEIGHT_MAX_SHARE = SEA_LEVEL_SHARE + (1 - SEA_LEVEL_SHARE) * ALTITUDE_CAP
 
 /** Share of the summit wind at height y: SEA_LEVEL_SHARE at sea level, 1 at the rim. */
 export function heightShare(f: WindFrame, y: number): number {
-  if (y <= f.sea) return SEA_LEVEL_SHARE
-  const span = Math.max(20, f.top - f.sea)
-  const h = (y - f.sea) / span
+  const sea = Number.isFinite(f.sea) ? f.sea : 0
+  if (!Number.isFinite(y) || y <= sea) return SEA_LEVEL_SHARE
+  const top = Number.isFinite(f.top) ? f.top : sea + 20
+  const span = Math.max(20, top - sea)
+  const h = (y - sea) / span
   if (h >= HEIGHT_LIMIT) return HEIGHT_MAX_SHARE
   return SEA_LEVEL_SHARE + (1 - SEA_LEVEL_SHARE) * h ** HEIGHT_EXPONENT
 }
@@ -162,6 +167,7 @@ export function heightShare(f: WindFrame, y: number): number {
  * field is continuous across the seam. About plus or minus 8 s.
  */
 function gustLag(f: WindFrame, x: number, z: number): number {
+  if (!(f.wrap > 0) || !Number.isFinite(f.wrap) || !Number.isFinite(x) || !Number.isFinite(z)) return 0
   const invWrap = TAU / f.wrap
   const kx = x * invWrap
   const kz = z * invWrap
@@ -170,13 +176,17 @@ function gustLag(f: WindFrame, x: number, z: number): number {
 
 /** Gust envelope in [0, 1] at a place and time: 0 a lull, 0.5 the mean, 1 the strongest gust. */
 export function gustEnvelope(f: WindFrame, x: number, z: number, t: number): number {
+  if (!Number.isFinite(t)) return 0.5
   return Math.min(1, Math.max(0, 0.5 + 0.5 * gustNoise(t - gustLag(f, x, z), f.seed)))
 }
 
 /** Prevailing direction in radians (0 blows toward +x) at time t. */
 export function windHeading(f: WindFrame, t: number, gust = 0): number {
-  return seedAngle(f.seed, 3) + f.direction * DEG_TO_RAD
-    + 0.9 * noise1(t * INV_240, f.seed + 404, CELLS.drift) + 0.25 * gust * noise1(t * INV_7, f.seed + 505, CELLS.veer)
+  const safeDir = Number.isFinite(f.direction) ? f.direction : 0
+  const safeT = Number.isFinite(t) ? t : 0
+  const safeGust = Number.isFinite(gust) ? gust : 0
+  return seedAngle(f.seed, 3) + safeDir * DEG_TO_RAD
+    + 0.9 * noise1(safeT * INV_240, f.seed + 404, CELLS.drift) + 0.25 * safeGust * noise1(safeT * INV_7, f.seed + 505, CELLS.veer)
 }
 
 /**
@@ -211,13 +221,17 @@ function windSpeedAt(f: WindFrame, x: number, y: number, z: number, t: number, m
 export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z: number, t: number, out: T): T {
   const mean = meanSpeed(f)
   out.y = 0
-  if (mean <= 0 || f.wrap <= 0) { out.x = 0; out.z = 0; return out }
+  if (
+    !(mean > 0) || !(f.wrap > 0) || !Number.isFinite(f.wrap) ||
+    !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(t)
+  ) { out.x = 0; out.z = 0; return out }
   const gust = gustAmount(f)
   const speed = windSpeedAt(f, x, y, z, t, mean, gust)
+  const dir = Number.isFinite(f.direction) ? f.direction : 0
   const m = heading
-  if (m.t !== t || m.gust !== gust || m.seed !== f.seed || m.direction !== f.direction) {
+  if (m.t !== t || m.gust !== gust || m.seed !== f.seed || m.direction !== dir) {
     const a = windHeading(f, t, gust)
-    m.seed = f.seed; m.direction = f.direction; m.t = t; m.gust = gust
+    m.seed = f.seed; m.direction = dir; m.t = t; m.gust = gust
     m.cos = Math.cos(a); m.sin = Math.sin(a)
   }
   out.x = m.cos * speed
@@ -228,7 +242,10 @@ export function windAt<T extends Vec3Like>(f: WindFrame, x: number, y: number, z
 /** Wind speed at a place as 0..1 of a strong gale, for the score and other mixers. */
 export function windStrength01(f: WindFrame, x: number, y: number, z: number, t: number): number {
   const mean = meanSpeed(f)
-  if (mean <= 0 || f.wrap <= 0) return 0
+  if (
+    !(mean > 0) || !(f.wrap > 0) || !Number.isFinite(f.wrap) ||
+    !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(t)
+  ) return 0
   return Math.min(1, windSpeedAt(f, x, y, z, t, mean, gustAmount(f)) * (1 / FULL_STRENGTH))
 }
 
