@@ -248,7 +248,7 @@ export class BiomeBanner {
     this.reducedMotion.addEventListener('change', () => {
       if (this.reducedMotion.matches) this.clearFade()
     }, listeners)
-    signal.addEventListener('abort', () => this.close(false), { once: true })
+    signal.addEventListener('abort', () => { this.close(false); this.clearFade(); this.roomObserver.disconnect(); banner.remove() }, { once: true })
     host.append(banner)
   }
 

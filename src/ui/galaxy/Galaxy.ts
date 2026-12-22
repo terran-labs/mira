@@ -3121,6 +3121,7 @@ export class Galaxy {
     const index = this.options.worlds.findIndex(world => world.id === id), world = this.options.worlds[index]
     if (!world || world.forming || world.seed === seed || this.savedTarget) return
     world.seed = seed; this.wake = 2
+    for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].worldId === world.id) this.queue.splice(i, 1)
     if (this.active) { this.request(world, SMALL, true); if (this.chosen === index) this.request(world, CLOSE, true) }
   }
   private savedTarget = false
@@ -3500,6 +3501,7 @@ export class Galaxy {
   }
   /** Contexts made by prepare(), their programs compiling, for the next showing to take. */
   private prepared: { galaxy: ReturnType<typeof Galaxy.context>; crisp: ReturnType<typeof WordmarkCrisp.context> | null } | null = null
+  private prepareFrame = 0
   /**
    * Make the lobby's contexts now and compile their programs in the background, while the lobby
    * is still hidden (the climb out of a world, issue 89). Resolves when they have finished, or
@@ -3517,18 +3519,24 @@ export class Galaxy {
     const until = performance.now() + timeoutMs
     return new Promise(resolve => {
       const poll = () => {
+        this.prepareFrame = 0
         if (this.prepared !== prepared) return resolve()
         if ((programsReady(galaxy.gl!) && (!crisp?.gl || programsReady(crisp.gl))) || performance.now() > until) return resolve()
-        requestAnimationFrame(poll)
+        this.prepareFrame = requestAnimationFrame(poll)
       }
       poll()
     })
   }
   /** Prepared contexts nobody took (the lobby was not shown after all). */
   private dropPrepared(): void {
+    cancelAnimationFrame(this.prepareFrame); this.prepareFrame = 0
     const p = this.prepared
     this.prepared = null
-    for (const gl of [p?.galaxy.gl, p?.crisp?.gl]) gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    for (const gl of [p?.galaxy.gl, p?.crisp?.gl]) {
+      if (!gl) continue
+      flushWarmed(gl)
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
+    }
   }
 
   private acquire(): void {
@@ -3659,9 +3667,16 @@ export class Galaxy {
       this.show()
       flushWarmed(gl)
     } finally {
+      cancelAnimationFrame(this.prepareFrame); this.prepareFrame = 0
       // Drop any unused prepared contexts (especially on early return or disabled crisp pass).
-      if (this.prepared?.galaxy && this.prepared.galaxy.canvas !== this.canvas) this.prepared.galaxy.gl?.getExtension('WEBGL_lose_context')?.loseContext()
-      if (this.prepared?.crisp && this.markCrisp?.canvas !== this.prepared.crisp.canvas) this.prepared.crisp.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      if (this.prepared?.galaxy && this.prepared.galaxy.canvas !== this.canvas) {
+        if (this.prepared.galaxy.gl) flushWarmed(this.prepared.galaxy.gl)
+        this.prepared.galaxy.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      }
+      if (this.prepared?.crisp && this.markCrisp?.canvas !== this.prepared.crisp.canvas) {
+        if (this.prepared.crisp.gl) flushWarmed(this.prepared.crisp.gl)
+        this.prepared.crisp.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      }
       this.prepared = null
     }
   }
@@ -3698,6 +3713,7 @@ export class Galaxy {
     this.twinRenderer?.dispose(); this.twinRenderer = undefined
     this.clearTwinLayout()
     this.markStart = null; this.markRig.pose = null; this.leaving = null
+    clearTimeout(this.chromeTimer); this.chromeTimer = undefined
     // An opening cut short here must not leave the lobby's controls held back.
     if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
@@ -3706,8 +3722,16 @@ export class Galaxy {
     this.markOverlay?.remove(); this.markOverlay = null
     this.markCrisp?.dispose(); this.markCrisp = null
     cancelAnimationFrame(this.frame); this.worker?.terminate(); this.worker = null; this.queue.length = 0; this.painting = false
+    const gl = this.gl
+    if (gl && !gl.isContextLost()) {
+      for (const texture of [this.array, this.close, this.reliefArray, this.reliefClose, this.target2]) if (texture) gl.deleteTexture(texture)
+      if (this.fbo) gl.deleteFramebuffer(this.fbo)
+      if (this.vao) gl.deleteVertexArray(this.vao)
+      for (const program of [this.program, this.blurProgram]) if (program) gl.deleteProgram(program)
+      flushWarmed(gl)
+    }
     this.array = this.close = null; this.paintingJob = undefined; this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
-    this.gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
+    gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
   }
   /** Each world's small map, painted off the main thread, one after another. */
   private paintMaps(): void {
@@ -3749,7 +3773,21 @@ export class Galaxy {
           const job = this.paintingJob
           if (job && job.key === key && job.relief && !ok) this.reliefRefused.add(key)
           this.paintingJob = undefined
-          if (this.options.worlds.some(world => !world.forming && this.mapKey(world, [width, height]) === key)) this.maps.set(key, { data, width, height, site, paintedAt: before?.paintedAt ?? performance.now(), relief: ok ? relief : before?.relief })
+          const matched = this.options.worlds.find(world => !world.forming && this.mapKey(world, [width, height]) === key)
+          if (matched) {
+            this.maps.set(key, { data, width, height, site, paintedAt: before?.paintedAt ?? performance.now(), relief: ok ? relief : before?.relief })
+            // Evict superseded seed/variant maps of the same world and size once the replacement arrives
+            // so rolling seeds or switching rooms never accumulates unbounded map/relief buffers.
+            if (!this.savedTarget) {
+              const prefix = `${matched.id}:`, suffix = `:${width}`
+              for (const oldKey of this.maps.keys()) {
+                if (oldKey !== key && oldKey.startsWith(prefix) && oldKey.endsWith(suffix)) {
+                  this.maps.delete(oldKey)
+                  this.reliefRefused.delete(oldKey)
+                }
+              }
+            }
+          }
           this.painting = false; this.wake = 2; this.next()
         }
         worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined; this.queue.length = 0 }
@@ -4874,7 +4912,9 @@ export class Galaxy {
     if (this.markCrisp || !this.canvas || !this.logo?.distanceField?.ok) return
     if (!this.crispWanted()) return
     const crisp = this.prepared?.crisp
-    this.markCrisp = crisp ? new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS, crisp) : new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
+    const pass = crisp ? new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS, crisp) : new WordmarkCrisp(VERTEX, FRAGMENT, UNIFORMS)
+    if (!pass.ok) { pass.dispose(); return }
+    this.markCrisp = pass
     this.canvas.after(this.markCrisp.canvas)
   }
   /** The presentation time (ms) when the in-space wordmark was first drawn this showing, for its fade in. */
@@ -5815,5 +5855,8 @@ export class Galaxy {
       if (this.chosen >= 0 && !this.flight) this.home()
     }
   }
-  dispose(): void { this.presence.dispose(); this.active = false; this.abort.abort(); this.resizeObserver.disconnect(); this.release() }
+  dispose(): void {
+    this.presence.dispose(); this.active = false; this.abort.abort(); this.resizeObserver.disconnect(); this.release()
+    this.maps.clear(); this.reliefRefused.clear(); this.layers = []; this.reliefLayers = []
+  }
 }

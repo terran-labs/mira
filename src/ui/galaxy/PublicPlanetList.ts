@@ -50,7 +50,7 @@ export class PublicPlanetList {
       this.cursors.pop()
       void this.load()
     }, options)
-    signal.addEventListener('abort', () => this.close(false), { once: true })
+    signal.addEventListener('abort', () => { this.close(false); dialog.remove() }, { once: true })
     host.append(dialog)
   }
 
