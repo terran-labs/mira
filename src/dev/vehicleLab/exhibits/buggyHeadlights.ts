@@ -1,7 +1,6 @@
 /**
- * Buggy headlights study (issue #407): the game's own buggy, with its second lamp pair gone and
- * a choice of housings lofted onto its nose, to choose between before the game's buggy is
- * changed. The work is in buggyLamps/study.ts; this is the lab's side of it.
+ * Buggy headlights (#407). The faired nacelle uses the game's body and physical lamps.
+ * The earlier studies still use the comparison sheets in buggyLamps/study.ts.
  *
  *   vehicle-lab.html?vehicle=buggy-headlights&variant=nacelle|slit|twin|nacelle-2&lights=0|1&env=day|dusk|deep&view=nose|front|side|pair&beam=cool|warm
  *
@@ -9,7 +8,9 @@
  * control('lamps.env', 0..2), control('lamps.view', 0..3), control('lamps.beam', 0..1).
  */
 import * as THREE from 'three/webgpu'
-import { BEAM_TINT, type BodySurface, HOUSINGS, NOSE_LAMP, SHACKLE_LAMP, buildHousing, graftSheets, lampMaterials, lampTrianglesNear, stripLamps } from '../buggyLamps/study'
+import { BEAM_TINT, type BodySurface, HOUSINGS, NOSE_LAMP, buildHousing, graftSheets, lampMaterials, stripLamps } from '../buggyLamps/study'
+import { HeadlampBatch, headlampMounts } from '../../../vehicles/effects/headlampOptics'
+import { lampAxis, lampPoseFor } from '../../../vehicles/effects/lamps'
 import type { LabExhibit } from '../types'
 import * as ui from '../ui'
 import { gameVehicles } from './gameVehicles'
@@ -28,7 +29,7 @@ export const buggyHeadlights: LabExhibit = {
   async designs() {
     return [{
       id: 'lofted', name: 'Buggy: one lofted pair of nose headlights',
-      notes: ['The game’s buggy with the lamp pair beside the front shocks removed and a choice of housings lofted onto its nose. Pick a housing over the view, switch the lamps on, and try it at dusk and in deep water.', 'Lab study for issue #407. The game’s buggy is unchanged.'],
+      notes: ['Compare three earlier housings with the Buggy’s faired nacelles. Switch the lamps on and try them at dusk or in deep water.'],
     }, {
       id: 'nacelle-2', name: 'Buggy: fender-faired nacelles',
       notes: ['A broader painted shoulder carries both lenses into the fenders.'],
@@ -41,19 +42,33 @@ export const buggyHeadlights: LabExhibit = {
     const car = base.object.children[0] ?? base.object
     car.updateMatrixWorld(true)
 
-    // The body: the near level's one packed mesh. A housing becomes part of it (graftSheets), so
-    // it wears the body's own paint in the body's own draw, however the lab repaints the car.
-    let bodyMesh: THREE.Mesh | undefined
+    let largest: THREE.Mesh | undefined
     car.traverseVisible(o => {
       if (!(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh || !o.geometry.getAttribute('surfaceId')) return
-      if (!bodyMesh || o.geometry.getAttribute('position').count > bodyMesh.geometry.getAttribute('position').count) bodyMesh = o
+      if (!largest || o.geometry.getAttribute('position').count > largest.geometry.getAttribute('position').count) largest = o
     })
+    const bodyMesh = largest
     if (!bodyMesh) throw new Error('The buggy has no packed body mesh to work on')
     const solid: THREE.Mesh[] = [bodyMesh]
-    // This copy of the buggy is the study's to cut: the game shares geometry between buggies.
-    bodyMesh.geometry = bodyMesh.geometry.clone()
-    const stripped = stripLamps(car)
-    const left = [1, -1].reduce((n, side) => n + lampTrianglesNear(car, new THREE.Vector3(SHACKLE_LAMP.centre.x * side, SHACKLE_LAMP.centre.y, SHACKLE_LAMP.centre.z), SHACKLE_LAMP.reach), 0)
+    // Preserve the actual packed body. Only the three earlier studies edit a copy.
+    const gameBody = bodyMesh.geometry
+    bodyMesh.geometry = gameBody.clone()
+    stripLamps(bodyMesh)
+
+    const optics = new HeadlampBatch()
+    const pose = lampPoseFor('buggy'), mounts = headlampMounts('buggy', pose)!
+    const aim = lampAxis(pose, new THREE.Vector3())
+    optics.setCount(2)
+    // The Lab measures bounds before the first update. Seed both instance transforms
+    // now so it never tries to frame the batch's collapsed, all-zero matrices.
+    const updateOptics = (level: number) => {
+      car.updateWorldMatrix(true, false)
+      optics.begin(ctx.camera)
+      optics.write(car.matrix, mounts, aim, level)
+      optics.end()
+    }
+    updateOptics(0)
+    base.object.add(optics.housing)
 
     // The body as a surface to lay a housing on: rays against its solid meshes, in the car's frame.
     const ray = new THREE.Raycaster(), toWorld = car.matrixWorld.clone(), toCar = toWorld.clone().invert()
@@ -74,27 +89,32 @@ export const buggyHeadlights: LabExhibit = {
     const sets = HOUSINGS.map(h => {
       const group = new THREE.Group()
       group.name = `headlight-${h.id}`
-      let step = 0
       const mine: THREE.BufferGeometry[] = []
       sheets.push(mine)
+      const integrated = h.id === 'nacelle-2'
       for (const side of [1, -1]) {
-        const built = buildHousing(h, side, body)
-        step = Math.max(step, built.edgeStep)
         const add = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string, shadow: boolean) => {
           const mesh = new THREE.Mesh(geometry, material)
           mesh.name = name; mesh.castShadow = mesh.receiveShadow = shadow
           group.add(mesh)
         }
-        mine.push(built.skin)
-        add(built.reflector, m.reflector, 'headlight-reflector', false)
-        add(built.core, m.core, 'headlight-emitter', false)
-        add(built.glass, m.glass, 'headlight-glass', false)
-        // One beam a housing side, from the middle of its lamps, a little down the road.
-        const from = built.origins.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / built.origins.length)
+        let from: THREE.Vector3, direction: THREE.Vector3
+        if (integrated) {
+          from = mounts[side > 0 ? 1 : 0].at
+          direction = aim
+        } else {
+          const built = buildHousing(h, side, body)
+          mine.push(built.skin)
+          add(built.reflector, m.reflector, 'headlight-reflector', false)
+          add(built.core, m.core, 'headlight-emitter', false)
+          add(built.glass, m.glass, 'headlight-glass', false)
+          from = built.origins.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / built.origins.length)
+          direction = new THREE.Vector3(built.aim.x * .25, -.1, -1).normalize()
+        }
         const beam = new THREE.Mesh(cone, m.beam)
         beam.name = 'Headlight beam'; beam.frustumCulled = false
         beam.position.copy(from)
-        beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(built.aim.x * .25, -.1, -1).normalize())
+        beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction)
         // Out of sight until lit, so the lab frames the car and not three metres of light.
         beam.visible = false
         beams.push(beam)
@@ -102,10 +122,11 @@ export const buggyHeadlights: LabExhibit = {
       }
       group.visible = false
       car.add(group)
-      return { housing: h, group, edgeStep: step }
+      return { integrated, group }
     })
-    // Every housing's sheet goes into the body's own mesh; one is drawn at a time.
+    // Keep the comparison geometry separate from the shared game template.
     const showSheet = graftSheets(bodyMesh, car, sheets)
+    const comparisonBody = bodyMesh.geometry
     for (const set of sheets) for (const g of set) g.dispose()
     // Light on the road: two spots that are always there, at zero until the lamps are lit.
     const spots = [1, -1].map(side => {
@@ -136,7 +157,13 @@ export const buggyHeadlights: LabExhibit = {
     }
     const panels: { root: HTMLElement; sync(): void }[] = []
     const sync = () => { for (const p of panels) p.sync() }
-    const show = () => { sets.forEach((s, i) => { s.group.visible = i === variant }); showSheet(variant) }
+    const show = () => {
+      sets.forEach((s, i) => { s.group.visible = i === variant })
+      const integrated = sets[variant].integrated
+      optics.housing.visible = integrated
+      bodyMesh.geometry = integrated ? gameBody : comparisonBody
+      if (!integrated) showSheet(variant)
+    }
     const applyEnv = () => { ctx.setNight?.(env === 1); ctx.setUnderwater?.(env === 2) }
     const applyView = () => {
       // Keep the original right-hand close-up and offer a centered view of the complete pair.
@@ -169,7 +196,7 @@ export const buggyHeadlights: LabExhibit = {
       for (const s of [lamps, where, camera, colour]) s.root.classList.add('inline')
       const about = ui.el('details', 'submorph-about')
       about.open = !compact
-      about.append(ui.el('summary', '', 'What changed on the buggy'), ui.el('p', '', `The lamp pair beside the front shocks is gone (${stripped.removed} faces cut from this copy; ${left} left). Each housing is one sheet laid on the body’s own surface and raised from nothing at its edge, so the paint runs into the lamp without a step. The reflector and glass return light of their own, so a lamp that is off still reads as silver and glass.`))
+      about.append(ui.el('summary', '', 'What changed on the buggy'), ui.el('p', '', 'The lamps beside the shocks are gone. The faired nacelle is part of the fender itself. The same painted surface rolls over the silvered lens in the game and here.'))
       root.append(housing.root, note, lamps.root, where.root, camera.root, colour.root, about)
       const one = {
         root,
@@ -202,6 +229,7 @@ export const buggyHeadlights: LabExhibit = {
         // The lamps come up and go down over a fifth of a second, as a filament does.
         const want = lights ? 1 : 0
         level += Math.sign(want - level) * Math.min(Math.abs(want - level), dt * 5)
+        if (optics.housing.visible) updateOptics(level)
         m.lit.value = level
         m.tint.copy(beam ? BEAM_TINT.warm : BEAM_TINT.cool)
         for (const spot of spots) { spot.intensity = 320 * level; spot.color.copy(m.tint) }
@@ -218,6 +246,9 @@ export const buggyHeadlights: LabExhibit = {
         live = false; panels.length = 0
         ctx.setNight?.(false); ctx.setUnderwater?.(false)
         for (const s of sets) s.group.traverse(o => { if (o instanceof THREE.Mesh && o.geometry !== cone) o.geometry.dispose() })
+        optics.dispose()
+        bodyMesh.geometry = gameBody
+        comparisonBody.dispose()
         cone.dispose()
         for (const spot of spots) { spot.removeFromParent(); spot.target.removeFromParent(); spot.dispose() }
         m.dispose()

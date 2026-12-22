@@ -40,6 +40,7 @@ import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { hotExposureNode } from '../skins/hotExposure'
+import { NACELLE } from '../buggygen/nacelle'
 import { JET_POD_POSE, type LampPose } from './lamps'
 import { headlightFadeIn, headlightFadeOut } from './headlights'
 import { uploadChanged } from '../../fx/updateRanges'
@@ -116,14 +117,13 @@ export interface HeadlampFit {
 
 /**
  * Seats, measured on each generated body at its beam origin:
- *   - buggy: the duct lamp (buggygen/parts/sockets.ts DUCT_LAMP): its axis and half sizes, a
- *     little larger so the bezel covers the old lens's edge;
+ *   - buggy: the chrome lip sits below the painted return in the body cage;
  *   - hovercraft: the Lowwing's visor band at its beam origins (hover/lowwing.ts): the band is
  *     about 5 cm tall there, so the unit is a slim capsule lying along it;
  *   - jet: the former nose pods used by the Forge comparison. The fitted ribbon owns its housing.
  */
 export const HEADLAMP_FITS: Readonly<Record<'buggy' | 'hovercraft' | 'jet', HeadlampFit>> = {
-  buggy: { rx: .105, ry: .092, depth: .1, face: [.7439, .0838, -.663], proud: .024, pod: false },
+  buggy: { ...NACELLE, proud: 0, pod: false },
   hovercraft: { rx: .13, ry: .036, depth: .05, face: [.4, .37, -.84], proud: .012, pod: false },
   jet: { rx: .074, ry: .074, depth: .074, face: [.1, -.04, -1], proud: 0, pod: true },
 }
@@ -145,6 +145,7 @@ export interface HeadlampMount {
   readonly at: T.Vector3
   readonly pod: boolean
   readonly glareOnly?: boolean
+  readonly silvered: boolean
 }
 
 const UP = new T.Vector3(0, 1, 0)
@@ -164,7 +165,7 @@ export function headlampMounts(kind: string, pose: LampPose, size = 1): Headlamp
     const quatConj = quat.clone().conjugate()
     const at = new T.Vector3(pose.x * side, pose.y, pose.z).multiplyScalar(size).addScaledVector(face, fit.proud * size)
     const local = new T.Matrix4().compose(at, quat, new T.Vector3(fit.rx * size, fit.ry * size, fit.depth * size))
-    return { local, quat, quatConj, at, pod: fit.pod && !glareOnly, glareOnly }
+    return { local, quat, quatConj, at, silvered: fit === HEADLAMP_FITS.buggy, pod: fit.pod && !glareOnly, glareOnly }
   })
 }
 
@@ -210,7 +211,7 @@ function assemble(pieces: readonly ReturnType<typeof revolve>[]): T.BufferGeomet
   addCurvePivots(g, MAX_HEADLAMPS)
   g.setIndex(index)
   g.setAttribute('lampQuat', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
-  g.setAttribute('lampAim', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
+  g.setAttribute('lampAim', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('lampLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
   return g
 }
@@ -317,18 +318,22 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshStandardNodeMater
   const q = attribute('lampQuat', 'vec4') as N
   // lampAim is per-instance constant: hoist aim and its orthonormal basis (u, v) to vertex varyings
   // so both lensRay and lensShade skip normalize(cross(up, aim)) and cross(aim, u) per fragment.
-  const aimRaw = normalize(attribute('lampAim', 'vec3')).toVar() as N
+  // The fourth aim component marks silvered Buggy reflectors in the shared draw.
+  const lampAim = attribute('lampAim', 'vec4') as N
+  const silvered = lampAim.w
+  const aimRaw = normalize(lampAim.xyz).toVar() as N
   const uRaw = normalize(vec3(aimRaw.z, 0, aimRaw.x.negate())).toVar() as N
   const vRaw = cross(aimRaw, uRaw) as N
-  const aim = aimRaw.toVarying('vLampAim') as N
+  // The desktop pipeline uses all 16 varying slots. Carry the flag with the direction.
+  const aimAndFinish = vec4(aimRaw, silvered).toVarying('vLampAim') as N
+  const aim = aimAndFinish.xyz as N
   const uBasis = uRaw.toVarying('vLampU') as N
   const vBasis = vRaw.toVarying('vLampV') as N
   const light = attribute('lampLight', 'vec4') as N
   // Pack hot-exposed emissive colour and lit flag into one vec4 varying so unlit headlamps
   // skip duplicate view transforms, bowl speculars, core exp(), and bezel rim math.
-  // Both shipped backends read zero emission from the old normal-node cycle. Keep that
-  // output for an instant switch, and feed the physical projector during a fade.
-  const vHotLight = vec4(light.xyz.mul(hotExposureNode()).mul(fading), light.w).toVarying('vHeadlampLight')
+  // The recessed projector also emits when the light switch has no fade.
+  const vHotLight = vec4(light.xyz.mul(hotExposureNode()).mul(max(fading, silvered)), light.w).toVarying('vHeadlampLight')
   const P = positionGeometry as N
   // Compute lens-local view vector once inside lens > 0.5 so lensRay and lit bowl specular
   // share one normalize + quaternion rotation instead of evaluating both twice.
@@ -477,7 +482,10 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshStandardNodeMater
   m.colorNode = skipInNormalsPrePass(surfaceCR.xyz, vec3(.5))
   m.metalnessNode = float(1)
   m.roughnessNode = skipInNormalsPrePass(surfaceCR.w, float(1))
-  m.emissiveNode = skipInNormalsPrePass(vHotLight.xyz.mul(lensShade.w), vec3(0))
+  // Even with no sky to reflect, retain a faint silver return through the glass.
+  // Scale by the reflector albedo so the shroud and flutes remain distinct.
+  const silver = surfaceCR.xyz.mul(aimAndFinish.w.mul(lens).mul(.42))
+  m.emissiveNode = skipInNormalsPrePass(vHotLight.xyz.mul(lensShade.w).add(silver), vec3(0))
   if (!isMobile) {
     (m as T.MeshPhysicalNodeMaterial).clearcoatNode = skipInNormalsPrePass(lens, float(0))
   } else {
@@ -727,7 +735,7 @@ export class HeadlampBatch {
         lampQuat.multiplyQuaternions(worldQuat, mount.quat)
         aimLocal.copy(axis).applyQuaternion(mount.quatConj)
         this.housingQuat.setXYZW(i, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
-        this.housingAim.setXYZ(i, aimLocal.x, aimLocal.y, aimLocal.z)
+        this.housingAim.setXYZW(i, aimLocal.x, aimLocal.y, aimLocal.z, mount.silvered ? 1 : 0)
         const e = HEADLAMP_EMISSION * glow
         this.housingLight.setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, lit)
         if (mount.pod && this.pod < this.pods.count) {
@@ -735,7 +743,7 @@ export class HeadlampBatch {
           this.pods.setMatrixAt(k, world)
           writeCurvePivot(this.pods.geometry, k, vehicle)
           this.podQuat.setXYZW(k, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
-          this.podAim.setXYZ(k, aimLocal.x, aimLocal.y, aimLocal.z)
+          this.podAim.setXYZW(k, aimLocal.x, aimLocal.y, aimLocal.z, 0)
           this.podLight.setXYZW(k, 0, 0, 0, 0)
         }
       }

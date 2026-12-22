@@ -22,6 +22,7 @@ import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
 import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
+import { NACELLE } from '../buggygen/nacelle'
 import { JET_RIBBON } from '../jetgen/headlightBay'
 
 export interface LampPose {
@@ -50,9 +51,7 @@ const SPREAD = Math.PI / 6
  * a player sees (the owner, 2 December 2026: the buggy's beam came out below its headlights).
  * Rest heights are the lamp's height over flat ground: the vehicle's resting origin
  * (Vehicle.ts REST_HEIGHT, kept current by a test) plus the lamp's y.
- *   - buggy: the lens caps of the generated body (buggygen body and sockets), front face at
- *     z -1.70 to -1.755, centre y 0.36. The old point (y 0.036) was a dropped digit from an
- *     earlier body and sat 0.32 m low, under the bumper.
+ *   - buggy: the centre of the physical lens recessed into the body cage.
  *   - hovercraft: the Lowwing's own beam origins on its visor band (hover/lowwing.ts beams).
  *     The old z of -2.03 was in the air ahead of the tapering nose.
  *   - jet: the legacy beam point when physical optics are disabled.
@@ -70,7 +69,7 @@ const SPREAD = Math.PI / 6
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
   // The Cyber truck's front lamps (cyber/CyberSkin.ts, v4.3): beams leave the bumper face.
   cyber: { x: .7, y: .12, z: -2.76, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
-  buggy: { x: .6, y: .36, z: -1.74, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
+  buggy: { x: NACELLE.x, y: NACELLE.y, z: NACELLE.z, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
