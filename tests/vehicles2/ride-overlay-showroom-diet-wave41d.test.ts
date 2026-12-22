@@ -65,10 +65,15 @@ function wgslTextureUse(fragment: string) {
     fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_depth_\w+\b/g),
     match => match[1],
   ))
+  const allTextures = new Set(Array.from(
+    fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g),
+    match => match[1],
+  ))
   const dimensionQueries = Array.from(fragment.matchAll(/\btextureDimensions\(\s*(\w+)/g), match => match[1])
+  const unresolvedTextureQueries = dimensionQueries.filter(texture => !allTextures.has(texture))
   const depthQueries = dimensionQueries.filter(texture => depthTextures.has(texture)).length
   const sampledTextures = fragment.match(/\bvar\s+\w+\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g) ?? []
-  return { depthQueries, sampledTextures: sampledTextures.length }
+  return { depthQueries, sampledTextures: sampledTextures.length, unresolvedTextureQueries }
 }
 
 describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => {
@@ -151,7 +156,8 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
               expect(shader.fragment, label).not.toMatch(/\bride(?:ViewZ|DepthJump|HullAlpha)\b/)
             }
             if (language === 'wgsl') {
-              const { depthQueries, sampledTextures } = wgslTextureUse(shader.fragment)
+              const { depthQueries, sampledTextures, unresolvedTextureQueries } = wgslTextureUse(shader.fragment)
+              expect(unresolvedTextureQueries, `${label}: unresolved textureDimensions bindings`).toEqual([])
               // The WebGPU baseline allows 16 sampled texture bindings per shader stage.
               expect(sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
               if (stage === 'ride') {
@@ -195,6 +201,21 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
         const revG = buildWithF16(new THREE.Mesh(geom, revMat), THREE.GLSLNodeBuilder, false)
         expect(shaderScopeErrors(revW.vertex, revW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(revG.vertex, revG.fragment, 'glsl')).toEqual([])
+        expect(wgslTextureUse(revW.fragment).unresolvedTextureQueries).toEqual([])
+
+        // Regression guard for Liquid Glass (hud.glass = 0) multi-pipeline compilation:
+        // compiling the same ride overlay node across two separate WGSLNodeBuilders where
+        // the second shader shifts texture binding indices must never leave an unresolved
+        // nodeUniform0 reference in textureDimensions().
+        const shiftedMat = new THREE.NodeMaterial()
+        try {
+          shiftedMat.fragmentNode = revMat.fragmentNode
+          const secondW = buildWithF16(new THREE.Mesh(geom, shiftedMat), THREE.WGSLNodeBuilder, false)
+          expect(shaderScopeErrors(secondW.vertex, secondW.fragment, 'wgsl')).toEqual([])
+          expect(wgslTextureUse(secondW.fragment).unresolvedTextureQueries).toEqual([])
+        } finally {
+          shiftedMat.dispose()
+        }
       } finally {
         fbMat.dispose()
         revMat.dispose()
