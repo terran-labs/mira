@@ -503,7 +503,7 @@ export class Volcanics implements System {
   private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean; collider?: RAPIER.Collider }[] = []
   private readonly alpineIceGround = new AlpineIceGround()
   inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
-    if (this.alpineIceGround.empty) return -Infinity
+    if (this.alpineIceGround.empty || !Number.isFinite(x) || !Number.isFinite(z)) return -Infinity
     const size = this.sampler.data.size
     return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
   }
@@ -541,7 +541,7 @@ export class Volcanics implements System {
   private readonly minGroundCells = 128
   private readonly minGroundInSquare = (cx: number, cz: number, halfExtent: number): number => {
     const grid = this.minGroundGrid
-    if (!grid) return -Infinity
+    if (!grid || !Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(halfExtent)) return -Infinity
     const size = this.sampler.data.size
     if (halfExtent >= size * 0.45) return -Infinity
     const n = this.minGroundCells
@@ -1338,6 +1338,7 @@ export class Volcanics implements System {
     const camX = cam?.x ?? 0
     const camY = cam?.y ?? 0
     const camZ = cam?.z ?? 0
+    if (!Number.isFinite(camX) || !Number.isFinite(camY) || !Number.isFinite(camZ)) return
     let fx = 0, fy = 0, fz = -1, hasFwd = false
     if (camObj) {
       const ce = camObj.matrixWorld.elements

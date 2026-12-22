@@ -102,7 +102,9 @@ export function sampleMagmaGeyser(
     data.settings.kind !== KIND_VOLCANIC ||
     data.settings.dry > 0 ||
     !lake ||
+    !Number.isFinite(intervalSec) ||
     !(intervalSec > 0) ||
+    !Number.isFinite(strength) ||
     !(strength > 0) ||
     !Number.isFinite(clockSec)
   ) {
@@ -196,6 +198,7 @@ export function magmaGeyserForce(
   intervalSec: number = worldGeyserInterval.value,
   strength: number = worldGeyserStrength.value,
 ): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false
   const geyser = sampleMagmaGeyser(data, clockSec, intervalSec, strength)
   if (!geyser || geyser.intensity <= 0.001) return false
 

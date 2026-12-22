@@ -1612,6 +1612,7 @@ function compileRiverPoints(pts: readonly RiverPoint[]): RiverPointsIndex {
  * bend the stretch the point is nearest across wins. Square at both ends; -Infinity outside.
  */
 export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(half > 0)) return -Infinity
   const index = compileRiverStrip(pts)
   const segCount = index.segCount
   if (segCount === 0) return -Infinity
@@ -1670,6 +1671,7 @@ export function lavaSurfaceAt(
    */
   seatGround?: number,
 ): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return fallback
   let y = fallback
   const lake = lava.lake
   if (lake && lake.surface > y && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius)) y = lake.surface
@@ -1743,7 +1745,9 @@ const RIVER_HYDRAULIC_RADIUS = 1.4
  * formula, with a trickle where the bed is level so a river never stands still, capped.
  */
 export function riverSpeed(slope: number, maxSpeed: number): number {
-  return Math.min(maxSpeed, Math.max(0.3, (RIVER_HYDRAULIC_RADIUS ** (2 / 3) * Math.sqrt(Math.max(0, slope))) / RIVER_MANNING_N))
+  const cap = Number.isFinite(maxSpeed) && maxSpeed > 0 ? maxSpeed : 0
+  const s = Number.isFinite(slope) && slope > 0 ? slope : 0
+  return Math.min(cap, Math.max(0.3, (RIVER_HYDRAULIC_RADIUS ** (2 / 3) * Math.sqrt(s)) / RIVER_MANNING_N))
 }
 
 /**
@@ -1758,6 +1762,7 @@ export function liquidFlowAt(
 ): { x: number; z: number } {
   out.x = 0
   out.z = 0
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(maxSpeed)) return out
   let best = -Infinity
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {

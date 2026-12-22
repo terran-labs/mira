@@ -46,9 +46,13 @@ export const WORKER_TIMEOUT_MS = 6000
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
   rtinLevels?: readonly number[]): Promise<TerrainResult | { failed: string } | { broken: string }> {
+  const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
   return new Promise(resolve => {
+    let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const finish = (result: TerrainResult | { failed: string } | { broken: string }) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       worker.removeEventListener('message', onMessage); worker.removeEventListener('error', onError); worker.removeEventListener('messageerror', onError)
       resolve(result)
@@ -67,7 +71,7 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     }
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
-    timer = setTimeout(() => finish({ broken: `no answer in ${timeoutMs} ms` }), timeoutMs)
+    timer = setTimeout(() => finish({ broken: `no answer in ${waitMs} ms` }), waitMs)
     try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}) }) } catch (error) { finish({ broken: String(error) }) }
   })
 }

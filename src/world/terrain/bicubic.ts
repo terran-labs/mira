@@ -12,6 +12,7 @@ function wrapIndex(i: number, period: number): number {
 
 /** Sample in grid coordinates. The duplicate seam row and column are outside the period. */
 export function bicubicElevation(data: Pick<TerrainData, 'resolution' | 'heights'>, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
   const n = data.resolution
   const period = n - 1
   const ix = Math.floor(x), iz = Math.floor(z)

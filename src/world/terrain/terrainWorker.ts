@@ -31,13 +31,18 @@ interface PlanetMapRequest {
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
+  if (!event.data) return
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
   if (event.data.kind === 'planetMap') {
     const { key, id, seed, width, height, overrides, relief } = event.data
-    const map = paintPlanetMap(id, seed, width, height, overrides, undefined, relief === true)
-    const transfer: Transferable[] = [map.data.buffer]
-    if (map.relief) transfer.push(map.relief.data.buffer)
-    scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
+    try {
+      const map = paintPlanetMap(id, seed, width, height, overrides, undefined, relief === true)
+      const transfer: Transferable[] = [map.data.buffer]
+      if (map.relief) transfer.push(map.relief.data.buffer)
+      scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
+    } catch (error) {
+      scope.postMessage({ key, error: String(error) })
+    }
     return
   }
   // A world's far RTIN chunks (#762, rtin/rtinWorkerClient.ts): heights in, meshes out.
