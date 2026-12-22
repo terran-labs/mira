@@ -20,7 +20,7 @@ export function applyWordmarkQuery(search: string): boolean {
   const solid = query.get('solid')
   if (solid !== null) params.set(wordmarkSolid.def.id, solid === '1', 'preset')
   if (query.get('white') === '1') { params.set('lobby.logo.white', 1, 'preset'); params.set('lobby.logo.colour', 0.6, 'preset') }
-  if (query.get('tune') === '1') void import('./mira/logoTuner').then(m => { if (document.readyState === 'complete') m.showLogoTuner(); else addEventListener('load', () => m.showLogoTuner(), { once: true }) })
+  if (query.get('tune') === '1') void import('./mira/logoTuner').then(m => { if (document.readyState === 'complete') m.showLogoTuner(); else addEventListener('load', () => m.showLogoTuner(), { once: true }) }).catch(() => {})
   if (intro !== null) params.set(introMode.def.id, clamp(intro, OPENING_NAMES.length - 1), 'preset')
   return raw !== null || intro !== null
 }
