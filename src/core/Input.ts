@@ -126,6 +126,7 @@ export class Input {
     const entering = value && !this.paused
     this.paused = value
     if (entering) {
+      this.throttleButtons.clear()
       this.cancelThrottle()
       this.mouseFire = false
       this.mouseRollLeft = false
@@ -150,7 +151,10 @@ export class Input {
   get throttleBlocked() { return this.veilBlocksThrottle }
   set throttleBlocked(value: boolean) {
     const entering = value && !this.veilBlocksThrottle
-    if (value !== this.veilBlocksThrottle) this.cancelThrottle()
+    if (value !== this.veilBlocksThrottle) {
+      if (entering) this.throttleButtons.clear()
+      this.cancelThrottle()
+    }
     this.veilBlocksThrottle = value
     if (entering) {
       this.mouseFire = false
@@ -190,6 +194,7 @@ export class Input {
   }
   throttleEdge(source: string, direction: number, kind: ThrottleEdge['kind'], timeMs = performance.now()): void {
     if (this.suspended || this.typing || this.state.zorb || this.throttleBlocked) return
+    if (!Number.isFinite(direction)) return
     const atMs = Number.isFinite(timeMs) ? timeMs : performance.now()
     if (this.throttlePresses.length >= 16) { this.throttlePresses.length = 0; this.throttleRevision++ }
     this.throttlePresses.push({ source, direction, kind, at: atMs / 1000 })
@@ -208,12 +213,16 @@ export class Input {
     this.touchDrive.sample(clean, this, timeMs)
   }
   pressThrottle(direction: number, timeMs = performance.now()): void {
-    this.throttleDown(direction > 0 ? 'touchUp' : 'touchDown', direction, timeMs)
+    if (!Number.isFinite(direction) || direction === 0) return
+    const dir = direction > 0 ? 1 : -1
+    this.throttleDown(dir > 0 ? 'touchUp' : 'touchDown', dir, timeMs)
   }
   releaseThrottle(direction: number, timeMs?: number): void {
-    const source = direction > 0 ? 'touchUp' : 'touchDown'
+    if (!Number.isFinite(direction) || direction === 0) return
+    const dir = direction > 0 ? 1 : -1
+    const source = dir > 0 ? 'touchUp' : 'touchDown'
     if (this.throttleButtons.delete(source) && timeMs !== undefined) {
-      this.throttleEdge(source, direction, 'release', timeMs)
+      this.throttleEdge(source, dir, 'release', timeMs)
     }
   }
   private get touchThrottleHeld(): boolean { return this.throttleButtons.has('touchUp') || this.throttleButtons.has('touchDown') }
@@ -239,8 +248,22 @@ export class Input {
   }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
+  private readonly unbindListeners: Array<() => void> = []
+
   constructor(target: Window = window) {
-    target.addEventListener('keydown', (e) => {
+    const listen = <T extends Event>(
+      emitter: { addEventListener(type: string, fn: EventListener): void; removeEventListener?: (type: string, fn: EventListener) => void },
+      type: string,
+      fn: (e: T) => void,
+    ) => {
+      const handler = fn as EventListener
+      emitter.addEventListener(type, handler)
+      if (typeof emitter.removeEventListener === 'function') {
+        this.unbindListeners.push(() => emitter.removeEventListener!(type, handler))
+      }
+    }
+
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keydown', (e) => {
       if (this.typing || e.repeat) return
       // A key pressed with Ctrl or Command held is a shortcut (Search's Ctrl or Command K, the
       // browser's own), never driving (#747). Its release still clears below. On a Mac a letter's
@@ -265,16 +288,16 @@ export class Input {
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
     })
-    target.addEventListener('gamepaddisconnected', event => {
+    listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
       // A replacement can occupy the same slot with the same model before the next poll.
       if (this.throttlePad?.index === event.gamepad.index && this.throttlePad?.id === event.gamepad.id) {
         this.forgetThrottlePad()
       }
     })
-    target.addEventListener('keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
     // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
-    target.addEventListener('pointerdown', (e) => {
+    listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return
       if (this.suspended || this.typing) return
       if (isEditableTarget(e.target)) return
@@ -282,16 +305,16 @@ export class Input {
       if (e.button === 3) this.mouseRollLeft = true
       else this.mouseRollRight = true
     })
-    target.addEventListener('pointerup', (e) => {
+    listen<PointerEvent>(target as unknown as EventTarget, 'pointerup', (e) => {
       if (e.button === 3) this.mouseRollLeft = false
       else if (e.button === 4) this.mouseRollRight = false
     })
-    target.addEventListener('pointercancel', () => {
+    listen<Event>(target as unknown as EventTarget, 'pointercancel', () => {
       this.mouseFire = false
       this.mouseRollLeft = false
       this.mouseRollRight = false
     })
-    target.addEventListener('auxclick', (e) => {
+    listen<MouseEvent>(target as unknown as EventTarget, 'auxclick', (e) => {
       if ((e.button === 3 || e.button === 4) && !this.suspended && !this.typing) e.preventDefault()
     })
     const clearHeldAndAxes = () => {
@@ -299,12 +322,28 @@ export class Input {
       const s = this.state
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
     }
-    target.addEventListener('blur', clearHeldAndAxes)
+    listen<Event>(target as unknown as EventTarget, 'blur', clearHeldAndAxes)
     const doc = (target as { document?: Document }).document
       ?? (typeof document !== 'undefined' && typeof window !== 'undefined' && target === window ? document : undefined)
     if (typeof doc?.addEventListener === 'function') {
-      doc.addEventListener('visibilitychange', () => { if (doc.hidden) clearHeldAndAxes() })
+      listen<Event>(doc as unknown as EventTarget, 'visibilitychange', () => { if (doc.hidden) clearHeldAndAxes() })
+      listen<Event>(doc as unknown as EventTarget, 'pointerlockchange', () => {
+        if ((doc as { pointerLockElement?: unknown }).pointerLockElement) return
+        if (!this.mouseFire && !this.mouseRollLeft && !this.mouseRollRight) return
+        this.mouseFire = false
+        this.mouseRollLeft = false
+        this.mouseRollRight = false
+        this.state.fire = false
+        if (this.keys.size === 0) this.state.w = 0
+        this.notifyClear()
+      })
     }
+  }
+
+  /** Detach all window/document event listeners and release held inputs. */
+  dispose(): void {
+    while (this.unbindListeners.length) this.unbindListeners.pop()!()
+    this.releaseAll()
   }
 
   /**

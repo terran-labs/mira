@@ -17,6 +17,7 @@ interface ShaderModuleDescriptorLike {
 }
 
 interface DeviceLike {
+  lost?: Promise<unknown>
   createShaderModule(desc: ShaderModuleDescriptorLike): unknown
 }
 
@@ -33,8 +34,15 @@ interface BackendLike {
   get?(key: object): { module?: { module: unknown; entryPoint: string } }
 }
 
+interface CachedShaderModule {
+  module: unknown
+  entryPoint: string
+}
+
 const MAX_CACHED_MODULES = 512
-const deviceCaches = new WeakMap<object, Map<string, unknown>>()
+const deviceCaches = new WeakMap<object, Map<string, CachedShaderModule>>()
+const lostDevices = new WeakSet<object>()
+const watchedDevices = new WeakSet<object>()
 const installedBackends = new WeakSet<object>()
 
 const CANON_RE = /\b(nodeUniform|nodeVar|nodeConst|nodeVarying|fn)(\d+)(?=_sampler\b|Struct\b|\b)/g
@@ -134,7 +142,16 @@ export function canonicalizeWgsl(code: string): string {
   return parts.map((part, pi) => renameChunk(part, pi > 0)).join('')
 }
 
-function cacheFor(device: object): Map<string, unknown> {
+function cacheFor(device: DeviceLike): Map<string, CachedShaderModule> {
+  if (!watchedDevices.has(device)) {
+    watchedDevices.add(device)
+    if (typeof device.lost?.then === 'function') {
+      device.lost.then(() => {
+        lostDevices.add(device)
+        deviceCaches.delete(device)
+      }, () => {})
+    }
+  }
   let cache = deviceCaches.get(device)
   if (!cache) {
     cache = new Map()
@@ -153,25 +170,25 @@ export function installShaderModuleCache(renderer: THREE.WebGPURenderer): void {
   backend.createProgram = function cachedCreateProgram(this: BackendLike, program: ProgramLike) {
     const device = this.device
     const code = program?.code
-    if (!device || typeof code !== 'string' || typeof this.get !== 'function') {
+    if (!device || lostDevices.has(device) || typeof code !== 'string' || typeof this.get !== 'function') {
       return origCreateProgram.call(this, program)
     }
     const cache = cacheFor(device)
     const key = canonicalizeWgsl(code)
-    let mod = cache.get(key)
-    if (mod === undefined) {
+    const cached = cache.get(key)
+    if (cached === undefined) {
       origCreateProgram.call(this, program)
-      const created = this.get(program)?.module?.module
-      if (created !== undefined) {
+      const created = this.get(program)?.module
+      if (!lostDevices.has(device) && created?.module !== undefined) {
         if (cache.size >= MAX_CACHED_MODULES) {
           const firstKey = cache.keys().next().value
           if (firstKey !== undefined) cache.delete(firstKey)
         }
-        cache.set(key, created)
+        cache.set(key, { module: created.module, entryPoint: created.entryPoint || 'main' })
       }
       return
     }
     const programGPU = this.get(program)
-    programGPU.module = { module: mod, entryPoint: 'main' }
+    programGPU.module = { module: cached.module, entryPoint: cached.entryPoint }
   }
 }
