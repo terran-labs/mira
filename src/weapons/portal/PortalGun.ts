@@ -19,6 +19,7 @@ import type { Game, System } from '../../core/Game'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { DISTURBANCE_LASER, emitDisturbance } from '../../world/disturbance'
 import type { Terrain } from '../../world/Terrain'
+import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { aimFrom } from '../aim'
 import { SparkBatch, type SparkSpec } from '../impact/SparkBatch'
 import { warmGear } from '../warm'
@@ -153,10 +154,12 @@ export class PortalGun implements System {
     this.warmMeshA.name = 'portal-warm-a'
     this.warmMeshA.renderOrder = 6
     this.warmMeshA.visible = false
+    registerAcrossWater(this.warmMeshA, 'auto')
     this.warmMeshB = new THREE.Mesh(this.geometry, this.warmRigB.material)
     this.warmMeshB.name = 'portal-warm-b'
     this.warmMeshB.renderOrder = 6
     this.warmMeshB.visible = false
+    registerAcrossWater(this.warmMeshB, 'auto')
     this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks')
     this.sparks.minWidth.value = 0.008
     this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
@@ -396,17 +399,20 @@ export class PortalGun implements System {
 
     if (this.game.time >= this.cooldownUntil) {
       const size = this.hooks.wrapSize()
+      // Zorbed vehicles ride with their rigid-body centre elevated by zorb.radius (bottomOffset ~5.35 m);
+      // expand crossing aperture strictly proportionally so rolling/bouncing Zorbs never skip ground portals.
+      const extraRadius = Math.max(0, (vehicle.bottomOffset ?? 0.9) - 0.9) * 0.65
       let transited = false
       for (const pair of this.pairs.values()) {
         if (!pair.a || !pair.b) continue
         const aImaged = this.imagedPose(pair.a.pose, currPos.x, currPos.z, size)
         const bImaged = this.imagedPose(pair.b.pose, currPos.x, currPos.z, size)
-        if (checkPortalCrossing(aImaged, this.prevVehiclePos, currPos, vel)) {
+        if (checkPortalCrossing(aImaged, this.prevVehiclePos, currPos, vel, extraRadius)) {
           this.performTransit(vehicle, aImaged, bImaged, pair.a.slot, pair.b.slot)
           transited = true
           break
         }
-        if (checkPortalCrossing(bImaged, this.prevVehiclePos, currPos, vel)) {
+        if (checkPortalCrossing(bImaged, this.prevVehiclePos, currPos, vel, extraRadius)) {
           this.performTransit(vehicle, bImaged, aImaged, pair.b.slot, pair.a.slot)
           transited = true
           break
@@ -448,6 +454,8 @@ export class PortalGun implements System {
     this.unparam()
     this.unwarm()
     this.clearAll()
+    unregisterAcrossWater(this.warmMeshA)
+    unregisterAcrossWater(this.warmMeshB)
     this.sparks.dispose()
     this.geometry.dispose()
     this.warmRigA.material.dispose()
@@ -538,6 +546,7 @@ export class PortalGun implements System {
         rig = createPortalMaterial(slot, this.uTime)
         mesh = new THREE.Mesh(this.geometry, rig.material)
         mesh.renderOrder = 6
+        registerAcrossWater(mesh, 'auto')
         this.root.add(mesh)
       }
       mesh.name = `portal-${owner}-${slot === 0 ? 'a' : 'b'}`
@@ -570,6 +579,7 @@ export class PortalGun implements System {
       else this.warmBInUse = false
       return
     }
+    unregisterAcrossWater(portal.mesh)
     portal.mesh.removeFromParent()
     portal.rig.material.dispose()
   }

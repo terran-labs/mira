@@ -137,6 +137,38 @@ describe('Portal Gun math, placement, and momentum-preserving transit (#37)', ()
     // Outside radial aperture -> false
     expect(checkPortalCrossing(portal, { x: PORTAL_RADIUS + 1.5, y: 3, z: 1 }, { x: PORTAL_RADIUS + 1.5, y: 3, z: -0.2 }, { x: 0, y: 0, z: -12 })).toBe(false)
   })
+
+  it('handles large Zorbed hulls cleanly across ground portal crossings and wall exits without false triggers', () => {
+    const groundPortal = { p: [0, PORTAL_GROUND_LIFT, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
+    const zorbBottom = 5.35
+    const zorbExtra = (zorbBottom - 0.9) * 0.65
+
+    // Off-center (2.4 m lateral) Zorbed roll at y = 5.35 m crosses cleanly with extraRadius (misses without it).
+    expect(checkPortalCrossing(groundPortal, { x: 2.4, y: zorbBottom, z: 1.0 }, { x: 2.4, y: zorbBottom, z: -0.2 }, { x: 0, y: 0, z: -12 }, 0)).toBe(false)
+    expect(checkPortalCrossing(groundPortal, { x: 2.4, y: zorbBottom, z: 1.0 }, { x: 2.4, y: zorbBottom, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(true)
+
+    // Bouncing Zorbed roll (1.5 m bounce above resting Zorb height) still crosses cleanly.
+    expect(checkPortalCrossing(groundPortal, { x: 0, y: zorbBottom + 1.5, z: 1.0 }, { x: 0, y: zorbBottom + 1.5, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(true)
+
+    // Passing clearly to the side (6.5 m) or flying high overhead (10.5 m) must NOT falsely trigger.
+    expect(checkPortalCrossing(groundPortal, { x: 6.5, y: zorbBottom, z: 1.0 }, { x: 6.5, y: zorbBottom, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(false)
+    expect(checkPortalCrossing(groundPortal, { x: 0, y: 10.5, z: 1.0 }, { x: 0, y: 10.5, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(false)
+
+    // Wall exit portal gives a full-size Zorb > zorbRadius clearance along +n_out so the sphere never embeds in the wall.
+    const wallExit = { p: [50, 12, 0] as [number, number, number], n: [1, 0, 0] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
+    const zorbOut = computePortalTransit(
+      groundPortal,
+      wallExit,
+      { x: 0, y: zorbBottom, z: 0 },
+      { x: 0, y: 0, z: 0, w: 1 },
+      { x: 0, y: 0, z: -14 },
+      { x: 0, y: 0, z: 0 },
+      zorbBottom,
+      () => 0,
+    )
+    expect(zorbOut.pos.x - wallExit.p[0]).toBeGreaterThan(5.35)
+    expect(zorbOut.pos.y).toBeGreaterThanOrEqual(zorbBottom)
+  })
 })
 
 describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#37)', () => {

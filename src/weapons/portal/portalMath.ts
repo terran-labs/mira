@@ -139,13 +139,15 @@ export function computePortalPlacement(
 
 /**
  * Check whether a vehicle actively crossed `portal` front-to-back during this step.
- * Requires radial distance <= PORTAL_RADIUS and inward velocity dot(v, -n) > PORTAL_TRANSIT_SPEED_MIN.
+ * Requires radial distance <= PORTAL_RADIUS (+ bounded `extraRadius` for large Zorbed hulls)
+ * and inward velocity dot(v, -n) > PORTAL_TRANSIT_SPEED_MIN.
  */
 export function checkPortalCrossing(
   portal: PortalPose,
   prevPos: Vec3Like,
   currPos: Vec3Like,
   vel: Vec3Like,
+  extraRadius = 0,
 ): boolean {
   const n = portal.n
   const inwardSpeed = -(vel.x * n[0] + vel.y * n[1] + vel.z * n[2])
@@ -177,7 +179,9 @@ export function checkPortalCrossing(
   const ry = cy - alongN * n[1]
   const rz = cz - alongN * n[2]
   const radialSq = rx * rx + ry * ry + rz * rz
-  return radialSq <= PORTAL_RADIUS * PORTAL_RADIUS
+  const pad = Number.isFinite(extraRadius) ? Math.max(0, Math.min(extraRadius, PORTAL_RADIUS)) : 0
+  const maxRadial = PORTAL_RADIUS + pad
+  return radialSq <= maxRadial * maxRadial
 }
 
 /** Convert a 3x3 column-major orthonormal rotation matrix to a unit quaternion. */
@@ -300,13 +304,16 @@ export function computePortalTransit(
   const lat = Math.max(-maxOffset, Math.min(maxOffset, dotTuple(relIn, rIn)))
   const vert = Math.max(-PORTAL_GROUND_LIFT * 0.7, Math.min(maxOffset, dotTuple(relIn, uIn)))
 
-  const outX = exit.p[0] + outF.n[0] * PORTAL_EXIT_CLEARANCE + rOut[0] * lat + uOut[0] * vert
-  let outY = exit.p[1] + outF.n[1] * PORTAL_EXIT_CLEARANCE + rOut[1] * lat + uOut[1] * vert
-  const outZ = exit.p[2] + outF.n[2] * PORTAL_EXIT_CLEARANCE + rOut[2] * lat + uOut[2] * vert
-
-  // Always emerge cleanly above the local terrain surface so underground rescue never fires.
-  const gy = groundAt(outX, outZ)
+  // Always emerge cleanly clear of both the exit surface normal (wall portals with large Zorbs)
+  // and the local terrain floor so underground rescue or wall penetration never fires.
   const safeBottom = Number.isFinite(bottomOffset) ? Math.max(0.5, bottomOffset) : 0.9
+  const exitClearance = PORTAL_EXIT_CLEARANCE + Math.max(0, safeBottom - 0.9) * 0.6
+
+  const outX = exit.p[0] + outF.n[0] * exitClearance + rOut[0] * lat + uOut[0] * vert
+  let outY = exit.p[1] + outF.n[1] * exitClearance + rOut[1] * lat + uOut[1] * vert
+  const outZ = exit.p[2] + outF.n[2] * exitClearance + rOut[2] * lat + uOut[2] * vert
+
+  const gy = groundAt(outX, outZ)
   if (Number.isFinite(gy)) outY = Math.max(outY, gy + safeBottom)
 
   // Transform velocity, enforce gentle exit speed floor along +n_out, and cap safely below 500 m/s.
