@@ -226,7 +226,7 @@ export function effectiveDayLength(setting: number = sunDayLength.value, planetI
 /** The hour at room time `now` given an anchor hour, the room time it held, and the day length. */
 export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number): number {
   const elapsed = now - anchorTime
-  if (!(dayLength > 0) || !Number.isFinite(elapsed)) return wrapHour(anchorHour)
+  if (!(dayLength > 0) || !Number.isFinite(dayLength) || !Number.isFinite(elapsed)) return wrapHour(anchorHour)
   return wrapHour(anchorHour + (elapsed % dayLength) * 24 / dayLength)
 }
 
@@ -255,9 +255,11 @@ export function currentHour(now: number = dayNow()): number {
 let lastFollowDt = -1, lastFollowSec = -1, lastFollowK = 0
 
 export function followHour(shown: number | undefined, target: number, dt: number, seconds = 0.35): number {
-  if (shown === undefined || !Number.isFinite(shown)) return wrapHour(target)
-  const diff = ((((target - shown) % 24) + 36) % 24) - 12
-  if (Math.abs(diff) < 0.05 || !(dt > 0)) return wrapHour(target)
+  const safeTarget = wrapHour(target)
+  if (shown === undefined || !Number.isFinite(shown)) return safeTarget
+  if (!Number.isFinite(target)) return wrapHour(shown)
+  const diff = ((((safeTarget - shown) % 24) + 36) % 24) - 12
+  if (Math.abs(diff) < 0.05 || !(dt > 0) || !Number.isFinite(dt) || !(seconds > 0) || !Number.isFinite(seconds)) return safeTarget
   if (dt !== lastFollowDt || seconds !== lastFollowSec) {
     lastFollowDt = dt; lastFollowSec = seconds
     lastFollowK = 1 - Math.exp(-dt / seconds)
