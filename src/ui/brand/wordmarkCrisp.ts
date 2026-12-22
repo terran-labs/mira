@@ -10,7 +10,7 @@
  */
 import { WordmarkField } from './wordmarkField'
 import { FIELD_UNIT } from './logoRenderer'
-import { linkProgram } from '../galaxy/programWarm'
+import { flushWarmed, linkProgram } from '../galaxy/programWarm'
 
 export interface CssBox { x: number; y: number; width: number; height: number }
 
@@ -69,6 +69,8 @@ export class WordmarkCrisp {
   private readonly gl: WebGL2RenderingContext | null
   private program: WebGLProgram | null = null
   private field: WordmarkField | null = null
+  private vao: WebGLVertexArrayObject | null = null
+  private disposed = false
   private readonly locations: Record<string, WebGLUniformLocation | null> = {}
   private shown = false
   private bufWidth = 0
@@ -102,12 +104,13 @@ export class WordmarkCrisp {
     }
     this.program = compile(vertex, fragment.replace('#version 300 es\n', '#version 300 es\n#define MARK_ONLY\n'))
     this.field = new WordmarkField(gl, compile, FIELD_UNIT)
-    if (!this.program || !this.field.ok) { this.ok = false; return }
+    if (!this.program || !this.field.ok) { this.ok = false; this.dispose(); return }
     gl.useProgram(this.program)
     for (const name of names) this.locations[name] = gl.getUniformLocation(this.program, name)
     // Samplers the pass never reads, kept off the field's unit and off each other's.
     gl.uniform1i(this.locations.uMaps, 0); gl.uniform1i(this.locations.uClose, 1)
-    gl.bindVertexArray(gl.createVertexArray())
+    this.vao = gl.createVertexArray()
+    gl.bindVertexArray(this.vao)
     this.ok = true
   }
 
@@ -180,8 +183,17 @@ export class WordmarkCrisp {
   get bakeMs(): number { return this.field?.lastBakeMs ?? 0 }
 
   dispose(): void {
-    this.field?.dispose(); if (this.program) this.gl?.deleteProgram(this.program)
-    this.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    if (this.disposed) return
+    this.disposed = true
+    const gl = this.gl
+    this.field?.dispose(); this.field = null
+    if (gl && !gl.isContextLost()) {
+      if (this.vao) gl.deleteVertexArray(this.vao)
+      if (this.program) gl.deleteProgram(this.program)
+      flushWarmed(gl)
+    }
+    this.vao = null; this.program = null
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
     this.canvas.remove()
   }
 }
