@@ -1569,12 +1569,13 @@ export class ChaseCamera implements System {
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(dt)
+    const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
-      normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !this.game.input.suspended && !this.game.input.typing
-    if (this.game.input.suspended || this.game.input.typing) {
+      normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !input?.suspended && !input?.typing
+    if (input?.suspended || input?.typing) {
       this.dragging = false
       this.keys.clear()
-      if (this.game.input.typing) this.scopeHeld = false
+      if (input?.typing) this.scopeHeld = false
     }
     if (!drivingView) this.lastMouseLook = -Infinity
     camera.userData.mouseLookActive = drivingView && this.elapsed - this.lastMouseLook < MOUSE_LOOK_CONTROL_SECONDS
