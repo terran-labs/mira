@@ -112,6 +112,12 @@ export class Connection {
   private backoff = 500
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
+  private listeningOnline = false
+  private readonly onOnline = (): void => {
+    if (this.stopped || this.state !== 'closed' || !this.timer) return
+    this.backoff = 500
+    this.connect()
+  }
   /** Attempts in a row that closed before opening (analytics: ws_fail, ws_connect). */
   private failedInARow = 0
   /** An attempt closed before it opened; `inARow` counts since the last open. */
@@ -122,6 +128,8 @@ export class Connection {
 
   open(): void {
     this.stopped = false
+    this.backoff = 500
+    this.attachOnline()
     this.connect()
   }
 
@@ -129,11 +137,25 @@ export class Connection {
     // Closing our own socket is rare and deliberate; say where from, for the drop diagnostics.
     if (this.ws) console.info('Mira: closing the room connection', new Error().stack?.split('\n').slice(2, 5).join(' | '))
     this.stopped = true
+    this.backoff = 500
+    this.detachOnline()
     this.clearTimer()
     const ws = this.ws
     this.ws = null
     this.state = 'closed'
     ws?.close()
+  }
+
+  private attachOnline(): void {
+    if (this.listeningOnline || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    window.addEventListener('online', this.onOnline)
+    this.listeningOnline = true
+  }
+
+  private detachOnline(): void {
+    if (!this.listeningOnline || typeof window === 'undefined' || typeof window.removeEventListener !== 'function') return
+    window.removeEventListener('online', this.onOnline)
+    this.listeningOnline = false
   }
 
   /**
