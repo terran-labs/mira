@@ -195,7 +195,10 @@ export class CoveredPipelines {
 
   private failed = false
   async ready(): Promise<boolean> {
-    await Promise.all(this.pending)
+    while (this.pending.length > 0) {
+      const batch = this.pending.splice(0)
+      await Promise.all(batch)
+    }
     return !this.failed
   }
 }
