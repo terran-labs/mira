@@ -1061,7 +1061,7 @@ export abstract class Vehicle implements System {
     this.body.setEnabled(!parked)
     if (parked) this.object.removeFromParent()
     else this.game.scene.add(this.object)
-    if (this.zorbShield) this.zorbShield.mesh.visible = !parked
+    if (parked && this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
   }
 
   /**

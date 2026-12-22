@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
+import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
 import { prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
@@ -291,9 +292,10 @@ export function createVehicleSwapper(
       const previous = slot.current
       // Aliases and retired names all build the buggy: asking for one while driving it is no change.
       const baseKind = canonicalVehicleKind(kind)
+      const prevBaseKind = canonicalVehicleKind(previous.kind)
       const cfg = resolveVehicleConfig(baseKind, config)
       const key = cacheKey(kind, cfg)
-      if (baseKind === canonicalVehicleKind(previous.kind) && cfg === previous.config) return previous
+      if (baseKind === prevBaseKind && cfg === previous.config) return previous
       cancelTransfer()
       const spanStart = longFrames.start()
       try {
@@ -324,6 +326,14 @@ export function createVehicleSwapper(
         next.setColors(previous.colors.body, previous.colors.accent)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
+        if (baseKind !== prevBaseKind || (baseKind === 'cyber' && cfg !== 0)) {
+          // Vehicle-specific Space abilities (Hovercraft Sub, Buggy Wings, Jet Flight, Omega Roof,
+          // Cyber thrusters) must not bleed across different vehicle kinds on swap.
+          game.input.state.special = false
+          next.input.special = false
+          KEEP_SPECIAL_ON_EXIT.delete(game.input.state)
+          KEEP_SPECIAL_ON_EXIT.delete(next.input)
+        }
         if (previous.throttleLatchState !== null) {
           const axis = previous.kind === 'jet' ? 'z' : 'y'
           next.input[axis] = game.input.state[axis]
