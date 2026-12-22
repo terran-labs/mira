@@ -3,6 +3,7 @@ import type Node from 'three/src/nodes/core/Node.js'
 import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam, jetRepulsors, jetPortReach, jetPortGlow, jetPortTravel, jetPortIntensity } from '../../../shared/params'
+import { retire } from '../../core/retire'
 import { hotExposureNode } from '../skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
@@ -961,10 +962,15 @@ export class JetPlume implements ThrusterOutletSource {
     this.accentSat = this.colour.getHSL(this.hsl).s
   }
 
+  private disposed = false
+
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     submergedThrusters.delete(this)
     this.detachHalf()
     this.mesh.removeFromParent()
     if (this.ownsGeometry) this.mesh.geometry.dispose()
+    retire(this.mesh, this.beyond)
   }
 }

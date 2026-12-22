@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 
 // These meshes remain transform handles for life. A clone or a mesh sharing
 // their geometry can still be a drawable in its own right.
@@ -234,5 +235,9 @@ export class MovingBatch {
   private posSent = false
   private norSent = false
 
-  dispose(): void { this.mesh.geometry.dispose() }
+  dispose(): void {
+    this.mesh.removeFromParent()
+    this.mesh.geometry.dispose()
+    retire(this.mesh)
+  }
 }

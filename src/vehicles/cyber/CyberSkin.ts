@@ -14,6 +14,7 @@
  */
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import type { BuggySkin } from '../skins/BuggySkin'
 import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
@@ -487,13 +488,20 @@ export class CyberSkin implements BuggySkin {
     this.detachDetail = () => {}
     this.detach?.()
     this.detach = undefined
+    const dropped: T.Object3D[] = []
     for (const group of [this.body, this.lod1, this.lod2]) {
       group.traverse(o => {
-        if (o instanceof T.Mesh && mergedSurfaces.has(o.material)) o.material.dispose()
+        if (o instanceof T.Mesh) {
+          dropped.push(o)
+          if (mergedSurfaces.has(o.material)) o.material.dispose()
+        }
       })
     }
     this.wheelsGroup.traverse(o => {
-      if (o instanceof T.Mesh && mergedSurfaces.has(o.material)) o.material.dispose()
+      if (o instanceof T.Mesh) {
+        dropped.push(o)
+        if (mergedSurfaces.has(o.material)) o.material.dispose()
+      }
       if (o instanceof T.InstancedMesh) o.dispose()
     })
     this.batchedSpin = null
@@ -502,6 +510,7 @@ export class CyberSkin implements BuggySkin {
     this.lod1.clear()
     this.lod2.clear()
     this.wheelsGroup.clear()
+    if (dropped.length) retire(...dropped)
     this.wheelHandles.length = 0
     this.glbTonneau.length = 0
     this.linkages?.dispose()
@@ -1143,6 +1152,7 @@ export class CyberSkin implements BuggySkin {
   }
 
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
     this.unlistenWrap()
     this.clearGeometry()
@@ -1150,6 +1160,7 @@ export class CyberSkin implements BuggySkin {
     this.plume = null
     this.solar.dispose()
     this.object.removeFromParent()
+    retire(this.object)
     for (const m of this.sources) m.dispose()
   }
 }

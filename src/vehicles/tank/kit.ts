@@ -18,6 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
+import { retire } from '../../core/retire'
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll, type Decorate } from '../skins/showroom'
@@ -883,5 +884,6 @@ export class ExpeditionTank {
     const materials = new Set<T.Material>([this.mats.packed, this.mats.canopy, ...Object.values(this.mats.by)])
     this.object.traverse(o => { if (o instanceof T.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) })
     materials.forEach(m => m.dispose()); this.geometries.forEach(g => g.dispose())
+    retire(this.object)
   }
 }

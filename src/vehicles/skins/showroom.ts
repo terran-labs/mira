@@ -30,6 +30,7 @@ import {
   renderGroup, select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { retire } from '../../core/retire'
 import { defineParam, params } from '../../../shared/params'
 import { lightTwilightReadability } from '../../../shared/previewParams'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
@@ -2749,15 +2750,25 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       refresh()
     } else if (id === vehicleShading.def.id || id === paintGloss.def.id) refresh()
   })
+  const releaseWaterHalves = (): void => {
+    const halves: T.Object3D[] = []
+    for (const part of splitParts) {
+      for (const child of part.children) {
+        if (child.userData.waterFarHalf === true) halves.push(child)
+      }
+    }
+    for (const detachHalf of detachHalves) detachHalf()
+    if (halves.length) retire(...halves)
+  }
   // A first build that fails leaves nothing behind: no detail callback or settings listener for a
   // vehicle whose caller never got the disposer (use() has already given back what it took).
-  try { refresh() } catch (error) { for (const detachHalf of detachHalves) detachHalf(); detach(); unsubscribe(); throw error }
+  try { refresh() } catch (error) { releaseWaterHalves(); detach(); unsubscribe(); throw error }
   activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
     activeShowroomRefreshes.delete(refresh)
-    for (const detachHalf of detachHalves) detachHalf()
+    releaseWaterHalves()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
     climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []

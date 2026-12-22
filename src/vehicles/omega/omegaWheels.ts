@@ -20,6 +20,7 @@
  */
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
 import { DynamicMeshBatch } from '../skins/dynamicBatch'
 import { mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
@@ -379,13 +380,15 @@ export class OmegaWheels {
     isBeltMaterial?: (mat: T.Material, meshName: string) => boolean,
   ): void {
     if (this.gear !== 'tracks' || this.glbPods.length > 0) return
-    for (const mesh of this.meshes) {
+    const removed = this.meshes.slice()
+    for (const mesh of removed) {
       mesh.removeFromParent()
       releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.meshes.length = 0
+    if (removed.length) retire(...removed)
     for (let i = 0; i < this.count; i++) {
       const side = sides?.[i] ?? (i % 2 === 0 ? -1 : 1)
       const pod = mountTrackPodCorner({
@@ -424,7 +427,8 @@ export class OmegaWheels {
     if (this.gear === 'tracks' || (this.mirrored && !replace)) return
     const surfaces = wheelSurfaces(node, width, replace)
     const keepSharedMaterials = this.mirrored
-    for (const mesh of this.meshes) {
+    const removed = this.meshes.slice()
+    for (const mesh of removed) {
       mesh.removeFromParent()
       releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
@@ -433,6 +437,7 @@ export class OmegaWheels {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.meshes.length = 0
+    if (removed.length) retire(...removed)
     for (const { geometry, roles } of surfaces) {
       let material: T.Material
       if (roles.length > 1) {
@@ -491,7 +496,9 @@ export class OmegaWheels {
     this.trackBatches?.dispose()
     this.trackBatches = null
     // Body materials belong to OmegaBody. Each pod corner retained its own geometry reference.
-    for (const pod of this.glbPods) pod.root.removeFromParent()
+    const podRoots = this.glbPods.map(pod => pod.root)
+    for (const root of podRoots) root.removeFromParent()
+    if (podRoots.length) retire(...podRoots)
     for (const geo of this.ownedPodGeos) releaseVehicleGeometry(geo)
     this.ownedPodGeos.length = 0
     this.glbPods.length = 0

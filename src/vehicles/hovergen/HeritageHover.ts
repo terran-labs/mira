@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { bodyRings, loft, type Mat } from '../jetgen/shapes'
 import { mergeStatic } from '../skins/mergeStatic'
 import { applyShowroom, markReducedShowroomDetail, setRole } from '../skins/showroom'
@@ -148,5 +149,7 @@ export class HeritageHover {
     const geometries = new Set<T.BufferGeometry>(), materials = new Set(this.sources)
     this.object.traverse(o => { if (o instanceof T.Mesh) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) } })
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose())
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }
