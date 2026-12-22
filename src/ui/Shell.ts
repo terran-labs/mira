@@ -142,6 +142,7 @@ import { nameplateMode } from './nameplates/preferences'
 import { hoverStrafeThrust, lobbyPlanetCards, skyPlanetTooltips } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
+import { clearMushroomTrips } from '../world/terrain/sanctuaryVisit'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
 import { headlightsEnabled } from '../vehicles/effects/headlights'
 import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
@@ -1987,7 +1988,10 @@ export class Shell implements System {
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
     this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing', 'is-daydream'); this.showPanel(panel)
     this.hidePlayControls()
-    if (fromPlay) this.mobileNudge.notifyWorldReturn()
+    if (fromPlay) {
+      clearMushroomTrips()
+      this.mobileNudge.notifyWorldReturn()
+    }
     else this.mobileNudge.sync()
   }
   /**
@@ -2575,6 +2579,7 @@ export class Shell implements System {
     if (leave && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
     if (leave) {
       this.leftWorld = true
+      clearMushroomTrips()
       this.onLeaveWorld?.()
       this.sessionNet()?.leaveWorld()
       void this.ascent()
@@ -5573,6 +5578,7 @@ export class Shell implements System {
     this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
     if (this.started) {
       this.leftWorld = true
+      clearMushroomTrips()
       this.onLeaveWorld?.()
       void this.ascent()
     }
