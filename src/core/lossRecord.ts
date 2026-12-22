@@ -21,9 +21,12 @@
  * wrapped while it is on). Everything else costs a few counters and costs nothing per draw.
  */
 
+import { sessionStore } from './safeStorage'
+
 export const LOSS_KEY = 'mira.lastDeviceLoss'
 const RECENT_S = 15
 const MAX_EVENTS = 40
+const MAX_RECORD_BYTES = 64 * 1024
 
 interface Storage_ { getItem(key: string): string | null; setItem(key: string, value: string): void }
 interface InfoMemory { [key: string]: number }
@@ -69,7 +72,7 @@ export class LossRecorder {
   readonly previous: DeviceLossRecord | null
   current: DeviceLossRecord | null = null
 
-  constructor(private readonly renderer: LossRendererLike, private readonly ctx: LossContext, private readonly storage: Storage_ | null = sessionStorageOrNull(), trace = false) {
+  constructor(private readonly renderer: LossRendererLike, private readonly ctx: LossContext, private readonly storage: Storage_ | null = sessionStore(), trace = false) {
     this.previous = readRecord(this.storage)
     this.watchRenderer()
     this.watchDevice(trace)
@@ -215,10 +218,54 @@ function textureBytes(d: GPUTextureDescriptor): number {
   for (let m = 0, mw = w, mh = h; m < (d.mipLevelCount ?? 1); m++, mw = Math.max(1, mw >> 1), mh = Math.max(1, mh >> 1)) bytes += mw * mh * layers * bpp
   return bytes * (d.sampleCount ?? 1)
 }
-function readRecord(storage: Storage_ | null): DeviceLossRecord | null {
-  try { const raw = storage?.getItem(LOSS_KEY); return raw ? JSON.parse(raw) as DeviceLossRecord : null } catch { return null }
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** Validate a stored device-loss record as untrusted sessionStorage input before report formatting. */
+export function parseLossRecord(raw: string | null): DeviceLossRecord | null {
+  if (!raw || raw.length > MAX_RECORD_BYTES) return null
+  try {
+    const r: unknown = JSON.parse(raw)
+    if (!isPlainObject(r)) return null
+    if (typeof r.at !== 'string' || !isFiniteNumber(r.sinceStartS) || typeof r.api !== 'string') return null
+    if (r.reason !== null && typeof r.reason !== 'string') return null
+    if (typeof r.message !== 'string' || typeof r.weDisposed !== 'boolean') return null
+    if (!isFiniteNumber(r.level) || !isFiniteNumber(r.rung) || !isFiniteNumber(r.pixelRatio) || !isFiniteNumber(r.frames)) return null
+    if (!Array.isArray(r.canvas) || r.canvas.length !== 2 || !isFiniteNumber(r.canvas[0]) || !isFiniteNumber(r.canvas[1])) return null
+    if (typeof r.visibility !== 'string' || typeof r.view !== 'string') return null
+    if (r.liveBytes !== null && !isFiniteNumber(r.liveBytes)) return null
+    if (!Array.isArray(r.recent) || r.recent.length > 200 || !r.recent.every(e => typeof e === 'string')) return null
+    let memory: InfoMemory | null = null
+    if (r.memory !== null) {
+      if (!isPlainObject(r.memory)) return null
+      memory = {}
+      for (const [k, v] of Object.entries(r.memory)) {
+        if (!isFiniteNumber(v)) return null
+        memory[k] = v
+      }
+    }
+    let commandBuffers: DeviceLossRecord['commandBuffers'] = null
+    if (r.commandBuffers !== null) {
+      if (!isPlainObject(r.commandBuffers)) return null
+      const cb = r.commandBuffers
+      if (!isFiniteNumber(cb.encoders) || !isFiniteNumber(cb.finished) || !isFiniteNumber(cb.submitted)
+        || !isFiniteNumber(cb.notSubmitted) || !isFiniteNumber(cb.unfinished)) return null
+      commandBuffers = {
+        encoders: cb.encoders, finished: cb.finished, submitted: cb.submitted,
+        notSubmitted: cb.notSubmitted, unfinished: cb.unfinished,
+      }
+    }
+    return {
+      at: r.at, sinceStartS: r.sinceStartS, api: r.api, reason: r.reason, message: r.message,
+      weDisposed: r.weDisposed, level: r.level, rung: r.rung, pixelRatio: r.pixelRatio,
+      canvas: [r.canvas[0], r.canvas[1]], visibility: r.visibility, view: r.view, frames: r.frames,
+      memory, liveBytes: r.liveBytes, commandBuffers, recent: r.recent.slice(),
+    }
+  } catch { return null }
 }
-function sessionStorageOrNull(): Storage_ | null { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage } catch { return null } }
+function readRecord(storage: Storage_ | null): DeviceLossRecord | null {
+  try { return parseLossRecord(storage?.getItem(LOSS_KEY) ?? null) } catch { return null }
+}
 const now = () => (typeof performance === 'undefined' ? Date.now() : performance.now()) / 1000
 const round = (s: number) => Math.round(s * 10) / 10
 const mb = (bytes: number | undefined) => ((bytes ?? 0) / 1048576).toFixed(1)
