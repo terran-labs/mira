@@ -236,7 +236,11 @@ export class VoiceControl {
       case 'voice-ready':
         if (!this.session) return
         if (msg.enabled) this.members.add(msg.from)
-        else { this.members.delete(msg.from); this.remoteChannels.delete(msg.from) }
+        else {
+          this.members.delete(msg.from)
+          this.remoteChannels.delete(msg.from)
+          this.pendingStreams.delete(msg.from)
+        }
         this.render()
         return
       case 'voice-channel':
@@ -278,7 +282,7 @@ export class VoiceControl {
   }
 
   private sendMutes(): void {
-    if (!this.session) return
+    if (!this.live) return
     const ids = this.host.mutedIds().sort((a, b) => a - b)
     const key = ids.join(',')
     if (key === this.sentMutes) return
@@ -427,7 +431,7 @@ export class VoiceControl {
     const session = this.session
     this.session = undefined
     if (!notify && had && !this.message) this.message = endText.reset
-    if (session) session.dispose()
+    if (session) session.dispose(notify)
     if (had) this.readout.afterLeave()
     this.clear()
     this.render()
