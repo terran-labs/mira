@@ -16,6 +16,7 @@
 import { PLANETS, planetById, type PlanetRecipe } from './planetRecipes'
 import { seedName as planetName } from './worldName'
 import { generateTerrain, type TerrainData } from './terrain/generate'
+import { TREE_STRIDE } from './terrain/forest'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './terrain/glacialFields'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
 import {
@@ -194,7 +195,7 @@ function overlays(data: TerrainData): Overlays {
   for (const r of rivers) for (const p of r.points) stamp(liquid, n, half, cell, p.x, p.z, Math.max(r.width * 0.5, cell * 0.75))
   const t = data.trees
   const invCell = 1 / cell
-  for (let i = 0; i + 3 < t.length; i += 4) {
+  for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
     const ix = Math.round((t[i] + half) * invCell), iz = Math.round((t[i + 2] + half) * invCell)
     if (ix >= 0 && iz >= 0 && ix < n && iz < n) {
       const idx = iz * n + ix

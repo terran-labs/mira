@@ -63,7 +63,7 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
   // Irradiance on flat ground from the sun is its colour times the sine of its height; the
   // ground reflects albedo of it back up. The old sky term fades as the bounce takes over.
   const skyScale = 1 - 0.5 * (bounce < 1 ? bounce : 1)
-  const scale = (sunY > 0 ? sunY : 0) * bounce
+  const scale = Number.isFinite(sunY) && sunY > 0 ? Math.min(1, sunY) * bounce : 0
   ground.r = skyGround.r * skyScale + cachedAlbedoR * sunColor.r * scale
   ground.g = skyGround.g * skyScale + cachedAlbedoG * sunColor.g * scale
   ground.b = skyGround.b * skyScale + cachedAlbedoB * sunColor.b * scale

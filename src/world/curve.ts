@@ -71,7 +71,7 @@ export function planetRadius(size: number): number {
 
 /** The radius drawn for a roundness setting: the true radius at 1, larger below, Infinity at 0. */
 export function curveRadius(size: number, curve: number): number {
-  if (!(curve > 0)) return Infinity
+  if (!(size > 0) || !Number.isFinite(size) || !(curve > 0) || !Number.isFinite(curve)) return Infinity
   return planetRadius(size) / curve
 }
 
@@ -164,7 +164,10 @@ const limbState = new Vector3(0, 0, 1)
 /** (gain, angle where the ease begins, angle where it is full), radians round the planet. */
 export const limbEaseUniform = uniform(new Vector3(0, 0, 1)).setGroup(renderGroup).onRenderUpdate(() => limbState)
 export function setLimbEase(gain: number, from: number, to: number): void {
-  limbState.set(gain > 0 ? gain : 0, from, to > from ? to : from + 1e-3)
+  const safeGain = Number.isFinite(gain) && gain > 0 ? gain : 0
+  const safeFrom = Number.isFinite(from) ? from : 0
+  const safeTo = Number.isFinite(to) && to > safeFrom ? to : safeFrom + 1e-3
+  limbState.set(safeGain, safeFrom, safeTo)
 }
 /**
  * A flat height above the sphere as the outline ease draws it, at angle `t` (radians) round the
@@ -309,7 +312,7 @@ export function curveOffset(x: number, y: number, z: number, out: { x: number; y
 /** CPU mapping with an explicit current or historical bend state. */
 export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, out: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
   const invR = bend.z
-  if (!(invR > 0)) { out.x = 0; out.y = 0; out.z = 0; return out }
+  if (!(invR > 0) || !Number.isFinite(invR)) { out.x = 0; out.y = 0; out.z = 0; return out }
   const dx = x - bend.x
   const dz = z - bend.y
   const d = Math.sqrt(dx * dx + dz * dz)
@@ -414,7 +417,7 @@ export const curveInverseRadius = curveState.z
 /** Bend the pivot onto its spherical shell and rotate its local up into the radial normal. */
 export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): Matrix4 {
   const invR = bend.z
-  if (!invR) return out.identity()
+  if (!(invR > 0) || !Number.isFinite(invR)) return out.identity()
   const dx = pivot.x - bend.x, dz = pivot.z - bend.y
   const d = Math.sqrt(dx * dx + dz * dz)
   if (!d) return out.identity()
