@@ -1,4 +1,5 @@
 import type * as THREE from 'three/webgpu'
+import { NACELLE } from '../nacelle'
 import { Mesh } from './kit'
 import { Surface, type V3 } from './surface'
 
@@ -7,8 +8,7 @@ import { Surface, type V3 } from './surface'
  *
  * - the skid plate, one smooth chrome belly under the floor, turned up at the nose and tail
  *   like a sled, its edges tucked up into the body;
- * - a headlight each side: a domed lens in a chrome bezel with a thin chrome halo ring
- *   standing on it;
+ * - a recessed lens backing for each physical headlamp, also visible with optics disabled;
  * - eight swellings of the body itself, a bell over an ellipse, one where each arm root
  *   enters and one under each shock top, so the linkage reads as carried by the body.
  *
@@ -27,7 +27,7 @@ export const SKID = {
   sag: .03, edgeTurn: .05, endLift: .05, under: .012,
 }
 
-/** The headlight lens and bezel. Centre and axis fitted to the shipped lens (tools/buggy-fit/parts/fit-lenses.ts). */
+/** Historical shackle location for the fit harness and the Lab’s removal check. */
 export const LAMP = {
   /** Right lamp centre on its seat, and the axis it faces along; the left one is the mirror image. */
   centre: [.6317, .3285, -1.2813] as V3, axis: [.9732, -.1217, -.1952] as V3,
@@ -41,17 +41,11 @@ export const LAMP = {
   halo: [[.62, .05], [.56, .062], [.5, .054]] as [number, number][],
 }
 
-/**
- * The main headlamp in each nose duct, inboard of the small lens above. On the shipped model it
- * was a disc of the body's own faces; a body built from a coarse cage cannot hold that circle,
- * so it is a fitting here. Fitted to the shipped body's Headlights faces (right side; the left
- * mirrors): centre, the direction it faces, the ellipse's long axis and half sizes, dome height.
- */
+/** The silver backing sits inside the painted return, behind the physical glass. */
 export const DUCT_LAMP = {
-  centre: [.5986, .3626, -1.6462] as V3, axis: [.7439, .0838, -.663] as V3, major: [.631, .24, .738] as V3,
-  a: .1, b: .088, dome: .022,
-  /** With a body: the lens base stands this far in front of the body inside its outline. */
-  clear: .006,
+  centre: [NACELLE.x, NACELLE.y, NACELLE.z] as V3,
+  axis: [...NACELLE.face] as V3, major: [-NACELLE.face[2], 0, NACELLE.face[0]] as V3,
+  a: NACELLE.rx, b: NACELLE.ry,
 }
 
 /** Suspension geometry the swellings are placed from (front right corner; the others mirror). */
@@ -114,8 +108,7 @@ export function buildSockets(detail: 0 | 1 | 2, body?: THREE.BufferGeometry[] | 
   const surface = body instanceof Surface ? body : body?.length ? Surface.from(body) : undefined
   const paint = new Mesh(), chrome = new Mesh(), lens = new Mesh()
   skidPlate(chrome, detail)
-  for (const side of [1, -1]) lamp(chrome, lens, side, detail, surface)
-  for (const side of [1, -1]) ductLamp(lens, side, detail, surface)
+  for (const side of [1, -1]) ductLamp(lens, side, detail)
   const shockTops: V3[] = []
   const seg = detail === 0 ? 12 : detail === 1 ? 8 : 6, rings = detail === 0 ? 4 : detail === 1 ? 3 : 2
   for (const c of corners()) {
@@ -219,79 +212,20 @@ export function seatLamp(body: Surface, side: number): { centre: V3; axis: V3 } 
   return { centre: add([cx, cy, a * cx + b * cy + c], axis, L.lift), axis }
 }
 
-function lamp(chrome: Mesh, lens: Mesh, side: number, detail: 0 | 1 | 2, body?: Surface): void {
-  const L = LAMP, seat = body && seatLamp(body, side)
-  const n: V3 = seat?.axis ?? unit([L.axis[0] * side, L.axis[1], L.axis[2]]), c: V3 = seat?.centre ?? [L.centre[0] * side, L.centre[1], L.centre[2]]
-  const right = unit(cross(n, [0, 1, 0])), up = cross(right, n), count = detail === 0 ? 14 : detail === 1 ? 10 : 8
-  const cosTab = new Float64Array(count), sinTab = new Float64Array(count)
-  const step = 2 * Math.PI / count
-  for (let k = 0; k < count; k++) { const t = step * k; cosTab[k] = Math.cos(t); sinTab[k] = Math.sin(t) }
-  const ring = (m: Mesh, [r, h]: [number, number]) => {
-    const out: number[] = new Array(count)
-    const rx = L.rx * r, rz = L.rz * r
-    const bx = c[0] + n[0] * h, by = c[1] + n[1] * h, bz = c[2] + n[2] * h
-    for (let k = 0; k < count; k++) {
-      const uScale = rx * cosTab[k], vScale = rz * sinTab[k]
-      out[k] = m.vert(bx + right[0] * uScale + up[0] * vScale, by + right[1] * uScale + up[1] * vScale, bz + right[2] * uScale + up[2] * vScale)
-    }
-    return out
-  }
-  const back = add(c, n, -.3)
-  chrome.begin()
-  const b0 = ring(chrome, L.rings[0]), b1 = ring(chrome, L.rings[1]), b2 = ring(chrome, L.rings[2])
-  chrome.skin(b0, b1); chrome.skin(b1, b2)
-  if (detail < 2) { const h0 = ring(chrome, L.halo[0]), h1 = ring(chrome, L.halo[1]), h2 = ring(chrome, L.halo[2]); chrome.skin(h0, h1); chrome.skin(h1, h2) }
-  chrome.orientAway(back)
+function ductLamp(lens: Mesh, side: number, detail: 0 | 1 | 2): void {
+  const { centre, axis, major, a, b } = DUCT_LAMP
+  const count = detail === 0 ? 16 : detail === 1 ? 12 : 8
+  const ring = (radius: number, depth: number) => Array.from({ length: count }, (_, i) => {
+    const angle = 2 * Math.PI * i / count, across = radius * a * Math.cos(angle)
+    return lens.vert((centre[0] + across * major[0] - axis[0] * depth) * side,
+      centre[1] - radius * b * Math.sin(angle), centre[2] + across * major[2] - axis[2] * depth)
+  })
   lens.begin()
-  const l0 = ring(lens, L.rings[2]), l1 = ring(lens, L.rings[3]), l2 = ring(lens, L.rings[4])
-  lens.skin(l0, l1); lens.skin(l1, l2); lens.poly(l2)
-  lens.orientAway(back)
-}
-
-/**
- * The duct lamp: a domed elliptical lens. With a body it is moved along its axis until its base
- * clears whatever the body has inside its outline (rays cast back from in front), so a coarser
- * body's own lamp faces never show through it.
- */
-function ductLamp(lens: Mesh, side: number, detail: 0 | 1 | 2, body?: Surface): void {
-  const L = DUCT_LAMP, n = unit([L.axis[0] * side, L.axis[1], L.axis[2]]), maj = unit([L.major[0] * side, L.major[1], L.major[2]])
-  const u = unit(add(maj, n, -dot(maj, n))), w = cross(n, u), count = detail === 0 ? 16 : detail === 1 ? 10 : 8
-  let c: V3 = [L.centre[0] * side, L.centre[1], L.centre[2]]
-  if (body) {
-    const negN: V3 = [-n[0], -n[1], -n[2]]
-    const hx = L.a * .9 * Math.abs(u[0]) + L.b * .9 * Math.abs(w[0]) + .2 * Math.abs(n[0]) + 1e-4
-    const hy = L.a * .9 * Math.abs(u[1]) + L.b * .9 * Math.abs(w[1]) + .2 * Math.abs(n[1]) + 1e-4
-    const hz = L.a * .9 * Math.abs(u[2]) + L.b * .9 * Math.abs(w[2]) + .2 * Math.abs(n[2]) + 1e-4
-    const ductBody = body.nearBox(c[0] - hx, c[1] - hy, c[2] - hz, c[0] + hx, c[1] + hy, c[2] + hz)
-    let lift = -Infinity
-    for (let k = 0; k <= 12; k++) {
-      const r = k ? .9 : 0, ck = COS_12[k % 12], sk = SIN_12[k % 12]
-      const uScale = L.a * r * ck, wScale = L.b * r * sk
-      const h = ductBody.ray([c[0] + u[0] * uScale + w[0] * wScale + n[0] * .2, c[1] + u[1] * uScale + w[1] * wScale + n[1] * .2, c[2] + u[2] * uScale + w[2] * wScale + n[2] * .2], negN, .3)
-      if (h) lift = Math.max(lift, (h.point[0] - c[0]) * n[0] + (h.point[1] - c[1]) * n[1] + (h.point[2] - c[2]) * n[2])
-    }
-    if (lift > -Infinity) c = add(c, n, lift + L.clear)
-  }
-  const cosTab = new Float64Array(count), sinTab = new Float64Array(count)
-  const step = 2 * Math.PI / count
-  for (let k = 0; k < count; k++) { const t = step * k; cosTab[k] = Math.cos(t); sinTab[k] = Math.sin(t) }
-  const ring = (r: number, h: number) => {
-    const out: number[] = new Array(count)
-    const ra = L.a * r, rb = L.b * r
-    const bx = c[0] + n[0] * h, by = c[1] + n[1] * h, bz = c[2] + n[2] * h
-    for (let k = 0; k < count; k++) {
-      const uScale = ra * cosTab[k], wScale = rb * sinTab[k]
-      out[k] = lens.vert(bx + u[0] * uScale + w[0] * wScale, by + u[1] * uScale + w[1] * wScale, bz + u[2] * uScale + w[2] * wScale)
-    }
-    return out
-  }
-  lens.begin()
-  const rings = (detail === 2 ? [[1, 0], [.5, L.dome * .8]] : [[1, 0], [.75, L.dome * .55], [.4, L.dome * .9]]).map(([r, h]) => ring(r, h))
-  for (let k = 0; k + 1 < rings.length; k++) lens.skin(rings[k], rings[k + 1])
-  const top = lens.vec(add(c, n, L.dome))
-  const last = rings[rings.length - 1]
-  for (let k = 0; k < count; k++) lens.tri(last[k], last[(k + 1) % count], top)
-  lens.orientAway(add(c, n, -.3))
+  const rim = ring(1.17, .019), crown = ring(.65, .011)
+  lens.skin(rim, crown)
+  const centrePoint = lens.vert((centre[0] - axis[0] * .007) * side, centre[1], centre[2] - axis[2] * .007)
+  for (let i = 0; i < count; i++) lens.tri(crown[i], crown[(i + 1) % count], centrePoint)
+  lens.orientAway([0, centre[1], 0])
 }
 
 function skidPlate(plate: Mesh, detail: 0 | 1 | 2): void {

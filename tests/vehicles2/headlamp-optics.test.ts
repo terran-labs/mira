@@ -84,6 +84,32 @@ describe('each lamp is seated on its body, at the origin of its beam', () => {
     expect(out.dot(lampAxis(pose, new T.Vector3()))).toBeGreaterThan(.5)
   })
 
+  it('buggy: keeps the paint continuous around both recessed lenses', () => {
+    const parts = buggyBody.build(0)
+    const paint = parts.find(p => p.role === 'paint')!.geometry
+    const { position, normal } = paint.attributes
+    const pose = lampPoseFor('buggy'), fit = headlampFitFor('buggy')!
+    for (const mount of headlampMounts('buggy', pose)!) {
+      // The paint pattern uses both local position and normal. A split at a shared
+      // corner makes the pattern jump even when the two pieces meet exactly.
+      const seen = new Map<string, T.Vector3>()
+      const local = mount.local.clone().invert()
+      for (let i = 0; i < position.count; i++) {
+        const point = new T.Vector3().fromBufferAttribute(position, i)
+        if (point.distanceTo(mount.at) > 2 * fit.rx) continue
+        const key = point.toArray().join(',')
+        const n = new T.Vector3().fromBufferAttribute(normal, i)
+        if (seen.has(key)) expect(n.dot(seen.get(key)!)).toBeCloseTo(1, 5)
+        seen.set(key, n)
+        // No paint may cover the centre of the glass.
+        point.applyMatrix4(local)
+        expect(Math.hypot(point.x, point.y)).toBeGreaterThan(1)
+      }
+      expect(seen.size).toBeGreaterThan(0)
+    }
+    for (const part of parts) part.geometry.dispose()
+  })
+
   it('buggy: on the duct lamp of the generated body', () => {
     const body = buggyBody.build(0).filter(p => p.part === 'body')
     const lamps = [...body, ...buildParts(0, body.map(p => p.geometry)).pieces].filter(p => p.role === 'lamp').map(p => p.geometry)

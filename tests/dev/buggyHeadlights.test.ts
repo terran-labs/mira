@@ -107,16 +107,15 @@ describe('buggy headlights study', () => {
     expect(left.n.x).toBeCloseTo(-right.n.x, 9)
   })
 
-  it('removes the lamp pair beside the front shocks, and the old nose lamps the housings replace', () => {
+  it('builds no shackle lamps and lets comparison housings replace the nose lenses', () => {
     const root = fittings()
     const shackle = (r: THREE.Object3D) => [1, -1].reduce((n, s) => n + lampTrianglesNear(r, side(SHACKLE_LAMP.centre, s), SHACKLE_LAMP.reach), 0)
     const nose = (r: THREE.Object3D) => [1, -1].reduce((n, s) => n + lampTrianglesNear(r, side(NOSE_LAMP.centre, s), NOSE_LAMP.reach), 0)
-    // As the game builds it there are two pairs.
-    expect(shackle(root)).toBeGreaterThan(20)
+    expect(shackle(root)).toBe(0)
     const noseBefore = nose(root)
     expect(noseBefore).toBeGreaterThan(20)
     const result = stripLamps(root)
-    expect(result.removed).toBeGreaterThan(20)
+    expect(result.removed).toBe(0)
     // Zero lamp faces left beside the shocks, on either side, and the old nose lamps are gone for the housings.
     expect(shackle(root)).toBe(0)
     expect(result.nose).toBe(noseBefore)
