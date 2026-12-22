@@ -766,5 +766,13 @@ export class TouchControls {
     this.setJetThrottleLatch(null)
     for (const reset of this.resetters) reset()
   }
-  dispose(): void { this.reset(); this.abort.abort(); this.element.remove() }
+  dispose(): void {
+    this.reset()
+    clearTimeout(this.fadeTimer)
+    this.fadeTimer = 0
+    delete document.documentElement.dataset.touchAim
+    setTouchAiming(false)
+    this.abort.abort()
+    this.element.remove()
+  }
 }
