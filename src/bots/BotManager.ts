@@ -88,6 +88,8 @@ export class BotManager implements System {
   }
 
   private nextBotId = 0
+  /** Lowest slot-id offset for the current hosting term; advances on remote takeover so new terms spawn fresh ids. */
+  private botIdBase = 0
   /** Paces arrivals and measures what this device carries (see pacing.ts). */
   readonly pacer = new BotPacer()
   /** Bots may arrive only while this is true: driving, not entering a world or in the menus. */
@@ -128,6 +130,7 @@ export class BotManager implements System {
       this.raceUnderway = false
       this.races.setHooks(null)
       this.clearBots()
+      this.botIdBase = this.nextBotId
       this.pacer.restart()
     } else if (was) {
       this.pacer.restart()
@@ -679,7 +682,6 @@ export class BotManager implements System {
       this.leaving.delete(bot)
       this.removeDeparting(bot, brain)
     }
-    this.nextBotId = 0
     this.clearScratch()
   }
   private isSpotSafe(x: number, z: number, floats: boolean): MaterializationSurface | null {
@@ -807,14 +809,15 @@ export class BotManager implements System {
       const start = performance.now()
       const bot = this.acquireBotVehicle(kind, place.position, place.heading)
       bot.isLocal = false
-      // Prefer the deterministic slot id (`bot-${index}`) when unoccupied so quality rebuilds and
-      // pacer departures/re-arrivals preserve a slot's name and personality nature; fall back to
-      // `nextBotId` when an earlier slot was ejected and its neighbour still holds `bot-${index}`.
-      const slotId = `bot-${index}`
+      // Prefer the deterministic slot id (`bot-${botIdBase + index}`) when unoccupied so quality
+      // rebuilds and pacer departures/re-arrivals preserve a slot's name and personality nature;
+      // fall back to `nextBotId` when an earlier slot was ejected and its neighbour still holds it.
+      const slotNum = this.botIdBase + index
+      const slotId = `bot-${slotNum}`
       const usedIds = new Set(this.bots.map(other => other.id))
       while (usedIds.has(`bot-${this.nextBotId}`)) this.nextBotId++
       bot.id = usedIds.has(slotId) ? `bot-${this.nextBotId++}` : slotId
-      if (index >= this.nextBotId) this.nextBotId = index + 1
+      if (slotNum >= this.nextBotId) this.nextBotId = slotNum + 1
       const takenNames = new Set([
         this.player.name,
         ...this.bots.map(other => other.name),
