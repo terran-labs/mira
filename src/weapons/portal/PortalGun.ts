@@ -399,17 +399,20 @@ export class PortalGun implements System {
 
     if (this.game.time >= this.cooldownUntil) {
       const size = this.hooks.wrapSize()
+      // Zorbed vehicles ride with their rigid-body centre elevated by zorb.radius (bottomOffset ~5.35 m);
+      // expand crossing aperture strictly proportionally so rolling/bouncing Zorbs never skip ground portals.
+      const extraRadius = Math.max(0, (vehicle.bottomOffset ?? 0.9) - 0.9) * 0.65
       let transited = false
       for (const pair of this.pairs.values()) {
         if (!pair.a || !pair.b) continue
         const aImaged = this.imagedPose(pair.a.pose, currPos.x, currPos.z, size)
         const bImaged = this.imagedPose(pair.b.pose, currPos.x, currPos.z, size)
-        if (checkPortalCrossing(aImaged, this.prevVehiclePos, currPos, vel)) {
+        if (checkPortalCrossing(aImaged, this.prevVehiclePos, currPos, vel, extraRadius)) {
           this.performTransit(vehicle, aImaged, bImaged, pair.a.slot, pair.b.slot)
           transited = true
           break
         }
-        if (checkPortalCrossing(bImaged, this.prevVehiclePos, currPos, vel)) {
+        if (checkPortalCrossing(bImaged, this.prevVehiclePos, currPos, vel, extraRadius)) {
           this.performTransit(vehicle, bImaged, aImaged, pair.b.slot, pair.a.slot)
           transited = true
           break
