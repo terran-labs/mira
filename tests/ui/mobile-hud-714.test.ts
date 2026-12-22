@@ -67,4 +67,12 @@ describe('mobile HUD and modal invariants (#714)', () => {
     expect(chrome).toContain('@media (max-width: 600px), (max-height: 550px)')
     expect(chrome).toMatch(/\.in-play-about\s*>\s*header\s*\.card-close\s*\{\s*margin-right:\s*0;\s*\}/)
   })
+
+  it('TouchControls action button release tracks held state across pointerup/pointercancel so Cyber THRUST and Grapple LET OUT never stick on', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/ui/TouchControls.ts'), 'utf8')
+    expect(src).toContain('const wasHeld = held')
+    expect(src).toContain("if (action === 'special' && this.kind === 'cyber' && wasHeld) input.state.special = false")
+    expect(src).toContain("if (action === 'letOut') { if (wasHeld) this.key('keyup') }")
+    expect(src).toContain('if (!pointers.delete(event.pointerId)) return')
+  })
 })

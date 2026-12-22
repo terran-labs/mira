@@ -171,7 +171,7 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   --thumb-top: calc(var(--thumb-base) + 2 * var(--thumb-size) + var(--thumb-gap));
   --thumb-pair-width: calc(2 * var(--thumb-size) + var(--thumb-gap));
 }
-@media (max-width: 350px) { :root { --thumb-size: 56px; --thumb-gap: 8px; --thumb-margin: 12px; } }
+@media (max-width: 370px) { :root { --thumb-size: 56px; --thumb-gap: 8px; --thumb-margin: 12px; } }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { :root { --thumb-size: 56px; --thumb-gap: 8px; } }
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
@@ -218,7 +218,7 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
    labels like PORTAL A or LET OUT still wrap cleanly at spaces. Compact 56 px landscape/narrow
    buttons tighten type slightly so WINGS, BRAKE, THRUST, and CRAB L/R stay on one crisp line (#714). */
 .touch-controls .touch-actions button { min-height: 0; padding: 0 4px; line-height: 1.1; white-space: normal; overflow-wrap: normal; word-break: normal; }
-@media (max-width: 350px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+@media (max-width: 370px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   .touch-controls .touch-actions button:not(.is-sub-arrow) { font-size: 10px; letter-spacing: .04em; padding: 0 3px; }
 }
 /* Submerged hovercraft surface/dive arrow buttons (#676): crisp, immediately legible directional glyphs. */
@@ -292,7 +292,7 @@ html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle {
 /* The grid's small sizes (56 px buttons, a 120 px pill): tighter type, so the word with a chat
    count ("Controls · 99+") stays inside the pill. Measured in Chrome at 844 x 390, 8 December 2026:
    at 12 px and .14em it ran 6.5 px past each edge. */
-@media (max-width: 350px) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
+@media (max-width: 370px) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
 /* The pill is as tall as a thumb button (the owner, 8 December 2026, issue 454), so the drawn
    pill is the whole of the finger's target and nothing reaches into the gap to TAG and WINGS. */
