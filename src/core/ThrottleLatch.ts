@@ -34,6 +34,7 @@ export class ThrottleLatch {
       return
     }
     if (edges) for (const edge of edges) {
+      if (!Number.isFinite(edge.at)) continue
       // Vehicles with dedicated Q/E actions (Cyber thrusters, Omega crab-walk) reserve Q/E exclusively;
       // ThrottleLatch still responds to R/F and gamepad controls on those vehicles.
       if (ownsQE && (edge.source === 'KeyE' || edge.source === 'KeyQ' || edge.source === 'touchUp' || edge.source === 'touchDown')) continue

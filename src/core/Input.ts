@@ -35,8 +35,13 @@ export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
 
-const HAS_HTML_INPUT = typeof HTMLInputElement !== 'undefined'
-const HAS_HTML_TEXTAREA = typeof HTMLTextAreaElement !== 'undefined'
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target) return false
+  if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) return true
+  if (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) return true
+  if (typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement) return true
+  return (target as { isContentEditable?: boolean }).isContentEditable === true
+}
 
 const HELD_DRIVE_KEYS = new Set([
   'KeyW', 'KeyS', 'KeyA', 'KeyD',
@@ -185,8 +190,9 @@ export class Input {
   }
   throttleEdge(source: string, direction: number, kind: ThrottleEdge['kind'], timeMs = performance.now()): void {
     if (this.suspended || this.typing || this.state.zorb || this.throttleBlocked) return
+    const atMs = Number.isFinite(timeMs) ? timeMs : performance.now()
     if (this.throttlePresses.length >= 16) { this.throttlePresses.length = 0; this.throttleRevision++ }
-    this.throttlePresses.push({ source, direction, kind, at: timeMs / 1000 })
+    this.throttlePresses.push({ source, direction, kind, at: atMs / 1000 })
   }
   private throttleDown(source: string, direction: number, timeMs: number): void {
     if (this.throttleButtons.has(source)) return
@@ -197,8 +203,9 @@ export class Input {
   }
   /** Pointer strokes can start and end between polls. Both paths sample the same axis. */
   sampleTouchDrive(value: number, timeMs?: number): void {
-    this.external.y = value
-    this.touchDrive.sample(value, this, timeMs)
+    const clean = finiteAxis(value)
+    this.external.y = clean
+    this.touchDrive.sample(clean, this, timeMs)
   }
   pressThrottle(direction: number, timeMs = performance.now()): void {
     this.throttleDown(direction > 0 ? 'touchUp' : 'touchDown', direction, timeMs)
@@ -239,10 +246,7 @@ export class Input {
       // browser's own), never driving (#747). Its release still clears below. On a Mac a letter's
       // release while Command is held may never arrive, so it must not be recorded as held.
       if (e.ctrlKey || e.metaKey) return
-      const isField =
-        (HAS_HTML_INPUT && e.target instanceof HTMLInputElement) ||
-        (HAS_HTML_TEXTAREA && e.target instanceof HTMLTextAreaElement)
-      if (isField) return
+      if (isEditableTarget(e.target)) return
       if (this.suspended) {
         if (HELD_DRIVE_KEYS.has(e.code)) this.keys.add(e.code)
         return
@@ -273,10 +277,7 @@ export class Input {
     target.addEventListener('pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return
       if (this.suspended || this.typing) return
-      const isField =
-        (HAS_HTML_INPUT && e.target instanceof HTMLInputElement) ||
-        (HAS_HTML_TEXTAREA && e.target instanceof HTMLTextAreaElement)
-      if (isField) return
+      if (isEditableTarget(e.target)) return
       e.preventDefault()
       if (e.button === 3) this.mouseRollLeft = true
       else this.mouseRollRight = true

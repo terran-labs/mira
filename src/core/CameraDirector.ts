@@ -35,7 +35,10 @@ export class CameraDirector {
   stop(): void { this.active = false; this.shot = 'chase' }
 
   /** The world moved by a whole tile under the vehicle (seam crossing): move the fixed shot with it. */
-  shift(dx: number, dz: number): void { this.anchor.x += dx; this.anchor.z += dz }
+  shift(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return
+    this.anchor.x += dx; this.anchor.z += dz
+  }
 
   private begin(): void {
     this.shot = SEQUENCE[this.index][0]; this.shotTime = 0; this.blockedTime = 0; this.placed = false
@@ -44,7 +47,8 @@ export class CameraDirector {
   private next(): void { if (++this.index === SEQUENCE.length) this.index = 0; this.begin() }
 
   private surface(terrain: DirectorTerrain, x: number, z: number): number {
-    const ground = terrain.heightAt(x, z)
+    const rawGround = terrain.heightAt(x, z)
+    const ground = Number.isFinite(rawGround) ? rawGround : 0
     const liquid = terrain.liquidHeightAt?.(x, z)
     return liquid != null && Number.isFinite(liquid) && liquid > ground ? liquid : ground
   }
@@ -55,11 +59,15 @@ export class CameraDirector {
    */
   update(dt: number, vehicle: THREE.Vector3, velocity: { x: number; y: number; z: number }, terrain: DirectorTerrain, position: THREE.Vector3, target: THREE.Vector3): boolean {
     if (!this.active) return false
-    this.shotTime += dt
-    const speedSq = velocity.x * velocity.x + velocity.z * velocity.z
+    if (!Number.isFinite(vehicle.x + vehicle.y + vehicle.z)) return false
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const vx = Number.isFinite(velocity.x) ? velocity.x : 0
+    const vz = Number.isFinite(velocity.z) ? velocity.z : 0
+    this.shotTime += safeDt
+    const speedSq = vx * vx + vz * vz
     const speed = speedSq > 1 ? Math.sqrt(speedSq) : 0
     // Keep the last real heading while stopped, so shots do not swing about at rest.
-    if (speed > 1) { const invSpeed = 1 / speed; this.heading.set(velocity.x * invSpeed, 0, velocity.z * invSpeed) }
+    if (speed > 1) { const invSpeed = 1 / speed; this.heading.set(vx * invSpeed, 0, vz * invSpeed) }
     const h = this.heading, px = -h.z * this.side, pz = h.x * this.side
     if (this.shotTime >= SEQUENCE[this.index][1]) this.next()
     // A fly-by needs something flying by.
@@ -73,16 +81,23 @@ export class CameraDirector {
         this.anchor.y = this.surface(terrain, this.anchor.x, this.anchor.z) + 2.2
         this.placed = true
       }
+      const dxAnchor = vehicle.x - this.anchor.x
+      const dzAnchor = vehicle.z - this.anchor.z
+      // Cut immediately if the vehicle teleported far away (e.g. portal transit) instead of staring from the old spot.
+      if (dxAnchor * dxAnchor + dzAnchor * dzAnchor > 120 * 120) {
+        this.next()
+        return false
+      }
       position.copy(this.anchor)
       target.set(vehicle.x, vehicle.y + 1, vehicle.z)
       // It has gone by and is leaving: cut.
-      if ((vehicle.x - this.anchor.x) * h.x + (vehicle.z - this.anchor.z) * h.z > 30) this.next()
+      if (dxAnchor * h.x + dzAnchor * h.z > 30) this.next()
     } else {
       // Lead the subject a little: the camera eases toward its pose, so it trails a moving car.
-      target.set(vehicle.x + velocity.x * 0.45, vehicle.y + 1, vehicle.z + velocity.z * 0.45)
+      target.set(vehicle.x + vx * 0.45, vehicle.y + 1, vehicle.z + vz * 0.45)
       if (this.shot === 'orbit') {
         if (!this.placed) { this.angle = Math.atan2(-h.z, -h.x); this.placed = true }
-        this.angle += dt * 0.28 * this.side
+        this.angle += safeDt * 0.28 * this.side
         position.set(vehicle.x + Math.cos(this.angle) * 13, vehicle.y + 4.5, vehicle.z + Math.sin(this.angle) * 13)
       } else if (this.shot === 'crane') {
         position.set(vehicle.x - h.x * 16, vehicle.y + 13, vehicle.z - h.z * 16)
@@ -106,7 +121,7 @@ export class CameraDirector {
         if (liq != null && Number.isFinite(liq) && pyRay < liq) { blocked = true; break }
       }
     }
-    this.blockedTime = blocked ? this.blockedTime + dt : 0
+    this.blockedTime = blocked ? this.blockedTime + safeDt : 0
     if (this.blockedTime > 0.7) { this.next(); return false }
     return true
   }
