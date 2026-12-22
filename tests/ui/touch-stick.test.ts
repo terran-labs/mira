@@ -221,4 +221,49 @@ describe('touch stick maths', () => {
     expect(isDrag(10, 10, 18, 10)).toBe(true)
     expect(isDrag(10, 10, 4, 4)).toBe(true)
   })
+
+  it('releases active touch controls when input becomes suspended (e.g. Pause open)', () => {
+    const input = new Input(new EventTarget() as Window)
+    let resets = 0
+    const touch = Object.assign(Object.create(TouchControls.prototype), {
+      available: true,
+      input,
+      wasSuspended: false,
+      kind: 'buggy',
+      active: true,
+      jetThrottleLatch: null,
+      throttleButtons: [],
+      cordButtons: [],
+      tagStick: { held: false },
+      lastCord: false,
+      lastSpecialPressed: false,
+      lastZorbPressed: false,
+      syncGearButton() {},
+      resetters: [() => { resets++; input.external.x = 0; input.external.y = 0; input.external.brakes = false }],
+    }) as TouchControls
+
+    input.external.x = 0.6
+    input.external.y = 0.8
+    input.external.brakes = true
+    touch.update()
+    expect(resets).toBe(0)
+
+    input.suspended = true
+    touch.update()
+    expect(resets).toBe(1)
+    expect(input.external.x).toBe(0)
+    expect(input.external.y).toBe(0)
+    expect(input.external.brakes).toBe(false)
+
+    // Staying suspended does not repeatedly reset every frame.
+    touch.update()
+    expect(resets).toBe(1)
+
+    // Resuming and pausing again triggers another clean reset.
+    input.suspended = false
+    touch.update()
+    input.suspended = true
+    touch.update()
+    expect(resets).toBe(2)
+  })
 })

@@ -47,6 +47,19 @@ describe('mobile HUD and modal invariants (#714)', () => {
     expect(block).toContain('white-space: normal;')
   })
 
+  it('TouchControls action buttons guard setPointerCapture so cancelled/synthetic pointers never throw or drop BRAKE', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/ui/TouchControls.ts'), 'utf8')
+    // Every setPointerCapture call in TouchControls must be guarded with try/catch.
+    const rawCalls = [...src.matchAll(/\.setPointerCapture\(/g)]
+    expect(rawCalls.length).toBeGreaterThanOrEqual(4)
+    for (const match of rawCalls) {
+      const lineStart = src.lastIndexOf('\n', match.index!) + 1
+      const lineEnd = src.indexOf('\n', match.index!)
+      const line = src.slice(lineStart, lineEnd === -1 ? src.length : lineEnd)
+      expect(line, `unguarded setPointerCapture: ${line.trim()}`).toContain('try {')
+    }
+  })
+
   it('in-play About dialog prevents horizontal scroll overflow and keeps close inside bounds on phones', () => {
     const halo = readUiCss('theme-halo.css')
     const chrome = readUiCss('card-chrome.css')

@@ -243,7 +243,9 @@ export class TouchControls {
       this.resetters.push(release)
       button.addEventListener('pointerdown', (event) => {
         if (!this.active || input.suspended) return
-        event.preventDefault(); button.setPointerCapture(event.pointerId); pointers.add(event.pointerId)
+        event.preventDefault()
+        try { button.setPointerCapture(event.pointerId) } catch {}
+        pointers.add(event.pointerId)
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
@@ -658,9 +660,13 @@ export class TouchControls {
   private lastCord: boolean | null = null
   private lastSpecialPressed: boolean | null = null
   private lastZorbPressed: boolean | null = null
+  private wasSuspended = false
 
   update(): void {
     if (!this.available) return
+    const suspended = this.input.suspended
+    if (suspended && !this.wasSuspended) this.reset()
+    this.wasSuspended = suspended
     this.syncGearButton()
     if (this.tagStick.held) {
       const now = performance.now()
