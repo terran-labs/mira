@@ -228,6 +228,8 @@ export class Score {
   private convoyDirty = true
   private reliefDirty = true
   private lastContourOn = false
+  private offCapacity?: () => void
+  private readonly retiring = new Set<{ synth: ScoreSynth; timer: ReturnType<typeof setTimeout> }>()
 
   constructor(private readonly context: BaseAudioContext, private readonly output: AudioNode, seed: number,
     /** Live, per-instance registry values for Forge. Gameplay uses the shared settings. */
@@ -239,13 +241,15 @@ export class Score {
     this.synth = new ScoreSynth(context, output, lite, lite || this.setting(scoreNetworkHall))
     // Where the browser can tell us how hard the audio thread is working, watch it. Two bad
     // readings in a row and the score steps down to its lighter instruments, for good.
-    const capacity = (context as { renderCapacity?: { start(options: { updateInterval: number }): void; addEventListener(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void } }).renderCapacity
+    const capacity = (context as { renderCapacity?: { start(options: { updateInterval: number }): void; addEventListener(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void; removeEventListener?(type: 'update', listener: (event: { averageLoad: number; underrunRatio: number }) => void): void } }).renderCapacity
     if (capacity) {
       try {
-        capacity.addEventListener('update', event => {
+        const onCapacity = (event: { averageLoad: number; underrunRatio: number }) => {
           this.load = { average: event.averageLoad, underruns: event.underrunRatio }
           this.strained(event.underrunRatio > 0.01 || event.averageLoad > 0.75)
-        })
+        }
+        capacity.addEventListener('update', onCapacity)
+        this.offCapacity = () => capacity.removeEventListener?.('update', onCapacity)
         capacity.start({ updateInterval: 2 })
       } catch { /* Not measurable here; the quality system can still set the tier. */ }
     }
@@ -417,7 +421,12 @@ export class Score {
     if (lite !== this.synth.lite || network !== this.synth.network) {
       // Swap the instruments: fade the old set out and let the new one take the next sixteenth.
       const old = this.synth
-      old.setLevel(0, 0.4); setTimeout(() => old.dispose(), 1500)
+      old.setLevel(0, 0.4)
+      const entry = {
+        synth: old,
+        timer: setTimeout(() => { this.retiring.delete(entry); old.dispose() }, 1500),
+      }
+      this.retiring.add(entry)
       this.synth = new ScoreSynth(this.context, this.output, lite, network)
       // Carry the audition mix across the swap before scheduling the first notes.
       if (this.settings) Object.assign(this.synth.trim, old.trim)
@@ -594,5 +603,11 @@ export class Score {
   beginDescent(seconds: number): void { this.resetTravel(); this.synth.beginDescent(seconds) }
   resetDescent(): void { this.synth.resetDescent() }
   get descending(): boolean { return this.synth.descending }
-  dispose(): void { this.active = false; this.synth.dispose() }
+  dispose(): void {
+    this.active = false
+    this.offCapacity?.(); this.offCapacity = undefined
+    for (const entry of this.retiring) { clearTimeout(entry.timer); entry.synth.dispose() }
+    this.retiring.clear()
+    this.synth.dispose()
+  }
 }

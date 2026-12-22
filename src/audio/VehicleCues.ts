@@ -74,7 +74,7 @@ export function synthMaterialize(
       shimmer.gain.linearRampToValueAtTime(0, at + .24)
       air.gain.cancelScheduledValues(at); air.gain.setValueAtTime(airLevel, at)
       air.gain.linearRampToValueAtTime(0, at + .24)
-      for (let i = 0; i < holding.length; i++) holding[i].stop(at + .26)
+      for (let i = 0; i < holding.length; i++) { try { holding[i].stop(at + .26) } catch { /* Already ended. */ } }
       stopDrop = synthMaterializeDrop(context, output, stop)
     },
   }
@@ -97,7 +97,8 @@ export function synthMaterializeDrop(context: BaseAudioContext, output: AudioNod
   const stop = () => {
     if (ended) return
     ended = true
-    low.osc.stop(); bell.osc.stop()
+    try { low.osc.stop() } catch { /* Already ended. */ }
+    try { bell.osc.stop() } catch { /* Already ended. */ }
     low.osc.disconnect(); low.gain.disconnect(); bell.osc.disconnect(); bell.gain.disconnect()
     onEnd()
   }

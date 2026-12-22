@@ -82,7 +82,7 @@ export function synthRoomArrival(context: BaseAudioContext, output: AudioNode, n
   const stop = () => {
     if (!tail.onended) return
     tail.onended = null
-    for (const source of sources) source.stop()
+    for (const source of sources) { try { source.stop() } catch { /* Already ended. */ } }
     for (const node of nodes) node.disconnect()
     onEnd()
   }

@@ -164,8 +164,8 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
   /** A sine (or other wave) that starts at `hz`, optionally glides to `to`, and dies away over `decay` seconds. */
   const tone = (hz: number, peak: number, decay: number, o: { to?: number; delay?: number; type?: OscillatorType } = EMPTY_TONE_OPTS) => {
     const at = now + (o.delay ?? 0), osc = context.createOscillator(), gain = context.createGain()
-    osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(hz, at)
-    if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, at + decay)
+    osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(clampAudioHz(context, hz, 1), at)
+    if (o.to) osc.frequency.exponentialRampToValueAtTime(clampAudioHz(context, o.to, 1), at + decay)
     gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(Math.max(1e-4, peak), at + 0.002); gain.gain.exponentialRampToValueAtTime(0.0001, at + decay)
     osc.connect(gain).connect(bus); osc.start(at); osc.stop(at + decay + 0.02)
     nodes.push(osc, gain); sources.push(osc); until(at + decay + 0.02, osc)

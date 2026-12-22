@@ -273,6 +273,9 @@ export class GameAudio implements System {
     if (context && context.state !== 'running') void context.resume().catch(() => {})
     if (!this.context) void this.unlock().catch(error => this.errors.push(String(error)))
   }
+  private offPrepareState?: () => void
+  private offStartState?: () => void
+  private offResumeState?: () => void
   private backgrounded = false
   private bgTimer?: ReturnType<typeof setTimeout>
   private readonly onPageHide = () => {
@@ -281,6 +284,7 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
     this.stopRoomArrival?.()
     this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
@@ -311,16 +315,22 @@ export class GameAudio implements System {
       scheduleMasterFadeIn(this.master.gain, context.currentTime, target, AUDIO_BG_FADE_IN)
     }
     if (context.state === 'running') {
+      this.offResumeState?.(); this.offResumeState = undefined
       if (wasBackgrounded) rise()
       return
     }
+    this.waitRunning(context, rise)
+    void context.resume().catch(() => {})
+  }
+  private waitRunning(context: AudioContext, onRunning: () => void): void {
+    this.offResumeState?.()
     const ran = () => {
       if (context.state !== 'running') return
-      context.removeEventListener('statechange', ran)
-      rise()
+      this.offResumeState?.(); this.offResumeState = undefined
+      onRunning()
     }
+    this.offResumeState = () => context.removeEventListener('statechange', ran)
     context.addEventListener('statechange', ran)
-    void context.resume().catch(() => {})
   }
   private readonly onVisibility = () => {
     if (document.hidden) this.fadeToBackground()
@@ -379,7 +389,18 @@ export class GameAudio implements System {
     // Some browsers let a site play without a gesture (one the visitor uses often, an installed
     // app), and a context made after a gesture starts running. Do not assume it is blocked.
     // The state can turn to running a moment after creation, so watch it as well as reading it.
-    const allowed = () => { if (context.state === 'running' && !this.context && !this.disposed) void this.unlock().catch(error => this.errors.push(String(error))) }
+    const allowed = () => {
+      if (this.context || this.disposed) {
+        this.offPrepareState?.(); this.offPrepareState = undefined
+        return
+      }
+      if (context.state === 'running') {
+        this.offPrepareState?.(); this.offPrepareState = undefined
+        void this.unlock().catch(error => this.errors.push(String(error)))
+      }
+    }
+    this.offPrepareState?.()
+    this.offPrepareState = () => context.removeEventListener('statechange', allowed)
     context.addEventListener('statechange', allowed)
     allowed()
   }
@@ -392,10 +413,21 @@ export class GameAudio implements System {
     await (this.graph ??= this.buildGraph(context))
     // Wait for the clock to run. If this was not a gesture the browser accepts (a touch going
     // down, or no gesture yet), the next one resumes the context and this carries on.
-    if (context.state !== 'running') await new Promise<void>(resolve => {
-      const check = () => { if (context.state === 'running' || this.disposed) { context.removeEventListener('statechange', check); resolve() } }
+    if (context.state !== 'running' && !this.disposed) await new Promise<void>(resolve => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        context.removeEventListener('statechange', check)
+        if (this.offStartState === done) this.offStartState = undefined
+        resolve()
+      }
+      const check = () => { if (context.state === 'running' || this.disposed) done() }
+      this.offStartState?.()
+      this.offStartState = done
       context.addEventListener('statechange', check)
     })
+    this.offPrepareState?.(); this.offPrepareState = undefined
     if (this.disposed) return
     this.context = context; this.pending = undefined
     this.syncMix()
@@ -500,7 +532,7 @@ export class GameAudio implements System {
     }
     this.ambience?.dispose(); this.ambience = undefined
     for (const voice of [...this.materializing.values()]) voice.stop()
-    for (const source of this.voices) source.stop()
+    for (const source of this.voices) { try { source.stop() } catch { /* already stopped */ } }
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
@@ -534,6 +566,10 @@ export class GameAudio implements System {
   /** Unmuffle the master lowpass and silence world voices immediately on returning to the Lobby. */
   private clearWorldStateForLobby(): void {
     this.submergeDepth = 0
+    this.lavaNear = 0
+    this.waterfallNear = 0
+    this.nextSpatial = 0
+    if (this.ascentAmbience) this.ascentAmbience.active = false
     const now = this.context?.currentTime
     if (now === undefined) return
     this.submergeAt = now
@@ -662,6 +698,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
     this.score?.resetTravel?.()
     this.stopRoomArrival?.()
@@ -692,25 +729,31 @@ export class GameAudio implements System {
     const context = this.context
     if (!context || !this.master) return
     if (this.silenced) { this.hushed = true; return }
+    // Unmuting while paused leaves `hushed` from before the pause; clear it now so update() runs.
+    this.hushed = false
+    clearTimeout(this.hushTimer)
     const rise = () => {
       if (this.paused || this.backgrounded || this.disposed || !this.master) return
       const now = context.currentTime
       this.master.gain.cancelScheduledValues(now); this.master.gain.setValueAtTime(0, now)
       scheduleMasterFadeIn(this.master.gain, now, muted.value ? 0 : masterVolume.value, seconds)
     }
-    if (context.state === 'running') { rise(); return }
+    if (context.state === 'running') { this.offResumeState?.(); this.offResumeState = undefined; rise(); return }
     // Back from the background, iOS may refuse to restart the clock without a tap. The next tap
     // restarts it (onGesture), and the mix must rise then: it used to stay at the pause's silence
     // with the clock running, so the game was mute until the page was reloaded.
-    const ran = () => { if (context.state !== 'running') return; context.removeEventListener('statechange', ran); rise() }
-    context.addEventListener('statechange', ran)
+    this.waitRunning(context, rise)
     void context.resume().catch(() => {})
   }
   /** Stop the clock a moment after a mute (once the fade is done); start it on unmute. */
   private syncHush(): void {
     const context = this.context
-    if (!context || this.paused) return
+    if (!context) return
     clearTimeout(this.hushTimer)
+    if (this.paused) {
+      if (!this.silenced) this.hushed = false
+      return
+    }
     if (this.silenced) {
       this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend() } }, 200)
     } else if (this.hushed || context.state !== 'running') {
@@ -727,7 +770,7 @@ export class GameAudio implements System {
     if (!context || !this.music) return
     clearTimeout(this.scoreTimer)
     if (this.musicSilenced) {
-      if (this.score) this.scoreTimer = setTimeout(() => { if (this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
+      if (this.score) this.scoreTimer = setTimeout(() => { if (!this.disposed && this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
     } else if (!this.score) {
       this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
       this.score.setMatch(this.match)
@@ -821,6 +864,7 @@ export class GameAudio implements System {
 
         let level = voiceVolume.value * SPEECH_MAX_GAIN
         if (channel === 'spatial' && point) {
+          if (!finitePos(point)) return
           panner.positionX.value = point.x
           panner.positionY.value = point.y
           panner.positionZ.value = point.z
@@ -846,7 +890,7 @@ export class GameAudio implements System {
   }
 
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
-    if (!position) return { node: bus, dispose() {} }
+    if (!position || !finitePos(position)) return { node: bus, dispose() {} }
     const panner = this.context!.createPanner()
     panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
     panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z
@@ -1000,7 +1044,7 @@ export class GameAudio implements System {
     }
     scrape.at = now
     const node = scrape.panner.node as Partial<PannerNode>
-    if (node.positionX && node.positionY && node.positionZ) { node.positionX.value = pair.at.x; node.positionY.value = pair.at.y; node.positionZ.value = pair.at.z }
+    if (node.positionX && node.positionY && node.positionZ && finitePos(pair.at)) { node.positionX.value = pair.at.x; node.positionY.value = pair.at.y; node.positionZ.value = pair.at.z }
     scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
   }
   /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
@@ -1036,9 +1080,13 @@ export class GameAudio implements System {
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
+      this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0
+      if (this.ascentAmbience) this.ascentAmbience.active = false
       this.stopRollingTerrainWatch?.()
       this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
         this.rollingSample = undefined
+        this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0
+        if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       })
     }
@@ -1492,7 +1540,7 @@ export class GameAudio implements System {
         if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
         if(this.enabled){
           const p=v.object.position
-          if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
+          if(finitePos(p)&&!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
             voice.px=p.x;voice.py=p.y;voice.pz=p.z
             voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
           }
@@ -1591,29 +1639,37 @@ export class GameAudio implements System {
     }
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {
-      if (!(Math.abs(p.x - this.lastLisPx) <= 1e-3 && Math.abs(p.y - this.lastLisPy) <= 1e-3 && Math.abs(p.z - this.lastLisPz) <= 1e-3)) {
+      if (finitePos(p) && !(Math.abs(p.x - this.lastLisPx) <= 1e-3 && Math.abs(p.y - this.lastLisPy) <= 1e-3 && Math.abs(p.z - this.lastLisPz) <= 1e-3)) {
         this.lastLisPx = p.x; this.lastLisPy = p.y; this.lastLisPz = p.z
         l.positionX.value = p.x; l.positionY.value = p.y; l.positionZ.value = p.z
       }
-      if (rotChanged && !(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
+      if (rotChanged && finitePos(f) && finitePos(u) && !(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
             Math.abs(u.x - this.lastLisUx) <= 1e-4 && Math.abs(u.y - this.lastLisUy) <= 1e-4 && Math.abs(u.z - this.lastLisUz) <= 1e-4)) {
         this.lastLisFx = f.x; this.lastLisFy = f.y; this.lastLisFz = f.z
         this.lastLisUx = u.x; this.lastLisUy = u.y; this.lastLisUz = u.z
         l.forwardX.value = f.x; l.forwardY.value = f.y; l.forwardZ.value = f.z
         l.upX.value = u.x; l.upY.value = u.y; l.upZ.value = u.z
       }
-    } else { l.setPosition(p.x,p.y,p.z); l.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z) }
+    } else if (finitePos(p) && finitePos(f) && finitePos(u)) { l.setPosition(p.x,p.y,p.z); l.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z) }
   }
   dispose(): void {
     this.loadingListeners.clear()
     this.stopRollingTerrainWatch?.(); this.stopRollingTerrainWatch = undefined
     this.rollingSample = undefined
-    this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
+    this.disposed = true
+    this.offPrepareState?.(); this.offPrepareState = undefined
+    this.offStartState?.(); this.offStartState = undefined
+    this.offResumeState?.(); this.offResumeState = undefined
+    this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
     this.local=undefined;this.terrain=undefined;this.vehicleSource=()=>[]
     void this.context?.close(); void this.pending?.close(); this.pending = undefined
   }
+}
+
+function finitePos(p: Position): boolean {
+  return Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
 }
 
 /** Idle time where the browser offers it (Safari does not), otherwise shortly after this task. */
