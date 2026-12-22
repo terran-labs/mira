@@ -80,6 +80,7 @@ export class DuckFollower {
    */
   active = false
   private readonly random: () => number
+  private readonly safeVel = { x: 0, y: 0, z: 0 }
   private readonly aim: DuckAim = { x: 0, z: 0, limit: Infinity, mode: 'line', flourish: null, flourishTime: 0, far: false }
 
   constructor(readonly vehicle: Vehicle, readonly index: number) {
@@ -126,8 +127,19 @@ export class DuckFollower {
     knownOwnSpeed?: number,
   ): DuckAim {
     if (!Number.isFinite(dt) || dt < 0) dt = 0
+    if (!Number.isFinite(here.x) || !Number.isFinite(here.z) || !Number.isFinite(leaderAt.x) || !Number.isFinite(leaderAt.z)) {
+      this.aim.x = Number.isFinite(here.x) ? here.x : 0
+      this.aim.z = Number.isFinite(here.z) ? here.z : 0
+      this.aim.limit = 0
+      this.aim.flourish = null
+      return this.aim
+    }
     const leader = this.leader!
-    const v = knownVel ?? leader.state.linvel(), q = leader.state.rotation()
+    const rawV = knownVel ?? leader.state.linvel(), q = leader.state.rotation()
+    const v = this.safeVel
+    v.x = Number.isFinite(rawV.x) ? rawV.x : 0
+    v.y = Number.isFinite(rawV.y) ? rawV.y : 0
+    v.z = Number.isFinite(rawV.z) ? rawV.z : 0
     // The leader's nose: three's (0, 0, -1) turned by its rotation, flattened.
     const fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
     const invFl = 1 / (Math.sqrt(fx * fx + fz * fz) || 1), nx = fx * invFl, nz = fz * invFl

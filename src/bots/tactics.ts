@@ -20,14 +20,19 @@ export interface Point3 { x: number; y: number; z: number }
  * (faster and running away) gets the point at the horizon, which still cuts the corner.
  */
 export function interceptPoint(from: Flat, speed: number, at: Flat, velocity: Flat, skill: number, horizon = 4): Flat {
-  const s = Math.max(0, Math.min(1, skill))
-  if (s === 0) return { x: at.x, z: at.z }
-  const rx = at.x - from.x, rz = at.z - from.z
+  const atX = Number.isFinite(at.x) ? at.x : 0
+  const atZ = Number.isFinite(at.z) ? at.z : 0
+  const s = Number.isFinite(skill) ? Math.max(0, Math.min(1, skill)) : 0
+  const h = Number.isFinite(horizon) && horizon > 0 ? horizon : 0
+  if (s === 0 || h === 0 || !Number.isFinite(from.x) || !Number.isFinite(from.z) || !Number.isFinite(speed) || !Number.isFinite(velocity.x) || !Number.isFinite(velocity.z)) {
+    return { x: atX, z: atZ }
+  }
+  const rx = atX - from.x, rz = atZ - from.z
   // |r + v t|^2 = (speed t)^2  ->  (v.v - speed^2) t^2 + 2 (r.v) t + r.r = 0
   const a = velocity.x * velocity.x + velocity.z * velocity.z - speed * speed
   const b = 2 * (rx * velocity.x + rz * velocity.z)
   const c = rx * rx + rz * rz
-  let t = horizon
+  let t = h
   if (Math.abs(a) < 1e-6) {
     if (b < 0) t = -c / b
   } else {
@@ -42,8 +47,8 @@ export function interceptPoint(from: Flat, speed: number, at: Flat, velocity: Fl
       else if (t2 > 0) t = t2
     }
   }
-  t = Math.max(0, Math.min(horizon, t)) * s
-  return { x: at.x + velocity.x * t, z: at.z + velocity.z * t }
+  t = Math.max(0, Math.min(h, Number.isFinite(t) ? t : h)) * s
+  return { x: atX + velocity.x * t, z: atZ + velocity.z * t }
 }
 
 /**
@@ -52,7 +57,7 @@ export function interceptPoint(from: Flat, speed: number, at: Flat, velocity: Fl
  * flanks. It shrinks to nothing within `close` metres, so every one of them can still touch.
  */
 export function pincerOffset(slot: number, of: number, distance: number, width = 14, close = 10): number {
-  if (of <= 1) return 0
+  if (of <= 1 || !Number.isFinite(distance) || !Number.isFinite(width) || !Number.isFinite(close) || !(close > 0)) return 0
   const side = slot % 2 === 0 ? -1 : 1, rank = Math.floor(slot / 2) + (of % 2 === 0 ? 0.5 : slot === 0 ? 0 : 0.5)
   const fade = Math.max(0, Math.min(1, (distance - close) / (2 * close)))
   return side * rank * width * fade
@@ -73,7 +78,8 @@ export function gaussian(random: () => number): number {
  */
 export function aimDirection(from: Point3, at: Point3, velocity: Point3, shotSpeed: number, errorDeg: number, random: () => number): [number, number, number] {
   let dx = at.x - from.x, dy = at.y - from.y, dz = at.z - from.z
-  if (Number.isFinite(shotSpeed) && shotSpeed > 0) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return [0, 0, -1]
+  if (Number.isFinite(shotSpeed) && shotSpeed > 0 && Number.isFinite(velocity.x) && Number.isFinite(velocity.y) && Number.isFinite(velocity.z)) {
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
     const t = Math.min(2, dist / shotSpeed)
     dx += velocity.x * t; dy += velocity.y * t; dz += velocity.z * t
@@ -81,7 +87,7 @@ export function aimDirection(from: Point3, at: Point3, velocity: Point3, shotSpe
   const length = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
   const invLen = 1 / length
   dx *= invLen; dy *= invLen; dz *= invLen
-  const sigma = Math.max(0, errorDeg) * (Math.PI / 180)
+  const sigma = Number.isFinite(errorDeg) ? Math.max(0, errorDeg) * (Math.PI / 180) : 0
   if (sigma === 0) return [dx, dy, dz]
   const yaw = gaussian(random) * sigma, pitch = gaussian(random) * sigma * 0.5
   // Yaw about world up, then pitch about the horizontal axis across the shot.

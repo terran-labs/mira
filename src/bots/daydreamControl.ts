@@ -23,6 +23,7 @@ const DAYDREAM_INV_MIN = 1 / DAYDREAM_MIN_SECONDS
 
 /** Seconds for a slider position. 0 means off. */
 export function daydreamSecondsAt(position: number): number {
+  if (!Number.isFinite(position)) return 0
   const rounded = Math.round(position)
   const p = rounded <= 0 ? 0 : rounded >= DAYDREAM_OFF_POSITION ? DAYDREAM_OFF_POSITION : rounded
   if (p >= DAYDREAM_OFF_POSITION) return 0
@@ -40,7 +41,7 @@ export function daydreamPositionFor(seconds: number): number {
 
 /** "after 30 seconds", "after 2 minutes", "after 1 min 35 s", "off". */
 export function daydreamLabel(seconds: number): string {
-  if (!(seconds > 0)) return 'off'
+  if (!Number.isFinite(seconds) || !(seconds > 0)) return 'off'
   if (seconds < 60) return `after ${seconds} seconds`
   const minutes = Math.floor(seconds / 60), rest = Math.round(seconds % 60)
   return rest ? `after ${minutes} min ${rest} s` : `after ${minutes} minute${minutes === 1 ? '' : 's'}`

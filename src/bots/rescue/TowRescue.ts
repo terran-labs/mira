@@ -190,8 +190,16 @@ export class TowRescue {
       return this.set('failed')
     }
     // Freed on its own (it self-righted, or another rescuer did it): stand down.
-    if (this.phase !== 'tow' && this.phase !== 'ease' && this.free(dt)) { this.gear.release(this.stuck); return this.set('done') }
     const here = this.rescuer.body.translation()
+    const stuckPos = this.stuck.body.translation()
+    if (
+      !Number.isFinite(here.x) || !Number.isFinite(here.y) || !Number.isFinite(here.z) ||
+      !Number.isFinite(stuckPos.x) || !Number.isFinite(stuckPos.y) || !Number.isFinite(stuckPos.z)
+    ) {
+      this.gear.release(this.stuck)
+      return this.set('failed')
+    }
+    if (this.phase !== 'tow' && this.phase !== 'ease' && this.free(dt)) { this.gear.release(this.stuck); return this.set('done') }
     switch (this.phase) {
       case 'approach': {
         const a = this.anchorInto(this.anchorPt)

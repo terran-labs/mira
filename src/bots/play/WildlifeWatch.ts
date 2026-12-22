@@ -11,7 +11,7 @@ import { nearestImage } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { defaultWildlifeBuffer, forEachWildlifeNear, WILDLIFE_VERTICAL_BAND } from '../../world/wildlifeRegistry'
-import { isSafeGround, steeringError, type BotBrain, type BotTerrain } from '../BotBrain'
+import { isSafeGround, steeringError, type BotBrain, type BotTerrain, type BrainDirective } from '../BotBrain'
 import { canDrive, topThrottle } from '../params'
 import { WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad } from '../mind/wildlifeSteer'
 import { hashString, seededRandom } from '../random'
@@ -67,6 +67,7 @@ interface ActiveWatch {
   watchDuration: number
   announced: boolean
   steer: number
+  directive: Extract<BrainDirective, { kind: 'control' }>
   readonly avoid: WildlifeAvoidBuffer
 }
 
@@ -222,16 +223,19 @@ export class WildlifeWatchDirector {
         watchDuration: WATCH_MIN_S + this.random() * WATCH_SPAN_S,
         announced: false,
         steer: 0,
+        directive: null as unknown as Extract<BrainDirective, { kind: 'control' }>,
         avoid: new WildlifeAvoidBuffer(),
       }
+      const directive: Extract<BrainDirective, { kind: 'control' }> = {
+        kind: 'control',
+        step: (dt, input) => this.stepWatch(watch, dt, input),
+      }
+      watch.directive = directive
       this.active = watch
       this.roomCooldownUntil = now + ROOM_COOLDOWN_S
       this.botCooldownUntil.set(id, now + BOT_COOLDOWN_S)
       this.speciesCooldownUntil.set(watch.label, now + SPECIES_COOLDOWN_S)
-      brain.directive = {
-        kind: 'control',
-        step: (dt, input) => this.stepWatch(watch, dt, input),
-      }
+      brain.directive = directive
       return
     }
   }
@@ -246,6 +250,7 @@ export class WildlifeWatchDirector {
       this.active = null
       return false
     }
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     watch.elapsed += dt
     const here = v.state.translation()
     const vel = v.state.linvel()
@@ -338,7 +343,7 @@ export class WildlifeWatchDirector {
     const a = this.active
     if (!a) return
     this.active = null
-    if (a.brain.directive?.kind === 'control') {
+    if (a.brain.directive === a.directive) {
       a.brain.directive = null
     }
   }

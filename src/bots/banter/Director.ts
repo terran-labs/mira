@@ -14,6 +14,7 @@
  *   - no template repeats in a session until its pool is used up
  */
 import { botChatter, botChatterAmount, botChatterLevel, botRescue, botRescueNewsRange } from '../../../shared/chat'
+import { wrapDelta } from '../../../shared/wrap'
 import { ChatterBudget, exempt } from './budget'
 import { hashString, seededRandom } from '../random'
 import { POOLS } from './data'
@@ -73,6 +74,8 @@ export function playerCrashed(previousSpeed: number, player: Pick<BanterPlayer, 
 
 export interface BanterWorld {
   hasLineOfSight?(observer: BanterBot, target: BanterBot | BanterPlayer): boolean
+  /** Toroidal wrap width in metres when the world wraps, or undefined for finite worlds. */
+  wrapSize?: number
   /** Seconds, any origin. */
   now(): number
   bots(): readonly BanterBot[]
@@ -206,6 +209,7 @@ export class BanterDirector {
   /** Call about once a second. */
   tick(): void {
     const now = this.world.now()
+    if (!Number.isFinite(now)) return
     if (!this.started) { this.started = true; this.scheduleIdle(now, 0.5) }
     this.syncRoster(now)
     this.flush(now)
@@ -414,6 +418,7 @@ export class BanterDirector {
     for (const [id, ps] of this.players) {
       if (people.has(id)) continue
       this.players.delete(id)
+      this.awayAt.delete(id)
       this.pendingEvents.push({ key: 'player.leave', playerName: ps.name, weight: 0.8 })
       for (const b of this.bots.values()) if (b.request?.player === id) { b.request = null; this.hooks.direct(b.id, null) }
     }
@@ -455,9 +460,12 @@ export class BanterDirector {
       if (b.sight && b.sight !== was.sight) found.push({ key: `sight.real.${SIGHT_KEYS[b.sight] ?? 'peak'}`, bot: b.id, weight: 0.7 })
       was.stuck = stuck; was.flipped = flipped; was.bog = bog; was.air = air; was.lava = b.nearLava; was.sight = b.sight; was.resets = b.resets
       // Meeting: another bot within 14 m that was not near last time.
+      const wrap = this.world.wrapSize
       for (let j = i + 1; j < botViews.length; j++) {
         const o = botViews[j]
-        const dx = o.x - b.x, dz = o.z - b.z, d2 = dx * dx + dz * dz
+        const dx = wrap ? wrapDelta(b.x, o.x, wrap) : o.x - b.x
+        const dz = wrap ? wrapDelta(b.z, o.z, wrap) : o.z - b.z
+        const d2 = dx * dx + dz * dz
         const lowState = b.id < o.id ? s : this.bots.get(o.id)
         if (!lowState) continue
         const hiId = b.id < o.id ? o.id : b.id
@@ -679,6 +687,7 @@ export class BanterDirector {
     this.speak(b, 'doubt.critter', { ...ctx, you: a.short })
     if (this.r() < 0.75) this.speak(a, 'defend.critter', { ...ctx, you: b.short })
     if (rest.length && this.r() < 0.5) this.speak(pickOne(rest, this.r), 'settle.critter', { ...ctx, you: a.short })
+    if (this.session.critters.length >= 64) this.session.critters.shift()
     this.session.critters.push({ critter, by: a.short })
   }
 
@@ -829,7 +838,9 @@ export class BanterDirector {
       const p = this.world.players().find((q) => q.id === player.id)
       const me = this.view(b)
       if (!p || !me || !this.bots.has(b.id)) return
-      const dx = p.x - me.x, dz = p.z - me.z
+      const wrap = this.world.wrapSize
+      const dx = wrap ? wrapDelta(me.x, p.x, wrap) : p.x - me.x
+      const dz = wrap ? wrapDelta(me.z, p.z, wrap) : p.z - me.z
       const close = dx * dx + dz * dz < 900
       const feature = this.world.feature(p.x, p.z)
       if (close) this.speak(b, feature ? 'look.comment' : 'look.nothing', { player: player.name, you: player.name, feature: feature?.phrase ?? '' })
@@ -923,9 +934,14 @@ export class BanterDirector {
     const range = botRescueNewsRange.value
     const rangeSq = range * range
     const bots = this.world.bots()
+    const wrap = this.world.wrapSize
     for (const id of ids) {
       const v = bots.find((b) => b.id === id)
-      if (v && people.some((p) => { const dx = p.x - v.x, dz = p.z - v.z; return dx * dx + dz * dz <= rangeSq })) return true
+      if (v && people.some((p) => {
+        const dx = wrap ? wrapDelta(v.x, p.x, wrap) : p.x - v.x
+        const dz = wrap ? wrapDelta(v.z, p.z, wrap) : p.z - v.z
+        return dx * dx + dz * dz <= rangeSq
+      })) return true
     }
     return false
   }
@@ -1125,11 +1141,19 @@ export class BanterDirector {
     const p = playerId !== undefined ? this.findPlayerView(playerId) : undefined
     let best: BotState | undefined, d = Infinity
     const bots = this.world.bots()
+    const wrap = this.world.wrapSize
     for (let i = 0; i < bots.length; i++) {
       const v = bots[i]
       const s = this.bots.get(v.id)
       if (!s || !eligible(s)) continue
-      const dist = p ? (v.x - p.x) * (v.x - p.x) + (v.z - p.z) * (v.z - p.z) : this.r()
+      let dist: number
+      if (p) {
+        const dx = wrap ? wrapDelta(p.x, v.x, wrap) : v.x - p.x
+        const dz = wrap ? wrapDelta(p.z, v.z, wrap) : v.z - p.z
+        dist = dx * dx + dz * dz
+      } else {
+        dist = this.r()
+      }
       if (dist < d) { d = dist; best = s }
     }
     return best
