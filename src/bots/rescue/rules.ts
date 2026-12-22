@@ -184,6 +184,8 @@ export function pullDirection(
     // Uphill is where the roll-over pull has the ground's help, not its weight against it.
     const gx = height(at.x + 2, at.z) - height(at.x - 2, at.z), gz = height(at.x, at.z + 2) - height(at.x, at.z - 2)
     if (gx * gx + gz * gz > 0.01) return unitXZ(gx, gz)
+    // On flat ground, pull sideways across the narrow roll axis rather than end-over-end.
+    return unitXZ(-heading.z, heading.x)
   }
   if (cameFrom) {
     const dx = cameFrom.x - at.x, dz = cameFrom.z - at.z

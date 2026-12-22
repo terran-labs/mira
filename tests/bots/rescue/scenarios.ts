@@ -22,6 +22,7 @@ import { BotGear } from '../../../src/weapons/BotGear'
 import { createPilot } from '../../../src/bots/pilot'
 import { createNavigator } from '../../../src/bots/nav'
 import type { BotTerrain } from '../../../src/bots/BotBrain'
+import { botGrappleAimUp } from '../../../src/bots/rescue/HostRescue'
 import { TowRescue, type StuckKind, type TowGear, type TowPhase } from '../../../src/bots/rescue/TowRescue'
 import { seededRandom } from '../../../src/bots/random'
 
@@ -129,9 +130,10 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
   const place = (p: Vector3, heading: number) => new Vector3(p.x, terrain.heightAt(p.x, p.z) + (flip ? 1.4 : 0.9), p.z)
   const stuck = new MiraBuggy(game, terrain, place(stuckAt, stuckHeading), stuckHeading); stuck.isLocal = false
   if (flip) {
-    // Every vehicle sets itself upright after 3 s on its roof near the ground (Vehicle.uprightRescue),
-    // so in play a flipped bot rarely waits for help. Switched off here to test the grapple's pull.
-    ;(stuck as unknown as { uprightRescue(): void }).uprightRescue = () => {}
+    // Every vehicle sets itself upright after 3 s on its roof near the ground (Vehicle.uprightRescue)
+    // and applies contact self-righting on slopes (MiraBuggy.selfRight); switched off here to test the grapple's pull.
+    ;(stuck as unknown as { uprightRescue(): void; selfRight(): void }).uprightRescue = () => {}
+    ;(stuck as unknown as { selfRight(): void }).selfRight = () => {}
     const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), stuckHeading).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI))
     stuck.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true)
   }
@@ -154,10 +156,11 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
     owns: () => true, lagOf: () => 0, wrapSize: () => 0, now: () => game.time,
     heldElsewhere: () => false, responding: () => true, sendCord: () => {}, sendYoink: () => {}, fireRed: () => {}, launchPester: () => true,
   })
+  const aimUp = (target: Vehicle) => (flip ? botGrappleAimUp(target) : AIM_UP)
   const tow: TowGear = {
-    fire: (target) => gear.act({ gear: 'bungee', target, phase: 'press', aimUp: AIM_UP }),
-    reel: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: AIM_UP }),
-    hold: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: AIM_UP, reel: false }),
+    fire: (target) => gear.act({ gear: 'bungee', target, phase: 'press', aimUp: aimUp(target) }),
+    reel: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: aimUp(target) }),
+    hold: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: aimUp(target), reel: false }),
     release: (target) => gear.act({ gear: 'bungee', target, phase: 'release' }),
     attachedTo: (target) => { const c = gear.bungee.mine; return !!c && !c.hook && c.to !== null && ids.get(c.to) === target },
     flying: () => !!gear.bungee.mine?.hook,

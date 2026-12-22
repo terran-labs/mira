@@ -221,10 +221,13 @@ export class HostRescue {
   helpPlayer(player: number): boolean {
     if (!botRescue.value || !bungeeAllowed.value || this.rescues.has(player)) return this.rescues.has(player)
     const v = this.net.vehicleOf(player)
-    if (!v) return false
+    if (!v || !v.body.isValid()) return false
     const at = v.body.translation(), liquid = this.terrain.liquidHeightAt?.(at.x, at.z)
     const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(at.x, at.z) < liquid + 0.3
-    const r = this.newRescue(player, wet ? 'bogged' : 'wedged', true, v)
+    const rot = v.body.rotation()
+    const upY = 1 - 2 * (rot.x * rot.x + rot.z * rot.z)
+    const kind: StuckKind = wet ? 'bogged' : upY < 0.3 ? 'flipped' : 'wedged'
+    const r = this.newRescue(player, kind, true, v)
     this.rescues.set(player, r)
     this.recruit(r)
     if (!r.rescuers.size) { this.rescues.delete(player); return false }
@@ -352,7 +355,7 @@ export class HostRescue {
 
   private manage(r: Rescue): void {
     const stuckVehicle = this.vehicle(r.stuck)
-    if (!stuckVehicle) { this.end(r); return }
+    if (!stuckVehicle || !stuckVehicle.body.isValid()) { this.end(r); return }
     const brain = r.person ? undefined : this.brain(r.stuck)
     // Recovered underneath us (it was lost: below the world, or non-finite): end silently.
     if (brain && brain.rescues > r.recoveries) { this.end(r); return }
@@ -365,19 +368,17 @@ export class HostRescue {
     const moved = Math.sqrt(mdx * mdx + mdz * mdz)
     if (moved > r.best + PROGRESS_M) { r.best = moved; r.progressAt = this.time }
     // Out, judged here when no bot's tow is judging it (a person pulled it, or it crawled out
-    // while the rescuers were still on their way): upright, out of the liquid, off the spot.
-    if (!r.person) {
-      let judging = false
-      for (const tow of r.rescuers.values()) {
-        if (tow.phase === 'tow' || tow.phase === 'ease') { judging = true; break }
-      }
-      if (!judging) {
-        const q = stuckVehicle.body.rotation(), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-        const liquid = this.terrain.liquidHeightAt?.(s.x, s.z)
-        const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(s.x, s.z) <= liquid + 0.3
-        r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
-        if (r.freeFor >= 1) { this.finish(r, true); return }
-      }
+    // or self-righted while rescuers were on their way or resting): upright, out of the liquid, off the spot.
+    let judging = false
+    for (const tow of r.rescuers.values()) {
+      if (tow.phase === 'tow' || tow.phase === 'ease') { judging = true; break }
+    }
+    if (!judging) {
+      const q = stuckVehicle.body.rotation(), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
+      const liquid = this.terrain.liquidHeightAt?.(s.x, s.z)
+      const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(s.x, s.z) <= liquid + 0.3
+      r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
+      if (r.freeFor >= 1) { this.finish(r, true); return }
     }
     // The backstop: minutes of real attempts and no progress at all.
     const patience = rescuePatience.value
@@ -401,7 +402,7 @@ export class HostRescue {
     // it becomes a rescue of its own, and the next decision sends someone else.
     for (const [id, tow] of r.rescuers) {
       const v = this.vehicle(id)
-      if (!v || tow.finished) continue
+      if (!v || !v.body.isValid() || tow.finished) continue
       const p = v.body.translation(), q = v.body.rotation()
       const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
       let bogged = false

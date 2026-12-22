@@ -381,16 +381,16 @@ export class TowRescue {
   }
 
   /**
-   * The pull of a hook on the roof, not the centre: torque = hitch offset x pull. Only the
-   * turning part is added; the cord's own pull at the centre is already applied by the
-   * grapple. Applied by whoever owns the stuck vehicle's body (the host, for a bot).
+   * The pull of a hook on the upper side of a capsized hull, not the centre: torque = hitch
+   * offset x pull. Only the turning part is added; the cord's own pull at the centre is already
+   * applied by the grapple. Applied by whoever owns the stuck vehicle's body (the host, for a
+   * bot), and stops once upright (`uy >= 0.75`) so the vehicle settles onto its wheels.
    */
   private rightingTorque(dt: number): void {
-    const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
     const q = this.stuck.body.rotation()
-    const ux = 2 * (q.x * q.y - q.w * q.z)
     const uy = 1 - 2 * (q.x * q.x + q.z * q.z)
-    const uz = 2 * (q.y * q.z + q.w * q.x)
+    if (uy >= 0.75) return
+    const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
     let dx = r.x - s.x, dy = r.y - s.y, dz = r.z - s.z
     const lenSq = dx * dx + dy * dy + dz * dz
     if (lenSq > 0) {
@@ -398,11 +398,13 @@ export class TowRescue {
       dx *= invLen; dy *= invLen; dz *= invLen
     }
     // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
+    // Hitch offset sits at the top of the capsized hull (+Y world, opposite ground contact) so
+    // torque = (0, HITCH_UP, 0) x d rolls the top toward the rescuer with ground friction.
     const forceDt = this.stuck.body.mass() * 19.62 * dt
-    const hx = ux * HITCH_UP, hy = uy * HITCH_UP, hz = uz * HITCH_UP
-    const tx = hy * dz - hz * dy, ty = hz * dx - hx * dz, tz = hx * dy - hy * dx
     const imp = this.torqueOut
-    imp.x = tx * forceDt; imp.y = ty * forceDt; imp.z = tz * forceDt
+    imp.x = HITCH_UP * dz * forceDt
+    imp.y = 0
+    imp.z = -HITCH_UP * dx * forceDt
     this.stuck.body.applyTorqueImpulse(imp, true)
   }
 
