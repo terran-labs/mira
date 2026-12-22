@@ -32,10 +32,11 @@ type LiquidTerrain = Pick<Terrain, 'liquidHeightAt'> & {
  * water, only lava does (water never sticks); where it cannot, any liquid does.
  */
 export function inStickyLiquid(terrain: LiquidTerrain, p: { x: number; y: number; z: number }): boolean {
-  const px = p.x, pz = p.z
+  const px = p.x, py = p.y, pz = p.z
+  if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) return false
   if (terrain.liquidKindAt && terrain.liquidKindAt(px, pz) !== 'lava') return false
   const surface = terrain.liquidHeightAt ? terrain.liquidHeightAt(px, pz) : -Infinity
-  return p.y < surface + LAVA_MARGIN && Number.isFinite(surface)
+  return py < surface + LAVA_MARGIN && Number.isFinite(surface)
 }
 
 /**
@@ -46,35 +47,38 @@ export function inStickyLiquid(terrain: LiquidTerrain, p: { x: number; y: number
 export class StuckTimer {
   /** Game time when the vehicle is lifted back to its pad (Infinity: never), or 0 while free. */
   until = 0
-  private clearSince = 0
+  private clearSince = NaN
 
   get stuck(): boolean {
     return this.until > 0
   }
 
   step(time: number, inLava: boolean, delay: number): 'stuck' | FreedBy | null {
+    if (!Number.isFinite(time)) return null
     const until = this.until
     if (!until) {
       if (!inLava) return null
-      this.until = time + (delay > 0.05 ? delay : 0.05)
-      this.clearSince = 0
+      const wait = Number.isNaN(delay) ? Infinity : (delay > 0.05 ? delay : 0.05)
+      this.until = time + wait
+      this.clearSince = NaN
       return 'stuck'
     }
     if (inLava) {
-      this.clearSince = 0
+      this.clearSince = NaN
       if (time < until) return null
       this.until = 0
       return 'returned'
     }
-    if (!this.clearSince) this.clearSince = time
+    if (Number.isNaN(this.clearSince) || time < this.clearSince) this.clearSince = time
     if (time - this.clearSince < CLEAR_TIME) return null
     this.until = 0
+    this.clearSince = NaN
     return 'crawled'
   }
 
   clear(): void {
     this.until = 0
-    this.clearSince = 0
+    this.clearSince = NaN
   }
 }
 

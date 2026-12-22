@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Mesh, Scene, Vector3 } from 'three/webgpu'
 import type { System } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { createLavaMaterial } from './material'
 type Ground = Pick<Terrain, 'heightAt' | 'size'>
@@ -8,6 +9,7 @@ export interface TraceOptions { step?: number; maxSteps?: number; stopHeight?: n
 export function traceDownhill(terrain: Ground, start: { x: number; z: number }, options: TraceOptions = {}): Vector3[] {
   const step = options.step ?? 2, count = options.maxSteps ?? 256
   if (!(step > 0) || !Number.isFinite(step) || !Number.isFinite(count) || count < 0) throw new Error('Invalid trace options')
+  if (!Number.isFinite(start.x) || !Number.isFinite(start.z) || !Number.isFinite(terrain.size) || terrain.size <= 0) throw new Error('Invalid trace start or terrain size')
   const half = terrain.size * 0.5
   const stopHeight = options.stopHeight ?? -Infinity
   const e = step * 0.25
@@ -37,7 +39,10 @@ export function traceDownhill(terrain: Ground, start: { x: number; z: number }, 
 /** Two vertices per input point. UV metres follow the path so flow always travels downstream. */
 export function buildRibbonGeometry(terrain: Ground, path: readonly { x: number; z: number }[], width: number, lift = 0.15): BufferGeometry {
   const n = path.length
-  if (n < 2 || !Number.isFinite(width) || width <= 0) throw new Error('Ribbon needs two points and positive width')
+  if (n < 2 || !Number.isFinite(width) || width <= 0 || !Number.isFinite(lift)) throw new Error('Ribbon needs two points and positive width')
+  for (let i = 0; i < n; i++) {
+    if (!Number.isFinite(path[i].x) || !Number.isFinite(path[i].z)) throw new Error('Ribbon points must be finite')
+  }
   const positions = new Float32Array(n * 6)
   const uvs = new Float32Array(n * 4)
   const indices = new Uint32Array((n - 1) * 6)
@@ -83,6 +88,6 @@ export class LavaFlow implements System {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose()
+    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose(); retire(this.mesh)
   }
 }

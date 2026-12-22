@@ -424,15 +424,19 @@ export function lavaSinkerCount(): number { return sinkers.size }
 
 /** Update the active list of vehicles intersecting lava (up to LAVA_CONTACTS nearest). */
 export function setLavaContacts(list: readonly LavaContact[]): void {
-  const n = Math.min(list.length, LAVA_CONTACTS)
+  let n = 0
+  for (let i = 0; i < list.length && n < LAVA_CONTACTS; i++) {
+    const src = list[i]
+    if (!src || !Number.isFinite(src.x) || !Number.isFinite(src.y) || !Number.isFinite(src.z) || !Number.isFinite(src.radius) || !(src.radius > 0)) continue
+    const dst = currentContactPool[n]
+    dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.radius = src.radius
+    dst.wx = typeof src.wx === 'number' && Number.isFinite(src.wx) ? src.wx : 0
+    dst.wz = typeof src.wz === 'number' && Number.isFinite(src.wz) ? src.wz : 0
+    dst.motion = typeof src.motion === 'number' && Number.isFinite(src.motion) ? Math.max(0, Math.min(1, src.motion)) : 0
+    currentContacts[n++] = dst
+  }
   if (n === 0 && currentContacts.length === 0) return
   currentContacts.length = n
-  for (let i = 0; i < n; i++) {
-    const src = list[i], dst = currentContactPool[i]
-    dst.x = src.x; dst.y = src.y; dst.z = src.z; dst.radius = src.radius
-    dst.wx = src.wx ?? 0; dst.wz = src.wz ?? 0; dst.motion = src.motion ?? 0
-    currentContacts[i] = dst
-  }
   for (const set of sinkers) set(currentContacts)
 }
 
@@ -1349,8 +1353,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   let lastWear: ReturnType<typeof p.surfaceLook> | null = null
   const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim) => {
-    dim.value = exposureDim
-    crustDim.value = crustExposureDim
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeLevel = Number.isFinite(level) ? level : 0
+    const safeDim = Number.isFinite(exposureDim) ? Math.max(0, exposureDim) : 1
+    const safeCrustDim = Number.isFinite(crustExposureDim) ? Math.max(0, crustExposureDim) : safeDim
+    dim.value = safeDim
+    crustDim.value = safeCrustDim
     crustGlowU.value = p.crustGlow.value
     fissureGap.value = p.fissureSpacing.value
     contactGlow.value = p.contactGlow.value
@@ -1378,8 +1386,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       lastWear = wear
       for (const k of lookKeys) look[k].value = wear[k]
     }
-    clock.value += dt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
-    crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = level
+    clock.value += safeDt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
+    crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = safeLevel
     invStretch.value = 1 / Math.max(1, wear.stretch)
     coordScale.value = scale.value / Math.max(0.25, fissureGap.value)
     flowMag.value = clock.value * speed.value * wear.flow
@@ -1463,25 +1471,32 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
   const setBed = (bed: { texture: Texture; size: number; reference: number } | null) => {
     bedMap.value = bed?.texture ?? NO_BED
-    bedFrame.value.set(1 / (bed?.size ?? 2048), bed ? 0.5 / (bed.texture.image as { width: number }).width : 0, bed?.reference ?? 0)
+    const size = bed && Number.isFinite(bed.size) && bed.size > 0 ? bed.size : 2048
+    const width = (bed?.texture?.image as { width?: number } | undefined)?.width ?? 0
+    const halfTexel = bed && Number.isFinite(width) && width > 0 ? 0.5 / width : 0
+    const ref = bed && Number.isFinite(bed.reference) ? bed.reference : 0
+    bedFrame.value.set(1 / size, halfTexel, ref)
   }
   /** The shared field's swell for this surface's body. */
   const setWaveSource = (next: WaveSource | null) => { source = next }
   /** Update the 8 active vehicle contact collars on this lava surface. */
   const setContacts = (list: readonly LavaContact[]) => {
     anyContact = false; anyMotion = false
-    for (let i = 0; i < LAVA_CONTACTS; i++) {
+    let slot = 0
+    for (let i = 0; i < list.length && slot < LAVA_CONTACTS; i++) {
       const c = list[i]
-      if (c && c.radius > 0) {
-        contactData[i].set(c.x, c.y, c.z, c.radius); anyContact = true
-        const motion = c.motion ?? 0
-        if (motion > 0) {
-          const wx = c.wx ?? 0, wz = c.wz ?? 0
-          wakeData[i].set(wx, wz, motion, 1 / Math.max(wx * wx + wz * wz, 1e-4))
-          anyMotion = true
-        } else wakeData[i].set(0, 0, 0, 0)
-      } else { contactData[i].w = 0; wakeData[i].set(0, 0, 0, 0) }
+      if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(c.z) || !Number.isFinite(c.radius) || !(c.radius > 0)) continue
+      contactData[slot].set(c.x, c.y, c.z, c.radius); anyContact = true
+      const motion = typeof c.motion === 'number' && Number.isFinite(c.motion) ? Math.max(0, Math.min(1, c.motion)) : 0
+      if (motion > 0) {
+        const wx = typeof c.wx === 'number' && Number.isFinite(c.wx) ? c.wx : 0
+        const wz = typeof c.wz === 'number' && Number.isFinite(c.wz) ? c.wz : 0
+        wakeData[slot].set(wx, wz, motion, 1 / Math.max(wx * wx + wz * wz, 1e-4))
+        anyMotion = true
+      } else wakeData[slot].set(0, 0, 0, 0)
+      slot++
     }
+    for (let i = slot; i < LAVA_CONTACTS; i++) { contactData[i].w = 0; wakeData[i].set(0, 0, 0, 0) }
     const cracks = lavaCrustCracks.value >= 0.5
     haloOn.value = anyContact && !cracks ? 1 : 0
     crackOn.value = anyMotion && cracks ? 1 : 0

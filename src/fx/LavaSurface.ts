@@ -1,6 +1,7 @@
 import { Float32BufferAttribute, Mesh, PlaneGeometry, Scene } from 'three/webgpu'
 import { worldLavaAltitude } from '../../shared/params'
 import type { System } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { createLavaMaterial } from './material'
 
@@ -31,7 +32,8 @@ export class LavaSurface implements System {
   }
   update(dt: number) {
     if (this.disposed) return
-    const alt = worldLavaAltitude.value
+    const rawAlt = worldLavaAltitude.value
+    const alt = Number.isFinite(rawAlt) ? rawAlt : 0
     if (alt !== this.lastAltitude) {
       this.lastAltitude = alt
       this.mesh.position.y = alt
@@ -41,6 +43,6 @@ export class LavaSurface implements System {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose()
+    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose(); retire(this.mesh)
   }
 }
