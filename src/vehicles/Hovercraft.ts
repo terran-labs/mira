@@ -1515,10 +1515,8 @@ export class Hovercraft extends Vehicle {
   override setParked(parked: boolean): void {
     super.setParked(parked)
     if (parked) {
-      this.clearSubDiveTransition()
-      this.object.userData.hoverJumpWash = 0
-      this.remoteSpecialSynced = false
-      this.remoteJumpWait = 0
+      this.padForces.fill(0)
+      this.resetTransientState()
     }
   }
 

@@ -643,6 +643,7 @@ class VehicleEffects {
   private inLiquid=false
   private wasGrounded=false
   private lastVertical=0
+  private lastTeleportSeq=0
   private throttle=0
   private readonly unlisten?:()=>void
   private readonly onTileShift:(e:TileShiftEvent)=>void
@@ -660,7 +661,7 @@ class VehicleEffects {
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
     this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)
     vehicle.object.userData.headlightFade=this.coneFade
-    this.root.name='Vehicle effects';vehicle.object.add(this.root);this.lastPosition.copy(vehicle.object.position)
+    this.root.name='Vehicle effects';vehicle.object.add(this.root);this.lastPosition.copy(vehicle.object.position);this.lastTeleportSeq=vehicle.teleportSeq??0
     // Hovercraft points are for the generated Lowwing body (hovergen h4-low), from its lead: lamps
     // on the nose bar at (+/-.6,.215,-2.03) and the stern bars at (+/-.6,.35,1.7).
     const jet=vehicle.kind==='jet',hover=vehicle.kind==='hovercraft'
@@ -936,7 +937,18 @@ class VehicleEffects {
     return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed&&(this.coneFade.value===undefined?(headlightsEnabled.value||headlightCones.value>0):this.coneFade.value>0))
   }
   captureLanding(){if(this.vehicle.landedThisStep)this.pendingLanding=Math.max(this.pendingLanding,this.vehicle.landingImpact)}
-  private reset(){this.pendingLanding=0;for(let i=0;i<MARK_WHEELS;i++)this.endMark(i);this.stopTrails();this.trailing=false;this.wasGrounded=false}
+  private reset(){
+    this.pendingLanding=0
+    for(let i=0;i<MARK_WHEELS;i++)this.endMark(i)
+    this.stopTrails()
+    this.trailing=false
+    this.wasGrounded=false
+    this.lastVertical=0
+    this.inLiquid=false
+    this.inLava=false
+    this.fireDue=this.emberDue=this.sparkDue=this.sootDue=0
+    this.slide.fill(0)
+  }
   /** Wheel `i`'s mark ends here: its last metre fades out instead of stopping square. */
   private endMark(i:number){
     if(!this.hasMark[i])return
@@ -991,7 +1003,8 @@ class VehicleEffects {
   update(dt:number,drawDistSq:number,rateScale:number,lavaRateScale:number,night:number){
     const v=this.vehicle,w=this.world,p=v.object.position
     const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
-    if(isEffectDiscontinuity(p.distanceToSquared(this.lastPosition),speed,dt))this.reset()
+    const teleportSeq=v.teleportSeq??0
+    if(teleportSeq!==this.lastTeleportSeq||isEffectDiscontinuity(p.distanceToSquared(this.lastPosition),speed,dt)){this.lastTeleportSeq=teleportSeq;this.reset()}
     this.syncLampPose()
     this.lastPosition.copy(p);this.q.copy(v.object.quaternion)
     rawVelocity.set(raw.x,raw.y,raw.z)
