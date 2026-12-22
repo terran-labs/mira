@@ -91,6 +91,7 @@ try {
           if (!chip) throw new Error(`No enabled galaxy label chip found for ${world}`)
           chip.click()
         }, diveWorld)
+        await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       }
       await page.waitForFunction(() => window.mira?.shell?.playing && window.mira.game.tick > 30, null, { timeout: 120000, polling: 100 })
       phase = 'play'

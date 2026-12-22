@@ -23,7 +23,7 @@ const browser = await webkit.launch()
  * load (scale 0.944 logged on train/beta5); this waits on the state instead, as bottom-stack's steady does.
  */
 const arrived = page => page.waitForFunction(() => {
-  const stack = document.querySelector('.world-inspector')
+  const stack = document.querySelector('aside.world-inspector')
   return !!stack && !stack.getAnimations({ subtree: true }).some(a => a.playState === 'running') && getComputedStyle(stack).transform === 'none'
 }, null, { polling: 'raf', timeout: 30000 })
 
@@ -39,8 +39,8 @@ try {
     // ?autoplay enters play through the drop, which takes longer than the first ticks.
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await page.waitForTimeout(800)
-    if (await page.locator('.world-inspector').isVisible()) await page.locator('.panels-close').tap()
-    await page.locator('.world-inspector').waitFor({ state: 'hidden' })
+    if (await page.locator('aside.world-inspector').isVisible()) await page.locator('.panels-close').tap()
+    await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
     // Any resize of the canvas from here on is counted.
     await page.evaluate(() => { const canvas = window.mira.game.canvas; window.__resizes = 0; const size = `${canvas.width}x${canvas.height}`; new ResizeObserver(() => { if (`${canvas.width}x${canvas.height}` !== size) window.__resizes++ }).observe(canvas); window.__size = size })
 
@@ -53,13 +53,13 @@ try {
     assert.ok(!overlaps(await page.locator('.shell-toast').boundingBox(), showBox), `${name}: a toast clears Show panels`)
 
     await show.tap()
-    const panels = page.locator('.world-inspector')
+    const panels = page.locator('aside.world-inspector')
     await panels.waitFor({ state: 'visible' })
     assert.equal(await page.locator('.world-inspector .wi-card.is-open').count(), 0, `${name}: Show panels opens the list`)
     assert.equal(await show.evaluate(el => getComputedStyle(el).writingMode), 'horizontal-tb', `${name}: no rotated edge tab`)
     await arrived(page)
     const shape = await page.evaluate(() => {
-      const stack = document.querySelector('.world-inspector'), box = stack.getBoundingClientRect()
+      const stack = document.querySelector('aside.world-inspector'), box = stack.getBoundingClientRect()
       const radius = el => parseFloat(getComputedStyle(el).borderTopLeftRadius)
       const items = [...stack.querySelectorAll('.rail-command > :is(input, button), .wi-cards > .wi-card, .panels-close')].filter(el => el.getClientRects().length)
       return { top: Math.round(box.top), right: Math.round(innerWidth - box.right), bottom: Math.round(innerHeight - box.bottom), radii: [...new Set(items.map(radius))] }

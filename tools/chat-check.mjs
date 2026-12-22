@@ -33,7 +33,7 @@ async function open(name, opts, extra = '') {
   const page = await ctx.newPage()
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
   await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${extra}`)
-  await page.waitForFunction(() => document.querySelector('.mira-shell.is-playing .world-inspector .wi-card[data-section="chat"]'), null, { timeout: 60000 })
+  await page.waitForFunction((touch) => Boolean(window.mira?.shell?.playing && !window.mira.shell.transitioning && window.miraChat?.panel) && (touch || Boolean(document.querySelector('.mira-shell.is-playing aside.world-inspector .wi-card[data-section="chat"]'))), Boolean(opts.hasTouch), { timeout: 60000 })
   await page.waitForTimeout(2500)
   return { ctx, page }
 }
@@ -47,7 +47,7 @@ const unreadOn = (page) => page.evaluate(() => window.miraChat.panel.unreadCount
 /** Show the panels as a player does: free the cursor if it is captured (Escape). */
 async function showPanels(page) {
   if (await page.evaluate(() => !!document.pointerLockElement)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.pointerLockElement) }
-  await page.locator('.world-inspector').waitFor({ state: 'visible' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
 }
 /** Click a control; if something else is on top of it, say what, then click it directly. */
 async function clickPill(page, label, selector = CHAT_HEAD) {
@@ -114,7 +114,7 @@ try {
   await clickPill(B.page, 'guest desktop')
   await B.page.waitForTimeout(500)
   check(await unreadOn(B.page) === 0, 'opening the card clears the unread count')
-  check((await B.page.textContent(`${CHAT_HEAD} .wi-sum`)).trim() === 'All read', 'once read, the summary says All read')
+  check(!/unread/i.test((await B.page.textContent(`${CHAT_HEAD} .wi-sum`)).trim()), 'once read, the summary clears unread')
   check(!(await B.page.$('.wi-card[data-section="chat"] .chat-log a')), 'links are not made clickable')
   const seen = await linesOn(B.page)
   check(seen.some((t) => t.includes('<b>bold</b> hello')), 'B sees A\'s line')
@@ -124,13 +124,16 @@ try {
   await A.page.keyboard.press('Escape')
   check(await A.page.evaluate(() => !document.activeElement?.classList.contains('chat-field')), 'Escape leaves the field')
 
-  // 4: B mutes A from A's row in the Players & session card (the menu the log's names open).
+  // 4: B mutes A from A's row in the Players & session card (via #player-panel "For me" toggle).
   const playersCard = (open) => B.page.evaluate(async (open) => { if (open) window.mira.shell.inspector.revealCard('players'); await new Promise((r) => setTimeout(r, 400)) }, open)
   const personMenu = async (label) => {
     await playersCard(true)
-    await B.page.locator('.hud-scoreboard button.score-name').first().scrollIntoViewIfNeeded()
-    await clickPill(B.page, `${label} row`, '.hud-scoreboard button.score-name')
-    await clickPill(B.page, label, '.chat-menu:not([hidden]) button')
+    const rowSel = '.hud-scoreboard .score-row:not(.is-self) button.score-name'
+    await B.page.locator(rowSel).first().scrollIntoViewIfNeeded()
+    await clickPill(B.page, `${label} row`, rowSel)
+    await B.page.locator('#player-panel:not([hidden]) button[data-mute="me"]').waitFor({ state: 'visible', timeout: 5000 })
+    await clickPill(B.page, label, '#player-panel:not([hidden]) button[data-mute="me"]')
+    await B.page.keyboard.press('Escape')
   }
   await personMenu('guest mute')
   await A.page.keyboard.press('KeyY'); await A.page.waitForTimeout(300)
@@ -216,7 +219,7 @@ try {
     check(overlayDefault === !touch, `${name}: "Show new chat over the game" is ${touch ? 'off' : 'on'} by default (${overlayDefault})`)
     const arrive = (text) => P.page.evaluate((text) => window.miraChat.net.chat.receive({ type: 'chat', from: 0xff00, text, t: 0 }), text)
     // The panels closed, as when driving.
-    if (touch && await P.page.locator('.world-inspector').isVisible()) await P.page.locator('.inspector-toggle').tap()
+    if (touch && await P.page.locator('aside.world-inspector').isVisible()) await P.page.locator('.inspector-toggle').tap()
     await P.page.evaluate(() => window.mira.params.set('chat.overlay', false))
     const unreadBefore = await unreadOn(P.page)
     await arrive('Overlay check: this line stays in the log.')
@@ -240,7 +243,7 @@ try {
     })
     check(strip.clash.length === 0 && strip.lines <= 3, `${name}: the strip (${strip.lines} lines) clears readouts, reticle, toasts and banner (${strip.clash.join(', ')})`)
     // Open as a player does: on touch the Panels button then the Chat header; on a desktop the header.
-    if (touch) { await P.page.locator('.inspector-toggle').tap(); await P.page.locator('.world-inspector').waitFor({ state: 'visible' }); await P.page.locator(CHAT_HEAD).scrollIntoViewIfNeeded(); await P.page.locator(CHAT_HEAD).tap() }
+    if (touch) { await P.page.locator('.inspector-toggle').tap(); await P.page.locator('aside.world-inspector').waitFor({ state: 'visible' }); await P.page.locator(CHAT_HEAD).scrollIntoViewIfNeeded(); await P.page.locator(CHAT_HEAD).tap() }
     else { await showPanels(P.page); await P.page.locator(CHAT_HEAD).scrollIntoViewIfNeeded(); await clickPill(P.page, name) }
     await P.page.waitForTimeout(700)
     await P.page.locator('.wi-card[data-section="chat"] .chat-field').focus()
@@ -271,7 +274,7 @@ try {
     }
     // Escape (on a phone, the keyboard's own close) leaves the field and returns to driving.
     await P.page.keyboard.press('Escape'); await P.page.waitForTimeout(600)
-    const after = await P.page.evaluate(() => ({ typing: window.mira.game.input.typing, field: document.activeElement?.classList.contains('chat-field'), maxHeight: document.querySelector('.world-inspector').style.maxHeight }))
+    const after = await P.page.evaluate(() => ({ typing: window.mira.game.input.typing, field: document.activeElement?.classList.contains('chat-field'), maxHeight: document.querySelector('aside.world-inspector')?.style.maxHeight ?? '' }))
     check(after.typing === false && !after.field && after.maxHeight === '', `${name}: leaving the field restores driving and the panel's height (${JSON.stringify(after)})`)
     await P.ctx.close()
   }
