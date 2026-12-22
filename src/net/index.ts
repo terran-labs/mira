@@ -1016,8 +1016,13 @@ export class NetClient implements System {
     this.botKindOverrides.clear()
     this.botKinds.clear()
     this.unsentWorld.clear()
-    this.flares.length = 0
-    this.hitAt.clear()
+    if (this.flares) this.flares.length = 0
+    this.hitAt?.clear()
+    this.struck?.clear()
+    this.botShotAt?.clear()
+    this.shoves?.clear()
+    this.botRams?.reset()
+    this.remoteTints?.clear()
     this.welcomed = false
     this.everWelcomed = false
     this.arrivalSpawnNeeded = true
@@ -1244,6 +1249,7 @@ export class NetClient implements System {
       this.velHistHead = 0
       this.velHistCount = 0
       this.preVel[0] = 0; this.preVel[1] = 0; this.preVel[2] = 0
+      this.shoves?.clear()
       for (const r of this.remotes.values()) {
         r.touching = false
         r.lastContactAt = -Infinity
@@ -1507,7 +1513,7 @@ export class NetClient implements System {
     this.updateBotRole()
     const koth = !this.outsideWorld && this.mode === MODE_KOTH
     this.updateHill(dt, koth)
-    const it = this.outsideWorld || koth ? 0 : this.game.it
+    const it = !this.outsideWorld && this.mode === MODE_TAG ? this.game.it : 0
     this.marker.target = it ? (this.vehicleOf(it) ?? null) : null
     const stuck = koth && this.connected ? this.game.koth.out : EMPTY_STUCK
     const holder = koth ? this.game.koth.holder : 0
@@ -1688,6 +1694,13 @@ export class NetClient implements System {
     this.portals?.dispose()
     this.closeRoom()
     this.heartbeat.stop()
+    this.shoves?.clear()
+    this.botRams?.reset()
+    this.struck?.clear()
+    this.hitAt?.clear()
+    this.botShotAt?.clear()
+    this.remoteTints?.clear()
+    if (this.flares) this.flares.length = 0
     for (const id of [...this.remotes.keys()]) this.removeRemote(id)
     this.finishRemoteDepartures()
     this.tags.dispose()
@@ -2000,7 +2013,11 @@ export class NetClient implements System {
       this.flares.push({ x: at.x, z: at.z, color, from: now + delay, until: now + delay + ping })
       if (this.flares.length > 6) this.flares.shift()
     }
-    const play = () => { this.gearCue('thunderBurst', at); setTimeout(() => this.gearCue('thunderCrackle', at), 900) }
+    const play = () => {
+      if (this.disposed) return
+      this.gearCue('thunderBurst', at)
+      setTimeout(() => { if (!this.disposed) this.gearCue('thunderCrackle', at) }, 900)
+    }
     if (delay > 0) setTimeout(play, delay * 1000); else play()
   }
 
@@ -2048,6 +2065,7 @@ export class NetClient implements System {
         for (const controller of this.botGear.values()) controller.dispose()
         this.botGear.clear()
       }
+      this.botRams?.reset()
       if (this.bots) this.bots.remote = true
       this.syncBotPlayerCount()
       this.botKinds.clear()
@@ -2438,7 +2456,10 @@ export class NetClient implements System {
     // A player's copy also gets the push we would have given it, in case its own screen
     // never sees the contact. Bots are pushed where they are simulated.
     const o = other.body.translation()
-    const push = remote && !isBotId(id) ? shoveFor([p.x, p.y, p.z], [o.x, o.y, o.z], this.preVel, remote.sample.v as [number, number, number]) : null
+    const size = this.wrapSize
+    const ox = size > 0 ? nearestImage(o.x, p.x, size) : o.x
+    const oz = size > 0 ? nearestImage(o.z, p.z, size) : o.z
+    const push = remote && !isBotId(id) ? shoveFor([p.x, p.y, p.z], [ox, o.y, oz], this.preVel, remote.sample.v as [number, number, number]) : null
     if (push) this.send({ type: 'ram', other: id, push })
     else if (this.game.mode === MODE_KOTH || this.game.it === this.id || this.game.it === id) this.send({ type: 'ram', other: id })
   }
@@ -2455,14 +2476,18 @@ export class NetClient implements System {
       try { this.ctx.cancelRemoteDeparture?.(old.vehicle) } finally { old.finish() }
     }
     // Bot replicas follow the host's roster regardless of the local bot manager's quality cap.
-    const vehicle = this.makeReplica(info, new THREE.Vector3(...s.p))
+    const wrap = this.wrapSize
+    const local = wrap > 0 ? this.ctx.player?.body?.translation?.() : null
+    const sx = wrap > 0 && local ? nearestImage(s.p[0], local.x, wrap) : s.p[0]
+    const sz = wrap > 0 && local ? nearestImage(s.p[2], local.z, wrap) : s.p[2]
+    const vehicle = this.makeReplica(info, new THREE.Vector3(sx, s.p[1], sz))
     vehicle.isLocal = false
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
     const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
     ;(vehicle as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
     const r = new RemotePlayer(info, vehicle)
-    r.wrapSize = this.wrapSize
+    r.wrapSize = wrap
     r.groundAt = this.groundAt
     r.disposeEffects = this.attachEffects(vehicle)
     this.remotes.set(info.id, r)
@@ -2471,7 +2496,7 @@ export class NetClient implements System {
     // A paced arrival is heard when it is shown, with its cloud.
     if (!this.arrivals?.isWaiting(info.id)) {
       this.ctx.onRemoteArrival?.(vehicle)
-      this.ctx.audio?.play('materialize', { x: s.p[0], y: s.p[1], z: s.p[2] })
+      this.ctx.audio?.play('materialize', { x: sx, y: s.p[1], z: sz })
     }
     return r
   }
@@ -2481,6 +2506,8 @@ export class NetClient implements System {
     const r = this.remotes.get(id)
     if (!r) return
     this.remotes.delete(id)
+    this.remoteTints?.delete(id)
+    this.shoves?.remove(id)
     r.releasePose()
     // A remote never shown (still compiling in RemoteArrivals) has nothing to depart from.
     if (this.arrivals?.isWaiting(id)) depart = false
@@ -2572,9 +2599,17 @@ export class NetClient implements System {
       const next = new RemotePlayer(info, v)
       next.wrapSize = this.wrapSize
       next.groundAt = this.groundAt
-      next.clearance = r.clearance
+      if (extras.kind === info.kind) next.clearance = r.clearance
+      if (Number.isFinite(r.delay)) next.delay = r.delay
+      if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
+      if (Number.isFinite(r.lastContactAt)) next.lastContactAt = r.lastContactAt
+      if (Number.isFinite(r.lastRamSent)) next.lastRamSent = r.lastRamSent
+      if (typeof r.paused === 'boolean') next.paused = r.paused
+      if (typeof r.responding === 'boolean') next.responding = r.responding
       next.disposeEffects = this.attachEffects(v)
-      for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value)
+      for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value, false)
+      next.buffer.copyTimingFrom(r.buffer as never)
+      this.remoteTints?.delete(info.id)
       this.remotes.set(info.id, next)
       const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
       ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
@@ -2600,6 +2635,8 @@ export class NetClient implements System {
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
     this.pendingPadStack = null
+    this.shoves?.clear()
+    if (this.flares) this.flares.length = 0
     this.resetGear()
     // Re-seated on the new ground: a stuck state from before is void (noticed afresh if it
     // is still in the lava), so the room counts the player on the hill again meanwhile.
@@ -3318,6 +3355,11 @@ export class NetClient implements System {
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }
     // A reconnect is a new connection: our bots' kinds are announced to the room afresh.
     this.botKinds.clear()
+    this.shoves?.clear()
+    this.botRams?.reset()
+    this.struck?.clear()
+    this.botShotAt?.clear()
+    this.remoteTints?.clear()
     this.helloSent = false
     // The room drops our cord and carry when it loses us; drop everything here too, since a
     // reconnect may land in a world that has changed meanwhile. The connection's own state

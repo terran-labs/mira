@@ -85,18 +85,22 @@ export class BoundsGuard implements System {
   postPhysics(): void {
     const b = this.player.body
     const p = b.translation()
+    const nonFinitePos = !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)
     const maxCoord = this.maxCoord
-    const outside = maxCoord !== Infinity && (p.x > maxCoord || p.x < -maxCoord || p.z > maxCoord || p.z < -maxCoord)
-    if (p.y < -300 || outside || !Number.isFinite(p.y)) {
+    const outside = !nonFinitePos && maxCoord !== Infinity && (p.x > maxCoord || p.x < -maxCoord || p.z > maxCoord || p.z < -maxCoord)
+    if (nonFinitePos || p.y < -300 || outside) {
       const s = this.terrain.spawnPoint(this.slot)
       this.player.teleport(s.position, s.heading)
       // A broken state, never a consequence of driving: logged as a bug (src/core/rescueLog.ts).
-      reportRescue(!Number.isFinite(p.y) ? 'nonfinite' : outside ? 'outside' : 'fell')
+      reportRescue(nonFinitePos ? 'nonfinite' : outside ? 'outside' : 'fell')
       this.onReset()
       return
     }
     const v = b.linvel()
-    if (v.x * v.x + v.y * v.y + v.z * v.z > 250000) {
+    if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) {
+      _halvedVel.x = 0; _halvedVel.y = 0; _halvedVel.z = 0
+      b.setLinvel(_halvedVel, true)
+    } else if (v.x * v.x + v.y * v.y + v.z * v.z > 250000) {
       _halvedVel.x = v.x * 0.5; _halvedVel.y = v.y * 0.5; _halvedVel.z = v.z * 0.5
       b.setLinvel(_halvedVel, true)
     }

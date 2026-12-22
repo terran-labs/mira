@@ -146,7 +146,10 @@ export class RemotePlayer {
       }
     }
     // Never inside a hill: see groundAt. Aircraft, airborne vehicles, and #705 cavern interiors stay at their true floor.
-    if (this.groundAt) py = Math.max(py, this.groundAt(px, pz, py + 1.5) + this.clearance)
+    if (this.groundAt) {
+      const ground = this.groundAt(px, pz, py + 1.5)
+      if (Number.isFinite(ground)) py = Math.max(py, ground + this.clearance)
+    }
     const teleported = this.lastEpoch !== -1 && s.epoch !== this.lastEpoch
     this.lastEpoch = s.epoch
     const refX = teleported ? px : cx, refY = teleported ? py : cy, refZ = teleported ? pz : cz
