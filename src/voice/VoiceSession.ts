@@ -331,7 +331,8 @@ export class VoiceSession {
 
   private scheduleRefresh(ttlSeconds: number): void {
     clearTimeout(this.refresh)
-    const ms = Math.max(60, ttlSeconds) * 1000 * VOICE_TURN_REFRESH
+    const safeTtl = Number.isFinite(ttlSeconds) ? Math.max(60, ttlSeconds) : 300
+    const ms = safeTtl * 1000 * VOICE_TURN_REFRESH
     const gen = this.gen
     this.refresh = setTimeout(() => {
       if (this.gen === gen && this.current.status === 'live') this.options.send({ type: 'voice-ice', gen })

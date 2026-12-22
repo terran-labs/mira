@@ -13,7 +13,7 @@ export const VISIT_PROFILE_DESCENT_MPS = 38
 const NEAR_REACH = 195
 const FAR_REACH = 420
 
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+const clamp01 = (v: number) => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 /** Zero velocity and acceleration at both ends. */
 export const visitEase = (v: number) => {
@@ -249,10 +249,11 @@ function sampleLeg(leg: Leg, time: number) {
 }
 
 export function sampleVisitFlight(plan: OpalVisitPlan, t: number, reaction: VisitReaction) {
-  if (t <= plan.approach) {
-    return { ...sampleLeg(plan.inbound, t / plan.approach), presence: plan.continued ? 1 : visitEase(t / 4) }
+  const safeT = Number.isFinite(t) ? Math.max(0, Math.min(plan.total, t)) : 0
+  if (safeT <= plan.approach) {
+    return { ...sampleLeg(plan.inbound, safeT / plan.approach), presence: plan.continued ? 1 : visitEase(safeT / 4) }
   }
-  const elapsed = t - plan.approach
+  const elapsed = safeT - plan.approach
   if (elapsed >= plan.pause) {
     const u = (elapsed - plan.pause) / plan.depart
     return { ...sampleLeg(plan.outbound, u), presence: 1 - visitEase((u - 0.65) / 0.35) }
@@ -262,12 +263,15 @@ export function sampleVisitFlight(plan: OpalVisitPlan, t: number, reaction: Visi
   const arriveYaw = legOrientation(plan.inbound, 1).yaw, leaveYaw = legOrientation(plan.outbound, 0).yaw
   const hover = plan.hover
   const along = sampleLeg(plan.greeting, u)
-  const side = -Math.cos(hover.yaw) * reaction.x + Math.sin(hover.yaw) * reaction.z
+  const rx = Number.isFinite(reaction.x) ? reaction.x : 0
+  const rz = Number.isFinite(reaction.z) ? reaction.z : 0
+  const rSpeed = Number.isFinite(reaction.speed) ? reaction.speed : 0
+  const side = -Math.cos(hover.yaw) * rx + Math.sin(hover.yaw) * rz
   const yaw = arriveYaw + angle(arriveYaw, hover.yaw) * visitEase(u / 0.35)
     + angle(hover.yaw, leaveYaw) * visitEase((u - 0.65) / 0.35) + window * side * 0.022
-  const response = clamp01(reaction.speed / 24)
+  const response = clamp01(rSpeed / 24)
   return {
-    x: along.x + window * reaction.x, z: along.z + window * reaction.z,
+    x: along.x + window * rx, z: along.z + window * rz,
     y: along.y + window * BOB_METRES * Math.sin(elapsed * 1.7), yaw, turn: 1,
     pitch: 0.12 * window * Math.sin(elapsed * 2), roll: window * (side * 0.012 + 0.09 * Math.sin(elapsed * 1.8)),
     presence: 1, glow: window * (0.24 + 0.75 * response) * (0.65 + 0.35 * Math.sin(elapsed * 3)),
@@ -276,11 +280,13 @@ export function sampleVisitFlight(plan: OpalVisitPlan, t: number, reaction: Visi
 }
 
 export function visitPresence(presence: number, distance: number, reach: number, wrapSize?: number): number {
-  const limit = Math.min(reach, wrapSize ? wrapSize / 2 : Infinity)
+  if (!Number.isFinite(presence) || !Number.isFinite(distance) || !Number.isFinite(reach)) return 0
+  const limit = Math.min(reach, wrapSize && wrapSize > 0 ? wrapSize / 2 : Infinity)
   return presence * visitEase((limit - distance) / 36)
 }
 
 /** Setpoint stays inside the certified greeting footprint, even after sustained driving. */
 export function visitFollowTarget(displacement: number): number {
+  if (!Number.isFinite(displacement)) return 0
   return FOLLOW_METRES * Math.tanh(displacement / 34)
 }

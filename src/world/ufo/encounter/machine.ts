@@ -239,6 +239,7 @@ const LOOKBACK_SECONDS = 3600
  * ones, so earlier slots are checked too; if two overlap, the one that began first is returned.
  */
 export function encounterAtTime(worldSeed: number, t: number, o: ScheduleOptions): EncounterPlan | null {
+  if (!Number.isFinite(t) || !Number.isFinite(o.slotSeconds) || !(o.slotSeconds > 0)) return null
   const now = Math.floor(t / o.slotSeconds)
   const back = Math.min(64, Math.ceil(LOOKBACK_SECONDS / Math.max(1, o.slotSeconds)))
   let live: EncounterPlan | null = null
