@@ -272,6 +272,7 @@ export class LandmarkVoice {
   update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number, worldLevel = 1, transmission = 1, worldSize = 0): LandmarkMix {
     if (this.disposed) return this.last
     const now = knownNow ?? this.context.currentTime
+    if (!Number.isFinite(now)) return this.last
     const safeWorldLevel = Number.isFinite(worldLevel) ? Math.max(0, Math.min(4, worldLevel)) : 0
     const safeTransmission = Number.isFinite(transmission) ? Math.max(0, Math.min(2, transmission)) : 1
     if (this.thunderLevel && now >= this.thunderUntil) this.disconnectThunder()
@@ -308,13 +309,15 @@ export class LandmarkVoice {
       this.thunderLevel.gain.setTargetAtTime(thunderLevel, now, .03)
     }
     this.striking = strike
-    if (phenomena && visit.charge > 0) {
-      mix.cutoff *= 1 + visit.charge
-      mix.shimmer *= 1 + visit.charge
+    const charge = phenomena && Number.isFinite(visit.charge) && visit.charge > 0 ? visit.charge : 0
+    if (charge > 0) {
+      mix.cutoff *= 1 + charge
+      mix.shimmer *= 1 + charge
     }
     if (phenomena && visit.effect === 5) {
-      mix.gain *= 1 + visit.strength
-      mix.shimmer *= 1 + 3 * visit.strength
+      const strength = Number.isFinite(visit.strength) && visit.strength > 0 ? visit.strength : 0
+      mix.gain *= 1 + strength
+      mix.shimmer *= 1 + 3 * strength
     }
     mix.gain *= safeWorldLevel
     mix.shimmer *= safeWorldLevel

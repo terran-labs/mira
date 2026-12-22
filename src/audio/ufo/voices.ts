@@ -146,7 +146,7 @@ export class CraftVoice {
     const norm = 1 / Math.max(1, 2 * v.weights.reduce((a, b) => a + b, 0))
     for (let i = 0; i < v.tones.length; i++) {
       for (const f of [v.tones[i], v.tones[i] + v.beats[i]]) {
-        const o = new OscillatorNode(ctx, { frequency: f })
+        const o = new OscillatorNode(ctx, { frequency: clampAudioHz(ctx, f, 1) })
         o.connect(new GainNode(ctx, { gain: v.weights[i] * norm })).connect(body)
         this.oscs.push(o); this.base.push(f)
       }
@@ -168,11 +168,15 @@ export class CraftVoice {
    * `lights` 0..1 (the hum follows the light pattern a little), `level` the volume knob.
    */
   update(distance: number, radialSpeed: number, presence: number, pan: number, lights: number, level: number, dopplerScale = 1): void {
+    if (this.disposed) return
     const v = this.voicing
     spatial(distance, radialSpeed, this.size, dopplerScale, this.sp)
     const t = this.ctx.currentTime
+    if (!Number.isFinite(t)) return
     const pulse = 0.85 + 0.3 * (Number.isFinite(lights) ? lights : 0.5)
-    const g = v.level * this.sp.gain * Math.max(0, Math.min(1, presence)) * pulse * Math.max(0, level)
+    const safePresence = Number.isFinite(presence) ? Math.max(0, Math.min(1, presence)) : 0
+    const safeLevel = Number.isFinite(level) && level > 0 ? level : 0
+    const g = v.level * this.sp.gain * safePresence * pulse * safeLevel
     this.amp.gain.setTargetAtTime(Number.isFinite(g) ? g : 0, t, 0.08)
     this.lowpass.frequency.setTargetAtTime(clampAudioHz(this.ctx, this.sp.cutoff, 1), t, 0.1)
     this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, Number.isFinite(pan) ? pan : 0)), t, 0.1)
@@ -216,7 +220,11 @@ export class WorldBed {
     this.duck.connect(this.gain).connect(out)
     this.src.start(); this.lfo.start()
   }
-  setLevel(level: number): void { this.gain.gain.setTargetAtTime(Math.max(0, level) * 0.35, this.ctx.currentTime, 0.3) }
+  setLevel(level: number): void {
+    if (this.disposed) return
+    const safe = Number.isFinite(level) && level > 0 ? level : 0
+    this.gain.gain.setTargetAtTime(safe * 0.35, this.ctx.currentTime, 0.3)
+  }
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -237,8 +245,11 @@ export class Silence {
   constructor(private readonly ctx: BaseAudioContext, private readonly bed: WorldBed) {}
   /** 0 the world as it was, 1 fully hushed. `attack` seconds to get there. */
   hush(amount: number, depthDb: number, attack = 3): void {
-    const g = Math.pow(10, (-Math.max(0, depthDb) * Math.max(0, Math.min(1, amount))) / 20)
-    this.bed.duck.gain.setTargetAtTime(g, this.ctx.currentTime, Math.max(0.01, attack / 3))
+    const safeAmt = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0
+    const safeDb = Number.isFinite(depthDb) && depthDb > 0 ? depthDb : 0
+    const safeAttack = Number.isFinite(attack) && attack > 0 ? attack : 3
+    const g = Math.pow(10, (-safeDb * safeAmt) / 20)
+    this.bed.duck.gain.setTargetAtTime(g, this.ctx.currentTime, Math.max(0.01, safeAttack / 3))
   }
   /** The world back at once. */
   release(): void {
@@ -266,7 +277,8 @@ export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent,
   if (o.family === 'silent') return 0
   const sp = spatial(o.distance, 0, o.size)
   const t0 = ctx.currentTime + 0.01
-  const amp = new GainNode(ctx, { gain: Math.max(0, o.level) * sp.gain })
+  const safeLevel = Number.isFinite(o.level) && o.level > 0 ? o.level : 0
+  const amp = new GainNode(ctx, { gain: safeLevel * sp.gain })
   const air = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: clampAudioHz(ctx, sp.cutoff, 1), Q: 0.3 })
   amp.connect(air).connect(out)
   const v = voicing(o.family, o.seed)
@@ -334,8 +346,8 @@ export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent,
         // Scattered pitches glide together into one chord as the light gathers.
         length = 5
         for (let i = 0; i < 6; i++) {
-          const target = root * [1, 1.5, 2, 2.5, 3, 4][i]
-          const from = target * (0.5 + unitHash(o.seed, 1700, i) * 1.5)
+          const target = clampAudioHz(ctx, root * [1, 1.5, 2, 2.5, 3, 4][i], 1)
+          const from = clampAudioHz(ctx, target * (0.5 + unitHash(o.seed, 1700, i) * 1.5), 1)
           const osc = new OscillatorNode(ctx, { frequency: from })
           const g = new GainNode(ctx, { gain: 0 })
           osc.frequency.setValueAtTime(from, t0)
@@ -369,7 +381,7 @@ export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent,
   } else {
     // The one sound in the record: a brief high squeal (Rendlesham, a witness report).
     length = 1.6
-    const f = 2400 + u(2) * 3000
+    const f = clampAudioHz(ctx, 2400 + u(2) * 3000, 1)
     const osc = new OscillatorNode(ctx, { frequency: f })
     const vib = new OscillatorNode(ctx, { frequency: 5 + u(3) * 3 })
     vib.connect(new GainNode(ctx, { gain: f * 0.012 })).connect(osc.frequency)
@@ -415,12 +427,15 @@ export class BeamVoice {
     this.src.start(); for (const o of this.oscs) o.start()
   }
   set(level: number, lift: number, volume: number): void {
+    if (this.disposed) return
     const t = this.ctx.currentTime
+    if (!Number.isFinite(t)) return
     const l = Math.max(0, Math.min(1, Number.isFinite(level) ? level : 0))
     const k = Math.max(0, Math.min(1, Number.isFinite(lift) ? lift : 0))
-    this.gain.gain.setTargetAtTime(0.18 * l * Math.max(0, volume), t, 0.15)
-    this.band.frequency.setTargetAtTime(260 + 900 * k, t, 0.4)
-    for (let i = 0; i < this.oscs.length; i++) this.oscs[i].frequency.setTargetAtTime(this.base[i] * (1 + 0.12 * k), t, 0.5)
+    const v = Number.isFinite(volume) && volume > 0 ? volume : 0
+    this.gain.gain.setTargetAtTime(0.18 * l * v, t, 0.15)
+    this.band.frequency.setTargetAtTime(clampAudioHz(this.ctx, 260 + 900 * k, 1), t, 0.4)
+    for (let i = 0; i < this.oscs.length; i++) this.oscs[i].frequency.setTargetAtTime(clampAudioHz(this.ctx, this.base[i] * (1 + 0.12 * k), 1), t, 0.5)
   }
   dispose(): void {
     if (this.disposed) return
@@ -442,7 +457,10 @@ export class UfoBus {
     this.limiter = new DynamicsCompressorNode(ctx, { threshold: -10, knee: 6, ratio: 8, attack: 0.005, release: 0.25 })
     this.input.connect(this.limiter).connect(out)
   }
-  setVolume(v: number): void { this.input.gain.setTargetAtTime(Math.max(0, v), this.ctx.currentTime, 0.05) }
+  setVolume(v: number): void {
+    const safe = Number.isFinite(v) && v > 0 ? v : 0
+    this.input.gain.setTargetAtTime(safe, this.ctx.currentTime, 0.05)
+  }
   dispose(): void { this.limiter.disconnect(); this.input.disconnect() }
 }
 

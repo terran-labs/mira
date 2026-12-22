@@ -77,7 +77,10 @@ export function synthDescentWhoosh(
     stop: finish,
     cut(fade: number) {
       if (ended) return
-      const now = context.currentTime, at = now + Math.max(0, fade)
+      const now = context.currentTime
+      if (!Number.isFinite(now)) return
+      const safeFade = Number.isFinite(fade) && fade > 0 ? fade : 0
+      const at = now + safeFade
       if (at >= end) return
       end = at
       for (const gain of gains) {

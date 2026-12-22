@@ -78,7 +78,10 @@ class Hall extends AudioWorkletProcessor {
     }
     const dull = this.dull, gain = this.gain, buffer = this.buffer, offset = this.offset, mask = this.mask, delay = this.delay, flip = this.flip
     const diffLines = this.diffLines
-    const keep = 1 - parameters.damping[0], decay = parameters.decay[0]
+    const rawDamping = parameters.damping[0], rawDecay = parameters.decay[0]
+    const damping = Number.isFinite(rawDamping) ? Math.max(0, Math.min(0.95, rawDamping)) : 0.45
+    const decay = Number.isFinite(rawDecay) ? Math.max(0.2, Math.min(30, rawDecay)) : 5
+    const keep = 1 - damping
     if (decay !== this.gainFor) {
       this.gainFor = decay
       for (let c = 0; c < CHANNELS; c++) gain[c] = Math.pow(10, -3 * delay[diffLines + c] / sampleRate / decay)
@@ -94,7 +97,8 @@ class Hall extends AudioWorkletProcessor {
     let d0 = dull[0], d1 = dull[1], d2 = dull[2], d3 = dull[3], d4 = dull[4], d5 = dull[5], d6 = dull[6], d7 = dull[7]
     let at = this.at, loud = 0
     for (let i = 0; i < frames; i++) {
-      const l = inL ? inL[i] : 0, r = inR ? inR[i] : 0
+      const rawL = inL ? inL[i] : 0, rawR = inR ? inR[i] : 0
+      const l = Number.isFinite(rawL) ? rawL : 0, r = Number.isFinite(rawR) ? rawR : 0
       if (l > loud) loud = l; else if (-l > loud) loud = -l
       if (r > loud) loud = r; else if (-r > loud) loud = -r
       let v0 = l, v1 = r, v2 = l, v3 = r, v4 = l, v5 = r, v6 = l, v7 = r
@@ -138,7 +142,11 @@ class Hall extends AudioWorkletProcessor {
       outR[i] = (k1 + k3 + k5 + k7) * 0.36
       at++
     }
-    dull[0] = d0; dull[1] = d1; dull[2] = d2; dull[3] = d3; dull[4] = d4; dull[5] = d5; dull[6] = d6; dull[7] = d7
+    if (Number.isFinite(d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7)) {
+      dull[0] = d0; dull[1] = d1; dull[2] = d2; dull[3] = d3; dull[4] = d4; dull[5] = d5; dull[6] = d6; dull[7] = d7
+    } else {
+      buffer.fill(0); dull.fill(0); outL.fill(0); if (outR !== outL) outR.fill(0); loud = 0
+    }
     this.at = at
     if (this.canSleep) {
       this.quietFrames = loud < QUIET ? this.quietFrames + frames : 0
