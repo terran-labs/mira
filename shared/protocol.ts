@@ -189,7 +189,12 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   return buf
 }
 
-/** Decode a state record. Returns null if it is malformed or holds non finite numbers. */
+const MAX_STATE_TIME = 1e12
+const MAX_STATE_POS = 1e5
+const MAX_STATE_VEL = 1e5
+const MAX_STATE_ANGVEL = 1e3
+
+/** Decode a state record. Returns null if it is malformed or holds non finite or out-of-range numbers. */
 export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
   if (bytes.byteLength !== STATE_BYTES) return null
@@ -198,16 +203,25 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   if (kind !== BIN_STATE && kind !== BIN_BOT_STATE) return null
   const t = dv.getFloat64(O_T, true)
   const px = dv.getFloat32(O_P, true), py = dv.getFloat32(O_P + 4, true), pz = dv.getFloat32(O_P + 8, true)
-  const qx = dv.getFloat32(O_Q, true), qy = dv.getFloat32(O_Q + 4, true), qz = dv.getFloat32(O_Q + 8, true), qw = dv.getFloat32(O_Q + 12, true)
+  let qx = dv.getFloat32(O_Q, true), qy = dv.getFloat32(O_Q + 4, true), qz = dv.getFloat32(O_Q + 8, true), qw = dv.getFloat32(O_Q + 12, true)
   const vx = dv.getFloat32(O_V, true), vy = dv.getFloat32(O_V + 4, true), vz = dv.getFloat32(O_V + 8, true)
   const wx = dv.getFloat32(O_W, true), wy = dv.getFloat32(O_W + 4, true), wz = dv.getFloat32(O_W + 8, true)
   if (
-    !Number.isFinite(t) ||
+    !Number.isFinite(t) || Math.abs(t) > MAX_STATE_TIME ||
     !Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) ||
+    Math.abs(px) > MAX_STATE_POS || Math.abs(py) > MAX_STATE_POS || Math.abs(pz) > MAX_STATE_POS ||
     !Number.isFinite(qx) || !Number.isFinite(qy) || !Number.isFinite(qz) || !Number.isFinite(qw) ||
     !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz) ||
-    !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)
+    Math.abs(vx) > MAX_STATE_VEL || Math.abs(vy) > MAX_STATE_VEL || Math.abs(vz) > MAX_STATE_VEL ||
+    !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz) ||
+    Math.abs(wx) > MAX_STATE_ANGVEL || Math.abs(wy) > MAX_STATE_ANGVEL || Math.abs(wz) > MAX_STATE_ANGVEL
   ) return null
+  const qLenSq = qx * qx + qy * qy + qz * qz + qw * qw
+  if (!Number.isFinite(qLenSq) || qLenSq < 0.25 || qLenSq > 4) return null
+  if (Math.abs(qLenSq - 1) > 1e-4) {
+    const invLen = 1 / Math.sqrt(qLenSq)
+    qx *= invLen; qy *= invLen; qz *= invLen; qw *= invLen
+  }
   const flags = dv.getUint8(O_FLAGS)
   const paused = (flags & FLAG_PAUSED) !== 0
   const state: WireState = {

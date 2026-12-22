@@ -292,6 +292,7 @@ interface Player {
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
+const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
@@ -1478,7 +1479,7 @@ export class Room {
         if (gravity !== undefined) this.storeParam(worldGravity.def.id, gravity)
       }
       for (const id in incoming ?? {}) {
-        if (!acceptsIncoming(id)) continue
+        if (!incoming || !Object.hasOwn(incoming, id) || !acceptsIncoming(id)) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
@@ -2834,7 +2835,7 @@ export class Room {
   }
 
   private validateParam(id: string, raw: unknown): ParamWireValue | null {
-    if (typeof id !== 'string' || !ID_PATTERN.test(id)) return null
+    if (typeof id !== 'string' || !ID_PATTERN.test(id) || FORBIDDEN_PARAM_IDS.has(id)) return null
     const known = registry.get(id)
     if (known) {
       if (known.def.scope !== 'world') return null
