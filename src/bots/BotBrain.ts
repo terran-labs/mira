@@ -173,6 +173,8 @@ export class BotBrain implements System {
   /** What it is doing now: 'chase' is the original pursuit, 'roam' is the mind's choice. */
   raceGoal: { countdown: boolean; destination: { x: number; y: number; z: number; radius: number } } | null = null
   private racing = false
+  private raceDestX = NaN
+  private raceDestZ = NaN
   mood: 'chase' | 'roam' = 'chase'
   private moodTime = 0
   private mindPursuing = false
@@ -905,11 +907,21 @@ export class BotBrain implements System {
     // A rescue under way (a 'control' directive) outranks a race: a tow is not dropped mid-pull.
     if (this.directive?.kind === 'control' && this.mind && canMove && this.steerByDirective(dt, input)) return
     if (this.raceGoal && this.mind && canMove) {
-      if (this.raceGoal.countdown) { input.brakes = true; return }
-      if (!this.racing) { this.mind.hold(this.raceGoal.destination, Math.max(1, this.raceGoal.destination.radius / 2), 125); this.racing = true }
+      if (this.raceGoal.countdown) {
+        if (this.racing) { this.mind.reset(); this.racing = false; this.raceDestX = NaN; this.raceDestZ = NaN }
+        input.brakes = true
+        return
+      }
+      const dest = this.raceGoal.destination
+      if (!this.racing || this.raceDestX !== dest.x || this.raceDestZ !== dest.z) {
+        this.mind.hold(dest, Math.max(1, dest.radius / 2), 125)
+        this.racing = true
+        this.raceDestX = dest.x
+        this.raceDestZ = dest.z
+      }
       this.roam(dt, input, this.vehicle.state.translation()); return
     }
-    if (this.racing) { this.mind?.reset(); this.racing = false; this.moodTime = 0 }
+    if (this.racing) { this.mind?.reset(); this.racing = false; this.raceDestX = NaN; this.raceDestZ = NaN; this.moodTime = 0 }
     if (this.directive && this.mind && canMove && this.steerByDirective(dt, input)) { this.clearZorb(); return }
     if (this.stepPlayfulZorb(input)) return
     // A part in a game (BotManager.assignGames): on the hill, someone in the zone to drive off;

@@ -103,4 +103,64 @@ describe('automatic landmark races', () => {
     expect(s.published.at(-1)?.winnerId).toBeNull()
     expect(s.published.at(-1)?.reason).toBe('timeout')
   })
+  it('excludes underground cavern POIs whose exterior heightAt is the mountain roof', () => {
+    let now = 100
+    const humanPos = { x: 0, y: 1, z: 0 }, botPos = { x: 4, y: 1, z: 0 }
+    const vehicle = (name: string, p: typeof humanPos) => ({ name, kind: 'buggy', body: { isValid: () => true, translation: () => p } }) as unknown as Vehicle
+    const candidates: BotRaceCandidate[] = [{ id: 1, vehicle: vehicle('Alice', humanPos), active: true, human: true }, { id: 65280, vehicle: vehicle('Bot', botPos), active: true, human: false }]
+    const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 95, liquidHeightAt: () => -Infinity } as unknown as Terrain
+    const nav: Navigator = { passable: () => true, invalidate() {}, route: (from, to) => ({ points: [from, to], cost: 150, reached: true }) }
+    const published: RaceUpdate[] = []
+    const races = new BotRaces(terrain, nav, () => [{ x: 150, y: 50, z: 0, kind: 'cavern', name: 'Hidden cavern 1' }])
+    races.setHooks({ now: () => now, candidates: () => candidates, publish: s => published.push(s) })
+    now += 30; races.update()
+    expect(published).toHaveLength(0)
+  })
+  it('rejects a destination whose center is wet even if its outer ring is dry', () => {
+    let now = 100
+    const humanPos = { x: 0, y: 1, z: 0 }, botPos = { x: 4, y: 1, z: 0 }
+    const vehicle = (name: string, p: typeof humanPos) => ({ name, kind: 'buggy', body: { isValid: () => true, translation: () => p } }) as unknown as Vehicle
+    const candidates: BotRaceCandidate[] = [{ id: 1, vehicle: vehicle('Alice', humanPos), active: true, human: true }, { id: 65280, vehicle: vehicle('Bot', botPos), active: true, human: false }]
+    const terrain = {
+      size: 2048,
+      wrapSize: 2048,
+      heightAt: (x: number, z: number) => (Math.hypot(x - 150, z) < 2 ? 0.1 : 5),
+      liquidHeightAt: () => 0,
+    } as unknown as Terrain
+    const nav: Navigator = { passable: () => true, invalidate() {}, route: (from, to) => ({ points: [from, to], cost: 150, reached: true }) }
+    const published: RaceUpdate[] = []
+    const races = new BotRaces(terrain, nav, () => [{ x: 150, y: 0.1, z: 0, kind: 'road-end', name: 'Puddle center' }])
+    races.setHooks({ now: () => now, candidates: () => candidates, publish: s => published.push(s) })
+    now += 30; races.update()
+    expect(published).toHaveLength(0)
+  })
+  it('wraps finish-ring probes and swept finish crossings across the +-1024 seam', () => {
+    let now = 100
+    const humanPos = { x: 880, y: 1, z: 0 }, botPos = { x: 884, y: 1, z: 0 }
+    const vehicle = (name: string, p: typeof humanPos) => ({ name, kind: 'buggy', body: { isValid: () => true, translation: () => p } }) as unknown as Vehicle
+    const candidates: BotRaceCandidate[] = [{ id: 1, vehicle: vehicle('Alice', humanPos), active: true, human: true }, { id: 65280, vehicle: vehicle('Bot', botPos), active: true, human: false }]
+    const probedX: number[] = []
+    const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 1, liquidHeightAt: () => -Infinity } as unknown as Terrain
+    const nav: Navigator = {
+      passable: (x) => { probedX.push(x); return Math.abs(x) <= 1024 },
+      invalidate() {},
+      route: (from, to) => ({ points: [from, to], cost: 150, reached: true }),
+    }
+    const published: RaceUpdate[] = []
+    const races = new BotRaces(terrain, nav, () => [{ x: 1020, y: 1, z: 0, kind: 'road-end', name: 'Seam rim' }])
+    races.setHooks({ now: () => now, candidates: () => candidates, publish: s => published.push(s) })
+    now += 30; races.update()
+    expect(published).toHaveLength(1)
+    expect(probedX.every(x => Math.abs(x) <= 1024)).toBe(true)
+    races.apply({ ...published[0], updatedAt: now, winnerName: null })
+    now += 5; races.update()
+    races.apply({ ...published.at(-1)!, updatedAt: now, winnerName: null })
+    // Approach from wrapped negative side across the +-1024 seam into goal at x = 1020 (wrapped distance 20 m -> 4 m).
+    humanPos.x = -1012; now += 0.1; races.update()
+    humanPos.x = -1018; now += 0.1; races.update()
+    humanPos.x = -1024; now += 0.1; races.update()
+    humanPos.x = 1020; now += 0.1; races.update()
+    expect(published.at(-1)?.phase).toBe('finished')
+    expect(published.at(-1)?.winnerId).toBe(1)
+  })
 })

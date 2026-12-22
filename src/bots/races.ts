@@ -206,10 +206,12 @@ export class BotRaces {
       const dz = (w ? nearestImage(p.z, fromZ, w) : p.z) - fromZ
       return Math.sqrt(dx * dx + dz * dz)
     }
-    // Avoid shorelines and hazards. A finish needs space around it, not just a dry centre.
+    // Avoid shorelines, hazards and underground caverns. A finish needs open dry ground around it;
+    // cavern POIs sit below the exterior heightfield, where heightAt reads the mountain roof.
     const candidatesPlaces: { place: PointOfInterest; distance: number; score: number }[] = []
     for (const p of this.places()) {
-      if (p.kind === 'shore' || p.kind === 'vent') continue
+      if (p.kind === 'shore' || p.kind === 'vent' || p.kind === 'cavern') continue
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) continue
       const distance = distanceTo(p)
       candidatesPlaces.push({ place: p, distance, score: Math.abs(distance - 150) })
     }
@@ -218,12 +220,17 @@ export class BotRaces {
     for (let pi = 0; pi < limit; pi++) {
       const { place, distance } = candidatesPlaces[pi]
       if (distance < 80 || distance > 250) continue
+      const cx = w ? wrapCoord(place.x, w) : place.x
+      const cz = w ? wrapCoord(place.z, w) : place.z
+      const destY = this.terrain.heightAt(cx, cz)
+      if (!Number.isFinite(destY) || destY < (this.terrain.liquidHeightAt?.(cx, cz) ?? -Infinity) + 0.5) continue
       let safe = true
       for (let i = 0; i < 8; i++) {
-        const x = place.x + FINISH_RING_X[i], z = place.z + FINISH_RING_Z[i]
+        const rx = place.x + FINISH_RING_X[i], rz = place.z + FINISH_RING_Z[i]
+        const x = w ? wrapCoord(rx, w) : rx, z = w ? wrapCoord(rz, w) : rz
         if (!this.navigator.passable(x, z, GROUND_PROFILE) || this.terrain.heightAt(x, z) < (this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 0.5) { safe = false; break }
       }
-      if (!safe || !this.navigator.passable(place.x, place.z, GROUND_PROFILE)) continue
+      if (!safe || !this.navigator.passable(cx, cz, GROUND_PROFILE)) continue
       const eligible: BotRaceCandidate[] = []
       for (let ci = 0; ci < nearby.length; ci++) {
         const c = nearby[ci]
@@ -244,7 +251,7 @@ export class BotRaces {
         if (length <= 500 && ex * ex + ez * ez < 144) eligible.push(c)
       }
       if (!eligible.includes(human) || eligible.length < 2) continue
-      this.state = { id: `race-${human.id}-${Math.floor(now * 1000)}-${++this.serial}`, revision: 0, phase: 'countdown', remainingMs: COUNTDOWN * 1000, destination: { label: place.name ?? 'Landmark', x: place.x, y: this.terrain.heightAt(place.x, place.z), z: place.z, radius: 10 }, participants: eligible.map(c => ({ id: c.id, name: c.vehicle.name, status: 'racing' })), winnerId: null }
+      this.state = { id: `race-${human.id}-${Math.floor(now * 1000)}-${++this.serial}`, revision: 0, phase: 'countdown', remainingMs: COUNTDOWN * 1000, destination: { label: place.name ?? 'Landmark', x: cx, y: destY, z: cz, radius: 10 }, participants: eligible.map(c => ({ id: c.id, name: c.vehicle.name, status: 'racing' })), winnerId: null }
       this.endsAt = now + COUNTDOWN
       this.publish()
       return
