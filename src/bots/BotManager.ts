@@ -92,6 +92,8 @@ export class BotManager implements System {
   }
 
   private nextBotId = 0
+  /** Lowest slot-id offset for the current hosting term; advances on remote takeover so new terms spawn fresh ids. */
+  private botIdBase = 0
   /** Paces arrivals and measures what this device carries (see pacing.ts). */
   readonly pacer = new BotPacer()
   /** Bots may arrive only while this is true: driving, not entering a world or in the menus. */
@@ -137,6 +139,7 @@ export class BotManager implements System {
       this.raceUnderway = false
       this.races.setHooks(null)
       this.clearBots()
+      this.botIdBase = this.nextBotId
       this.pacer.restart()
     } else if (was) {
       this.pacer.restart()
@@ -894,7 +897,22 @@ export class BotManager implements System {
       if (!place) return null
       const start = performance.now()
       const bot = this.acquireBotVehicle(kind, place.position, place.heading)
-      bot.isLocal = false; bot.id = `bot-${this.nextBotId++}`; bot.name = uniqueBotName(`${worldSeed.value}:${bot.id}`, new Set([this.player.name, ...this.bots.map(other => other.name), ...[...this.leaving.keys()].map(other => other.name)].filter(Boolean).map(n => n!.toLowerCase())))
+      bot.isLocal = false
+      // Prefer the deterministic slot id (`bot-${botIdBase + index}`) when unoccupied so quality
+      // rebuilds and pacer departures/re-arrivals preserve a slot's name and personality nature;
+      // fall back to `nextBotId` when an earlier slot was ejected and its neighbour still holds it.
+      const slotNum = this.botIdBase + index
+      const slotId = `bot-${slotNum}`
+      const usedIds = new Set(this.bots.map(other => other.id))
+      while (usedIds.has(`bot-${this.nextBotId}`)) this.nextBotId++
+      bot.id = usedIds.has(slotId) ? `bot-${this.nextBotId++}` : slotId
+      if (slotNum >= this.nextBotId) this.nextBotId = slotNum + 1
+      const takenNames = new Set([
+        this.player.name,
+        ...this.bots.map(other => other.name),
+        ...[...this.leaving.keys()].filter(other => other.id !== bot.id).map(other => other.name),
+      ].filter(Boolean).map(n => n!.toLowerCase()))
+      bot.name = uniqueBotName(`${worldSeed.value}:${bot.id}`, takenNames)
       bot.setColors(`hsl(${(index * 137.508 + 15) % 360}, 85%, 55%)`, '#ffffff')
       try { performance.measure('mira:bot build', { start, end: performance.now(), detail: kind }) } catch { /* Older engines. */ }
       return { bot, place }

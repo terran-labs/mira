@@ -159,6 +159,8 @@ export interface NetAudio {
  */
 export interface NetBots extends RaceBots {
   readonly vehicles: readonly Vehicle[]
+  /** Target bot count after room and quality caps; used to avoid shedding bots mid-rebuild. */
+  readonly requested?: number
   remote?: boolean
   acquireBotVehicle?(kind: VehicleKind, position: THREE.Vector3, heading: number): Vehicle
   releaseBotVehicle?(vehicle: Vehicle): boolean
@@ -2211,13 +2213,20 @@ export class NetClient implements System {
     this.stats.statesSent++
   }
 
+  /** Hold bot-leave briefly for requested slots during a same-world terrain rebuild (e.g. quality step). */
+  private botRefillUntil = 0
+
   private sendBots(): void {
     const live = liveBots(this.bots?.vehicles ?? [], this.ctx.game.world)
+    const refilling = this.botRefillUntil > 0 && performance.now() < this.botRefillUntil
+    const requested = refilling ? Math.max(0, this.bots?.requested ?? 0) : 0
+    if (refilling && live.length >= requested) this.botRefillUntil = 0
     // A bot announced before and not simulated now has gone: tell the room at once, after its
     // last state on the same ordered socket, so everyone drops it within a round trip rather
     // than when the room's 5 s expiry notices (an older room ignores this and still does that).
     for (const id of [...this.botKinds.keys()]) {
       if (live.some(([live]) => live === id)) continue
+      if (refilling && id - BOT_ID_BASE < requested) continue
       this.botKinds.delete(id)
       this.send({ type: 'bot-leave', bot: id })
     }
@@ -2652,6 +2661,9 @@ export class NetClient implements System {
     this.zoneTimer = 0
     this.localZoneKey = ''
     const entered = this.enteredWorld()
+    // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
+    // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
+    this.botRefillUntil = entered ? 0 : performance.now() + 4500
     // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
     if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
@@ -3207,6 +3219,11 @@ export class NetClient implements System {
   /** One bot's overrides: kept for display, and applied to its mind where this client simulates it. */
   private applyBotTraits(bot: number, traits: BotTraits): void {
     this.botTraits.set(bot, traits)
+    const info = this.players.get(bot)
+    if (info && (info.nature || Object.keys(traits).length)) {
+      info.traits = { ...info.nature, ...traits }
+      this.uiDirty = true
+    }
     if (this.isHost) this.bots?.setBotTraits?.(bot - BOT_ID_BASE, traits)
   }
   /** One bot's vehicle override: kept across hosts and applied immediately when simulating. */

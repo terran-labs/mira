@@ -42,4 +42,9 @@ describe('mobile match HUD and toast placement rules (#714)', () => {
     expect(toastCss).toContain('html .mira-shell.exploration-ui.has-touch > .shell-toast.toast-stack')
     expect(toastCss).toContain('html .mira-shell.exploration-ui.has-touch.has-match > .shell-toast.toast-stack')
   })
+
+  it('keeps desktop in-play toasts below the centred .fh-top heading line', () => {
+    expect(toastCss).toContain('.mira-shell.exploration-ui.is-playing:not(.has-touch, .has-match, .has-landmark-race) > .shell-toast.toast-stack')
+    expect(toastCss).toContain('top: max(72px, env(safe-area-inset-top));')
+  })
 })

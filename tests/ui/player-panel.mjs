@@ -291,8 +291,8 @@ try {
       await host.locator('#player-panel').waitFor({ state: 'hidden' })
       assert.equal(await host.evaluate(id => document.activeElement?.dataset.id === String(id), guestId), true, 'focus returns to the row')
 
-      // A bot's panel, host view.
-      const botId = await host.evaluate(() => [...miraNet.players.values()].find(p => p.bot).id)
+      // A bot's panel, host view (pick the lowest-id bot so quality-0's 2-bot cap keeps it alive).
+      const botId = await host.evaluate(() => [...miraNet.players.values()].filter(p => p.bot).sort((a, b) => a.id - b.id)[0].id)
       await row(host, botId).click()
       await host.locator('#player-panel .pp-trait').first().waitFor()
       // Change Boldness: its reset arrow and the set's "Reset to its nature" come alive, the
