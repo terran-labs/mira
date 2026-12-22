@@ -60,7 +60,7 @@ export function composeBugshot(frame: HTMLCanvasElement, sections: string[][]): 
   const width = 370
   output.width = frame.width + Math.ceil(width * unit)
   output.height = frame.height
-  const ctx = output.getContext('2d')
+  const ctx = output.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('Canvas unavailable')
   ctx.drawImage(frame, 0, 0)
   drawShotWatermark(ctx, frame.width, frame.height)

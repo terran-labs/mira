@@ -730,7 +730,7 @@ export class Game {
     const { width, height } = this.canvas
     if (!width || !height) return null
     const copy = document.createElement('canvas'); copy.width = width; copy.height = height
-    const context = copy.getContext('2d'); if (!context) return null
+    const context = copy.getContext('2d', { willReadFrequently: true }); if (!context) return null
     let drawn = false
     const draw = () => { drawn = this.drawWorldCapture(draws) }
     if (this.postChain?.withoutGlass) this.postChain.withoutGlass(draw)
