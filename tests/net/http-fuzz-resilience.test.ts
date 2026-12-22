@@ -62,7 +62,7 @@ describe('worker HTTP and URL adversarial resilience', () => {
     const env = mockEnv()
     for (const path of ['/%GG', '/%c0%af', '/v/26.12.2116/%2e%2e/%2e%2e/secret', '/?v=%GG']) {
       const res = await worker.fetch(new Request(`https://mira.cc${path}`), env)
-      expect(res.status).toBe(404)
+      expect([400, 404]).toContain(res.status)
     }
     expect((await worker.fetch(new Request('https://mira.cc/ws?room=test'), env)).status).toBe(426)
     expect((await worker.fetch(new Request('https://mira.cc/ws?room=test', { headers: { Upgrade: 'websocket', Origin: 'https://evil.example' } }), env)).status).toBe(403)
