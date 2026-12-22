@@ -44,6 +44,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // They count as homed there, and must carry the shared reset there too.
     await page.goto(`${base}?intro=0`)
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    const menuBtn = page.locator('.lobby-menu-button')
+    if (await menuBtn.isVisible() && await menuBtn.getAttribute('aria-expanded') === 'false') {
+      await (touch ? menuBtn.tap() : menuBtn.click())
+    }
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const scene = page.locator('#lobby-settings [data-section=lobby-scene]')
     await scene.getByRole('button', { name: 'Lobby scene' }).click()
@@ -54,9 +58,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     // The panels show while the cursor is free; on a phone they open from their toggle.
-    if (touch && await page.locator('.world-inspector').isHidden()) await page.locator('.inspector-toggle').tap()
+    const rail = page.locator('aside.world-inspector')
+    if (touch && await rail.isHidden()) await page.locator('.inspector-toggle').tap()
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    await page.locator('.world-inspector').waitFor({ state: 'visible', timeout: 30000 })
+    await rail.waitFor({ state: 'visible', timeout: 30000 })
 
     // ---- 1. Every setting row has a reset, and every setting has a row. ----
     const coverage = await page.evaluate(([notRows, lobbyRows]) => {

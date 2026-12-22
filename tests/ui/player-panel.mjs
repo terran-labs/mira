@@ -78,7 +78,8 @@ async function insideBand(page, touch) {
  * the backdrop behind it is captured with that text made transparent, and its brightest pixel
  * must still leave the text's colour at 4.5:1 or better.
  */
-async function contrastOverBusy(page, file) {
+async function contrastOverBusy(page, file, ensureOpen) {
+  if (ensureOpen && await page.locator('#player-panel').isHidden()) await ensureOpen()
   await page.evaluate(() => {
     const panel = document.querySelector('#player-panel'), r = panel.getBoundingClientRect()
     const fixture = document.createElement('div'); fixture.id = 'pp-fixture'
@@ -95,11 +96,18 @@ async function contrastOverBusy(page, file) {
   const lum = ([r, g, b]) => { const c = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b) }
   const results = []
   for (const selector of ['#player-panel .pp-traits-head .pp-line-title', '#player-panel .pp-trait .pp-why']) {
+    if (ensureOpen && await page.locator('#player-panel').isHidden()) await ensureOpen()
     const target = page.locator(selector).first()
     const color = await target.evaluate(el => getComputedStyle(el).color)
     const rgb = color.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number)
     await target.evaluate(el => { el.dataset.was = el.style.color; el.style.color = 'transparent' })
-    const box = await target.boundingBox()
+    let box = await target.boundingBox()
+    if (!box && ensureOpen) {
+      await ensureOpen()
+      await target.evaluate(el => { el.dataset.was = el.style.color; el.style.color = 'transparent' })
+      box = await target.boundingBox()
+    }
+    assert.ok(box, `expected visible boundingBox for ${selector}`)
     const png = await page.screenshot({ clip: { x: box.x, y: box.y, width: Math.max(1, box.width), height: Math.max(1, box.height) }, scale: 'css' })
     await target.evaluate(el => { el.style.color = el.dataset.was })
     const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
@@ -117,8 +125,14 @@ async function contrastOverBusy(page, file) {
  * material). MIRA_PANEL_NO_FLOOR=1 turns the panel's temporary floor off and only reports, to
  * compare the shared card face alone.
  */
-async function contrastEveryStyle(page, out, size) {
+async function contrastEveryStyle(page, out, size, reopen) {
   const noFloor = process.env.MIRA_PANEL_NO_FLOOR === '1'
+  const autoWas = await page.evaluate(() => { const p = mira.params.get('gfx.auto'); const v = p.value; mira.params.set('gfx.auto', false); return v })
+  const settleVeil = async () => {
+    await page.locator('.quality-change-veil').waitFor({ state: 'detached', timeout: 60000 })
+    if (reopen && await page.locator('#player-panel').isHidden()) await reopen()
+    if (noFloor) await page.evaluate(() => document.querySelector('#player-panel').classList.add('no-floor'))
+  }
   if (noFloor) await page.evaluate(() => document.querySelector('#player-panel').classList.add('no-floor'))
   const report = {}
   // Style, then the budget state: full; shed (the glass lead's hook: the post chain released, so
@@ -127,6 +141,7 @@ async function contrastEveryStyle(page, out, size) {
   const cases = [['flat', 2, 'full'], ['flat', 2, 'low'], ['liquid', 0, 'full'], ['liquid', 0, 'shed'], ['liquid', 0, 'low']] // Flat is the default style; Frost is gone (shared/params.ts)
   for (const [name, style, state] of cases) {
     await page.evaluate(style => mira.params.set('hud.glass', style), style)
+    await settleVeil()
     if (state === 'shed') {
       await page.evaluate(() => { window.__ppChain = mira.game.postChain; window.__ppChain?.glass?.release('player panel contrast'); mira.game.setPostChain(null) })
       await page.waitForFunction(() => document.documentElement.dataset.driveGlass === 'shed', null, { timeout: 30000 })
@@ -134,20 +149,30 @@ async function contrastEveryStyle(page, out, size) {
     if (state === 'low') {
       await page.evaluate(() => mira.params.set('gfx.quality', 0))
       await page.waitForFunction(() => document.documentElement.dataset.gfx === '0', null, { timeout: 60000 })
-      await page.waitForTimeout(1500)
+      await settleVeil()
+      await page.waitForTimeout(400)
     }
+    await settleVeil()
     await page.waitForTimeout(400)
     const shown = await page.evaluate(() => `${document.documentElement.dataset.glassMaterial}/${document.documentElement.dataset.driveGlass ?? '-'}/gfx${document.documentElement.dataset.gfx ?? '?'}`)
-    const results = await contrastOverBusy(page, resolve(out, `${size}-host-bot-busy-${name}-${state}${noFloor ? '-nofloor' : ''}.png`))
+    const results = await contrastOverBusy(page, resolve(out, `${size}-host-bot-busy-${name}-${state}${noFloor ? '-nofloor' : ''}.png`), settleVeil)
     report[`${name}-${state} (${shown})`] = Object.fromEntries(results.map(([selector, ratio]) => [selector.includes('why') ? 'hint' : 'label', ratio]))
     if (!noFloor) for (const [selector, ratio] of results) assert.ok(ratio >= 4.5, `${selector} reads at ${ratio}:1 over a busy backdrop in ${name}-${state} (${shown})`)
     if (state === 'shed') {
       await page.evaluate(() => mira.game.setPostChain(window.__ppChain))
       await page.waitForFunction(() => document.documentElement.dataset.driveGlass !== 'shed', null, { timeout: 30000 }).catch(() => {})
     }
-    if (state === 'low') await page.evaluate(() => mira.params.set('gfx.quality', mira.params.get('gfx.quality').def.default))
+    if (state === 'low') {
+      await page.evaluate(() => {
+        const def = mira.params.get('gfx.quality').def.default
+        mira.params.set('gfx.quality', def)
+      })
+      await page.waitForFunction(() => document.documentElement.dataset.gfx !== '0', null, { timeout: 60000 })
+      await settleVeil()
+    }
   }
-  await page.evaluate(() => { mira.params.set('hud.glass', mira.params.get('hud.glass').def.default); document.querySelector('#player-panel').classList.remove('no-floor') })
+  await page.evaluate(was => { mira.params.set('hud.glass', mira.params.get('hud.glass').def.default); mira.params.set('gfx.auto', was); document.querySelector('#player-panel').classList.remove('no-floor') }, autoWas)
+  await settleVeil()
   return report
 }
 
@@ -277,16 +302,21 @@ try {
       await bold.locator('input').focus()
       for (let i = 0; i < 15; i++) await host.keyboard.press(before > 50 ? 'ArrowLeft' : 'ArrowRight')
       await bold.locator('.reset-control.is-live').waitFor({ timeout: 15000 })
-      assert.match(await bold.locator('.reset-control').getAttribute('aria-label'), /^Reset Boldness to \d+$/)
+      const natureLabel = await bold.locator('.reset-control').getAttribute('aria-label')
+      assert.match(natureLabel, /^Reset Boldness to \d+$/)
+      const nature = Number(natureLabel.match(/\d+$/)[0])
       assert.equal(await host.locator('#player-panel .pp-reset-all').isDisabled(), false)
       assert.ok(await bold.locator('input').evaluate(i => i.classList.contains('has-default') && i.style.getPropertyValue('--wi-default') !== ''), 'no nature notch')
       await noOverlap(host)
       await insideBand(host, touch)
       await host.screenshot({ path: resolve(out, `${size}-host-bot.png`) })
-      if (!touch) console.log(`${size} contrast over a busy backdrop${process.env.MIRA_PANEL_NO_FLOOR === '1' ? ' (floor off, report only)' : ''}:`, JSON.stringify(await contrastEveryStyle(host, out, size)))
+      if (!touch) console.log(`${size} contrast over a busy backdrop${process.env.MIRA_PANEL_NO_FLOOR === '1' ? ' (floor off, report only)' : ''}:`, JSON.stringify(await contrastEveryStyle(host, out, size, async () => {
+        await row(host, botId).click()
+        await host.locator('#player-panel .pp-trait').first().waitFor({ timeout: 15000 })
+      })))
       await host.locator('#player-panel .pp-reset-all').click(); await host.locator('#player-panel .pp-reset-all').click()
       await bold.locator('.reset-control:not(.is-live)').waitFor({ timeout: 15000 })
-      assert.equal(Number(await bold.locator('input').inputValue()), before, 'the set reset did not return Boldness to its nature')
+      assert.equal(Number(await bold.locator('input').inputValue()), nature, 'the set reset did not return Boldness to its nature')
       await host.keyboard.press('Escape')
 
       // The guest: the host's panel shows disabled moderation that cannot fire.
