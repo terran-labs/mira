@@ -8,6 +8,7 @@
  */
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
+import { clampAudioHz } from './nyquist'
 import type { SoundscapeTarget } from './score/soundscapes'
 
 export interface BiomeAmbienceMix {
@@ -196,17 +197,19 @@ export class BiomeAmbience {
       this.lfoDepth.gain.setTargetAtTime(mix.bedGain > 1e-4 ? Math.min(0.45, mix.pulseDepth / Math.max(1e-4, mix.bedGain)) : 0, now, 0.4)
     }
     if (totalLevel > 1e-4) {
-      if (!(Math.abs(mix.bodyHz - this.lastBodyHz) <= 0.5)) {
-        this.lastBodyHz = mix.bodyHz
-        this.bodyFilter.frequency.setTargetAtTime(mix.bodyHz, now, 0.4)
+      const bodyHz = clampAudioHz(this.context, mix.bodyHz, 1)
+      if (!(Math.abs(bodyHz - this.lastBodyHz) <= 0.5)) {
+        this.lastBodyHz = bodyHz
+        this.bodyFilter.frequency.setTargetAtTime(bodyHz, now, 0.4)
       }
       if (!(Math.abs(mix.bodyQ - this.lastBodyQ) <= 0.02)) {
         this.lastBodyQ = mix.bodyQ
         this.bodyFilter.Q.setTargetAtTime(mix.bodyQ, now, 0.4)
       }
-      if (!(Math.abs(mix.shimmerHz - this.lastShimmerHz) <= 0.5)) {
-        this.lastShimmerHz = mix.shimmerHz
-        this.shimmerFilter.frequency.setTargetAtTime(mix.shimmerHz, now, 0.4)
+      const shimmerHz = clampAudioHz(this.context, mix.shimmerHz, 1)
+      if (!(Math.abs(shimmerHz - this.lastShimmerHz) <= 0.5)) {
+        this.lastShimmerHz = shimmerHz
+        this.shimmerFilter.frequency.setTargetAtTime(shimmerHz, now, 0.4)
       }
       if (!(Math.abs(mix.shimmerQ - this.lastShimmerQ) <= 0.02)) {
         this.lastShimmerQ = mix.shimmerQ

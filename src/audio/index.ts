@@ -1,3 +1,4 @@
+import { nearestImage } from '../../shared/wrap'
 import { UnderwaterAmbience, type UnderwaterAcousticExtras } from './UnderwaterAmbience'
 import { newWaterProperties } from '../world/water/waterProperties'
 import { CavernAcoustics, cavernAcousticsAt, cavernWindAttenuation, seaCaveEnclosureAt, thermalVentProximityAt, type CavernSample } from './CavernAcoustics'
@@ -88,7 +89,7 @@ const SPEECH_GAIN_TIME = 0.025
 
 /** Metres the camera sits below a real liquid surface; 0 above liquid, on dry ground, or on ice. */
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
-  if (!terrain) return 0
+  if (!terrain || !finitePos(position)) return 0
   if (terrain.liquidKindAt && !terrain.liquidKindAt(position.x, position.z)) return 0
   const liquid = terrain.liquidHeightAt?.(position.x, position.z) ?? -Infinity
   return Number.isFinite(liquid) && liquid > position.y ? liquid - position.y : 0
@@ -825,6 +826,7 @@ export class GameAudio implements System {
     const master = this.master
     if (!context || !master) return
     const listenerPosition = this.position
+    const getWorldSize = () => this.worldSize()
     const source = context.createMediaStreamSource(stream)
     // Chromium can leave a received track silent in Web Audio until a media element
     // consumes it (crbug.com/933677). The element stays muted in both channels.
@@ -865,10 +867,13 @@ export class GameAudio implements System {
         let level = voiceVolume.value * SPEECH_MAX_GAIN
         if (channel === 'spatial' && point) {
           if (!finitePos(point)) return
-          panner.positionX.value = point.x
+          const size = getWorldSize()
+          const sx = size > 0 && Number.isFinite(listenerPosition.x) ? nearestImage(point.x, listenerPosition.x, size) : point.x
+          const sz = size > 0 && Number.isFinite(listenerPosition.z) ? nearestImage(point.z, listenerPosition.z, size) : point.z
+          panner.positionX.value = sx
           panner.positionY.value = point.y
-          panner.positionZ.value = point.z
-          const dx = point.x - listenerPosition.x, dy = point.y - listenerPosition.y, dz = point.z - listenerPosition.z
+          panner.positionZ.value = sz
+          const dx = sx - listenerPosition.x, dy = point.y - listenerPosition.y, dz = sz - listenerPosition.z
           const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
           const tail = 1 - unit((distance - SPEECH_NEAR_DISTANCE) / (voiceRange.value - SPEECH_NEAR_DISTANCE))
           // Smoothstep gives both the near plateau and the outer edge a gentle slope.
@@ -889,11 +894,19 @@ export class GameAudio implements System {
     }
   }
 
+  private worldSize(): number {
+    const size = this.terrain?.data?.size ?? this.terrain?.size ?? 0
+    return Number.isFinite(size) && size > 0 ? size : 0
+  }
+
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
     if (!position || !finitePos(position)) return { node: bus, dispose() {} }
+    const size = this.worldSize()
+    const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(position.x, this.position.x, size) : position.x
+    const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(position.z, this.position.z, size) : position.z
     const panner = this.context!.createPanner()
     panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
-    panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z
+    panner.positionX.value = sx; panner.positionY.value = position.y; panner.positionZ.value = sz
     panner.connect(bus)
     return { node: panner, dispose: () => panner.disconnect() }
   }
@@ -906,8 +919,11 @@ export class GameAudio implements System {
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
       let near = 1
-      if (position) {
-        const dx = position.x - this.position.x, dy = position.y - this.position.y, dz = position.z - this.position.z
+      if (position && finitePos(position)) {
+        const size = this.worldSize()
+        const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(position.x, this.position.x, size) : position.x
+        const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(position.z, this.position.z, size) : position.z
+        const dx = sx - this.position.x, dy = position.y - this.position.y, dz = sz - this.position.z
         near = unit(1 - (Math.sqrt(dx * dx + dy * dy + dz * dz) - 40) * (1 / 360))
       }
       this.score?.combat((sound === 'laserHit' ? 0.3 : 0.14) * near)
@@ -1044,7 +1060,12 @@ export class GameAudio implements System {
     }
     scrape.at = now
     const node = scrape.panner.node as Partial<PannerNode>
-    if (node.positionX && node.positionY && node.positionZ && finitePos(pair.at)) { node.positionX.value = pair.at.x; node.positionY.value = pair.at.y; node.positionZ.value = pair.at.z }
+    if (node.positionX && node.positionY && node.positionZ && finitePos(pair.at)) {
+      const size = this.worldSize()
+      const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(pair.at.x, this.position.x, size) : pair.at.x
+      const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(pair.at.z, this.position.z, size) : pair.at.z
+      node.positionX.value = sx; node.positionY.value = pair.at.y; node.positionZ.value = sz
+    }
     scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
   }
   /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
@@ -1057,13 +1078,15 @@ export class GameAudio implements System {
   /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
   private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
     const pa = me.body.translation(), pb = other.body.translation(), va = me.body.linvel(), vb = other.body.linvel()
-    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, dSq = dx * dx + dy * dy + dz * dz
+    const size = this.worldSize()
+    const bx = size > 0 && Number.isFinite(pb.x) && Number.isFinite(pa.x) ? nearestImage(pb.x, pa.x, size) : pb.x
+    const bz = size > 0 && Number.isFinite(pb.z) && Number.isFinite(pa.z) ? nearestImage(pb.z, pa.z, size) : pb.z
+    const dx = bx - pa.x, dy = pb.y - pa.y, dz = bz - pa.z, dSq = dx * dx + dy * dy + dz * dz
     const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, totalSq = rx * rx + ry * ry + rz * rz
     const total = Math.sqrt(totalSq)
     const along = dSq > 1e-6 ? (rx * dx + ry * dy + rz * dz) / Math.sqrt(dSq) : total
-    // Across a wrapping world's seam the copy may sit a world away: sound at the player then.
     const at = (this.pairAt ??= { x: 0, y: 0, z: 0 })
-    if (dSq < 144) { at.x = (pa.x + pb.x) * 0.5; at.y = (pa.y + pb.y) * 0.5; at.z = (pa.z + pb.z) * 0.5 }
+    if (dSq < 144) { at.x = (pa.x + bx) * 0.5; at.y = (pa.y + pb.y) * 0.5; at.z = (pa.z + bz) * 0.5 }
     else { at.x = pa.x; at.y = pa.y; at.z = pa.z }
     const out = (this.pairScratch ??= { along: 0, slide: 0, total: 0, at })
     out.along = along
@@ -1108,7 +1131,7 @@ export class GameAudio implements System {
         if(v!==this.local&&!seen.has(v)&&alive(v)){seen.add(v);this.others.push(v)}
       }
       // Remote vehicles are already placed at their nearest image on a wrapping world.
-      senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
+      senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds,this.worldSize())
     }else if(this.convoy.length)this.convoy.length=0
     const local=this.local
     this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,knownLocalVel ?? local.body.linvel(),this.readTerrainHeight):undefined
@@ -1488,6 +1511,7 @@ export class GameAudio implements System {
       if(this.enabled){
         const seen=(this.nearestSeen??=new Set());seen.clear()
         const px=this.position.x,py=this.position.y,pz=this.position.z
+        const size=this.worldSize()
         const dists=this.nearestDist
         const vehicles=this.vehicleSource()
         // Phones and tablets run 2 nearest remote engines within 140 m instead of 4 within 350 m,
@@ -1498,9 +1522,12 @@ export class GameAudio implements System {
           const v=vehicles[i]
           if(v===this.local||seen.has(v)||!alive(v))continue
           seen.add(v)
-          const vp=v.object.position,dx=vp.x-px,dy=vp.y-py,dz=vp.z-pz
+          const vp=v.object.position
+          const vx=size>0&&Number.isFinite(vp.x)&&Number.isFinite(px)?nearestImage(vp.x,px,size):vp.x
+          const vz=size>0&&Number.isFinite(vp.z)&&Number.isFinite(pz)?nearestImage(vp.z,pz,size):vp.z
+          const dx=vx-px,dy=vp.y-py,dz=vz-pz
           const d2=dx*dx+dy*dy+dz*dz
-          if(d2>=maxDistSq)continue
+          if(!Number.isFinite(d2)||d2>=maxDistSq)continue
           let len=nearest.length
           if(len===maxRemote&&d2>=dists[maxRemote-1])continue
           let pos=len<maxRemote?len:maxRemote-1
@@ -1535,14 +1562,19 @@ export class GameAudio implements System {
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
     if (this.remote.size > 0) {
+      const size = this.worldSize()
       const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
       for(const [v,voice] of this.remote){
         if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
         if(this.enabled){
           const p=v.object.position
-          if(finitePos(p)&&!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
-            voice.px=p.x;voice.py=p.y;voice.pz=p.z
-            voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
+          if(finitePos(p)){
+            const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(p.x, this.position.x, size) : p.x
+            const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(p.z, this.position.z, size) : p.z
+            if(!(Math.abs(sx-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(sz-voice.pz)<=1e-2)){
+              voice.px=sx;voice.py=p.y;voice.pz=sz
+              voice.panner.positionX.value=sx;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=sz
+            }
           }
         }
         voice.engine.update(this.readVehicle(v,remoteMotion,false,runEvents),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now,this.remoteVel)
@@ -1559,7 +1591,7 @@ export class GameAudio implements System {
     }
     worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
-    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
+    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
     // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).
@@ -1607,7 +1639,7 @@ export class GameAudio implements System {
       this.acoustics.seaCaveEnclosure = seaCaveEnc
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
-    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent)
+    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent,this.worldSize())
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)

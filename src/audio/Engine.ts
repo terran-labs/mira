@@ -2,10 +2,11 @@ import type { SurfaceKind } from '../world/terrain/surface'
 import { holdGain } from './holdGain'
 import { hullRoarCutoff, hullRoarShare } from './atmoAcoustics'
 import { kRate } from './kRate'
+import { clampAudioHz } from './nyquist'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 import { OmegaVoice, type OmegaMotion } from './omegaVoice'
 
-export function repulsorHumGain(load = 0): number { return load * .27 * engineVolume.value }
+export function repulsorHumGain(load = 0): number { return unit(load) * .27 * engineVolume.value }
 
 export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Fraction of reported wheels or track pods carrying the vehicle on dry ground. */ rollingContact?: number; /** Sampled dry surface for local rolling, independent of scrub. */ rollingSurface?: SurfaceKind; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
@@ -417,6 +418,7 @@ export class Engine {
     const s=this.context.createBufferSource(),f=this.context.createBiquadFilter();s.buffer=seamlessBuffer(this.context,buffer);s.loop=true;f.type='lowpass';f.frequency.value=1600;s.connect(f);this.windPlug=new IdlePlug(f,this.wind,1.8);s.start();this.windSource=s;this.sources.push(s);this.nodes.push(s,f)
   }
   private setTarget(slot: number, param: AudioParam, value: number, now: number, time = 0.12, relEps = 0): void {
+    if (!Number.isFinite(value) || !Number.isFinite(now)) return
     const pv = this.paramVal[slot]
     const eps = relEps > 0 ? Math.max(1e-4, Math.abs(pv) * relEps) : 1e-4
     if (Math.abs(value - pv) <= eps && time === this.paramTime[slot]) return
@@ -469,19 +471,19 @@ export class Engine {
     const oscs=this.oscillators
     this.setTarget(0,oscs[0].frequency,p.pitch,now,.18,5e-4)
     this.setTarget(1,oscs[1].frequency,p.pitch*2.003,now,.18,5e-4)
-    this.setTarget(18,this.toneFilter.frequency,hullRoarCutoff(transmission,p.toneCutoff),now,.14,5e-4)
-    const burst = motion.repulsorBurst ?? 0
+    this.setTarget(18,this.toneFilter.frequency,clampAudioHz(this.context,hullRoarCutoff(transmission,p.toneCutoff),1),now,.14,5e-4)
+    const burst = Number.isFinite(motion.repulsorBurst) && motion.repulsorBurst! > 0 ? Math.min(4, motion.repulsorBurst!) : 0
     const thruster = unit(motion.thrusterLoad ?? 0)
     const engagement = (burst > 0 ? burst * engineVolume.value : 0) + (thruster > 0 ? thruster * 0.35 * engineVolume.value : 0)
     const cutoff = thruster > 0 ? Math.max(p.cutoff, 850 + thruster * 750) : p.cutoff
     const motorAttack = buggyAirDrive(motion) > 0 ? .035 : .12
     const toneGain = m.engine * p.tone * motor
-    this.setTarget(2,this.filter.frequency,hullRoarCutoff(transmission,cutoff),now,.12,5e-4)
+    this.setTarget(2,this.filter.frequency,clampAudioHz(this.context,hullRoarCutoff(transmission,cutoff),1),now,.12,5e-4)
     this.setTarget(3,this.tone.gain,toneGain,now,motorAttack)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor*hullRoarShare(transmission),now,engagement > 0 ? .025 : motorAttack)
     const thrusterLevel = thruster * engineVolume.value * 0.24 * transmission
     this.setTarget(16, this.thrusterGain.gain, thrusterLevel, now, thruster > 0 ? .03 : .09)
-    if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, 900 + thruster * 800, now, .05, 5e-4)
+    if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, clampAudioHz(this.context, 900 + thruster * 800, 1), now, .05, 5e-4)
     const rolling = rollingDetail(motion)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
     const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
@@ -493,7 +495,7 @@ export class Engine {
     if(dirtActive){
       const centre = motion.kind === 'tank' ? 330 : 180 + unit(Math.abs(motion.speed) * INV_55) * 400
       const shift = motion.rollingSurface ? ROLLING_SHIFT[motion.rollingSurface] ?? 0 : 0
-      this.setTarget(8,this.dirtFilter.frequency,centre+rolling*shift,now,.12,5e-4)
+      this.setTarget(8,this.dirtFilter.frequency,clampAudioHz(this.context,centre+rolling*shift,1),now,.12,5e-4)
     }
     if(pulseActive){
       this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4)

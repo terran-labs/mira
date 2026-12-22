@@ -46,9 +46,14 @@ class Choir extends AudioWorkletProcessor {
     this.banks = Array.from({ length: 4 }, (_, b) => ({ x1: 0, x2: 0, y1: new Float64Array(5), y2: new Float64Array(5), coeffs: b < 2 ? this.menCoeffs : this.womenCoeffs }))
     this.sums = Array.from({ length: 4 }, () => new Float32Array(128))
     this.port.onmessage = event => {
-      const { notes, glide } = event.data
-      for (const singer of this.singers) singer.target = notes[singer.part]
-      this.glide = 1 - Math.exp(-128 / (sampleRate * Math.max(0.01, glide)))
+      const { notes, glide } = event.data ?? {}
+      if (!Array.isArray(notes)) return
+      for (const singer of this.singers) {
+        const hz = notes[singer.part]
+        if (Number.isFinite(hz) && hz > 10 && hz < sampleRate * 0.45) singer.target = hz
+      }
+      const safeGlide = Number.isFinite(glide) ? Math.max(0.01, glide) : 0.01
+      this.glide = 1 - Math.exp(-128 / (sampleRate * safeGlide))
     }
   }
   /** Set a section's formants for a mouth that is `open` between "oo" (0) and "ah" (1). */

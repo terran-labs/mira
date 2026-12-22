@@ -1,3 +1,5 @@
+import { clampAudioHz } from './nyquist'
+
 /**
  * The warp whoosh under a dive into a world (issue 453): band-passed noise that rises and
  * falls with the dive, over a low swell and its fifth. Generated, nothing downloaded.
@@ -32,8 +34,10 @@ export interface DescentWhoosh {
 export function synthDescentWhoosh(
   context: BaseAudioContext, output: AudioNode, noise: AudioBuffer, seconds: number, onEnd: () => void, level = 1,
 ): DescentWhoosh {
-  const start = context.currentTime, peak = start + seconds * WHOOSH_PEAK
-  let end = start + seconds
+  const dur = Number.isFinite(seconds) && seconds > 0.05 ? seconds : 0.05
+  const lvl = Number.isFinite(level) && level >= 0 ? level : 1
+  const start = context.currentTime, peak = start + dur * WHOOSH_PEAK
+  let end = start + dur
   const nodes: AudioNode[] = [], sources: AudioScheduledSourceNode[] = [], gains: GainNode[] = []
   let ended = false
   const keep = <T extends AudioNode>(node: T): T => { nodes.push(node); return node }
@@ -47,16 +51,20 @@ export function synthDescentWhoosh(
   /** A gain that rises from silence to `top` at the peak and falls to exact zero at the end. */
   const swell = (top: number) => {
     const node = keep(context.createGain()); node.gain.value = 0
-    node.gain.setValueAtTime(0, start); node.gain.linearRampToValueAtTime(top * level, peak); node.gain.linearRampToValueAtTime(0, end)
+    node.gain.setValueAtTime(0, start); node.gain.linearRampToValueAtTime(top * lvl, peak); node.gain.linearRampToValueAtTime(0, end)
     node.connect(output); gains.push(node); return node
   }
   const tone = (type: OscillatorType, hz: readonly [number, number, number], top: number) => {
     const osc = keep(context.createOscillator()); osc.type = type
-    osc.frequency.setValueAtTime(hz[0], start); osc.frequency.exponentialRampToValueAtTime(hz[1], peak); osc.frequency.exponentialRampToValueAtTime(hz[2], end)
+    osc.frequency.setValueAtTime(clampAudioHz(context, hz[0], 1), start)
+    osc.frequency.exponentialRampToValueAtTime(clampAudioHz(context, hz[1], 1), peak)
+    osc.frequency.exponentialRampToValueAtTime(clampAudioHz(context, hz[2], 1), end)
     osc.connect(swell(top)); sources.push(osc); osc.start(start); osc.stop(end)
   }
   const band = keep(context.createBiquadFilter()); band.type = 'bandpass'
-  band.frequency.setValueAtTime(WHOOSH_BAND.hz[0], start); band.frequency.exponentialRampToValueAtTime(WHOOSH_BAND.hz[1], peak); band.frequency.exponentialRampToValueAtTime(WHOOSH_BAND.hz[2], end)
+  band.frequency.setValueAtTime(clampAudioHz(context, WHOOSH_BAND.hz[0], 1), start)
+  band.frequency.exponentialRampToValueAtTime(clampAudioHz(context, WHOOSH_BAND.hz[1], 1), peak)
+  band.frequency.exponentialRampToValueAtTime(clampAudioHz(context, WHOOSH_BAND.hz[2], 1), end)
   band.Q.setValueAtTime(WHOOSH_BAND.q[0], start); band.Q.linearRampToValueAtTime(WHOOSH_BAND.q[1], peak); band.Q.linearRampToValueAtTime(WHOOSH_BAND.q[2], end)
   band.connect(swell(NOISE_LEVEL))
   const hiss = keep(context.createBufferSource()); hiss.buffer = noise; hiss.loop = true; hiss.connect(band)
