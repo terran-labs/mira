@@ -308,6 +308,31 @@ function staticScene(): THREE.Scene {
   return scene
 }
 
+/**
+ * Minimum CSS buffer dimension passed to WebGPURenderer.setSize(). Sub-resolution post passes
+ * (0.25x to 0.75x) floor `size * scale`, so a collapsed 1x1 viewport yields 0x0 extents that
+ * fail WebGPU CopyTextureToTexture validation on 1x1 Depth24Plus textures. Flooring the buffer
+ * to 16 CSS px with updateStyle=false keeps CSS layout and camera.aspect exact while guaranteeing
+ * every scaled pass stays >= 1x1.
+ */
+export const MIN_RENDER_BUFFER_CSS_PX = 16
+
+export function createClampedSizedRenderer(
+  renderer: { getSize(target: THREE.Vector2): THREE.Vector2; setSize(width: number, height: number, updateStyle?: boolean): void },
+  scratch = new THREE.Vector2(),
+): { getSize(target: THREE.Vector2): THREE.Vector2; setSize(width: number, height: number, updateStyle?: boolean): void } {
+  return {
+    getSize: target => renderer.getSize(target),
+    setSize: (width, height, updateStyle) => {
+      const w = Math.max(MIN_RENDER_BUFFER_CSS_PX, width)
+      const h = Math.max(MIN_RENDER_BUFFER_CSS_PX, height)
+      const cur = renderer.getSize(scratch)
+      if (cur.x === w && cur.y === h) return
+      renderer.setSize(w, h, updateStyle)
+    },
+  }
+}
+
 export class Game {
   readonly scene = staticScene()
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 20000)
@@ -483,7 +508,7 @@ export class Game {
     // The view follows the canvas's own laid-out size (viewFit.ts): measured on window resize,
     // visualViewport resize (mobile toolbars), orientation flips (+ iOS settle re-check) and by a
     // ResizeObserver, and checked before every drawn frame, so a stale size cannot stick (#19).
-    const fit = this.viewFit = new ViewFit(this.renderer, this.camera, new THREE.Vector2())
+    const fit = this.viewFit = new ViewFit(createClampedSizedRenderer(this.renderer), this.camera, new THREE.Vector2())
     const syncMeasured = (source: 'viewport' | 'observer') => {
       if (this.holdDraws) return
       if (this.paused) { if (fit.fit()) this.redrawPaused() }
