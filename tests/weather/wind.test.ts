@@ -175,3 +175,75 @@ describe('wind on real vehicles', () => {
     expect(run(frame({ storminess: 0 }))).toEqual(run(null))
   })
 })
+
+describe('cavern and enclosure wind shelter (#705, #724)', () => {
+  function mockVehicle(pos: { x: number; y: number; z: number }, zorbed: boolean) {
+    const wind = { x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z } }
+    return {
+      kind: 'buggy',
+      mass: 30,
+      thermalAirspeed: 0,
+      wingsOpen: false,
+      zorbed,
+      zorb: { radius: 4.5 },
+      lavaDepth: 0,
+      stuck: false,
+      wind,
+      body: {
+        isKinematic: () => false,
+        mass: () => 30,
+        translation: () => pos,
+        linvel: () => ({ x: 0, y: 0, z: 0 }),
+        rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }),
+      },
+    }
+  }
+
+  it('zeros outdoor gale wind for both upright vehicles and zorbs inside an enclosure', () => {
+    const gale = frame({ sea: -1000, top: 0, storminess: 1, speed: 40, gustiness: 0 })
+    const inside = { x: 10, y: 60, z: 10 }
+    const outside = { x: 10, y: 85, z: 10 }
+    const terrain = {
+      size: 2048,
+      wrapSize: 2048,
+      heightAt: () => 82,
+      normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
+      spawnPoint: () => ({ position: new THREE.Vector3(), heading: 0 }),
+      isInsideEnclosureAt: (_x: number, y: number) => y < 75,
+      dispose: () => {},
+    }
+    const weather = new WeatherSystem(() => terrain, () => [])
+
+    const inBuggy = mockVehicle(inside, false)
+    const inZorb = mockVehicle(inside, true)
+    const outBuggy = mockVehicle(outside, false)
+    const outZorb = mockVehicle(outside, true)
+
+    weather.apply(inBuggy, gale, T0, terrain)
+    weather.apply(inZorb, gale, T0, terrain)
+    weather.apply(outBuggy, gale, T0, terrain)
+    weather.apply(outZorb, gale, T0, terrain)
+
+    expect([inBuggy.wind.x, inBuggy.wind.y, inBuggy.wind.z]).toEqual([0, 0, 0])
+    expect([inZorb.wind.x, inZorb.wind.y, inZorb.wind.z]).toEqual([0, 0, 0])
+    expect(Math.hypot(outBuggy.wind.x, outBuggy.wind.z)).toBeGreaterThan(0)
+    expect(Math.hypot(outZorb.wind.x, outZorb.wind.z)).toBeGreaterThan(Math.hypot(outBuggy.wind.x, outBuggy.wind.z))
+  })
+
+  it('falls back to isInsideCavernAt when isInsideEnclosureAt is omitted', () => {
+    const gale = frame({ sea: -1000, top: 0, storminess: 1, speed: 40, gustiness: 0 })
+    const terrain = {
+      size: 2048,
+      wrapSize: 2048,
+      heightAt: () => 82,
+      normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
+      spawnPoint: () => ({ position: new THREE.Vector3(), heading: 0 }),
+      isInsideCavernAt: (_x: number, y: number) => y < 75,
+      dispose: () => {},
+    }
+    const weather = new WeatherSystem(() => terrain, () => [])
+    const inZorb = mockVehicle({ x: 10, y: 60, z: 10 }, true)
+    weather.apply(inZorb, gale, T0, terrain)
+    expect([inZorb.wind.x, inZorb.wind.y, inZorb.wind.z]).toEqual([0, 0, 0])
+  })
+})

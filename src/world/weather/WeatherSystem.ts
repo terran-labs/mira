@@ -128,13 +128,19 @@ export class WeatherSystem implements System {
 
   /**
    * False where wind must not act:
+   *  - inside a carved cavern or rock enclosure (#705, #724), where solid rock shelters the
+   *    vehicle (including when zorbed) from outdoor gales and thermals;
    *  - in lava, which stays sticky by design (a zorb ball floats on it as a whole and is
    *    still blown, as on water);
    *  - lying on its side or roof near the ground, not zorbed: the upright rescue waits for
    *    the vehicle to be slower than 3 m/s, and a steady wind sliding it along would stop it.
    */
   private exposed(v: WindVehicle, p: Vec3Like, terrain: Terrain | null): boolean {
-    if (v.zorbed || !terrain) return true
+    if (!terrain) return true
+    if (terrain.isInsideEnclosureAt ? terrain.isInsideEnclosureAt(p.x, p.y, p.z) : terrain.isInsideCavernAt?.(p.x, p.y, p.z)) {
+      return false
+    }
+    if (v.zorbed) return true
     const r = v.state ? v.state.rotation() : v.body.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
     if (upY < 0.3) {
