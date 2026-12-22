@@ -15,7 +15,7 @@ import { roadWaypoint, type RoadTerrain, type RoadPoint } from './navigation'
 import type { Mind } from './mind/Mind'
 import { SolidAvoidBuffer, solidAvoidMargin } from './mind/obstacleSteer'
 import {
-  WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
+  WildlifeAvoidBuffer, WILDLIFE_GENTLE_SPEED, wildlifeBrakePad, wildlifeVehiclePad,
   WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
 } from './mind/wildlifeSteer'
 import { wildlifeClearanceRay } from '../world/wildlifeRegistry'
@@ -732,7 +732,7 @@ export class BotBrain implements System {
    * stops bots with firm `input.brakes = true` before they coast or slide downhill into water,
    * then backs/steers toward the dry side without reversing over another wet edge (#798).
    */
-  private applyLiquidGuard(input: InputState, here: { x: number; z: number }, waypointActive: boolean, checkCliff: boolean, mindDriven = false): void {
+  private applyLiquidGuard(input: InputState, here: { x: number; y?: number; z: number }, waypointActive: boolean, checkCliff: boolean, mindDriven = false): void {
     const r = this.vehicle.state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
     const rawFx = -2 * (qx * qz + qw * qy), rawFz = -(1 - 2 * (qx * qx + qy * qy))
     const invF = 1 / (Math.sqrt(rawFx * rawFx + rawFz * rawFz) || 1)
@@ -748,10 +748,10 @@ export class BotBrain implements System {
     const direction = input.y < -0.05 || (Math.abs(input.y) <= 0.05 && fwdSpeed < -0.6) ? -1 : 1
     const ux = fx * direction, uz = fz * direction
     const lateral = mindDriven ? 0 : 1.8
-    // When Mind is already routing/swerving around a lake, use a tight centerline emergency braking
-    // envelope so Mind can skirt shorelines cleanly while still braking before any plunge.
+    // When Mind is already routing/swerving around a lake or beach, keep a generous emergency braking
+    // envelope (~v^2/10) so downhill sandy shores never slide wheeled bots into water/lava (#798).
     const lookAhead = mindDriven
-      ? Math.max(4, Math.min(16, speed * speed * (1 / 14) + 3))
+      ? Math.max(5, Math.min(22, speed * speed * (1 / 10) + 3.5))
       : waypointActive
         ? Math.max(5, Math.min(18, speed * 0.9 + 3))
         : Math.max(6, Math.min(45, Math.max(speed * 0.9 + 3, speed * speed * (1 / 10) + 4)))
@@ -760,7 +760,7 @@ export class BotBrain implements System {
     if (!hazard && (commandingMove || fwdSpeed * direction > 0.6)) {
       const hitDist = this.probeCorridor(here, ux, uz, lookAhead, checkCliff, lateral)
       if (hitDist < Infinity) {
-        const emergencyDist = Math.max(4, speed * speed * (1 / 14) + 2.5)
+        const emergencyDist = Math.max(5, speed * speed * (1 / 10) + 3.0)
         hazard = !mindDriven || Math.abs(input.x) < 0.35 || hitDist <= emergencyDist
       }
     }
@@ -768,7 +768,7 @@ export class BotBrain implements System {
     if (!hazard && speed > 0.8) {
       const invV = 1 / speed
       const velReach = mindDriven
-        ? Math.max(4, Math.min(16, speed * speed * (1 / 14) + 3))
+        ? Math.max(5, Math.min(22, speed * speed * (1 / 10) + 3.5))
         : Math.max(5, Math.min(45, speed * speed * (1 / 10) + 4))
       // Always guard velocity corridor against liquid & world edge (never cliffs in roam so roads stay smooth).
       velHazard = this.probeCorridor(here, v.x * invV, v.z * invV, velReach, false, lateral) < Infinity
@@ -780,10 +780,10 @@ export class BotBrain implements System {
     const speedIntoHazard = velHazard ? speed : fwdSpeed * direction
     const awaySide = this.steerAwayFromWet(here, ux, uz, checkCliff)
     if (speedIntoHazard > 0.8) {
-      // Rolling or sliding toward water: slam firm brakes instead of coasting in on weak reverse throttle.
+      // Rolling or sliding toward water: slam firm brakes and steer away from the wet edge.
       input.brakes = true
       input.y = 0
-      if (!mindDriven) input.x = awaySide * direction
+      input.x = awaySide * direction
       return
     }
     // In Mind-driven mode, once slow on safe ground, let Mind turn along its planned route unless
@@ -791,9 +791,14 @@ export class BotBrain implements System {
     if (mindDriven && onSafeHere && (!commandingMove || this.probeCorridor(here, ux, uz, 4.5, false, 0) === Infinity)) {
       return
     }
-    // Crawling or stopped near the edge: reverse away only if the opposite direction is dry; otherwise hold brakes.
+    // Crawling or stopped near the edge: reverse away only if the opposite direction is dry and clear of wildlife (#795); otherwise hold brakes.
     const backClear = this.probeCorridor(here, -ux, -uz, 9, false) === Infinity
+    let wildlifeBehind = false
     if (backClear) {
+      this.wildlifeObs.collect(here.x, here.y ?? this.vehicle.state.translation().y, here.z, 12, this.wildlifePad, this.terrain.wrapSize)
+      wildlifeBehind = this.wildlifeObs.count > 0 && this.wildlifeObs.firstHit(-ux, -uz, 9) < Infinity
+    }
+    if (backClear && !wildlifeBehind) {
       input.brakes = false
       input.y = -direction * p.topThrottle.value * 0.55
       // Reversing swings the nose away from the steered side, so invert awaySide when direction > 0.
@@ -835,6 +840,61 @@ export class BotBrain implements System {
     }
     return best
   }
+  /**
+   * Enforce #795 native wildlife personal-space & speed etiquette on any 'control' directive
+   * (StructurePlay, CavernHangout, SolarCampfire, HostRescue, etc.) so scripted maneuvers never
+   * blast past or reverse through deer/crabs while Mind is bypassed.
+   */
+  private applyControlWildlifeGuard(input: InputState, here: { x: number; y: number; z: number }): void {
+    if (this.vehicle.kind === 'jet') return
+    this.wildlifeObs.collect(here.x, here.y, here.z, 24, this.wildlifePad, this.terrain.wrapSize)
+    if (this.wildlifeObs.count === 0) return
+    const r = this.vehicle.state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    const rawFx = -2 * (qx * qz + qw * qy), rawFz = -(1 - 2 * (qx * qx + qy * qy))
+    const invF = 1 / (Math.sqrt(rawFx * rawFx + rawFz * rawFz) || 1)
+    const fx = rawFx * invF, fz = rawFz * invF
+    const v = this.vehicle.state.linvel()
+    const speed = Math.sqrt(v.x * v.x + v.z * v.z)
+    const wg = this.wildlifeObs.evaluateGuard(fx, fz, v.x, v.z, this.wildlifeBrake)
+    // Preserve calm parked wheel wiggles (e.g. WildlifeWatchDirector).
+    if (input.brakes && Math.abs(input.y) < 0.05 && speed < 0.5) return
+
+    // Never drive or reverse directly into a nearby animal's bubble.
+    if (input.y < -0.05 && this.wildlifeObs.firstHit(-fx, -fz, 12) < Infinity) {
+      input.y = 0
+      input.brakes = true
+      return
+    }
+    if (input.y > 0.05 && this.wildlifeObs.firstHit(fx, fz, 10) < Infinity && (wg.yielding || wg.intruding)) {
+      input.y = 0
+      input.brakes = true
+      return
+    }
+    if (wg.intruding) {
+      const moveSign = input.y < -0.05 ? -1 : input.y > 0.05 ? 1 : 0
+      const movingAway = moveSign !== 0 && moveSign * (fx * wg.awayX + fz * wg.awayZ) > 0.25
+      if (!movingAway || speed > WILDLIFE_GENTLE_SPEED) {
+        input.y = 0
+        input.brakes = true
+      } else {
+        input.y = Math.max(-0.35, Math.min(0.35, input.y))
+      }
+      return
+    }
+    if (wg.yielding) {
+      input.y = 0
+      input.brakes = true
+      return
+    }
+    if (wg.speedLimit < Infinity) {
+      if (speed > wg.speedLimit + 0.15) {
+        input.y = 0
+        input.brakes = true
+      } else if (speed > Math.max(0.5, wg.speedLimit - 0.35) && Math.abs(input.y) > 0.25) {
+        input.y = Math.sign(input.y) * 0.25
+      }
+    }
+  }
   private isGone(v: Vehicle): boolean { return !v.body.isValid() || v === this.vehicle }
   /** Act on the directive. True when it has driven this step; false to carry on as usual. */
   private steerByDirective(dt: number, input: InputState): boolean {
@@ -850,6 +910,7 @@ export class BotBrain implements System {
     switch (d.kind) {
       case 'control':
         if (!d.step(dt, input)) { this.directive = this.applied = null; mind.reset(); this.moodTime = 0 }
+        else this.applyControlWildlifeGuard(input, here)
         return true
       case 'stay':
         input.brakes = true

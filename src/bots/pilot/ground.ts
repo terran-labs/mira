@@ -96,8 +96,8 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
         } else if (reverseTime <= 0) status.stuckFor = 0
         checkTime = 0; lastX = here.x; lastZ = here.z
       }
-      // Told mid manoeuvre that there is nothing safe behind: stop backing up at once.
-      if (goal.noReverse) reverseTime = 0
+      // Told mid manoeuvre that there is nothing safe behind (or asked to yield/stop): stop backing up at once.
+      if (goal.noReverse || goal.speed <= 0.1) reverseTime = 0
       else if (goal.reverse && reverseTime <= 0) {
         // Immediate short reverse requested by Mind (e.g. nosed against a trunk or boxed in ahead),
         // braking briefly first if still rolling forward.
@@ -110,8 +110,24 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
       if (reverseTime > 0) {
         reverseTime -= dt
         steer = approach(steer, clamp(-error * INV_FULL_LOCK), 3 * dt); throttle = 0
-        input.y = -0.8; input.x = steer
-        if (brakeTime > 0) { brakeTime -= dt; input.brakes = true }
+        input.x = steer
+        if (brakeTime > 0) {
+          brakeTime -= dt
+          input.y = -0.8
+          input.brakes = true
+        } else {
+          const vr = pose ? pose.linvel : vehicle.body.linvel()
+          const flatR = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
+          const revSpd = -(vr.x * fwdX + vr.z * fwdZ) / flatR
+          const revCap = goal.speed > 0 ? goal.speed : 4
+          if (revSpd > revCap + 0.25) {
+            input.y = 0
+            input.brakes = true
+          } else {
+            const revThrottle = revCap < 5 ? Math.min(0.8, Math.max(0.22, (revCap - revSpd) * 0.35)) : 0.8
+            input.y = revSpd >= revCap ? 0 : -revThrottle
+          }
+        }
         return status
       }
 

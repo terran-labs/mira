@@ -478,6 +478,105 @@ describe('bot wildlife etiquette and peaceful admiration (#795)', () => {
       world.free()
     }
   })
+
+  it('caps reverse speed strictly below 3.5 m/s when backing out of a deer halo and refuses to back into a second deer', () => {
+    const world = createWorld(9.81)
+    try {
+      const terrain = flatTerrain(world)
+      const game = { world, scene: new Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
+      // Bot placed at (0, 1, 0) facing -Z; Deer A sits directly ahead inside its 5.4 m halo at (0, 0, -4.2).
+      const bot = new MiraBuggy(game, terrain, new Vector3(0, 1.0, 0), 0)
+      bot.isLocal = false
+      bot.id = 'bot-rev-escape'
+      const pilot = createGroundPilot(bot, terrain)
+      const mind = new Mind(bot, terrain, pilot, { seed: 'rev-escape' })
+      registerAnimals([
+        { x: 0, y: 0, z: -4.2, radius: 0.78, buffer: 5.4, id: 'sierra-deer:a', label: 'mule deer' },
+      ])
+
+      let maxReverseSpeed = 0
+      let minDist = Infinity
+      for (let i = 0; i < Math.round(4 / DT); i++) {
+        mind.step(DT, bot.input)
+        bot.fixedUpdate(DT)
+        world.step()
+        bot.postPhysics(DT)
+        const p = bot.body.translation()
+        const vel = bot.body.linvel()
+        const sp = Math.hypot(vel.x, vel.z)
+        const d = Math.hypot(p.x, p.z + 4.2)
+        if (d < 10 && sp > maxReverseSpeed) maxReverseSpeed = sp
+        if (d < minDist) minDist = d
+      }
+      expect(maxReverseSpeed, `Reverse escape inside 10 m must stay < 3.5 m/s (got ${maxReverseSpeed.toFixed(2)})`).toBeLessThan(3.5)
+      expect(bot.body.translation().z, 'Bot backed cleanly away from Deer A').toBeGreaterThan(1.0)
+
+      // Now bracket a fresh bot between Deer A ahead (z = -4.2) and Deer B directly behind (z = +4.2):
+      // it must hold calmly still rather than reversing into Deer B.
+      clearWildlifeProvidersForSubcase()
+      registerAnimals([
+        { x: 0, y: 0, z: -4.2, radius: 0.78, buffer: 5.4, id: 'sierra-deer:front', label: 'mule deer' },
+        { x: 0, y: 0, z: 4.2, radius: 0.78, buffer: 5.4, id: 'sierra-deer:back', label: 'mule deer' },
+      ])
+      const boxed = new MiraBuggy(game, terrain, new Vector3(0, 1.0, 0), 0)
+      boxed.isLocal = false
+      boxed.id = 'bot-boxed'
+      const boxedMind = new Mind(boxed, terrain, createGroundPilot(boxed, terrain), { seed: 'boxed-deer' })
+      let minBackDist = Infinity
+      for (let i = 0; i < Math.round(2.5 / DT); i++) {
+        boxedMind.step(DT, boxed.input)
+        boxed.fixedUpdate(DT)
+        world.step()
+        boxed.postPhysics(DT)
+        const p = boxed.body.translation()
+        const dBack = Math.hypot(p.x, p.z - 4.2)
+        if (dBack < minBackDist) minBackDist = dBack
+      }
+      expect(minBackDist, `Must not reverse into Deer B behind the bot (minBackDist=${minBackDist.toFixed(2)})`).toBeGreaterThan(3.8)
+    } finally {
+      world.free()
+    }
+  })
+
+  it('enforces #795 speed and stand-off etiquette on scripted control directives (StructurePlay/CavernHangout/etc.)', () => {
+    const world = createWorld(9.81)
+    try {
+      const terrain = flatTerrain(world)
+      const game = { world, scene: new Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
+      const player = new MiraBuggy(game, terrain, new Vector3(120, 1.0, 120), 0)
+      const bot = new MiraBuggy(game, terrain, new Vector3(0, 1.0, 0), 0)
+      const brain = new BotBrain(game, terrain, bot, player, 0)
+      brain.mind = new Mind(bot, terrain, createGroundPilot(bot, terrain), { seed: 'ctrl-wildlife' })
+
+      // Deer standing 14 m ahead (-Z) while a scripted control directive commands full forward throttle.
+      registerAnimals([
+        { x: 0, y: 0, z: -14, radius: 0.78, buffer: 5.4, id: 'sierra-deer:ctrl', label: 'mule deer' },
+      ])
+      brain.directive = {
+        kind: 'control',
+        step: (_dt, input) => { input.y = 1.0; input.brakes = false; return true },
+      }
+
+      let minDist = Infinity
+      let maxSpeedWithin10m = 0
+      for (let i = 0; i < Math.round(5 / DT); i++) {
+        brain.fixedUpdate(DT)
+        bot.fixedUpdate(DT)
+        world.step()
+        bot.postPhysics(DT)
+        const p = bot.body.translation()
+        const v = bot.body.linvel()
+        const sp = Math.hypot(v.x, v.z)
+        const d = Math.hypot(p.x, p.z + 14)
+        if (d < minDist) minDist = d
+        if (d <= 10.0 && sp > maxSpeedWithin10m) maxSpeedWithin10m = sp
+      }
+      expect(minDist, `Control directive must stop outside deer halo (minDist=${minDist.toFixed(2)} m)`).toBeGreaterThanOrEqual(5.4)
+      expect(maxSpeedWithin10m, `Control directive speed within 10 m must stay < 3.5 m/s (got ${maxSpeedWithin10m.toFixed(2)})`).toBeLessThan(3.5)
+    } finally {
+      world.free()
+    }
+  })
 })
 
 function clearWildlifeProvidersForSubcase() {
