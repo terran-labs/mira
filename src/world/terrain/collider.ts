@@ -104,8 +104,10 @@ export function createTerrainCollider(
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.create')
-    const sx = Math.round(centreX / data.cell)
-    const sz = Math.round(centreZ / data.cell)
+    const cx = Number.isFinite(centreX) ? centreX : 0
+    const cz = Number.isFinite(centreZ) ? centreZ : 0
+    const sx = Math.round(cx / data.cell)
+    const sz = Math.round(cz / data.cell)
     // `world.createCollider` synchronously copies `scratchCols` into Rapier WASM memory, but caches
     // `desc.shape` (which references `scratchCols`) on the JS Collider wrapper. Clear that cache so
     // `collider.shape` reconstructs cleanly from WASM and never aliases a later recenter's buffer.
@@ -274,6 +276,7 @@ function syncChunkWindow(
   centreX: number,
   centreZ: number,
 ): void {
+  if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return
   const { data, specs, active } = meta
   const period = data.resolution - 1
   const size = data.size
@@ -361,8 +364,10 @@ function syncChunkWindow(
  * and `recenterTerrainColliders` reuses canonical chunks via `setTranslation` across seam wraps.
  */
 export function createTerrainColliders(world: RAPIER.World, data: TerrainData, centreX = 0, centreZ = 0): RAPIER.Collider[] {
+  const cx = Number.isFinite(centreX) ? centreX : 0
+  const cz = Number.isFinite(centreZ) ? centreZ : 0
   const state = realHoleState(data)
-  if (!state) return [createTerrainCollider(world, data, centreX, centreZ)]
+  if (!state) return [createTerrainCollider(world, data, cx, cz)]
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.create')
@@ -370,7 +375,7 @@ export function createTerrainColliders(world: RAPIER.World, data: TerrainData, c
     const active = specs.map(() => new Map<number, RAPIER.Collider>())
     const out: RAPIER.Collider[] = []
     const meta: ChunkGridMeta = { data, specs, active }
-    syncChunkWindow(world, out, meta, centreX, centreZ)
+    syncChunkWindow(world, out, meta, cx, cz)
     chunkMetaCache.set(out, meta)
     return out
   } finally {
@@ -391,6 +396,7 @@ export function recenterTerrainColliders(
   centreX: number,
   centreZ: number,
 ): RAPIER.Collider[] {
+  if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return colliders
   const meta = chunkMetaCache.get(colliders)
   if (meta && meta.data === data) {
     syncChunkWindow(world, colliders, meta, centreX, centreZ)

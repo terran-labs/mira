@@ -591,18 +591,19 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material, holesFo
   return {
     group,
     heightAt(x, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
       const wx = x >= -halfSize && x < halfSize ? x : x - size * Math.floor(x * invSize + 0.5)
       const wz = z >= -halfSize && z < halfSize ? z : z - size * Math.floor(z * invSize + 0.5)
       const gx = (wx + halfSize) * invCell
       const gz = (wz + halfSize) * invCell
-      const cx = Math.min(perSide - 1, Math.floor(gx * invCells))
-      const cz = Math.min(perSide - 1, Math.floor(gz * invCells))
+      const cx = Math.max(0, Math.min(perSide - 1, Math.floor(gx * invCells)))
+      const cz = Math.max(0, Math.min(perSide - 1, Math.floor(gz * invCells)))
       const ch = chunks[cz * perSide + cx]
       const stride = Math.min(STRIDES[ch.level], cells)
       const invStride = stride === 1 ? 1 : stride === 2 ? 0.5 : stride === 4 ? 0.25 : 1 / stride
       const lx = gx - ch.x0, lz = gz - ch.z0
-      const ix = Math.min(cells - stride, Math.floor(lx * invStride) * stride)
-      const iz = Math.min(cells - stride, Math.floor(lz * invStride) * stride)
+      const ix = Math.max(0, Math.min(cells - stride, Math.floor(lx * invStride) * stride))
+      const iz = Math.max(0, Math.min(cells - stride, Math.floor(lz * invStride) * stride))
       const fx = (lx - ix) * invStride, fz = (lz - iz) * invStride
       if (stride === 1 && ch.detail) {
         const start = ch.detail.offsets[iz * cells + ix]
@@ -675,6 +676,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material, holesFo
         changed = true
       }
       const camX = camera.x, camY = camera.y, camZ = camera.z
+      if (!Number.isFinite(camX) || !Number.isFinite(camY) || !Number.isFinite(camZ)) return
       const hs = horizonState()
       const curved = hs.invR > 0
       const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
@@ -719,6 +721,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material, holesFo
       }
     },
     setLodDistances(near, far) {
+      if (!Number.isFinite(near) || !Number.isFinite(far)) return
       lodNear = Math.max(0, near)
       lodFar = Math.max(lodNear, far)
       invalidateLodCache()

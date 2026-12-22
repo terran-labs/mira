@@ -144,6 +144,7 @@ const NO_HIT = 1e9
 export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
   out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
   out.inside = 0; out.insideSurface = 0
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(reach) || !(reach > 0)) return false
   const size = sources.worldSize, halfSize = size * 0.5, invSize = size > 0 ? 1 / size : 0
   let best = reach
   // The visible containing body (#685): highest surface, then deepest, so the same body whatever the
@@ -474,6 +475,7 @@ class BankWindow {
    * window keeps the mode it was written in and rewrites itself whole when that changes.
    */
   update(sources: BankSources, x: number, z: number, local = false): number {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
     if (local !== this.local) { this.local = local; this.clear() }
     const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
     const known = Number.isFinite(this.ox) && Number.isFinite(this.oz)

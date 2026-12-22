@@ -1271,7 +1271,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
           if (clear <= 0) break
         }
       }
-      const dx = x - p.x
+      const dx = wrapDelta(x, p.x, worldSize)
       const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz
       if (d2 < 150 * 150) {
@@ -1408,7 +1408,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   if (offRing < SPAWN_BLEND_RADIUS && offRing > -SPAWN_BLEND_RADIUS) {
     for (let i = 0; i < L.spawns.length; i++) {
       const p = L.spawns[i]
-      const dx = x - p.x
+      const dx = wrapDelta(x, p.x, worldSize)
       const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz
       if (d2 < SPAWN_BLEND_RADIUS * SPAWN_BLEND_RADIUS) {

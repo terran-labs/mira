@@ -42,10 +42,13 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.ice')
+    const cx = Number.isFinite(centreX) ? centreX : 0
+    const cz = Number.isFinite(centreZ) ? centreZ : 0
+    const y = Number.isFinite(level) ? level : 0
     const extent = (data.resolution - 1 + 2 * COLLIDER_MARGIN) * data.cell
     return world.createCollider(
       RAPIER.ColliderDesc.cuboid(extent / 2, SLAB, extent / 2)
-        .setTranslation(centreX, level - SLAB, centreZ)
+        .setTranslation(cx, y - SLAB, cz)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
         .setFriction(SEA_ICE_FRICTION),
     )

@@ -228,6 +228,7 @@ export class Chimneys {
   }
 
   update(sites: readonly ThermalVent[], eye: { x: number; z: number }, sampler: HeightSampler, enabled: boolean) {
+    if (!Number.isFinite(eye.x) || !Number.isFinite(eye.z)) return
     const sitesChanged = sites !== this.lastSites
     if (!sitesChanged && enabled === this.lastEnabled) {
       if (!enabled) return

@@ -148,6 +148,7 @@ let lastGridInvCell = 0
 
 /** Bilinear read of a per-sample grid (roadDist, volcanic) at a world position, wrapped. */
 export function sampleGrid(data: TerrainData, grid: Float32Array, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
   const cell = data.cell
   if (cell !== lastGridCell) { lastGridCell = cell; lastGridInvCell = 1 / cell }
   const n = data.resolution, size = data.size
