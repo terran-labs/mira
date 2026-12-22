@@ -34,10 +34,10 @@ const steady = (page, ready, what) => page.waitForFunction(([ready]) => {
 const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1
 // On a phone an open panel's own X goes back to driving; with the list showing, Close panels does.
 async function closePanels(page) {
-  const x = page.locator('.world-inspector .wi-card.is-open > .wi-card-close')
+  const x = page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close')
   if (await x.count() && await x.first().isVisible()) await x.first().tap()
   else await page.locator('.panels-close').tap()
-  await page.locator('.world-inspector').waitFor({ state: 'hidden' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
 }
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -49,7 +49,7 @@ try {
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
   await page.waitForTimeout(800)
-  if (await page.locator('.world-inspector').isVisible()) await closePanels(page)
+  if (await page.locator('aside.world-inspector').isVisible()) await closePanels(page)
   const box = page.locator('.flash-counter')
   await box.waitFor({ state: 'visible' })
   const webgpu = await page.evaluate(() => window.mira.game.backend === 'webgpu')
@@ -59,7 +59,7 @@ try {
 
   // Open the panels: the box goes at once.
   await page.locator('.inspector-toggle').tap()
-  await page.locator('.world-inspector').waitFor({ state: 'visible' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
   assert.equal(await box.isVisible(), false, 'the box hides while the panels are open')
   const card = page.locator('.wi-card[data-section=performance]')
   await card.locator('.wi-head').tap()
@@ -88,7 +88,7 @@ try {
     await p.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 180000 })
     await p.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await p.waitForTimeout(800)
-    if (await p.locator('.world-inspector').isVisible()) await closePanels(p)
+    if (await p.locator('aside.world-inspector').isVisible()) await closePanels(p)
     await p.locator('.flash-counter').waitFor({ state: 'visible' })
     if (!await p.evaluate(() => !!(window.mira.game.frameProbe && window.mira.game.frameCanary))) { console.log(`${width}x${height}: skipped, WebGL 2`); await phone.close(); continue }
     await p.evaluate(() => {

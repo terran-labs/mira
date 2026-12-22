@@ -1,3 +1,4 @@
+// browser-checks: skip (standalone CLI tool requiring explicit <origin> and <output-dir> arguments)
 // Usage: node tests/ui/lobby-twin-routing.mjs <origin> <output-dir>
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'

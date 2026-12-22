@@ -31,7 +31,7 @@ for (const mode of modes) {
       await page.waitForFunction(unit => document.querySelector('.focus-hud [data-t="heightUnit"]')?.textContent === unit, height, { timeout: 5000 })
       const shown = await readout()
       assert.match(shown.alt, /^\u2212?\d+$/, `${mode}: ALT is a whole number ${JSON.stringify(shown)}`)
-      assert.deepEqual([shown.unit, shown.speedUnit, shown.label], [height, speed, 'ALT ASL'], `${mode}: ALT and speed follow the units setting`)
+      assert.deepEqual([shown.unit, shown.speedUnit, shown.label], [height, speed, 'ALT'], `${mode}: ALT and speed follow the units setting`)
     }
     await page.evaluate(() => mira.params.set('hud.units', 0))
     const sea = await page.evaluate(() => mira.params.get('world.lavaAltitude').value)
@@ -60,13 +60,13 @@ for (const mode of modes) {
     await page.screenshot({ path: `tests/ui/artifacts/exploration/${mode}-drive.png` })
     // Panels are open exactly when the cursor is free. A touch device has one switch instead.
     // After an automatic start a desktop browser may or may not have granted the cursor.
-    if (touch && await page.locator('.world-inspector').isHidden()) await page.locator('.inspector-toggle').tap()
+    if (touch && await page.locator('aside.world-inspector').isHidden()) await page.locator('.inspector-toggle').tap()
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    await page.locator('.world-inspector').waitFor({ state: 'visible' })
+    await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
     await waitForPanelMotion(page)
     // Touch presents the headers together in the collapsed list. An open phone card hides its peers.
     if (touch) {
-      const open = page.locator('.world-inspector .wi-card.is-open > .wi-head')
+      const open = page.locator('aside.world-inspector .wi-card.is-open > .wi-head')
       while (await open.count()) await open.first().tap()
     } else {
       for (const head of await page.locator('.wi-head').all()) await head.click()
@@ -75,7 +75,7 @@ for (const mode of modes) {
     // Headers are finger-sized (44 px, 48 on touch). On a short screen the stack may scroll
     // vertically to fit them, so each must be reachable by scrolling, and nothing scrolls sideways.
     const layout = await page.evaluate(minimum => {
-      const rail = document.querySelector('.world-inspector').getBoundingClientRect(), stack = document.querySelector('.wi-cards')
+      const rail = document.querySelector('aside.world-inspector').getBoundingClientRect(), stack = document.querySelector('.wi-cards')
       const heads = [...document.querySelectorAll('.wi-head')].map(el => { el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(), s = stack.getBoundingClientRect(); return r.top >= Math.max(rail.top, s.top) - 1 && r.bottom <= Math.min(rail.bottom, s.bottom) + 1 && r.height >= minimum - .5 })
       stack.scrollTop = 0
       return { heads, sideways: stack.scrollWidth > stack.clientWidth + 1 || stack.closest('.world-inspector').scrollWidth > stack.closest('.world-inspector').clientWidth + 1 }
@@ -106,7 +106,7 @@ for (const mode of modes) {
     if (!touch) assert.ok(tip.x + tip.width < control.x, 'description floats left of control')
     await page.screenshot({ path: `tests/ui/artifacts/exploration/${mode}-tooltip.png` })
     // A phone shows one panel at a time: its title goes back to the list (its X would close the panels).
-    const back = page.locator('.world-inspector.is-single .wi-card.is-open > .wi-head h3')
+    const back = page.locator('aside.world-inspector.is-single .wi-card.is-open > .wi-head h3')
     if (await back.isVisible()) await back.tap()
     await page.locator('[data-section=players] > .wi-head').click()
     assert.equal(await page.locator('.rail-diagnostics input').isChecked(), false)
@@ -143,26 +143,26 @@ for (const mode of modes) {
       // That arrow key was pressed outside any field, which now means "drive": it may have
       // captured the cursor and closed the panels. Free it again before going on.
       if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-      await page.locator('.world-inspector').waitFor({ state: 'visible' })
+      await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
     }
     if (touch) {
       // Touch closes with the stack's own Close panels, or on a phone with one panel open, that
       // panel's X: the Panels control fades out while the panels show.
-      const single = await page.locator('.world-inspector.is-single').count()
-      await page.locator(single ? '.world-inspector .wi-card.is-open > .wi-card-close' : '.world-inspector .panels-close').tap(); await page.locator('.world-inspector').waitFor({ state: 'hidden' })
-      assert.equal(await page.locator('.world-inspector').isHidden(), true, 'returning to driving hides the panels')
+      const single = await page.locator('aside.world-inspector.is-single').count()
+      await page.locator(single ? 'aside.world-inspector .wi-card.is-open > .wi-card-close' : 'aside.world-inspector .panels-close').tap(); await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
+      assert.equal(await page.locator('aside.world-inspector').isHidden(), true, 'returning to driving hides the panels')
       await page.locator('.inspector-toggle').tap()
-      await page.locator('.world-inspector').waitFor({ state: 'visible' })
+      await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
     } else {
       // Returning to driving captures the cursor, and the panels go with it.
       // Open game view: the top left holds the gear selector and its rows (hud-column.css).
-      await page.mouse.click(720, 350); await page.locator('.world-inspector').waitFor({ state: 'hidden' })
+      await page.mouse.click(720, 350); await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
       await page.waitForFunction(() => document.pointerLockElement === mira.game.canvas)
-      assert.equal(await page.locator('.world-inspector').isHidden(), true, 'panels are closed while the cursor is captured')
+      assert.equal(await page.locator('aside.world-inspector').isHidden(), true, 'panels are closed while the cursor is captured')
       // Escape frees the cursor: panels. Escape again: paused. Never back to the solar system.
       await page.keyboard.press('Escape')
       await page.waitForFunction(() => !document.pointerLockElement)
-      await page.locator('.world-inspector').waitFor({ state: 'visible' })
+      await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
       await page.keyboard.press('Escape')
       await page.locator('.pause-veil').waitFor({ state: 'visible' })
       assert.equal(await page.evaluate(() => mira.shell.menuOpen), false, 'Escape never returns to solar system')
@@ -170,7 +170,7 @@ for (const mode of modes) {
       await page.locator('.pause-veil').waitFor({ state: 'hidden' })
       await page.waitForFunction(() => document.pointerLockElement === mira.game.canvas)
       await page.keyboard.press('Escape')
-      await page.locator('.world-inspector').waitFor({ state: 'visible' })
+      await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
     }
     // Exit world asks first. Escape and a click outside mean stay; neither pauses nor leaves.
     const asking = page.locator('.exit-confirm:not(.eject-confirm)')

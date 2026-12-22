@@ -29,16 +29,16 @@ try {
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 180000 })
     // Daydream (the idle autopilot) closes the panels; this check sits still between steps.
     await page.evaluate(() => { window.mira.params.set('daydream.seconds', 0, 'local'); window.mira.params.set('bots.count', 3) })
-    const rail = page.locator('.world-inspector')
-    const settled = () => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 }).then(() => page.waitForTimeout(250))
+    const rail = page.locator('aside.world-inspector')
+    const settled = () => page.waitForFunction(() => !document.querySelector('aside.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 }).then(() => page.waitForTimeout(250))
     const openPanels = async () => { if (!(await rail.isVisible())) await page.locator('.inspector-toggle').tap(); await rail.waitFor({ state: 'visible' }); await settled() }
     await openPanels()
 
     // ---- The list ----
-    const close = page.locator('.world-inspector > .panels-close')
+    const close = page.locator('aside.world-inspector > .panels-close')
     const look = await page.evaluate(() => {
-      const el = document.querySelector('.world-inspector > .panels-close'), s = getComputedStyle(el), box = el.getBoundingClientRect()
-      const cards = [...document.querySelectorAll('.wi-cards > .wi-card')].filter(c => !c.hidden), last = cards.at(-1).getBoundingClientRect(), rail = document.querySelector('.world-inspector').getBoundingClientRect()
+      const el = document.querySelector('aside.world-inspector > .panels-close'), s = getComputedStyle(el), box = el.getBoundingClientRect()
+      const cards = [...document.querySelectorAll('.wi-cards > .wi-card')].filter(c => !c.hidden), last = cards.at(-1).getBoundingClientRect(), rail = document.querySelector('aside.world-inspector').getBoundingClientRect()
       return { background: s.backgroundColor, image: s.backgroundImage, backdrop: s.backdropFilter || s.webkitBackdropFilter || 'none', writing: s.writingMode, box: box.toJSON(), lastBottom: last.bottom, railLeft: rail.left, railRight: rail.right, firstTop: cards[0].getBoundingClientRect().top }
     })
     // At rest every row draws at full strength across its whole height, the last included: no

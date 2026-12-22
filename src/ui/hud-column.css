@@ -362,8 +362,8 @@
   text-shadow: var(--col-text-under);
   transition: opacity .16s ease;
 }
-/* No Chat row: the stack follows the last accessory. */
-.mira-shell > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
+/* No Chat row (desktop): the stack follows the last accessory; touch uses --help-top below. */
+.mira-shell:not(.has-touch) > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
 /* Cursor captured: follow the drum and any live-gauge accessory row that stays visible (#773). */
 :root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] { top: calc(var(--col-acc-top, 96px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px))); }
 .hud-help[hidden] { display: none; }
@@ -396,9 +396,12 @@
    rows, as the jet's first-use list is tapped away. Mirrored with the drum for left-handed play.
    Hidden while the panels are open, which cover or share the drum's corner. */
 .mira-shell.has-touch .hud-help { top: var(--help-top, calc(var(--gear-bottom, 84px) + 10px)); grid-auto-rows: 24px; min-width: 0; }
-/* An upright phone in a match: the match HUD takes the band under the drum, so the stack waits,
-   as the control tips do (Shell.updateTips); FLIP and the pulsing ZORB still show in the grid. */
-@media (orientation: portrait) { .mira-shell.has-touch.has-match .hud-help { display: none; } }
+/* An upright phone in a match or with control tips open: those take the sky band under the drum,
+   so the stack waits (FLIP and pulsing ZORB still show in the thumb grid). */
+@media (orientation: portrait) {
+  .mira-shell.has-touch.has-match .hud-help,
+  .mira-shell.has-touch:has(> .spawn-help.is-tips:not([hidden])) .hud-help { display: none; }
+}
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help { left: auto; right: calc(var(--edge-right, 16px) - var(--col-spine, 4px)); padding: 0 var(--col-inset, 24px) 0 0; }
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: auto; right: calc(var(--col-spine, 4px) - 3px - var(--col-inset, 24px)); }
 .mira-shell.has-touch.is-panels .hud-help { display: none; }

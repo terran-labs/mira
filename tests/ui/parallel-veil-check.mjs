@@ -1,3 +1,4 @@
+// browser-checks: skip (standalone check requiring a built bundle on a local wrangler dev port)
 // The room-move veil (index.html html[data-room-move], src/ui/parallelUniverse.ts) at the hit-test
 // level. Written by the independent reviewer of fix/full-room-notice (crowd-launch,
 // tools/parallel-veil-check.mjs, 25 November 2026), which verified both controls; brought onto the
