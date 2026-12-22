@@ -1401,5 +1401,20 @@ export class Minimap {
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)
   }
-  dispose(): void { this.stopWatchingLayers(); this.unsubscribe?.(); this.resize?.disconnect(); this.unwatchRatio?.(); this.element.remove() }
+  dispose(): void {
+    this.stopWatchingLayers()
+    this.unsubscribe?.()
+    this.resize?.disconnect()
+    this.unwatchRatio?.()
+    for (const sprite of this.shadows.values()) sprite.width = sprite.height = 0
+    for (const sprite of this.glows.values()) sprite.width = sprite.height = 0
+    for (const sprite of this.auras.values()) sprite.width = sprite.height = 0
+    this.shadows.clear(); this.glows.clear(); this.auras.clear()
+    this.canvas.width = this.canvas.height = 0
+    this.marks.width = this.marks.height = 0
+    this.base.width = this.base.height = 0
+    this.canvasCtx = this.marksCtx = null
+    this.slots.length = 0; this.count = 0; this.self = undefined
+    this.element.remove()
+  }
 }

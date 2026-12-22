@@ -369,6 +369,8 @@ export class Inspector {
   /** Card height animations in flight. A new toggle starts from wherever these have got to. */
   private readonly moving = new Map<HTMLElement, Animation>()
   private readonly contentWatch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.queueFit(null)) : null
+  private fitFrame = 0
+  private revealFrame = 0
   /** Refit when anything directly inside a card's body changes size. */
   private watchContent(card: HTMLElement): void {
     const body = card.querySelector(':scope > .wi-body')
@@ -1890,9 +1892,15 @@ export class Inspector {
     if (card?.classList.contains('is-open')) this.queueFit(card)
   }
   private queueFit(keep: HTMLElement | null): void {
-    if (this.fitQueued) return
+    if (this.fitQueued || this.abort.signal.aborted) return
     this.fitQueued = true
-    requestAnimationFrame(() => { this.fitQueued = false; if (this.moving.size) { this.queueFit(keep); return } this.reflow(() => this.fit(keep)) })
+    this.fitFrame = requestAnimationFrame(() => {
+      this.fitFrame = 0
+      this.fitQueued = false
+      if (this.abort.signal.aborted) return
+      if (this.moving.size) { this.queueFit(keep); return }
+      this.reflow(() => this.fit(keep))
+    })
   }
   /**
    * A card the player is using, which is never the one closed (also: one holding an unsent draft,
@@ -1967,16 +1975,23 @@ export class Inspector {
    * otherwise its header at the top of the stack.
    */
   private revealAfterMotion(card: HTMLElement): void {
+    if (this.abort.signal.aborted) return
     const stack = this.element.querySelector<HTMLElement>('.wi-cards')!
     // The player scrolling or touching the stack meanwhile wins: no yank back afterwards.
     let moved = false
     const stop = new AbortController(), mark = () => { moved = true }
+    const cancelReveal = () => stop.abort()
+    this.abort.signal.addEventListener('abort', cancelReveal, { once: true, signal: stop.signal })
     for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) stack.addEventListener(type, mark, { signal: stop.signal, passive: true })
     let before = stack.scrollTop
-    requestAnimationFrame(() => {
+    if (this.revealFrame) cancelAnimationFrame(this.revealFrame)
+    this.revealFrame = requestAnimationFrame(() => {
+      this.revealFrame = 0
+      if (this.abort.signal.aborted) { stop.abort(); return }
       before = stack.scrollTop
       void Promise.all([...this.moving.values()].map(motion => motion.finished.catch(() => undefined))).then(() => {
         stop.abort()
+        if (this.abort.signal.aborted) return
         // Any other scroll is the player's, except the browser clamping it as cards above close.
         const delta = stack.scrollTop - before, clamped = delta < 0 && stack.scrollTop >= stack.scrollHeight - stack.clientHeight - 1
         if (moved || Math.abs(delta) > 2 && !clamped) return
@@ -2153,5 +2168,15 @@ export class Inspector {
     }
     return res.line
   }
-  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear(); this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector') }
+  dispose(): void {
+    if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 }
+    if (this.fitFrame) { cancelAnimationFrame(this.fitFrame); this.fitFrame = 0 }
+    if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
+    this.fitQueued = false
+    this.contentWatch?.disconnect()
+    this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
+    clearTimeout(this.armed); clearTimeout(this.tooltipTimer)
+    for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear()
+    this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector')
+  }
 }
