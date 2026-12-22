@@ -33,10 +33,10 @@ import { rigidCurve } from '../../shared/previewParams'
 
 /** Express a camera arm in the target tangent frame as a ground arc and radial altitude. */
 export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, radius: number): void {
-  if (!Number.isFinite(radius)) return
+  if (!Number.isFinite(radius) || !Number.isFinite(eye.x + eye.y + eye.z + target.x + target.z)) return
   const dx = eye.x - target.x, dz = eye.z - target.z
   const distSq = dx * dx + dz * dz
-  if (!distSq) return
+  if (!Number.isFinite(distSq) || !distSq) return
   const radial = radius + eye.y
   const rSq = radial * radial
   let scale: number
@@ -314,7 +314,7 @@ export function castCeilingClearance(
   maxProbe: number,
   excludeBody?: RAPIER.RigidBody,
 ): number {
-  if (!world || typeof world.castRay !== 'function' || !(maxProbe > 0)) return Infinity
+  if (!world || typeof world.castRay !== 'function' || !Number.isFinite(x + y + z + maxProbe) || !(maxProbe > 0)) return Infinity
   const hit = castTerrainRay(world, x, y, z, 0, 1, 0, maxProbe, false, excludeBody, NOT_HEIGHTFIELD)
   if (!hit || !(hit.timeOfImpact > 1e-4)) return Infinity
   return hit.timeOfImpact
@@ -351,7 +351,7 @@ export function clipCameraSmart(
   result.hitDist = fullDist
   result.narrow = false
   result.clipped = clipCameraAgainstWorld(world, pivot, desired, margin, out, excludeBody)
-  if (!result.clipped || fullDist < 1e-3) return result
+  if (!result.clipped || !Number.isFinite(fullDist) || fullDist < 1e-3) return result
   const hx = out.x - pivot.x, hy = out.y - pivot.y, hz = out.z - pivot.z
   const hitDist = Math.sqrt(hx * hx + hy * hy + hz * hz)
   result.hitDist = hitDist
@@ -402,7 +402,7 @@ export function clipCameraAgainstWorld(
   const dy = desired.y - pivot.y
   const dz = desired.z - pivot.z
   const distSq = dx * dx + dy * dy + dz * dz
-  if (distSq < 1e-6) return false
+  if (!Number.isFinite(distSq) || distSq < 1e-6) return false
   const dist = Math.sqrt(distSq)
   const invDist = 1 / dist
   // Up to 0.45 m for the lens itself, more for the early probe that eases the arm in (#713).
@@ -953,6 +953,9 @@ export class ChaseCamera implements System {
   private lastMouseLook = -Infinity
   private dragging = false
   private scopeHeld = false
+  private snapped = false
+  private lastTeleportVehicle: CameraVehicle | null = null
+  private lastTeleportSeq = 0
   private hiddenTarget: THREE.Object3D | null = null
   private hiddenVersion = 0
   /**
@@ -1065,7 +1068,7 @@ export class ChaseCamera implements System {
   /** Snap camera orientation immediately behind a new target rotation (e.g. short portal transit, #37). */
   snapBehind(rotation?: THREE.Quaternion): void {
     const q = rotation ?? this.target?.quaternion
-    if (!q) return
+    if (!q || !Number.isFinite(q.x + q.y + q.z + q.w)) return
     this.direction.set(-2 * (q.x * q.z + q.w * q.y), -2 * (q.y * q.z - q.w * q.x), -(1 - 2 * (q.x * q.x + q.y * q.y)))
     this.yaw = Math.atan2(-this.direction.x, -this.direction.z)
     this.pitch = 0
@@ -1074,11 +1077,27 @@ export class ChaseCamera implements System {
     this.shownRoll = 0
     this.lastRotPitch = NaN
     this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0, 'YXZ'))
+    const vehicle = this.vehicle?.object === this.target ? this.vehicle : null
+    const lv = vehicle?.body?.isValid?.() ? vehicle.body.linvel() : null
+    if (lv && Number.isFinite(lv.x + lv.y + lv.z)) this.steady.set(lv.x, lv.y, lv.z)
+    else this.steady.set(0, 0, 0)
     this.pivotY = NaN
     this.lift = 0
+    this.arm = 1
+    this.armRate[0] = 0
+    this.backingFor = 0
     this.narrowHoldTime = 0
     this.turn[0] = this.turn[1] = 0
+    this.lastAheadYaw = this.shownYaw
+    this.lastAheadPitch = this.shownPitch
+    this.yawRate = 0
+    this.pitchRate = 0
     this.lastManual = -Infinity
+    this.blend = null
+    if (this.directed) { this.directed = false; this.cinematic = null }
+    this.snapped = true
+    this.lastTeleportVehicle = vehicle
+    this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
     if (this.target) this.previousPosition.copy(this.target.position)
   }
 
@@ -1430,8 +1449,9 @@ export class ChaseCamera implements System {
     // A pose set from outside (the descent into a world, the lobby's tour) outranks the
     // director: it takes none of those frames and starts no shot under them.
     const free = !this.cinematic || this.directed
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
     const wanted = free && this.director.active && camDaydreamShots.value && vehicle?.body.isValid()
-      && this.director.update(clamp(dt, 0, 0.25), vehicle.object.position, vehicle.body.linvel(), this.terrain, this.shotPosition, this.shotTarget)
+      && this.director.update(safeDt, vehicle.object.position, vehicle.body.linvel(), this.terrain, this.shotPosition, this.shotTarget)
     if (wanted) { this.writeCinematicPose(this.shotPosition, this.shotTarget); this.directed = true }
     else if (this.directed) {
       this.directed = false
@@ -1539,6 +1559,7 @@ export class ChaseCamera implements System {
 
   /** Follow the target across the seam of a wrapping world: move everything by a whole tile. */
   shift(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || (!dx && !dz)) return
     this.previousPosition.x += dx; this.previousPosition.z += dz
     this.pivot.x += dx; this.pivot.z += dz
     this.desired.x += dx; this.desired.z += dz
@@ -1559,16 +1580,17 @@ export class ChaseCamera implements System {
   }
 
   update(dt: number): void {
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
     const camera = this.game.camera, before = this.blend
     if (this.livePhoto.active) {
-      this.elapsed += clamp(dt, 0, 0.25)
-      this.livePhoto.step(dt, this.terrain, camClearance.value, this.target?.position, this.game.world)
+      this.elapsed += safeDt
+      this.livePhoto.step(safeDt, this.terrain, camClearance.value, this.target?.position, this.game.world)
       this.livePhoto.applyTo(camera, camClearance.value)
       return
     }
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
-    this.follow(dt)
+    this.follow(safeDt)
     const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
       normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !input?.suspended && !input?.typing
@@ -1592,7 +1614,7 @@ export class ChaseCamera implements System {
     } else {
       blend.own = { position: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov }
     }
-    blend.time += clamp(dt, 0, 0.25)
+    blend.time += safeDt
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
     camera.position.lerpVectors(blend.from, blend.own.position, w)
     // A straight line between two clear points can still cut a hill: keep the floor.
@@ -1603,11 +1625,12 @@ export class ChaseCamera implements System {
   }
   private follow(dt: number): void {
     this.pausedFramingActive = false
+    dt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
     // The round mapping is refreshed after this by terrain.afterCamera() (wired in main.ts),
     // so the world is bent about this frame's camera, not the last one's.
     this.direct(dt)
     if (this.cinematic) {
-      const camera = this.game.camera, c = this.cinematic, k = ease(clamp(dt, 0, 0.25), 2)
+      const camera = this.game.camera, c = this.cinematic, k = ease(dt, 2)
       this.restoreVisibility()
       // Keep the shot above the ground even if the script asks for a point inside a hill.
       const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + camClearance.value + 1)
@@ -1623,8 +1646,18 @@ export class ChaseCamera implements System {
     }
     const target = this.target
     if (!target) { this.restoreVisibility(); return }
-    dt = clamp(dt, 0, 0.25); this.elapsed += dt
+    this.elapsed += dt
     const camera = this.game.camera, vehicle = this.vehicle?.object === target ? this.vehicle : null
+    const snapped = this.snapped
+    this.snapped = false
+    let teleportSeqChanged = false
+    if (vehicle !== this.lastTeleportVehicle) {
+      this.lastTeleportVehicle = vehicle
+      this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
+    } else if (vehicle && (vehicle.teleportSeq ?? 0) !== this.lastTeleportSeq) {
+      teleportSeqChanged = true
+      this.lastTeleportSeq = vehicle.teleportSeq ?? 0
+    }
     const displacementSq = target.position.distanceToSquared(this.previousPosition)
     // A new target where the last one was is the same player in another vehicle (a switch puts
     // the new one exactly there, swap.ts swapPlacement): a handover. The view carries on as it
@@ -1633,8 +1666,12 @@ export class ChaseCamera implements System {
     // far away (a respawn), is a teleport and starts again behind it.
     const handover = target !== this.previousTarget && this.previousTarget !== null && displacementSq <= HANDOVER_METRES * HANDOVER_METRES
     const maxNonVehDist = !vehicle && dt > 0 ? 200 * dt : Infinity
-    const reset = (target !== this.previousTarget && !handover) || displacementSq > 2500 || (!vehicle && dt > 0 && displacementSq > maxNonVehDist * maxNonVehDist)
+    const sameTargetTeleport = target === this.previousTarget && (displacementSq > 2500 || teleportSeqChanged)
+    const reset = (target !== this.previousTarget && !handover) || displacementSq > 2500 || teleportSeqChanged || (!vehicle && dt > 0 && displacementSq > maxNonVehDist * maxNonVehDist)
+    const skipHistory = reset || snapped
+    if (sameTargetTeleport) this.blend = null
     this.velocity.copy(vehicle?.body.linvel() ?? this.direction.copy(target.position).sub(this.previousPosition).multiplyScalar(dt > 0 ? 1 / dt : 0))
+    if (!Number.isFinite(this.velocity.x + this.velocity.y + this.velocity.z)) this.velocity.set(0, 0, 0)
     if (reset) {
       const tq = target.quaternion
       this.direction.set(-2 * (tq.x * tq.z + tq.w * tq.y), -2 * (tq.y * tq.z - tq.w * tq.x), -(1 - 2 * (tq.x * tq.x + tq.y * tq.y)))
@@ -1646,8 +1683,11 @@ export class ChaseCamera implements System {
     // Aim by a steadier velocity than the body's own: a wheel over a rock kicks the true one
     // about, and the view should not twitch with it. At walking pace the car's own nose is
     // a better guide than a velocity that is mostly noise.
-    if (reset) { this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0 }
-    else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
+    if (reset) {
+      this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.backingFor = 0
+      this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0
+      this.yawRate = 0; this.pitchRate = 0; this.armRate[0] = 0
+    } else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
     camera.userData.firstPerson = first
@@ -1863,7 +1903,7 @@ export class ChaseCamera implements System {
       }
       // The lens can swing sideways while the car barely moves. Anticipate the
       // clearance ring along the lens path as well as the arm along the car path.
-      if (!reset && dt > 0 && mode === CAMERA_MODE.orbit) {
+      if (!skipHistory && dt > 0 && mode === CAMERA_MODE.orbit) {
         const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
         // Limit extrapolation to one arm length on abrupt changes of view or zoom.
         const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
@@ -1883,7 +1923,7 @@ export class ChaseCamera implements System {
         }
         wanted = Math.max(wanted, Math.min(swingCap, ground + clearance - this.desired.y))
       }
-      if (reset) this.lift = wanted
+      if (skipHistory) this.lift = wanted
       else if (this.lift !== wanted) this.lift = THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? (unified ? 10 : 12) : (unified ? 2 : 1.5)))
       this.desired.y += this.lift
     }
@@ -1935,12 +1975,18 @@ export class ChaseCamera implements System {
       const full = this.pivot.distanceTo(this.desired), ratio = full > 1e-3 ? camera.position.distanceTo(this.pivot) / full : 1
       // Where the orbit and the vehicle are taking the arm (#713): a wall that the arm is about to
       // swing into starts drawing it in now, so it is in by the time the wall arrives.
-      const ahead = reset || !(camRockHold.value > 0) ? 1 : this.rockAhead(dt, distance, vehicle)
+      if (skipHistory) {
+        this.lastAheadYaw = this.shownYaw
+        this.lastAheadPitch = this.shownPitch
+        this.yawRate = 0
+        this.pitchRate = 0
+      }
+      const ahead = skipHistory || !(camRockHold.value > 0) ? 1 : this.rockAhead(dt, distance, vehicle)
       const rockNear = rockShare < 1 || ahead < 1
       // With no rock near this is exactly the camera before #713.
       const targetArm = rockNear ? Math.min(1, ratio, ratio * rockShare, ahead) : Math.min(1, ratio)
       this.rockTrace[0] = ahead; this.rockTrace[1] = ratio; this.rockTrace[2] = rockShare
-      if (reset) {
+      if (skipHistory) {
         this.arm = targetArm
         this.narrowHoldTime = 0
         this.armRate[0] = 0
