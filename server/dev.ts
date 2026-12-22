@@ -108,9 +108,20 @@ const http = createServer((req, res) => {
     res.end(JSON.stringify({ ...registry.presence(now), population: population.snapshot(now) }))
     return
   }
+  if (path === '/ws') {
+    if (!allowedDevOrigin(req.headers.origin)) { req.resume(); res.writeHead(403); res.end('forbidden origin'); return }
+    req.resume()
+    res.writeHead(426, { 'content-type': 'text/plain' })
+    res.end('expected a websocket')
+    return
+  }
   // The Worker's analytics reports (/e). A dev server records none: take them and say nothing,
   // so a page's report on leaving is not a 404 in the browser's console.
-  if (path === '/e') { req.resume(); res.writeHead(204); res.end(); return }
+  if (path === '/e') {
+    req.resume()
+    if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end('POST only'); return }
+    res.writeHead(204); res.end(); return
+  }
   // The same answer the Worker gives at /status: counts only (held places are not connected).
   if ((req.url ?? '').split('?')[0] === '/status') {
     const live = [...rooms.values()].map((r) => r.playerCount - r.heldCount).filter((n) => n > 0)
@@ -137,14 +148,15 @@ function allowedDevOrigin(origin: string | undefined): boolean {
 }
 
 async function publicSearchRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (!allowedDevOrigin(req.headers.origin)) { res.writeHead(403); res.end(); return }
-  if (!allowPublicSearch(req.headers['x-mira-search-key'])) { res.writeHead(429); res.end(); return }
+  if (!allowedDevOrigin(req.headers.origin)) { req.resume(); res.writeHead(403); res.end(); return }
+  if (!allowPublicSearch(req.headers['x-mira-search-key'])) { req.resume(); res.writeHead(429); res.end(); return }
+  if (Number(req.headers['content-length'] ?? 0) > PUBLIC_SEARCH_BODY_MAX) { req.resume(); res.writeHead(400, { connection: 'close' }); res.end(); return }
   const chunks: Buffer[] = []
   let size = 0
   for await (const data of req) {
     const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
     size += chunk.byteLength
-    if (size > PUBLIC_SEARCH_BODY_MAX) { res.writeHead(400); res.end(); return }
+    if (size > PUBLIC_SEARCH_BODY_MAX) { req.resume(); res.writeHead(400, { connection: 'close' }); res.end(); return }
     chunks.push(chunk)
   }
   const query = readSearchQuery(Buffer.concat(chunks).toString('utf8'))
@@ -169,14 +181,15 @@ async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): P
     send(world ? 200 : 404, world)
     return
   }
-  if (req.method !== 'POST') { res.writeHead(405, { allow: 'GET, POST' }); res.end(); return }
-  if (!allowedDevOrigin(req.headers.origin)) { res.writeHead(403); res.end(); return }
+  if (req.method !== 'POST') { req.resume(); res.writeHead(405, { allow: 'GET, POST' }); res.end(); return }
+  if (!allowedDevOrigin(req.headers.origin)) { req.resume(); res.writeHead(403); res.end(); return }
+  if (Number(req.headers['content-length'] ?? 0) > 512) { req.resume(); res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }); res.end(JSON.stringify({ code: 'invalid-proposal' })); return }
   const chunks: Buffer[] = []
   let size = 0
   for await (const data of req) {
     const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
     size += chunk.byteLength
-    if (size > 512) { send(400, { code: 'invalid-proposal' }); return }
+    if (size > 512) { req.resume(); res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }); res.end(JSON.stringify({ code: 'invalid-proposal' })); return }
     chunks.push(chunk)
   }
   let body: unknown
