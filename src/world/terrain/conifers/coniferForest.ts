@@ -429,6 +429,10 @@ export class ConiferForest {
       for (const mesh of list) mesh.dispose()
       list.length = 0
     }
+    this.cells.clear()
+    this.wanted.clear()
+    this.slots.clear()
+    this.keep.clear()
     this.unbake()
     this.group.removeFromParent()
   }

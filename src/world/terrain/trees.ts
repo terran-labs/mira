@@ -1396,6 +1396,7 @@ export class Trees implements System {
     if (this.disposed) return
     this.disposed = true
     this.clear()
+    this.chains.clear()
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()

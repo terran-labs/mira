@@ -66,6 +66,7 @@ export interface DeviceLossRecord {
 export class LossRecorder {
   private readonly events: { t: number; what: string }[] = []
   private readonly counts = { encoders: 0, finished: 0, submitted: 0 }
+  private readonly listeners = new AbortController()
   private counting = false
   private liveBytes: number | null = null
   /** The record written by an earlier page in this tab, read once at start. */
@@ -77,16 +78,22 @@ export class LossRecorder {
     this.watchRenderer()
     this.watchDevice(trace)
     if (typeof window !== 'undefined') {
+      const { signal } = this.listeners
       const note = (what: string) => () => this.note(what)
-      window.addEventListener('resize', () => this.note(`resize ${innerWidth}x${innerHeight}`))
-      document.addEventListener('visibilitychange', () => this.note(`page ${document.visibilityState}`))
-      window.addEventListener('pagehide', note('pagehide'))
-      window.addEventListener('pageshow', note('pageshow'))
+      window.addEventListener('resize', () => this.note(`resize ${innerWidth}x${innerHeight}`), { signal })
+      document.addEventListener('visibilitychange', () => this.note(`page ${document.visibilityState}`), { signal })
+      window.addEventListener('pagehide', note('pagehide'), { signal })
+      window.addEventListener('pageshow', note('pageshow'), { signal })
       window.addEventListener('mira:quality', event => {
         const d = (event as CustomEvent<{ level?: number; rung?: number; reason?: string }>).detail
         this.note(`quality level ${d?.level} rung ${d?.rung}${d?.reason ? ` (${d.reason})` : ''}`)
-      })
+      }, { signal })
     }
+  }
+
+  /** Detach window and document listeners registered by this recorder. */
+  dispose(): void {
+    this.listeners.abort()
   }
 
   /** Something worth knowing if the device is lost within the next seconds. */

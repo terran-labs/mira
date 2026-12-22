@@ -665,6 +665,11 @@ export class HostRescue {
     this.rescues.clear()
     for (const id of this.quiet.keys()) { const brain = this.brain(id); if (brain) brain.holdRecovery = false }
     this.quiet.clear()
+    this.tracks.clear()
+    this.count.clear()
+    this.troubleOf.clear()
+    this.askedAt.clear()
+    this.selfRescue.clear()
   }
 
   /**

@@ -97,6 +97,7 @@ export function buildSkyPlanetTile(baseId: string): Uint8Array | null {
   return out
 }
 
+const MAX_SKY_TILE_CACHE = 32
 const tileCache = new Map<string, Uint8Array | null>()
 
 export class SkyPlanetAtlas {
@@ -132,6 +133,10 @@ export class SkyPlanetAtlas {
       if (budget.remaining <= 0) return -1
       budget.remaining--
       tile = buildSkyPlanetTile(base)
+      if (tileCache.size >= MAX_SKY_TILE_CACHE) {
+        const oldest = tileCache.keys().next().value
+        if (oldest !== undefined) tileCache.delete(oldest)
+      }
       tileCache.set(base, tile)
     }
     if (!tile) return -1

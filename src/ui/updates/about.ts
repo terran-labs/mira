@@ -155,11 +155,20 @@ export function dayEntry(day: DayEntry): HTMLLIElement {
 
 /** Reuse each sheet while it shows the current release feed. */
 const renderedFeed = new WeakMap<HTMLElement, ReturnType<typeof loadFeedInfo>>()
+/** Per-host cleanup disconnecting Intersection/Resize/MutationObservers and pending rAF. */
+const hostCleanup = new WeakMap<HTMLElement, () => void>()
+
+/** Disconnect any active observers and pending rAF attached to an Updates list host. */
+export function disposeUpdatesHost(host: HTMLElement): void {
+  hostCleanup.get(host)?.()
+  hostCleanup.delete(host)
+}
 
 export async function fillUpdates(host: HTMLElement): Promise<void> {
   const request = loadFeedInfo()
   if (renderedFeed.get(host) === request) return
   renderedFeed.set(host, request)
+  disposeUpdatesHost(host)
   host.dataset.state = 'loading'
   host.replaceChildren(text('p', 'Loading recent updates…', 'updates-status'))
   let releases: Release[], older: string | null, days: DaySummaries, videos: WeeklyVideos
@@ -192,16 +201,21 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
   }
   const plan = planUpdates(releases, running)
   if (plan.empty) nodes.push(text('p', plan.empty, 'updates-status'))
-  else nodes.push(dayList(releases, older, running, days, videos))
+  else {
+    const built = dayList(releases, older, running, days, videos)
+    hostCleanup.set(host, built.dispose)
+    nodes.push(built.list)
+  }
   if (notice) notice.replaceChildren(...notes)
   host.replaceChildren(...nodes)
 }
 
 /** Append older days when the player reaches the end of the visible timeline. */
-function dayList(recent: Release[], olderFile: string | null, running: string | null, summaries: DaySummaries, videos: WeeklyVideos = {}): HTMLOListElement {
+function dayList(recent: Release[], olderFile: string | null, running: string | null, summaries: DaySummaries, videos: WeeklyVideos = {}): { list: HTMLOListElement; dispose: () => void } {
   const list = document.createElement('ol'); list.className = 'updates-days'
   const pager = new DayPager(recent, olderFile, running, summaries, videos)
   const shownWeeks = new Set<string>()
+  let disposed = false
   const appendDays = (target: DocumentFragment | HTMLElement, entries: readonly DayEntry[], beforeNode?: Element) => {
     const frag = document.createDocumentFragment()
     for (let i = 0; i < entries.length; i++) {
@@ -217,19 +231,22 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
   }
   appendDays(list, pager.days())
   const more = document.createElement('li'); more.className = 'updates-more'
+  const observer = new IntersectionObserver(entries => {
+    if (!disposed && entries.some(entry => entry.isIntersecting)) void advance()
+  }, { rootMargin: '240px' })
   const end = () => {
+    observer.disconnect()
     more.classList.add('is-end')
     more.replaceChildren(text('p', `First tracks in the dust. You found Mira’s first release, v${pager.first?.version}.`, 'updates-end'))
   }
-  const observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) void advance()
-  }, { rootMargin: '240px' })
   async function advance() {
+    if (disposed) return
     observer.unobserve(more)
     more.textContent = 'Loading older releases…'
     try {
       if (pager.needsOlder) {
         const history = await loadOlder(pager.older!)
+        if (disposed) return
         const previous = pager.days()
         pager.addOlder(history.releases, history.days, history.videos)
         // A recent file containing just one busy day shows it immediately. Complete that
@@ -248,11 +265,13 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
           item.replaceWith(dayEntry({ ...updated, expanded }))
         }
       }
+      if (disposed) return
       appendDays(list, pager.next(), more)
       more.textContent = ''
       if (pager.done) end()
       else observer.observe(more)
     } catch {
+      if (disposed) return
       const retry = houseButton('Retry older releases', 'updates-retry')
       retry.addEventListener('click', advance, { once: true })
       more.replaceChildren(retry)
@@ -261,8 +280,16 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
   if (pager.done) end()
   else observer.observe(more)
   list.append(more)
-  railFollows(list)
-  return list
+  const stopRail = railFollows(list)
+  return {
+    list,
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      observer.disconnect()
+      stopRail()
+    },
+  }
 }
 
 /**
@@ -270,15 +297,34 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
  * over Show more (the owner, 26 November 2026). Its solid length is measured, since days open,
  * close and arrive: --rail-solid is the last day's foot, from the top of the list.
  */
-function railFollows(list: HTMLOListElement): void {
+function railFollows(list: HTMLOListElement): () => void {
   let lastRail = ''
+  let resizeObs: ResizeObserver | undefined
+  let mutObs: MutationObserver | undefined
+  let frame = 0
+  const stop = () => {
+    if (frame) { cancelAnimationFrame(frame); frame = 0 }
+    resizeObs?.disconnect()
+    resizeObs = undefined
+    mutObs?.disconnect()
+    mutObs = undefined
+  }
   const measure = () => {
+    frame = 0
+    if (!list.isConnected && mutObs && list.parentElement === null) return
     const days = list.querySelectorAll<HTMLElement>(':scope > .update-day'), last = days[days.length - 1]
     if (!last) return
     const next = `${Math.round(last.offsetTop + last.offsetHeight)}px`
     if (next !== lastRail) { lastRail = next; list.style.setProperty('--rail-solid', next) }
   }
-  if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(list)
-  new MutationObserver(measure).observe(list, { childList: true })
-  requestAnimationFrame(measure)
+  if (typeof ResizeObserver === 'function') {
+    resizeObs = new ResizeObserver(measure)
+    resizeObs.observe(list)
+  }
+  if (typeof MutationObserver === 'function') {
+    mutObs = new MutationObserver(measure)
+    mutObs.observe(list, { childList: true })
+  }
+  if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(measure)
+  return stop
 }
