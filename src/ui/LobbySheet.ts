@@ -257,5 +257,12 @@ export class LobbySheet {
     this.fading.onfinish = done
   }
 
-  dispose(): void { cancelAnimationFrame(this.followRaf); this.followRaf = 0; this.abort.abort(); this.element.remove() }
+  dispose(): void {
+    this.shown = false
+    this.fading?.cancel(); this.fading = undefined
+    cancelAnimationFrame(this.followRaf); this.followRaf = 0
+    this.abort.abort()
+    if (this.element.open) this.element.close()
+    this.element.remove()
+  }
 }

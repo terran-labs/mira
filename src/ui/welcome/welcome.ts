@@ -187,6 +187,7 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
     if (!heading) return
     credits.open = true
     requestAnimationFrame(() => {
+      if (options.signal?.aborted) return
       if (options.where === 'lobby') {
         const inset = parseFloat(getComputedStyle(body).scrollPaddingTop) || 0
         body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top - inset
@@ -196,6 +197,7 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
   }
   if (options.where === 'play') {
     const openAnchor = () => {
+      if (options.signal?.aborted) return
       if (!['#TOS', '#licensing', '#credits'].includes(location.hash)) return
       const lobby = document.querySelector<HTMLButtonElement>('.lobby-about')
       if (lobby?.getClientRects().length) {

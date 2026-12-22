@@ -88,4 +88,11 @@ export class BanishedList {
       if (entry.el.textContent !== next) entry.el.textContent = next
     }
   }
+
+  dispose(): void {
+    clearInterval(this.timer)
+    this.timer = 0
+    this.timed = []
+    this.details.remove()
+  }
 }

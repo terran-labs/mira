@@ -149,6 +149,13 @@ export class EjectDialog {
     this.returnFocus = null
   }
 
+  dispose(): void {
+    this.close(false)
+    this.confirmFn = null
+    this.returnFocus = null
+    this.element.remove()
+  }
+
   private set(index: number): void {
     this.index = index
     const stop = BANISH_STOPS[index]
