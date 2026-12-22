@@ -5,6 +5,7 @@
 import { reportRescue } from '../core/rescueLog'
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -19,6 +20,7 @@ export class TagMarker implements System {
   local: Vehicle | null = null
   private readonly marker = new THREE.Group()
   private t = 0
+  private disposed = false
 
   constructor(private readonly game: Game) {
     const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 1.6, 0.15) })
@@ -42,20 +44,28 @@ export class TagMarker implements System {
   }
 
   update(dt: number): void {
-    this.t += dt
+    if (this.disposed) return
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.t += safeDt
     const v = this.target
     const show = Boolean(v) && v !== this.local
     if (!show) {
       if (this.marker.visible) this.marker.visible = false
       return
     }
-    if (!this.marker.visible) this.marker.visible = true
     const vp = v!.object.position
+    if (!Number.isFinite(vp.x) || !Number.isFinite(vp.y) || !Number.isFinite(vp.z)) {
+      if (this.marker.visible) this.marker.visible = false
+      return
+    }
+    if (!this.marker.visible) this.marker.visible = true
     this.marker.position.set(vp.x, vp.y + 3.2 + Math.sin(this.t * 3) * 0.25, vp.z)
     this.marker.rotation.y = this.t * 2
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     unregisterAcrossWater(this.marker)
     this.game.scene.remove(this.marker)
     for (const child of this.marker.children) {
@@ -65,6 +75,7 @@ export class TagMarker implements System {
         else child.material.dispose()
       }
     }
+    retire(this.marker)
   }
 }
 
@@ -103,6 +114,13 @@ export class BoundsGuard implements System {
     } else if (v.x * v.x + v.y * v.y + v.z * v.z > 250000) {
       _halvedVel.x = v.x * 0.5; _halvedVel.y = v.y * 0.5; _halvedVel.z = v.z * 0.5
       b.setLinvel(_halvedVel, true)
+    }
+    if (typeof b.angvel === 'function') {
+      const w = b.angvel()
+      if (!Number.isFinite(w.x) || !Number.isFinite(w.y) || !Number.isFinite(w.z)) {
+        _halvedVel.x = 0; _halvedVel.y = 0; _halvedVel.z = 0
+        b.setAngvel(_halvedVel, true)
+      }
     }
   }
 }

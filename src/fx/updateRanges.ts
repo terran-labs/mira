@@ -18,6 +18,7 @@ const LOOK_BACK = 8
 
 /** Mark `count` items from `start` of `attribute` for upload, joined to a recent range when they touch or overlap. */
 export function markRange(attribute: RangedAttribute, start: number, count: number): void {
+  if (!Number.isFinite(start) || !Number.isFinite(count) || start < 0 || count <= 0) return
   const ranges = attribute.updateRanges
   const end = start + count
   for (let k = ranges.length - 1, stop = Math.max(0, ranges.length - LOOK_BACK); k >= stop; k--) {
@@ -52,8 +53,12 @@ const sentBy = new WeakMap<object, Sent>()
  * Compared as bit patterns, so a NaN repeats and a negative zero does not. Returns whether it uploads.
  */
 export function uploadChanged(attribute: PrefixAttribute, count: number): boolean {
-  const len = count * attribute.itemSize, array = attribute.array
+  if (!Number.isFinite(count) || count <= 0 || !Number.isFinite(attribute.itemSize) || attribute.itemSize <= 0) return false
+  const array = attribute.array
   const words = array instanceof Float32Array || array instanceof Uint32Array || array instanceof Int32Array
+  const maxLen = words ? (array.byteLength >> 2) : ((array as { length?: number }).length ?? 0)
+  const len = Math.min(maxLen, Math.floor(count) * attribute.itemSize)
+  if (len <= 0) return false
   let sent = words ? sentBy.get(attribute) : undefined
   if (sent && sent.view.buffer !== array.buffer) sent = undefined
   if (sent && len <= sent.valid) {
