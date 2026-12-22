@@ -317,7 +317,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly trees: Trees
   private fireFlora?: ReturnType<typeof createFireFlora>
   private fireFloraMod?: typeof import('./fireFlora/FireFlora')
-  private fireFloraImport?: Promise<typeof import('./fireFlora/FireFlora')>
+  private fireFloraImport?: Promise<typeof import('./fireFlora/FireFlora') | undefined>
+  private fireFloraRetryAt = 0
   private readonly monument: Monument
   private readonly spaceBases: SpaceBaseSystem
   private readonly spawnPad: MaterializationPad
@@ -419,14 +420,22 @@ export class ProceduralTerrain implements Terrain {
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
       }, this.grottos.layout())
     }
-    const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora')> | undefined => {
+    const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
       if (this.fireFloraMod) return Promise.resolve(this.fireFloraMod)
       if (!this.fireFloraImport) {
-        this.fireFloraImport = import('./fireFlora/FireFlora').then(mod => {
+        if (performance.now() < this.fireFloraRetryAt) return undefined
+        const job = import('./fireFlora/FireFlora').then(mod => {
           this.fireFloraMod = mod
+          this.fireFloraRetryAt = 0
           return mod
+        }).catch(err => {
+          if (this.fireFloraImport === job) this.fireFloraImport = undefined
+          this.fireFloraRetryAt = performance.now() + 5000
+          console.warn('Fire flora module failed to load; will retry later', err)
+          return undefined
         })
+        this.fireFloraImport = job
       }
       return this.fireFloraImport
     }
@@ -440,12 +449,14 @@ export class ProceduralTerrain implements Terrain {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined) return
       if (this.fireFloraMod) { buildFireFlora(); return }
+      const job = prefetchFireFlora()
+      if (!job) return
       const data = this.data
       this.fireFlora = null
-      void prefetchFireFlora()?.then(() => {
+      void job.then(mod => {
         if (this.disposed || this.data !== data) return
-        if (game.isPreEntry?.()) { this.fireFlora = undefined; return }
         this.fireFlora = undefined
+        if (!mod || game.isPreEntry?.()) return
         buildFireFlora()
       })
     }
@@ -472,8 +483,8 @@ export class ProceduralTerrain implements Terrain {
         const data = this.data
         const modPromise = prefetchFireFlora()
         if (modPromise) {
-          await modPromise
-          if (this.disposed || this.data !== data) return
+          const mod = await modPromise
+          if (this.disposed || this.data !== data || !mod) return
           if (this.fireFlora === null) this.fireFlora = undefined
           buildFireFlora()
           await yieldFrame('Fire flora')

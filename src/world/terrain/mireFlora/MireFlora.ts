@@ -10,6 +10,7 @@ import type { createGrove, Site, Water } from './grove'
 export class MireFlora implements System {
   private ready = true
   private revision = 0
+  private retryAt = 0
   private grove?: ReturnType<typeof createGrove>
   private loading?: Promise<void>
 
@@ -43,6 +44,7 @@ export class MireFlora implements System {
   clear() {
     this.revision++
     this.ready = false
+    this.retryAt = 0
     this.loading = undefined
     this.grove?.dispose()
     this.grove = undefined
@@ -55,13 +57,21 @@ export class MireFlora implements System {
 
   private startLoad(): Promise<void> | undefined {
     if (!this.ready || !this.entered()) return this.loading
+    if (performance.now() < this.retryAt) return this.loading
     this.ready = false
     if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return undefined
     const revision = this.revision
     const task = import('./grove').then(({ createGrove }) => {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
+      this.retryAt = 0
       this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
+    }).catch(err => {
+      if (revision === this.revision) {
+        this.ready = true
+        this.retryAt = performance.now() + 5000
+      }
+      console.warn('Mire flora module failed to load; will retry later', err)
     })
     this.loading = task
     void task.finally(() => { if (this.loading === task) this.loading = undefined })
