@@ -166,7 +166,7 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
   await usable()
   const usableMs = Date.now() - started
   // Hold the graphics level: a slow headless browser would otherwise step it down and retire the galaxy.
-  await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
+  await page.evaluate(() => { window.mira.game.quality.setAuto(false); window.mira.game.quality.setLevel(2) })
   const g = () => page.evaluate(() => window.mira.shell.graphics)
   const world = () => page.evaluate(() => ({ planet: window.mira.planets.currentPlanet().id, seed: window.mira.params.get('world.seed').value }))
   const settle = id => page.waitForFunction(id => { const p = document.querySelector('.lobby-panels'); return p.dataset.activePanel === id && p.dataset.busy === 'false' }, id, { timeout: 30000 })
@@ -213,7 +213,11 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
   const starFrames = (await page.evaluate(() => window.mira.shell.galaxy?.frames ?? 0)) - f0
   const starFps = starFrames / ((Date.now() - s0) / 1000)
   const t0 = Date.now()
-  // About is an icon above the settings gear and opens its own sheet (LobbySheet).
+  // Wait for the lobby dock (or compact phone Menu button) to emerge after the opening animation.
+  const lobbyOpener = page.locator('.lobby-gear-dock .lobby-menu-button, .lobby-gear-dock .lobby-about').first()
+  await lobbyOpener.waitFor({ state: 'visible', timeout: 30000 })
+  const lobbyMenu = page.locator('.lobby-gear-dock .lobby-menu-button')
+  if (await lobbyMenu.isVisible()) await lobbyMenu.tap()
   await page.locator('.lobby-gear-dock .lobby-about').tap()
   // The Welcome guide (src/ui/welcome) in its sheet: its first section heading shows.
   await page.locator('dialog.lobby-sheet-about[open] .welcome-body > h3').first().waitFor({ state: 'visible', timeout: 30000 })
@@ -318,8 +322,8 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
   }, null, { timeout: 30000 })
   const target = await alpine.jsonValue()
   await page.touchscreen.tap(target.x, target.y)
-  await page.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   await page.evaluate(() => { window.mira.shell.galaxy.clockHold = false })
+  await page.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-playing') && window.miraNet?.connected, null, { timeout: 60000 })
   await page.waitForTimeout(2500)
   const playing = await g(), driving = await world()
@@ -336,7 +340,7 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
   const frames = () => page.evaluate(() => (window.mira.shell.galaxy?.frames ?? 0))
   const hidden0 = await frames(); await page.waitForTimeout(1500); const hidden1 = await frames()
   check(hidden1 === hidden0, `${view.name}: the galaxy drew ${hidden1 - hidden0} frames in a hidden tab`)
-  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); clearInterval(window.__pin); window.mira.params.set('gfx.level', 0); window.mira.shell.showPanel('index') })
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); window.mira.game.quality.setLevel(0); window.mira.shell.showPanel('index') })
   await settle('index'); await page.waitForTimeout(3000)
   // Held still, it comes to rest once the view has settled and the maps are in.
   let low0 = await g(), low1 = low0

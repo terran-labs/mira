@@ -23,7 +23,7 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     await page.evaluate(() => window.mira.game.quality.setResolution(null))
     if (touch) await page.locator('.inspector-toggle').tap()
     else if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    const rail = page.locator('.world-inspector'); await rail.waitFor({ state: 'visible' })
+    const rail = page.locator('aside.world-inspector'); await rail.waitFor({ state: 'visible' })
     const perf = rail.locator('.wi-card[data-section=performance]')
     if (!(await perf.evaluate(c => c.classList.contains('is-open')))) await (touch ? perf.locator('.wi-head').tap() : perf.locator('.wi-head').click())
     const row = perf.locator('.wi-resolution'); await row.waitFor({ state: 'visible' })
@@ -33,8 +33,8 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     const before = await state()
     assert.equal(before.resolution, null, `${mode}: Auto by default`)
     assert.match(await row.locator('.wi-res-value').innerText(), /^\d+%$/)
-    assert.equal(await row.getByRole('button', { name: 'Auto' }).getAttribute('aria-pressed'), 'true')
-    assert.match(await row.locator('.wi-res-size').innerText(), /^\d+ × \d+ px · set by Auto$/)
+    assert.equal(await row.getByRole('button', { name: 'Auto', exact: true }).getAttribute('aria-pressed'), 'true')
+    assert.match(await row.locator('.wi-res-size').innerText(), /^[\d,]+ × [\d,]+ px · set by Auto$/)
     await page.screenshot({ path: `${out}/${mode}-auto.png` })
 
     // Dragging previews the value and resizes nothing; release applies it once. (Same-value
@@ -54,13 +54,13 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     assert.deepEqual(at75.css, before.css, `${mode}: the canvas's displayed size is unchanged`)
     assert.ok(resizes <= 1, `${mode}: one resize on release, saw ${resizes}`)
     assert.equal(await page.evaluate(k => localStorage.getItem(k), 'mira.graphics.resolution'), '0.75', `${mode}: remembered`)
-    assert.match(await row.locator('.wi-res-size').innerText(), new RegExp(`^${at75.buffer[0]} × ${at75.buffer[1]} px$`), `${mode}: shows the render size`)
+    assert.match(await row.locator('.wi-res-size').innerText(), new RegExp(`^${at75.buffer[0].toLocaleString('en-US')} × ${at75.buffer[1].toLocaleString('en-US')} px$`), `${mode}: shows the render size`)
     assert.match(await perf.locator('.performance-quality-detail').innerText(), /Pixel ratio \d/)
     await row.evaluate(r => r.scrollIntoView({ block: 'center' })); await page.waitForTimeout(300)
     await page.screenshot({ path: `${out}/${mode}-75.png` })
 
     // Back to Auto.
-    await (touch ? row.getByRole('button', { name: 'Auto' }).tap() : row.getByRole('button', { name: 'Auto' }).click())
+    await (touch ? row.getByRole('button', { name: 'Auto', exact: true }).tap() : row.getByRole('button', { name: 'Auto', exact: true }).click())
     await page.waitForTimeout(300)
     assert.equal((await state()).resolution, null, `${mode}: Auto again`)
     assert.equal(await page.evaluate(k => localStorage.getItem(k), 'mira.graphics.resolution'), null)

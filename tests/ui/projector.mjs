@@ -23,10 +23,11 @@ try {
   await page.keyboard.press('Tab')
   const rows=Array.from({length:16},(_,i)=>`${i===0?'>':' '} ${i<8?'Pilot':'Bot'} With A Very Long Name ${i}   ${100-i}  ${i===0?'[KING] (you) (host)':i===15?'(paused)':''}`)
   const lines=['net: room server text ping 100ms','host: test host',...rows]
-  await page.evaluate(lines=>mira.shell.setStatus(lines),lines);await page.evaluate(()=>mira.shell.setPlayerCount(8))
+  await page.evaluate(()=>mira.shell.setPlayerCount(8))
   for(const id of ['index','worlds']) {await panel(id);await page.screenshot({path:`tests/ui/artifacts/${device}-${id}.png`})}
   // Isolate the presentation fixture from live network status replacement.
-  await page.evaluate(()=>{mira.shell.onPlay=()=>{};mira.shell.play()})
+  await page.evaluate(()=>{mira.shell.onPlay=()=>{};mira.shell.play(false,true)})
+  await page.waitForFunction(()=>window.mira?.shell?.playing,null,{timeout:30000})
   await page.evaluate(lines=>mira.shell.setStatus(lines),lines)
   // The invite view (J) lives in play since the lobby's Multiplayer panel went.
   await page.keyboard.press('j');await page.locator('.join-view').waitFor({state:'visible'})
@@ -45,7 +46,11 @@ try {
   // Shortcuts ignore keys aimed at a focused button (Shell.keydown), and Copy keeps focus: blur it first.
   await page.evaluate(()=>document.activeElement?.blur());await page.keyboard.press('j');await page.locator('.join-view').waitFor({state:'hidden',timeout:3000});assert.equal(await page.locator('.join-view').isVisible(),false)
   // Sixteen players with long names fill the in-play board (the lobby's copy went with the Multiplayer panel).
+  // Hidden Inspector cards mount lazily on open (f0355a148), so open Players to mount .hud-scoreboard.
+  await page.evaluate(()=>mira.shell.showCard('players'))
+  await page.locator('.hud-scoreboard .score-row').first().waitFor({state:'attached',timeout:5000})
   assert.equal(await page.locator('.hud-scoreboard .score-row').count(),16)
+  await page.evaluate(()=>document.activeElement?.blur())
   await page.keyboard.press('p');assert.equal(await page.evaluate(()=>mira.shell.presentation),true)
   assert.equal(await page.locator('.hud-scoreboard .is-developer').first().isVisible(),false)
   const state={mode:'koth',holderName:'Pilot With A Very Long Name 0',holderIsYou:true,contested:false,scores:Array.from({length:16},(_,i)=>({name:`${i<8?'Pilot':'Bot'} With A Very Long Name ${i}`,score:100-i,you:i===0})),target:120,winner:null}

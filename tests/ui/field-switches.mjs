@@ -94,8 +94,11 @@ try {
     await pcard.locator('details.performance-diagnostics > summary').tap()
     await pcard.locator('details.performance-field-switches > summary').tap()
     const gate = pcard.locator('.field-switch[data-gate=sun-shadows]')
+    // <details> fires toggle asynchronously; wait for buildRows() to populate the device gate row.
+    await gate.waitFor({ state: 'visible', timeout: 10000 })
     assert.ok(await gate.isVisible(), 'phone: the sun shadow gate has its row')
     assert.equal(await tap.evaluate(() => mira.params.get('gfx.shadowQuality').value), 0, 'phone: the gate holds sun shadows off')
+    await gate.scrollIntoViewIfNeeded()
     await gate.tap()
     assert.notEqual(await tap.evaluate(() => mira.params.get('gfx.shadowQuality').value), 0, 'phone: forced on, sun shadows return at once')
     assert.ok((await tap.evaluate(() => location.search)).includes('shadows=1'), 'phone: forced on is ?shadows=1')
