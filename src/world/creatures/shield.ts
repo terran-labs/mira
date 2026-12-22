@@ -18,6 +18,7 @@
  * - Rapid fade back to completely invisible immediately after the impact-localized pulse.
  */
 import type { WorldPerson } from '../people'
+import { wrapDelta } from '../../../shared/wrap'
 
 /** Horizontal speed (m/s) above which an impact is classified as an active bouncy repulsion. */
 export const SHIELD_FAST_SPEED = 4.0
@@ -129,10 +130,12 @@ export function stepCreatureShield(
   out: ShieldBounce,
   fallbackSpeed?: (id: number) => number,
   sharedCooldowns?: Map<number, number>,
+  wrapSize = 0,
 ): boolean {
   if (actor.naturalEscape || !Number.isFinite(now)) return false
   const scale = Number.isFinite(bounceScale) ? clamp(bounceScale, 0.4, 2.0) : 1.0
   const cooldowns = sharedCooldowns ?? state.cooldowns
+  const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
 
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i]
@@ -140,8 +143,8 @@ export function stepCreatureShield(
     const dy = v.y - actor.y
     if (Math.abs(dy) > actor.radius + 1.8) continue
 
-    const dx = v.x - actor.x
-    const dz = v.z - actor.z
+    const dx = hasWrap ? wrapDelta(actor.x, v.x, wrapSize) : v.x - actor.x
+    const dz = hasWrap ? wrapDelta(actor.z, v.z, wrapSize) : v.z - actor.z
     const distSq = dx * dx + dz * dz
     const vRad = Number.isFinite(v.radius) && (v.radius as number) > 0.4
       ? (v.radius as number)
@@ -247,11 +250,13 @@ export function absorbCreatureShieldLaser(
   shotZ: number,
   shotRadius: number,
   now: number,
+  wrapSize = 0,
 ): boolean {
   if (actor.naturalEscape || !Number.isFinite(shotX + shotY + shotZ + shotRadius + now)) return false
-  const dx = shotX - actor.x
+  const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
+  const dx = hasWrap ? wrapDelta(actor.x, shotX, wrapSize) : shotX - actor.x
   const dy = shotY - actor.y
-  const dz = shotZ - actor.z
+  const dz = hasWrap ? wrapDelta(actor.z, shotZ, wrapSize) : shotZ - actor.z
   const reach = actor.radius + Math.max(0, shotRadius) * 0.55 + 0.25
   if (dx * dx + dy * dy + dz * dz > reach * reach) return false
 
@@ -285,12 +290,16 @@ export function absorbCreatureShieldShot(
   vx: number, vy: number, vz: number,
   dt: number,
   now: number,
+  wrapSize = 0,
 ): boolean {
   if (actor.naturalEscape || !Number.isFinite(x + y + z + vx + vy + vz + dt + now)) return false
   if (now - state.impactTime < SHIELD_SHOT_COOLDOWN) return false
+  const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
+  const ux = hasWrap ? actor.x + wrapDelta(actor.x, x, wrapSize) : x
+  const uz = hasWrap ? actor.z + wrapDelta(actor.z, z, wrapSize) : z
   const step = dt > 0 ? Math.min(dt, 0.05) : 1 / 60
   const sx = vx * step, sy = vy * step, sz = vz * step
-  const p0x = x - sx, p0y = y - sy, p0z = z - sz
+  const p0x = ux - sx, p0y = y - sy, p0z = uz - sz
   const lenSq = sx * sx + sy * sy + sz * sz
   let t = 1
   if (lenSq > 1e-6) {

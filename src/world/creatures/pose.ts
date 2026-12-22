@@ -292,15 +292,16 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
   out.pitch = out.roll = 0
   let activity: CreatureActivity = 'graze'
 
+  const safeT = Number.isFinite(t) ? t : 0
   if (!member.legs.length) {
     // A group with nowhere to walk still lives where it stands.
     here.x = member.x; here.z = member.z; here.hx = member.hx; here.hz = member.hz
     standPose(member, here, ground, out)
-    const round = mod(t + (member.seed >>> 0) % 97, 26)
+    const round = mod(safeT + (member.seed >>> 0) % 97, 26)
     out.since = round; out.until = 26 - round
     out.graze = ease(clamp01(Math.min(round - 1, 17 - round) / 1.6))
   } else {
-    const clock = mod(t + herd.phase, herd.cycle)
+    const clock = mod(safeT + herd.phase, herd.cycle)
     let active = -1, arrived = 0, since = Infinity, until = Infinity, into = 0
     for (let i = 0; i < member.legs.length; i++) {
       const leg = member.legs[i]
@@ -357,7 +358,7 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
  */
 export function creatureStanding(plan: CreaturePlan, group: number, index: number, t: number, out: CreatureSeat): number {
   const herd = plan.groups[group], member = herd.members[index]
-  if (!member.legs.length) return -1
+  if (!member.legs.length || !Number.isFinite(t)) return -1
   const clock = mod(t + herd.phase, herd.cycle)
   let arrived = 0, since = Infinity, until = Infinity
   for (let i = 0; i < member.legs.length; i++) {

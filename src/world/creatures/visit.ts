@@ -113,6 +113,7 @@ export const VISIT_SHARES = [1, .7, .45] as const
  * be too short to read.
  */
 export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number, share = 1, opts?: VisitOptions): [number, number] | undefined {
+  if (!Number.isFinite(px + pz + share)) return
   const spec = group.members[index].spec, scale = spec.scale
   const dx = px - home.x, dz = pz - home.z
   const distance = Math.sqrt(dx * dx + dz * dz)
@@ -131,7 +132,7 @@ export function visitTarget(group: CreatureGroup, index: number, home: CreatureS
  * animal has arrived beside a patient player and before it turns home. Always 0 for step-asides.
  */
 export function visitPlay(visit: CreatureVisit, t: number): number {
-  if (!visit.gaze) return 0
+  if (!visit.gaze || !Number.isFinite(t)) return 0
   const holdStart = visit.start + span(visit.out)
   const into = t - holdStart
   if (into <= 0 || into >= visit.hold) return 0
@@ -155,6 +156,7 @@ export function planStepAside(group: CreatureGroup, index: number, home: Creatur
 
 /** Where a step aside from `home` away from a vehicle at (vx, vz) walks to, on the quarter metre. */
 export function asideTarget(group: CreatureGroup, index: number, home: CreatureSeat, vx: number, vz: number): [number, number] | undefined {
+  if (!Number.isFinite(vx + vz)) return
   const scale = group.members[index].spec.scale
   const dx = home.x - vx, dz = home.z - vz
   const distance = Math.sqrt(dx * dx + dz * dz)
@@ -168,7 +170,7 @@ export function asideTarget(group: CreatureGroup, index: number, home: CreatureS
  * stands looking), or -1 when `t` is outside the visit and the shared round applies.
  */
 export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number, ground: CreatureGround, out: CreaturePose): number {
-  if (t < visit.start || t >= visit.end) return -1
+  if (!Number.isFinite(t) || t < visit.start || t >= visit.end) return -1
   const member = group.members[visit.member]
   out.graze = out.look = out.rest = out.drink = 0
   out.since = 0; out.until = 0
