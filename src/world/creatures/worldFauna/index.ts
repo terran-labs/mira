@@ -606,7 +606,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let last = 0
   // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
   // passing close and fast is made room for; only a person can be a patient visitor.
-  const calm = new Map<number, { x: number; z: number; ax: number; az: number; since: number; speed: number }>()
+  const calm = new Map<number, { x: number; z: number; ax: number; az: number; since: number; speed: number; seen: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -753,13 +753,24 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
         const was = calm.get(person.id)
-        if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:simTime,speed:0}); continue }
+        if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:simTime,speed:0,seen:simTime}); continue }
+        was.seen = simTime
         // Speed is averaged over a quarter second: physics steps make single frames lumpy.
         if (dt > 0 && dt < .6) was.speed += (distW(was.x,was.z,person.x,person.z)/dt-was.speed)*Math.min(1,dt*4)
         was.x = person.x; was.z = person.z
         // Settled means staying within a metre of where it stopped; a parked vehicle rocking
         // on its springs is still settled.
         if (distW(was.ax,was.az,person.x,person.z) > 1) { was.ax = person.x; was.az = person.z; was.since = simTime }
+      }
+      if (calm.size > vehicles.length + 16) {
+        for (const [id, entry] of calm) {
+          if (simTime - entry.seen > 30) calm.delete(id)
+        }
+      }
+      if (shieldVehicleCooldowns.size > 32) {
+        for (const [id, ts] of shieldVehicleCooldowns) {
+          if (simTime - ts > 10) shieldVehicleCooldowns.delete(id)
+        }
       }
     }
     // In a room, a trip is the room's word (world/creatures/events.ts): this client proposes one

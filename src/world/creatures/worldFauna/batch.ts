@@ -13,6 +13,8 @@
  * between its two levels, never thinned.
  */
 import * as THREE from 'three/webgpu'
+import { retire } from '../../../core/retire'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 
 interface Part {
   anchor: THREE.Object3D
@@ -304,14 +306,32 @@ export class FaunaBatch {
   }
 
   dispose(): void {
-    for (const mesh of this.warm) { mesh.removeFromParent(); mesh.skeleton.dispose() }
+    const skeletons = new Set<THREE.Skeleton>()
+    for (const mesh of this.warm) {
+      mesh.removeFromParent()
+      skeletons.add(mesh.skeleton)
+      retire(mesh)
+    }
     this.warm.length = 0
     this.warmBone.removeFromParent()
     for (const animal of this.animals) for (const mesh of animal.meshes) {
       if (!mesh) continue
       mesh.removeFromParent()
       mesh.geometry.dispose()
-      mesh.skeleton.dispose()
+      skeletons.add(mesh.skeleton)
+      retire(mesh)
+    }
+    for (const skeleton of skeletons) {
+      const sk = skeleton as THREE.Skeleton & { previousBoneTexture?: THREE.DataTexture | null }
+      if (sk.boneTexture) {
+        deferTextureDispose(sk.boneTexture)
+        sk.boneTexture = null
+      }
+      if (sk.previousBoneTexture) {
+        deferTextureDispose(sk.previousBoneTexture)
+        sk.previousBoneTexture = null
+      }
+      skeleton.dispose()
     }
     this.parts.length = 0
     this.animals.length = 0

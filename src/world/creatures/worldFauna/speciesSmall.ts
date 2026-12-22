@@ -192,7 +192,7 @@ export function swimHome(land: (x: number, z: number) => number, frame: FaunaFra
   }
 }
 
-const smooth01 = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
+const smooth01 = (x: number) => !(x > 0) ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 
 /**
  * A lingering animal's lookout, 0 to 1: every 17 to 23 seconds it rises for about four. Read
@@ -201,6 +201,7 @@ const smooth01 = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
  * well before it sets off.
  */
 export function lookout(t: number, seed: number, since: number, until: number): number {
+  if (!Number.isFinite(t) || !Number.isFinite(since) || !Number.isFinite(until)) return 0
   const s = seed >>> 0, period = 17 + s % 7
   const w = ((t + s % 101) % period + period) % period
   const up = smooth01(w / .9) * (1 - smooth01((w - 4.2) / 1.1))
@@ -212,6 +213,7 @@ export function lookout(t: number, seed: number, since: number, until: number): 
  * and settles as the animal pulls up. Display only, like `sitUp`.
  */
 export function waddle(pose: CreaturePose, amount: number, pace: number): void {
+  if (!Number.isFinite(amount + pace + pose.stride)) return
   pose.roll += amount * pace * Math.sin(2 * Math.PI * pose.stride)
 }
 
@@ -223,13 +225,16 @@ export function waddle(pose: CreaturePose, amount: number, pace: number): void {
  */
 export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number, lift: number,
   paw: readonly [number, number]): void {
+  if (!Number.isFinite(angle) || !Number.isFinite(lift)) return
   if (!(angle > 1e-4) && !(lift > 1e-4)) return
   const legs = member.spec.species.legs, scale = member.spec.scale
+  if (!legs.length || !(scale > 0) || !Number.isFinite(scale)) return
   let mid = 0, hx = 0, hy = 0, hind = 0
   for (const leg of legs) {
     mid += leg.hipY
     if (!leg.fore) { hx += leg.hipX; hy += leg.hipY; hind++ }
   }
+  if (!hind) return
   mid /= legs.length; hx /= hind; hy = hy / hind - mid
   const p0 = pose.pitch, p1 = p0 + angle
   const c0 = Math.cos(p0), s0 = Math.sin(p0), c1 = Math.cos(p1), s1 = Math.sin(p1)
@@ -240,18 +245,19 @@ export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number,
   const cr = Math.cos(pose.roll), sr = Math.sin(pose.roll)
   pose.x += dx * pose.hx - dy * sr * pose.hz; pose.z += dx * pose.hz + dy * sr * pose.hx; pose.y += dy * cr
   pose.pitch = p1
-  if (!(lift > 1e-4)) return
+  const clampedLift = Math.min(1, Math.max(0, lift))
+  if (!(clampedLift > 1e-4)) return
   const lx = paw[0], ly = paw[1] - mid
   const px = (lx * c1 - ly * s1) * scale, py = (lx * s1 + ly * c1) * scale
   // The rig folds a paw by the sine of its swing: fold it as far as it is lifted.
-  const swing = Math.asin(Math.min(1, lift)) / Math.PI
+  const swing = Math.asin(clampedLift) / Math.PI
   for (let i = 0; i < legs.length; i++) {
     const leg = legs[i], foot = pose.feet[i]
     if (!leg.fore) continue
     const z = leg.footZ * .7 * scale
     const tx = pose.x + px * pose.hx - z * pose.hz, tz = pose.z + px * pose.hz + z * pose.hx
     const ty = pose.y + mid * scale + py - leg.ankle * scale
-    foot.x += (tx - foot.x) * lift; foot.y += (ty - foot.y) * lift; foot.z += (tz - foot.z) * lift
+    foot.x += (tx - foot.x) * clampedLift; foot.y += (ty - foot.y) * clampedLift; foot.z += (tz - foot.z) * clampedLift
     foot.stance = 0; foot.swing = swing; foot.lift = foot.y - pose.y
   }
 }

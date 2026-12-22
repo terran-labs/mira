@@ -331,7 +331,8 @@ export class VoiceSession {
 
   private scheduleRefresh(ttlSeconds: number): void {
     clearTimeout(this.refresh)
-    const safeTtl = Number.isFinite(ttlSeconds) ? Math.max(60, ttlSeconds) : 300
+    // Cap TTL to 24h so ms stays well under the 32-bit signed setTimeout overflow limit (2^31 - 1 ms).
+    const safeTtl = Number.isFinite(ttlSeconds) ? Math.min(86_400, Math.max(60, ttlSeconds)) : 300
     const ms = safeTtl * 1000 * VOICE_TURN_REFRESH
     const gen = this.gen
     this.refresh = setTimeout(() => {
@@ -401,6 +402,7 @@ export class VoiceSession {
     this.gen = 0
     this.queue = Promise.resolve()
     clearTimeout(this.refresh)
+    this.refresh = undefined
     const stream = this.stream
     this.stream = undefined
     for (const track of stream?.getTracks() ?? []) track.stop()

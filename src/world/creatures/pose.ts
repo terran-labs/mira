@@ -79,8 +79,9 @@ function pathAt(path: CreaturePath, s: number, out: Seat): number {
   out.z = path.z[i] + (path.z[i + 1] - path.z[i]) * t
   const hx = path.hx[i] + (path.hx[i + 1] - path.hx[i]) * t
   const hz = path.hz[i] + (path.hz[i + 1] - path.hz[i]) * t
-  const inv = 1 / Math.sqrt(hx * hx + hz * hz)
-  out.hx = hx * inv; out.hz = hz * inv
+  const len = Math.sqrt(hx * hx + hz * hz)
+  if (len > 1e-9) { out.hx = hx / len; out.hz = hz / len }
+  else { out.hx = path.hx[i]; out.hz = path.hz[i] }
   return path.u[i] + (path.u[i + 1] - path.u[i]) * t
 }
 
@@ -211,8 +212,9 @@ export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number,
     foot.x = from.x + (to.x - from.x) * e
     foot.z = from.z + (to.z - from.z) * e
     const hx = from.hx + (to.hx - from.hx) * e, hz = from.hz + (to.hz - from.hz) * e
-    const inv = 1 / Math.sqrt(hx * hx + hz * hz)
-    foot.hx = hx * inv; foot.hz = hz * inv
+    const hLen = Math.sqrt(hx * hx + hz * hz)
+    if (hLen > 1e-9) { foot.hx = hx / hLen; foot.hz = hz / hLen }
+    else { foot.hx = from.hx; foot.hz = from.hz }
     const lift = gait.lift * scale * Math.min(1, .25 + step / reach) * Math.sin(Math.PI * w)
     // The body rides the straight line between footfalls; the foot itself clears the ground.
     const line = from.y + (to.y - from.y) * e
@@ -255,14 +257,16 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
     if (leg.fore) { foreX += leg.hipX; foreN++ } else { hindX += leg.hipX; hindN++ }
     half += Math.abs(leg.footZ)
   }
-  foreX *= scale / foreN; hindX *= scale / hindN
+  foreX = foreN > 0 ? foreX * scale / foreN : 0
+  hindX = hindN > 0 ? hindX * scale / hindN : 0
   half = Math.max(.02, 1.6 * scale * half / count)
   const mid = (foreX + hindX) * .5
   const fore = ground(out.x + foreX * out.hx, out.z + foreX * out.hz)
   const hind = ground(out.x + hindX * out.hx, out.z + hindX * out.hz)
   const right = ground(out.x + mid * out.hx - half * out.hz, out.z + mid * out.hz + half * out.hx)
   const left = ground(out.x + mid * out.hx + half * out.hz, out.z + mid * out.hz - half * out.hx)
-  out.pitch = Math.max(-.42, Math.min(.42, Math.atan2(fore - hind, foreX - hindX))) + rock
+  const spanX = foreX - hindX
+  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-.42, Math.min(.42, Math.atan2(fore - hind, spanX))) : 0) + rock
   out.roll = Math.max(-.2, Math.min(.2, .6 * Math.atan2(left - right, 2 * half)))
   out.y = (fore + hind + left + right) * .25 + bob
 
@@ -338,10 +342,12 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
         if (about) until = mod(about.start - clock, herd.cycle)
         else {
           // With no turn to make, the body eases the last degree or two onto the way out.
-          const turn = ease(clamp01(since / (since + until)))
+          const total = since + until
+          const turn = total > 0 ? ease(clamp01(since / total)) : 0
           const hx = here.hx + (next.path.hx[0] - here.hx) * turn, hz = here.hz + (next.path.hz[0] - here.hz) * turn
-          const inv = 1 / Math.sqrt(hx * hx + hz * hz)
-          out.hx = hx * inv; out.hz = hz * inv
+          const hLen = Math.sqrt(hx * hx + hz * hz)
+          if (hLen > 1e-9) { out.hx = hx / hLen; out.hz = hz / hLen }
+          else { out.hx = here.hx; out.hz = here.hz }
         }
         out.since = since; out.until = until
         out[activity] = ease(clamp01(Math.min(since - .4, until - 1) / 1.6))
@@ -388,6 +394,7 @@ const hip = { x: 0, y: 0, z: 0 }
 export function creatureHip(pose: CreaturePose, member: CreatureMember, index: number,
   out: { x: number; y: number; z: number }): void {
   const legs = member.spec.species.legs, scale = member.spec.scale, leg = legs[index]
+  if (!legs.length || !leg) { out.x = pose.x; out.y = pose.y; out.z = pose.z; return }
   let mid = 0
   for (const each of legs) mid += each.hipY
   mid /= legs.length

@@ -78,6 +78,11 @@ export class CreatureShieldVisual implements ShieldData {
     yaw: number,
     cheap: boolean,
   ): void {
+    if (this.disposed) return
+    if (!Number.isFinite(now + cx + cy + cz + rx + ry + rz + yaw)) {
+      if (this.mesh.visible) this.mesh.visible = false
+      return
+    }
     const hasNewPulse = state.pulseSeq !== this.lastPulseSeq
     if (!hasNewPulse && this.alpha <= 0.004) {
       if (this.mesh.visible) this.mesh.visible = false
@@ -88,7 +93,8 @@ export class CreatureShieldVisual implements ShieldData {
 
     if (hasNewPulse) {
       this.lastPulseSeq = state.pulseSeq
-      const s = Math.min(1.3, Math.max(0.35, state.impactStrength))
+      const rawStrength = Number.isFinite(state.impactStrength) ? state.impactStrength : 0.75
+      const s = Math.min(1.3, Math.max(0.35, rawStrength))
       this.alpha = Math.max(this.alpha, 1.15 * s)
       this.tether = 1.0
       this.swell = Math.min(0.08, 0.055 * s)
@@ -126,9 +132,15 @@ export class CreatureShieldVisual implements ShieldData {
     // Transform world-space impact direction into the tight ellipsoid's local frame so the
     // luminous highlight stays locked to the exact side the player or beam contacted.
     const c = Math.cos(yaw), s = Math.sin(yaw)
-    const lx = state.impactX * c - state.impactZ * s
-    const lz = state.impactX * s + state.impactZ * c
-    this.tetherDir.set(lx, state.impactY, lz).normalize()
+    if (Number.isFinite(state.impactX + state.impactY + state.impactZ)) {
+      const lx = state.impactX * c - state.impactZ * s
+      const lz = state.impactX * s + state.impactZ * c
+      this.tetherDir.set(lx, state.impactY, lz)
+      if (this.tetherDir.lengthSq() > 1e-8) this.tetherDir.normalize()
+      else this.tetherDir.set(0, 1, 0)
+    } else {
+      this.tetherDir.set(0, 1, 0)
+    }
     this.cheap = cheap ? 1 : 0
   }
 
