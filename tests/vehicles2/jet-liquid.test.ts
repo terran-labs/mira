@@ -155,4 +155,39 @@ describe('the Jet under a liquid', () => {
     r.dispose()
     expect(top).toBeGreaterThan(SURFACE + 5)
   })
+
+  it('reports zero thrust readout while immersed and clears immersed and catch state on teleport, park, and world reset', () => {
+    const r = rig('water', true)
+    r.sink(10)
+    r.step({ z: 1 }, 4)
+    expect(r.jet.thrustMuted).toBe(true)
+    expect(r.jet.thrustReadout).toBe(0)
+
+    // Swapping away (park) or teleporting onto dry land clears stale immersion immediately.
+    r.jet.setParked(true)
+    expect(r.jet.thrustMuted).toBe(false)
+    r.jet.setParked(false)
+
+    r.sink(10)
+    r.step({ z: 1 }, 4)
+    expect(r.jet.thrustMuted).toBe(true)
+    r.jet.teleport(new Vector3(0, SURFACE + 5, 0), 0)
+    expect(r.jet.thrustMuted).toBe(false)
+
+    // Flying above water then teleporting into hover mode must not fire a spurious repulsor catch burst.
+    r.step({ z: 1 }, 4)
+    expect(r.jet.wingsOpen).toBe(true)
+    r.jet.teleport(new Vector3(0, SURFACE + 5, 0), 0)
+    r.jet.input.special = false
+    r.step({})
+    r.jet.update(FIXED_DT, 1)
+    expect(r.jet.object.userData.repulsorBurst).toBe(0)
+
+    r.sink(10)
+    r.step({ z: 1 }, 4)
+    expect(r.jet.thrustMuted).toBe(true)
+    r.jet.resetForWorld()
+    expect(r.jet.thrustMuted).toBe(false)
+    r.dispose()
+  })
 })
