@@ -88,4 +88,68 @@ describe('VoiceControl KeyM typing isolation', () => {
 
     vc.dispose()
   })
+
+  it('suppresses voice-mutes before voice is live and skips voice-leave on detach()', async () => {
+    const win = new EventTarget()
+    const makeEl = () => Object.assign(new EventTarget(), {
+      className: '', textContent: '', type: '', hidden: false, open: false, disabled: false,
+      classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() },
+      dataset: {} as Record<string, string>,
+      add: vi.fn(), setAttribute: vi.fn(), append: vi.fn(), remove: vi.fn(),
+      querySelector: () => makeEl(), replaceChildren: vi.fn(), getAttribute: () => null,
+    })
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('Option', class { constructor(public text = '', public value = '') {} })
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {
+      activeElement: null as unknown, body: makeEl(), createElement: () => makeEl(),
+    }))
+
+    let resolveMic!: (s: unknown) => void
+    const micPromise = new Promise(r => { resolveMic = r })
+    const fakeTrack = Object.assign(new EventTarget(), { kind: 'audio', enabled: true, readyState: 'live', stop: vi.fn() })
+    const fakeStream = { getTracks: () => [fakeTrack], getAudioTracks: () => [fakeTrack] }
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => micPromise } })
+    vi.stubGlobal('RTCPeerConnection', class { close = vi.fn() })
+    vi.stubGlobal('AudioContext', undefined)
+
+    const sent: unknown[] = []
+    let muteListener: (() => void) | undefined
+    const mutedSet = new Set<number>()
+    const vc = new VoiceControl({
+      switches: { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
+      name: () => 'Me',
+      otherHumans: () => 1,
+      audio: { voiceContext: undefined, unlock: async () => {}, attachSpeech: () => undefined },
+      send: m => sent.push(m),
+      position: () => undefined,
+      muted: id => mutedSet.has(id),
+      mutedIds: () => [...mutedSet],
+      setMuted: (id, on) => { if (on) mutedSet.add(id); else mutedSet.delete(id); muteListener?.() },
+      onMuteChange: cb => { muteListener = cb; return () => { muteListener = undefined } },
+      isHost: () => true,
+    })
+    try {
+      vc.attach()
+      vc.update(true)
+      const starting = vc.start()
+
+      // Muting a peer while getUserMedia is still pending must NOT send voice-mutes before voice-join.
+      mutedSet.add(7)
+      muteListener?.()
+      expect(sent).toEqual([])
+
+      // Once mic resolves, voice-join arrives first and voice-mutes follows immediately.
+      resolveMic(fakeStream)
+      await starting
+      expect(sent).toEqual([{ type: 'voice-join' }, { type: 'voice-mutes', ids: [7] }])
+
+      // Detaching on a dropped socket must clean up locally without sending voice-leave over the dead socket.
+      const beforeDetach = sent.length
+      vc.detach()
+      expect(sent).toHaveLength(beforeDetach)
+      expect(fakeTrack.stop).toHaveBeenCalledOnce()
+    } finally {
+      vc.dispose()
+    }
+  })
 })
