@@ -1,13 +1,18 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { bodyRings, loft, surfRings } from '../jetgen/shapes'
+import { markSharedGeometry } from '../skins/mergeStatic'
 
 const V = THREE.Vector3
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 /** How far through one stage a morph is: 0 before `a`, 1 after `b`, eased at both ends like a driven mechanism. */
-export const stage = (f: number, a: number, b: number) => { const t = clamp01((f - a) / (b - a)); return t * t * t * (t * (t * 6 - 15) + 10) }
+export const stage = (f: number, a: number, b: number) => {
+  if (!Number.isFinite(f) || b <= a) return 0
+  const t = clamp01((f - a) / (b - a))
+  return t * t * t * (t * (t * 6 - 15) + 10)
+}
 
 const TWO_PI = Math.PI * 2
 /** One superellipse section in the plane of constant z: half sizes `w` and `h` about (x, y). */
@@ -105,6 +110,11 @@ function mirrorPieces(pieces: Piece[]): Piece[] {
 function buildSides(reduced: boolean) {
   const left = buildFittings(reduced)
   const right = { rings: mirrorPieces(left.rings), planes: mirrorPieces(left.planes), fore: mirrorX(left.fore), aft: mirrorX(left.aft) }
+  for (const pieces of [left.lower, left.upper, left.rings, left.planes, right.rings, right.planes]) {
+    for (const [shape] of pieces) markSharedGeometry(shape)
+  }
+  markSharedGeometry(left.fore); markSharedGeometry(left.aft)
+  markSharedGeometry(right.fore); markSharedGeometry(right.aft)
   return { ...left, right }
 }
 
@@ -223,7 +233,7 @@ export class Torpedo {
   }
 
   spin(dt: number, throttle: number): void {
-    if (this.wet <= 0 || dt <= 0) return
+    if (this.wet <= 0 || !(dt > 0 && Number.isFinite(dt))) return
     const step = dt * TWO_PI * (.25 + .75 * clamp01(throttle)) * this.wet
     const spinners = this.spinners
     for (let i = 0; i < spinners.length; i++) {

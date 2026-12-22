@@ -272,10 +272,13 @@ function softenController(body:RAPIER.RigidBody,state:LiquidState,grip:number,kn
 /** Runs after each vehicle controller, so wheel, wing and jet forces cannot skim through lava. */
 export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terrain:Terrain,input:{x:number;y:number;z:number;brakes?:boolean},kind:string,state:LiquidState,dt:number,wingsOpen=false,knownPos?:{x:number;y:number;z:number}|null,knownKinematic?:boolean,knownRot?:{x:number;y:number;z:number;w:number}|null,knownMass?:number):void {
  const p=knownPos??body.translation()
+ if(!Number.isFinite(p.x+p.y+p.z))return
+ const safeDt=Number.isFinite(dt)&&dt>0?dt:0
  const type=liquidKind(terrain,p.x,p.z)
  state.stuck=false;state.skipping=0
- ageWheelSkips(state.wheelSkips,dt)
- if(state.heat>0)state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
+ ageWheelSkips(state.wheelSkips,safeDt)
+ if(state.heat>0)state.heat=Math.max(0,state.heat-safeDt/Math.max(1e-3,lavaCoolingTime.value))
+ else if(!Number.isFinite(state.heat))state.heat=0
  state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
  state.wingWasOpen=wingsOpen
  // The wheeled hull: the buggy, and the Cyber truck built on its chassis code (issue 450).
@@ -366,7 +369,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    let flatOut=0
    if(input.y>=1)flatOut=1
    else if(input.y>.9){const u=(input.y-.9)*10;flatOut=u*u*(3-2*u)}
-   state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)
+   state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-safeDt):0)
    if(state.skimT>0&&flatOut>0){
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
     const hiSkim=a*top,minSkim=(a-.05)*top
@@ -437,7 +440,9 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  // (the owner's rule of 18 November 2026, AGENTS.md). Its wheels and thrust along the ground
  // stay replaced by the crawl below, so driving through lava feels the same.
  // The lava already carries the weight (the support below), so only lift beyond it climbs.
- const mass=knownMass??body.mass(),gravUp=-world.gravity.y*mass
+ const mass=knownMass??body.mass()
+ if(!(mass>0&&Number.isFinite(mass)))return
+ const gravUp=-world.gravity.y*mass
  const ownLift=Math.max(0,body.userForce().y-gravUp)
  // The Jet under the float rule (issue 632): its engines are dead under the surface, so it
  // crawls nowhere; the player's roll, pitch and yaw (Jet.ts) are its own torques and stay, with
@@ -446,31 +451,33 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  const jetUnder=floatJet&&surface>p.y+jetLiquidDepth.value
  body.resetForces(true);if(!floatJet)body.resetTorques(true)
  const drag=(lava?lavaViscosity.value:1.2)*fraction*(1+Math.min(2,state.lavaDepth))
- const decay=Math.exp(-drag*dt)
+ const decay=Math.exp(-drag*safeDt)
  // In shallows, support the chassis above the bed instead of commanding it into the shore.
  const target=Math.max(surface-(lava?lavaSinkDepth.value:0),Math.min(surface+.3,terrain.heightAt(p.x,p.z)+.7))
  // The vehicle's own lift climbs at its terminal speed through the lava's drag.
  const verticalTarget=THREE.MathUtils.clamp((target-p.y)*2,-1.5,floatJet?jetLiquidLavaRise.value:2)+ownLift/mass/Math.max(1,drag)
  // A floating Jet still falling faster than the target sheds its entry speed at the lava's own
  // drag, so impact sets the depth; everything else is steered to the target quickly.
- const verticalBlend=1-Math.exp(-(floatJet&&v.y<verticalTarget?drag:Math.max(3,drag*2))*dt)
+ const verticalBlend=1-Math.exp(-(floatJet&&v.y<verticalTarget?drag:Math.max(3,drag*2))*safeDt)
  const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
  const fLenSq=fx*fx+fz*fz
  let fwdX=0,fwdZ=-1
  if(fLenSq>=.01){const invF=1/Math.sqrt(fLenSq);fwdX=fx*invF;fwdZ=fz*invF}
- const throttle=jetUnder?0:THREE.MathUtils.clamp(kind==='jet'?input.z:input.y,-1,1)
+ const rawThrottle=kind==='jet'?input.z:input.y
+ const throttle=jetUnder||!Number.isFinite(rawThrottle)?0:THREE.MathUtils.clamp(rawThrottle,-1,1)
  const acceleration=(lava?lavaCrawlPower.value:4)*throttle
- scratchVec.x=v.x*decay+fwdX*acceleration*dt;scratchVec.y=THREE.MathUtils.lerp(v.y,verticalTarget,verticalBlend);scratchVec.z=v.z*decay+fwdZ*acceleration*dt
- body.setLinvel(scratchVec,true)
+ scratchVec.x=v.x*decay+fwdX*acceleration*safeDt;scratchVec.y=THREE.MathUtils.lerp(v.y,verticalTarget,verticalBlend);scratchVec.z=v.z*decay+fwdZ*acceleration*safeDt
+ if(Number.isFinite(scratchVec.x+scratchVec.y+scratchVec.z))body.setLinvel(scratchVec,true)
  scratchVec.x=0;scratchVec.y=gravUp;scratchVec.z=0
- body.addForce(scratchVec,true)
+ if(Number.isFinite(gravUp))body.addForce(scratchVec,true)
  // No leveller and no crawl turn for the floating Jet: righting it is the player's job.
  if(floatJet)return
  // A damped leveller and slow yaw permit deliberate crawling out even after a tumble.
  // upAxis = q * (0,1,0); angular = upAxis x (0,1,0) = (-upAxis.z, 0, upAxis.x).
  const upX=2*(rx*ry-rw*rz),upZ=2*(ry*rz+rw*rx)
- const turn=-input.x*(lava?.35:.7)*Math.max(.25,Math.abs(throttle))
- const angularBlend=1-Math.exp(-Math.max(2,drag)*dt)
+ const rawTurnX=Number.isFinite(input.x)?input.x:0
+ const turn=-rawTurnX*(lava?.35:.7)*Math.max(.25,Math.abs(throttle))
+ const angularBlend=1-Math.exp(-Math.max(2,drag)*safeDt)
  scratchVec.x=THREE.MathUtils.lerp(w.x,-upZ,angularBlend);scratchVec.y=THREE.MathUtils.lerp(w.y,turn,angularBlend);scratchVec.z=THREE.MathUtils.lerp(w.z,upX,angularBlend)
- body.setAngvel(scratchVec,true)
+ if(Number.isFinite(scratchVec.x+scratchVec.y+scratchVec.z))body.setAngvel(scratchVec,true)
 }

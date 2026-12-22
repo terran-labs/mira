@@ -67,6 +67,12 @@ export class SubPhysics {
 
   apply(body: RAPIER.RigidBody, input: InputState, depth: number, gravity: number, mass: number,
     inertia: Vector3, forward: Vector3, right: Vector3, up: Vector3, velocity: RAPIER.Vector, spin: RAPIER.Vector): void {
+    if (
+      !Number.isFinite(depth + gravity + mass) || !(mass > 0) ||
+      !Number.isFinite(velocity.x + velocity.y + velocity.z + spin.x + spin.y + spin.z)
+    ) {
+      return
+    }
     // Smoothly release hydrodynamic forces as the hull clears the water. Rapier carries
     // the remaining momentum through the breach and back into the water.
     const { controls, waterline, attitudeP, attitudeD, yawP, verticalDamping } = this.config
@@ -91,7 +97,7 @@ export class SubPhysics {
     const throttle = input.brakes ? 0 : (input.y < -.4 ? -.4 : input.y > 1 ? 1 : input.y)
     const thrustVal = controls.thrust.value
     const gripVal = controls.grip.value
-    const topVal = controls.topSpeed.value
+    const topVal = Math.max(1e-3, controls.topSpeed.value)
     const drive = thrustVal * throttle
     const axialDrag = thrustVal * speed * (speed < 0 ? -speed : speed) / (topVal * topVal)
     const braking = input.brakes ? speed * gripVal : 0
@@ -104,7 +110,7 @@ export class SubPhysics {
     force.y = (fy * fwdK + ry * rightK + uy * upK + gravity * (1 + trim * controls.ballast.value) - vy * verticalDamping) * wetMass
     force.z = (fz * fwdK + rz * rightK + uz * upK) * wetMass
     // Negative ballast can start a dive while the hull is still riding on its hover cushion.
-    body.addForce(force, true)
+    if (Number.isFinite(force.x + force.y + force.z)) body.addForce(force, true)
 
     const targetPitch = trim === 0 ? 0 : Math.sin(trim * controls.pitch.value * DEG2RAD)
     const bankRaw = -steer * .65 + input.w
@@ -119,7 +125,7 @@ export class SubPhysics {
     torque.x = rx * pitchK + ux * yawK + fx * rollK
     torque.y = ry * pitchK + uy * yawK + fy * rollK
     torque.z = rz * pitchK + uz * yawK + fz * rollK
-    body.addTorque(torque, true)
+    if (Number.isFinite(torque.x + torque.y + torque.z)) body.addTorque(torque, true)
   }
 }
 
@@ -203,22 +209,32 @@ export class HoverSubPhysics {
     swellFlow(x - this.comX, z - this.comZ, t, hover.swell.value, hover.swellPeriod.value, hover.swellLength.value, out)
     // The surface waves' orbit dies away with depth as e^(-k depth).
     const surfaceRise = terrain.liquidVerticalSpeedAt?.(x, z) ?? 0
-    if (surfaceRise !== 0) out.y += surfaceRise * Math.exp(-2 * Math.PI / waterWaveLength.value * Math.max(0, depth))
+    const waveLen = waterWaveLength.value
+    if (Number.isFinite(surfaceRise) && surfaceRise !== 0 && waveLen > 1e-3) {
+      out.y += surfaceRise * Math.exp(-2 * Math.PI / waveLen * Math.max(0, depth))
+    }
     return out
   }
 
   apply(body: RAPIER.RigidBody, input: InputState, terrain: Terrain, position: RAPIER.Vector, gravity: number,
     mass: number, inertia: Vector3, forward: Vector3, right: Vector3, up: Vector3,
     velocity: Vector3, spin: Vector3, duct: Vector3, dt: number): void {
+    if (
+      !(mass > 0 && Number.isFinite(mass)) || !Number.isFinite(gravity) ||
+      !Number.isFinite(position.x + position.y + position.z + velocity.x + velocity.y + velocity.z + spin.x + spin.y + spin.z)
+    ) {
+      return
+    }
     const { point, arm, flow, force, torque, moment, total, lift, liftRest, water, cellImmersed, cellPointX, cellPointY, cellPointZ, cellDepth } = this
     const com = body.worldCom()
     this.comX = com.x; this.comZ = com.z
     const step = dt > 0 && Number.isFinite(dt) ? dt : 0
-    const steer = MathUtils.clamp(input.x, -1, 1)
-    const bank = MathUtils.clamp(-steer * .65 + input.w, -1, 1)
+    const steer = Number.isFinite(input.x) ? MathUtils.clamp(input.x, -1, 1) : 0
+    const bank = Number.isFinite(input.w) ? MathUtils.clamp(-steer * .65 + input.w, -1, 1) : MathUtils.clamp(-steer * .65, -1, 1)
     const bankShift = bank * hover.bank.value * DEG2RAD
     const grip = hover.grip.value
-    const axial = hover.thrust.value / hover.topSpeed.value ** 2
+    const topSpeed = Math.max(1e-3, hover.topSpeed.value)
+    const axial = hover.thrust.value / (topSpeed * topSpeed)
     // The swell runs on the craft's own physics clock, so it never stalls into a steady current.
     this.clock += step
     const t = this.clock
@@ -256,8 +272,8 @@ export class HoverSubPhysics {
       const cell = hullCells[i]
       point.copy(position).addScaledVector(right, cell.x).addScaledVector(up, cell.y).addScaledVector(forward, -cell.z)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
-      const span = Math.abs(right.y) * cell.halfWidth + Math.abs(up.y) * cell.halfHeight + Math.abs(forward.y) * cell.halfLength
-      const immersed = MathUtils.clamp(.5 + depth / (2 * span), 0, 1)
+      const span = Math.max(1e-4, Math.abs(right.y) * cell.halfWidth + Math.abs(up.y) * cell.halfHeight + Math.abs(forward.y) * cell.halfLength)
+      const immersed = Number.isFinite(depth) ? MathUtils.clamp(.5 + depth / (2 * span), 0, 1) : 0
       cellImmersed[i] = immersed
       cellDepth[i] = depth
       if (immersed === 0) continue
@@ -391,8 +407,8 @@ export class HoverSubPhysics {
       const rollTorque = rollAccel * inertia.z * steering
       torque.addScaledVector(right, pitchTorque).addScaledVector(up, yaw).addScaledVector(forward, rollTorque)
     }
-    if (total.x !== 0 || total.y !== 0 || total.z !== 0) body.addForce(total, true)
-    if (torque.x !== 0 || torque.y !== 0 || torque.z !== 0) body.addTorque(torque, true)
+    if ((total.x !== 0 || total.y !== 0 || total.z !== 0) && Number.isFinite(total.x + total.y + total.z)) body.addForce(total, true)
+    if ((torque.x !== 0 || torque.y !== 0 || torque.z !== 0) && Number.isFinite(torque.x + torque.y + torque.z)) body.addTorque(torque, true)
   }
 
   /**

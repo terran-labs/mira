@@ -62,12 +62,17 @@ export interface FinOut {
 /** The fin's force and the yaw damper's torque. Zero below 1 m/s or with no strength. */
 export function finStability(s: FinState, tune: FinTune, out: FinOut = { side: 0, yawTorque: 0 }): FinOut {
   out.side = 0; out.yawTorque = 0
-  if (!(s.strength > 0) || !(s.speed > 1)) return out
+  if (
+    !(s.strength > 0 && Number.isFinite(s.strength)) ||
+    !(s.speed > 1 && Number.isFinite(s.speed)) ||
+    !Number.isFinite(s.sideSpeed + s.yawRate + s.finZ + s.mass + s.yawInertia)
+  ) return out
   const tailSide = s.sideSpeed + s.finZ * s.yawRate
   out.side = -s.strength * tune.finCoeff * s.mass * tailSide * Math.min(s.speed, tune.aeroMax)
-  const steer = Math.min(1, Math.abs(s.steer))
+  const steer = Number.isFinite(s.steer) ? Math.min(1, Math.abs(s.steer)) : 0
   if (s.speed > tune.assistFrom && steer < 1) {
-    const u = Math.max(0, Math.min(1, (s.speed - tune.assistFrom) / (tune.assistTo - tune.assistFrom)))
+    const span = tune.assistTo - tune.assistFrom
+    const u = span > 1e-6 ? Math.max(0, Math.min(1, (s.speed - tune.assistFrom) / span)) : 1
     const ramp = u * u * (3 - 2 * u)
     out.yawTorque = -s.strength * tune.yawStability * ramp * (1 - steer) * s.yawRate * s.yawInertia
   }
@@ -80,6 +85,7 @@ export function finStability(s: FinState, tune: FinTune, out: FinOut = { side: 0
  * the handling report.
  */
 export function finYawDecay(tune: FinTune, speed: number, finZ: number, mass: number, yawInertia: number, strength = 1): number {
+  if (!(yawInertia > 0 && Number.isFinite(yawInertia)) || !Number.isFinite(speed + finZ + mass + strength)) return 0
   return strength * tune.finCoeff * mass * finZ * finZ * Math.min(speed, tune.aeroMax) / yawInertia
 }
 

@@ -460,14 +460,16 @@ export interface SkipKnown {
 const INV_SKIP_FULL_DEPTH = 1 / SKIP_FULL_DEPTH
 export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoyancy: number, factor = 1, bottom?: number, atSurface?: number, kindFactors?: { friction: number; keep: number }, keel?: SkipKeel, wheels?: SkipWheels, strikes?: WheelSkips, bowPitch = 0, knownPatch?: PlaningPatch | null, known?: SkipKnown, coast?: SkipCoast): number {
   skipFrictionApplied.x = skipFrictionApplied.y = skipFrictionApplied.z = 0
-  if (!(buoyancy > 0) || (known?.kinematic ?? body.isKinematic())) return 0
+  if (!(buoyancy > 0 && Number.isFinite(buoyancy)) || !(g > 0 && Number.isFinite(g)) || (known?.kinematic ?? body.isKinematic())) return 0
   if (atSurface !== undefined && !(atSurface > 0) && !strikes) return 0
   const patch = knownPatch !== undefined ? knownPatch : planingPatch(body)
   if (!patch) return 0
   const mass = known?.mass ?? body.mass()
+  if (!(mass > 0 && Number.isFinite(mass))) return 0
   const planing = planingSpeed(mass, patch.area, g, factor)
   if (!Number.isFinite(planing)) return 0
   const p = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
+  if (!Number.isFinite(p.x + p.y + p.z + r.x + r.y + r.z + r.w)) return 0
   const tyres = wheels && wheels.radius > 0 && body.addForceAtPoint ? wheels : undefined
   contact.planing = planing; contact.g = g; contact.full = SKIP_FULL_DEPTH; contact.share = tyres ? 0.25 * wheelSkipLift.value : 0.25
   contact.friction = kindFactors?.friction ?? 1; contact.keep = kindFactors?.keep ?? 1
@@ -637,7 +639,8 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
       const invPush = 1 / totalPushN
       const flx = meanFlow.x * invPush, flz = meanFlow.z * invPush
       const vc = lin ?? (body.linvel ? body.linvel() : body.velocityAtPoint(p))
-      const step = Math.max(keel.dt ?? 1 / 60, 1e-3), invStep = 1 / step
+      const keelDt = keel.dt
+      const step = Number.isFinite(keelDt) && keelDt! > 1e-3 ? keelDt! : 1 / 60, invStep = 1 / step
       const vrx = vc.x - flx, vry = vc.y, vrz = vc.z - flz
       const vn = vrx * mnx + vry * mny + vrz * mnz
       const vtx = vrx - mnx * vn, vty = vry - mny * vn, vtz = vrz - mnz * vn
@@ -688,9 +691,11 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
         }
       }
     }
-    fsum.x = netFx; fsum.y = netFy; fsum.z = netFz
-    body.addForce(fsum, true)
-    if (netTx !== 0 || netTy !== 0 || netTz !== 0) {
+    if (Number.isFinite(netFx + netFy + netFz)) {
+      fsum.x = netFx; fsum.y = netFy; fsum.z = netFz
+      body.addForce(fsum, true)
+    }
+    if ((netTx !== 0 || netTy !== 0 || netTz !== 0) && Number.isFinite(netTx + netTy + netTz)) {
       skipTorque.x = netTx; skipTorque.y = netTy; skipTorque.z = netTz
       body.addTorque(skipTorque, true)
     }
@@ -748,9 +753,11 @@ const wp = new THREE.Vector3(), hub = new THREE.Vector3(), frontLat = new THREE.
  * waves cannot slam full tyre grip onto a single wheel.
  */
 export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; y: number; z: number }, p: { x: number; y: number; z: number }, wake: boolean): void }, terrain: SkipTerrain, wheels: WetWheels, bottom: number, skipping: number, dt: number, planing = Infinity, known?: SkipKnown): void {
-  if (known?.kinematic ?? body.isKinematic()) return
+  if (!(dt > 0 && Number.isFinite(dt)) || (known?.kinematic ?? body.isKinematic())) return
   const p = known?.pos ?? body.translation()
+  if (!Number.isFinite(p.x + p.y + p.z)) return
   const vc = known?.lin ?? (body.linvel ? body.linvel() : body.velocityAtPoint(p))
+  if (!Number.isFinite(vc.x + vc.y + vc.z)) return
   let slow = 1
   if (Number.isFinite(planing)) {
     const spSq = vc.x * vc.x + vc.z * vc.z
@@ -799,6 +806,7 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
     if (!wetInit) {
       wetInit = true
       const mass = known?.mass ?? body.mass()
+      if (!(mass > 0 && Number.isFinite(mass))) return
       share = mass * 0.25
       const I = body.principalInertia()
       const mEff = 1 / (1 / mass + (wheels.x * wheels.x + wheels.z * wheels.z) / Math.max(1e-3, I.y))
@@ -845,10 +853,10 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
       body.addForceAtPoint(wetForce, wp, true)
     }
   }
-  if (hasForce) {
+  if (hasForce && Number.isFinite(netFx + netFy + netFz)) {
     wetForce.x = netFx; wetForce.y = netFy; wetForce.z = netFz
     body.addForce(wetForce, true)
-    if (netTx !== 0 || netTy !== 0 || netTz !== 0) {
+    if ((netTx !== 0 || netTy !== 0 || netTz !== 0) && Number.isFinite(netTx + netTy + netTz)) {
       skipTorque.x = netTx; skipTorque.y = netTy; skipTorque.z = netTz
       body.addTorque(skipTorque, true)
     }

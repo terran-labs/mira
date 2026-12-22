@@ -137,7 +137,7 @@ export function pitchStiffness(gearing = 0, hullLift = 1): { stiffness: number; 
  */
 export function neutralPointAft(gearing = 0, hullLift = 1): number {
   const { stiffness, liftSlope } = pitchStiffness(gearing, hullLift)
-  return stiffness / liftSlope
+  return Math.abs(liftSlope) > 1e-9 ? stiffness / liftSlope : 0
 }
 
 /** Result of one surface's force: newtons along the deck normal and its damping slope. */
@@ -170,6 +170,7 @@ export function normalForce(rho: number, axial: number, normal: number, cla: num
  */
 export function implicitDampingScale(k: number, invMass: number, dt: number): number {
   const x = k * invMass * dt
+  if (!Number.isFinite(x) || x <= 0) return 1
   return x < 1e-6 ? 1 : (1 - Math.exp(-x)) / x
 }
 
@@ -190,13 +191,16 @@ export function attackAngle(axial: number, normal: number): number {
  */
 export function planeCommand(current: number, alpha: number, alphaRate: number, axialSpeed: number,
   gearing: number, lead: number, limit: number, rate: number, dt: number): number {
+  const cur = Number.isFinite(current) ? current : 0
+  if (!Number.isFinite(alpha + alphaRate + axialSpeed + gearing + lead + limit + rate + dt) || dt <= 0) return cur
   const speed = Math.abs(axialSpeed)
   const trust = speed <= .5 ? 0 : speed >= 2.5 ? 1 : (speed - .5) / 2
   const raw = (axialSpeed < 0 ? -gearing : gearing) * (alpha + lead * alphaRate) * trust
-  const target = raw > limit ? limit : raw < -limit ? -limit : raw
-  const step = rate * dt
-  const delta = target - current
-  return current + (delta > step ? step : delta < -step ? -step : delta)
+  const lim = Math.max(0, limit)
+  const target = raw > lim ? lim : raw < -lim ? -lim : raw
+  const step = Math.max(0, rate) * dt
+  const delta = target - cur
+  return cur + (delta > step ? step : delta < -step ? -step : delta)
 }
 
 /**

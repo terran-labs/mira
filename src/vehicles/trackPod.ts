@@ -168,6 +168,7 @@ export function mountTrackPodCorner(opts: MountTrackPodOptions): TrackPodHandle 
  */
 /** Update drive sprocket spin and directional belt UV scroll without touching rock pitch. */
 export function updateTrackPodScroll(handle: TrackPodHandle, runMetres: number, wheelRadius: number): void {
+  if (!Number.isFinite(runMetres) || !Number.isFinite(wheelRadius)) return
   const spinRad = -runMetres / Math.max(0.1, wheelRadius)
   if (handle.sprocket) handle.sprocket.rotation.x = handle.flipped ? -spinRad : spinRad
   const scroll = handle.flipped ? -runMetres : runMetres
@@ -177,6 +178,6 @@ export function updateTrackPodScroll(handle: TrackPodHandle, runMetres: number, 
 }
 
 export function updateTrackPodAnim(handle: TrackPodHandle, rockAngle: number, runMetres: number, wheelRadius: number): void {
-  handle.rock.rotation.x = rockAngle
+  if (Number.isFinite(rockAngle)) handle.rock.rotation.x = rockAngle
   updateTrackPodScroll(handle, runMetres, wheelRadius)
 }

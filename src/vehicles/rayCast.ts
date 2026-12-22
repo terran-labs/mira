@@ -50,6 +50,13 @@ export class RayCaster {
     world: RAPIER.World, origin: RAPIER.Vector, dir: RAPIER.Vector, maxToi: number, solid: boolean,
     flags: RAPIER.QueryFilterFlags, groups: number | undefined, exclude: RAPIER.RigidBody | undefined, slot = 0,
   ): Hit | null {
+    if (
+      !Number.isFinite(origin.x + origin.y + origin.z + dir.x + dir.y + dir.z + maxToi) ||
+      maxToi < 0 ||
+      slot < 0 || slot >= this.hits.length
+    ) {
+      return null
+    }
     const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
     if (!broad?.raw) {
       this.ray.origin = origin; this.ray.dir = dir
@@ -133,6 +140,15 @@ export class ShapeCaster {
     exclude: RAPIER.RigidBody | undefined,
   ): ShapeCastOutcome {
     const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
+    const valid =
+      Number.isFinite(pos.x + pos.y + pos.z + rot.x + rot.y + rot.z + rot.w + vel.x + vel.y + vel.z + maxToi) &&
+      Number.isFinite(coreHalfHeight + coreRadius + bevel) &&
+      coreHalfHeight > 0 && coreRadius > 0 && bevel >= 0 && maxToi >= 0
+    if (!valid) {
+      this.outcome.supported = Boolean(broad?.raw || typeof (world as Partial<RAPIER.World>).castShape === 'function')
+      this.outcome.hit = null
+      return this.outcome
+    }
     if (!broad?.raw) {
       if (typeof (world as Partial<RAPIER.World>).castShape !== 'function') {
         this.outcome.supported = false
