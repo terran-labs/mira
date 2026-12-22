@@ -2483,21 +2483,17 @@ export class MiraBuggy extends Vehicle {
    * piece of drivetrain, suspension and tyre state, so nothing from before (a spinning motor,
    * the inverted flag, wound up tyres, open wings) acts on the buggy where it lands.
    */
-  override teleport(position: THREE.Vector3, heading = 0): void {
-    // Take the new tyre size at once. With non-standard tyres, never place the body lower than
-    // it rests on them (restHeight), so it cannot start with its tyres in the ground and be
-    // thrown up by its springs. Spawn points are already higher than that; a resumed or held
-    // position is about at it.
-    this.updateTyres(0, false, true)
-    const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
-    super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
+  private resetTransientState(): void {
     this.contactNormals.resetAll()
     this.isInverted = false
+    this.inLiquid = false
+    this.brakes = false
     this.handbrake = false
     this.serviceBrake = false
     this.creep = false
     this.stuckSteps = 0
     this.motorSpeed = this.motorStep = 0
+    this.motorTorque = 0
     this.motorInputSmoothed = 0
     this.brakePower = 0
     this.regenForce = 0
@@ -2507,9 +2503,11 @@ export class MiraBuggy extends Vehicle {
     this.steer.fill(0)
     this.lastSteer.fill(0)
     this.wingState = 0
+    this.shouldWingsBeOpen = false
     this.areWingsOpen = this.wingsOpen = false
     // Rest length, so it lands on its wheels and not on its skid plate.
     this.suspensionRange = (this.chassis === BUGGY_CHASSIS ? buggyTravel.value : 0.4) + this.chassis.lift()
+    this.totalSuspensionCompression = 0
     this.updateMassProperties()
     this.wheelsGrounded = 0
     this.bumpGroundHold = 0
@@ -2525,9 +2523,34 @@ export class MiraBuggy extends Vehicle {
       this.sliding[i] = false
       this.hitDistance[i] = -1
       this.hitCompress[i] = 0
+      this.suspForce[i] = 0
+      this.podRock[i] = 0
       this.hitVelocity[i].set(0, 0, 0)
       this.stuckBumpTime[i] = 0
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
     }
+  }
+
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetTransientState()
+  }
+
+  override resetForWorld(): void {
+    super.resetForWorld()
+    this.resetTransientState()
+  }
+
+  override teleport(position: THREE.Vector3, heading = 0): void {
+    // Take the new tyre size at once. With non-standard tyres, never place the body lower than
+    // it rests on them (restHeight), so it cannot start with its tyres in the ground and be
+    // thrown up by its springs. Spawn points are already higher than that; a resumed or held
+    // position is about at it.
+    this.updateTyres(0, false, true)
+    const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
+    super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
+    this.resetTransientState()
   }
 
   // ---- visuals -------------------------------------------------------------------------

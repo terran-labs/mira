@@ -1054,9 +1054,42 @@ export abstract class Vehicle implements System {
   private readonly zorbVelocity = new THREE.Vector3()
   private readonly zorbCentre = new THREE.Vector3()
 
+  private resetLiquidState(coolHeat: boolean): void {
+    const l = this.liquidState
+    l.lavaDepth = 0
+    l.skipping = 0
+    l.entrySpeed = 0
+    l.wasImmersed = false
+    l.wingWasOpen = this.wingsOpen
+    l.fastWingContact = false
+    l.wingLaunchSpeed = 0
+    l.wingLiftAvailable = false
+    l.wingLiftSpeed = 0
+    l.wingLiftSurface = -Infinity
+    l.stuck = false
+    l.hullWet = 0
+    l.hull.wet.fill(0)
+    l.hull.mean = 0
+    l.hull.axle = 0
+    l.hull.liquid = ''
+    l.skimT = 0
+    l.wheelSpeed = 0
+    if (coolHeat) {
+      l.heat = 0
+      l.heatHeight = -100
+    }
+  }
+
   /** Park a cached player body without releasing its shaders or stepping its controller. */
   setParked(parked: boolean): void {
-    if (parked) this.surfaceResponse.reset()
+    if (parked) {
+      this.surfaceResponse.reset()
+      this.resetLiquidState(true)
+      this.landedThisStep = false
+      this.landingImpact = 0
+      this.flipReadyFor = 0
+      this.stuckSteps = 0
+    }
     this.throttleGesture.reset()
     this.body.setEnabled(!parked)
     if (parked) this.object.removeFromParent()
@@ -1259,8 +1292,10 @@ export abstract class Vehicle implements System {
     Object.assign(this.input, emptyInput())
     this.zorb.remove()
     if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
-    const l = this.liquidState
-    l.heat = 0; l.stuck = false; l.lavaDepth = 0; l.entrySpeed = 0; l.hullWet = 0
+    this.resetLiquidState(true)
+    this.landedThisStep = false
+    this.landingImpact = 0
+    this.flipReadyFor = 0
     this.stuckSteps = 0
     this.lastFlipTime = -Infinity
   }
@@ -1269,13 +1304,11 @@ export abstract class Vehicle implements System {
   teleport(position: THREE.Vector3, heading = 0): void {
     this.throttleGesture.reset()
     this.lastFlipTime = -Infinity
-    this.liquidState.wingLiftSurface=-Infinity
-    this.liquidState.wingLiftSpeed=0
-    this.liquidState.wingLiftAvailable=false
-    this.liquidState.wasImmersed=false
-    this.liquidState.wingWasOpen=this.wingsOpen
-    this.liquidState.fastWingContact=false
-    this.liquidState.wingLaunchSpeed=0
+    this.landedThisStep = false
+    this.landingImpact = 0
+    this.flipReadyFor = 0
+    this.stuckSteps = 0
+    this.resetLiquidState(false)
     tmpQuat.setFromAxisAngle(UP_AXIS, heading)
     this.snapPose(position, tmpQuat)
     this.body.setLinvel(ZERO_VEC, true)
