@@ -198,6 +198,8 @@ export class VoiceControl {
       this.render()
       const enablePromise = session.enable()
       const unlockPromise = this.host.audio.unlock()
+      // Attach a noop rejection handler so an early return (mic denied or stopped) never leaks unhandledrejection.
+      void unlockPromise.catch(() => {})
       const ok = await enablePromise
       if (epoch !== this.epoch || !ok) return
       this.readout.afterCapture(session)
