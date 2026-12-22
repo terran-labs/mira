@@ -7,13 +7,35 @@ function hoverDriveHelp(): string {
   return hoverStrafeThrust.value > 0 ? drive + ' · Q / E: strafe left / right' : drive
 }
 
-export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
+/** Resolve the active vehicle config: explicit argument first, else live player, else saved choice. */
+function activeConfigFor(kind: VehicleKind, config?: number): number {
+  if (config !== undefined) return config
+  if (typeof window === 'undefined') return 0
+  const player = (window as unknown as { mira?: { player?: { kind?: string; config?: number } } }).mira?.player
+  if (player && player.kind === kind && typeof player.config === 'number' && Number.isFinite(player.config)) return player.config
+  try {
+    const raw = localStorage.getItem('mira.vehicle')
+    if (raw) {
+      const parsed = JSON.parse(raw) as { vehicleConfigs?: Record<string, unknown> }
+      const saved = parsed?.vehicleConfigs?.[kind]
+      if (typeof saved === 'number' && Number.isFinite(saved)) return saved
+    }
+  } catch { /* Storage is optional. */ }
+  return 0
+}
+
+export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number): string[] {
   // Lift-off first: on the ground W only tips the nose, and the throttle is what flies.
   if (kind === 'jet') return ['Hold E to lift off and climb · Q: come down', 'W / S: nose down / up · A / D: bank', 'Space: switch hover and flight · in flight E / Q: more / less thrust', 'Shift: brake · Z: zorb ball (Space hops)']
   if (kind === 'hovercraft' && hoverSub) return [hoverDriveHelp(), 'In hover mode, Space: switch to sub when available or hop', 'In sub mode, E / Q: surface / dive · Space: switch to hover', 'Shift: brake · Z: zorb ball (Space hops)']
   if (kind === 'hovercraft') return [hoverDriveHelp(), 'Shift: brake · Space: maglev hop · Z: zorb ball (Space hops)']
-  // The Cyber truck has cold-gas thrusters (Standard config 0) and no wings.
-  if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'Space: vertical pop · W + Space: forward boost', 'In the air: Space nose boost · Shift belly lift · W / S pitch · A / D yaw · Q / E roll', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
+  // Only Cyber Standard (config 0) has cold-gas thrusters; Tracks (config 2) has Q / E crab walk; Behemoth/Leviathan are pure ground trucks.
+  if (kind === 'cyber') {
+    const cfg = activeConfigFor(kind, config)
+    if (cfg === 0) return ['W / S or arrows: drive · A / D: steer', 'Space: vertical pop · W + Space: forward boost', 'In the air: Space nose boost · Shift belly lift · W / S pitch · A / D yaw · Q / E roll', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
+    if (cfg === 2) return ['W / S or arrows: drive · A / D: steer · Q / E: crab walk', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
+    return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Z: zorb ball (Space hops) · L or click: Plasma Tag']
+  }
   // The Omega truck has four-wheel crab steer (Q / E) and a removable 4-panel roof (Space).
   if (kind === 'omega') return ['W / S or arrows: drive · A / D: steer · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag']
   // Rey: playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
@@ -27,6 +49,7 @@ export const gearHelp = [
   'Yoink: aim at a vehicle and hold to grab; release to fling. With no target, press for a gust.',
   'Plasma Thunder: hold until fully charged, then release. Letting go early fizzles.',
   'Chaser: aim at a vehicle and press to send a Chaser after it.',
+  'Portals: click or L places amber doorway · E or right click places cyan doorway · R: close pair',
   'Gamepad: D-pad left and right: switch gear · LB: let out · RB: let go',
 ]
 export const gearTouchHelp = [
@@ -36,14 +59,18 @@ export const gearTouchHelp = [
   'Yoink: aim at a vehicle and hold TAG to grab; let go to fling. With no target, tap TAG for a gust.',
   'Plasma Thunder: hold TAG until fully charged, then let go. Letting go early fizzles.',
   'Chaser: hold TAG, drag to aim at a vehicle, and let go to send a Chaser after it.',
+  'Portals: tap PORTAL A / PORTAL B to place linked amber and cyan doorways, and tap Close pair to clear them.',
   'Pinch with two fingers on the right to bring the camera in or out.',
 ]
 /** Chat, on a keyboard: the left column's Chat row opens the same. */
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
 export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: orbit, ride, stationary, roam · Right click: ride', 'Wheel or + / −: distance · F: scope · X: pause', 'I: interface full, driving or hidden · Esc: back to full']
-export function touchHelp(kind: VehicleKind, hoverSub = false): string {
+export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. In hover mode, MODE switches to sub when available and HOP jumps. In sub mode, ↑ surfaces, ↓ dives and MODE switches to hover.'
-  if (kind === 'cyber') return 'Left thumb: drive and steer (in the air, pitch and yaw). Hold THRUST: boost with stick forward, pop from rest, or nose boost in the air. BRAKE slows down on the ground and becomes LIFT for belly VTOL thrust in the air. ROLL L / ROLL R: air barrel roll. ZORB: ride in a ball (HOP bounces it).'
+  if (kind === 'cyber') {
+    if (activeConfigFor(kind, config) === 0) return 'Left thumb: drive and steer (in the air, pitch and yaw). Hold THRUST: boost with stick forward, pop from rest, or nose boost in the air. BRAKE slows down on the ground and becomes LIFT for belly VTOL thrust in the air. ROLL L / ROLL R: air barrel roll. ZORB: ride in a ball (HOP bounces it).'
+    return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
+  }
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
   if (kind === 'rey') return 'Left thumb: walk, run, or carve on your hoverboard. BOARD: toggle energy hoverboard. BRAKE: jump, ollie, or glide off cliffs. Grapple a Hovercraft to wakeboard. ZORB: ride in a ball (HOP bounces it).'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball (HOP bounces it).'
@@ -57,11 +84,16 @@ export function touchHelp(kind: VehicleKind, hoverSub = false): string {
 const MOUSE_LOOK = 'Click, then move the mouse to look round · Esc: release'
 /** The last line on a keyboard: the number keys pick gear (when there is a choice) and Y opens Chat. */
 const KEYS_LINE = (gear: boolean) => gear ? 'Number keys: choose gear · Y: Chat' : 'Y: Chat'
-export function quickHelp(kind: VehicleKind, touch = false, gear = false): string[] {
+export function quickHelp(kind: VehicleKind, touch = false, gear = false, config?: number): string[] {
   if (touch) return [kind === 'jet' ? 'Hold THR + to lift off' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn' : 'Left thumb: drive and steer']
   if (kind === 'jet') return ['Hold E to lift off · Q: come down', 'W / S: pitch · A / D: bank · Space: hover or cruise', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'hovercraft') return [hoverDriveHelp() + ' · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
-  if (kind === 'cyber') return ['WASD or arrows: drive · Space: boost / pop · Shift: brake (air lift)', 'In the air: Space nose boost · Q / E roll · Z: zorb ball · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'cyber') {
+    const cfg = activeConfigFor(kind, config)
+    if (cfg === 0) return ['WASD or arrows: drive · Space: boost / pop · Shift: brake (air lift)', 'In the air: Space nose boost · Q / E roll · Z: zorb ball · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
+    if (cfg === 2) return ['WASD or arrows: drive · Q / E: crab walk · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
+    return ['WASD or arrows: drive · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
+  }
   if (kind === 'omega') return ['WASD or arrows: drive · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake · Z: zorb ball (Space hops)', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'rey') return ['WASD: walk & carve · Q / E: strafe · Space: energy hoverboard', 'Shift: jump, ollie & cliff glide · Grapple a Hovercraft to wakeboard', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
@@ -123,8 +155,8 @@ export function inlineKeys(text: string): Node[] {
   }
   return out
 }
-export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false): void {
-  const lines = quick ? quickHelp(kind, touch, gear) : touch ? [touchHelp(kind, hoverSub), ...(gear ? gearTouchHelp : [])] : [...vehicleHelp(kind, hoverSub), ...(gear ? gearHelp : []), chatHelp, ...cameraHelp]
+export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false, config?: number): void {
+  const lines = quick ? quickHelp(kind, touch, gear, config) : touch ? [touchHelp(kind, hoverSub, config), ...(gear ? gearTouchHelp : [])] : [...vehicleHelp(kind, hoverSub, config), ...(gear ? gearHelp : []), chatHelp, ...cameraHelp]
   const frag = document.createDocumentFragment()
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]
