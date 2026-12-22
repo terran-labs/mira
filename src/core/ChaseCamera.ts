@@ -1014,7 +1014,7 @@ export class ChaseCamera implements System {
       this.unbind.push(game.input.onClear(() => {
         this.dragging = false
         this.keys.clear()
-        if (this.game.input.typing) this.scopeHeld = false
+        this.scopeHeld = false
       }))
     }
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
@@ -1575,7 +1575,7 @@ export class ChaseCamera implements System {
     if (input?.suspended || input?.typing) {
       this.dragging = false
       this.keys.clear()
-      if (input?.typing) this.scopeHeld = false
+      this.scopeHeld = false
     }
     if (!drivingView) this.lastMouseLook = -Infinity
     camera.userData.mouseLookActive = drivingView && this.elapsed - this.lastMouseLook < MOUSE_LOOK_CONTROL_SECONDS
