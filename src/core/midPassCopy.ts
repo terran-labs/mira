@@ -92,6 +92,24 @@ const sharedColorTextures = new WeakMap<object, THREE.Texture>()
 const sharedColorRenderId = new WeakMap<object, number>()
 const sharedDepthTextures = new WeakMap<object, THREE.Texture>()
 const sharedDepthRenderId = new WeakMap<object, number>()
+const disposedSharedTextures = new WeakSet<THREE.Texture>()
+
+function attachReferenceDispose(
+  reference: THREE.RenderTarget,
+  textures: WeakMap<object, THREE.Texture>,
+  renderIds: WeakMap<object, number>,
+  tex: THREE.Texture,
+): void {
+  if (typeof reference.addEventListener !== 'function') return
+  const onDispose = () => {
+    reference.removeEventListener('dispose', onDispose)
+    if (textures.get(reference) === tex) textures.delete(reference)
+    renderIds.delete(reference)
+    disposedSharedTextures.add(tex)
+    tex.dispose()
+  }
+  reference.addEventListener('dispose', onDispose)
+}
 
 function currentRenderReference(renderer: THREE.Renderer): THREE.RenderTarget | null {
   const target = renderer.getRenderTarget()
@@ -107,8 +125,9 @@ export class GatedViewportTexture extends THREE.ViewportTextureNode {
     if (reference === null) return super.getTextureForReference(null)
     let tex = sharedColorTextures.get(reference)
     if (!tex) {
-      tex = super.getTextureForReference(reference)
+      tex = super.getTextureForReference(null).clone()
       sharedColorTextures.set(reference, tex)
+      attachReferenceDispose(reference, sharedColorTextures, sharedColorRenderId, tex)
     }
     return tex
   }
@@ -128,7 +147,12 @@ export class GatedViewportTexture extends THREE.ViewportTextureNode {
     return super.updateBefore(frame)
   }
 
-  override clone(): this { const c = super.clone() as this; c.gate = this.gate; return c }
+  override clone(): this {
+    if (this.value && disposedSharedTextures.has(this.value)) this.value = super.getTextureForReference(null)
+    const c = super.clone() as this
+    c.gate = this.gate
+    return c
+  }
 }
 
 /** The frame's depth, copied at most once per (render target, renderId) when `gate` says so. */
@@ -139,8 +163,9 @@ export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
     if (reference === null) return super.getTextureForReference(null)
     let tex = sharedDepthTextures.get(reference)
     if (!tex) {
-      tex = super.getTextureForReference(reference)
+      tex = super.getTextureForReference(null).clone()
       sharedDepthTextures.set(reference, tex)
+      attachReferenceDispose(reference, sharedDepthTextures, sharedDepthRenderId, tex)
     }
     return tex
   }
@@ -160,5 +185,10 @@ export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
     return super.updateBefore(frame)
   }
 
-  override clone(): this { const c = super.clone() as this; c.gate = this.gate; return c }
+  override clone(): this {
+    if (this.value && disposedSharedTextures.has(this.value)) this.value = super.getTextureForReference(null)
+    const c = super.clone() as this
+    c.gate = this.gate
+    return c
+  }
 }
