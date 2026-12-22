@@ -1,6 +1,7 @@
 import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
+import { onFieldSwitches } from './fieldSwitches'
 import { midPassCopyProven } from './midPassCopy'
 import { androidGameMode, hasThermalHeadroom, onThermal, setNativeFrameRate, THERMAL_HEADROOM_CACHE_MS, thermalHeadroom, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
@@ -588,8 +589,10 @@ export const FRAME_CAP_CHOICES = [30, 60, 90, 0] as const
  */
 export const frameCap = defineParam({ id: 'gfx.frameCap', label: 'Frame rate cap (Hz, 0 display maximum)', group: 'Graphics', scope: 'client', default: defaultFrameCap(), min: 0, max: 240, step: 1 })
 export const FRAME_CAP_KEY = 'mira.graphics.frameCap'
-/** The cap in force from the settings, in Hz; 0 for none. The ?frameCap=30 switch is applied by the caller. */
+/** The cap in force from the settings, in Hz; 0 for none. The ?frameCap=30 switch is applied by effectiveFrameCapHz(). */
 export function frameCapHz(): number { const hz = Number(frameCap.value); return hz > 0 ? hz : fpsCap60.value ? 60 : 0 }
+/** The active frame-rate cap in Hz, including the ?frameCap=30 field switch; 0 for none. */
+export function effectiveFrameCapHz(): number { return flashSwitches.frameCap30 ? 30 : frameCapHz() }
 /** The shortest frame interval the loop allows under the cap, in ms; 0 for no cap. Half a millisecond under, so a frame is never a whole vsync late. */
 /**
  * The loop draws on the first animation frame at or past this interval since the last draw. A tenth
@@ -1683,6 +1686,7 @@ export class QualityController implements QualitySource {
   readonly qualityLevels = Object.freeze(LEVELS.map((level, index) => Object.freeze({ index: index as QualityLevel, name: level.name })))
   private lastReason: GovernorReason | 'start' = 'start'
   private unsubscribeThermal?: () => void
+  private unsubscribeFieldSwitches?: () => void
   private thermalHeadroomTimer: ReturnType<typeof setInterval> | null = null
   private readonly pollThermalHeadroom = (): void => {
     if (this.disposed || !thermalGuard.value) return
@@ -2058,7 +2062,7 @@ export class QualityController implements QualitySource {
       auto: autoQuality.value, levelPinned: override !== undefined || saved?.pinned === true,
       resolution: renderResolution(storageRead(this.store, RESOLUTION_KEY)),
       // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
-      frameCap: flashSwitches.frameCap30 ? 30 : frameCapHz(), maxRatio: Number(maxPixelRatio.value),
+      frameCap: effectiveFrameCapHz(), maxRatio: Number(maxPixelRatio.value),
     })
     this.governor.setGameMode(androidGameMode())
     reportLoading('device', 0.05)
@@ -2091,11 +2095,7 @@ export class QualityController implements QualitySource {
       }
       if (id === frameCap.def.id || id === fpsCap60.def.id) {
         if (id === frameCap.def.id) storageWrite(this.store, FRAME_CAP_KEY, Number(value) === defaultFrameCap() ? null : String(Number(value)))
-        const effectiveCap = flashSwitches.frameCap30 ? 30 : frameCapHz()
-        setNativeFrameRate(effectiveCap)
-        const change = this.governor.setFrameCap(effectiveCap)
-        if (change) { this.lastReason = change.reason; this.apply() } else this.publishQuality()
-        this.publishPerformance(); return
+        this.syncFrameCap(true); return
       }
       if (id === maxPixelRatio.def.id) {
         storageWrite(this.store, MAX_RATIO_KEY, Number(value) === defaultMaxPixelRatio() ? null : String(Number(value)))
@@ -2131,8 +2131,9 @@ export class QualityController implements QualitySource {
         else this.publishQuality()
       }
     })
-    setNativeFrameRate(flashSwitches.frameCap30 ? 30 : frameCapHz())
+    setNativeFrameRate(effectiveFrameCapHz())
     this.apply('start')
+    this.unsubscribeFieldSwitches = onFieldSwitches(() => this.syncFrameCap())
     // A native shell's thermal status (core/thermal.ts). A browser reports none and this never fires.
     this.unsubscribeThermal = onThermal(status => {
       if (this.disposed || !thermalGuard.value) return
@@ -2145,6 +2146,17 @@ export class QualityController implements QualitySource {
         this.thermalHeadroomTimer = setInterval(this.pollThermalHeadroom, THERMAL_HEADROOM_CACHE_MS)
       }
     }
+  }
+  /** Sync governor target and native frame rate when gfx.frameCap or ?frameCap=30 changes. */
+  private syncFrameCap(alwaysPublish = false): void {
+    if (this.disposed) return
+    const effectiveCap = effectiveFrameCapHz()
+    const changed = effectiveCap !== this.governor.frameCap
+    if (!changed && !alwaysPublish) return
+    setNativeFrameRate(effectiveCap)
+    const change = this.governor.setFrameCap(effectiveCap)
+    if (change) { this.lastReason = change.reason; this.apply() }
+    else { this.publishQuality(); this.publishPerformance() }
   }
   /** Apply thermal guard before world entry so a hot phone enters at a safe level and scale. */
   prepareForEntry(): boolean {
@@ -2427,7 +2439,7 @@ export class QualityController implements QualitySource {
     }
   }
   dispose() {
-    this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
+    this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.unsubscribeFieldSwitches?.();this.unsubscribeFieldSwitches=undefined;this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if (this.thermalHeadroomTimer !== null) { clearInterval(this.thermalHeadroomTimer); this.thermalHeadroomTimer = null }
     if(typeof window!=='undefined'){window.removeEventListener('keydown',this.onKey);window.removeEventListener('pagehide',this.onPageLeave);window.removeEventListener('beforeunload',this.onPageLeave);window.removeEventListener('mira:gamemode',this.onGameMode)}
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)

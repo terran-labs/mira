@@ -4,7 +4,7 @@ import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { adaptiveTerrainDetail, autoTerrainDetail, params, terrainLodRadius } from '../../shared/params'
 import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
-import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
+import { effectiveFrameCapHz, FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -648,7 +648,10 @@ export class PerformancePanel {
         catch { field.value = link; field.hidden = false; field.select(); status.textContent = 'Select and copy the link below.' }
       }, { signal })
     }
-    signal.addEventListener('abort', onFieldSwitches(() => syncAll()), { once: true })
+    signal.addEventListener('abort', onFieldSwitches(() => {
+      syncAll()
+      if (this.snapshot && this.cardVisible) this.renderSnapshotDom(this.snapshot)
+    }), { once: true })
     if (fold.open) buildRows()
     else fold.addEventListener('toggle', () => { if (fold.open) buildRows() }, { signal })
   }
@@ -731,9 +734,10 @@ export class PerformancePanel {
     const hasThermal = thermalPts.length > 0
     this.chartEl.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${formatInt(histLen)} eligible play samples, scale 0 to ${formatInt(Math.ceil(ceiling))} milliseconds`)
     this.historyEl.textContent = histLen ? `${formatInt(histLen)}/120 eligible play samples · 0 to ${formatInt(Math.ceil(ceiling))} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
+    const cap = effectiveFrameCapHz()
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
-      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${frameCapHz() > 0 ? ` (${formatInt(frameCapHz())} FPS cap)` : ''}` : 'Measuring'],
+      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${cap > 0 ? ` (${formatInt(cap)} FPS cap)` : ''}` : 'Measuring'],
       // The host's thermal status (core/thermal.ts): the Android shell reports it, a browser cannot. Headroom 1.0 is where throttling starts.
       ['Thermal (host)', thermalText()],
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
