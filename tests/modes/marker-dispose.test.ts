@@ -55,6 +55,26 @@ describe('mode marker disposal', () => {
     for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1)
   })
 
+  it('exposes HillMarker wall and post meshes for covered precompile while staying hidden before setZone', () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const game = { scene, camera } as unknown as Game
+    const marker = new HillMarker(game, { heightAt: () => 10 })
+    try {
+      expect(marker.visible).toBe(false)
+      const meshes = [...marker.precompileMeshes()]
+      const qualityMeshes = [...marker.precompileQualityMeshes()]
+      expect(meshes).toHaveLength(2)
+      expect(qualityMeshes).toEqual(meshes)
+      const instanced = meshes.find((m): m is THREE.InstancedMesh => m instanceof THREE.InstancedMesh)
+      expect(instanced).toBeDefined()
+      expect(instanced!.visible).toBe(false)
+      expect(instanced!.count).toBeGreaterThanOrEqual(1)
+    } finally {
+      marker.dispose()
+    }
+  })
+
   it('disposes every geometry and material owned by TagMarker and removes it from the scene', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()

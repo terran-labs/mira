@@ -86,12 +86,25 @@ export class HillMarker implements System {
     const postGeo = new THREE.CylinderGeometry(0.18, 0.18, POST_HEIGHT, 12, 1).translate(0, POST_HEIGHT / 2, 0)
     this.posts = new THREE.InstancedMesh(postGeo, this.postMaterial, MAX_POSTS)
     this.posts.frustumCulled = false
-    this.posts.count = 0
+    // Seed one zero-scale instance while hidden so covered precompile builds the instanced
+    // post pipeline without issuing a zero-instance draw; setZone/placePosts overwrites it.
+    this.postMatScratch.makeScale(0, 0, 0)
+    this.posts.setMatrixAt(0, this.postMatScratch)
+    this.posts.instanceMatrix.needsUpdate = true
+    this.posts.count = 1
     this.group.visible = false
     this.posts.visible = false
     registerAcrossWater(this.group, 'above')
     registerAcrossWater(this.posts, 'above')
     game.scene.add(this.group, this.posts)
+  }
+
+  precompileMeshes(): Iterable<THREE.Mesh> {
+    return [this.walls[0].children[0] as THREE.Mesh, this.posts]
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
   }
 
   setZone(zone: HillZone | null): void {
