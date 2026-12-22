@@ -208,11 +208,11 @@ export class LobbySheet {
     this.element.scrollTop = 0
     this.body.scrollTop = 0
     // The contents arrive just after the sky starts to darken and the worlds to fade (150 ms),
-    // rising a few pixels into place. Reduced motion: a short crossfade, nothing moves.
-    const still = this.isReducedMotion()
-    if (still) this.panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' })
-    else if (morph) this.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
-    else this.panel.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
+    // rising a few pixels into place. Reduced motion: appear at once with no animation wait.
+    if (!this.isReducedMotion()) {
+      if (morph) this.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
+      else this.panel.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
+    }
     this.element.focus?.({ preventScroll: true })
     // Follow the name while it rises to stand over the panel, so the two stay joined.
     cancelAnimationFrame(this.followRaf)
@@ -249,12 +249,11 @@ export class LobbySheet {
       opener?.focus({ preventScroll: true })
       if (document.activeElement !== opener) this.options.home?.()?.focus({ preventScroll: true })
     }
-    // Taken over (the settings card opening): gone at once, so the dialog's own return of focus
-    // happens now, before the card takes focus, and not at the end of a fade.
-    if (!returnFocus) { done(); return }
+    // Taken over (the settings card opening) or reduced motion: close synchronously without
+    // deferring dialog.close() and focus restoration to a WAAPI animation callback.
+    if (!returnFocus || this.isReducedMotion()) { done(); return }
     // The contents go first; then (closed, in Shell) the worlds come back and the name settles.
-    const still = this.isReducedMotion()
-    this.fading = this.panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: still ? 120 : 150, easing: 'ease-in' })
+    this.fading = this.panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in' })
     this.fading.onfinish = done
   }
 
