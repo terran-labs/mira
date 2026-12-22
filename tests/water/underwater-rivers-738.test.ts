@@ -31,16 +31,22 @@ describe('river and waterfall sheets against the sea from below (#738)', () => {
       const camera = new THREE.PerspectiveCamera()
       camera.position.set(0, 50, 0)
       const volcanics = new Volcanics(new THREE.Scene(), sampler, () => 1, () => 1, camera)
-      const inner = volcanics as unknown as { meshes: Entry[]; fallMaterial: THREE.Material; newRiver: { material: THREE.Material } }
+      const inner = volcanics as unknown as {
+        meshes: Entry[]
+        fallMaterial: THREE.Material
+        newRiver: { material: THREE.Material }
+        calmLake: { material: THREE.Material } | null
+      }
       const built = inner.meshes.map(e => e.mesh)
       try {
         const sheets: THREE.Mesh[] = []
         for (const { mesh, worldUv } of inner.meshes) {
           const isFall = mesh.material === inner.fallMaterial
-          const isRiver = mesh.material === inner.newRiver.material && !worldUv
+          const isWaterMat = mesh.material === inner.newRiver.material || (inner.calmLake != null && mesh.material === inner.calmLake.material)
+          const isRiver = isWaterMat && !worldUv
           if (!isFall && !isRiver) {
             // A lake or the sea's own sheet keeps the water's order and is not moved.
-            if (mesh.material === inner.newRiver.material) {
+            if (isWaterMat) {
               expect(trackedAcrossWater().has(mesh), `${planet} lake`).toBe(false)
               expect(mesh.renderOrder).toBe(WATER_RENDER_ORDER)
             }

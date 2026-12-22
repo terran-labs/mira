@@ -424,6 +424,7 @@ interface PendingInland {
   riverStep: number
   lip?: (x: number, z: number) => boolean
   stillAt?: (x: number, z: number) => number
+  riverMaterial?: THREE.Material
   stills: PendingStillBody[]
   waterRivers: PendingWaterRiver[]
   lavaRivers: PendingLavaRiver[]
@@ -601,7 +602,7 @@ export class Volcanics implements System {
    * so covered precompile compiles Inland water or lava-surface during batch discovery while the real
    * inland meshes build inside warmCpuDuringBatch() (#151).
    */
-  private ensureWarmInlandMesh(hot: boolean, spacing: number): void {
+  private ensureWarmInlandMesh(hot: boolean, spacing: number, material?: THREE.Material): void {
     this.clearWarmInlandMesh()
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
@@ -615,7 +616,7 @@ export class Volcanics implements System {
     geometry.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
     geometry.computeBoundingSphere()
     geometry.computeBoundingBox()
-    const mesh = new THREE.Mesh(geometry, hot ? this.lavaRiver.material : this.newRiver.material)
+    const mesh = new THREE.Mesh(geometry, material ?? (hot ? this.lavaRiver.material : this.newRiver.material))
     mesh.name = hot ? 'lava-inland-warm' : 'water-inland-warm'
     mesh.userData.spacing = spacing
     mesh.renderOrder = hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER
@@ -768,7 +769,7 @@ export class Volcanics implements System {
     // sorted by distance; a seated one or a fall drew after it). While the camera is under water its order
     // is lowered below the water's, keeping the fall over the river; above water it is left as it is.
     // Still bodies share the river's material but are laid in world UVs; a lake keeps the water's own order.
-    if (!hot && !worldUv && (material === this.newRiver.material || material === this.fallMaterial)) registerAcrossWater(mesh, 'above')
+    if (!hot && !worldUv && (material === this.newRiver.material || material === this.calmLake?.material || material === this.fallMaterial)) registerAcrossWater(mesh, 'above')
     mesh.matrixAutoUpdate = false
     mesh.matrixWorldAutoUpdate = false
     mesh.updateMatrix()
@@ -812,7 +813,7 @@ export class Volcanics implements System {
         p.seated ? { seat: seatLevel(r, riverBlendAt), minY: p.seaLevel } : { minY: p.seaLevel },
       )
     if (!carvedHead) clearCascadeBed(ribbon, p.v2, r.width * 0.5)
-    this.addMesh(ribbon, this.newRiver.material, false, spacing, p.seated ? RIVER_OVER_STILL : 0, false)
+    this.addMesh(ribbon, p.riverMaterial ?? this.newRiver.material, false, spacing, p.seated ? RIVER_OVER_STILL : 0, false)
     this.hasRiverMesh = true
   }
 
@@ -1080,8 +1081,16 @@ export class Volcanics implements System {
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
-        queueStill(p.x, p.surface, p.z, p.radius, true, false)
+        if (calmLakes) {
+          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          this.hasStillMesh = true
+        } else {
+          queueStill(p.x, p.surface, p.z, p.radius, true, false)
+        }
       }
+      // On landlocked mountain-lake worlds (#212, #762), rivers feed calm-lake pools and must share
+      // their material so settled confluence ribbons match pixel-for-pixel under WebGPU refraction.
+      const riverMaterial = calmLakes ? calmLake() : this.newRiver.material
       const waterAt = receivingWater(lava, seaLevel)
       const blendAt = receivingWater(lava, seaLevel, true)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
@@ -1142,7 +1151,7 @@ export class Volcanics implements System {
           // Seated, a river is drawn after the still water it runs onto, every frame from every
           // side (they were sorted by distance, and whichever came second covered the other where
           // the water composites what is behind it). Still below everything drawn over the water.
-          add(ribbon, this.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
+          add(ribbon, riverMaterial, false, spacing, seated ? RIVER_OVER_STILL : 0)
           this.hasRiverMesh = true
         }
         for (const sheet of pieces.sheets) {
@@ -1167,12 +1176,13 @@ export class Volcanics implements System {
           stillSpacing,
           riverStep,
           lip,
+          riverMaterial,
           stills: pendingStills,
           waterRivers: pendingRivers,
           lavaRivers: [],
           needBankDress: false,
         }
-        this.ensureWarmInlandMesh(false, stillSpacing)
+        this.ensureWarmInlandMesh(false, stillSpacing, pendingStills.length > 0 ? this.newStill.material : riverMaterial)
       }
       this.placedVents = []
       this.place()
