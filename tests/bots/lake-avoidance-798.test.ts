@@ -291,4 +291,41 @@ describe('Bot lake avoidance on Alpine rev-1 (#798)', () => {
       w.free()
     }
   }, 20_000)
+
+  it('never weaves laterally across a sloped beach shoreline into ocean water', () => {
+    // Beach sloping gently toward the sea for x < 0 (water at y = 0 for x <= 0), dry sand for x > 0.
+    const w = testWorld((x) => x * 0.12, 800, 4, () => 0)
+    const player = new MiraBuggy(w.game, w.terrain, new Vector3(120, 15, 0), 0)
+    // Start buggy parallel to the shoreline at x = 10 (ground y = 1.2 m) moving -Z at 10 m/s in active 'weave'.
+    const buggy = new MiraBuggy(w.game, w.terrain, new Vector3(10, 2.2, 40), 0)
+    const brain = new BotBrain(w.game, w.terrain, buggy, player, 0)
+    const mind = new Mind(buggy, w.terrain, createPilot(buggy, w.terrain)!, {
+      seed: 'beach-weave',
+      personality: { archetype: 'trickster', boldness: 0.9, curiosity: 0.7, patience: 0.3, sociability: 0.5, mischief: 1.0 },
+    })
+    mind.activity = { kind: 'weave', destination: { x: 8, z: -200 }, leader: null, until: 30 }
+    brain.mind = mind
+    params.set('bots.freeSpirit', 1)
+    params.set('bots.followYou', 0)
+
+    buggy.body.setLinvel({ x: -3, y: 0, z: -10 }, true)
+    let minGround = Infinity
+    try {
+      for (let i = 0; i < Math.round(10 / FIXED_DT); i++) {
+        brain.fixedUpdate(FIXED_DT)
+        buggy.fixedUpdate(FIXED_DT)
+        w.world.step()
+        buggy.postPhysics(FIXED_DT)
+        const p = buggy.body.translation()
+        const g = w.terrain.heightAt(p.x, p.z)
+        if (g < minGround) minGround = g
+      }
+      expect(minGround, `weave buggy stayed dry along sloped beach (minGround=${minGround.toFixed(2)})`).toBeGreaterThan(-0.1)
+    } finally {
+      brain.dispose()
+      buggy.dispose()
+      player.dispose()
+      w.free()
+    }
+  }, 20_000)
 })

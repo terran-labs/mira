@@ -22,7 +22,7 @@ import { nearestImage } from '../../../shared/wrap'
 import { SolidAvoidBuffer, solidAvoidMargin } from './obstacleSteer'
 import {
   WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
-  WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
+  WILDLIFE_GENTLE_SPEED, WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
 } from './wildlifeSteer'
 import { type Personality, personalityFor } from './personality'
 import { planDistance, toLocal } from '../../world/terrain/caves/cavernShape'
@@ -441,7 +441,11 @@ export class Mind {
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
       if (act.kind === 'weave') {
         const dx = aimX - here.x, dz = aimZ - here.z, scale = Math.sin(this.time * 1.6) * 7 / (Math.sqrt(dx * dx + dz * dz) || 1)
-        aimX += dz * scale; aimZ -= dx * scale
+        const wx = aimX + dz * scale, wz = aimZ - dx * scale
+        // Never weave laterally into water, lava, or steep banks (#798).
+        if (this.standable(wx, wz) && this.standable(here.x + dz * scale, here.z - dx * scale)) {
+          aimX = wx; aimZ = wz
+        }
       }
       goal.speed = this.cruiseSpeed(act, distance)
       let clear: { x: number; z: number; swerved: boolean } | null
@@ -457,6 +461,7 @@ export class Mind {
       const nosePinned = !this.pilot.profile.flies && speed < 2.2 && !goal.noReverse
         ? this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)
         : null
+      const wildlifeHold = !clear && this.wildlifeObs.count > 0 && this.wildlifeObs.hasWithin(16)
       if (clear && !nosePinned) {
         goal.x = clear.x; goal.z = clear.z
         if (clear.swerved) goal.speed = Math.min(goal.speed, 6.5)
@@ -475,10 +480,9 @@ export class Mind {
         } else {
           goal.x = here.x - fwdX * 10; goal.z = here.z - fwdZ * 10
         }
-        goal.speed = 4
-        if (!this.pilot.profile.flies && (nosePinned || speed < 2.5)) goal.reverse = true
+        goal.speed = wildlifeHold ? WILDLIFE_GENTLE_SPEED : 4
+        if (!this.pilot.profile.flies && !wildlifeHold && (nosePinned || speed < 2.5)) goal.reverse = true
       }
-      const wildlifeHold = !clear && this.wildlifeObs.count > 0 && this.wildlifeObs.hasWithin(16)
       this.troubleFor = clear || wildlifeHold ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
       if (act.kind === 'follow' && !this.contact && act.leader && followSpeed < 2.5 && !this.pilot.profile.flies) {
         // Stopped or nearly stopped leader: engage smooth braking well before the stand-off slot
@@ -681,14 +685,25 @@ export class Mind {
           }
         }
         goal.x = escX; goal.z = escZ
-        if (awayDot < -0.15 && !goal.noReverse) {
-          goal.speed = 3.5
+        const reverseClear = !goal.noReverse && !this.wildlifeObs.pointInsideProtected(-fwdX * 5, -fwdZ * 5, 0.5)
+        // Always back out or roll out strictly below the 3.5 m/s wildlife etiquette limit (#795).
+        const escapeSpeed = WILDLIFE_GENTLE_SPEED
+        wildlifeSpeedLimit = escapeSpeed
+        if (awayDot < -0.15 && reverseClear) {
+          goal.speed = escapeSpeed
           goal.reverse = true
           goal.stopWithin = undefined
-        } else {
-          goal.speed = 4.5
+        } else if (awayDot >= -0.15) {
+          goal.speed = escapeSpeed
           goal.reverse = false
           goal.stopWithin = 2.0
+        } else {
+          // Boxed in behind by another animal or drop-off: hold calmly still instead of backing into wildlife.
+          goal.x = here.x + fwdX * 6; goal.z = here.z + fwdZ * 6
+          goal.speed = 0
+          goal.reverse = false
+          goal.stopWithin = 1e6
+          wildlifeSpeedLimit = 0
         }
         this.troubleFor = Math.max(0, this.troubleFor - dt)
       } else if (wg.yielding) {
@@ -703,8 +718,9 @@ export class Mind {
       }
     }
     const status = this.pilot.drive(goal, input, dt)
-    // Bypass ground-pilot coast hysteresis near wildlife so bots always stay < 3.5 m/s within 10 m.
-    if (!this.pilot.profile.flies && wildlifeSpeedLimit < Infinity && !goal.reverse && speed > wildlifeSpeedLimit + 0.2) {
+    // Bypass ground-pilot coast hysteresis near wildlife so bots always stay < 3.5 m/s within 10 m,
+    // whether driving forward or backing out (#795).
+    if (!this.pilot.profile.flies && wildlifeSpeedLimit < Infinity && speed > wildlifeSpeedLimit + 0.2) {
       input.y = 0
       input.brakes = true
     }
@@ -1095,6 +1111,21 @@ export class Mind {
         const midSurf = this.groundStepCrossable(nearSurf, midX, midZ, qReach)
         if (Number.isNaN(midSurf)) continue
         if (Number.isNaN(this.groundStepCrossable(midSurf, endX, endZ, hReach))) continue
+        // Check the turn-in midpoint chord against liquid/impassable terrain when turning sharply
+        // so a finite turning radius never cuts across a shoreline (#798).
+        if (profile.liquid === 'blocked') {
+          const turnDot = fwdX * cx + fwdZ * cz
+          if (turnDot < 0.92 && turnDot > -0.35) {
+            const mx = fwdX * 0.45 + cx * 0.55, mz = fwdZ * 0.45 + cz * 0.55
+            const mLen = Math.sqrt(mx * mx + mz * mz)
+            if (mLen > 0.1) {
+              const invM = 1 / mLen
+              const arcLen = Math.min(8, hReach)
+              const arcSurf = this.groundStepCrossable(hereSurf, here.x + mx * invM * (arcLen * 0.5), here.z + mz * invM * (arcLen * 0.5), arcLen * 0.5)
+              if (Number.isNaN(arcSurf) || Number.isNaN(this.groundStepCrossable(arcSurf, here.x + mx * invM * arcLen, here.z + mz * invM * arcLen, arcLen * 0.5))) continue
+            }
+          }
+        }
         if (!parkedReady) {
           this.collectParked(here, reach)
           parkedReady = true
