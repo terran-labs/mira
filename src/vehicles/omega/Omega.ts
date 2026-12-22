@@ -179,7 +179,6 @@ const ORIGIN = new THREE.Vector3(), DOWN = new THREE.Vector3(), POINT = new THRE
 const OMEGA_VOL_HIT = createWheelVolumeHit()
 const OMEGA_VOL_Q = {} as WheelVolumeQuery
 const FWD = new THREE.Vector3(), SIDE = new THREE.Vector3(), FORCE = new THREE.Vector3(), TORQUE = new THREE.Vector3()
-const NOSE = new THREE.Vector3(), HITCH = new THREE.Vector3()
 const STEER: SteerOut = { front: 0, rear: 0, same: 0 }
 const AIR_STEER: SteerOut = { front: 0, rear: 0, same: 0 }
 const LIMITS: SteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0, turnShare: 1.15, floorDeg: 0, rearFadeFrom: 14, rearFadeTo: 30, airReach: 0 }
@@ -605,18 +604,10 @@ export class Omega extends Vehicle {
   }
 
   /** The foremost point of the sculpted front bumper: where static/flora winches tie (issue 452 / 474, synced to omega-*.glb v4). */
-  noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.26, -2.48) }
-  /** The nose as `update` draws it at blend `alpha`. */
-  drawnNose(alpha: number, out: THREE.Vector3): THREE.Vector3 {
-    return this.drawnCentre(alpha, out).add(this.noseLocal(NOSE).applyQuaternion(this.object.quaternion))
-  }
+  override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.26, -2.48) }
 
   /** Rear tow-hitch receiver under the rear bumper: auto-attached when towing another vehicle (issue 475, synced to omega-*.glb v4). */
-  towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.34, this.craft.rear + 0.04) }
-  /** The rear tow-hitch receiver as `update` draws it at blend `alpha`. */
-  drawnTowHitch(alpha: number, out: THREE.Vector3): THREE.Vector3 {
-    return this.drawnCentre(alpha, out).add(this.towHitchLocal(HITCH).applyQuaternion(this.object.quaternion))
-  }
+  override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.34, this.craft.rear + 0.04) }
 
   /**
    * Draw with every roof panel in place, the driver showing and every build's running gear
