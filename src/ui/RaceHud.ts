@@ -102,7 +102,8 @@ export class RaceHud {
       this.lastCaptured = captured
       this.element.classList.toggle('is-captured', captured)
     }
-    const direction = self && size > 0 && view.active ? raceDirection(this.snapshot!, self, size) : null
+    const rawDirection = self && size > 0 && view.active ? raceDirection(this.snapshot!, self, size) : null
+    const direction = rawDirection && Number.isFinite(rawDirection.degrees) && Number.isFinite(rawDirection.metres) ? rawDirection : null
     hide(this.arrow, !direction)
     if (direction) {
       if (direction.degrees !== this.lastArrowDeg) {

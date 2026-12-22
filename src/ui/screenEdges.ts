@@ -17,7 +17,7 @@ export type CutoutSide = 'left' | 'right' | null
 
 /** The pure rule, for tests: insets in CSS px, the screen angle in degrees. */
 export function cutoutSide(left: number, right: number, landscape: boolean, angle: number | null): CutoutSide {
-  if (!landscape || !(left > 0) || Math.abs(left - right) >= 1 || angle === null) return null
+  if (!landscape || !Number.isFinite(left + right) || !(left > 0) || Math.abs(left - right) >= 1 || angle === null || !Number.isFinite(angle)) return null
   const a = ((Math.round(angle) % 360) + 360) % 360
   return a === 90 ? 'left' : a === 270 ? 'right' : null
 }

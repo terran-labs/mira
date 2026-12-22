@@ -140,6 +140,7 @@ export class ChatCard {
   private readonly abort = new AbortController()
   private readonly stripTimer: ReturnType<typeof setInterval>
   private readonly speaking = new Map<number, ReturnType<typeof setTimeout>>()
+  private focusScrollTimer: ReturnType<typeof setTimeout> | undefined
   private keyboardOff?: () => void
 
   constructor(private readonly host: ChatHost, private readonly options: ChatCardOptions) {
@@ -248,12 +249,14 @@ export class ChatCard {
       e.preventDefault()
       this.form.requestSubmit()
     }, { signal })
-    const composerWatch = new ResizeObserver(() => this.resizeComposer())
-    composerWatch.observe(this.form)
-    const stack = this.card.closest('.wi-cards')
-    if (stack) composerWatch.observe(stack)
-    signal.addEventListener('abort', () => composerWatch.disconnect())
-    void document.fonts.ready.then(() => { if (!signal.aborted) this.resizeComposer() })
+    if (typeof ResizeObserver !== 'undefined') {
+      const composerWatch = new ResizeObserver(() => this.resizeComposer())
+      composerWatch.observe(this.form)
+      const stack = this.card.closest('.wi-cards')
+      if (stack) composerWatch.observe(stack)
+      signal.addEventListener('abort', () => composerWatch.disconnect())
+    }
+    void document.fonts?.ready?.then(() => { if (!signal.aborted) this.resizeComposer() })
 
     // Pinned to the newest line until the player scrolls away from it themselves: a scroll the
     // card's own resizing causes (the stack easing its height) must not unpin it.
@@ -383,7 +386,11 @@ export class ChatCard {
     // Focus now, inside the key press or tap, or a phone will not raise its keyboard. The card
     // eases open; bring the field into view once it has.
     this.field.focus({ preventScroll: true })
-    setTimeout(() => { if (document.activeElement === this.field) this.field.scrollIntoView({ block: 'nearest' }) }, 320)
+    clearTimeout(this.focusScrollTimer)
+    this.focusScrollTimer = setTimeout(() => {
+      this.focusScrollTimer = undefined
+      if (!this.abort.signal.aborted && document.activeElement === this.field) this.field.scrollIntoView({ block: 'nearest' })
+    }, 320)
   }
 
   /** Release composer focus and typing lock whenever the field is hidden or left. */
@@ -420,6 +427,9 @@ export class ChatCard {
     chatLink.setPersonMenu(null)
     chatLink.setEscape(null)
     for (const t of this.speaking.values()) clearTimeout(t)
+    this.speaking.clear()
+    clearTimeout(this.focusScrollTimer)
+    this.focusScrollTimer = undefined
     this.keyboardOff?.()
     this.abort.abort()
     for (const u of this.unsubscribe) u()
@@ -501,15 +511,18 @@ export class ChatCard {
     if (!this.form.clientWidth) return
     const field = this.field, form = this.form
     const fieldStyle = getComputedStyle(field)
-    const lineHeight = parseFloat(fieldStyle.lineHeight)
+    const rawLineHeight = parseFloat(fieldStyle.lineHeight)
+    const lineHeight = Number.isFinite(rawLineHeight) && rawLineHeight > 0
+      ? rawLineHeight
+      : (parseFloat(fieldStyle.fontSize) || 14) * 1.4
     const formWidth = form.clientWidth
-    const gap = parseFloat(getComputedStyle(form).columnGap)
+    const gap = parseFloat(getComputedStyle(form).columnGap) || 0
     const sendStyle = getComputedStyle(this.send)
     const label = document.createRange()
     label.selectNodeContents(this.send)
-    const sendWidth = Math.ceil(label.getBoundingClientRect().width
-      + parseFloat(sendStyle.paddingLeft) + parseFloat(sendStyle.paddingRight)
-      + parseFloat(sendStyle.borderLeftWidth) + parseFloat(sendStyle.borderRightWidth))
+    const sendWidth = Math.ceil((label.getBoundingClientRect().width || 0)
+      + (parseFloat(sendStyle.paddingLeft) || 0) + (parseFloat(sendStyle.paddingRight) || 0)
+      + (parseFloat(sendStyle.borderLeftWidth) || 0) + (parseFloat(sendStyle.borderRightWidth) || 0))
 
     // Always classify the draft at the width beside Send. Once expanded, require a little
     // clearance before returning to one row so rounding and tiny resizes cannot flip it.
@@ -532,7 +545,7 @@ export class ChatCard {
     const stack = this.card.closest('.wi-cards')?.getBoundingClientRect()
     const bottom = Math.min(visibleBottom, stack?.bottom ?? visibleBottom)
     const top = Math.max(visibleTop, this.body.getBoundingClientRect().top)
-    const padding = parseFloat(fieldStyle.paddingTop) + parseFloat(fieldStyle.paddingBottom)
+    const padding = (parseFloat(fieldStyle.paddingTop) || 0) + (parseFloat(fieldStyle.paddingBottom) || 0)
     // Keep room for Send, the divider and some history before giving more lines to the draft.
     const historyFloor = 72 // The inspector uses the same minimum for a growing log.
     const room = bottom - top - this.send.offsetHeight - 2 * gap - historyFloor - padding
@@ -746,8 +759,12 @@ export class ChatCard {
     name.append(...markedName({ name: line.name, bot: line.bot, color: line.color, role: line.role }, line.mine ? 'You' : line.name))
     content.append(name)
     const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = line.text
-    const formattedTime = timeOf(line.wall)
-    const time = document.createElement('time'); time.className = 'chat-time'; time.dateTime = new Date(line.wall).toISOString(); time.textContent = formattedTime
+    const safeDate = Number.isFinite(line.wall) ? new Date(line.wall) : new Date(0)
+    const validWall = !Number.isNaN(safeDate.getTime())
+    const formattedTime = validWall ? timeOf(safeDate.getTime()) : ''
+    const time = document.createElement('time'); time.className = 'chat-time'
+    if (validWall) time.dateTime = safeDate.toISOString()
+    time.textContent = formattedTime
     content.append(text, time)
     row.title = formattedTime
     return row

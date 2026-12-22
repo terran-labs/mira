@@ -108,8 +108,9 @@ export function resetAllButton(options: { label(n: number): string; confirm(n: n
   return {
     element,
     count(next) {
-      if (next === n) return
-      n = next
+      const clean = Number.isFinite(next) && next > 0 ? Math.floor(next) : 0
+      if (clean === n) return
+      n = clean
       if (!n && armed) { clearTimeout(armed); armed = undefined }
       render()
     },
