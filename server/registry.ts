@@ -112,6 +112,7 @@ export class RoomRegistry {
   private readonly entries = new Map<string, RegistryEntry>()
   private readonly publicEntries = new Map<RecipeId, Map<number, { room: string; entry: RegistryEntry }>>()
   private directory: PublicRoomSummary | null = null
+  private directoryCapacity = -1
   private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
   private readonly worldSearch = new PublicPrefixIndex()
   private readonly playerSearch = new PublicPrefixIndex()
@@ -241,7 +242,7 @@ export class RoomRegistry {
    * and presence.
    */
   report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown, seed?: unknown, nameSeed?: unknown): Durability {
-    if (typeof room !== 'string' || !room || room.length > 128) return 'none'
+    if (typeof room !== 'string' || !room || room.length > 128 || !Number.isFinite(now)) return 'none'
     const h = cleanHeld(held)
     if (!Number.isInteger(players) || players < 0 || players + h <= 0) {
       const deleted = this.entries.has(room)
@@ -293,10 +294,11 @@ export class RoomRegistry {
   }
 
   totals(now: number): Totals {
+    if (!Number.isFinite(now)) return { rooms: 0, players: 0 }
     let rooms = 0
     let players = 0
     for (const [room, e] of this.entries) {
-      if (now - e.at > STALE_MS) {
+      if (!Number.isFinite(e.at) || now - e.at > STALE_MS) {
         this.setEntry(room, null)
         continue
       }
@@ -367,6 +369,7 @@ export class RoomRegistry {
       }
       snapshot = { id: crypto.randomUUID(), at: now, rooms: rooms.sort(compareRankedRooms).map(({ slot, room }) => ({ slot, room })) }
       snapshots.push(snapshot)
+      if (snapshots.length > 16) snapshots.splice(0, snapshots.length - 16)
     }
 
     // Pin order for this traversal. Refresh availability and omit retired slots when serving a page.
@@ -391,7 +394,10 @@ export class RoomRegistry {
   }
 
   publicSummary(now: number, capacity: number): PublicRoomSummary {
-    if (this.directory && now - this.directory.generatedAt < DIRECTORY_CACHE_MS) return this.directory
+    if (
+      this.directory && this.directoryCapacity === capacity
+      && now >= this.directory.generatedAt && now - this.directory.generatedAt < DIRECTORY_CACHE_MS
+    ) return this.directory
     const byRecipe: PublicRoomSummary['byRecipe'] = []
     for (const [recipeId, rooms] of this.publicEntries) {
       let total = 0
@@ -410,6 +416,7 @@ export class RoomRegistry {
       }
       if (total) byRecipe.push({ recipeId, total, sample })
     }
+    this.directoryCapacity = capacity
     return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
   }
 
@@ -633,6 +640,7 @@ class PublicSeats {
   assign(request: AssignRequest, now: number, entry: (room: string) => RegistryEntry | null): string | null {
     const base = request.base ?? PUBLIC_BASE
     const cap = request.cap
+    if (!isPublicBase(base) || !Number.isFinite(cap) || cap <= 0 || !Number.isFinite(now)) return null
     const reported = (room: string): number => {
       const e = entry(room)
       return e ? e.players + (now - e.at < HELD_TTL_MS ? e.held ?? 0 : 0) : 0

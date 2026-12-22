@@ -114,8 +114,11 @@ export class RowBudget {
   write(event: EventName, c: Common, x?: Extra): boolean {
     if (!this.sink) return false
     const t = this.now()
-    this.tokens = Math.min(this.perMinute, this.tokens + ((t - this.at) * this.perMinute) / 60_000)
-    this.at = t
+    if (Number.isFinite(t)) {
+      const elapsed = Math.max(0, t - this.at)
+      this.tokens = Math.min(this.perMinute, this.tokens + (elapsed * this.perMinute) / 60_000)
+      this.at = t
+    }
     if (this.tokens < 1) { this.dropped++; return false }
     try {
       if (this.dropped && this.tokens >= 2) {
@@ -258,8 +261,34 @@ export function sessionSnapshot(s: SessionRecord, now: number): SessionRecord {
 /** A stored record as read back: anything malformed is null. */
 export function cleanSession(v: unknown): SessionRecord | null {
   const s = v as SessionRecord | null
-  if (!s || typeof s !== 'object' || !Number.isFinite(s.start) || !Number.isFinite(s.activeMs) || typeof s.kind !== 'string') return null
-  return { ...s, facts: cleanFacts(s.facts ?? {}), geo: geoOf(s.geo, s.geo?.channel), kindMs: { ...(s.kindMs ?? {}) }, switches: { ...(s.switches ?? {}) } }
+  if (!s || typeof s !== 'object' || Array.isArray(s) || !Number.isFinite(s.start) || !Number.isFinite(s.activeMs) || typeof s.kind !== 'string') return null
+  const activeSince = typeof s.activeSince === 'number' && Number.isFinite(s.activeSince) && s.activeSince >= 0 ? s.activeSince : 0
+  const kindSince = typeof s.kindSince === 'number' && Number.isFinite(s.kindSince) ? s.kindSince : s.start
+  const rejoins = Number.isInteger(s.rejoins) && s.rejoins >= 0 ? s.rejoins : 0
+  const kindMs: Record<string, number> = {}
+  const switches: Record<string, number> = {}
+  const rawKindMs = s.kindMs && typeof s.kindMs === 'object' ? s.kindMs : null
+  const rawSwitches = s.switches && typeof s.switches === 'object' ? s.switches : null
+  for (const kind of VEHICLE_KINDS) {
+    const ms = rawKindMs?.[kind]
+    if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) kindMs[kind] = ms
+    const sw = rawSwitches?.[kind]
+    if (typeof sw === 'number' && Number.isInteger(sw) && sw > 0) switches[kind] = sw
+  }
+  return {
+    start: s.start,
+    recipe: typeof s.recipe === 'string' ? s.recipe.slice(0, 32) : '',
+    roomKind: typeof s.roomKind === 'string' ? s.roomKind.slice(0, 16) : '',
+    facts: cleanFacts(s.facts && typeof s.facts === 'object' ? s.facts : {}),
+    geo: geoOf(s.geo, s.geo && typeof s.geo === 'object' ? s.geo.channel : ''),
+    activeMs: Math.max(0, s.activeMs),
+    activeSince,
+    kindMs,
+    switches,
+    kind: s.kind.slice(0, 32),
+    kindSince,
+    rejoins,
+  }
 }
 
 /** The rows a session's end writes: session_end and one vehicle row per kind used (bounded). */
@@ -310,7 +339,8 @@ export interface ClientPost {
  * every field is checked or dropped. Geography and channel come from the Worker, not the body.
  */
 export function cleanClientPost(body: unknown, rawKey: unknown, geo: Geo, channel: string): ClientPost | null {
-  const b = (body ?? {}) as Record<string, unknown>
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const b = body as Record<string, unknown>
   const key = postKey(rawKey)
   if (!key) return null
   if (b.type === 'invite') {
@@ -368,6 +398,7 @@ export async function readCapped(body: ReadableStream<Uint8Array> | null, max = 
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
+      if (!value) continue
       size += value.byteLength
       if (size > max) { await reader.cancel().catch(() => {}); return null }
       chunks.push(value)
@@ -432,7 +463,7 @@ const step = (s: number, lo: number, hi: number) => (n: number) => n >= lo && n 
 
 /** The hello's `dev` object, cleaned to the device row's columns, or null when absent. */
 export function cleanDevice(v: unknown): { b: string[]; d: number[] } | null {
-  if (!v || typeof v !== 'object') return null
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const x = v as Record<string, unknown>
   const vendor = oneOf(x.vendor, GPU_VENDORS) || 'unknown'
   const model = typeof x.model === 'string' && MODEL_PATTERN.test(x.model) ? x.model : ''
@@ -450,7 +481,7 @@ export function cleanDevice(v: unknown): { b: string[]; d: number[] } | null {
 
 /** A client's perf post, cleaned to the perf row's columns, or null. */
 export function cleanPerf(v: unknown): { b: string[]; d: number[] } | null {
-  if (!v || typeof v !== 'object') return null
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const x = v as Record<string, unknown>
   const windows = num(x.windows, intIn(1, 100000))
   if (!windows) return null

@@ -264,8 +264,12 @@ function attach(ws: WebSocket, name: string, requireOccupied = false, created?: 
         const hello = isBinary ? null : parseJson<{ type?: unknown; v?: unknown; claim?: unknown }>(data.toString(), 'hello')
         if (hello?.type !== 'hello' || hello.v !== PROTOCOL_VERSION) { ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable'); return }
         openingWorld = true
-        const allowed = await publicWorlds.consume(name, hello.claim, Date.now())
-        openingWorld = false
+        let allowed = false
+        try {
+          allowed = await publicWorlds.consume(name, hello.claim, Date.now())
+        } finally {
+          openingWorld = false
+        }
         if (ws.readyState !== ws.OPEN) return
         if (!allowed || !created || Date.now() >= created.world.expiresAt) { ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable'); return }
         pendingWorld = false
@@ -284,7 +288,7 @@ function attach(ws: WebSocket, name: string, requireOccupied = false, created?: 
       keepClock(r)
     } catch (error) {
       logError('error', error, { where: 'message', room: r.tag })
-      throw error
+      if (ws.readyState === ws.OPEN) ws.close(1011, 'server error')
     }
   })
   ws.on('close', (code) => {
