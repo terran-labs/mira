@@ -68,6 +68,7 @@ export class CloudflareRealtime implements VoiceProvider {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), CALL_MS)
     let response: Response
+    let text = ''
     try {
       response = await this.fetcher(url, {
         method,
@@ -75,16 +76,17 @@ export class CloudflareRealtime implements VoiceProvider {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
       })
+      text = await response.text().catch(() => '')
     } catch {
       throw new VoiceProviderError(op, 0)
     } finally {
       clearTimeout(timer)
     }
-    const text = await response.text().catch(() => '')
     let json: unknown = null
     try { json = text ? JSON.parse(text) : null } catch { /* not JSON */ }
-    const code = json && typeof json === 'object' && typeof (json as { errorCode?: unknown }).errorCode === 'string'
-      ? ((json as { errorCode: string }).errorCode).slice(0, 40) : undefined
+    const rawCode = json && typeof json === 'object' && typeof (json as { errorCode?: unknown }).errorCode === 'string'
+      ? (json as { errorCode: string }).errorCode.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 40) : undefined
+    const code = rawCode || undefined
     if (!response.ok || code) throw new VoiceProviderError(op, response.status, code)
     return json
   }
@@ -117,10 +119,12 @@ export class CloudflareRealtime implements VoiceProvider {
     }) as TracksResponse | null
     const sdp = json?.sessionDescription?.sdp
     const out: VoiceSubscription[] = []
-    for (const t of json?.tracks ?? []) {
-      // A track the SFU could not give (not yet published, gone) is left out; the room retries.
-      if (t.errorCode || typeof t.mid !== 'string' || typeof t.sessionId !== 'string' || typeof t.trackName !== 'string') continue
-      out.push({ mid: t.mid, sessionId: t.sessionId, trackName: t.trackName })
+    if (Array.isArray(json?.tracks)) {
+      for (const t of json.tracks) {
+        // A track the SFU could not give (not yet published, gone) is left out; the room retries.
+        if (!t || typeof t !== 'object' || t.errorCode || typeof t.mid !== 'string' || typeof t.sessionId !== 'string' || typeof t.trackName !== 'string') continue
+        out.push({ mid: t.mid, sessionId: t.sessionId, trackName: t.trackName })
+      }
     }
     if (!out.length) throw new VoiceProviderError('subscribe', 200, 'tracks')
     if (json?.sessionDescription?.type !== 'offer' || typeof sdp !== 'string') throw new VoiceProviderError('subscribe', 200, 'shape')
@@ -162,6 +166,6 @@ interface TracksResponse {
 }
 
 function trackError(op: string, json: TracksResponse | null): void {
-  const failed = json?.tracks?.find(t => t.errorCode)
-  if (failed) throw new VoiceProviderError(op, 200, String(failed.errorCode).slice(0, 40))
+  const failed = Array.isArray(json?.tracks) ? json.tracks.find(t => t && typeof t === 'object' && t.errorCode) : undefined
+  if (failed) throw new VoiceProviderError(op, 200, String(failed.errorCode).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 40))
 }

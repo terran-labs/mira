@@ -41,9 +41,10 @@ export function cleanKeyHash(raw: unknown): string | null {
 /** True when `key` hashes to `hash`. Compares the whole digest whatever it holds. */
 export function keyMatches(key: unknown, hash: string): boolean {
   if (typeof key !== 'string' || !KEY_PATTERN.test(key)) return false
+  if (typeof hash !== 'string' || hash.length !== 64) return false
   const got = sha256Hex(key)
   let diff = got.length ^ hash.length
-  for (let i = 0; i < got.length; i++) diff |= got.charCodeAt(i) ^ hash.charCodeAt(i % hash.length)
+  for (let i = 0; i < got.length; i++) diff |= got.charCodeAt(i) ^ hash.charCodeAt(i)
   return diff === 0
 }
 
@@ -61,6 +62,7 @@ export class KeyFailures {
   private count = 0
   /** Count one wrong key at server ms `now`; true exactly when this minute's budget is first exceeded. */
   fail(now: number): boolean {
+    if (!Number.isFinite(now)) return false
     if (now - this.windowStart >= 60_000) {
       this.windowStart = now
       this.count = 0
