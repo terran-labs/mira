@@ -97,17 +97,23 @@ export function aimFrom(game: Game, body: RAPIER.RigidBody, range: number, up = 
     // A point behind the muzzle (the camera's ray grazing the vehicle) would aim backwards.
     const hitDistSq = hit ? hit.point.distanceToSquared(o) : Infinity
     const target = hit && hitDistSq > 2.25 ? hit.point : _target.copy(_from).addScaledVector(_look, reach)
-    const d = new THREE.Vector3().subVectors(target, o).normalize()
+    const d = new THREE.Vector3().subVectors(target, o)
+    if (d.lengthSq() > 1e-8 && Number.isFinite(d.lengthSq())) d.normalize()
+    else if (_look.lengthSq() > 1e-8 && Number.isFinite(_look.lengthSq())) d.copy(_look).normalize()
+    else d.set(0, 0, -1)
     const inRange = hit !== null && hitDistSq <= range * range
     return { o, d, point: inRange ? hit.point : null, normal: hit?.normal ?? new THREE.Vector3(0, 1, 0), handle: inRange ? hit.handle : null }
   }
   const r = body.rotation()
   const qx = r.x, qy = r.y, qz = r.z, qw = r.w
   const d = new THREE.Vector3(-2 * (qx * qz + qw * qy), 2 * (qw * qx - qy * qz), -(1 - 2 * (qx * qx + qy * qy)))
+  if (d.lengthSq() < 1e-8 || !Number.isFinite(d.lengthSq())) d.set(0, 0, -1)
+  else d.normalize()
   if (lift) {
     _q.set(qx, qy, qz, qw)
     _upv.set(0, 1, 0).applyQuaternion(_q)
-    d.applyAxisAngle(_axis.crossVectors(d, _upv).normalize(), lift).normalize()
+    _axis.crossVectors(d, _upv)
+    if (_axis.lengthSq() > 1e-8) d.applyAxisAngle(_axis.normalize(), lift).normalize()
   }
   const hit = castAim(game, o, d, range, body)
   return { o, d, point: hit?.point ?? null, normal: hit?.normal ?? new THREE.Vector3(0, 1, 0), handle: hit?.handle ?? null }

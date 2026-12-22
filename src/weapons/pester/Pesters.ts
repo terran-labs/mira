@@ -184,12 +184,13 @@ export class Pesters implements System {
     const aim = aimFrom(this.game, body, pesterRange.value)
     const dx = aim.d.x, dy = aim.d.y + LAUNCH_UP, dz = aim.d.z
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
-    if (len > 0) { const inv = 1 / len; return [dx * inv, dy * inv, dz * inv] }
-    return [0, 0, 0]
+    if (len > 1e-6 && Number.isFinite(len)) { const inv = 1 / len; return [dx * inv, dy * inv, dz * inv] }
+    return [0, 1, 0]
   }
 
   /** Start a Pester. `age` is how long ago it was launched; that much is replayed. */
   spawn(shooter: number, shot: ShotInfo, age = 0): void {
+    if (!shot.o.every(Number.isFinite) || !shot.d.every(Number.isFinite)) return
     // A shooter's own oldest Pester gives way if a relayed one would go past the cap here.
     let owned = 0
     let oldest: Orb | null = null
@@ -202,9 +203,10 @@ export class Pesters implements System {
     }
     if (oldest && owned >= pesterMax.value) this.pop(oldest)
     const speed = pesterSpeed.value
-    const sdx = shot.d[0], sdy = shot.d[1], sdz = shot.d[2]
-    const dLen = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
-    const dScale = dLen > 0 ? speed / dLen : 0
+    let sdx = shot.d[0], sdy = shot.d[1], sdz = shot.d[2]
+    let dLen = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+    if (!(dLen > 1e-6)) { sdx = 0; sdy = 0; sdz = -1; dLen = 1 }
+    const dScale = speed / dLen
     const o: Orb = {
       shooter, id: shot.id, to: typeof shot.to === 'number' ? shot.to : null,
       pos: new THREE.Vector3(shot.o[0], shot.o[1], shot.o[2]), prev: new THREE.Vector3(shot.o[0], shot.o[1], shot.o[2]),

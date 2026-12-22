@@ -519,7 +519,15 @@ export class Bungee implements System {
     if (!me || !bungeeAllowed.value || this.mine || this.game.time < this.readyAt) return false
     // From the nose tip (issue 452), or the outer Zorb shell facing the aim direction (#515).
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
-    if (direction) aim.d.set(...direction).normalize()
+    if (direction) {
+      const dx = direction[0], dy = direction[1], dz = direction[2]
+      const lenSq = dx * dx + dy * dy + dz * dz
+      if (Number.isFinite(lenSq) && lenSq > 1e-8) {
+        const inv = 1 / Math.sqrt(lenSq)
+        aim.d.set(dx * inv, dy * inv, dz * inv)
+      }
+    }
+    if (aim.d.lengthSq() < 1e-8 || !Number.isFinite(aim.d.lengthSq())) aim.d.set(0, 0, -1)
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {
       me.zorb.centre(aim.o).addScaledVector(aim.d, me.zorb.radius)
     }
@@ -649,6 +657,9 @@ export class Bungee implements System {
     }
     if (wire.s === 'hook') {
       this.remove(from)
+      if (!wire.o.every(Number.isFinite) || !wire.d.every(Number.isFinite)) return
+      const dLenSq = wire.d[0] * wire.d[0] + wire.d[1] * wire.d[1] + wire.d[2] * wire.d[2]
+      if (!(dLenSq > 1e-6)) return
       const o = this.nearest(new THREE.Vector3(...wire.o))
       const c = this.startHook(from, o, new THREE.Vector3(...wire.d))
       // Replay the flight it missed, but never let a remote hook decide what it caught: the
@@ -1184,6 +1195,7 @@ export class Bungee implements System {
   private pullCord(c: Cord, dt: number): void {
     if (this.teleported(c)) {
       if (c.owner === this.hooks.self()) this.letGo('snapped')
+      else { this.loosen(c, 'snapped'); this.remove(c.owner) }
       return
     }
     if (c.to !== null && !this.hooks.vehicleOf(c.to)) {
