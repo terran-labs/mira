@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PerspectiveCamera } from 'three/webgpu'
+import { ChaseCamera } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
 import { Input } from '../../src/core/Input'
+import type { Terrain } from '../../src/world/Terrain'
 
 function makeWindowWithDoc() {
   const doc = new EventTarget() as EventTarget & { hidden: boolean }
@@ -139,7 +143,44 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
     expect(clears).toBe(5)
     expect(input.mouseFire).toBe(false)
     input.throttleBlocked = false
+
+    input.releaseAll()
+    expect(clears).toBe(6)
     off()
+  })
+
+  it('clears ChaseCamera scopeHeld on input.releaseHeld, suspended, and releaseAll so shortcut-swallowed KeyF never sticks', () => {
+    const { win, doc } = makeWindowWithDoc()
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('HTMLElement', class {})
+    vi.stubGlobal('navigator', {})
+    const input = new Input(win)
+    const canvas = new EventTarget() as unknown as HTMLCanvasElement
+    const game = { camera: new PerspectiveCamera(60), canvas, input } as unknown as Game
+    const terrain = { heightAt: () => 0 } as unknown as Terrain
+    const chase = new ChaseCamera(game, terrain)
+    const state = chase as unknown as { scopeHeld: boolean }
+
+    // 1. Opening Search (Cmd+K) calls input.releaseHeld() when macOS swallows KeyF keyup.
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF', repeat: false }))
+    expect(state.scopeHeld).toBe(true)
+    input.releaseHeld()
+    expect(state.scopeHeld).toBe(false)
+
+    // 2. Suspending input (Pause / Settings / modal) clears held scope synchronously.
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF', repeat: false }))
+    expect(state.scopeHeld).toBe(true)
+    input.suspended = true
+    expect(state.scopeHeld).toBe(false)
+    input.suspended = false
+
+    // 3. World entry (releaseAll) notifies onClear so scope and camera drag reset cleanly.
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF', repeat: false }))
+    expect(state.scopeHeld).toBe(true)
+    input.releaseAll(true)
+    expect(state.scopeHeld).toBe(false)
+    chase.dispose()
   })
 
   it('sanitizes NaN gamepad axes and resets buttons and special edge cleanly on abrupt disconnect', () => {

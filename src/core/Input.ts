@@ -456,6 +456,7 @@ export class Input {
     this.mouseRollLeft = false
     this.mouseRollRight = false
     this.flipRequested = false
+    this.notifyClear()
   }
 
   /** Ask for Flip upright (the U key, or a touch button): the local vehicle takes it next step. */
