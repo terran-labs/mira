@@ -16,6 +16,8 @@
  * change where the devil is for anyone else.
  */
 
+import { wrapDelta } from '../../../shared/wrap'
+
 /** Fixed rules of the field. The look and the count are on the registry (dustDevils.ts). */
 export const DEVIL = {
   /** Side of a cell, metres. One devil lives in each at a time. Mars wraps every 2048 m, so it
@@ -197,8 +199,12 @@ export function devilsNear(terrain: DevilTerrain, q: DevilQuery, out: Devil[]): 
     const life = smooth(0, DEVIL.fadeIn, age) * (1 - smooth(DEVIL.life - DEVIL.fadeOut, DEVIL.life, age))
     const ground = (1 - smooth(DEVIL.slopeFadeLo, DEVIL.slopeFadeHi, probe.slope)) * smooth(q.sea, q.sea + DEVIL.seaClear, probe.y)
     const reach = 1 - smooth(q.range * DEVIL.fadeShare, q.range, dist)
-    const clear = q.playerX === undefined || q.playerZ === undefined ? 1
-      : smooth(DEVIL.clearIn, DEVIL.clearOut, Math.hypot(x - q.playerX, z - q.playerZ))
+    const wrap = terrain.wrapSize ?? 0
+    const wrapActive = n > 0 && wrap > 0
+    const hasPlayer = q.playerX !== undefined && q.playerZ !== undefined && Number.isFinite(q.playerX) && Number.isFinite(q.playerZ)
+    const pdx = hasPlayer ? (wrapActive ? wrapDelta(x, q.playerX!, wrap) : q.playerX! - x) : 0
+    const pdz = hasPlayer ? (wrapActive ? wrapDelta(z, q.playerZ!, wrap) : q.playerZ! - z) : 0
+    const clear = !hasPlayer ? 1 : smooth(DEVIL.clearIn, DEVIL.clearOut, Math.hypot(pdx, pdz))
     const alpha = life * ground * reach * clear
     if (!(alpha > 0.001)) continue
     const height = DEVIL.heightMin * Math.pow(DEVIL.heightMax / DEVIL.heightMin, s4)

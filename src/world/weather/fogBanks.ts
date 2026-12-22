@@ -128,7 +128,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
 
   const banks: FogBanks = {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },
-    refreshMap() { if (map) { writeFogMap(tex, map); lastHadSample = false } },
+    refreshMap() { if (map && !disposed) { writeFogMap(tex, map); lastHadSample = false } },
     get map() { return map },
     get pending() { return pending },
     ensureBuilt,

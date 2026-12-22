@@ -404,9 +404,9 @@ export function createWeatherMap(
   let data = new Uint8Array(cells * cells * 4)
   let texture = mapTexture(data, cells, 'Weather map')
   let map: WeatherMapData = { data, cells, size: Math.max(1, terrain.size) }
-  let buildMs = 0, version = 0, revision = 0
+  let buildMs = 0, version = 0, revision = 0, disposed = false
   const build = (targetCells = resolveCells()) => {
-    if (!(terrain.size > 0)) return
+    if (disposed || !(terrain.size > 0)) return
     if (targetCells !== cells) {
       // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh uniquely-versioned
       // DataTexture and defer disposal of the previous one so promotion from 128 -> 256 never submits
@@ -426,6 +426,7 @@ export function createWeatherMap(
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
   const ensureResolution = (): boolean => {
+    if (disposed) return false
     const want = resolveCells()
     if (want <= cells) return false
     build(want)
@@ -446,8 +447,8 @@ export function createWeatherMap(
     get version() { return version },
     rebuild: () => build(),
     ensureResolution,
-    refresh() { revision++; texture.needsUpdate = true },
+    refresh() { if (disposed) return; revision++; texture.needsUpdate = true },
     get revision() { return revision },
-    dispose() { unsubscribe(); deferTextureDispose(texture) },
+    dispose() { if (disposed) return; disposed = true; unsubscribe(); deferTextureDispose(texture) },
   }
 }
