@@ -31,7 +31,7 @@ import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
 import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
-import { FLOOR_LIFT, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, floorAt, isSpringOutlet, planDistance, rockField, rockFieldColumn, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   adoptRealHoleState,
@@ -442,5 +442,69 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
         }
       }
     }
+  })
+
+  it('supportBelowAt keeps returning the cave floor along carved walls past planDistance = 0 and under brief floor dips', () => {
+    const sample = { value: 0, skin: 0 }
+    const pt = { x: 0, z: 0 }
+    let wallAirChecked = 0
+    let wallSkinChecked = 0
+
+    for (const [id, seed] of [['desert', 1], ['volcanic', 1], ['swamp', 1], ['alpine', 4]] as const) {
+      applyPlanet(id, seed, { nameSeed: 1 })
+      params.set(terrainCaves.def.id, 1)
+      const data = generateTerrain(seed, currentTerrainSettings())
+      applyRealHoleOpenings(data)
+      for (const c of data.caverns ?? []) {
+        if (!c.realHole) continue
+        const endS = tunnelEndS(c) + (c.chamberLong ?? 0) + 6
+        for (let s = c.portal + 4; s <= endS; s += 3) {
+          const floor = floorAt(c, s) + FLOOR_LIFT
+          for (let t = -28; t <= 28; t += 1) {
+            const pd = planDistance(c, s, t)
+            if (pd <= 0 || pd > 3.0) continue
+            toWorld(c, s, t, pt)
+            const h = terrainSurfaceAt(data, pt.x, pt.z)
+            if (h < floor + 6) continue
+            const y = floor + 1.0
+            const rf = rockField(c, s, t, y, h, sample).value
+            if (rf < 0) {
+              wallAirChecked++
+              const sup = supportBelowAt(data, pt.x, y, pt.z, h)
+              expect(sup.kind, `${id}.${seed} open wall air (pd=${pd.toFixed(2)}, rf=${rf.toFixed(2)}) snapped to hill`).toBe('cave')
+              expect(Math.abs(sup.y - floor)).toBeLessThan(0.05)
+              // Solid exterior roof directly overhead still resolves to the hill surface.
+              if (h >= floor + Math.max(c.tunnelHeight, c.chamberHeight) + 3) {
+                const roof = supportBelowAt(data, pt.x, h + 1.2, pt.z, h)
+                expect(roof.kind).toBe('exterior')
+                expect(Math.abs(roof.y - h)).toBeLessThan(0.05)
+              }
+            } else if (rf < 0.5) {
+              wallSkinChecked++
+              const sup = supportBelowAt(data, pt.x, y, pt.z, h)
+              expect(sup.kind, `${id}.${seed} wall contact (pd=${pd.toFixed(2)}, rf=${rf.toFixed(2)}) snapped to hill`).toBe('cave')
+              expect(Math.abs(sup.y - floor)).toBeLessThan(0.05)
+            }
+          }
+        }
+      }
+    }
+    expect(wallAirChecked).toBeGreaterThan(20)
+    expect(wallSkinChecked).toBeGreaterThan(20)
+
+    // Brief suspension/inversion dip below floor - 0.5 inside a real-hole cavern stays on the
+    // cave floor instead of falling through to the uncarved mountain roof overhead.
+    applyPlanet('desert', 1, { nameSeed: 1 })
+    params.set(terrainCaves.def.id, 1)
+    const desert = generateTerrain(1, currentTerrainSettings())
+    applyRealHoleOpenings(desert)
+    const c0 = desert.caverns![0]
+    toWorld(c0, 35, 0.9, pt)
+    const h0 = terrainSurfaceAt(desert, pt.x, pt.z)
+    const floor0 = floorAt(c0, 35) + FLOOR_LIFT
+    expect(h0).toBeGreaterThan(floor0 + 25)
+    const dipped = supportBelowAt(desert, pt.x, floor0 - 0.85, pt.z, h0)
+    expect(dipped.kind).toBe('cave')
+    expect(Math.abs(dipped.y - floor0)).toBeLessThan(0.05)
   })
 })
