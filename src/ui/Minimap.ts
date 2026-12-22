@@ -527,7 +527,7 @@ export class Minimap {
     // moved to another monitor, or zoom), never per draw.
     const fit = (): void => {
       const box = this.element.getBoundingClientRect(), width = box.width
-      if (width <= 0) return
+      if (!(width > 0) || !Number.isFinite(width)) return
       this.markScale = Math.min(1.6, Math.max(1, 160 / width))
       // Draw at the device's own resolution so edges are crisp at 1x, 2x and 3x.
       const device = Math.max(64, Math.round(width * (window.devicePixelRatio || 1)))
@@ -706,9 +706,11 @@ export class Minimap {
    * Vehicles past the rim become glyphs on it, on the bearing toward them.
    */
   private draw(now = performance.now()): void {
+    const size = this.terrain.size
+    if (!(size > 0) || !Number.isFinite(size)) return
     if (this.terrainDirty) this.bakeTerrain()
     this.drawnTurn = this.turn
-    const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
+    const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels
     const me = this.self
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
     placePole(cx, cz, size, me && mapPole.value ? this.pole : null, this.polePlace)
