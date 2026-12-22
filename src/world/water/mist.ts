@@ -424,8 +424,8 @@ export class WaterfallMist {
   private readonly drift = { x: 0, y: 0, z: 0 }
 
   update(dt: number, cameraX: number, cameraZ: number, cameraY = 0, exposureDim = 1): void {
-    this.clock.value += dt
-    if (!this.mesh) return
+    if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
+    if (!this.mesh || !Number.isFinite(cameraX + cameraY + cameraZ)) return
     const str = waterfallMist.value
     let show = str > 0
     if (show && this.falls.length > 0 && this.tile.value > 0) {

@@ -64,6 +64,7 @@ export class BubbleField {
   }
   /** Spawn up to `count` bubbles round a point (a submerged, moving vehicle), within capacity. */
   emit(x:number,y:number,z:number,count:number,spread:number,water:Water,capacity:number,vent=false,radiusScale=1,vehicle=false){
+    if(!Number.isFinite(x+y+z+spread)||!(count>0))return
     const rScale=Number.isFinite(radiusScale)&&radiusScale>0?radiusScale:1
     for(let i=0;i<count&&this.particles.length<capacity;i++){
       const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=(.012+this.random()*this.random()*.05)*rScale
@@ -85,7 +86,7 @@ export class BubbleField {
   }
   /** Spawn slipstream bubbles near a thruster nozzle that accelerate along `(dx, dy, dz)`. */
   emitJet(x:number,y:number,z:number,dx:number,dy:number,dz:number,power:number,spread:number,water:Water,capacity:number){
-    if(this.particles.length>=capacity)return
+    if(this.particles.length>=capacity||!Number.isFinite(x+y+z+dx+dy+dz+power+spread))return
     const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
     if(this.exclude?.(px,py,pz,radius))return
     if(water.liquidKindAt?.(px,pz)!=='water')return
@@ -111,7 +112,7 @@ export class BubbleField {
     const ldx=eye.x-this.last.x,ldy=eye.y-this.last.y,ldz=eye.z-this.last.z
     if(ldx*ldx+ldy*ldy+ldz*ldz>400)this.clear()
     this.last.x=eye.x;this.last.y=eye.y;this.last.z=eye.z
-    dt=Math.max(0,Math.min(.1,dt))
+    dt=Number.isFinite(dt)?Math.max(0,Math.min(.1,dt)):0
     let drag=-1
     const stepIdx=++this.stepCount
     const particles=this.particles
@@ -267,12 +268,18 @@ export class UnderwaterBubbles {
   /** Trail from a submerged vehicle: denser the faster it moves. */
   /** A breath let out at a point: a few bubbles in a tight cluster, only near enough to the eye to be seen. */
   breath(x:number,y:number,z:number,count:number){
-    const e=this.camera.position,dx=x-e.x,dy=y-e.y,dz=z-e.z
-    if(count>0&&dx*dx+dy*dy+dz*dz<196)this.field.emit(x,y,z,count,.07,this.terrain,bubbleCapacity(graphicsLevel.value))
+    if(!Number.isFinite(x+y+z)||!(count>0))return
+    const e=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0?1/size:0
+    const rawX=x-e.x,rawZ=z-e.z
+    const wx=(rawX<=halfSize&&rawX>=-halfSize)||!(invSize>0)?x:x-Math.round(rawX*invSize)*size
+    const wz=(rawZ<=halfSize&&rawZ>=-halfSize)||!(invSize>0)?z:z-Math.round(rawZ*invSize)*size
+    const dx=wx-e.x,dy=y-e.y,dz=wz-e.z
+    if(dx*dx+dy*dy+dz*dz<196)this.field.emit(wx,y,wz,count,.07,this.terrain,bubbleCapacity(graphicsLevel.value))
   }
   trail(x:number,y:number,z:number,speed:number,dt:number){
+    if(!Number.isFinite(speed)||!Number.isFinite(dt))return
     const capacity=bubbleCapacity(graphicsLevel.value)
-    const rate=Math.min(1,speed*.125)*capacity*.9
+    const rate=Math.min(1,Math.max(0,speed)*.125)*capacity*.9
     this.trailCarry+=rate*Math.max(0,Math.min(.1,dt))
     const n=Math.floor(this.trailCarry);this.trailCarry-=n
     if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity,false,1.25,true)
@@ -285,7 +292,8 @@ export class UnderwaterBubbles {
   private ventPulse=0
   private ventCarry=0
   fissures(dt:number) {
-    this.ventCarry+=Math.min(.1,Math.max(0,dt))*7
+    if(!Number.isFinite(dt)||dt<=0)return
+    this.ventCarry+=Math.min(.1,dt)*7
     const count=Math.floor(this.ventCarry)
     if (!count) return
     this.ventCarry-=count
@@ -318,6 +326,7 @@ export class UnderwaterBubbles {
    * pushes. They then rise and pop like any other.
    */
   jet(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number,dt:number){
+    if(!Number.isFinite(x+y+z+dx+dy+dz+reach+power+dt))return
     const capacity=bubbleCapacity(graphicsLevel.value)
     this.jetCarry+=Math.max(0,Math.min(2,power))*capacity*.4*Math.max(0,Math.min(.1,dt))
     while(this.jetCarry>=1){

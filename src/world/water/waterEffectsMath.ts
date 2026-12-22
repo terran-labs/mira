@@ -157,15 +157,17 @@ const INV_WAKE_EASE_SECONDS = 1 / WAKE_EASE_SECONDS
 let lastWakeDt = -1, lastWakeK = 0
 /** One step of that easing, frame-rate independent. */
 export function easeWake(shown: number, target: number, dt: number): number {
+  const s = Number.isFinite(shown) ? shown : 0
+  const t = Number.isFinite(target) ? target : 0
   let next: number
-  if (shown === target || dt <= 0) {
-    next = shown
+  if (s === t || !Number.isFinite(dt) || dt <= 0) {
+    next = s
   } else {
     if (dt !== lastWakeDt) {
       lastWakeDt = dt
       lastWakeK = 1 - Math.exp(-dt * INV_WAKE_EASE_SECONDS)
     }
-    next = shown + (target - shown) * lastWakeK
+    next = s + (t - s) * lastWakeK
   }
   // Settle at the ends: a sunk vehicle's wake is exactly none, not a vanishing trace of one.
   return next < .01 ? 0 : next > .99 ? 1 : next
@@ -177,15 +179,17 @@ export function underwaterLighting(
   nightFloor: number,
   out: { ambient: number; direct: number } = { ambient: 0, direct: 0 },
 ) {
+  const sy = Number.isFinite(sunY) ? sunY : 1
+  const nf = Number.isFinite(nightFloor) ? nightFloor : 0
   let ambFactor: number
-  if (sunY <= -0.1) ambFactor = 0
-  else if (sunY >= 0.35) ambFactor = 1
-  else { const xa = (sunY + 0.1) * INV_AMBIENT_SPAN; ambFactor = xa * xa * (3 - 2 * xa) }
+  if (sy <= -0.1) ambFactor = 0
+  else if (sy >= 0.35) ambFactor = 1
+  else { const xa = (sy + 0.1) * INV_AMBIENT_SPAN; ambFactor = xa * xa * (3 - 2 * xa) }
   let dirFactor: number
-  if (sunY <= 0) dirFactor = 0
-  else if (sunY >= 0.12) dirFactor = 1
-  else { const xd = sunY * INV_DIRECT_SPAN; dirFactor = xd * xd * (3 - 2 * xd) }
-  out.ambient = nightFloor + (1 - nightFloor) * ambFactor
+  if (sy <= 0) dirFactor = 0
+  else if (sy >= 0.12) dirFactor = 1
+  else { const xd = sy * INV_DIRECT_SPAN; dirFactor = xd * xd * (3 - 2 * xd) }
+  out.ambient = nf + (1 - nf) * ambFactor
   out.direct = dirFactor
   return out
 }

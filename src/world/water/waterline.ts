@@ -464,7 +464,9 @@ export class Waterline {
    * colour as seen from inside.
    */
   update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0, knownCover?: ReturnType<typeof lensCoverNow>): void {
-    this.crossing.value = Math.min(1, crossing * 1.6)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeCrossing = Number.isFinite(crossing) ? Math.max(0, crossing) : 0
+    this.crossing.value = Math.min(1, safeCrossing * 1.6)
     const height = Number.isFinite(surface) ? camera.position.y - surface : 10
     const under = height < 0
     if (under) {
@@ -475,7 +477,7 @@ export class Waterline {
       this.emergedFromWater = this.lastSubmergedKind === 'water'
     }
     this.wasUnder = under
-    if (this.surfaced < 99) this.surfaced = Math.min(99, this.surfaced + Math.max(0, dt))
+    if (this.surfaced < 99) this.surfaced = Math.min(99, this.surfaced + safeDt)
     const canDrip = !under && this.surfaced < 99
     const preview = canDrip && this.emergedFromWater && surfacingDrops.value > 0 && surfacingDetail.value > 0
     const gain = canDrip ? (preview ? Math.max(surfacingDetail.value, waterLensDrops.value) : waterLensDrops.value) : 0

@@ -1058,7 +1058,8 @@ export class Underwater {
     if (jumped && !wet && !split && (kind === null || !nearSea)) {
       this.blend.value = 0
     } else {
-      const step = Math.max(0, Math.min(0.25, dt)) * 4
+      const safeDt = Number.isFinite(dt) ? dt : 0
+      const step = Math.max(0, Math.min(0.25, safeDt)) * 4
       this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
     }
     cameraAmounts.set(this.game.camera, this.blend.value)

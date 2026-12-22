@@ -577,7 +577,7 @@ export class SpraySim {
   vehicle(id: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, submerged: number, dt: number, scale = 1, shape: WakeShape = HULL_SHAPE, touchdown = false, crossing?: boolean): boolean {
     if (!Number.isFinite(x + y + z + vx + vy + vz)) return false
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
-    scale = Math.max(.25, Math.min(3, scale))
+    scale = Math.max(.25, Math.min(3, Number.isFinite(scale) ? scale : 1))
     const sub = Math.max(0, Math.min(1, Number.isFinite(submerged) ? submerged : 0))
     const s = this.slotFor(id, x, z)
     const dxs = x - s.x, dzs = z - s.z
