@@ -982,6 +982,11 @@ export class MergedCover {
 
   dispose(): void {
     for (const b of this.batches) b.merged = null
+    this.mesh.onBeforeRender = () => {}
+    // StorageBufferAttributes are bound via storage() nodes rather than BufferGeometry attributes,
+    // so geometry.dispose() does not release their WebGPU GPUBuffers on world switch (#408).
+    ;(this.plants as THREE.StorageBufferAttribute & { dispose?: () => void }).dispose?.()
+    ;(this.shapes as THREE.StorageBufferAttribute & { dispose?: () => void }).dispose?.()
     this.geometry.dispose()
     this.material.dispose()
   }
