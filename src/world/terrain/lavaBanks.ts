@@ -19,6 +19,7 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { shadeAt } from './seamShift'
@@ -250,7 +251,7 @@ function bankTexture(size: number): THREE.DataArrayTexture {
   tex.magFilter = tex.minFilter = THREE.LinearFilter
   tex.generateMipmaps = false
   tex.name = 'Lava bank fields'
-  return tex
+  return stampSwappableTexture(tex)
 }
 
 function writeHistoryIntoLayer(dst: Uint16Array, dstN: number, texels: Uint8Array | null, srcN: number): void {
@@ -604,7 +605,7 @@ export function setBankHistoryData(texels: Uint8Array | null, n: number): void {
     const old = standaloneHistoryTex
     standaloneHistoryTex = null
     if (bankMap.value === old) bankMap.value = activeBankField ? activeBankField.texture : blank
-    old.dispose()
+    deferTextureDispose(old)
   }
   if (activeBankField) {
     activeBankField.syncHistory()
@@ -991,7 +992,7 @@ export class LavaBankField {
       const old = standaloneHistoryTex
       standaloneHistoryTex = null
       if (bankMap.value === old) bankMap.value = this.texture
-      old.dispose()
+      deferTextureDispose(old)
     }
     this.syncHistory()
     published.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
@@ -1013,6 +1014,6 @@ export class LavaBankField {
     }
     if (activeBankUpload === this.boundUpload) activeBankUpload = null
     published.on = 0
-    this.texture.dispose()
+    deferTextureDispose(this.texture)
   }
 }

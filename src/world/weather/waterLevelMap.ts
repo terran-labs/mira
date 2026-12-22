@@ -28,6 +28,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { If, atan, float, fract, length, max, renderGroup, select, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { curveRadiusNode, curveStateNode } from '../curve'
 
 type N = any // TSL node
@@ -44,6 +45,7 @@ const dryTexel = new Uint16Array([THREE.DataUtils.toHalfFloat(WATER_LEVEL_DRY)])
 const placeholder = new THREE.DataTexture(dryTexel, 1, 1, THREE.RedFormat, THREE.HalfFloatType)
 placeholder.needsUpdate = true
 let current: THREE.DataTexture = placeholder
+let currentRes = 1
 
 /** Marks a sea cell's level in the water field: level + FIELD_SEA_OFFSET. */
 export const FIELD_SEA_OFFSET = 16384
@@ -54,6 +56,7 @@ export const FIELD_REACH = 2
 const fieldPlaceholder = new THREE.DataTexture(new Float32Array([FIELD_DRY, -1e4]), 1, 1, THREE.RGFormat, THREE.FloatType)
 fieldPlaceholder.needsUpdate = true
 let fieldCurrent: THREE.DataTexture = fieldPlaceholder
+let fieldCurrentRes = 1
 /** The water field's texture node (whole-texel loads only): its value is swapped when a world is built. */
 export const waterFieldTex: N = texture(fieldPlaceholder)
 /** The live water field: texture, tile size, cells per side, and the highest and lowest level in it. */
@@ -141,24 +144,42 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
   { const ms = performance.now() - sliceStart; work += ms; longest = Math.max(longest, ms); slices++ }
   // A newer world's build may have started meanwhile: a stale map never goes live.
   if (!isCurrent()) return work
-  const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
-  // Codes must never blend into heights: nearest cells only.
-  map.magFilter = map.minFilter = THREE.NearestFilter
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.needsUpdate = true
-  if (current !== placeholder) current.dispose()
-  current = map
-  levelTex.value = map
+  // Reuse the backing GPU textures in place whenever resolution matches (always 512 in play) so
+  // world switches never destroy or rebind GPU textures across surviving render contexts.
+  if (current !== placeholder && currentRes === res) {
+    ;(current.image.data as Uint16Array).set(data)
+    current.needsUpdate = true
+  } else {
+    const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
+    // Codes must never blend into heights: nearest cells only.
+    map.magFilter = map.minFilter = THREE.NearestFilter
+    map.wrapS = map.wrapT = THREE.RepeatWrapping
+    map.name = 'Water level map'
+    stampSwappableTexture(map)
+    const old = current
+    current = map
+    currentRes = res
+    levelTex.value = map
+    if (old !== placeholder) deferTextureDispose(old)
+  }
   frameValue.invSize = 1 / size; frameValue.on = wet > 0 ? 1 : 0
-  const fieldMap = new THREE.DataTexture(field, res, res, THREE.RGFormat, THREE.FloatType)
-  fieldMap.magFilter = fieldMap.minFilter = THREE.NearestFilter
-  fieldMap.wrapS = fieldMap.wrapT = THREE.RepeatWrapping
-  fieldMap.generateMipmaps = false
-  fieldMap.needsUpdate = true
-  if (fieldCurrent !== fieldPlaceholder) fieldCurrent.dispose()
-  fieldCurrent = fieldMap
-  waterFieldTex.value = fieldMap
-  Object.assign(waterField, { texture: fieldMap, size, res, live: reach.wetCells > 0, maxLevel: reach.max, seaLevel: sea })
+  if (fieldCurrent !== fieldPlaceholder && fieldCurrentRes === res) {
+    ;(fieldCurrent.image.data as Float32Array).set(field)
+    fieldCurrent.needsUpdate = true
+  } else {
+    const fieldMap = new THREE.DataTexture(field, res, res, THREE.RGFormat, THREE.FloatType)
+    fieldMap.magFilter = fieldMap.minFilter = THREE.NearestFilter
+    fieldMap.wrapS = fieldMap.wrapT = THREE.RepeatWrapping
+    fieldMap.generateMipmaps = false
+    fieldMap.name = 'Water field map'
+    stampSwappableTexture(fieldMap)
+    const oldField = fieldCurrent
+    fieldCurrent = fieldMap
+    fieldCurrentRes = res
+    waterFieldTex.value = fieldMap
+    if (oldField !== fieldPlaceholder) deferTextureDispose(oldField)
+  }
+  Object.assign(waterField, { texture: fieldCurrent, size, res, live: reach.wetCells > 0, maxLevel: reach.max, seaLevel: sea })
   if (stats) { stats.totalMs = work; stats.longestSliceMs = longest; stats.slices = slices }
   lastBuild.totalMs = work; lastBuild.longestSliceMs = longest; lastBuild.slices = slices
   try { performance.mark('mira:water-level-map', { detail: { ...lastBuild, res, wet } }) } catch { /* Older engines. */ }
@@ -178,16 +199,10 @@ export function buildWaterLevelMap(size: number, sea: number, levelAt: (x: numbe
   for (let r = steps.next(); ; r = steps.next()) if (r.done) return r.value
 }
 
-/** Forget the map (a world torn down). */
+/** Forget the map (a world torn down). Keep backing GPU textures alive to avoid WebGPU destroyed-texture submits. */
 export function clearWaterLevelMap(): void {
-  if (current !== placeholder) current.dispose()
-  current = placeholder
-  levelTex.value = placeholder
   frameValue.invSize = 0; frameValue.on = 0
-  if (fieldCurrent !== fieldPlaceholder) fieldCurrent.dispose()
-  fieldCurrent = fieldPlaceholder
-  waterFieldTex.value = fieldPlaceholder
-  Object.assign(waterField, { texture: fieldPlaceholder, size: 0, res: 1, live: false, maxLevel: -1e9, seaLevel: -Infinity })
+  Object.assign(waterField, { size: 0, res: fieldCurrentRes, live: false, maxLevel: -1e9, seaLevel: -Infinity })
 }
 
 /** One cell of the water field from its map code: the level (sea levels offset), and the depth there. */

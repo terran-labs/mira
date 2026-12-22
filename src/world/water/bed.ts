@@ -3,6 +3,7 @@
  * lava shaders know the depth under any pixel without a depth pass.
  */
 import * as THREE from 'three/webgpu'
+import { stampSwappableTexture } from '../../core/textureLifecycle'
 
 /** The terrain's height field as a texture, for depth under any pixel of any water surface. */
 export interface WaterBed { texture: THREE.DataTexture; size: number; reference: number }
@@ -29,10 +30,11 @@ export function buildBedTexture(data: { heights: Float32Array; resolution: numbe
     }
   }
   const map = new THREE.DataTexture(out, n, n, THREE.RedFormat, THREE.HalfFloatType)
+  map.name = 'Water bed'
   map.wrapS = map.wrapT = THREE.RepeatWrapping
   map.magFilter = map.minFilter = THREE.LinearFilter
   map.generateMipmaps = false
-  map.needsUpdate = true
+  stampSwappableTexture(map)
   return { texture: map, size: data.size, reference }
 }
 

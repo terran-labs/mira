@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
   Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, select, smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -254,10 +255,12 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       stats.fetchMs = res.fetchMs
       stats.transcodeMs = res.transcodeMs
       stats.totalMs = res.totalMs
-      if (rt.loadedTexture && rt.loadedTexture !== tex) rt.loadedTexture.dispose()
+      const prev = rt.loadedTexture && rt.loadedTexture !== tex ? rt.loadedTexture : null
+      stampSwappableTexture(tex)
       rt.loadedTexture = tex
       rt.node.value = tex
       rt.loadedU.value = 1
+      deferTextureDispose(prev)
       rt.version++
       stats.width = tex.image?.width ?? 0
       stats.height = tex.image?.height ?? 0
