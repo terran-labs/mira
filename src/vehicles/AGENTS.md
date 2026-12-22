@@ -11,7 +11,7 @@ Domain rules for vehicle geometry, shading, cockpits, anchors, tires, physics, a
 
 ## Hard vehicle invariants
 
-- **Anchor sync (`PATTERN.md` Rule 9):** any change to mesh, silhouette, ride height, wheelbase, track width, or cabin must update and verify `ridePosition`, front/rear cameras, `noseLocal`, `towHitchLocal`, weapon and thruster ports, lamps, wheel/track hubs, and `cockpitCutout` in the same change (`tests/weapons/grapple-nose.test.ts`).
+- **Anchor sync (`PATTERN.md` Rule 9):** any change to mesh, silhouette, ride height, wheelbase, track width, or cabin must update and verify `ridePosition`, front/rear cameras, `noseLocal`, `towHitchLocal`, gear and thruster ports, lamps, wheel/track hubs, and `cockpitCutout` in the same change (`tests/gear/grapple-nose.test.ts`).
 - **Option A Hybrid tires (`PATTERN.md` Rule 10):** smooth tire crown plus unified procedural `tyre` TSL shader (`tyreBumpScale = 1.0` in `showroom.ts`), with zero 3D crown lug stacking. Heavy off-road tires add macro 3D outer-shoulder buttress lugs strictly on the outer sidewall shoulder. LOD1/LOD2 drop all lugs (`tests/vehicles2/fleet-tire-standard.test.ts`).
 - **Generic liquid FX:** never gate splashes, tyre spray, wakes, ripples, wet sheen, or liquid audio on vehicle kind names or fixed wheel counts. Derive them from `Vehicle.getWaterWheels`, collider bounds, mass, beam, wet footprint, and `liquidAir` (`tests/water/vehicle-water-fx.test.ts`).
 - **Non-violent physics-only rule:** never move, reset, or respawn a player's vehicle because of where they drove. `Vehicle.uprightRescue` never fires in or over liquid, every vehicle leaves water and lava under its own power, and broken-state safety nets log as bugs (`src/core/rescueLog.ts`, `tests/vehicles2/no-reset.test.ts`).

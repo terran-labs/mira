@@ -18,8 +18,8 @@ const bounded = async (promise, cap = 10000) => {
   finally { clearTimeout(timer) }
 }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-const files = ['index.html', 'src/main.ts', 'src/core/ChaseCamera.ts', 'src/weapons/bungee/Bungee.ts', 'src/core/Input.ts', 'src/ui/Shell.ts', 'tests/core/camera-zoom-browser.mjs']
-const modulePaths = ['/src/core/ChaseCamera.ts', '/src/weapons/bungee/Bungee.ts']
+const files = ['index.html', 'src/main.ts', 'src/core/ChaseCamera.ts', 'src/gear/bungee/Bungee.ts', 'src/core/Input.ts', 'src/ui/Shell.ts', 'tests/core/camera-zoom-browser.mjs']
+const modulePaths = ['/src/core/ChaseCamera.ts', '/src/gear/bungee/Bungee.ts']
 const report = { source: expected, cases: [], responses: [], errors: [], captureComplete: false,
   limits: ['No physical mouse or trackpad feel proof', 'Chrome only', 'Synthetic line/page and suspended canvas dispatch are not native wheel evidence', 'Natural Grapple attachment is a prerequisite, not seeded or repaired'] }
 let browser, page, primary

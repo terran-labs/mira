@@ -3,13 +3,13 @@
 Attach after `game.add(vehicle)` and dispose before removing the vehicle:
 
 ```ts
-import { attachVehicleEffects, createWeaponEffects } from './vehicles/effects'
+import { attachVehicleEffects, createGearEffects } from './vehicles/effects'
 const disposeEffects = attachVehicleEffects(game, terrain, player, { local: true })
 // Before game.remove(player):
 disposeEffects()
 ```
 
-In `main.ts`, insert the attach call immediately after `game.add(player)`. Remote-player creation and bot creation use the same call with `local: false`; retain the returned function with that actor and call it before removing the actor. No vehicle classes, factory, networking or weapon authority are modified here. The optional test Vite plugin wires only the local player for captures.
+In `main.ts`, insert the attach call immediately after `game.add(player)`. Remote-player creation and bot creation use the same call with `local: false`; retain the returned function with that actor and call it before removing the actor. No vehicle classes, factory, networking or gear authority are modified here. The optional test Vite plugin wires only the local player for captures.
 
 All attached actors share capped buffers: 1,024 track quads, 256 trail quads, and 600 desktop, 240 mobile or 60 safe-level particle slots. Quality changes rebuild particle buffers. Seven shared draws cover the particle/ribbon buffers and one instanced lamp batch. Four lamp instances per vehicle add no per-vehicle draw calls; the batch is capped at 128 vehicles. Only local vehicles receive road spotlights, without shadows. The buggy has one beam at each front lamp, sharing the previous total intensity; other vehicles keep one central beam. Last-disposer cleanup removes the shared system and disposes geometry and materials. Repeated disposal is safe. `game.scene.userData.vehicleEffects` exposes capacities, emitted count and CPU update timing, not GPU timing.
 
@@ -23,7 +23,7 @@ Marks share a capped quad ring across the two water passes. Per vertex: tone rel
 
 ## World seams
 
-Every world wraps. When the local player crosses a tile edge, `Vehicle.shiftBy` moves it a whole tile and dispatches `{ type: 'tileshift', dx, dz }` on `vehicle.object`. The effects attached with `local: true` then call `shift(dx, dz)` on every shared batch (tyre marks, trails, dust, exhaust, weapon sparks) and move that vehicle's own mark and trail history by the same vector, so everything behind the player stays behind it and its marks carry on unbroken. A shift rewrites the stored world positions in place and uploads each buffer once; frames without a shift cost nothing. A uniform offset was rejected: it would add work to every vertex on every frame, and every later emit would have to subtract the running offset. Any other vehicle the terrain re-images near the player leaves its marks where they are and starts its history again. The Mira buggy's motor sparks are emitted in the vehicle's own frame and need nothing.
+Every world wraps. When the local player crosses a tile edge, `Vehicle.shiftBy` moves it a whole tile and dispatches `{ type: 'tileshift', dx, dz }` on `vehicle.object`. The effects attached with `local: true` then call `shift(dx, dz)` on every shared batch (tyre marks, trails, dust, exhaust, gear sparks) and move that vehicle's own mark and trail history by the same vector, so everything behind the player stays behind it and its marks carry on unbroken. A shift rewrites the stored world positions in place and uploads each buffer once; frames without a shift cost nothing. A uniform offset was rejected: it would add work to every vertex on every frame, and every later emit would have to subtract the running offset. Any other vehicle the terrain re-images near the player leaves its marks where they are and starts its history again. The Mira buggy's motor sparks are emitted in the vehicle's own frame and need nothing.
 
 ## Generated looks
 
@@ -55,18 +55,18 @@ The intended laser look:
 Current `Lasers.ts` uses fixed three-metre red/orange cylinders and orange spherical impacts. For the intended look, replace those with additive green auto and red snipe plasma trails using the widths and lifetime above, and use four plasma impact sparks. Keep collision and networking authoritative. Do not change hit detection to follow the visible trail.
 
 ```ts
-const effects = createWeaponEffects(game)
+const effects = createGearEffects(game)
 effects.muzzle(worldOrigin, worldDirection, isSnipe)
 effects.impact(worldHit, worldNormal, isSnipe)
-// On weapon-system teardown:
+// On gear-system teardown:
 effects.dispose()
 ```
 
-Call muzzle only for fresh shots, including fresh replicated shots, rather than old replayed projectiles. Call impact once when an authoritative hit is accepted. The hook supplies generated green and red plasma sprites and bounded particles, but deliberately leaves sound and projectile ownership with the weapon system. The short muzzle flash is a new approximation.
+Call muzzle only for fresh shots, including fresh replicated shots, rather than old replayed projectiles. Call impact once when an authoritative hit is accepted. The hook supplies generated green and red plasma sprites and bounded particles, but deliberately leaves sound and projectile ownership with the gear system. The short muzzle flash is a new approximation.
 
 ## Verification
 
-Use `MIRA_TEST_EFFECTS=1 npx vite --port 5185 --strictPort --config tests/vehicles2/vite.config.ts`. The test plugin adds effects without editing the coordinator's main entry. Run `node tests/vehicles2/effects-browser.mjs` for local/remote light ownership, weapon rendering, quality reduction and disposal checks. Six `tools/scenarios/effects-*` scenarios run through `tools/drive-capture.mjs` for noon/night motion.
+Use `MIRA_TEST_EFFECTS=1 npx vite --port 5185 --strictPort --config tests/vehicles2/vite.config.ts`. The test plugin adds effects without editing the coordinator's main entry. Run `node tests/vehicles2/effects-browser.mjs` for local/remote light ownership, gear rendering, quality reduction and disposal checks. Six `tools/scenarios/effects-*` scenarios run through `tools/drive-capture.mjs` for noon/night motion.
 
 Verified handoff locations at this branch's integration baseline: local player `src/main.ts:38`; remote creation `src/net/index.ts:439`, replacement `:467`, removal `:352`, `:452`, `:464`; bot creation `src/bots/BotManager.ts:43`, removal `:53`, `:58`. Store disposers beside each actor, including replacement paths.
 

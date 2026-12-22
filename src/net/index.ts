@@ -61,26 +61,26 @@ import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
-import { BotGear, botGearOptions } from '../weapons/BotGear'
-import { Lasers } from '../weapons/Lasers'
-import { Blast } from '../weapons/blast'
-import { beamAimDirection } from '../weapons/aim'
-import { laserInterval, lasersAllowed, laserSpeed } from '../weapons/params'
-import { GearRack } from '../weapons/Gear'
-import { Bungee } from '../weapons/bungee/Bungee'
+import { BotGear, botGearOptions } from '../gear/BotGear'
+import { Lasers } from '../gear/Lasers'
+import { Blast } from '../gear/blast'
+import { beamAimDirection } from '../gear/aim'
+import { laserInterval, lasersAllowed, laserSpeed } from '../gear/params'
+import { GearRack } from '../gear/Gear'
+import { Bungee } from '../gear/bungee/Bungee'
 import type { CreatureTowHooks } from '../bots/play/CreatureEncounter'
-import { Yoink } from '../weapons/yoink/Yoink'
-import { BigRed } from '../weapons/BigRed'
-import { RemoteCharges } from '../weapons/remoteCharges'
+import { Yoink } from '../gear/yoink/Yoink'
+import { BigRed } from '../gear/BigRed'
+import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
-import { Pesters } from '../weapons/pester/Pesters'
-import { PortalGun } from '../weapons/portal/PortalGun'
-import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../weapons/pester/params'
-import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../weapons/bigRedParams'
-import { waterSound } from '../weapons/waterShotLook'
-import { thunderMapPing } from '../weapons/thunderParams'
+import { Pesters } from '../gear/pester/Pesters'
+import { PortalGun } from '../gear/portal/PortalGun'
+import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../gear/pester/params'
+import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../gear/bigRedParams'
+import { waterSound } from '../gear/waterShotLook'
+import { thunderMapPing } from '../gear/thunderParams'
 import { aimError as botAimError, fireRate as botFireRate, gameGear, grappleRate as botGrappleRate, skill as botSkill, thunderShare as botThunderShare } from '../bots/skills'
 import { aimDirection } from '../bots/tactics'
 import { botGameOptions } from './bots'
@@ -127,7 +127,7 @@ import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
 import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
 import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
-import { grappleGroundHeight } from '../weapons/bungee/drape'
+import { grappleGroundHeight } from '../gear/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
@@ -364,9 +364,9 @@ export class NetClient implements System {
   private offeredSierra = false
   private welcomedAt = -Infinity
   readonly lasers: Lasers
-  /** Impacts push nearby vehicles this client simulates (Weapons lane). */
+  /** Impacts push nearby vehicles this client simulates (Gear lane). */
   readonly blast: Blast
-  /** Gear in hand (Weapons lane, src/weapons). With only the tag beam allowed, nothing changes. */
+  /** Gear in hand (Gear lane, src/gear). With only the tag beam allowed, nothing changes. */
   private readonly botGear = new Map<number, BotGear>()
   readonly gear: GearRack
   readonly bungee: Bungee
@@ -602,9 +602,9 @@ export class NetClient implements System {
         return true
       },
       judgedId: (h) => this.judgedId(h),
-      // Impacts look like what they struck: dust on sand, steam on water (weapons/impact).
+      // Impacts look like what they struck: dust on sand, steam on water (gear/impact).
       terrain: () => this.ctx.terrain,
-      // Plasma Thunder (weapons/thunderRules.ts): the vehicles this client judges for its fuse,
+      // Plasma Thunder (gear/thunderRules.ts): the vehicles this client judges for its fuse,
       // whose ends it reports, and where the room is told it went off.
       judged: () => this.judgedVehicles(),
       ownsShot: (shooter) => !this.connected || shooter === this.id || (isBotId(shooter) && this.isHost),
@@ -654,7 +654,7 @@ export class NetClient implements System {
       },
     })
     this.followSeam(this.ctx.player)
-    // Gear (Weapons lane). The Bungee pulls only vehicles this client simulates.
+    // Gear (Gear lane). The Bungee pulls only vehicles this client simulates.
     this.gear = new GearRack(game)
     this.bungee = new Bungee(game, {
       surface: this.grappleSurface,
@@ -1403,7 +1403,7 @@ export class NetClient implements System {
    * muzzle toward the world point `target` (for aim assist and automated checks).
    */
   /**
-   * Launch a Pester from the local vehicle at vehicle `target` (Weapons lane). Rate and the
+   * Launch a Pester from the local vehicle at vehicle `target` (Gear lane). Rate and the
    * number out at once are the room's to enforce; this checks them too so the button does
    * nothing visible when the room would refuse.
    */
@@ -1789,7 +1789,7 @@ export class NetClient implements System {
 
   /**
    * The sever rule (the owner's, 19 November 2026): hitting a player who is grappling you with
-   * another weapon severs their cord. The room drops the cord for everyone; here the grappler
+   * other gear severs their cord. The room drops the cord for everyone; here the grappler
    * (us, or a bot we run as host) lets go with the reason, and a bot's cord severed by a person
    * counts toward that person's "stop" in a play, as breaking free does.
    */

@@ -16,7 +16,7 @@ import { createGroundPilot } from '../../src/bots/pilot/ground'
 import * as botParams from '../../src/bots/params'
 import { WildlifeWatchDirector } from '../../src/bots/play/WildlifeWatch'
 import { CreatureLines, creatureLocation } from '../../src/bots/banter/creatureLines'
-import { BotGear, type BotGearHooks } from '../../src/weapons/BotGear'
+import { BotGear, type BotGearHooks } from '../../src/gear/BotGear'
 import {
   clearWildlifeSources,
   forEachWildlife,
@@ -84,7 +84,7 @@ function minClearanceToAnimals(pos: { x: number; z: number }, animals: readonly 
 }
 
 describe('bot wildlife etiquette and peaceful admiration (#795)', () => {
-  it('supports minimal 4-arg wildlife sources, spatial wrap queries, and weapon clearance checks', () => {
+  it('supports minimal 4-arg wildlife sources, spatial wrap queries, and gear clearance checks', () => {
     // Minimal 4-arg future fauna source (e.g. river otter or deer) needs only (x, y, z, radius).
     const unsub = registerWildlifeSource((visit) => {
       visit(-508, 0, 0, 0.86)

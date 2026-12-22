@@ -20,8 +20,8 @@ import type { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { cyberSolarArray, cyberSolarDelay } from '../../src/vehicles/cyber/solarTonneau'
-import { BotGear } from '../../src/weapons/BotGear'
-import { isTransparentOnlyHit } from '../../src/weapons/bungee/Bungee'
+import { BotGear } from '../../src/gear/BotGear'
+import { isTransparentOnlyHit } from '../../src/gear/bungee/Bungee'
 import { testWorld } from './pilot/world'
 
 beforeAll(async () => { await initPhysics() })

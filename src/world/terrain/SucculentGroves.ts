@@ -898,7 +898,7 @@ export class SucculentGroves implements System {
     this.springs?.step(body, dt, extraBodies, wheelsOf)
   }
 
-  /** The succulents' springs, for weapons, gusts and the grapple; undefined when their trunks are static. */
+  /** The succulents' springs, for gear, gusts and the grapple; undefined when their trunks are static. */
   get floraSprings(): SpringFlora | undefined {
     return this.springs
   }

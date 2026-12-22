@@ -34,7 +34,7 @@ REAR_SHIFT_MARKERS = {
     "tailLampLeft", "tailLampRight",
 }
 REQUIRED_ANCHORS = REAR_SHIFT_MARKERS | {
-    "ridePosition", "weaponMuzzle", "noseLocal", "noseBumperSurface", "cameraFrontBodyBound",
+    "ridePosition", "gearMuzzle", "noseLocal", "noseBumperSurface", "cameraFrontBodyBound",
     "cameraRoofReference", "cameraCabinFrontReference", "cameraCabinRearReference",
     "cockpitWaterCentre", "cockpitWaterMin", "cockpitWaterMax", "cockpitWaterRadius",
     "rearGlassTrack",

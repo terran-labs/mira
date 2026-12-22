@@ -1,7 +1,7 @@
 /**
  * Something in the world was disturbed at a point: a shot landed there. Whoever causes it says
- * so here, and whoever lives nearby may listen. The two never import each other: weapons know
- * nothing of wildlife and wildlife knows nothing of weapons.
+ * so here, and whoever lives nearby may listen. The two never import each other: gear knows
+ * nothing of wildlife and wildlife knows nothing of gear.
  *
  * It is called for every shot that lands, so it passes plain numbers and makes no objects. With
  * nobody listening an emit is one length check.
@@ -31,7 +31,7 @@ export function emitDisturbance(x: number, y: number, z: number, radius: number,
 /** How many are listening, for checks. */
 export function disturbanceListeners(): number { return listeners.length }
 
-/** Zero-allocation visitor for live in-flight weapon bolts, decoupling weapons from wildlife. */
+/** Zero-allocation visitor for live in-flight gear bolts, decoupling gear from wildlife. */
 export type ActiveShotVisitor = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void
 
 let shotSource: (fn: ActiveShotVisitor) => void = () => {}

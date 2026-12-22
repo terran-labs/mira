@@ -2466,7 +2466,7 @@ export class SeabedLife implements System {
     this.ventFauna.stepSprings(body, dt, extraBodies)
   }
 
-  /** Active seabed spring flora (hydrothermal tube worms) for weapons, blasts, gusts and the grapple. */
+  /** Active seabed spring flora (hydrothermal tube worms) for gear, blasts, gusts and the grapple. */
   get floraSprings(): SpringFlora | undefined {
     return this.ventFauna.floraSprings
   }

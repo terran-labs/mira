@@ -744,7 +744,7 @@ function shownWhen(mesh: T.Mesh<T.InstancedBufferGeometry>, want: boolean, packe
     if (!mesh.visible) mesh.visible = true
     return
   }
-  // An empty batch drawing one instance is a warm-up's exposure (weapons/warm.ts exposeBatch): leave it.
+  // An empty batch drawing one instance is a warm-up's exposure (gear/warm.ts exposeBatch): leave it.
   if (geometry.instanceCount !== packed) return
   if (mesh.visible) mesh.visible = false
 }
@@ -858,7 +858,7 @@ export class Spray {
    * pack wrote instances, and hidden otherwise, so an idle batch no longer costs a draw call every
    * pass of every frame. Its pipelines are still built before play: it is drawn on the frame it is
    * allocated, by the gear warm-up whenever graphics change (registered by WaterEffects,
-   * weapons/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
+   * gear/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
    * has exposed (one instance in an empty batch) is left as it is.
    */
   settleDrawn(): void {

@@ -42,7 +42,7 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number
   if (kind === 'rey') return ['W / S or arrows: walk & run · A / D: turn & carve · Q / E: strafe', 'Space: energy hoverboard · Shift or R: jump, ollie & precipice glide', 'Grapple a Hovercraft on your hoverboard to wakeboard across its wake', 'Z: zorb ball (Space hops) · L or click: use gear']
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · Z: zorb ball (Space hops)']
 }
-/** Shown only while the host allows more than one kind of gear. Wording agreed with the Weapons lane. */
+/** Shown only while the host allows more than one kind of gear. Wording agreed with the Gear lane. */
 export const gearHelp = [
   'Number keys 1 to 9: choose a gear · L or left mouse: use gear',
   'Grapple: click to launch · hold to reel in · V: let out · G: let go',

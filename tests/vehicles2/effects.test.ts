@@ -3,8 +3,8 @@ import * as T from 'three/webgpu'
 import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite,glowSprite,plasmaSprite} from '../../src/vehicles/effects/sprites'
-import {flashSprite} from '../../src/weapons/impact/flashSprite'
-import {DUST_WIND,EXHAUST_WIND,attachVehicleEffects,createWeaponEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
+import {flashSprite} from '../../src/gear/impact/flashSprite'
+import {DUST_WIND,EXHAUST_WIND,attachVehicleEffects,createGearEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
 import {groundPools} from '../../src/vehicles/effects/pools'
@@ -82,11 +82,11 @@ describe('bounded vehicle effects',()=>{
   const meshes = () => scene.children.filter((mesh): mesh is ParticleBatch['mesh'] =>
    mesh instanceof T.Mesh && mesh.material instanceof T.SpriteNodeMaterial)
   const position = new T.Vector3(5, 6, 7), direction = new T.Vector3(0, 0, 1)
-  let weapon: ReturnType<typeof createWeaponEffects> | undefined
+  let gearFx: ReturnType<typeof createGearEffects> | undefined
   try {
    graphicsLevel.value = 1
    qualityLevel.value = 2
-   weapon = createWeaponEffects(game)
+   gearFx = createGearEffects(game)
    const batches = meshes(), materials = batches.map(mesh => mesh.material)
    const uniqueMaterials = new Set(materials)
    // Dust, pooled additive FX (green/red plasma), flames, and shared embers/crust sparks.
@@ -108,7 +108,7 @@ describe('bounded vehicle effects',()=>{
     material.addEventListener('dispose', () => releasedMaterials++)
    }
    effects!.update!(.05, 1)
-   weapon.muzzle(position, direction, true)
+   gearFx.muzzle(position, direction, true)
    expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.05)
    expect(batches[1].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
 
@@ -125,7 +125,7 @@ describe('bounded vehicle effects',()=>{
    }
    expect(releasedGeometry).toBe(6)
    expect(releasedMaterials).toBe(0)
-   weapon.muzzle(position, direction)
+   gearFx.muzzle(position, direction)
    expect(batches[1].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.1)
    expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
 
@@ -134,11 +134,11 @@ describe('bounded vehicle effects',()=>{
    effects!.update!(.05, 1)
    expect(batches.map(mesh => mesh.geometry.instanceCount)).toEqual(medium)
    for (let i = 0; i < batches.length; i++) expect(batches[i].material).toBe(materials[i])
-   weapon.dispose()
+   gearFx.dispose()
    expect(releasedMaterials).toBe(4)
    expect(meshes()).toHaveLength(0)
   } finally {
-   weapon?.dispose()
+   gearFx?.dispose()
    graphicsLevel.value = graphics
    qualityLevel.value = quality
   }

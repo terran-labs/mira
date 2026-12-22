@@ -2,7 +2,7 @@
  * The room's checks on Bungee cords, from the networking side: a cord may only be tied to
  * something within its reach of its owner, measured round the wrap, and a cord whose owner
  * can no longer hold it is dropped for everyone. (The Bungee's own tests are in
- * tests/weapons/cord-room.test.ts.)
+ * tests/gear/cord-room.test.ts.)
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'

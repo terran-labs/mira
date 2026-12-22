@@ -441,15 +441,15 @@ export interface ShotInfo {
   /** Server clock seconds at the moment of firing. */
   t: number
   /**
-   * Kind: absent for the tag beam, 'red' for Big Red (src/weapons/bigRedParams.ts), 'pester'
-   * for a Pester (src/weapons/pester), which chases vehicle `to`.
+   * Kind: absent for the tag beam, 'red' for Big Red (src/gear/bigRedParams.ts), 'pester'
+   * for a Pester (src/gear/pester), which chases vehicle `to`.
    */
   k?: 'red' | 'pester'
   to?: number
 }
 
 /**
- * A player's Bungee cord (src/weapons/bungee). Sent by its owner whenever it changes and
+ * A player's Bungee cord (src/gear/bungee). Sent by its owner whenever it changes and
  * every two seconds while attached; the room checks and relays it. Positions are canonical.
  * `hook`: launched from `o` with velocity `d` (m/s) at server time `t`. `on`: attached to
  * vehicle `to`, or to the ground at `at` with surface normal `n`, with `r` metres of cord out.
@@ -464,7 +464,7 @@ export type CordWire =
   | { s: 'off' }
 
 /**
- * Yoink (src/weapons/yoink): `grab` starts carrying vehicle `to` in front of the sender;
+ * Yoink (src/gear/yoink): `grab` starts carrying vehicle `to` in front of the sender;
  * `fling` gives `to` the velocity change `v` (m/s) and ends any carry, and is also a gust's
  * shove; `drop` ends a carry with no fling. The carried vehicle's own client does the pushing.
  */
@@ -474,7 +474,7 @@ export type YoinkWire =
   | { s: 'drop'; to: number }
 
 /**
- * Shared-room Portal Gun placement or pair close (src/weapons/portal, #37).
+ * Shared-room Portal Gun placement or pair close (src/gear/portal, #37).
  * Each connected player holds at most one active A/B pair (slot 0 = A amber, slot 1 = B cyan).
  */
 export type PortalWire =
@@ -594,7 +594,7 @@ export type ClientMessage =
    */
   | { type: 'hit'; shooter: number; shot: number; victim?: number }
   /**
-   * Plasma Thunder went off (src/weapons/thunderRules.ts). contact or fuse: sent by the client
+   * Plasma Thunder went off (src/gear/thunderRules.ts). contact or fuse: sent by the client
    * that judges `victim` (its own client; the host for a bot), like a hit. end: sent by the
    * shooter's client (the host for a bot's shot). The room takes the first for each shot.
    */
