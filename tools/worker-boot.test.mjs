@@ -165,3 +165,85 @@ test('server/worker.ts resolves cloudflare:email natively in workerd and keeps c
     await mf.dispose()
   }
 })
+
+test('workerd serves frozen R2 Range requests cleanly (206/416/200) and lists 130+ versions newest-first on ?v=nonexistent', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const versions = [
+    '26.12.304',
+    '26.12.2201',
+    '26.12.1315',
+    '26.12.1100',
+    ...Array.from({ length: 130 }, (_, i) => `26.11.${1500 + i}`),
+  ]
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    r2Buckets: ['FROZEN'],
+    serviceBindings: {
+      ASSETS: (req) => {
+        const path = new URL(req.url).pathname
+        if (path === '/build.json') return new Response(JSON.stringify({ version: 'v26.12.2201' }), { headers: { 'content-type': 'application/json' } })
+        if (path === '/v/versions.json') return new Response(JSON.stringify({ versions }), { headers: { 'content-type': 'application/json' } })
+        if (path === '/' || path === '/index.html') return new Response('<!doctype html><title>Mira</title>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        return new Response('not found', { status: 404 })
+      },
+    },
+  }))
+  try {
+    const bucket = await mf.getR2Bucket('FROZEN')
+    const sample = JSON.stringify({ version: 'v26.12.1315', commit: '3e7069616' })
+    await bucket.put('v/26.12.1315/build.json', sample, { httpMetadata: { contentType: 'application/json' } })
+
+    const unknown = await mf.dispatchFetch('https://beta.mira.cc/?v=nonexistent')
+    assert.equal(unknown.status, 404)
+    const unknownText = await unknown.text()
+    const listed = unknownText.trim().split('\n').filter((line) => line.startsWith('https://beta.mira.cc/?v='))
+    assert.equal(listed.length, 134)
+    assert.equal(listed[0], 'https://beta.mira.cc/?v=26.12.2201')
+    assert.equal(listed[1], 'https://beta.mira.cc/?v=26.12.1315')
+    assert.equal(listed[2], 'https://beta.mira.cc/?v=26.12.1100')
+    assert.equal(listed[3], 'https://beta.mira.cc/?v=26.12.304')
+    assert.equal(listed.at(-1), 'https://beta.mira.cc/?v=26.11.1500')
+
+    const headUnknown = await mf.dispatchFetch('https://beta.mira.cc/?v=nonexistent', { method: 'HEAD' })
+    assert.equal(headUnknown.status, 404)
+    assert.equal(await headUnknown.text(), '')
+
+    const conflict = await mf.dispatchFetch('https://beta.mira.cc/?v=26.12.2201&v=26.12.1315')
+    assert.equal(conflict.status, 404)
+
+    const validRange = await mf.dispatchFetch('https://beta.mira.cc/v/26.12.1315/build.json', { headers: { Range: 'bytes=0-9' } })
+    assert.equal(validRange.status, 206)
+    assert.equal(validRange.headers.get('content-range'), `bytes 0-9/${sample.length}`)
+    assert.equal(await validRange.text(), sample.slice(0, 10))
+
+    const oobRange = await mf.dispatchFetch('https://beta.mira.cc/v/26.12.1315/build.json', { headers: { Range: 'bytes=999999-1000000' } })
+    assert.equal(oobRange.status, 416)
+    assert.equal(oobRange.headers.get('content-range'), `bytes */${sample.length}`)
+
+    const zeroSuffix = await mf.dispatchFetch('https://beta.mira.cc/v/26.12.1315/build.json', { headers: { Range: 'bytes=-0' } })
+    assert.equal(zeroSuffix.status, 416)
+    assert.equal(zeroSuffix.headers.get('content-range'), `bytes */${sample.length}`)
+
+    const hugeSuffix = await mf.dispatchFetch('https://beta.mira.cc/v/26.12.1315/build.json', { headers: { Range: 'bytes=-999999' } })
+    assert.equal(hugeSuffix.status, 206)
+    assert.equal(hugeSuffix.headers.get('content-range'), `bytes 0-${sample.length - 1}/${sample.length}`)
+    assert.equal(await hugeSuffix.text(), sample)
+
+    for (const bad of ['bogus', 'bytes=500-100', 'bytes=0-3, 5-8']) {
+      const full = await mf.dispatchFetch('https://beta.mira.cc/v/26.12.1315/build.json', { headers: { Range: bad } })
+      assert.equal(full.status, 200, bad)
+      assert.equal(full.headers.get('content-range'), null, bad)
+      assert.equal(await full.text(), sample, bad)
+    }
+  } finally {
+    await mf.dispose()
+  }
+})

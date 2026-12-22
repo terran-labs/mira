@@ -210,6 +210,104 @@ describe('frozen versions', () => {
     expect(FROZEN.keys).toEqual([])
   })
 
+  it('lists 130+ versions newest-first in numeric order on unknown ?v= and answers HEAD without a body', async () => {
+    const rawVersions = [
+      '26.12.304',
+      '26.12.2201',
+      '26.12.1100',
+      '26.12.1315',
+      '26.12.315',
+      '26.12.2201',
+      ...Array.from({ length: 130 }, (_, i) => `26.11.${1500 + i}`),
+    ]
+    const manyEnv = {
+      ASSETS: {
+        fetch: async (req: Request) => new URL(req.url).pathname === '/v/versions.json'
+          ? new Response(JSON.stringify({ versions: rawVersions }), { headers: { 'content-type': 'application/json' } })
+          : ASSETS.fetch(req),
+      },
+      FROZEN,
+    }
+    const res = await call(manyEnv, '/?v=nonexistent')
+    expect(res.status).toBe(404)
+    const lines = (await res.text()).trim().split('\n').filter((line) => line.startsWith('https://mira.cc/?v='))
+    expect(lines.length).toBe(135)
+    expect(lines[0]).toBe('https://mira.cc/?v=26.12.2201')
+    expect(lines[1]).toBe('https://mira.cc/?v=26.12.1315')
+    expect(lines[2]).toBe('https://mira.cc/?v=26.12.1100')
+    expect(lines[3]).toBe('https://mira.cc/?v=26.12.315')
+    expect(lines[4]).toBe('https://mira.cc/?v=26.12.304')
+    expect(lines.at(-1)).toBe('https://mira.cc/?v=26.11.1500')
+
+    const head = await call(manyEnv, '/?v=nonexistent', { method: 'HEAD' })
+    expect(head.status).toBe(404)
+    expect(await head.text()).toBe('')
+  })
+
+  it('rejects conflicting or malformed duplicate ?v= selectors on / while allowing identical repeats', async () => {
+    for (const path of ['/?v=26.11.1700&v=26.11.1503', '/?v=26.11.1700&v=bogus', '/?v=bogus&v=26.11.1700']) {
+      const res = await call(env, path)
+      expect(res.status, path).toBe(404)
+      expect(await res.text()).toContain('Frozen versions:')
+    }
+    const repeat = await call(env, '/?v=v26.11.1700&v=26.11.1700')
+    expect(repeat.status).toBe(200)
+    expect(repeat.headers.get('x-syn3h-version')).toBe('26.11.1700')
+  })
+
+  it('handles unsatisfiable, oversized-suffix, and invalid Range headers on R2 without 500 or bogus 206', async () => {
+    const strictR2: FrozenBucket = {
+      async head(key) {
+        if (key === 'v/26.11.1503/empty.bin') return { size: 0, httpEtag: '"empty"', writeHttpMetadata: (h) => h.set('content-type', 'application/octet-stream') }
+        return FROZEN.head(key)
+      },
+      async get(key, options) {
+        if (key === 'v/26.11.1503/empty.bin') {
+          return { size: 0, httpEtag: '"empty"', writeHttpMetadata: (h) => h.set('content-type', 'application/octet-stream'), body: new Response('').body! }
+        }
+        const raw = options?.range?.get('Range')
+        if (raw === 'bytes=999999-1000000') throw new Error('The requested range is not satisfiable (10039)')
+        if (raw === 'bytes=-999999') {
+          const base = R2[key as keyof typeof R2]
+          if (!base) return null
+          return {
+            size: base.body.length,
+            httpEtag: `"${key}"`,
+            range: { suffix: 999999 },
+            writeHttpMetadata: (h) => h.set('content-type', base.type),
+            body: new Response(base.body).body!,
+          }
+        }
+        return FROZEN.get(key, options)
+      },
+    }
+    const strictEnv = { ASSETS, FROZEN: strictR2 }
+
+    const oob = await call(strictEnv, '/v/26.11.1503/welcome/view-640.webp', { headers: { Range: 'bytes=999999-1000000' } })
+    expect(oob.status).toBe(416)
+    expect(oob.headers.get('content-range')).toBe('bytes */10')
+
+    const zeroSuffix = await call(strictEnv, '/v/26.11.1503/welcome/view-640.webp', { headers: { Range: 'bytes=-0' } })
+    expect(zeroSuffix.status).toBe(416)
+    expect(zeroSuffix.headers.get('content-range')).toBe('bytes */10')
+
+    const emptyRange = await call(strictEnv, '/v/26.11.1503/empty.bin', { headers: { Range: 'bytes=0-0' } })
+    expect(emptyRange.status).toBe(416)
+    expect(emptyRange.headers.get('content-range')).toBe('bytes */0')
+
+    const clamped = await call(strictEnv, '/v/26.11.1503/welcome/view-640.webp', { headers: { Range: 'bytes=-999999' } })
+    expect(clamped.status).toBe(206)
+    expect(clamped.headers.get('content-range')).toBe('bytes 0-9/10')
+    expect(await clamped.text()).toBe('r2 picture')
+
+    for (const badRange of ['bogus', 'bytes=500-100', 'bytes=0-2, 4-6']) {
+      const full = await call(strictEnv, '/v/26.11.1503/welcome/view-640.webp', { headers: { Range: badRange } })
+      expect(full.status, badRange).toBe(200)
+      expect(full.headers.get('content-range')).toBeNull()
+      expect(await full.text()).toBe('r2 picture')
+    }
+  })
+
   it('never writes to the bucket: the Worker has no path that could damage the archive', () => {
     for (const file of readdirSync('server').filter((f) => f.endsWith('.ts'))) {
       const source = readFileSync(join('server', file), 'utf8')

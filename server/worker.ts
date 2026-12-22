@@ -560,12 +560,11 @@ function htmlAsset(assets: Fetcher): Fetcher {
 }
 
 async function serveForgeDocument(req: Request, url: URL, env: Env, legacy: boolean, pathVersion?: string): Promise<Response | undefined> {
-  const versions = url.searchParams.getAll('v').map(versionOf)
-  if (pathVersion) versions.push(pathVersion)
-  const version = versions[0]
-  if (versions.some(value => !value || value !== version)) {
-    return unknownVersion(url.searchParams.get('v') ?? '', await frozenVersions(req, env))
+  const selection = selectVersion(url.searchParams, pathVersion)
+  if (selection.kind === 'invalid') {
+    return unknownVersion(req, selection.asked, await frozenVersions(req, env))
   }
+  const version = selection.kind === 'valid' ? selection.version : undefined
 
   const target = new URL(req.url)
   target.pathname = version ? `/v/${version}${FORGE_DOCUMENT}` : FORGE_DOCUMENT
@@ -588,30 +587,102 @@ async function serveForgeDocument(req: Request, url: URL, env: Env, legacy: bool
   return page
 }
 
+type ParsedByteRange =
+  | { kind: 'none' }
+  | { kind: 'unsatisfiable' }
+  | { kind: 'valid'; start?: number; end?: number; suffix?: number }
+
+/**
+ * Parse a single RFC 9110 byte-range header (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`).
+ * Syntactically invalid or multi-range headers return `'none'` so the full representation is
+ * served with 200 OK instead of a bogus 206. A zero suffix (`bytes=-0`) is unsatisfiable (416).
+ */
+function parseByteRange(header: string | null): ParsedByteRange {
+  if (!header) return { kind: 'none' }
+  const match = /^\s*bytes=(\d*)-(\d*)\s*$/i.exec(header)
+  if (!match) return { kind: 'none' }
+  const [, rawStart, rawEnd] = match
+  if (!rawStart && !rawEnd) return { kind: 'none' }
+  if (!rawStart) {
+    const suffix = Number(rawEnd)
+    if (!Number.isSafeInteger(suffix) || suffix === 0) return { kind: 'unsatisfiable' }
+    return { kind: 'valid', suffix }
+  }
+  const start = Number(rawStart)
+  if (!Number.isSafeInteger(start)) return { kind: 'unsatisfiable' }
+  if (!rawEnd) return { kind: 'valid', start }
+  const end = Number(rawEnd)
+  if (!Number.isSafeInteger(end)) return { kind: 'valid', start }
+  if (start > end) return { kind: 'none' }
+  return { kind: 'valid', start, end }
+}
+
+function rangeUnsatisfiableForSize(range: ParsedByteRange, size: number): boolean {
+  if (range.kind === 'unsatisfiable') return true
+  if (range.kind !== 'valid') return false
+  if (size <= 0) return true
+  if (range.start !== undefined && range.start >= size) return true
+  return false
+}
+
 /**
  * Frozen versions in R2, the durable copy: v/<version>/<path> in the syn3h-versions bucket
  * (tools/frozen-versions.mjs r2-upload). Answers a GET or HEAD for `path` of `version`, honouring
- * If-None-Match and If-Modified-Since (304) and Range (206), or null when the object is not there.
+ * If-None-Match and If-Modified-Since (304) and Range (206 / 416), or null when the object is not
+ * there.
  */
 const HASHED = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/
 async function fromR2(req: Request, env: Env, version: string, path: string, kind: 'document' | 'routed' | 'direct'): Promise<Response | null> {
   if (!env.FROZEN) return null
   const key = `v/${version}${kind === 'document' ? '/index.html' : path}`
   const head = req.method === 'HEAD'
-  const object = head ? await env.FROZEN.head(key) : await env.FROZEN.get(key, { onlyIf: req.headers, range: req.headers })
+  const buildHeaders = (object: R2Object): Headers => {
+    const headers = new Headers()
+    object.writeHttpMetadata(headers)
+    headers.set('etag', object.httpEtag)
+    headers.set('x-syn3h-version', version)
+    // A page is never cached (its version comes from the address). A file whose address names it
+    // uniquely (a content hash, or /v/<version>/...) never changes. A root path chosen by the
+    // Referer (build.json, models) is the same address for every version: revalidate it.
+    if (kind === 'document') headers.set('cache-control', 'no-store')
+    else if (kind === 'direct' || HASHED.test(path)) headers.set('cache-control', 'public, max-age=31536000, immutable')
+    else headers.set('cache-control', 'no-cache')
+    if (kind === 'routed') headers.append('vary', 'Referer')
+    return headers
+  }
+  const unsatisfiable = (object: R2Object): Response => {
+    const headers = buildHeaders(object)
+    headers.set('content-range', `bytes */${object.size}`)
+    return new Response(null, { status: 416, headers })
+  }
+  if (head) {
+    const object = await env.FROZEN.head(key)
+    if (!object) return null
+    const headers = buildHeaders(object)
+    headers.set('content-length', String(object.size))
+    return new Response(null, { headers })
+  }
+  const parsedRange = parseByteRange(req.headers.get('Range'))
+  if (parsedRange.kind === 'unsatisfiable') {
+    const meta = await env.FROZEN.head(key)
+    return meta ? unsatisfiable(meta) : null
+  }
+  const wantRange = parsedRange.kind === 'valid'
+  let object: R2Object | R2ObjectBody | null
+  try {
+    object = await env.FROZEN.get(key, wantRange ? { onlyIf: req.headers, range: req.headers } : { onlyIf: req.headers })
+  } catch (error) {
+    if (!wantRange) throw error
+    // Cloudflare R2 throws error 10039 when a valid Range starts past EOF. Confirm against HEAD
+    // so unsatisfiable ranges answer 416 instead of crashing the Worker with 500 (1101), while
+    // genuine storage errors still propagate.
+    const meta = await env.FROZEN.head(key)
+    if (!meta) return null
+    if (rangeUnsatisfiableForSize(parsedRange, meta.size)) return unsatisfiable(meta)
+    throw error
+  }
   if (!object) return null
-  const headers = new Headers()
-  object.writeHttpMetadata(headers)
-  headers.set('etag', object.httpEtag)
-  headers.set('x-syn3h-version', version)
-  // A page is never cached (its version comes from the address). A file whose address names it
-  // uniquely (a content hash, or /v/<version>/...) never changes. A root path chosen by the
-  // Referer (build.json, models) is the same address for every version: revalidate it.
-  if (kind === 'document') headers.set('cache-control', 'no-store')
-  else if (kind === 'direct' || HASHED.test(path)) headers.set('cache-control', 'public, max-age=31536000, immutable')
-  else headers.set('cache-control', 'no-cache')
-  if (kind === 'routed') headers.append('vary', 'Referer')
-  if (head) { headers.set('content-length', String(object.size)); return new Response(null, { headers }) }
+  const headers = buildHeaders(object)
   const body = 'body' in object ? (object as R2ObjectBody).body : null
   if (!body) {
     // A precondition held back the body: unchanged for If-None-Match or If-Modified-Since.
@@ -619,11 +690,29 @@ async function fromR2(req: Request, env: Env, version: string, path: string, kin
     return new Response(null, { status: unchanged ? 304 : 412, headers })
   }
   const range = object.range
-  if (range && req.headers.has('Range')) {
-    const offset = range.suffix !== undefined ? object.size - range.suffix : range.offset ?? 0
-    const length = range.suffix !== undefined ? range.suffix : range.length ?? object.size - offset
-    headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${object.size}`)
-    return new Response(body, { status: 206, headers })
+  if (wantRange) {
+    if (rangeUnsatisfiableForSize(parsedRange, object.size)) {
+      void body.cancel().catch(() => {})
+      return unsatisfiable(object)
+    }
+    if (range) {
+      let offset: number
+      let length: number
+      if (range.suffix !== undefined) {
+        length = Math.min(range.suffix, object.size)
+        offset = object.size - length
+      } else {
+        offset = range.offset ?? 0
+        const remaining = object.size - offset
+        length = Math.min(range.length ?? remaining, remaining)
+      }
+      if (offset < 0 || offset >= object.size || length <= 0) {
+        void body.cancel().catch(() => {})
+        return unsatisfiable(object)
+      }
+      headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${object.size}`)
+      return new Response(body, { status: 206, headers })
+    }
   }
   return new Response(body, { headers })
 }
@@ -641,12 +730,44 @@ const VERSION = /^v?(\d+\.\d+\.\d+)$/
 function versionOf(value: string | null): string | null {
   return value ? (VERSION.exec(value.trim())?.[1] ?? null) : null
 }
+function compareVersion(a: string, b: string): number {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+type VersionSelection =
+  | { kind: 'none' }
+  | { kind: 'valid'; version: string }
+  | { kind: 'invalid'; asked: string }
+/** Validate all `?v=` query parameters (and optional `/v/<version>/` path) together so conflicting selectors never silently serve one build. */
+function selectVersion(params: URLSearchParams, pathVersion?: string): VersionSelection {
+  const raw = params.getAll('v')
+  const versions = raw.map(versionOf)
+  if (pathVersion) versions.push(pathVersion)
+  if (!versions.length) return { kind: 'none' }
+  const first = versions[0]
+  if (!first || versions.some((value) => !value || value !== first)) {
+    const bad = raw.find((value) => {
+      const parsed = versionOf(value)
+      return !parsed || (first !== null && parsed !== first)
+    })
+    return { kind: 'invalid', asked: bad ?? raw[0] ?? pathVersion ?? '' }
+  }
+  return { kind: 'valid', version: first }
+}
 async function frozenVersions(req: Request, env: Env): Promise<string[]> {
   try {
     const r = await env.ASSETS.fetch(new Request(new URL('/v/versions.json', req.url)))
     if (!r.ok) return []
     const list = ((await r.json()) as { versions?: unknown }).versions
-    return Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : []
+    if (!Array.isArray(list)) return []
+    const unique = new Set<string>()
+    for (const item of list) {
+      if (typeof item !== 'string') continue
+      const parsed = versionOf(item)
+      if (parsed) unique.add(parsed)
+    }
+    return [...unique].sort(compareVersion)
   } catch {
     return []
   }
@@ -699,19 +820,22 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
   let referrerV: string | null = null
   try {
     const ref = req.headers.get('Referer')
-    if (ref) referrerV = versionOf(new URL(ref).searchParams.get('v'))
+    if (ref) {
+      const refSel = selectVersion(new URL(ref).searchParams)
+      if (refSel.kind === 'valid') referrerV = refSel.version
+    }
   } catch {
     // An unparsable Referer selects nothing.
   }
-  const asked = url.searchParams.has('v')
-  const wanted = isDocument ? versionOf(url.searchParams.get('v')) : referrerV
-  if (isDocument && asked && !wanted) return unknownVersion(url.searchParams.get('v') ?? '', await frozenVersions(req, env))
+  const docSel = isDocument ? selectVersion(url.searchParams) : null
+  if (docSel?.kind === 'invalid') return unknownVersion(req, docSel.asked, await frozenVersions(req, env))
+  const wanted = isDocument ? (docSel?.kind === 'valid' ? docSel.version : null) : referrerV
   if (wanted) {
     const kind = isDocument ? 'document' : 'routed'
     if (wanted === await ownVersion(req, env)) return fromOwnAssets(req, env, isDocument ? '/' : url.pathname, wanted, kind)
     const stored = await fromR2(req, env, wanted, url.pathname, kind)
     if (stored) return stored
-    if (isDocument) return unknownVersion(wanted, await frozenVersions(req, env))
+    if (isDocument) return unknownVersion(req, wanted, await frozenVersions(req, env))
     // A root file this version never had: the latest build's, as a browser would get it.
   }
   const latest = await env.ASSETS.fetch(req)
@@ -752,9 +876,12 @@ async function searchHashed(req: Request, env: Env, url: URL, versions: string[]
   }
   return null
 }
-function unknownVersion(asked: string, versions: string[]): Response {
-  const list = versions.map(v => `https://mira.cc/?v=${v}`).join('\n')
-  return new Response(`Mira has no frozen version "${asked.slice(0, 64)}".\n\nFrozen versions:\n${list}\n`, {
+function unknownVersion(req: Request, asked: string, versions: string[]): Response {
+  // List newest versions first so recent releases appear at the top on mobile viewports and
+  // clipped previews instead of being buried beneath months of older frozen builds.
+  const list = [...versions].reverse().map(v => `https://mira.cc/?v=${v}`).join('\n')
+  const body = req.method === 'HEAD' ? null : `Mira has no frozen version "${asked.slice(0, 64)}".\n\nFrozen versions:\n${list}\n`
+  return new Response(body, {
     status: 404,
     headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   })
