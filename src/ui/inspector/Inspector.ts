@@ -431,9 +431,15 @@ export class Inspector {
       }
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
-      if (id === 'gfx.quality') this.rows.get('hud.glass')?.sync(params.get('hud.glass')!.value)
-      // The orbit default is the planet's: a new planet changes what the day length shows.
-      if (id === 'terrain.look') this.rows.get(sunDayLength.def.id)?.sync(params.get(sunDayLength.def.id)!.value)
+      if (id === 'gfx.quality') {
+        const glass = params.get('hud.glass')
+        if (glass) this.rows.get('hud.glass')?.sync(glass.value)
+      }
+      // The planet's default day length follows the biome and day-pace controls.
+      if (id === 'terrain.look' || id === 'sun.dayFloor' || id === 'sun.dayCompression' || id === 'sun.spreadDays') {
+        const day = params.get(sunDayLength.def.id)
+        if (day) this.rows.get(sunDayLength.def.id)?.sync(day.value)
+      }
       for (const sync of this.presetSyncs) sync()
       this.queueResets()
     })
@@ -1394,7 +1400,18 @@ export class Inspector {
     const before = String(percent ? Math.round(value * 100) : shownValue(def, value))
     field.value = before
     let done = false, flash: ReturnType<typeof setTimeout> | undefined
-    const mark = (element: HTMLElement) => { element.classList.remove('is-invalid'); void element.offsetWidth; element.classList.add('is-invalid'); clearTimeout(flash); flash = setTimeout(() => element.classList.remove('is-invalid'), 700) }
+    const clearFlash = () => {
+      if (flash !== undefined) { clearTimeout(flash); this.activeTimers.delete(flash); flash = undefined }
+    }
+    const mark = (element: HTMLElement) => {
+      element.classList.remove('is-invalid'); void element.offsetWidth; element.classList.add('is-invalid')
+      clearFlash()
+      flash = setTimeout(() => {
+        if (flash !== undefined) { this.activeTimers.delete(flash); flash = undefined }
+        element.classList.remove('is-invalid')
+      }, 700)
+      this.activeTimers.add(flash)
+    }
     const finish = (commit: boolean, refocus: boolean) => {
       if (done) return
       if (commit) {
@@ -1402,8 +1419,8 @@ export class Inspector {
         const typed = percent && !/%\s*$/.test(field.value) ? `${field.value.trim()}%` : field.value
         const typedValue = parseEdit(typed, shownDef(def)), value = typedValue === null ? null : storedValue(def, typedValue)
         // Nothing readable: put the old number back. Pressing Enter keeps the field open to try again.
-        if (value === null && refocus) { field.value = before; field.select(); mark(field); return }
-        if (value === null) mark(number)
+        if ((value === null || !Number.isFinite(value)) && refocus) { field.value = before; field.select(); mark(field); return }
+        if (value === null || !Number.isFinite(value)) mark(number)
         else params.set(def.id, value, 'local')
       }
       done = true; if (this.editing?.field === field) this.editing = null
@@ -1627,7 +1644,9 @@ export class Inspector {
     if (this.selected === def.id && !this.tooltip.hidden) return
     this.selected = def.id
     for (const { row } of this.rows.values()) row.classList.toggle('is-selected', row.dataset.id === def.id)
-    const pane = this.tooltip, value = params.get(def.id)?.value ?? def.default, at = fraction(def, value), home = fraction(def, def.default)
+    const rowEntry = this.rows.get(def.id)
+    const activeDefault = (rowEntry ? this.resets.get(rowEntry.row)?.target.value() : undefined) ?? defaultOf(def)
+    const pane = this.tooltip, value = params.get(def.id)?.value ?? def.default, at = fraction(def, value), home = fraction(def, activeDefault)
     const choices = explicitChoices ?? choicesOf(def)
     pane.replaceChildren()
     const head = document.createElement('div'); head.className = 'wi-detail-head'
@@ -1644,8 +1663,9 @@ export class Inspector {
       pane.append(bar)
     }
     const small = document.createElement('small')
-    const defaultChoice = explicitChoices?.options.find(option => option.value === def.default)
-    small.textContent = defaultChoice ? `Default: ${defaultChoice.label} · yours only` : limits(def)
+    const defaultChoice = explicitChoices?.options.find(option => option.value === activeDefault)
+    const limitsDef = typeof activeDefault === typeof def.default && !def.limitsText ? { ...def, default: activeDefault } : def
+    small.textContent = defaultChoice ? `Default: ${defaultChoice.label} · ${def.scope === 'world' ? 'shared with everyone in the room' : 'yours only'}` : limits(limitsDef)
     pane.append(small)
     pane.hidden = false
     const row = this.rows.get(def.id)!.row.getBoundingClientRect()
@@ -2174,7 +2194,7 @@ export class Inspector {
     if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
     this.fitQueued = false
     this.contentWatch?.disconnect()
-    this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
+    this.panelMotion?.(); this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
     clearTimeout(this.armed); clearTimeout(this.tooltipTimer)
     for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear()
     this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector')

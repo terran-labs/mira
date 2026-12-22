@@ -38,7 +38,8 @@ export function storedValue(def: Pick<PropertyDef, 'display'>, shown: number): n
   // Rounded off at the tenth place so -0.3 shown is -0.7 stored, not -0.7000000000000001.
   const d = def.display
   if (!d) return shown
-  return Number((d.power ? Math.log(shown / d.scale) / Math.log(d.power) + d.offset : shown / d.scale + d.offset).toFixed(10))
+  const raw = d.power ? Math.log(shown / d.scale) / Math.log(d.power) + d.offset : shown / d.scale + d.offset
+  return Number.isFinite(raw) ? Number(raw.toFixed(10)) : NaN
 }
 /**
  * The definition as the settings UI sees it: limits and default in display units, low to
@@ -276,11 +277,11 @@ export function limits(def: PropertyDef): string {
 }
 /** Where a value sits between its limits, 0 to 1, for the guard bar. Null without limits. */
 export function fraction(def: PropertyDef, value: number | boolean): number | null {
-  if (typeof value !== 'number' || def.min === undefined || def.max === undefined || def.max === def.min) return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || def.min === undefined || def.max === undefined || def.max === def.min) return null
   const v = def.display ? shownValue(def, value) : value
   const a = def.display ? shownValue(def, def.min) : def.min
   const b = def.display ? shownValue(def, def.max) : def.max
-  if (a === b) return null
+  if (!Number.isFinite(v) || !Number.isFinite(a) || !Number.isFinite(b) || a === b) return null
   const lo = Math.min(a, b), hi = Math.max(a, b)
   return Math.min(1, Math.max(0, (v - lo) / (hi - lo)))
 }

@@ -9,9 +9,10 @@ export function bindStepRange(
 ) {
   input.type = 'range'
   input.min = '0'
-  input.max = String(stops.length - 1)
+  input.max = String(Math.max(0, stops.length - 1))
   input.step = '1'
   const nearest = (value: number) => {
+    if (stops.length === 0 || !Number.isFinite(value)) return 0
     let best = 0
     for (let i = 1; i < stops.length; i++) {
       if (Math.abs(stops[i] - value) < Math.abs(stops[best] - value)) best = i
@@ -25,6 +26,7 @@ export function bindStepRange(
   }
   input.addEventListener('input', () => {
     const stop = stops[input.valueAsNumber]
+    if (stop === undefined) return
     display(stop)
     apply(stop)
   })
@@ -33,6 +35,6 @@ export function bindStepRange(
       input.value = String(nearest(value))
       display(value)
     },
-    fraction: (value: number) => nearest(value) / (stops.length - 1),
+    fraction: (value: number) => stops.length > 1 ? nearest(value) / (stops.length - 1) : 0,
   }
 }
