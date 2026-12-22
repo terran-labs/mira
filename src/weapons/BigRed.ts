@@ -72,6 +72,7 @@ export class BigRed implements System {
   /** The plasma look's funnel (chargeField.ts): one field per game, a slot for this vehicle while it charges. */
   private readonly field: { look: ChargeField; release(): void }
   private slot: ChargeSlot | null = null
+  private readonly unsubClear?: () => void
   /**
    * Where the charge is aimed, a unit vector, kept current every frame while charging: where
    * the camera looks for a player with the cursor captured, the bot's own aim for a bot, else
@@ -94,6 +95,7 @@ export class BigRed implements System {
     registerAcrossWater(this.glow, 'auto')
     game.scene.add(this.glow)
     this.field = chargeFieldOf(game)
+    this.unsubClear = !hooks.control ? game.input?.onClear?.(() => this.cancel()) : undefined
   }
 
   /** Give the funnel's slot back between charges, so idle gear never keeps another vehicle's charge from drawing. */
@@ -124,17 +126,28 @@ export class BigRed implements System {
   fixedUpdate(dt: number): void {
     const control = this.hooks.control?.()
     let fire: boolean, start: boolean, released: boolean
+    let allowFire = true
     if (control) {
       // A bot: a press starts a charge if it is ready, as always.
-      fire = control.fire && bigRedAllowed.value && this.hooks.inHand()
+      const allowed = bigRedAllowed.value && this.hooks.inHand()
+      fire = control.fire && allowed
       if (!fire && !this.fireWas && this.charge < 0) return
       start = fire && !this.fireWas
       released = !fire && this.fireWas
+      allowFire = allowed
       this.fireWas = fire
     } else {
       // A player: a press held through the cooldown starts the charge as soon as it ends.
-      released = this.trigger.step(bigRedAllowed.value && this.game.input.state.fire, this.hooks.inHand()).released
+      const inHand = this.hooks.inHand()
+      const allowed = bigRedAllowed.value
+      const suspended = Boolean(this.game.input.suspended || this.game.input.typing)
+      if (suspended && this.charge >= 0) {
+        this.cancel()
+        return
+      }
+      released = this.trigger.step(allowed && !suspended && this.game.input.state.fire, inHand).released
       fire = start = this.trigger.held
+      allowFire = inHand && allowed && !suspended
     }
     if (start && this.charge < 0 && this.game.time >= this.readyAt) {
       this.charge = 0
@@ -149,13 +162,13 @@ export class BigRed implements System {
         if (o) this.hooks.cue?.('bigRedReady', o.position)
       }
     }
-    if (released && this.charge >= 0) this.letGo()
+    if (released && this.charge >= 0) this.letGo(allowFire)
   }
 
-  /** Release: send it if charged, fizzle if not. Public for automated checks. */
-  letGo(): boolean {
+  /** Release: send it if charged and still allowed in hand, fizzle otherwise. Public for automated checks. */
+  letGo(allowFire = true): boolean {
     const body = this.hooks.body()
-    const full = this.charge >= 1
+    const full = allowFire && this.charge >= 1
     this.charge = -1
     if (!full || !body) {
       this.stats.fizzled++
@@ -172,21 +185,22 @@ export class BigRed implements System {
     return true
   }
 
-  /** Cancel without firing when authority, target or selected gear changes. */
+  /** Cancel without firing when authority, target, input suspension, or selected gear changes. */
   cancel(): void {
     this.charge = -1
     this.fireWas = false
     // A cancelled charge does not start again under a button still held: a new press does.
     this.trigger.clear()
+    this.wasCharging = false
+    this.glow.visible = false
+    this.motes.hide()
+    this.dropSlot()
   }
 
   /** Drop a charge without firing or fizzling, for a world change or leaving the world. */
   reset(): void {
     this.cancel()
     this.readyAt = 0
-    this.glow.visible = false
-    this.motes.hide()
-    this.dropSlot()
   }
 
   private wasCharging = true
@@ -241,6 +255,7 @@ export class BigRed implements System {
   }
 
   dispose(): void {
+    this.unsubClear?.()
     unregisterAcrossWater(this.glow)
     this.game.scene.remove(this.glow)
     this.motes.dispose()

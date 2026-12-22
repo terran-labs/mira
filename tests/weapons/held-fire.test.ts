@@ -61,7 +61,7 @@ describe('Plasma Thunder held through its cooldown', () => {
     world.step()
     let inHand = true
     const fired: number[][] = []
-    const red = new BigRed(game, { body: () => body, object: () => ({ position: new THREE.Vector3() }) as THREE.Object3D, inHand: () => inHand, fire: d => fired.push(d) })
+    const red = new BigRed(game, { body: () => body, object: () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }) as THREE.Object3D, inHand: () => inHand, fire: d => fired.push(d) })
     const tick = (n = 1) => { for (let i = 0; i < n; i++) { game.time += DT; red.fixedUpdate(DT) } }
     const hold = (on: boolean) => { (game.input.state as { fire: boolean }).fire = on }
     // Charge fully and send one, so the cooldown runs.
@@ -145,5 +145,100 @@ describe('Plasma Thunder held through its cooldown', () => {
       s.tick(Math.ceil(bigRedCooldown.value / DT) + 10)
       expect(s.red.charge).toBe(-1)
     } finally { s.close() }
+  })
+
+  it('switching away from Plasma Thunder at full charge fizzles without firing', () => {
+    const s = setup()
+    try {
+      s.hold(true)
+      s.tick(Math.ceil(bigRedCharge.value / DT) + 2)
+      expect(s.red.ready).toBe(true)
+      s.setHand(false)
+      s.tick()
+      expect(s.red.charge).toBe(-1)
+      expect(s.red.stats).toEqual({ sent: 0, fizzled: 1 })
+      expect(s.fired).toHaveLength(0)
+    } finally { s.close() }
+  })
+
+  it('suspending input at full charge cancels without firing and immediately releases charge visuals', () => {
+    const s = setup()
+    try {
+      s.hold(true)
+      s.tick(Math.ceil(bigRedCharge.value / DT) + 2)
+      expect(s.red.ready).toBe(true)
+      ;(s.game as unknown as { renderer: { toneMappingExposure: number } }).renderer = { toneMappingExposure: 1 }
+      s.red.update()
+      const internal = s.red as unknown as { slot: unknown; glow: THREE.Mesh; motes: { mesh: THREE.Mesh } }
+      expect(internal.slot !== null || internal.glow.visible).toBe(true)
+
+      ;(s.game.input as unknown as { suspended: boolean }).suspended = true
+      s.tick()
+      expect(s.red.charge).toBe(-1)
+      expect(s.red.stats).toEqual({ sent: 0, fizzled: 0 })
+      expect(s.fired).toHaveLength(0)
+      expect(internal.slot).toBeNull()
+      expect(internal.glow.visible).toBe(false)
+      expect(internal.motes.mesh.visible).toBe(false)
+
+      // Resuming while the button is still down does not fire or restart until released and pressed again.
+      ;(s.game.input as unknown as { suspended: boolean }).suspended = false
+      s.tick(5)
+      expect(s.red.charge).toBe(-1)
+      expect(s.fired).toHaveLength(0)
+    } finally { s.close() }
+  })
+
+  it('synchronously cancels and drops charge visuals on input.onClear (Pause, Chat, blur) and unsubscribes on dispose', () => {
+    params.set('bigRed.allowed', true)
+    const world = createWorld(0)
+    world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0))
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 3, 0))
+    world.createCollider(RAPIER.ColliderDesc.ball(1), body)
+    vi.stubGlobal('window', { performance })
+    vi.stubGlobal('document', { pointerLockElement: null })
+    const clearListeners = new Set<() => void>()
+    const game = {
+      world, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), canvas: {}, time: 0,
+      renderer: { toneMappingExposure: 1 },
+      input: {
+        state: { fire: false },
+        onClear(fn: () => void) { clearListeners.add(fn); return () => clearListeners.delete(fn) },
+      },
+    } as unknown as Game
+    world.step()
+    const fired: number[][] = []
+    const red = new BigRed(game, {
+      body: () => body,
+      object: () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }) as THREE.Object3D,
+      inHand: () => true,
+      fire: d => fired.push(d),
+    })
+    try {
+      ;(game.input.state as { fire: boolean }).fire = true
+      for (let i = 0; i < Math.ceil(bigRedCharge.value / DT) + 2; i++) { game.time += DT; red.fixedUpdate(DT) }
+      expect(red.ready).toBe(true)
+      red.update()
+      const internal = red as unknown as { slot: unknown; glow: THREE.Mesh; motes: { mesh: THREE.Mesh } }
+      expect(internal.slot !== null || internal.glow.visible).toBe(true)
+
+      // Simulate Pause or Chat synchronous input clear before the loop stops.
+      for (const fn of clearListeners) fn()
+      ;(game.input.state as { fire: boolean }).fire = false
+      expect(red.charge).toBe(-1)
+      expect(internal.slot).toBeNull()
+      expect(internal.glow.visible).toBe(false)
+      expect(internal.motes.mesh.visible).toBe(false)
+
+      // Resuming after Pause must not fire the cancelled charge.
+      game.time += DT
+      red.fixedUpdate(DT)
+      expect(red.stats).toEqual({ sent: 0, fizzled: 0 })
+      expect(fired).toHaveLength(0)
+    } finally {
+      red.dispose()
+      expect(clearListeners.size).toBe(0)
+      world.free()
+    }
   })
 })
