@@ -308,7 +308,7 @@ export class Scoreboard {
         const name = row.querySelector<HTMLElement>('.score-name')!
         const style = getComputedStyle(row)
         const gap = parseFloat(style.columnGap) || 0
-        const inner = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        const inner = row.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
         let fixed = 0, shown = 0
         for (const child of row.children as unknown as Iterable<HTMLElement>) {
           // Empty parts still take a flex gap; parts hidden by CSS take nothing.

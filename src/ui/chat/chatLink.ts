@@ -51,8 +51,9 @@ export const chatLink = {
 
   /** The chat surface is the one source of the unread count: 0 once read. */
   setUnread(count: number, person: boolean): void {
-    if (count === unread && person === fromPerson) return
-    unread = count; fromPerson = person
+    const clean = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+    if (clean === unread && person === fromPerson) return
+    unread = clean; fromPerson = person
     if (listeners.size > 0) for (const fn of listeners) fn(unread, fromPerson)
   },
 

@@ -105,7 +105,7 @@ export class PauseOrbitController {
   }
 
   onPointerDown(pointerId: number, pointerType: string, button: number, x: number, y: number, timeStamp?: number): boolean {
-    if (!this.cb.isPaused()) return false
+    if (!this.cb.isPaused() || !Number.isFinite(x + y)) return false
     // Mouse uses primary button (left) or middle button; touch/pen use any contact.
     if (pointerType === 'mouse' && button !== 0 && button !== 1) return false
     const now = timeStamp && timeStamp > 0 ? timeStamp : this.getNow()
@@ -132,7 +132,7 @@ export class PauseOrbitController {
   }
 
   onPointerMove(pointerId: number, x: number, y: number, timeStamp?: number): boolean {
-    if (!this.cb.isPaused()) return false
+    if (!this.cb.isPaused() || !Number.isFinite(x + y)) return false
     const entry = this.pointers.get(pointerId)
     if (!entry) return false
     const dx = x - entry.x
@@ -268,6 +268,7 @@ export function attachPauseOrbit(veil: HTMLElement, controller: PauseOrbitContro
   veil.addEventListener('pointercancel', release, { signal })
   veil.addEventListener('lostpointercapture', event => controller.onPointerUp(event.pointerId, event.timeStamp), { signal })
   window.addEventListener('blur', () => controller.cancelGesture(), { signal })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) controller.cancelGesture() }, { signal })
 
   veil.addEventListener('wheel', event => {
     if (controller.onWheel(event.deltaY, event.deltaMode, event.ctrlKey, event.timeStamp)) {

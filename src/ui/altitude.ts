@@ -21,5 +21,5 @@ export function seaDatum(dry = Number(terrainDry.value) >= 0.5, sea = seaLevel()
 
 /** Metres above sea level of a contact surface at world height `contactY`. */
 export function altitudeAboveSea(contactY: number, datum = seaDatum()): number {
-  return Number.isFinite(contactY) ? contactY - datum : 0
+  return Number.isFinite(contactY) && Number.isFinite(datum) ? contactY - datum : 0
 }

@@ -97,10 +97,10 @@ export class ToastStack {
 
     const key = options.key ?? null
     const urgent = Boolean(options.urgent)
-    const durationMs = Math.max(
-      400,
-      options.durationMs ?? (key ? KEYED_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS),
-    )
+    const rawDuration = options.durationMs
+    const durationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+      ? Math.min(60_000, Math.max(400, rawDuration))
+      : (key ? KEYED_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS)
 
     const existing = key !== null
       ? this.entries.find((e) => e.key === key && !e.leaving)

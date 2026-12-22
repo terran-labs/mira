@@ -101,7 +101,8 @@ function slug(text: string): string {
 
 /** mira-zansaeth-badlands-20261119-2010.png: the world, its planet, and the local time to the minute. */
 export function shotFileName(world: string, planet: string, at: Date): string {
-  const stamp = `${at.getFullYear()}${twoDigits(at.getMonth() + 1)}${twoDigits(at.getDate())}-${twoDigits(at.getHours())}${twoDigits(at.getMinutes())}`
+  const safe = Number.isNaN(at.getTime()) ? new Date(0) : at
+  const stamp = `${safe.getFullYear()}${twoDigits(safe.getMonth() + 1)}${twoDigits(safe.getDate())}-${twoDigits(safe.getHours())}${twoDigits(safe.getMinutes())}`
   const w = slug(world)
   const p = slug(planet)
   let prefix = 'mira'

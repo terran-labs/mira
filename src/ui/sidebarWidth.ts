@@ -53,7 +53,9 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
  * stylesheet still keeps the column inside the window (sidebar-resize.css).
  */
 export function widthLimits(viewport: number, room = Infinity): { min: number; max: number } {
-  return { min: MIN_WIDTH, max: Math.max(DEFAULT_WIDTH, Math.min(MAX_WIDTH, Math.floor(viewport * MAX_SHARE), Math.floor(room))) }
+  const safeViewport = Number.isFinite(viewport) && viewport > 0 ? viewport : DEFAULT_WIDTH / MAX_SHARE
+  const safeRoom = Number.isFinite(room) ? Math.floor(room) : MAX_WIDTH
+  return { min: MIN_WIDTH, max: Math.max(DEFAULT_WIDTH, Math.min(MAX_WIDTH, Math.floor(safeViewport * MAX_SHARE), safeRoom)) }
 }
 
 /** A width the window can hold; anything not a finite number is the default. */
@@ -103,7 +105,7 @@ export function saveWidth(width: number | null, storage?: Store): void {
   try {
     storage ??= globalThis.localStorage
     if (width === null) storage?.removeItem(SIDEBAR_WIDTH_KEY)
-    else storage?.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(width)))
+    else if (Number.isFinite(width) && width > 0) storage?.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(width)))
   } catch { /* Optional persistence. */ }
 }
 
@@ -176,8 +178,14 @@ export function mountSidebarResize({ shell, rail, signal }: SidebarResizeOptions
   const reset = () => { saved = null; saveWidth(null); apply(DEFAULT_WIDTH) }
   apply(width)
   // The play HUD is built after the column: fit the saved width to it once it exists.
-  const settle = () => { if (signal.aborted) return; apply(saved ?? DEFAULT_WIDTH); if (!document.querySelector('.focus-hud')) setTimeout(settle, 1000) }
-  setTimeout(settle, 0)
+  let settleTimer: ReturnType<typeof setTimeout> | undefined
+  const settle = () => {
+    settleTimer = undefined
+    if (signal.aborted) return
+    apply(saved ?? DEFAULT_WIDTH)
+    if (!document.querySelector('.focus-hud')) settleTimer = setTimeout(settle, 1000)
+  }
+  settleTimer = setTimeout(settle, 0)
 
   // A smaller window clamps the column; a larger one gives back the width the player chose.
   addEventListener('resize', () => apply(saved ?? DEFAULT_WIDTH), { signal })
@@ -187,27 +195,33 @@ export function mountSidebarResize({ shell, rail, signal }: SidebarResizeOptions
   let drag: { id: number; x: number; from: number; left: boolean } | null = null
   let pending: number | null = null, frame = 0
   const flush = () => { frame = 0; if (pending !== null) { apply(pending); pending = null } }
+  const finishDrag = () => {
+    if (!drag) return
+    drag = null; cancelAnimationFrame(frame); flush()
+    strip.classList.remove('is-dragging'); shell.classList.remove('is-resizing-rail')
+    if (Math.abs(width - (saved ?? DEFAULT_WIDTH)) >= 1) commit(width)
+  }
   strip.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || !Number.isFinite(event.clientX)) return
     event.preventDefault(); event.stopPropagation()
-    strip.setPointerCapture(event.pointerId)
+    try { strip.setPointerCapture(event.pointerId) } catch { /* Synthetic or unsupported pointer capture. */ }
     drag = { id: event.pointerId, x: event.clientX, from: width, left: onLeft() }
     strip.classList.add('is-dragging'); shell.classList.add('is-resizing-rail')
   }, { signal })
   strip.addEventListener('pointermove', event => {
-    if (!drag || event.pointerId !== drag.id) return
+    if (!drag || event.pointerId !== drag.id || !Number.isFinite(event.clientX)) return
     const moved = event.clientX - drag.x
     pending = drag.from + (drag.left ? moved : -moved)
     if (!frame) frame = requestAnimationFrame(flush)
   }, { signal })
   const end = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.id) return
-    drag = null; cancelAnimationFrame(frame); flush()
-    strip.classList.remove('is-dragging'); shell.classList.remove('is-resizing-rail')
-    if (Math.abs(width - (saved ?? DEFAULT_WIDTH)) >= 1) commit(width)
+    finishDrag()
   }
   strip.addEventListener('pointerup', end, { signal }); strip.addEventListener('pointercancel', end, { signal })
   strip.addEventListener('lostpointercapture', end as EventListener, { signal })
+  addEventListener('blur', finishDrag, { signal })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) finishDrag() }, { signal })
   strip.addEventListener('dblclick', event => { event.preventDefault(); event.stopPropagation(); reset() }, { signal })
   strip.addEventListener('click', event => event.stopPropagation(), { signal })
 
@@ -228,6 +242,11 @@ export function mountSidebarResize({ shell, rail, signal }: SidebarResizeOptions
     commit(next)
   }, { capture: true, signal })
 
-  signal.addEventListener('abort', () => { cancelAnimationFrame(frame); strip.remove(); root.style.removeProperty('--rail-width') })
+  signal.addEventListener('abort', () => {
+    clearTimeout(settleTimer)
+    drag = null; pending = null; cancelAnimationFrame(frame)
+    shell.classList.remove('is-resizing-rail')
+    strip.remove(); root.style.removeProperty('--rail-width')
+  })
   return { get width() { return width }, reset }
 }
