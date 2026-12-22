@@ -155,6 +155,7 @@ export class ArrivalMaterials {
   readonly flash: T.MeshBasicNodeMaterial
   readonly beam: T.MeshBasicNodeMaterial
   readonly ghost: T.MeshBasicNodeMaterial
+  private readonly releaseGhost: () => void
   constructor() {
     const read = (object: T.Object3D | null | undefined) => object?.userData?.arrival as ArrivalState | undefined
     this.u = {
@@ -175,6 +176,12 @@ export class ArrivalMaterials {
     this.flash = flashMaterial(this.u)
     this.beam = beamMaterial(this.u)
     this.ghost = ghostMaterial(this.u)
+    // Ghosts mount as children of arriving vehicles. If a vehicle disposes mid-arrival
+    // (such as a rapid remote switch), external material.dispose() walks must not evict
+    // the shared arrival-ghost pipelines from Three's renderer cache (#408).
+    this.ghost.userData.sharedArrivalMaterial = true
+    this.releaseGhost = this.ghost.dispose.bind(this.ghost)
+    this.ghost.dispose = () => {}
   }
   volumeFor(_octaves: number): T.MeshBasicNodeMaterial {
     return this.volume
@@ -184,7 +191,7 @@ export class ArrivalMaterials {
     this.ground.dispose()
     this.flash.dispose()
     this.beam.dispose()
-    this.ghost.dispose()
+    this.releaseGhost()
   }
 }
 
@@ -495,9 +502,7 @@ export class ArrivalLook {
   private readonly state: ArrivalState
   private readonly ghostMat: T.MeshBasicNodeMaterial
   private readonly silhouetteWarmMeshes: T.Mesh[] = []
-  private farWarmGeometry?: T.BufferGeometry
-  private plainWarmGeometry?: T.BufferGeometry
-  private mergedWarmGeometry?: T.BufferGeometry
+  private readonly silhouetteWarmGeometries: T.BufferGeometry[] = []
   private readonly ghosts: T.Mesh[] = []
   private gatheringBeforeScan = false
   /** Where the cloud is (the hold point, or a moving remote copy's position). */
@@ -569,25 +574,38 @@ export class ArrivalLook {
     this.sampledReach = 0
   }
 
-  /** The first look warms the two body layouts and their instanced wheel or fan variants.
+  /** Warm all vehicle opaque geometry layouts and their instanced wheel, fan, and track variants.
    * Keep these hidden meshes in the scene so the world applies the same planet curve to
    * their material before the covered draw as it does to a live vehicle silhouette. */
   prepareSilhouetteWarmup(): void {
     if (this.silhouetteWarmMeshes.length) return
     const withUv = this.ground.geometry
-    const plain = this.plainWarmGeometry = withUv.clone()
+    const own = (geometry: T.BufferGeometry): T.BufferGeometry => {
+      this.silhouetteWarmGeometries.push(geometry)
+      return geometry
+    }
+    const plain = own(withUv.clone())
     plain.deleteAttribute('uv')
-    const merged = plain.clone()
+    const merged = own(plain.clone())
     merged.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(plain.attributes.position.count), 1))
+    // Merged static bodies, sculpted Omega wheels, and track hardware carry both uv and surfaceId.
+    const mergedWithUv = own(withUv.clone())
+    mergedWithUv.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(withUv.attributes.position.count), 1))
+    // Omega track belts and tank track pods carry an instanced trackScroll attribute (with or without surfaceId).
+    const trackScrollUv = own(withUv.clone())
+    trackScrollUv.setAttribute('trackScroll', new T.InstancedBufferAttribute(new Float32Array(1), 1))
+    const mergedTrackScrollUv = own(mergedWithUv.clone())
+    mergedTrackScrollUv.setAttribute('trackScroll', new T.InstancedBufferAttribute(new Float32Array(1), 1))
     // The distant hovercraft hull has positions and normals, with no UVs or index.
     // Its arrival ghost uses that vertex layout on the first frame beyond 120 metres.
-    const far = this.farWarmGeometry = plain.toNonIndexed()
+    const far = own(plain.toNonIndexed())
     this.addSilhouetteWarmMesh(new T.Mesh(far, this.ghostMat))
-    // Keep one UV-bearing plain layout warmed for any non-showroom or textured vehicle parts.
-    this.addSilhouetteWarmMesh(new T.Mesh(withUv, this.ghostMat))
-    this.mergedWarmGeometry = merged
-    for (const geometry of [plain, merged]) {
+    // Keep UV-bearing plain and merged layouts warmed for every vehicle body, wheel, and pod.
+    for (const geometry of [withUv, plain, merged, mergedWithUv]) {
       this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
+      this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
+    }
+    for (const geometry of [trackScrollUv, mergedTrackScrollUv]) {
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }
   }
@@ -601,6 +619,7 @@ export class ArrivalLook {
 
   private addSilhouetteWarmMesh(mesh: T.Mesh): void {
     mesh.visible = false
+    mesh.frustumCulled = false
     mesh.userData.arrivalGhost = true
     mesh.userData.arrival = this.state
     this.silhouetteWarmMeshes.push(mesh)
@@ -850,9 +869,8 @@ export class ArrivalLook {
     for (const mesh of this.silhouetteWarmMeshes) {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
-    this.farWarmGeometry?.dispose()
-    this.plainWarmGeometry?.dispose()
-    this.mergedWarmGeometry?.dispose()
+    for (const geometry of this.silhouetteWarmGeometries) geometry.dispose()
+    this.silhouetteWarmGeometries.length = 0
     if (this.ownsMaterials) this.materials.dispose()
   }
 }
