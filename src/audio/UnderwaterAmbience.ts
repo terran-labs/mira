@@ -57,10 +57,13 @@ export class UnderwaterAmbience {
   private ventFilter?: BiquadFilterNode
   private ventGain?: GainNode
   private lastVent = -1
+  private ventQuietAt = NaN
   private caveSource?: AudioBufferSourceNode
   private caveFilter?: BiquadFilterNode
   private caveGain?: GainNode
   private lastCave = -1
+  private caveQuietAt = NaN
+  private disposed = false
   private readonly layerScratch: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 }
 
   constructor(private ctx: AudioContext, output: AudioNode, private noise: AudioBuffer, private seed: number) {
@@ -91,6 +94,15 @@ export class UnderwaterAmbience {
     this.ventSource = src
     this.ventFilter = filter
     this.ventGain = gain
+    this.ventQuietAt = NaN
+  }
+
+  private teardownVentBed(): void {
+    if (this.ventSource) { try { this.ventSource.stop() } catch { /* already stopped */ } this.ventSource.disconnect(); this.ventSource = undefined }
+    if (this.ventFilter) { this.ventFilter.disconnect(); this.ventFilter = undefined }
+    if (this.ventGain) { this.ventGain.disconnect(); this.ventGain = undefined }
+    this.lastVent = -1
+    this.ventQuietAt = NaN
   }
 
   private ensureCaveBed(): void {
@@ -110,13 +122,23 @@ export class UnderwaterAmbience {
     this.caveSource = src
     this.caveFilter = filter
     this.caveGain = gain
+    this.caveQuietAt = NaN
+  }
+
+  private teardownCaveBed(): void {
+    if (this.caveSource) { try { this.caveSource.stop() } catch { /* already stopped */ } this.caveSource.disconnect(); this.caveSource = undefined }
+    if (this.caveFilter) { this.caveFilter.disconnect(); this.caveFilter = undefined }
+    if (this.caveGain) { this.caveGain.disconnect(); this.caveGain = undefined }
+    this.lastCave = -1
+    this.caveQuietAt = NaN
   }
 
   update(depth: number, clearance: number, volume: number, extras?: UnderwaterAcousticExtras) {
+    if (this.disposed) return
     const target = depth > 0 && volume > 0 ? depthRamp(depth, 0, .5) * volume : 0
     const ventProx = target > 0 ? clampUnit(extras?.ventProximity) : 0
     const seaCave = target > 0 ? clampUnit(extras?.seaCaveEnclosure) : 0
-    if (target === 0 && this.gain === 0 && this.lastVent <= 0 && this.lastCave <= 0) {
+    if (target === 0 && this.gain === 0 && this.lastVent <= 0 && this.lastCave <= 0 && !this.ventSource && !this.caveSource) {
       if (this.last >= 0) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; this.bubbleAt = 0; this.shimmerAt = 0 }
       return
     }
@@ -126,21 +148,35 @@ export class UnderwaterAmbience {
       this.bus.gain.setTargetAtTime(target, now, .025)
     }
     if (ventProx > 0 || this.ventGain) {
-      if (ventProx > 0) this.ensureVentBed()
+      if (ventProx > 0) {
+        this.ensureVentBed()
+        this.ventQuietAt = NaN
+      }
       const ventTarget = ventProx * 0.18
       if (Math.abs(ventTarget - this.lastVent) > 1e-4) {
         this.lastVent = ventTarget
         this.ventGain!.gain.setTargetAtTime(ventTarget, now, .16)
         this.ventFilter!.frequency.setTargetAtTime(88 + ventProx * 68, now, .22)
       }
+      if (ventProx === 0 && this.ventSource) {
+        if (Number.isNaN(this.ventQuietAt)) this.ventQuietAt = now
+        else if (now - this.ventQuietAt >= 1.0) this.teardownVentBed()
+      }
     }
     if (seaCave > 0 || this.caveGain) {
-      if (seaCave > 0) this.ensureCaveBed()
+      if (seaCave > 0) {
+        this.ensureCaveBed()
+        this.caveQuietAt = NaN
+      }
       const caveTarget = seaCave * 0.11
       if (Math.abs(caveTarget - this.lastCave) > 1e-4) {
         this.lastCave = caveTarget
         this.caveGain!.gain.setTargetAtTime(caveTarget, now, .22)
         this.caveFilter!.frequency.setTargetAtTime(125 - seaCave * 32, now, .25)
+      }
+      if (seaCave === 0 && this.caveSource) {
+        if (Number.isNaN(this.caveQuietAt)) this.caveQuietAt = now
+        else if (now - this.caveQuietAt >= 1.2) this.teardownCaveBed()
       }
     }
     if (!target) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; this.bubbleAt = 0; this.shimmerAt = 0; return }
@@ -256,13 +292,14 @@ export class UnderwaterAmbience {
   }
 
   dispose() {
-    for (const [source, cleanup] of this.voices) { source.stop(); cleanup() }
-    if (this.ventSource) { try { this.ventSource.stop() } catch { /* already stopped */ } this.ventSource.disconnect(); this.ventSource = undefined }
-    if (this.ventFilter) { this.ventFilter.disconnect(); this.ventFilter = undefined }
-    if (this.ventGain) { this.ventGain.disconnect(); this.ventGain = undefined }
-    if (this.caveSource) { try { this.caveSource.stop() } catch { /* already stopped */ } this.caveSource.disconnect(); this.caveSource = undefined }
-    if (this.caveFilter) { this.caveFilter.disconnect(); this.caveFilter = undefined }
-    if (this.caveGain) { this.caveGain.disconnect(); this.caveGain = undefined }
+    if (this.disposed) return
+    this.disposed = true
+    for (const [source, cleanup] of this.voices) {
+      try { source.stop() } catch { /* already stopped */ }
+      cleanup()
+    }
+    this.teardownVentBed()
+    this.teardownCaveBed()
     this.bus.disconnect()
   }
 }

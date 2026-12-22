@@ -248,4 +248,31 @@ describe('underwater audio follows camera submersion', () => {
       h.dispose()
     }
   })
+
+  it('disposes UnderwaterAmbience on Lobby return and on in-place terrain regeneration', () => {
+    const h = audioHarness({ liquidHeightAt: () => 0, liquidKindAt: () => 'water' })
+    const disposeAmb1 = vi.fn()
+    const disposeAmb2 = vi.fn()
+    let onRegen: (() => void) | undefined
+    const terrain = {
+      heightAt: () => -10,
+      liquidHeightAt: () => 0,
+      liquidKindAt: () => 'water' as const,
+      onRegenerate: (cb: () => void) => { onRegen = cb; return () => { onRegen = undefined } },
+    }
+    try {
+      h.audio.ambience = { dispose: disposeAmb1 }
+      h.audio.setLobbyVisible(true)
+      expect(disposeAmb1).toHaveBeenCalledOnce()
+      expect(h.audio.ambience).toBeUndefined()
+
+      h.audio.setPlayer(h.audio.local, terrain)
+      h.audio.ambience = { dispose: disposeAmb2 }
+      onRegen?.()
+      expect(disposeAmb2).toHaveBeenCalledOnce()
+      expect(h.audio.ambience).toBeUndefined()
+    } finally {
+      h.dispose()
+    }
+  })
 })
