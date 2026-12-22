@@ -1,6 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
 import { type Peer, Room } from '../../server/room'
-import { PROTOCOL_VERSION, type ServerMessage, type WireState, encodeState } from '../../shared/protocol'
+import { PROTOCOL_VERSION, type ServerMessage, type WireState, type YoinkWire, encodeState } from '../../shared/protocol'
+import type { Game } from '../../src/core/Game'
+import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import { Bungee } from '../../src/weapons/bungee/Bungee'
+import { Yoink } from '../../src/weapons/yoink/Yoink'
 import { gustPush, holdAccel, type V3 } from '../../src/weapons/yoink/hold'
 
 const DT = 1 / 50
@@ -100,5 +107,178 @@ describe('Yoink in the room', () => {
     send(a.peer, { type: 'yoink', y: { s: 'fling', to: b.id, v: [0, 0, -900] } })
     send(a.peer, { type: 'yoink', y: { s: 'yeet', to: b.id } })
     expect(b.peer.all('yoink')).toHaveLength(0)
+  })
+})
+
+describe('Yoink & Bungee interruption guards (Pause, Chat, weapon switch)', () => {
+  beforeAll(initPhysics)
+  afterEach(() => {
+    params.set('yoink.allowed', true)
+    params.set('bungee.allowed', true)
+    vi.unstubAllGlobals()
+  })
+
+  function setupScene() {
+    params.set('yoink.allowed', true)
+    params.set('bungee.allowed', true)
+    const world = createWorld(0)
+    world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0))
+    const make = (z: number) => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 3, z))
+      world.createCollider(RAPIER.ColliderDesc.ball(1), body)
+      return { body, object: new THREE.Group() } as unknown as Vehicle
+    }
+    const vehicles = new Map<number, Vehicle>([[1, make(0)], [2, make(-10)]])
+    const clearListeners = new Set<() => void>()
+    vi.stubGlobal('window', { performance, addEventListener() {}, removeEventListener() {} })
+    vi.stubGlobal('document', { pointerLockElement: null })
+    const input = {
+      state: { fire: false, brakes: false },
+      suspended: false,
+      typing: false,
+      onClear(fn: () => void) { clearListeners.add(fn); return () => clearListeners.delete(fn) },
+    }
+    const game = {
+      world,
+      scene: new THREE.Scene(),
+      camera: new THREE.PerspectiveCamera(),
+      canvas: {},
+      renderer: { toneMappingExposure: 1 },
+      time: 10,
+      input,
+    } as unknown as Game
+    world.step()
+    const common = {
+      self: () => 1,
+      vehicleOf: (id: number) => vehicles.get(id),
+      idOfBody: (h: number) => [...vehicles].find(([, v]) => v.body.handle === h)?.[0] ?? null,
+      owns: () => true,
+      lagOf: () => 0,
+      wrapSize: () => 0,
+      now: () => game.time,
+    }
+    return { world, game, input, vehicles, clearListeners, common, close: () => world.free() }
+  }
+
+  it('drops Yoink carry gently on input.onClear (Pause/blur) without flinging on resume and unsubscribes on dispose', () => {
+    const s = setupScene()
+    const wires: YoinkWire[] = []
+    const yoink = new Yoink(s.game, {
+      ...s.common,
+      vehicleIds: () => [1, 2],
+      inHand: () => true,
+      send: y => wires.push(y),
+    })
+    try {
+      s.input.state.fire = true
+      s.game.time += DT
+      yoink.fixedUpdate(DT)
+      expect(yoink.holding).toBe(2)
+      expect(yoink.count).toBe(1)
+
+      // Synchronous Pause/blur clear drops the carry immediately before the loop freezes.
+      for (const fn of s.clearListeners) fn()
+      s.input.state.fire = false
+      expect(yoink.holding).toBeNull()
+      expect(yoink.count).toBe(0)
+      expect(wires.at(-1)).toEqual({ s: 'drop', to: 2 })
+      expect(yoink.stats.flings).toBe(0)
+      expect(yoink.stats.drops).toBe(1)
+
+      // Resuming after Pause must not emit a late fling.
+      s.game.time += DT
+      yoink.fixedUpdate(DT)
+      expect(yoink.stats.flings).toBe(0)
+      expect(wires.some(w => w.s === 'fling')).toBe(false)
+    } finally {
+      yoink.dispose()
+      expect(s.clearListeners.size).toBe(0)
+      s.close()
+    }
+  })
+
+  it('drops Yoink carry gently without flinging on weapon switch and Chat typing', () => {
+    const s = setupScene()
+    const wires: YoinkWire[] = []
+    let inHand = true
+    const yoink = new Yoink(s.game, {
+      ...s.common,
+      vehicleIds: () => [1, 2],
+      inHand: () => inHand,
+      send: y => wires.push(y),
+    })
+    try {
+      // 1. Grab and switch weapon while fire is still held -> gentle drop, zero fling.
+      s.input.state.fire = true
+      s.game.time += DT
+      yoink.fixedUpdate(DT)
+      expect(yoink.holding).toBe(2)
+
+      inHand = false
+      s.game.time += DT
+      yoink.fixedUpdate(DT)
+      expect(yoink.holding).toBeNull()
+      expect(yoink.stats.flings).toBe(0)
+      expect(yoink.stats.drops).toBe(1)
+      expect(wires.at(-1)).toEqual({ s: 'drop', to: 2 })
+
+      // 2. Return to hand after cooldown, grab again, then open Chat (typing = true) -> gentle drop, zero fling.
+      s.input.state.fire = false
+      inHand = true
+      s.game.time += 2
+      yoink.fixedUpdate(DT)
+      s.input.state.fire = true
+      s.game.time += DT
+      yoink.fixedUpdate(DT)
+      expect(yoink.holding).toBe(2)
+
+      s.input.typing = true
+      s.game.time += DT
+      yoink.fixedUpdate(DT)
+      expect(yoink.holding).toBeNull()
+      expect(yoink.stats.flings).toBe(0)
+      expect(yoink.stats.drops).toBe(2)
+      expect(wires.at(-1)).toEqual({ s: 'drop', to: 2 })
+
+      // Leaving Chat while fire is still down must not re-grab until a fresh press.
+      s.input.typing = false
+      s.game.time += 2
+      yoink.fixedUpdate(DT)
+      expect(yoink.holding).toBeNull()
+    } finally {
+      yoink.dispose()
+      s.close()
+    }
+  })
+
+  it('blocks Bungee launch while Chat typing or input is suspended', () => {
+    const s = setupScene()
+    const bungee = new Bungee(s.game, { ...s.common, inHand: () => true })
+    try {
+      s.input.typing = true
+      s.input.state.fire = true
+      s.game.time += DT
+      bungee.fixedUpdate(DT)
+      expect(bungee.mine).toBeUndefined()
+
+      s.input.typing = false
+      s.input.suspended = true
+      s.game.time += DT
+      bungee.fixedUpdate(DT)
+      expect(bungee.mine).toBeUndefined()
+
+      // Once input resumes cleanly, a fresh press launches normally.
+      s.input.suspended = false
+      s.input.state.fire = false
+      s.game.time += DT
+      bungee.fixedUpdate(DT)
+      s.input.state.fire = true
+      s.game.time += DT
+      bungee.fixedUpdate(DT)
+      expect(bungee.mine).toBeDefined()
+    } finally {
+      bungee.dispose()
+      s.close()
+    }
   })
 })
