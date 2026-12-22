@@ -452,6 +452,7 @@ export class ChargeField {
     this.detachHalf()
     this.beyond.dispose(); (this.beyond.material as T.Material).dispose()
     this.mesh.removeFromParent()
+    this.mesh.dispose()
     this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
 }

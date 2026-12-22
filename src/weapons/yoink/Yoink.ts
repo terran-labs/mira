@@ -160,7 +160,7 @@ class YoinkLook {
     this.unwarm()
     this.field.dispose()
     this.edges.release()
-    for (const w of this.waves) { w.mesh.removeFromParent(); w.mat.dispose() }
+    for (const w of this.waves) { w.mesh.removeFromParent(); w.mesh.dispose(); w.mat.dispose() }
     this.waveGeo.dispose()
   }
 }
@@ -321,6 +321,7 @@ export class Yoink implements System {
     this.clearCarries()
     this.endFloraCarry()
     if (mine !== null) this.hooks.send?.({ s: 'drop', to: mine })
+    const hadWaves = this.waves.length > 0
     for (const w of this.waves) {
       unregisterAcrossWater(w.mesh)
       this.game.scene.remove(w.mesh)
@@ -328,6 +329,7 @@ export class Yoink implements System {
       this.look.edges.look.set(w.slot, null, 0)
     }
     this.waves.length = 0
+    if (hadWaves) this.look.edges.look.commit()
     this.fireWas = false
     this.trigger.clear(); this.waiting = false
     this.readyAt = 0
@@ -468,6 +470,7 @@ export class Yoink implements System {
     this.unsubClear?.()
     this.clearCarries()
     this.endFloraCarry()
+    const hadWaves = this.waves.length > 0
     for (const w of this.waves) {
       unregisterAcrossWater(w.mesh)
       this.game.scene.remove(w.mesh)
@@ -475,6 +478,7 @@ export class Yoink implements System {
       this.look.edges.look.set(w.slot, null, 0)
     }
     this.waves.length = 0
+    if (hadWaves) this.look.edges.look.commit()
     this.shared.release()
   }
 
@@ -614,16 +618,14 @@ export class Yoink implements System {
   private endCarry(to: number): void {
     const c = this.carries.get(to)
     if (!c) return
-    ;(c.field.userData.detachWaterHalf as (() => void) | undefined)?.()
-    this.game.scene.remove(c.field)
+    this.look.field.releaseField(c.field)
     this.carries.delete(to)
   }
 
   private endFloraCarry(): void {
     const fc = this.floraCarry
     if (!fc) return
-    ;(fc.field.userData.detachWaterHalf as (() => void) | undefined)?.()
-    this.game.scene.remove(fc.field)
+    this.look.field.releaseField(fc.field)
     this.floraCarry = null
   }
 

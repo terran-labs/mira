@@ -647,8 +647,8 @@ export class TetherLook {
     this.unwarm()
     for (const detach of this.detachHalves) detach()
     for (const g of this.proxies) g.dispose()
-    for (const m of [this.cordBeyond, this.sparksBeyond]) m.material.dispose()
-    for (const m of [this.cord, this.sparks]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose() }
+    for (const m of [this.cordBeyond, this.sparksBeyond]) { m.dispose(); m.material.dispose() }
+    for (const m of [this.cord, this.sparks]) { m.removeFromParent(); m.dispose(); m.geometry.dispose(); m.material.dispose() }
   }
 
   /** Segments, width, sheath and tails for this graphics level. */

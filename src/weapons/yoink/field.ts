@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, color, float, max, positionWorld, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
+import { retire } from '../../core/retire'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -81,8 +82,16 @@ export class LiftFieldLook {
     mesh.scale.set(this.options.radius, this.options.height, this.options.radius)
     mesh.visible = false
     const beyond = new THREE.Mesh(this.geometry, this.beyondMaterial)
+    mesh.userData.beyondMesh = beyond
     mesh.userData.detachWaterHalf = attachWaterHalf(mesh, beyond, 0)
     return mesh
+  }
+
+  releaseField(mesh: THREE.Mesh): void {
+    ;(mesh.userData.detachWaterHalf as (() => void) | undefined)?.()
+    mesh.removeFromParent()
+    const beyond = mesh.userData.beyondMesh as THREE.Mesh | undefined
+    retire(mesh, beyond)
   }
 
   update(time: number): void {

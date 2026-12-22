@@ -65,6 +65,7 @@ export class ImpactFx {
   private readonly unwarm: () => void
   private level = -1
   private clock = 0
+  private particleEnd = -Infinity
   private serial = 0
 
   private readonly at = new T.Vector3()
@@ -157,7 +158,10 @@ export class ImpactFx {
       if (thunder) this.flash.emit(lifted, this.v.set(0, 0, 0), 0.2, flashVal * 2 * near, flashVal * 4 * near, this.color.copy(color).multiplyScalar(0.9 * near))
       // After the flash, a faint glow of plasma in the gear's colour that fades over about 0.3 s:
       // something for the eye to follow once the core has gone.
-      this.flash.emit(lifted, this.v.set(0, 0.4, 0), thunder ? 0.4 : 0.32, flashVal * scale * 1.1 * near, flashVal * scale * 1.2 * near, this.color.copy(color).multiplyScalar(0.35 * near))
+      const glowLife = thunder ? 0.4 : 0.32
+      this.flash.emit(lifted, this.v.set(0, 0.4, 0), glowLife, flashVal * scale * 1.1 * near, flashVal * scale * 1.2 * near, this.color.copy(color).multiplyScalar(0.35 * near))
+      const end = this.clock + glowLife
+      if (end > this.particleEnd) this.particleEnd = end
       this.glint(lifted, scale * near, thunder, this.c4.copy(color).multiplyScalar(near), view * near)
     }
 
@@ -218,7 +222,10 @@ export class ImpactFx {
     const closeTag = !thunder && distance < 3
     const size = closeTag ? 0.14 : Math.max(thunder ? 1.4 : 0.9, viewHeight(this.game.camera, distance) * 0.04)
     const lifted = this.b.copy(at).addScaledVector(dir, closeTag ? 1.5 : size * 0.3)
-    this.flash.emit(lifted, this.v.set(0, 0, 0), thunder ? 0.09 : 0.06, size, size * 1.6, this.color.copy(color).multiplyScalar(1.5).addScalar(2))
+    const muzzleLife = thunder ? 0.09 : 0.06
+    this.flash.emit(lifted, this.v.set(0, 0, 0), muzzleLife, size, size * 1.6, this.color.copy(color).multiplyScalar(1.5).addScalar(2))
+    const end = this.clock + muzzleLife
+    if (end > this.particleEnd) this.particleEnd = end
     const s = this.spec
     s.normal.x = 0; s.normal.y = 1; s.normal.z = 0; s.bounce = -1
     s.drag = 9; s.gravity = 0; s.streak = 0.05
@@ -298,7 +305,10 @@ export class ImpactFx {
       const v = this.v.copy(n).multiplyScalar(nBase + this.noise() * nSpan)
         .addScaledVector(tangent, Math.cos(a) * r).addScaledVector(bitangent, Math.sin(a) * r)
       const size = baseSize * (0.7 + this.noise() * 0.6)
-      this.debris.emit(at, v, isSteam ? 1.6 : 0.9 + this.noise() * 0.5, size, endSize, this.color)
+      const life = isSteam ? 1.6 : 0.9 + this.noise() * 0.5
+      this.debris.emit(at, v, life, size, endSize, this.color)
+      const end = this.clock + life
+      if (end > this.particleEnd) this.particleEnd = end
     }
   }
 
@@ -316,7 +326,21 @@ export class ImpactFx {
     this.sparks.shift(dx, dz); this.flash.shift(dx, dz); this.debris.shift(dx, dz); this.scorch.shift(dx, dz); this.light.shift(dx, dz)
   }
 
-  reset(): void { this.light.reset() }
+  reset(): void {
+    this.clock = Math.max(this.clock + 10, this.particleEnd + 1)
+    this.particleEnd = -Infinity
+    this.sparks.clear()
+    this.scorch.clear()
+    this.sparks.clock.value = this.clock
+    this.scorch.clock.value = this.clock
+    this.flash.clock.value = this.clock
+    this.debris.clock.value = this.clock
+    this.flash.mesh.visible = false
+    this.flash.beyond.visible = false
+    this.debris.mesh.visible = false
+    this.debris.beyond.visible = false
+    this.light.reset()
+  }
 
   dispose(): void {
     this.unwarm()

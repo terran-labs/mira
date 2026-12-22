@@ -364,7 +364,7 @@ export class PesterCloud {
   dispose(): void {
     for (const detach of this.detachHalves) detach()
     for (const m of [this.lightBeyond, this.hazeBeyond]) { m.dispose(); m.material.dispose() }
-    for (const m of [this.light, this.haze]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose() }
+    for (const m of [this.light, this.haze]) { m.removeFromParent(); m.dispose(); m.geometry.dispose(); m.material.dispose() }
   }
 
   /** Set which motes exist at this graphics level. */
