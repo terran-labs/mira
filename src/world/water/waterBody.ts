@@ -10,6 +10,7 @@
  * its inland lake and its pools, by its settings, exactly as those were drawn before, so a world
  * that predates bodies reads the same through them. Cached per world.
  */
+import { wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
 import type { LavaFeatures } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
@@ -42,7 +43,7 @@ export interface WaterBody {
 }
 
 /** What a world's bodies are derived from. */
-export type WaterBodyWorld = Pick<TerrainData, 'settings'> & { lava?: LavaFeatures; waterBodies?: readonly WaterBody[] }
+export type WaterBodyWorld = Pick<TerrainData, 'settings'> & { size?: number; lava?: LavaFeatures; waterBodies?: readonly WaterBody[] }
 
 const srgbToLinear = (hex: number): Rgb => {
   const c = (v: number) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }
@@ -115,9 +116,15 @@ export function primaryWaterBody(data: WaterBodyWorld, sea: number, seaKind: num
  */
 export function waterBodyAt(data: WaterBodyWorld, x: number, z: number, ground: number, sea: number, seaKind: number): WaterBody | null {
   let best: WaterBody | null = null
+  const size = data.size
+  const wrap = typeof size === 'number' && Number.isFinite(size) && size > 0
   for (const b of waterBodiesOf(data, sea, seaKind)) {
     if (b.elevation <= ground) continue
-    if (b.center && b.radius !== undefined && (x - b.center.x) ** 2 + (z - b.center.z) ** 2 >= b.radius * b.radius) continue
+    if (b.center && b.radius !== undefined) {
+      const dx = wrap ? wrapDelta(x, b.center.x, size) : x - b.center.x
+      const dz = wrap ? wrapDelta(z, b.center.z, size) : z - b.center.z
+      if (dx * dx + dz * dz >= b.radius * b.radius) continue
+    }
     if (!best || b.elevation > best.elevation) best = b
   }
   return best
