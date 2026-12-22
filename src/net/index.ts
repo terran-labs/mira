@@ -441,6 +441,7 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        isTyping: () => this.ctx.game.input.typing,
       })
     }
     this.voice.setSelf(id)
@@ -890,7 +891,7 @@ export class NetClient implements System {
 
     // The original fired with the mouse; nothing else uses a canvas click yet.
     const canvas = game.renderer.domElement
-    canvas.addEventListener('pointerdown', (e) => { if (pressHoldsFire(e)) game.input.mouseFire = true }, { signal })
+    canvas.addEventListener('pointerdown', (e) => { if (!game.input.suspended && !game.input.typing && pressHoldsFire(e)) game.input.mouseFire = true }, { signal })
     window.addEventListener('pointerup', () => { game.input.mouseFire = false }, { signal })
     window.addEventListener('blur', () => { game.input.mouseFire = false }, { signal })
   }

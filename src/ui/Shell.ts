@@ -1345,7 +1345,7 @@ export class Shell implements System {
     const signal = AbortSignal.any ? AbortSignal.any([this.abort.signal, canvasAbort.signal]) : canvasAbort.signal
     if (!AbortSignal.any) this.abort.signal.addEventListener('abort', () => canvasAbort.abort(), { once: true })
     canvas.addEventListener('pointerdown', event => {
-      if (!this.started || this.menuVisible || this.game.input.suspended || event.pointerType === 'touch' || event.button !== 0) return
+      if (!this.started || this.menuVisible || this.game.input.suspended || this.game.input.typing || event.pointerType === 'touch' || event.button !== 0) return
       // The first click in play captures the cursor: from then on moving the mouse swings the
       // camera round the vehicle (ChaseCamera reads the locked pointer), and Escape lets the
       // cursor go again, which the browser does itself. That first click only captures.
@@ -2769,6 +2769,7 @@ export class Shell implements System {
     return this.started
       && !this.menuVisible
       && !this.userPaused
+      && !this.game?.input?.typing
       && !this.transitioning
       && !this.dropping
       && !this.inviteOpen
@@ -3160,7 +3161,7 @@ export class Shell implements System {
     if (document.documentElement.dataset.boot === 'ready') return
     // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,
     // where Ctrl or Command K keeps its own meaning, and never over another dialog (openSearch).
-    if (isSearchShortcut(event) && !inEditable(event.target) && !this.lobbySheets.some(sheet => sheet?.isOpen)) {
+    if (isSearchShortcut(event) && !this.game?.input?.typing && !inEditable(event.target) && !this.lobbySheets.some(sheet => sheet?.isOpen)) {
       const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : this.lobbySettings.search
       if (this.openSearch(opener)) { event.preventDefault(); event.stopImmediatePropagation() }
       return
@@ -3200,8 +3201,9 @@ export class Shell implements System {
       if (event.code === 'Escape') { event.preventDefault(); this.closeAbout() }
       return
     }
-    const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
-    const inField = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+    const chatTyping = Boolean(this.game?.input?.typing)
+    const editing = chatTyping || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName)))
+    const inField = chatTyping || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)))
     const switchKey = event.code === 'KeyV' && !event.repeat && !inField && !event.ctrlKey && !event.metaKey && !event.altKey
     const helpDialog = this.element.querySelector<HTMLDialogElement>('.play-help-dialog[open]')
     if (helpDialog) {
@@ -3330,7 +3332,7 @@ export class Shell implements System {
     // S is the one exception: on the pause screen it saves a screenshot (the Screenshot button's
     // hint says so). pausedKeyAction is null whenever the player's own pause does not hold, so
     // S never does this in play, where it reverses and brakes as always.
-    const typingHere = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+    const typingHere = chatTyping || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)))
     const paused = pausedKeyAction(event.code, { paused: this.userPaused, repeat: event.repeat, typing: typingHere })
     if (paused === 'shot') { event.preventDefault(); void this.takeShot(); return }
     if (paused === 'resume') { event.preventDefault(); this.requestResume(); return }
@@ -3340,7 +3342,7 @@ export class Shell implements System {
     // Space and Enter, and focus rests on one after any click on the panels.
     const field = (element: unknown) => element instanceof HTMLElement && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) || element.closest('[role=listbox]') !== null)
     // The vehicle picker owns the arrow keys while it has focus (a radiogroup), as a list does.
-    const typing = field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
+    const typing = chatTyping || field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
     if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
