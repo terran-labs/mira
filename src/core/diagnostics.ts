@@ -229,6 +229,7 @@ let lastStartupNav: StartupTiming['navigation'] | undefined
 let lastStartupPipes: StartupTiming['pipelines'] | undefined
 let lastStartupFallback: string | undefined
 let lastStartupLost: string | undefined
+let lastStartupSampledTextures: number | undefined
 let lastStartupFormatted = ''
 
 /** One line per phase for the overlay: start, duration and name. */
@@ -240,6 +241,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
     && timing.pipelines === lastStartupPipes
     && timing.fallbackReason === lastStartupFallback
     && timing.deviceLost === lastStartupLost
+    && timing.sampledTextures === lastStartupSampledTextures
   ) return lastStartupFormatted
   const nav = timing.navigation
   const lines = timing.phases.map(p => `${p.startMs.toFixed(0).padStart(6)} +${p.ms.toFixed(0).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
@@ -255,6 +257,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   lastStartupPipes = timing.pipelines
   lastStartupFallback = timing.fallbackReason
   lastStartupLost = timing.deviceLost
+  lastStartupSampledTextures = timing.sampledTextures
   lastStartupFormatted = out
   return out
 }
