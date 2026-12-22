@@ -11,6 +11,7 @@ import { normalizeCameraMode } from './cameraModes'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
+const RESUME_MAX_BYTES = 256 * 1024
 export interface ResumeSnapshot {
   version: 1; savedAt: number; room: string; seed: number; wasHost: boolean
   /** Seed in the page URL when saved, which may predate a host slider edit. */
@@ -30,8 +31,9 @@ const color = (s: unknown) => typeof s === 'string' && /^#[a-f0-9]{6}$/i.test(s)
 
 /** Treat storage as untrusted input, including clocks that have moved backwards. */
 export function parseResume(raw: string | null, room?: string, seed?: number, now = Date.now()): ResumeSnapshot | null {
+  if (!raw || raw.length > RESUME_MAX_BYTES) return null
   try {
-    const s = JSON.parse(raw || 'null') as ResumeSnapshot
+    const s = JSON.parse(raw) as ResumeSnapshot
     if (!s || s.version !== 1 || !finite(s.savedAt) || now < s.savedAt || now - s.savedAt >= RESUME_MAX_AGE) return null
     // Public rooms are one place in an address (no ?room=): a saved planet's public room matches.
     if (typeof s.room !== 'string' || canonicalRoom(s.room) !== s.room || (room !== undefined && canonicalRoom(room) !== s.room && !(isDefaultRoom(room) && isDefaultRoom(s.room)))) return null
@@ -250,7 +252,7 @@ export class ResumeSession implements System {
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }
-    try { (o.storage ?? sessionStorage).setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
+    try { (o.storage ?? sessionStore())?.setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
     longFrames.end('session.autosave', start)
   }
   dispose(): void {

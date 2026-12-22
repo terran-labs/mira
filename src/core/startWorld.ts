@@ -53,17 +53,17 @@ export function applyStartWorld(
   const linkedGravity = linkedPreviewValues && {
     value: worldGravity.value, recipe: currentPlanet().id, seed: worldSeed.value,
   }
+  const parsedSeed = query.has('seed') ? linkSeed(query) : null
   if (linkedPreviewValues || namedAlpine) { /* The world link is applied above. A named selection waits for resume. */ }
   else if (created && publicWorld) {
     applyPlanet(created.recipeId, publicWorld.seed, { nameSeed: publicWorld.nameSeed, source: 'preset' })
   }
-  else if (ordinaryAlpine && !query.has('seed')) {
+  else if (ordinaryAlpine && parsedSeed === null) {
     applyPlanet('alpine', canonicalSeed('alpine'), { nameSeed: canonicalNameSeed('alpine'), source: 'preset' })
   }
-  else if (query.has('planet')) applyPlanet(query.get('planet')!, linkSeed(query) ?? random(), { source: 'preset' })
-  else if (query.has('seed')) {
-    const parsedSeed = linkSeed(query)
-    if (parsedSeed !== null) params.set(worldSeed.def.id, parsedSeed, 'preset')
+  else if (query.has('planet')) applyPlanet(query.get('planet')!, parsedSeed ?? random(), { source: 'preset' })
+  else if (parsedSeed !== null) {
+    params.set(worldSeed.def.id, parsedSeed, 'preset')
   }
   else if (roomRecipe && LOBBY_ORBIT_HIDDEN.has(roomRecipe)) {
     applyPlanet(roomRecipe, canonicalSeed(roomRecipe), { nameSeed: canonicalNameSeed(roomRecipe), source: 'preset' })
