@@ -175,9 +175,52 @@ function attachmentChannel(att: Attachment | null): Channel | undefined {
   return channel === 'beta' || channel === 'production' ? channel : undefined
 }
 
+function rawPathOf(reqUrl: string): string {
+  const scheme = reqUrl.indexOf('://')
+  if (scheme < 0) return reqUrl.split(/[?#]/, 1)[0]
+  const slash = reqUrl.indexOf('/', scheme + 3)
+  if (slash < 0) return '/'
+  return reqUrl.slice(slash).split(/[?#]/, 1)[0]
+}
+
+/** Reject path traversal, double/protocol-relative slashes, encoded slashes/backslashes/nulls, and malformed percent escapes. */
+export function hasUnsafePath(pathname: string): boolean {
+  if (!pathname.startsWith('/')) return true
+  if (pathname.includes('//') || pathname.includes('\\') || /[\x00-\x1f\x7f]/.test(pathname)) return true
+  if (/%2f|%5c|%00/i.test(pathname)) return true
+  let decoded: string
+  try { decoded = decodeURIComponent(pathname) } catch { return true }
+  if (decoded.includes('//') || decoded.includes('\\') || /[\x00-\x1f\x7f]/.test(decoded)) return true
+  if (/(?:^|\/)\.\.?(?:\/|$)/.test(decoded)) return true
+  return false
+}
+
+function rejectOpenRedirect(res: Response, origin: string): Response {
+  if (res.status < 300 || res.status >= 400) return res
+  const loc = res.headers.get('location')
+  if (!loc) return res
+  if (/^\/\//.test(loc) || loc.includes('\\')) {
+    return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+  }
+  try {
+    if (new URL(loc, origin).origin !== origin) {
+      return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+    }
+  } catch {
+    return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+  }
+  return res
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
+    if (hasUnsafePath(rawPathOf(req.url)) || hasUnsafePath(url.pathname)) {
+      return withSecurityHeaders(new Response('bad request', {
+        status: 400,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      }))
+    }
     // Production hosts get exactly what route() answers. Beta hosts (shared/channel.ts) are never
     // indexed and share themselves, not production (forBeta).
     const beta = channelOf(url.hostname) === 'beta'
@@ -186,10 +229,10 @@ export default {
       return withSecurityHeaders(new Response(`User-agent: *\n${rules}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
     }
     if (url.pathname === '/sitemap.xml') {
-      if (beta) return withSecurityHeaders(new Response(null, { status: 404 }))
-      return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8' } }))
+      if (beta) return withSecurityHeaders(new Response(null, { status: 404, headers: { 'cache-control': 'no-cache' } }))
+      return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' } }))
     }
-    const routed = withPlayerCookie(req, url, env, await route(req, env, url))
+    const routed = rejectOpenRedirect(withPlayerCookie(req, url, env, await route(req, env, url)), url.origin)
     if (!beta) return withSecurityHeaders(routed)
     return withSecurityHeaders(await forBeta(routed, url.origin))
   },
@@ -248,7 +291,11 @@ export async function forBeta(res: Response, origin: string): Promise<Response> 
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === 'GET' || req.method === 'HEAD') {
     const policy = legalPage(url.pathname)
-    if (policy) return req.method === 'HEAD' ? new Response(null, { headers: policy.headers }) : policy
+    if (policy) {
+      const headers = new Headers(policy.headers)
+      if (!headers.has('cache-control')) headers.set('cache-control', 'no-cache')
+      return new Response(req.method === 'HEAD' ? null : policy.body, { status: policy.status, headers })
+    }
   }
   if (url.pathname === '/ws') {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -632,9 +679,13 @@ function rangeUnsatisfiableForSize(range: ParsedByteRange, size: number): boolea
  * there.
  */
 const HASHED = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/
+const DOT_HASHED_ASSET = /^\/assets\/(?:vehicles|terrain)\/.*\.[A-Za-z0-9_-]{8,}\.(?:glb|ktx2)$/
+const isHashedPath = (path: string) => HASHED.test(path) || DOT_HASHED_ASSET.test(path)
 async function fromR2(req: Request, env: Env, version: string, path: string, kind: 'document' | 'routed' | 'direct'): Promise<Response | null> {
   if (!env.FROZEN) return null
+  if (kind !== 'document' && (!path.startsWith('/') || hasUnsafePath(path))) return null
   const key = `v/${version}${kind === 'document' ? '/index.html' : path}`
+  if (!key.startsWith(`v/${version}/`)) return null
   const head = req.method === 'HEAD'
   const buildHeaders = (object: R2Object): Headers => {
     const headers = new Headers()
@@ -645,7 +696,7 @@ async function fromR2(req: Request, env: Env, version: string, path: string, kin
     // uniquely (a content hash, or /v/<version>/...) never changes. A root path chosen by the
     // Referer (build.json, models) is the same address for every version: revalidate it.
     if (kind === 'document') headers.set('cache-control', 'no-store')
-    else if (kind === 'direct' || HASHED.test(path)) headers.set('cache-control', 'public, max-age=31536000, immutable')
+    else if (kind === 'direct' || isHashedPath(path)) headers.set('cache-control', 'public, max-age=31536000, immutable')
     else headers.set('cache-control', 'no-cache')
     if (kind === 'routed') headers.append('vary', 'Referer')
     return headers
@@ -785,6 +836,7 @@ function ownVersion(req: Request, env: Env): Promise<string | null> {
 export function forgetOwnVersion(): void { own = undefined }
 /** A response from this deployment's own static assets, marked as `version`. */
 async function fromOwnAssets(req: Request, env: Env, path: string, version: string, kind: 'document' | 'routed' | 'direct'): Promise<Response> {
+  if (!path.startsWith('/') || hasUnsafePath(path)) return notFound()
   const target = new URL(req.url)
   target.pathname = path
   target.search = ''
@@ -793,19 +845,29 @@ async function fromOwnAssets(req: Request, env: Env, path: string, version: stri
   if (!got.ok && got.status !== 304) return out
   out.headers.set('x-syn3h-version', version)
   if (kind === 'document') out.headers.set('cache-control', 'no-store')
+  else if (kind === 'direct' || isHashedPath(path)) out.headers.set('cache-control', 'public, max-age=31536000, immutable')
+  else out.headers.set('cache-control', 'no-cache')
   if (kind === 'routed') out.headers.append('vary', 'Referer')
   return out
 }
-const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
 const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]*)$/
 const HASHED_ASSET = /^\/assets\/.*-[A-Za-z0-9_-]{8}\.(?:js|css|wasm|glb|md|json)$/
 const HASHED_INVITE = /^\/assets\/archipelago-invite-[0-9a-f]{8}\.webp$/
 async function serveVersioned(req: Request, url: URL, env: Env): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') return env.ASSETS.fetch(req)
-  if (url.pathname === '/v/versions.json') return env.ASSETS.fetch(req)
-  // A frozen page's own address for a file: /v/<version>/<path>.
-  const direct = DIRECT.exec(url.pathname)
-  if (direct && direct[2] !== '/') {
+  if (url.pathname === '/v/versions.json') {
+    const res = await env.ASSETS.fetch(req)
+    if (!res.ok) return res
+    const out = new Response(res.body, res)
+    if (!out.headers.has('cache-control')) out.headers.set('cache-control', 'no-cache')
+    return out
+  }
+  // A frozen page's own address for a file: /v/<version>/<path>. Any other /v/ path is a 404
+  // and never falls through to static assets.
+  if (url.pathname === '/v' || url.pathname.startsWith('/v/')) {
+    const direct = DIRECT.exec(url.pathname)
+    if (!direct || direct[2] === '/') return notFound()
     if (direct[1] === await ownVersion(req, env)) return fromOwnAssets(req, env, direct[2], direct[1], 'direct')
     return (await fromR2(req, env, direct[1], direct[2], 'direct')) ?? notFound()
   }
@@ -839,8 +901,29 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
     // A root file this version never had: the latest build's, as a browser would get it.
   }
   const latest = await env.ASSETS.fetch(req)
-  if (latest.status !== 404 || isDocument) return latest
-  if (!HASHED_ASSET.test(url.pathname) && !HASHED_INVITE.test(url.pathname)) return latest
+  if (latest.status !== 404 || isDocument) {
+    if (latest.ok || latest.status === 304) {
+      if (isDocument || url.pathname === '/build.json') {
+        const out = new Response(latest.body, latest)
+        out.headers.set('cache-control', 'no-store')
+        return out
+      }
+      if (!latest.headers.has('cache-control')) {
+        if (isHashedPath(url.pathname) || HASHED_ASSET.test(url.pathname) || HASHED_INVITE.test(url.pathname)) {
+          const out = new Response(latest.body, latest)
+          out.headers.set('cache-control', 'public, max-age=31536000, immutable')
+          return out
+        }
+        if (/^text\/html\b/i.test(latest.headers.get('content-type') ?? '')) {
+          const out = new Response(latest.body, latest)
+          out.headers.set('cache-control', 'no-cache')
+          return out
+        }
+      }
+    }
+    return latest
+  }
+  if (!HASHED_ASSET.test(url.pathname) && !HASHED_INVITE.test(url.pathname) && !DOT_HASHED_ASSET.test(url.pathname)) return latest
   // A content-hashed file the latest build no longer has, asked without a usable Referer: the
   // release that owns it is in R2. Only hashed names are searched.
   const mine = await ownVersion(req, env)

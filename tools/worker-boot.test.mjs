@@ -243,6 +243,31 @@ test('workerd serves frozen R2 Range requests cleanly (206/416/200) and lists 13
       assert.equal(full.headers.get('content-range'), null, bad)
       assert.equal(await full.text(), sample, bad)
     }
+
+    // Cache-control hygiene on latest HTML & /build.json and strict 400/404 path hardening.
+    const root = await mf.dispatchFetch('https://mira.cc/')
+    assert.equal(root.status, 200)
+    assert.equal(root.headers.get('cache-control'), 'no-store')
+    const buildLatest = await mf.dispatchFetch('https://mira.cc/build.json')
+    assert.equal(buildLatest.status, 200)
+    assert.equal(buildLatest.headers.get('cache-control'), 'no-store')
+    for (const badPath of [
+      '//evil.com',
+      '/%2f%2fevil.com',
+      '/%5cevil.com',
+      '/v/26.12.1315/..%2f26.12.2201/build.json',
+      '/v/26.12.2201/%2f%2fevil.com',
+      '/v/26.12.2201/%ZZbad',
+      '/v/26.12.2201/assets/%00index.js',
+    ]) {
+      const badRes = await mf.dispatchFetch(`https://mira.cc${badPath}`, { redirect: 'manual' })
+      assert.equal(badRes.status, 400, badPath)
+      assert.equal(badRes.headers.get('location'), null, badPath)
+    }
+    for (const missingV of ['/v/notaversion/build.json', '/v/26.12.1315/', '/v/26.12.1315']) {
+      const miss = await mf.dispatchFetch(`https://mira.cc${missingV}`, { redirect: 'manual' })
+      assert.equal(miss.status, 404, missingV)
+    }
   } finally {
     await mf.dispose()
   }
