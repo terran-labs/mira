@@ -144,6 +144,7 @@ export function seededBasin(world: { settings: Pick<TerrainSettings, 'alpineRevi
   return alpineRevision(world.settings) >= 1 && world.size >= 2 * TILE_HALF_MIN
 }
 
+const MAX_FRAME_CACHE = 32
 const cache = new Map<string, SierraBasinFrame>()
 
 /** The frame a world was made with. Deterministic in seed, settings and size; memoised. */
@@ -154,6 +155,10 @@ export function sierraBasinFrame(world: { seed: number; settings: TerrainSetting
   let frame = cache.get(key)
   if (!frame) {
     frame = buildFrame(world.seed | 0, seeded, glacial, world.size)
+    if (cache.size >= MAX_FRAME_CACHE) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
     cache.set(key, frame)
   }
   return frame

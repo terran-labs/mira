@@ -117,7 +117,11 @@ export class GrappleRideDirector {
     }
   }
 
-  dispose(): void { this.endAll() }
+  dispose(): void {
+    this.endAll()
+    this.lastBanterAt.clear()
+    this.hooksAttached.clear()
+  }
 
   private startRide(info: GrappleRideBot, person: GrappleRidePerson, now: number): void {
     const pilot = createPilot(info.vehicle, this.hooks.terrain)

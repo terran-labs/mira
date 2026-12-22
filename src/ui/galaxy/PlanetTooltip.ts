@@ -465,7 +465,7 @@ export class PlanetTooltip {
     this.bodyMasks.set(body, mask)
     body.style.setProperty('--pc-body-mask', mask)
   }
-  private readonly bodyMasks = new Map<HTMLElement, string>()
+  private readonly bodyMasks = new WeakMap<HTMLElement, string>()
 
   private applyFade(el: HTMLElement, w: number): void {
     const scan = cardScan(w)

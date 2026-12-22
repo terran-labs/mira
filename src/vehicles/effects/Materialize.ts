@@ -652,6 +652,7 @@ export class Materialize implements System {
     this.cloud.dispose()
     for(const look of this.looks){unregisterAcrossWater(look.object);look.dispose()}
     this.looks=[]
+    this.progress.clear()
     this.lookMaterials?.dispose()
     this.lookMaterials=undefined
     this.buggyStatorGeometry?.dispose()
