@@ -13,7 +13,10 @@ export const INTERFACE_KEY = 'KeyI'
 export const HIDDEN_HINT_MS = 2000
 
 /** Full, Driving, Hidden, Full. */
-export function nextInterfaceMode(value: number): number { return (Math.round(value) + 1) % 3 }
+export function nextInterfaceMode(value: number): number {
+  const current = Number.isFinite(value) ? Math.round(value) : 0
+  return (((current + 1) % 3) + 3) % 3
+}
 
 /** Set the mode through the registry, so the Me panel's control and Shell both follow. */
 export function setInterfaceMode(value: number): void {

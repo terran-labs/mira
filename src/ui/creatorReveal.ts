@@ -29,6 +29,7 @@ export function openPortal(
   signal: AbortSignal,
   options: OpenPortalOptions = {},
 ): HTMLDialogElement | null {
+  if (signal.aborted) return null
   const surface = heading.closest?.('.mira-shell') ?? document.body
   if (surface.querySelector('dialog.creator-portal[open]')) return null
 

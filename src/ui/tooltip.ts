@@ -34,10 +34,14 @@ const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > 
  * Coordinates are the plate's own, half a pixel in so a 1 px stroke lands on whole pixels.
  */
 export function tipOutline(w: number, h: number, side: TipSide, at: number): string {
-  const r = Math.min(RADIUS, h / 2, w / 2), half = TAIL_WIDTH / 2, d = TAIL_DEPTH
-  const x0 = .5, y0 = .5, x1 = w - .5, y1 = h - .5
-  const along = side === 'top' || side === 'bottom' ? w : h
-  const t = clamp(at, r + half, along - r - half)
+  const sw = Number.isFinite(w) && w > 1 ? w : 1
+  const sh = Number.isFinite(h) && h > 1 ? h : 1
+  const r = Math.min(RADIUS, sh / 2, sw / 2), half = TAIL_WIDTH / 2, d = TAIL_DEPTH
+  const x0 = .5, y0 = .5, x1 = sw - .5, y1 = sh - .5
+  const along = side === 'top' || side === 'bottom' ? sw : sh
+  const lo = r + half
+  const hi = Math.max(lo, along - r - half)
+  const t = clamp(Number.isFinite(at) ? at : along * 0.5, lo, hi)
   const rn = round2(r)
   const x0r = round2(x0 + r), x1r = round2(x1 - r), y0r = round2(y0 + r), y1r = round2(y1 - r)
   let out = `M${x0r} ${y0}`
@@ -82,6 +86,7 @@ export function placeTip(box: { left: number; top: number; right: number; bottom
 const FOCUS_DELAY_MS = 450
 
 export function installTooltips(signal: AbortSignal): void {
+  if (signal.aborted) return
   if (typeof matchMedia === 'undefined' || !matchMedia('(hover: hover)').matches) return
   const tip = document.createElement('div')
   tip.className = 'ui-tip'; tip.setAttribute('aria-hidden', 'true')

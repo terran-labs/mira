@@ -75,6 +75,7 @@ export class ReportSheet {
   private posting = false
   private report = ''
   private opener?: HTMLElement
+  private opened = false
   private generation = 0
 
   constructor(parent: HTMLElement, private readonly sources: ReportSources, signal: AbortSignal) {
@@ -82,6 +83,16 @@ export class ReportSheet {
     sheet.className = 'report-sheet'
     sheet.setAttribute('aria-labelledby', 'report-title')
     sheet.innerHTML = reportSheetHtml()
+    if (signal.aborted) {
+      this.whatEl = sheet.querySelector<HTMLInputElement>('.report-what')!
+      this.textEl = sheet.querySelector<HTMLElement>('.report-text')!
+      this.statusEl = sheet.querySelector<HTMLElement>('.report-status')!
+      this.howEl = sheet.querySelector<HTMLElement>('.report-how')!
+      this.bodyEl = sheet.querySelector<HTMLElement>('.report-body')!
+      this.headingEl = sheet.querySelector<HTMLElement>('h2')!
+      this.thumbEl = sheet.querySelector<HTMLImageElement>('.report-thumb')!
+      return
+    }
     parent.append(sheet)
     this.whatEl = sheet.querySelector<HTMLInputElement>('.report-what')!
     this.textEl = sheet.querySelector<HTMLElement>('.report-text')!
@@ -115,6 +126,7 @@ export class ReportSheet {
     sheet.addEventListener('close', () => { if (!sheet.open) this.close() }, { signal })
     signal.addEventListener('abort', () => {
       this.generation++
+      this.opened = false
       if (this.element.open) this.element.close()
       this.element.parentElement?.classList.remove('is-reporting')
       this.release()
@@ -130,6 +142,7 @@ export class ReportSheet {
     if (this.isOpen) return
     const generation = ++this.generation
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    this.opened = true
     this.release(); this.fileOutcome = null; this.posting = false; this.whatEl.value = ''; this.say('')
     this.report = displayVehicles(sanitizeReport(this.sources.report() ?? 'Diagnostics were not ready.', this.sources.secrets()), VEHICLE_NAMES)
     const touch = this.sources.touch()
@@ -154,7 +167,8 @@ export class ReportSheet {
   }
 
   close(): void {
-    if (!this.element.open && !this.opener) return
+    if (!this.element.open && !this.opened) return
+    this.opened = false
     this.generation++
     if (this.element.open) this.element.close()
     this.element.parentElement?.classList.remove('is-reporting')

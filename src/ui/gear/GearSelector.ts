@@ -198,6 +198,7 @@ export class GearSelector {
   private readonly hintsEl = document.createElement('ul')
   private readonly keyHintEl = document.createElement('p')
   private readonly abort = new AbortController()
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   private readonly touch: boolean
   private readonly onSelect?: (id: string) => void
 
@@ -305,7 +306,7 @@ export class GearSelector {
 
     this.listen()
     this.fitter?.observe(this.drum)
-    document.fonts?.ready.then(() => this.fit(), () => {})
+    document.fonts?.ready.then(() => { if (!this.abort.signal.aborted) this.fit() }, () => {})
   }
 
   /** Call every frame. `focused` is true while the cursor is captured for driving. */
@@ -340,6 +341,8 @@ export class GearSelector {
   }
 
   dispose(): void {
+    for (const timer of this.timers) clearTimeout(timer)
+    this.timers.clear()
     this.releaseAll()
     this.abort.abort()
     this.fitter?.disconnect()
@@ -517,7 +520,8 @@ export class GearSelector {
       const leaving = this.meter.cloneNode(true) as HTMLElement
       leaving.classList.remove('is-arriving'); leaving.classList.add('is-leaving')
       from.append(leaving)
-      setTimeout(() => leaving.remove(), METER_FADE_MS + 60)
+      const timer = setTimeout(() => { this.timers.delete(timer); leaving.remove() }, METER_FADE_MS + 60)
+      this.timers.add(timer)
       from.removeAttribute('aria-description')
     }
     this.meter.classList.remove('is-arriving'); void this.meter.offsetWidth; this.meter.classList.add('is-arriving')
@@ -573,7 +577,7 @@ export class GearSelector {
       slides.push(t.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: NAME_SLIDE_MS, easing: NAME_SLIDE_EASE }))
     }
     // What the gear holds follows the name to where it comes to rest (placeHeld).
-    if (slides.length) Promise.all(slides.map(a => a.finished)).then(() => this.placeHeld(), () => {})
+    if (slides.length) Promise.all(slides.map(a => a.finished)).then(() => { if (!this.abort.signal.aborted) this.placeHeld() }, () => {})
   }
 
   private setControls(controls: GearControls | undefined): void {
@@ -812,7 +816,8 @@ export class GearSelector {
       if (this.drag.moved) this.suppressClick = true
       this.endDrag()
       // A drag that ends outside the drum produces no click to swallow.
-      setTimeout(() => { this.suppressClick = false }, 0)
+      const timer = setTimeout(() => { this.timers.delete(timer); this.suppressClick = false }, 0)
+      this.timers.add(timer)
     }
     drum.addEventListener('pointerup', end, { signal })
     drum.addEventListener('pointercancel', end, { signal })

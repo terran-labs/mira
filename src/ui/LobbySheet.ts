@@ -139,7 +139,7 @@ export class LobbySheet {
   private frame(): Box {
     const w = innerWidth, h = innerHeight, phone = w <= 600 || h <= 500
     // One reading column, centred: the contents stand where the panel's body stood.
-    const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
+    const width = Math.max(0, phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48))
     // Leave room between the live wordmark and the scroll fade, even in short landscape.
     const edges = this.options.edges?.()
     let logoBottom = -Infinity, logoTop = Infinity

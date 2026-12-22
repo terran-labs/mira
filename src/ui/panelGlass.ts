@@ -2,6 +2,7 @@ const CLIP_EVENTS = ['scroll', 'input', 'toggle', 'transitionend', 'animationend
 
 /** A transparent sticky search-result title must still cover the rows scrolling under it. */
 export function clipSearchResults(rail: HTMLElement, signal: AbortSignal) {
+  if (signal.aborted) return
   let frame = 0
   const lastCut = new WeakMap<HTMLElement, number>()
   const cutEls: HTMLElement[] = []

@@ -10,6 +10,10 @@
  *  One observer covers every writer (room, build and performance notices, race HUD, entry
  *  wait, pause bar); its callback runs once per mutation batch. */
 export function watchBottomNotice(shell: HTMLElement, stack: HTMLElement, signal?: AbortSignal): () => void {
+  if (signal?.aborted) {
+    shell.classList.remove('has-bottom-notice')
+    return () => {}
+  }
   const sync = (): void => {
     const shown = [...stack.children].some(child => !(child as HTMLElement).hidden)
     if (shell.classList.contains('has-bottom-notice') !== shown) shell.classList.toggle('has-bottom-notice', shown)
