@@ -179,7 +179,14 @@ export class BigRed implements System {
       return false
     }
     const aim = aimFrom(this.game, body, 400, 0.4, 2.4, 0, !this.hooks.control)
-    if (this.hooks.control) { const d = this.hooks.control().direction; aim.d.set(d[0], d[1], d[2]).normalize() }
+    if (this.hooks.control) {
+      const d = this.hooks.control().direction
+      const lenSq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+      if (Number.isFinite(lenSq) && lenSq > 1e-8) {
+        const inv = 1 / Math.sqrt(lenSq)
+        aim.d.set(d[0] * inv, d[1] * inv, d[2] * inv)
+      }
+    }
     this.hooks.fire([aim.d.x, aim.d.y, aim.d.z])
     this.stats.sent++
     this.readyAt = this.game.time + bigRedCooldown.value

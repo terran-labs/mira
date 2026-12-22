@@ -15,6 +15,7 @@ import * as THREE from 'three/webgpu'
 import { curveAttachment } from '../world/curve'
 import { normalView, positionViewDirection, uniform } from 'three/tsl'
 import type { ShotInfo } from '../../shared/protocol'
+import { wrapDelta } from '../../shared/wrap'
 import type { Game, System } from '../core/Game'
 import { retire } from '../core/retire'
 import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -348,16 +349,20 @@ export class Lasers implements System {
 
   /** Start a shot. `age` is how long ago it was fired, in seconds; that much is replayed. */
   spawn(shooter: number, shot: ShotInfo, age = 0): void {
+    if (!shot.o.every(Number.isFinite) || !shot.d.every(Number.isFinite)) return
     const red = shot.k === 'red'
     // Fired under water (#733), it leaves the muzzle as a slow puff; above, at its air speed.
     const under = this.inWater(shot.o[0], shot.o[1], shot.o[2])
     const speed = under ? this.waterSpeedOf(red) : red ? bigRedSpeed.value : laserSpeed.value
+    const vel = new THREE.Vector3(...shot.d)
+    if (vel.lengthSq() < 1e-8) vel.set(0, 0, -1)
+    vel.normalize().multiplyScalar(speed)
     const p: Projectile = {
       shooter,
       id: shot.id,
       pos: new THREE.Vector3(...shot.o),
       prev: new THREE.Vector3(...shot.o),
-      vel: new THREE.Vector3(...shot.d).normalize().multiplyScalar(speed),
+      vel,
       age: 0,
       // The room checks hits against this same lifetime, so Big Red keeps it too.
       life: red ? thunderLife(laserLifetime(laserSpeed.value), thunderLifeParam.value) : laserLifetime(laserSpeed.value),
@@ -728,10 +733,14 @@ export class Lasers implements System {
       this.stepTo[0] = p.pos.x + dir.x * reach; this.stepTo[1] = p.pos.y + dir.y * reach; this.stepTo[2] = p.pos.z + dir.z * reach
       const rule = this.fuseRule
       rule.ground = thunderFuseGround.value; rule.air = thunderFuseAir.value; rule.airHeight = thunderFuseAirHeight.value
+      const wrapSize = (this.hooks.terrain?.() as { wrapSize?: number } | undefined)?.wrapSize ?? 0
       for (const v of this.hooks.judged()) {
         if (v.id === p.shooter) continue
+        // Bring judged vehicle into the bolt's wrap image so proximity fuses work across ±1024 m seams.
+        const vx = wrapSize > 0 ? p.pos.x + wrapDelta(p.pos.x, v.x, wrapSize) : v.x
+        const vz = wrapSize > 0 ? p.pos.z + wrapDelta(p.pos.z, v.z, wrapSize) : v.z
         // A vehicle under water or lava is out of the fuse's reach (thunderRules.ts fuseSenses).
-        this.stepTarget[0] = v.x; this.stepTarget[1] = v.y; this.stepTarget[2] = v.z
+        this.stepTarget[0] = vx; this.stepTarget[1] = v.y; this.stepTarget[2] = vz
         if (level && !fuseSenses(this.stepTarget, level(v.x, v.z))) continue
         const near = nearestOnSegment(this.stepFrom, this.stepTo, this.stepTarget)
         if (near.distance <= fuseRadius(v.clearance, rule)) {

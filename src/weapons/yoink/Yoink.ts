@@ -36,6 +36,8 @@ export type { YoinkWire }
 export interface YoinkVehicle {
   body: import('../../core/physics').RAPIER.RigidBody
   object: THREE.Object3D
+  /** Monotonic portal transit counter (`Vehicle.teleportSeq`): drops active carries on portal teleport. */
+  readonly teleportSeq?: number
 }
 
 export interface YoinkHooks {
@@ -63,6 +65,10 @@ interface Carry {
   holder: number
   since: number
   field: THREE.Mesh
+  holderVehicle?: YoinkVehicle
+  holderTeleportSeq: number
+  loadVehicle?: YoinkVehicle
+  loadTeleportSeq: number
 }
 
 interface FloraCarry {
@@ -72,6 +78,8 @@ interface FloraCarry {
   anchor: THREE.Vector3
   field: THREE.Mesh
   dist: number
+  holderVehicle?: YoinkVehicle
+  holderTeleportSeq: number
 }
 
 const EARTH_G = 9.81
@@ -220,7 +228,7 @@ export class Yoink implements System {
     if (!me || !yoinkAllowed.value || this.game.time < this.readyAt || this.holding !== null || this.floraCarry !== null) return null
     const aim = aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control)
     const control = this.hooks.control?.()
-    if (control) aim.d.set(...control.direction).normalize()
+    if (control) setSafeDirection(aim.d, control.direction)
     const target = this.pick(aim.o, aim.d, yoinkRange.value, yoinkCone.value)
     if (target !== null) {
       this.grab(this.hooks.self(), target)
@@ -243,7 +251,10 @@ export class Yoink implements System {
       const dy = anchor.y - aim.o.y
       const dz = size > 0 ? wrapDelta(aim.o.z, anchor.z, size) : anchor.z - aim.o.z
       const dist = Math.max(4, Math.min(yoinkRange.value * 0.75, Math.hypot(dx, dy, dz)))
-      this.floraCarry = { handle: flora.handle, since: this.game.time, local: flora.local, anchor, field, dist }
+      this.floraCarry = {
+        handle: flora.handle, since: this.game.time, local: flora.local, anchor, field, dist,
+        holderVehicle: me, holderTeleportSeq: me.teleportSeq ?? 0,
+      }
       this.stats.grabs++
       this.hooks.cue?.('yoinkGrab', anchor)
       return 'grab'
@@ -258,7 +269,7 @@ export class Yoink implements System {
     if (fc) {
       const me = this.hooks.vehicleOf(this.hooks.self())
       const aim = me ? aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control) : null
-      if (aim && this.hooks.control) aim.d.set(...this.hooks.control().direction).normalize()
+      if (aim && this.hooks.control) setSafeDirection(aim.d, this.hooks.control().direction)
       const d = aim?.d ?? this.defaultFlingDir.set(0, 0.3, -1).normalize()
       const invD = 1 / (d.length() || 1)
       const spd = yoinkFling.value * 0.9 * invD
@@ -273,7 +284,7 @@ export class Yoink implements System {
     if (to === null) return
     const me = this.hooks.vehicleOf(this.hooks.self())
     const aim = me ? aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control) : null
-    if (aim && this.hooks.control) aim.d.set(...this.hooks.control().direction).normalize()
+    if (aim && this.hooks.control) setSafeDirection(aim.d, this.hooks.control().direction)
     const d = aim?.d ?? this.defaultFlingDir.set(0, 0.3, -1).normalize()
     const invD = 1 / (d.length() || 1)
     const speed = yoinkFling.value * invD
@@ -593,6 +604,8 @@ export class Yoink implements System {
     if (!this.hooks.owns(id)) return
     const body = this.hooks.vehicleOf(id)?.body
     if (!body) return
+    if (typeof body.isValid === 'function' && !body.isValid()) return
+    if (typeof body.isKinematic === 'function' && body.isKinematic()) return
     const most = flingLimit()
     const nSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
     if (!Number.isFinite(nSq)) return
@@ -612,7 +625,29 @@ export class Yoink implements System {
     this.endCarry(to)
     const field = this.look.field.create()
     this.game.scene.add(field)
-    this.carries.set(to, { holder, since: this.game.time, field })
+    const holderVehicle = this.hooks.vehicleOf(holder)
+    const loadVehicle = this.hooks.vehicleOf(to)
+    this.carries.set(to, {
+      holder, since: this.game.time, field,
+      holderVehicle, holderTeleportSeq: holderVehicle?.teleportSeq ?? 0,
+      loadVehicle, loadTeleportSeq: loadVehicle?.teleportSeq ?? 0,
+    })
+  }
+
+  private carryTeleported(c: Carry, holder: YoinkVehicle, load: YoinkVehicle): boolean {
+    if (c.holderVehicle !== holder) {
+      c.holderVehicle = holder
+      c.holderTeleportSeq = holder.teleportSeq ?? 0
+    } else if ((holder.teleportSeq ?? 0) !== c.holderTeleportSeq) {
+      return true
+    }
+    if (c.loadVehicle !== load) {
+      c.loadVehicle = load
+      c.loadTeleportSeq = load.teleportSeq ?? 0
+    } else if ((load.teleportSeq ?? 0) !== c.loadTeleportSeq) {
+      return true
+    }
+    return false
   }
 
   private endCarry(to: number): void {
@@ -639,6 +674,13 @@ export class Yoink implements System {
       this.endFloraCarry()
       return
     }
+    if (fc.holderVehicle !== me) {
+      fc.holderVehicle = me
+      fc.holderTeleportSeq = me.teleportSeq ?? 0
+    } else if ((me.teleportSeq ?? 0) !== fc.holderTeleportSeq) {
+      this.drop()
+      return
+    }
     const limit = yoinkHoldTime.value
     if (limit > 0 && this.game.time - fc.since > limit) {
       this.drop()
@@ -646,7 +688,7 @@ export class Yoink implements System {
     }
     const aim = aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control)
     const control = this.hooks.control?.()
-    if (control) aim.d.set(...control.direction).normalize()
+    if (control) setSafeDirection(aim.d, control.direction)
     const size = this.hooks.wrapSize()
     const dxMe = size > 0 ? wrapDelta(aim.o.x, fc.anchor.x, size) : fc.anchor.x - aim.o.x
     const dyMe = fc.anchor.y - aim.o.y
@@ -701,7 +743,14 @@ export class Yoink implements System {
     const holder = this.hooks.vehicleOf(c.holder)
     const load = this.hooks.vehicleOf(to)
     if (!holder || !load) { this.endCarry(to); return }
+    if (this.carryTeleported(c, holder, load)) {
+      if (c.holder === this.hooks.self()) this.drop()
+      else this.endCarry(to)
+      return
+    }
     if (!this.hooks.owns(to)) return
+    if (typeof load.body.isValid === 'function' && !load.body.isValid()) return
+    if (typeof load.body.isKinematic === 'function' && load.body.isKinematic()) return
     // Our own clock, beside the room's: a carry made by someone else ends after the time
     // limit plus a second, at 30 s whatever the limit, and as soon as we stop hearing from
     // the holder.
@@ -766,6 +815,15 @@ export class Yoink implements System {
  */
 export function flingLimit(): number {
   return Math.max(yoinkFling.value, yoinkPunt.value * 1.3) * 1.25 + OWN_SPEED + 5
+}
+
+function setSafeDirection(out: THREE.Vector3, dir: readonly [number, number, number]): void {
+  const dx = dir[0], dy = dir[1], dz = dir[2]
+  const lenSq = dx * dx + dy * dy + dz * dz
+  if (Number.isFinite(lenSq) && lenSq > 1e-8) {
+    const inv = 1 / Math.sqrt(lenSq)
+    out.set(dx * inv, dy * inv, dz * inv)
+  }
 }
 
 function round3(v: readonly number[]): V3 {

@@ -408,6 +408,12 @@ export class PortalGun implements System {
 
     if (this.game.time >= this.cooldownUntil) {
       const size = this.hooks.wrapSize()
+      // Re-image prevVehiclePos into currPos's toroidal tile so a ±1024 m wrap jump never forms
+      // a 2048 m phantom segment across the planet or misses a portal straddling the seam.
+      if (size > 0) {
+        this.prevVehiclePos.x = nearestImage(this.prevVehiclePos.x, currPos.x, size)
+        this.prevVehiclePos.z = nearestImage(this.prevVehiclePos.z, currPos.z, size)
+      }
       // Zorbed vehicles ride with their rigid-body centre elevated by zorb.radius (bottomOffset ~5.35 m);
       // expand crossing aperture strictly proportionally so rolling/bouncing Zorbs never skip ground portals.
       const extraRadius = Math.max(0, (vehicle.bottomOffset ?? 0.9) - 0.9) * 0.65
@@ -501,7 +507,7 @@ export class PortalGun implements System {
       lv,
       av,
       vehicle.bottomOffset ?? 0.9,
-      (x, z) => this.supportHeight(terrain, x, exitProbeY, z),
+      (x, z) => this.supportHeight(terrain, size > 0 ? wrapCoord(x, size) : x, exitProbeY, size > 0 ? wrapCoord(z, size) : z),
     )
 
     // Wrap exit coordinates into canonical [-size/2, size/2) when crossing the toroidal seam so
