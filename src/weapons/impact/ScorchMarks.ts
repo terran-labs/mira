@@ -203,6 +203,23 @@ export class ScorchMarks {
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
   }
 
+  /** Immediately expire and hide every scorch mark (for world changes or resets). */
+  clear(): void {
+    const prev = this.used
+    this.used = 0
+    this.next = 0
+    this.maxExpiry = -Infinity
+    this.mesh.count = 0
+    this.beyond.count = 0
+    this.mesh.visible = false
+    if (prev > 0) {
+      for (let i = 0; i < prev; i++) this.state.setXYZW(i, -1e4, 1, 0, 0)
+      this.state.clearUpdateRanges()
+      this.state.addUpdateRange(0, prev * 4)
+      this.state.needsUpdate = true
+    }
+  }
+
   /** Retire marks as impact time advances, so a covered draw can exercise an empty pool. */
   update(clock: number): void {
     this.clock.value = clock
@@ -249,5 +266,5 @@ export class ScorchMarks {
     this.mesh.instanceMatrix.needsUpdate = true
   }
 
-  dispose(): void { this.detachHalf(); this.beyond.dispose(); (this.beyond.material as T.Material).dispose(); this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose() }
+  dispose(): void { this.detachHalf(); this.beyond.dispose(); (this.beyond.material as T.Material).dispose(); this.mesh.removeFromParent(); this.mesh.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose() }
 }

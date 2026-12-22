@@ -16,6 +16,7 @@ import { curveAttachment } from '../world/curve'
 import { normalView, positionViewDirection, uniform } from 'three/tsl'
 import type { ShotInfo } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
+import { retire } from '../core/retire'
 import { FIXED_DT, GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import { createWeaponEffects } from '../vehicles/effects'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
@@ -435,7 +436,7 @@ export class Lasers implements System {
     this.pulses.shift(dx, dz); this.fx.shift(dx, dz); this.fireworks.shift(dx, dz)
   }
 
-  /** Remove every shot in flight: for a world change or leaving it. Impact effects fade on their own. */
+  /** Remove every shot in flight and clear active impact/firework pools for a world change. */
   reset(): void {
     while (this.shots.length) this.kill(this.shots.length - 1)
     while (this.glows.length) this.dropGlow(this.glows.length - 1)
@@ -444,6 +445,8 @@ export class Lasers implements System {
     this.fx.reset()
     this.fireworks.reset()
     this.waiting.clear()
+    this.burstKeys.clear()
+    this.impacted.clear()
   }
 
   fixedUpdate(dt: number): void {
@@ -603,8 +606,10 @@ export class Lasers implements System {
   }
 
   private dropGlow(i: number): void {
-    unregisterAcrossWater(this.glows[i].mesh)
-    this.game.scene.remove(this.glows[i].mesh)
+    const mesh = this.glows[i].mesh
+    unregisterAcrossWater(mesh)
+    this.game.scene.remove(mesh)
+    retire(mesh)
     this.glows.splice(i, 1)
   }
 
@@ -1187,6 +1192,7 @@ export class Lasers implements System {
     if (!comet) return
     unregisterAcrossWater(comet)
     this.game.scene.remove(comet)
+    retire(comet)
     p.comet = undefined
   }
 
@@ -1224,6 +1230,7 @@ export class Lasers implements System {
     const m = this.motes[i]
     unregisterAcrossWater(m.mesh)
     this.game.scene.remove(m.mesh)
+    retire(m.mesh)
     this.motes.splice(i, 1)
   }
 
@@ -1242,6 +1249,7 @@ export class Lasers implements System {
     this.dropComet(shot)
     unregisterAcrossWater(shot.mesh)
     this.game.scene.remove(shot.mesh)
+    retire(shot.mesh)
     this.shots.splice(i, 1)
   }
 }

@@ -353,6 +353,7 @@ export class PortalGun implements System {
   /** Clear every portal in the room (world rebuild / seed switch / portal.allowed = false). */
   clearAll(): void {
     for (const owner of [...this.pairs.keys()]) this.forgetOwner(owner)
+    this.sparks.clear()
     this.nextTouchSlot = 0
     this.fireWas = false
     this.hasPrevPos = false
@@ -456,7 +457,11 @@ export class PortalGun implements System {
     if (this.pairs.size > 0) this.syncWorldTransforms()
   }
 
+  private disposed = false
+
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     for (const fn of this.unbind) fn()
     this.unbind.length = 0
     this.unparam()
@@ -464,6 +469,8 @@ export class PortalGun implements System {
     this.clearAll()
     unregisterAcrossWater(this.warmMeshA)
     unregisterAcrossWater(this.warmMeshB)
+    this.warmMeshA.dispose()
+    this.warmMeshB.dispose()
     this.sparks.dispose()
     this.geometry.dispose()
     this.warmRigA.material.dispose()
@@ -589,6 +596,7 @@ export class PortalGun implements System {
     }
     unregisterAcrossWater(portal.mesh)
     portal.mesh.removeFromParent()
+    portal.mesh.dispose()
     portal.rig.material.dispose()
   }
 

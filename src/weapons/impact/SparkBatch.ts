@@ -443,6 +443,25 @@ export class SparkBatch {
     this.lo = this.hi = -1; this.wrapped = false
   }
 
+  /** Immediately expire and hide every spark (for world changes or resets). */
+  clear(): void {
+    const prevCount = Math.min(this.emitted, this.capacity)
+    this.next = 0
+    this.emitted = 0
+    this.maxExpiry = -Infinity
+    this.lo = -1
+    this.hi = -1
+    this.wrapped = false
+    this.mesh.geometry.instanceCount = 1
+    this.mesh.visible = false
+    if (prevCount > 0) {
+      for (let i = 0; i < prevCount; i++) this.settings.setXYZW(i, -1e4, 1, 0, 1)
+      this.settings.clearUpdateRanges()
+      this.settings.addUpdateRange(0, prevCount * 4)
+      this.settings.needsUpdate = true
+    }
+  }
+
   /** Carry everything already drawn across a world seam. */
   shift(dx: number, dz: number): void {
     this.flush()
@@ -457,6 +476,7 @@ export class SparkBatch {
     this.detachHalf()
     this.beyond.dispose()
     this.mesh.removeFromParent()
+    this.mesh.dispose()
     this.mesh.geometry.dispose()
     const entry = sharedSparkMaterials.get(this.solid)
     if (entry) {

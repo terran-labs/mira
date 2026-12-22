@@ -240,6 +240,13 @@ export class Pesters implements System {
     this.orbs.length = 0
     this.fireWas = false
     this.trigger.clear()
+    this.wasDrawing = false
+    if (this.hadOutlines) {
+      for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+      this.hadOutlines = false
+      this.edges.look.commit()
+    }
+    this.cloud.update(this.game.time)
   }
 
   fixedUpdate(dt: number): void {
@@ -339,7 +346,13 @@ export class Pesters implements System {
   }
 
   dispose(): void {
+    for (const o of this.orbs) this.cloud.free(o.slot)
     this.orbs.length = 0
+    if (this.hadOutlines) {
+      for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
+      this.hadOutlines = false
+      this.edges.look.commit()
+    }
     this.edges.release()
     this.unwarm()
     this.cloud.dispose()

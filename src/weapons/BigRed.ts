@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../core/Game'
+import { retire } from '../core/retire'
 import type { RAPIER } from '../core/physics'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
 import { aimFrom, type GearControl } from './aim'
@@ -258,6 +259,7 @@ export class BigRed implements System {
     this.unsubClear?.()
     unregisterAcrossWater(this.glow)
     this.game.scene.remove(this.glow)
+    retire(this.glow)
     this.motes.dispose()
     this.dropSlot()
     this.field.release()

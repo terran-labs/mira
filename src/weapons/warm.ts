@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { CoveredWarm, Game, System } from '../core/Game'
+import { retire } from '../core/retire'
 import { coverPose } from '../core/coveredFleet'
 import { holdWaterHalves, mayHaveWaterSplit } from '../world/water/sideOfSurface'
 
@@ -154,7 +155,13 @@ class GearWarm implements System {
 
   warmClimbLooks(warm: CoveredWarm): Promise<void> { return this.warmCovered(warm) }
 
-  dispose(): void { this.looks.clear() }
+  dispose(): void {
+    for (const look of this.looks) {
+      look.group.removeFromParent()
+      if (look.group.children.length) retire(look.group)
+    }
+    this.looks.clear()
+  }
 }
 
 const warms = new WeakMap<Game, { system: GearWarm; users: number }>()
@@ -180,6 +187,8 @@ export function warmGear(game: Game, pairs: readonly WarmPair[], _each?: () => v
     if (done) return
     done = true
     system.looks.delete(look)
+    look.group.removeFromParent()
+    if (look.group.children.length) retire(look.group)
     if (--entry.users === 0) { warms.delete(game); game.remove(system) }
   }
 }

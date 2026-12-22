@@ -113,19 +113,27 @@ export class GearRack implements System {
   private actions: Partial<Record<string, readonly GearAction[]>> = {}
   /** A one press action raised the tag control; drop it once a step has seen it. */
   private pulse = false
+  private readonly target: Window
+  private readonly onKeyDown: (e: KeyboardEvent) => void
+  private readonly unparam: () => void
+  private disposed = false
 
   constructor(private readonly game: Game, target: Window = window) {
     this.last = this.current
-    target.addEventListener('keydown', (e) => {
+    this.target = target
+    this.onKeyDown = (e) => {
       if (e.repeat || game.input.suspended || game.input.typing) return
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return
+      if (typeof HTMLInputElement !== 'undefined' && e.target instanceof HTMLInputElement) return
+      if (typeof HTMLTextAreaElement !== 'undefined' && e.target instanceof HTMLTextAreaElement) return
+      if (typeof HTMLSelectElement !== 'undefined' && e.target instanceof HTMLSelectElement) return
       const m = DIGIT_RE.exec(e.code)
       if (m) {
         const g = this.list()[Number(m[1]) - 1]
         if (g) this.select(g)
       }
-    })
-    params.onChange((id) => {
+    }
+    target.addEventListener('keydown', this.onKeyDown)
+    this.unparam = params.onChange((id) => {
       if (
         id === lasersAllowed.def.id || id === bigRedAllowed.def.id
         || id === pesterAllowed.def.id || id === bungeeAllowed.def.id
@@ -349,6 +357,17 @@ export class GearRack implements System {
     const frozen = Object.freeze(list)
     this.actions[key] = frozen
     return frozen
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.target.removeEventListener?.('keydown', this.onKeyDown)
+    this.unparam()
+    this.listeners.clear()
+    this.systems = null
+    this.actions = {}
+    this.shown = null
   }
 
   private notifyIfChanged(): void {

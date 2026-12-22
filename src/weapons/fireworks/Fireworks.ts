@@ -436,7 +436,25 @@ export class Fireworks {
   }
 
   shift(dx: number, dz: number): void { this.stars.shift(dx, dz); this.dayStars.shift(dx, dz); this.flash.shift(dx, dz); this.smoke.shift(dx, dz); this.glow.shift(dx, dz) }
-  reset(): void { this.glow.reset() }
+  reset(): void {
+    this.clock = Math.max(this.clock + 20, this.anyEnd + 1, this.dayStarsEnd + 1, this.smokeEnd + 1)
+    this.anyEnd = -Infinity
+    this.dayStarsEnd = -Infinity
+    this.smokeEnd = -Infinity
+    this.ends.length = 0
+    this.trailData.length = 0
+    this.stars.clear()
+    this.dayStars.clear()
+    this.stars.clock.value = this.clock
+    this.dayStars.clock.value = this.clock
+    this.flash.clock.value = this.clock
+    this.smoke.clock.value = this.clock
+    this.flash.mesh.visible = false
+    this.flash.beyond.visible = false
+    this.smoke.mesh.visible = false
+    this.smoke.beyond.visible = false
+    this.glow.reset()
+  }
 
   /**
    * Everything a burst draws, for the world entry's covered draw (Game.precompile), so the first
