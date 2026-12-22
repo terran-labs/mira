@@ -110,18 +110,19 @@
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-framecap select { height: 30px; padding: 0 4px; background: none; border: 0; border-bottom: 1px solid var(--s3-line); border-radius: 0; color: var(--s3-ink); font: 500 13px system-ui, sans-serif; letter-spacing: .06em; }
 @media (pointer: coarse) { .mira-shell.exploration-ui .world-inspector .wi-cards .wi-framecap select { font-size: 16px; } }
 .mira-shell.exploration-ui .world-inspector .wi-cards .performance-quality { margin: 2px 2px 6px; color: var(--s3-dim); font-size: 12.5px; }
-/* Render resolution: label, slider, percentage and an Auto button on one line, the render
-   size under the slider. At Auto the slider shows what Auto draws, dimmed, and Auto is filled. */
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution { display: grid; grid-template-columns: minmax(0,1fr) 92px 40px auto; grid-template-rows: var(--wi-hit) auto; align-items: center; column-gap: 8px; margin: 2px 0 4px; }
+/* Render resolution: full-width label above the slider, percentage and Auto button so
+   "Render resolution" never truncates beside the right-edge reset slot on phones or desktop,
+   with the pixel-size readout below. At Auto the slider shows what Auto draws, dimmed. */
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution { display: grid; grid-template-columns: minmax(0,1fr) 40px auto; grid-template-rows: auto var(--wi-hit) auto; align-items: center; column-gap: 8px; margin: 4px 0 6px; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution[hidden] { display: none; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-label { padding-left: 2px; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution input[type=range] { height: var(--wi-hit); }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-label { grid-column: 1 / -1; grid-row: 1; padding-left: 2px; line-height: 1.3; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution input[type=range] { grid-column: 1; grid-row: 2; height: var(--wi-hit); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution.is-auto input[type=range] { opacity: .5; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-value { text-align: right; color: var(--s3-accent-2); font: 500 13px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto { position: relative; min-height: 28px; padding: 3px 10px; border: 1px solid var(--s3-line); border-radius: 999px; background: none; box-shadow: none; color: var(--s3-dim); font: 500 11.5px system-ui, sans-serif; letter-spacing: .06em; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-value { grid-column: 2; grid-row: 2; text-align: right; color: var(--s3-accent-2); font: 500 13px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto { grid-column: 3; grid-row: 2; position: relative; min-height: 28px; padding: 3px 10px; border: 1px solid var(--s3-line); border-radius: 999px; background: none; box-shadow: none; color: var(--s3-dim); font: 500 11.5px system-ui, sans-serif; letter-spacing: .06em; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto::after { content: ""; position: absolute; inset: calc((28px - var(--wi-hit)) / 2 - 1px) -4px; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto.is-on { color: #0d0d0d; border-color: transparent; background: var(--s3-accent-2); box-shadow: 0 0 8px rgb(194 194 194 / .45); }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-size { grid-column: 2 / -1; grid-row: 2; margin-top: -8px; color: var(--s3-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-size { grid-column: 1 / -1; grid-row: 3; margin-top: -6px; padding-left: 2px; color: var(--s3-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 /* Fine-tune rows lay out like every other row; their reset is the shared slot (reset-control.css). */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine { grid-template-columns: minmax(0,1fr) 100px var(--wi-num); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine.is-choice { grid-template-columns: minmax(0,82px) 1fr; }

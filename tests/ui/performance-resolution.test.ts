@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PerformancePanel } from '../../src/ui/PerformancePanel'
 import { formatInt } from '../../src/ui/formatNumber'
@@ -46,4 +47,10 @@ it('previews a manual choice during input and restores the live Auto reading aft
   // A native range with a five-point step would snap 67 to 65.
   expect((67 - Number(panel.resolutionRange.min)) % Number(panel.resolutionRange.step)).toBe(0)
   expect(panel.resSizeEl.textContent).toContain('set by Auto')
+})
+
+it('gives the Render resolution label a full-width row above the slider so it never truncates on phones or desktop', () => {
+  const css = readFileSync(new URL('../../src/ui/inspector/motion.css', import.meta.url), 'utf8')
+  expect(css).toMatch(/\.wi-resolution\s*\{[^}]*grid-template-rows:\s*auto\s+var\(--wi-hit\)\s+auto/)
+  expect(css).toMatch(/\.wi-resolution\s+\.wi-label\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
 })
