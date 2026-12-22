@@ -3049,8 +3049,8 @@ export class SeabedLife implements System {
     const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(0.75)).toVar()
     const dX = cTh.mul(dr).sub(sTh.mul(r).mul(dTheta))
     const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(0.75)
-    const fwd: N = normalize(vec3(dX, dy, dZ)).toVar()
-    const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate())).toVar()
+    const fwd: N = normalize(vec3(dX, dy, dZ).add(vec3(1e-5, 0, 0))).toVar()
+    const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()).add(vec3(1e-5, 0, 0))).toVar()
     const up: N = cross(fwd, right).toVar()
     // Parting round the vehicle: aside, level, by up to 2.4 m, easing in from 7 m.
     const fishShy = Fn(() => {

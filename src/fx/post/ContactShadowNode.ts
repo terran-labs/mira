@@ -236,7 +236,8 @@ export class ContactShadowNode extends Node {
           // Reject distant pixels beyond contactFar (70-85% of screen) before loading normalNode
           // or reconstructing view-space position with projectionInverse.
           If(dist.lessThan(this.far), () => {
-            const n = this.normalNode.load(centre).rgb.normalize().toVar()
+            const rawN = this.normalNode.load(centre).rgb.toVar()
+            const n = rawN.div(max(rawN.length(), float(1e-5))).toVar()
             const l = this.viewMatrix.transformDirection(lightPosition(this.light).sub(lightTargetPosition(this.light))).toVar()
             const facing = smooth(float(CONTACT.facingStart), float(CONTACT.facingEnd), dot(n, l))
             const fade = float(1).sub(smooth(this.far.mul(CONTACT.fadeStartShare), this.far, dist))
@@ -248,7 +249,8 @@ export class ContactShadowNode extends Node {
           })
         } else {
           const p: N = getViewPosition(uvNode, depth, this.projectionInverse).toVar()
-          const n = this.normalNode.load(centre).rgb.normalize().toVar()
+          const rawN = this.normalNode.load(centre).rgb.toVar()
+          const n = rawN.div(max(rawN.length(), float(1e-5))).toVar()
           const l = this.viewMatrix.transformDirection(lightPosition(this.light).sub(lightTargetPosition(this.light))).toVar()
           const facing = smooth(float(CONTACT.facingStart), float(CONTACT.facingEnd), dot(n, l))
           const fade = float(1).sub(smooth(this.far.mul(CONTACT.fadeStartShare), this.far, dist))

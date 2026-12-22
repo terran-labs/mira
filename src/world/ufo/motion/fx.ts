@@ -87,7 +87,7 @@ export class Motes {
     const dir = vec3(cos(theta).mul(ring), z, sin(theta).mul(ring))
     const c = this.gather
     const far = this.radius.mul(1.2).add(float(55).mul(s.z.add(0.4)))
-    const dist = mix(far, this.radius.mul(s.w.mul(0.5).add(0.6)), pow(c, 0.7))
+    const dist = mix(far, this.radius.mul(s.w.mul(0.5).add(0.6)), pow(c.max(0), 0.7))
     // A slow swirl as they come in, unwinding as they arrive.
     const swirl = float(1).sub(c).mul(2.4).mul(s.w.sub(0.5))
     const d2 = vec3(dir.x.mul(cos(swirl)).sub(dir.z.mul(sin(swirl))), dir.y, dir.x.mul(sin(swirl)).add(dir.z.mul(cos(swirl))))
@@ -140,7 +140,7 @@ export class Wisps {
       const out = this.radius.mul(float(0.4).add(a.mul(2.6).mul(s.y.mul(0.6).add(0.7))))
       pos = this.centre.add(vec3(cos(ang).mul(out), s.z.sub(0.5).mul(this.radius).mul(0.35).sub(a.mul(this.radius).mul(0.35)), sin(ang).mul(out)))
       size = this.radius.mul(float(0.5).add(a.mul(1.6))).mul(s.w.mul(0.6).add(0.7))
-      fade = pow(float(1).sub(a), 1.6).mul(smoothstep(0, 0.05, a))
+      fade = pow(float(1).sub(a).max(0), 1.6).mul(smoothstep(0, 0.05, a))
     } else if (mode === 'spill') {
       // Each wisp has its own cycle: born at the crest, rolling outward and down the hull.
       const life = fract(time.mul(0.035).mul(s.w.mul(0.5).add(0.75)).add(s.y))
@@ -192,7 +192,7 @@ export class Streak {
     const m = addedLight(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
     const p = uv()
     const across = exp(p.x.sub(0.5).mul(p.x.sub(0.5)).mul(-40))
-    const along = pow(p.y, 0.6).mul(smoothstep(1, 0.92, p.y).mul(0.6).add(0.4))
+    const along = pow(p.y.max(0), 0.6).mul(smoothstep(1, 0.92, p.y).mul(0.6).add(0.4))
     m.colorNode = color(tint).mul(across.mul(along).mul(this.level))
     m.opacityNode = float(1)
     this.mesh = new THREE.Mesh(g, m)
@@ -206,8 +206,12 @@ export class Streak {
     this.mesh.visible = level > 0.002 && len > 0.01
     if (!this.mesh.visible) return
     const up = this.a.subVectors(head, tail).normalize()
-    const view = this.b.subVectors(camera.position, tail).normalize()
-    const side = new THREE.Vector3().crossVectors(up, view).normalize()
+    const view = this.b.subVectors(camera.position, tail)
+    if (view.lengthSq() > 1e-8) view.normalize()
+    else view.set(0, 0, 1)
+    const side = new THREE.Vector3().crossVectors(up, view)
+    if (side.lengthSq() > 1e-8) side.normalize()
+    else side.set(Math.abs(up.y) < 0.9 ? 0 : 1, Math.abs(up.y) < 0.9 ? 1 : 0, 0).cross(up).normalize()
     const normal = new THREE.Vector3().crossVectors(side, up)
     const basis = new THREE.Matrix4().makeBasis(side, up, normal)
     this.mesh.quaternion.setFromRotationMatrix(basis)
@@ -235,9 +239,10 @@ export class BeamLight {
     // Top radius is the emitter's, bottom the ground's: set by scaling the rings per vertex.
     const m = addedLight(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
     const along = positionLocal.y.negate() // 0 at the emitter, 1 at the ground
-    const view = cameraPosition.sub(positionWorld).normalize()
+    const toEye = cameraPosition.sub(positionWorld)
+    const view = toEye.div(toEye.length().max(1e-5))
     const facing = abs(normalWorld.dot(view))
-    const depth = pow(facing, 1.8)
+    const depth = pow(facing.max(0), 1.8)
     const bands = sin(along.mul(26).sub(time.mul(2.2).add(this.lift.mul(3)))).mul(0.18).add(0.82)
     const grain = mx_noise_float(vec3(positionLocal.x.mul(3), along.mul(9).sub(time.mul(0.6)), positionLocal.z.mul(3))).mul(0.25).add(0.85)
     const ends = smoothstep(0, 0.06, along).mul(float(0.55).add(along.mul(0.45))).mul(float(1).sub(smoothstep(0.96, 1, along)).mul(0.6).add(0.4))

@@ -71,6 +71,7 @@ import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
+import { deferTextureDispose } from './textureLifecycle'
 import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { setNativeFrameRate, thermalStatus } from './thermal'
@@ -1398,7 +1399,7 @@ export class Game {
       // The hold target carries the renderer's own MSAA sample count: with a render target set, three
       // takes the sample count from it (Renderer.currentSamples), so a target without samples made
       // the climb prepare 1-sample pipelines for levels that draw with 4 (Cinematic, Ultra).
-      if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { this.climbHold.dispose(); this.climbHold = null }
+      if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { deferTextureDispose(this.climbHold); this.climbHold = null }
       const holdTarget = this.climbHold ??= new THREE.RenderTarget(4, 4, { samples: this.renderer.samples })
       // The last picture is held (the preparation draws composite off screen) only where the world
       // is visible behind the menu. Where the galaxy covers it, or the veil does, the preparation

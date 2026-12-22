@@ -925,8 +925,8 @@ export class VentFauna {
     const cDz = mix(cCos1.mul(cRad).mul(0.82), cCos2.mul(cRad).mul(1.12), cFig).mul(cSp)
     const cDy = cos(cTheta.mul(1.5).add(cOrbit.z.mul(2.3))).mul(cOrbit.w).mul(cSp.mul(1.5))
 
-    const cFwd = normalize(vec3(cDx, cDy, cDz)).toVar()
-    const cRight = normalize(vec3(cFwd.z, float(0.0), cFwd.x.negate())).toVar()
+    const cFwd = normalize(vec3(cDx, cDy, cDz).add(vec3(1e-5, 0, 0))).toVar()
+    const cRight = normalize(vec3(cFwd.z, float(0.0), cFwd.x.negate()).add(vec3(1e-5, 0, 0))).toVar()
     const cUp = cross(cFwd, cRight).toVar()
 
     // Agile tail-flick undulation & subtle pectoral fin flutter; smooth scale fade near maxDist (#704).

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { deferTextureDispose } from '../../../../core/textureLifecycle'
 import { atmosphere, output, surfaceVertex, type Climate } from './light'
 import { contactBounds, clamp, mix, noise } from './land'
 
@@ -232,7 +233,7 @@ export function stone(uniforms: Climate, contact: T.DataTexture | null, terrain:
   const release = () => {
     material.removeEventListener('dispose', release)
     if (--resource.users === 0) {
-      resource.map.dispose()
+      deferTextureDispose(resource.map)
       stoneMaps.delete(uniforms)
     }
   }

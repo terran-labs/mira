@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import { defineParam } from '../../shared/params'
+import { deferTextureDispose } from './textureLifecycle'
 
 /**
  * Effects that read the frame as it is being drawn: water refraction (world/water/refraction.ts),
@@ -106,7 +107,7 @@ function attachReferenceDispose(
     if (textures.get(reference) === tex) textures.delete(reference)
     renderIds.delete(reference)
     disposedSharedTextures.add(tex)
-    tex.dispose()
+    deferTextureDispose(tex)
   }
   reference.addEventListener('dispose', onDispose)
 }

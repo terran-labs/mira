@@ -53,6 +53,7 @@ import {
   wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { CloudBackdrop } from './CloudBackdrop'
 import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 
@@ -655,8 +656,8 @@ export class TAAUNode extends Node {
 
   dispose(): void {
     this.cloudBackdrop?.dispose()
-    this._targets[0].dispose()
-    this._targets[1].dispose()
+    deferTextureDispose(this._targets[0])
+    deferTextureDispose(this._targets[1])
     this._resolveMaterial.dispose()
     super.dispose()
   }

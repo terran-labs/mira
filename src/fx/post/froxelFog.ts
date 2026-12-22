@@ -38,6 +38,7 @@ import {
   textureStore, smoothstep, uniform, uniformArray, uvec2, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { curveFactor } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
 import { atmosphereValue } from '../../world/weather/params'
@@ -579,7 +580,10 @@ export class FroxelFogNode extends Node {
 
   dispose(): void {
     this.sun?.dispose()
-    this.targets[0].dispose(); this.targets[1].dispose(); this.gathered.dispose(); this.gatheredStorage.dispose()
+    deferTextureDispose(this.targets[0])
+    deferTextureDispose(this.targets[1])
+    deferTextureDispose(this.gathered)
+    deferTextureDispose(this.gatheredStorage)
     this.injectMaterial.dispose(); this.gatherMaterial.dispose()
     this.gatherCompute?.dispose?.()
     super.dispose()
