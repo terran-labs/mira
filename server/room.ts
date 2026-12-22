@@ -1053,19 +1053,23 @@ export class Room {
     const id = player.info.id
     delete this.scores[id]
     this.broadcast({ type: 'leave', id })
-    // Players are kept in join order, so the first remaining one has been here longest.
-    const next = this.players.values().next().value as Player | undefined
-    const nextId = next ? next.info.id : 0
+    const now = this.now()
     const hostLeft = this.host === id
+    // Players are kept in join order. Prefer the longest-present actively playing human over a
+    // held disconnected seat, paused tab, or lobby spectator so a locked room and its bots do not
+    // stall behind someone who is away.
+    const next = hostLeft ? this.nextHost(now) : undefined
+    const nextId = next ? next.info.id : 0
     if (hostLeft) {
       this.host = nextId
+      this.hostPausedSince = 0
       this.clearBots()
       if (!next) this.locked = false
     }
     // "It" is a tag role: announce its move only in tag. Prefer an active remaining player over
     // a held, paused, or lobby spectator so Tag does not hand "it" to someone away.
     const wasIt = this.it === id
-    const nextIt = wasIt ? this.nextItHolder(this.now()) : 0
+    const nextIt = wasIt ? this.nextItHolder(now) : 0
     if (wasIt) this.it = nextIt
     if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })
@@ -2891,6 +2895,13 @@ export class Room {
   // -------------------------------------------------------------------------------------
   // Idle rooms
   // -------------------------------------------------------------------------------------
+
+  private nextHost(now: number): Player | undefined {
+    for (const p of this.players.values()) if (this.isActive(p, now)) return p
+    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p
+    for (const p of this.players.values()) if (!p.heldUntil) return p
+    return this.players.values().next().value as Player | undefined
+  }
 
   private nextItHolder(now: number): number {
     for (const p of this.players.values()) if (this.isActive(p, now)) return p.info.id
