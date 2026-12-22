@@ -9,7 +9,8 @@ for(const mode of ['desktop','phone']){
  try{
   const page=await browser.newPage(mode==='desktop'?{viewport:{width:1440,height:1000}}:devices['iPhone 14'])
   // Images: none in ordinary play (AGENTS.md); the Welcome pictures only once About is opened.
-  const images=[];page.on('request',r=>{if(r.resourceType()==='image')images.push(new URL(r.url()).pathname)})
+  // Procedural in-memory blob:/data: canvases (e.g. hologramReveal.ts) are not network requests.
+  const images=[];page.on('request',r=>{if(r.resourceType()==='image'&&/^https?:/.test(r.url()))images.push(new URL(r.url()).pathname)})
   const errors=[],sockets=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});page.on('websocket',ws=>sockets.push(ws.url()))
   const room=`ux-discover-${mode}-${Date.now()}`
   await page.goto(`${base}?room=${room}`)
@@ -20,6 +21,9 @@ for(const mode of ['desktop','phone']){
   assert.equal(await page.locator('[data-goto=vehicle], [data-panel=vehicle], [name=vehicle], .shell-vehicle, .shell-vehicle-preview, canvas[aria-label="Selected vehicle preview"]').count(),0,'the lobby shows no vehicle control')
   // No bottom buttons (Multiplayer was removed); Settings and Welcome are in the corner, and the version opens Updates (LobbySettings).
   assert.equal(await page.locator('.galaxy-links button').count(),0,'the lobby has no bottom buttons')
+  // On phones, Settings/Welcome/Updates live inside the compact Menu popover (.lobby-menu-button).
+  const menuBtn=page.locator('.lobby-menu-button')
+  if(await menuBtn.isVisible())await menuBtn.click()
   for(const name of ['Settings','Welcome',/open Updates$/]) assert.equal(await page.getByRole('button',{name,exact:typeof name==='string'}).count(),1,`the ${name} icon is there`)
   await page.screenshot({path:`tests/ui/artifacts/discoverability/${mode}-lobby.png`})
   // The Welcome guide: its sections are there, and its pictures load only now.
@@ -37,10 +41,11 @@ for(const mode of ['desktop','phone']){
   assert.ok(lobbyWorlds.labels.length>0&&!lobbyWorlds.labels.includes('custom')&&lobbyWorlds.forming===0,'the lobby lists only the planet recipes')
   assert.doesNotMatch(lobbyWorlds.text,/shape your own/i)
   await page.locator('.galaxy-label.is-current').focus();await page.keyboard.press('Enter')
+  await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
   await page.waitForFunction(()=>mira.shell.playing&&miraNet.connected&&!mira.shell.dropping,null,{timeout:120000})
   // The socket's host depends on the dev setup (VITE_SERVER_URL); what matters is that this page joined its own room.
   assert.ok(sockets.some(url=>url.endsWith(`/ws?room=${room}`)),'connected to its own room')
-  if(await page.evaluate(()=>!!document.pointerLockElement)){await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.pointerLockElement)}if(await page.locator('.inspector-toggle').isVisible()&&await page.locator('.world-inspector').isHidden())await page.locator('.inspector-toggle').click();await page.locator('.world-inspector').waitFor({state:'visible'})
+  if(await page.evaluate(()=>!!document.pointerLockElement)){await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.pointerLockElement)}if(await page.locator('.inspector-toggle').isVisible()&&await page.locator('aside.world-inspector').isHidden())await page.locator('.inspector-toggle').click();await page.locator('aside.world-inspector').waitFor({state:'visible'})
   assert.equal(await page.locator('.wi-quick, .gear-select, [data-wi=show-gi]').count(),0,'the redundant quick row and its controls are gone')
   const card=page.locator('.wi-card[data-section=game]')
   // Game starts open for a new desktop player.
@@ -53,7 +58,7 @@ for(const mode of ['desktop','phone']){
   for(const box of await vehicle.getByRole('radio').evaluateAll(es=>es.map(el=>{const r=el.getBoundingClientRect();return{w:r.width,h:r.height}})))assert.ok(box.w>=44&&box.h>=44,`each vehicle choice is a full touch target (${box.w}x${box.h})`)
   assert.equal(await page.getByRole('combobox',{name:'Gear',exact:true}).count(),0)
   // Every vehicle the game offers (a hidden one, such as the tank, is not offered).
-  const offered=await page.evaluate(async()=>(await import('/src/ui/VehicleChoice.ts')).PLAY_VEHICLES.map(v=>({id:v.id,label:v.label})))
+  const offered=await page.evaluate(async()=>(await import('/src/ui/VehicleChoice.ts')).playVehicles().map(v=>({id:v.id,label:v.label})))
   assert.ok(offered.length>=2)
   assert.deepEqual((await vehicle.getByRole('radio').allInnerTexts()).map(t=>t.trim()),offered.map(v=>v.label),'the in-play picker offers every available vehicle')
   // Vehicle colours are chosen in play, beside the selector: the vehicle repaints at once with
@@ -80,7 +85,7 @@ for(const mode of ['desktop','phone']){
    assert.equal(await page.evaluate(()=>performance.timeOrigin),loadedAt,'vehicle switch does not reload')
    assert.equal(new URL(page.url()).searchParams.get('room'),room)
   }
-  assert.deepEqual(await card.locator('.wi-vehicle-option[tabindex="0"], .wi-vehicle input').evaluateAll(es=>es.map(el=>el.dataset.tint??'vehicle')),['vehicle','body','accent'],'vehicle and colours retain DOM focus order')
+  assert.deepEqual(await card.locator('.wi-vehicle-option[tabindex="0"], .wi-vehicle input').evaluateAll(es=>es.map(el=>el.dataset.tint??'vehicle')),['vehicle','body','accent','trim'],'vehicle and colours retain DOM focus order')
   if(mode==='desktop'){
    await vehicle.locator('[aria-checked=true]').focus();await page.keyboard.press('Tab')
    assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-tint')),'body','keyboard order reaches body colour next')
@@ -107,7 +112,7 @@ for(const mode of ['desktop','phone']){
   // Rebuilding the inspector moves the existing widget and keeps its listeners and colours.
   await page.evaluate(()=>mira.shell.inspector.rebuild())
   assert.equal(await page.locator('.wi-vehicle-picker').count(),1)
-  assert.equal(await page.locator('.wi-swatch input').count(),2)
+  assert.equal(await page.locator('.wi-swatch input').count(),3)
   await card.locator('.wi-head .wi-sum').evaluate(el=>el.scrollIntoView({block:'nearest'}))
   await page.waitForFunction(()=>document.querySelector('.wi-card[data-section=game] .wi-sum').textContent.includes(' · Buggy'))
   const gi=page.locator('.wi-card[data-section=performance] .wi-row[data-id="post.gi"]')
