@@ -12,6 +12,7 @@
  * scene); after that, only uniforms and transforms change.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { color, exp, mix, positionLocal, positionWorldDirection, smoothstep, uv } from 'three/tsl'
 import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance } from './planet'
 import type { CraftLike, UfoLabViews } from './contract'
@@ -102,7 +103,7 @@ function acquireDaylight(renderer: THREE.WebGPURenderer): THREE.Texture {
 function releaseDaylight(renderer: THREE.WebGPURenderer): void {
   const have = daylight.get(renderer)
   if (!have || --have.users > 0) return
-  have.target.dispose()
+  deferTextureDispose(have.target)
   daylight.delete(renderer)
 }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -227,7 +228,7 @@ export class GlacialFlora implements System {
         v.far.dispose()
       }
       this.skin?.material.dispose()
-      this.atlas?.texture.dispose()
+      deferTextureDispose(this.atlas?.texture)
       this.variants = this.skin = this.atlas = null
       this.stats.atlasBytes = this.stats.atlasPaintMs = 0
     }

@@ -22,6 +22,7 @@
  * whole map whenever anything changed. Either way the GPU holds exactly these bytes.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { defineParam } from '../../../shared/params'
 
 /** Cells across the map, and metres per cell: 48 m square, the camera at its centre. */
@@ -415,5 +416,5 @@ export class SwishField {
     return hit
   }
 
-  dispose(): void { this.texture.dispose() }
+  dispose(): void { deferTextureDispose(this.texture) }
 }

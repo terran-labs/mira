@@ -21,6 +21,7 @@
  * The lean is in the plant shader's own units: 1 is a full lean beside a slow vehicle.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { abs, clamp, float, max, renderGroup, texture, uniform, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
@@ -374,7 +375,7 @@ export class SeaWake {
     })
   }
 
-  dispose(): void { this.texture.dispose() }
+  dispose(): void { deferTextureDispose(this.texture) }
 }
 
 /** The sea's one wake, shared by the seabed's plants and the reef's soft ones. */

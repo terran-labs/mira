@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -258,7 +259,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         mesh.geometry.dispose()
       }
       skin.material.dispose()
-      atlas.dispose()
+      deferTextureDispose(atlas)
     },
   }
 }

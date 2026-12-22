@@ -22,6 +22,7 @@ import {
   positionWorld, smoothstep as nodeSmoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { resolvedQualityProfile } from '../../core/quality'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
@@ -153,13 +154,13 @@ export function ensureHeroCliffKitLoaded(kitId: HeroCliffKitId): Promise<LoadedH
       if (slot.tier !== tier) {
         decoded.faceGeo.dispose()
         decoded.wingGeo.dispose()
-        decoded.mapsTexture.dispose()
+        deferTextureDispose(decoded.mapsTexture)
         return null
       }
       if (slot.loaded) {
         slot.loaded.faceGeo.dispose()
         slot.loaded.wingGeo.dispose()
-        slot.loaded.mapsTexture.dispose()
+        deferTextureDispose(slot.loaded.mapsTexture)
       }
       slot.loaded = decoded
       slot.loading = null
@@ -316,7 +317,7 @@ export function resetHeroCliffKitStateForTest(): void {
     if (s.loaded) {
       s.loaded.faceGeo.dispose()
       s.loaded.wingGeo.dispose()
-      s.loaded.mapsTexture.dispose()
+      deferTextureDispose(s.loaded.mapsTexture)
     }
     s.tier = null
     s.loaded = null

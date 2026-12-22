@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
@@ -124,7 +125,7 @@ export function materials(mobile: boolean) {
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
   }), mobile)
-  return { fur, polished, dispose() { map.dispose(); fur.dispose(); polished.dispose() } }
+  return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }
 
 function section(a: number[], b: number[], c: number[], d: number[], t: number) {
