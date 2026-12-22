@@ -980,7 +980,9 @@ export class SpaceCrabs implements System {
     }
     this.near = batch(CRAB_NEAR, 'space-crabs')
     this.far = batch(CRAB_FAR, 'space-crabs-far')
-    game.scene.add(this.marks.mesh, this.marks.beyond)
+    // `ScorchMarks` already attaches `marks.beyond` as a child of `marks.mesh` via `attachWaterHalf`.
+    // Adding only `marks.mesh` keeps `marks.beyond` parented cleanly so hiding `marks.mesh` hides both.
+    game.scene.add(this.marks.mesh)
 
     this.groundQuery = {
       size: terrain.data?.size ?? terrain.size ?? 2048,
@@ -1032,9 +1034,14 @@ export class SpaceCrabs implements System {
     this.builtEnabled = enabled
     this.near.geometry.instanceCount = 0
     this.far.geometry.instanceCount = 0
+    // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
+    this.ownTime += CRAB_MARK_LIFE_S + 1
+    this.marks.update(this.ownTime)
     if (!data || !enabled) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+      this.memberSeeds = []
+      this.floors = []
       this.near.visible = this.far.visible = false
       return
     }
@@ -1199,11 +1206,19 @@ export class SpaceCrabs implements System {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     for (const u of this.unregisterPrepassSkip) u()
+    this.unregisterPrepassSkip.length = 0
     for (const mesh of [this.near, this.far]) {
       this.game.scene.remove(mesh)
       mesh.geometry.dispose()
     }
     this.marks.dispose()
     this.material.dispose()
+    this.agents = []
+    this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+    this.memberSeeds = []
+    this.floors = []
+    this.vehicleThreats.length = 0
+    this.laserThreats.length = 0
+    this.laserPool.length = 0
   }
 }
