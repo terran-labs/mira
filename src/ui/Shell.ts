@@ -564,11 +564,13 @@ export class Shell implements System {
 
   private readonly shaderCovered: () => boolean
 
+  private readonly coveredClimb: NonNullable<Game['onCoveredClimb']> = (level, job) => this.showCoveredClimb(level, job)
+
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
     // Match tools/gl-error-probe.mjs: covered only while quality work runs behind a mounted veil (#719).
     this.shaderCovered = () => this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil'))
     setShaderCoveredPredicate(this.shaderCovered)
-    game.onCoveredClimb = (level, job) => this.showCoveredClimb(level, job)
+    game.onCoveredClimb = this.coveredClimb
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
@@ -888,9 +890,11 @@ export class Shell implements System {
     watchBottomNotice(this.element, noticeStack, this.abort.signal)
     noticeStack.append(this.element.querySelector('.pause-actions')!)
     // tools/manual-reload.mjs appends its button to <body> on mira:new-build: adopt it here.
-    const adoptBuildNotice = () => { const notice = document.getElementById('mira-build-notice'); if (notice && notice.parentElement !== noticeStack) noticeStack.prepend(notice) }
+    const adoptBuildNotice = () => { if (signal.aborted) return; const notice = document.getElementById('mira-build-notice'); if (notice && notice.parentElement !== noticeStack) noticeStack.prepend(notice) }
     adoptBuildNotice()
-    window.addEventListener('mira:new-build', () => setTimeout(adoptBuildNotice), { signal })
+    let buildNoticeTimer: ReturnType<typeof setTimeout> | undefined
+    window.addEventListener('mira:new-build', () => { clearTimeout(buildNoticeTimer); buildNoticeTimer = setTimeout(adoptBuildNotice) }, { signal })
+    signal.addEventListener('abort', () => clearTimeout(buildNoticeTimer), { once: true })
     this.performancePanel = new PerformancePanel(this.element, () => this.showPanels(), this.game.quality, this.inspector, noticeStack, this.game.profiler)
     // The lobby's settings: Settings above Welcome and Updates in the lower right of the galaxy,
     // the running version in the lower left, and a right-hand card of what acts in the lobby
@@ -986,7 +990,7 @@ export class Shell implements System {
     // it will land, so the sheet holds still.)
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
     // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
-    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, balance: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
+    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, balance: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby', signal }) }, opened: () => this.lobbyWelcome?.opened() })
     const aboutHeading = this.aboutSheet.element.querySelector('h2')!
     bindPortalHeading(aboutHeading, signal, () => {
       openPortal(aboutHeading, signal, {
@@ -1091,7 +1095,7 @@ export class Shell implements System {
     // About and Updates as two tabs in the in-play guide; the lobby gives each its own sheet.
     // The Welcome guide fills the About pane now; its pictures wait until the player shows it.
     const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
-    this.playWelcome = mountWelcome(aboutPane, { where: 'play' })
+    this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
     this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
     if (import.meta.env.DEV) {
@@ -1798,8 +1802,8 @@ export class Shell implements System {
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', forget)
-    document.addEventListener('visibilitychange', forget)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', forget, { signal: this.abort.signal })
+    document.addEventListener('visibilitychange', forget, { signal: this.abort.signal })
     const room = this.sessionNet()?.room ?? this.room
     const address = this.lobbyAddress ?? new LobbyAddress(location, history)
     const url = address.vehicleReloadURL(room, currentPlanet().id)
@@ -3429,9 +3433,11 @@ export class Shell implements System {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
+        if (signal.aborted) return
         stage.style.setProperty('--tilt-y', `${(x * 1.6).toFixed(2)}deg`); stage.style.setProperty('--tilt-x', `${(-y * 1.2).toFixed(2)}deg`)
       })
     }, { signal, passive: true })
+    signal.addEventListener('abort', () => { cancelAnimationFrame(frame); frame = 0 }, { once: true })
   }
   /**
    * Choosing a planet. A different kind becomes the world for everyone in the room, with a
@@ -4261,7 +4267,7 @@ export class Shell implements System {
       queueCentreCard(entries.every(entry => entry.target === banner.element))
     })
     cardResize.observe(banner.element); cardResize.observe(labels)
-    this.abort.signal.addEventListener('abort', () => cardResize.disconnect(), { once: true })
+    this.abort.signal.addEventListener('abort', () => { cancelAnimationFrame(cardFrame); cardFrame = 0; cardResize.disconnect() }, { once: true })
     const measure = (immediate = false) => {
       if (measureFrame && !immediate) return
       const read = () => {
@@ -5956,14 +5962,22 @@ export class Shell implements System {
   }
   dispose(): void {
     clearShaderCoveredPredicate(this.shaderCovered)
+    if (this.game.onCoveredClimb === this.coveredClimb) this.game.onCoveredClimb = undefined
     this.padUnsub?.(); this.padUnsub = undefined
-    this.sessionChatUnsubscribe?.()
+    this.sessionChatUnsubscribe?.(); this.sessionChatUnsubscribe = undefined
     this.pauseFade?.cancel()
+    this.whisper(false)
+    this.biomeEntryPending?.abort(); this.biomeEntryPending = undefined
+    clearTimeout(this.roomNoticeTimer); clearTimeout(this.shotTimer); clearTimeout(this.tipsFade); clearTimeout(this.livePhotoStatusTimer)
+    this.livePhotoSession?.abort(); this.livePhotoSession = undefined
+    if (this.twinChooser?.open) this.closeTwinChooser(false)
+    if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()
+    this.qualityVeil?.remove(); this.qualityVeil = null
     this.skyTooltip?.dispose()
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
