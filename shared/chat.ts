@@ -253,11 +253,15 @@ export function filterName(name: string): string {
  * from whatever clock the caller uses.
  */
 export class ChatBucket {
+  private readonly burst: number
+  private readonly refillS: number
   private tokens: number
   private at: number
-  constructor(private readonly burst: number, private readonly refillS: number, now: number) {
-    this.tokens = burst
-    this.at = now
+  constructor(burst: number, refillS: number, now: number) {
+    this.burst = Number.isFinite(burst) && burst > 0 ? burst : 1
+    this.refillS = Number.isFinite(refillS) && refillS > 0 ? refillS : 1
+    this.tokens = this.burst
+    this.at = Number.isFinite(now) ? now : 0
   }
 
   /** Spend one token if there is one. */
@@ -279,7 +283,6 @@ export class ChatBucket {
     if (!Number.isFinite(this.at)) this.at = now
     const dt = Math.max(0, now - this.at) / 1000
     this.at = now
-    const refillS = Number.isFinite(this.refillS) && this.refillS > 0 ? this.refillS : 1
-    this.tokens = Math.min(this.burst, this.tokens + dt / refillS)
+    this.tokens = Math.min(this.burst, this.tokens + dt / this.refillS)
   }
 }

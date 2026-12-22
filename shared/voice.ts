@@ -53,7 +53,7 @@ const RTPMAP_OPUS = /^a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?$/i
 const BANDWIDTH_AS = /^b=AS:(\d+)$/i
 const FMTP_LINE = /^a=fmtp:(\d+)\s+(.+)$/i
 const MID_PATTERN = /^[A-Za-z0-9_#.-]{1,16}$/
-const ICE_URL_PATTERN = /^(stun|turns?):[^\s]{1,200}$/
+const ICE_URL_PATTERN = /^(stun|turns?):[^\s\u0000-\u001f\u007f]{1,200}$/
 const ICE_PORT53 = /:53(\?|$)/
 
 function boundedText(value: unknown, maxBytes: number): value is string {
@@ -62,7 +62,7 @@ function boundedText(value: unknown, maxBytes: number): value is string {
 
 /** An SDP from a browser: bounded, and shaped like a session description. */
 export function cleanSdp(value: unknown): string | null {
-  return boundedText(value, MAX_VOICE_SDP_BYTES) && SDP_START.test(value) ? value : null
+  return boundedText(value, MAX_VOICE_SDP_BYTES) && !value.includes('\0') && SDP_START.test(value) ? value : null
 }
 
 /**
