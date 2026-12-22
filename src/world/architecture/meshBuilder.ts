@@ -670,9 +670,17 @@ function emitDeck(
           if (!m.acceptSupport(cx, cz, 1.85, colBot, yBot + 0.05)) continue
           m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
           if (lod === 0) {
-            const collarY = localGroundY ? Math.min(yBot - 1.4, localGroundY(cx, cz) - 0.15) : 0
+            const gCenter = localGroundY ? localGroundY(cx, cz) : 0
+            const gMin = localGroundY
+              ? Math.min(gCenter, localGroundY(cx - 1.85, cz), localGroundY(cx + 1.85, cz), localGroundY(cx, cz - 1.85), localGroundY(cx, cz + 1.85))
+              : 0
+            const gMax = localGroundY
+              ? Math.max(gCenter, localGroundY(cx - 1.85, cz), localGroundY(cx + 1.85, cz), localGroundY(cx, cz - 1.85), localGroundY(cx, cz + 1.85))
+              : 0
+            const collarTop = Math.min(yBot - 0.45, gMax + 0.80)
+            const collarBot = Math.min(collarTop - 0.95, gMin - 0.35)
             m.addCylinder('accent', cx, yBot - 1.1, cz, 0.98, 1.55, 1.12, colSides, false)
-            m.addCylinder('trim', cx, collarY, cz, 1.85, 1.42, 0.95, colSides, false)
+            m.addCylinder('trim', cx, collarBot, cz, 1.85, 1.42, Math.max(0.95, collarTop - collarBot), colSides, false)
           }
           if (lod <= 1) m.addTorusRing('glow', cx, yBot - 0.8, cz, 1.15, 0.14, lod === 0 ? 14 : 10, 5)
           break
@@ -1727,7 +1735,12 @@ function emitOnionDome(m: MeshCollector, d: OnionDomeSpec, lod: SpaceBaseLod): v
  * Emit a monumental pointed ogee / horseshoe drive-through arch with rectangular pishtaq frame,
  * recessed turquoise spandrels, procedural girih star rosettes, and suspended twilight lantern (#546).
  */
-function emitOgeeArch(m: MeshCollector, a: OgeeArchSpec, lod: SpaceBaseLod): void {
+function emitOgeeArch(
+  m: MeshCollector,
+  a: OgeeArchSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
   const { x, y, z, yaw, halfSpan, height, depth, frameWidth, pishtaq = true, lantern = true, horseshoe = false } = a
   const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
   const pt = (lx: number, ly: number, lz: number): V3 => [
@@ -1750,8 +1763,11 @@ function emitOgeeArch(m: MeshCollector, a: OgeeArchSpec, lod: SpaceBaseLod): voi
 
   for (const side of [-1, 1]) {
     const pierCenterX = side * (halfSpan + frameWidth * 0.5)
-    const [px, py, pz] = pt(pierCenterX, (springY - 1.5) * 0.5, 0)
-    m.addBox('shell', px, py, pz, frameWidth * 0.5, (springY + 1.5) * 0.5, halfD, yaw, true)
+    const [fx, , fz] = pt(pierCenterX, 0, 0)
+    const pierBot = y <= 1.5 ? footingBottomY(fx, fz, y - 1.5, localGroundY) : y - 1.5
+    const pierTop = y + springY
+    const pierH = Math.max(0.2, pierTop - pierBot)
+    m.addBox('shell', fx, pierBot + pierH * 0.5, fz, frameWidth * 0.5, pierH * 0.5, halfD, yaw, true)
     if (lod <= 1) {
       for (const faceZ of [-1, 1]) {
         const [cx, , cz] = pt(side * (halfSpan + 0.18), 0, faceZ * (halfD + 0.12))
@@ -2061,7 +2077,7 @@ function emitBasePrimitives(
       case 'spire': emitSpire(m, prim, lod, localGroundY); break
       case 'arch': emitSweepingArch(m, prim, lod, localGroundY); break
       case 'onion-dome': emitOnionDome(m, prim, lod); break
-      case 'ogee-arch': emitOgeeArch(m, prim, lod); break
+      case 'ogee-arch': emitOgeeArch(m, prim, lod, localGroundY); break
       case 'minaret': emitMinaret(m, prim, lod, localGroundY); break
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
