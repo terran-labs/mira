@@ -542,7 +542,7 @@ export class SpaceBaseSystem implements System {
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
-    if (this.entries.length === 0) return
+    if (this.entries.length === 0 || !Number.isFinite(px + pz)) return
     const moved = !(Math.abs(px - this.syncX) < BASE_SYNC_STEP && Math.abs(pz - this.syncZ) < BASE_SYNC_STEP)
     if (!this.streamColliders) {
       if (!moved) return
@@ -801,7 +801,7 @@ export class SpaceBaseSystem implements System {
 
   update(dt: number): void {
     if (this.entries.length === 0) return
-    this.clock.value += dt
+    if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     this.place()
   }
 

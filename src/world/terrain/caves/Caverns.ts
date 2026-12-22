@@ -25,6 +25,7 @@ import { registerPrePassSkip } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
+import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
@@ -1085,7 +1086,7 @@ export class Caverns implements System {
 
   /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
-    if (!this.entries.length) return
+    if (!this.entries.length || !Number.isFinite(px + pz)) return
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
     const moved = !(sdx * sdx + sdz * sdz < 36)
     const moverCount = movers?.length ?? 0
@@ -1490,7 +1491,7 @@ export class Caverns implements System {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
     if (this.pendingFar.length > 0) this.flushPendingFar()
-    if (dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
+    if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
       this.caveRock.clock.value += dt
     }
     this.place()
@@ -1511,17 +1512,24 @@ export class Caverns implements System {
    *    eases toward it, so a step never shows.
    */
   setSun(dir: { x: number; y: number; z: number }): void {
-    if (caveBounce.value <= 0 || !this.entries.length) return
+    if (caveBounce.value <= 0 || !this.entries.length || !Number.isFinite(dir.x + dir.y + dir.z)) return
     const now = performance.now()
     const dt = Number.isFinite(this.lastSunMs) ? Math.min(0.25, (now - this.lastSunMs) / 1000) : 0
     this.lastSunMs = now
     const cam = this.camera?.position
+    const camValid = Boolean(cam && Number.isFinite(cam.x + cam.z))
+    const size = this.sampler.data.size
     const n = this.entries.length
     for (let k = 0; k < n; k++) {
       const entry = this.entries[(this.sunCursor + k) % n]
       if (isSubmergedCavern(entry.placement)) continue
       const sun = entry.sun
-      const near = !cam || (cam.x - entry.colX) ** 2 + (cam.z - entry.colZ) ** 2 < SUN_NEAR * SUN_NEAR
+      let near = true
+      if (camValid) {
+        const dx = size > 0 ? wrapDelta(cam!.x, entry.placement.centreX, size) : entry.placement.centreX - cam!.x
+        const dz = size > 0 ? wrapDelta(cam!.z, entry.placement.centreZ, size) : entry.placement.centreZ - cam!.z
+        near = dx * dx + dz * dz < SUN_NEAR * SUN_NEAR
+      }
       if (!near || dir.x * sun.x + dir.y * sun.y + dir.z * sun.z > SUN_STEP_COS) continue
       sun.x = dir.x; sun.y = dir.y; sun.z = dir.z
       sun.target = cavernSunShare(this.sampler.data, entry.placement, dir)

@@ -181,6 +181,7 @@ const _l = { s: 0, t: 0 }
  * Callers handle world wrap before this.
  */
 export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, nativeTerrainY?: number): number {
+  if (!Number.isFinite(x + y + z) || (nativeTerrainY !== undefined && !Number.isFinite(nativeTerrainY))) return 0
   const dx = x - g.x, dz = z - g.z
   _l.s = dx * g.dirX + dz * g.dirZ
   _l.t = -dx * g.dirZ + dz * g.dirX

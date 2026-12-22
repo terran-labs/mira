@@ -34,6 +34,7 @@ const local = { lx: 0, lz: 0 }
  * the point's height (a wheel's contact, a footstep); a point on the hill above the hood is outside.
  */
 export function insideSpringHood(c: SpringCavePlacement, x: number, y: number, z: number, size: number): boolean {
+  if (!Number.isFinite(x + y + z)) return false
   const r = c.clearRadius
   const dxw = size > 0 ? wrapDelta(x, c.x, size) : c.x - x
   const dzw = size > 0 ? wrapDelta(z, c.z, size) : c.z - z
@@ -50,6 +51,7 @@ export function insideSpringHood(c: SpringCavePlacement, x: number, y: number, z
  * under a spring hood's vault. The question tyre marks, sound, grip, impacts and dust ask (#724, #725).
  */
 export function insideEnclosureAt(data: TerrainData, x: number, y: number, z: number): boolean {
+  if (!Number.isFinite(x + y + z)) return false
   if (data.caverns && data.caverns.length && nearCavern(data, x, z, 0, y)) return true
   const hoods = data.caves
   if (!hoods || hoods.length === 0) return false
@@ -64,6 +66,7 @@ export function insideEnclosureAt(data: TerrainData, x: number, y: number, z: nu
  * so no plant grows on a cave floor or through a hood's mouth.
  */
 export function nearEnclosurePlan(data: TerrainData, x: number, z: number, margin: number, groundY?: number, hoodMargin = HOOD_SCATTER_MARGIN): boolean {
+  if (!Number.isFinite(x + z + margin + hoodMargin) || (groundY !== undefined && !Number.isFinite(groundY))) return false
   if (data.caverns && data.caverns.length && nearCavern(data, x, z, margin)) return true
   const hoods = data.caves
   if (!hoods || hoods.length === 0) return false

@@ -673,6 +673,7 @@ const CAVITY_WALL_ROCK_TOL = 0.85
  * answer).
  */
 export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number): Support {
+  if (!Number.isFinite(x + y + z)) return { y: Number.isFinite(h) ? h : 0, kind: 'exterior' }
   const state = states.get(data)
   if (!state) return { y: h, kind: 'exterior' }
   const tol = 0.5
