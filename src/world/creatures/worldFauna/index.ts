@@ -559,6 +559,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const MAX_POOLED_CREATURE_SHIELDS = 2
   const shieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
   shieldPool[0].resetForPool()
+  let disposed = false
+  let shieldWarmPending = false
   const acquireCreatureShield = (): CreatureShieldVisual => {
     const recycled = shieldPool.pop()
     if (recycled) {
@@ -577,12 +579,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   // The animals' pipelines are built under the loading cover, not when one walks into view.
   const warmWildlifeMeshes = function* (): Iterable<THREE.Mesh> {
+    if (disposed) return
     yield* batch.warmMeshes(camera)
     if (herd.length > 0) yield herd[0].shade
     for (const ripple of ripples) yield ripple
     const warmShield = shieldPool[0]
     if (warmShield) {
       warmShield.prepareForWarm(camera)
+      shieldWarmPending = true
       yield warmShield.mesh
     }
   }
@@ -646,7 +650,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // calm inside an automatic temporary planetary Zorb force field that absorbs the shot.
   const SHOT_GONE = 18, SHOT_NEAR = 3
   const unhear = onDisturbance((x,y,z,radius,_source,kind) => {
-    if (kind !== DISTURBANCE_LASER || game.isPaused) return
+    if (disposed || kind !== DISTURBANCE_LASER || game.isPaused) return
     for (const actor of actors) {
       if (!actor.swimmer || !actor.root.visible) continue
       const p = actor.root.position
@@ -681,6 +685,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   let selfReady = false
   function update(seconds: number) {
+    if (disposed) return
+    // Park any pooled shield staged on `scene` by `warmWildlifeMeshes()` once covered precompile ends.
+    if (shieldWarmPending) {
+      shieldWarmPending = false
+      for (const pooled of shieldPool) pooled.resetForPool()
+    }
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     const paused = Boolean(game.isPaused)
@@ -1110,23 +1120,33 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
   })
   function dispose() {
+    if (disposed) return
+    disposed = true
+    shieldWarmPending = false
     unregisterMarks()
     unregisterWildlife()
     group.removeFromParent()
     if (warming) game.remove(warmUp)
     batch.dispose()
     unhear()
+    calm.clear()
+    shieldVehicleCooldowns.clear()
     for (const r of ripples) unregisterAcrossWater(r)
     for (const deer of herd) {
       unregisterAcrossWater(deer.shade)
       for (const patch of deer.hooves) unregisterAcrossWater(patch)
       deer.shieldVisual?.dispose()
+      deer.shieldVisual = undefined
     }
     for (const animal of small) {
       unregisterAcrossWater(animal.shade)
       animal.shieldVisual?.dispose()
+      animal.shieldVisual = undefined
     }
-    for (const actor of actors) actor.shieldVisual?.dispose()
+    for (const actor of actors) {
+      actor.shieldVisual?.dispose()
+      actor.shieldVisual = undefined
+    }
     for (const pooled of shieldPool) pooled.dispose()
     shieldPool.length = 0
     retire(group)
