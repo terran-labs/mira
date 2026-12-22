@@ -648,6 +648,8 @@ export class Game {
     this.pendingPhysicsMs = 0
     this.framePacer.reset()
     this.accumulator = 0
+    const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { lastTime?: number } } })._nodes?.nodeFrame
+    if (clock && clock.lastTime !== undefined) clock.lastTime = performance.now()
     if (resetRenderHistory) this.postChain?.invalidateHistory?.()
     this.renderer.setAnimationLoop(this.frameBound)
   }
@@ -777,11 +779,39 @@ export class Game {
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
       for (const system of this.systems) system.prepareWorldCapture?.()
       // pause() stops Three's animation bookkeeping too. Invalidate per-frame
-      // pass caches without advancing shader time, physics or the camera.
-      const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
-      for (let i = 0; i < draws; i++) {
-        if (this.paused && clock) clock.frameId++
-        this.drawPresentedWorld(16)
+      // pass caches without advancing shader time, physics or the camera (#796).
+      type NodeFrameClock = { frameId: number; time?: number; deltaTime?: number; lastTime?: number; update?: () => void }
+      const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: NodeFrameClock } })._nodes?.nodeFrame
+      const freezeClock = Boolean(this.paused && clock)
+      const savedTime = freezeClock ? clock!.time : undefined
+      const savedDelta = freezeClock ? clock!.deltaTime : undefined
+      const savedUpdate = freezeClock ? clock!.update : undefined
+      if (freezeClock && clock) {
+        clock.update = () => {
+          clock.frameId++
+          clock.deltaTime = 0
+          clock.lastTime = performance.now()
+          if (savedTime !== undefined) clock.time = savedTime
+        }
+      }
+      try {
+        for (let i = 0; i < draws; i++) {
+          if (this.paused && clock) clock.frameId++
+          this.drawPresentedWorld(16)
+        }
+      } finally {
+        if (this.paused) {
+          // Three's render()/compute() unconditionally calls _animation.start(), which would leave
+          // a 60 Hz rAF ticking nodeFrame.update() throughout pause and Ultra Shot (#796).
+          ;(this.renderer as unknown as { _animation?: { stop?: () => void } })._animation?.stop?.()
+        }
+        if (freezeClock && clock) {
+          if (savedUpdate !== undefined) clock.update = savedUpdate
+          else delete clock.update
+          if (savedTime !== undefined) clock.time = savedTime
+          if (savedDelta !== undefined) clock.deltaTime = savedDelta
+          clock.lastTime = performance.now()
+        }
       }
       drawn = true
     })

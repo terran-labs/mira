@@ -7,7 +7,7 @@
  *     whale sharks) stays strictly frozen (0.000 m displacement) while paused or across
  *     Ultra Shot multi-frame redraws, even as wall-clock `dayNow()` / `roomTime()` advances.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { texture } from 'three/tsl'
 import { params } from '../../shared/params'
@@ -31,7 +31,7 @@ import { SpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
 import { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
 import { WhaleSharkClock } from '../../src/world/water/whaleSharks/pose'
 import { planWorldWhaleSharks, whaleSharkOptions } from '../../src/world/water/whaleSharks/world'
-import type { Game } from '../../src/core/Game'
+import { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
 const savedParams = params.snapshot('all')
@@ -136,9 +136,10 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
     camera.position.set(0, 2, 0)
     const fakeGame = { scene, camera, isPaused: false } as unknown as Game
     const flatLand = (x: number, z: number) => (Math.hypot(x - 18, z - 18) < 10 ? -2 : 0.6)
-    const flatWater = () => 0
+    // Live water waves advance on wall-clock time; paused redraws must not bob aquatic wildlife.
+    const liveWaveWater = () => 0.08 * Math.sin(wallClock * 2.5)
 
-    const fauna = createAlpineFauna(fakeGame, flatLand, flatWater)
+    const fauna = createAlpineFauna(fakeGame, flatLand, liveWaveWater)
     try {
       // Advance live frames so every animal is initialized and actively moving along its round.
       for (let i = 1; i <= 30; i++) {
@@ -151,7 +152,8 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
       const names = [
         'Mule deer doe', 'Spotted fawn', 'Mule deer buck',
         'Cottontail', 'Young cottontail', 'Chipmunk', 'Beaver on the bank',
-        'Swimming beaver',
+        'Swimming beaver', 'River otter', 'Young river otter',
+        'Painted pond turtle', 'Pond turtle', 'Common loon',
       ]
       const snapshot = () => names.map((name) => {
         const obj = wildlife.getObjectByName(name)
@@ -170,11 +172,11 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
       const present = before.filter(Boolean)
       expect(present.length).toBeGreaterThanOrEqual(7)
 
-      // Simulate 6 Ultra Shot warmup / settle / restore redraws over 12 wall-clock seconds,
-      // with Ultra Shot raising faunaRange and paused photo framing shifting the camera.
+      // Simulate 6 Ultra Shot warmup / settle / restore redraws over 10 wall-clock seconds,
+      // with Ultra Shot raising faunaRange and live water waves advancing on wall-clock time.
       params.set(faunaRange.def.id, 1.5)
       for (let frame = 0; frame < 6; frame++) {
-        wallClock += 2.0
+        wallClock += 1.5
         camera.position.set(frame * 0.5, 2.2, frame * 0.3)
         // Both frozen-time (dt=0, real Game.ultrashot behavior) and paused non-zero time must stay frozen.
         fauna.update(3.0)
@@ -188,9 +190,73 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
         expect(dist, `${a.name} moved ${dist.toFixed(6)} m while paused`).toBe(0)
         expect(b.ry, `${a.name} rotated while paused`).toBe(a.ry)
       }
+
+      // Unpausing after a 9-second pause catches up smoothly instead of teleporting in one frame.
+      ;(fakeGame as { isPaused: boolean }).isPaused = false
+      params.set(faunaRange.def.id, 1)
+      wallClock += 0.016
+      fauna.update(3.016)
+      const resumed = snapshot()
+      for (let i = 0; i < names.length; i++) {
+        const a = after[i], b = resumed[i]
+        if (!a || !b) continue
+        const dist = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+        expect(dist, `${a.name} jumped ${dist.toFixed(3)} m on first resumed frame`).toBeLessThan(0.5)
+      }
     } finally {
       fauna.dispose()
     }
+  })
+
+  it('freezes Three.js nodeFrame shader time during paused capture redraws and resets lastTime on resume', () => {
+    const nodeFrame = {
+      frameId: 10,
+      time: 42.5,
+      deltaTime: 0.016,
+      lastTime: performance.now() - 5000,
+      update() {
+        this.frameId++
+        const now = performance.now()
+        this.deltaTime = (now - this.lastTime) / 1000
+        this.lastTime = now
+        this.time += this.deltaTime
+      },
+    }
+    const animStop = vi.fn()
+    const renderer = {
+      _nodes: { nodeFrame },
+      _animation: { stop: animStop },
+      render: vi.fn(() => { nodeFrame.update() }),
+      setAnimationLoop: vi.fn(),
+    }
+    const fakeGame = Object.assign(Object.create(Game.prototype), {
+      paused: true,
+      started: true,
+      canvas: { style: { visibility: '' }, width: 1280, height: 720 },
+      systems: [],
+      renderer,
+      scene: new T.Scene(),
+      camera: new T.PerspectiveCamera(),
+      postChain: null,
+      framePacer: { reset: vi.fn() },
+      frameBound: () => {},
+    }) as unknown as {
+      drawWorldCapture(draws: number): boolean
+      resume(): void
+    }
+
+    const frameBefore = nodeFrame.frameId
+    expect(fakeGame.drawWorldCapture(4)).toBe(true)
+    expect(renderer.render).toHaveBeenCalledTimes(4)
+    expect(animStop).toHaveBeenCalledOnce()
+    expect(nodeFrame.frameId).toBeGreaterThan(frameBefore)
+    expect(nodeFrame.time).toBe(42.5)
+    expect(nodeFrame.deltaTime).toBe(0.016)
+
+    // Resume resets nodeFrame.lastTime so the next live render does not inject paused wall time.
+    nodeFrame.lastTime = performance.now() - 8000
+    fakeGame.resume()
+    expect(performance.now() - nodeFrame.lastTime).toBeLessThan(200)
   })
 
   it('freezes SpaceCrabs and WhaleSharks completely when paused or stepped with zero dt', () => {

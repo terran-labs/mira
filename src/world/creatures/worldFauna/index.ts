@@ -207,6 +207,8 @@ interface Actor extends Watcher, Shielded {
   wildlifeBuffer: number
   /** Zero-allocation fallback anchor when the camera is outside visual range. */
   fallbackPos?: { x: number; y: number; z: number }
+  /** True once `animate` has placed this actor at a live `shown` pose (#796). */
+  posed?: boolean
 }
 
 export interface WorldFaunaHandle {
@@ -716,7 +718,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const close = faunaDetail.value >= 1
     if (!frozen) {
       const room = dayNow()
-      if (!initialized || !(Math.abs(room-shown) < 6) || !(dt > 0 && dt < .6)) shown = room
+      // Match WhaleSharkClock.SNAP_GAP (20 s) so resuming after a pause or Ultra Shot catches up
+      // smoothly instead of teleporting wildlife forward on the first unpaused frame (#796).
+      if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
     }
     // Offline, in the lab and in tests there is nobody but the camera.
@@ -946,34 +950,41 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
       const distance = eye.distanceToSquared(root.position)
-      root.visible = distance < (range*reach)**2
+      const inRange = distance < (range*reach)**2
+      // While frozen (paused / Ultra Shot), never pop an unposed culled actor into frame at a
+      // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
+      // through surface(x, z) and would bob aquatic wildlife between capture frames (#796).
+      if (frozen) {
+        root.visible = Boolean(actor.posed) && inRange
+        root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
+        continue
+      }
+      root.visible = inRange
       root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
-        if (!frozen) actor.quietSince = undefined
+        actor.quietSince = undefined
         if (!actor.swimmer) continue
       }
       // Stay a respectful distance. Passing at speed or closing right in
       // earns no attention. Each visit ends in a long stretch of ordinary life.
       const crowded = distance < 2.5*2.5
-      const curiosity = frozen ? attentionAt(actor,simTime) : attention(actor,simTime,gentle,distance,radius,phase)
+      const curiosity = attention(actor,simTime,gentle,distance,radius,phase)
       let depth = 0
       if (actor.swimmer) {
-        if (!frozen) {
-          if (crowded) {
-            actor.crowdedSince ??= simTime
-            if (simTime-actor.crowdedSince > .75) actor.dive ??= simTime
-          } else actor.crowdedSince = undefined
-          // A shot landed beside it: it goes under as calmly as it does when crowded, and stays
-          // under while the shots keep coming.
-          if (actor.shotUntil != null) {
-            if (simTime < actor.shotUntil) actor.dive ??= simTime
-            else actor.shotUntil = undefined
-          }
-          if (actor.dive != null) {
-            if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
-            else if (actor.shotUntil != null) actor.resume = undefined
-            else actor.resume ??= Math.max(actor.dive+12,simTime+3)
-          }
+        if (crowded) {
+          actor.crowdedSince ??= simTime
+          if (simTime-actor.crowdedSince > .75) actor.dive ??= simTime
+        } else actor.crowdedSince = undefined
+        // A shot landed beside it: it goes under as calmly as it does when crowded, and stays
+        // under while the shots keep coming.
+        if (actor.shotUntil != null) {
+          if (simTime < actor.shotUntil) actor.dive ??= simTime
+          else actor.shotUntil = undefined
+        }
+        if (actor.dive != null) {
+          if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
+          else if (actor.shotUntil != null) actor.resume = undefined
+          else actor.resume ??= Math.max(actor.dive+12,simTime+3)
         }
         if (actor.dive != null) {
           // Not afraid, just disappointed: it sinks out of sight over a few calm seconds and
@@ -981,13 +992,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           depth = THREE.MathUtils.smoothstep(simTime-actor.dive,0,3.5)
           if (actor.resume != null) {
             depth *= 1-THREE.MathUtils.smoothstep(simTime-actor.resume,0,4)
-            if (!frozen && simTime>=actor.resume+4) actor.resume = actor.dive = undefined
+            if (simTime>=actor.resume+4) actor.resume = actor.dive = undefined
           }
         }
       }
       const direction = Math.atan2(root.position.z-gazeEye.z,gazeEye.x-root.position.x)-root.rotation.y
       const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
+      actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
       // contacting them on the surface or a basking log still gets bounced off a tight shield.
