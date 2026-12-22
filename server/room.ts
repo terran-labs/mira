@@ -199,7 +199,7 @@ export interface RoomSnapshot {
    * places. `at` is server ms when the entry was written. `state` carries the last binary
    * vehicle state in base64 so newcomers still see parked players after eviction.
    */
-  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord }[]
+  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord; alpineRelief4?: true; terrainRevision?: number }[]
   race?: { state: RaceState | null; deadline: number; cooldownUntil: number; lastId: string }
 }
 
@@ -730,7 +730,7 @@ export class Room {
     if (!this.budget(player, 'json')) return
     switch (msg.type) {
       case 'ping':
-        if (typeof msg.t === 'number') this.sendTo(peer, { type: 'pong', t: msg.t, serverTime: this.now() / 1000 })
+        if (typeof msg.t === 'number' && Number.isFinite(msg.t)) this.sendTo(peer, { type: 'pong', t: msg.t, serverTime: this.now() / 1000 })
         break
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
@@ -1108,6 +1108,8 @@ export class Room {
       token: p.token!, info: { ...p.info }, at: p.heldUntil ? p.heldUntil - REJOIN_GRACE * 1000 : at, ...(this.isPaused(p) ? { paused: true } : {}),
       ...(p.lastState ? { state: toBase64(encodeStored(p)) } : {}),
       ...(p.session ? { session: sessionSnapshot(p.session, p.droppedAt ?? at) } : {}),
+      ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
+      ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
     }))
   }
 
@@ -1197,6 +1199,16 @@ export class Room {
     return p?.lastState ? toBase64(encodeStored(p)) : undefined
   }
 
+  /** Client world-generation capabilities for hibernation recovery (adopt). */
+  capabilitiesOf(peer: Peer): { alpineRelief4?: true; terrainRevision?: number } {
+    const p = this.players.get(peer)
+    if (!p) return {}
+    return {
+      ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
+      ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
+    }
+  }
+
   restore(s: RoomSnapshot): void {
     this.establishedWorld = true
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
@@ -1204,15 +1216,19 @@ export class Room {
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) {
       const botId = Number(id)
-      if (isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && traits && typeof traits === 'object') this.botTraits.set(botId, traits)
+      if (Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && traits && typeof traits === 'object') {
+        const cleaned = cleanTraits(traits)
+        if (Object.keys(cleaned).length) this.botTraits.set(botId, cleaned)
+      }
     }
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
       const botId = Number(id), kind = cleanBotKind(rawKind)
-      if (isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
+      if (Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
     }
-    for (const id in s.params) {
-      const v = this.validateParam(id, s.params[id])
-      if (v !== null) this.values.set(id, v)
+    if (s.params && typeof s.params === 'object') {
+      for (const id in s.params) {
+        if (Object.hasOwn(s.params, id)) this.storeParam(id, s.params[id])
+      }
     }
     // Older public rooms persisted the generic reset, sometimes with the default look omitted.
     // Preserve other saved worlds, including a host's deliberate edits.
@@ -1260,6 +1276,8 @@ export class Room {
         })
         player.token = entry.token
         player.joinedAt = 0
+        if (entry.alpineRelief4 === true) player.alpineRelief4 = true
+        player.terrainRevision = cleanRevision(entry.terrainRevision)
         if (entry.paused === true) player.pausedBefore = true
         const restoredState = typeof entry.state === 'string' ? decodeStoredBase64(entry.state, entry.info.id) : null
         if (restoredState) {
@@ -1290,7 +1308,8 @@ export class Room {
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
-    wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null): void {
+    wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1304,6 +1323,8 @@ export class Room {
       this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       held.page = isToken(page) ? page : null
+      if (caps?.alpineRelief4) held.alpineRelief4 = true
+      if (caps?.terrainRevision !== undefined) held.terrainRevision = cleanRevision(caps.terrainRevision)
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
         held.lastState = adoptedState
@@ -1324,6 +1345,8 @@ export class Room {
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
+    if (caps?.alpineRelief4) player.alpineRelief4 = true
+    if (caps?.terrainRevision !== undefined) player.terrainRevision = cleanRevision(caps.terrainRevision)
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.page = isToken(page) ? page : null
@@ -1728,7 +1751,7 @@ export class Room {
 
   /** The host says which vehicle a bot is. Guests are told when it changes for a bot they see. */
   private onBotKind(sender: Player, id: unknown, kind: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
     if (!clean || clean === 'rey' || this.botKinds.get(id) === clean) return
     this.botKinds.set(id, clean)
@@ -1745,7 +1768,7 @@ export class Room {
    * makes it again, with a join). BOT_EXPIRY_MS stays the fallback for a host that vanishes.
    */
   private onBotLeave(sender: Player, id: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id)) return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id)) return
     const bot = this.bots.get(id)
     if (!bot) return
     this.removeBot(id, bot)
@@ -1821,7 +1844,7 @@ export class Room {
     if (botId !== undefined) {
       // Only the host simulates bots, so only the host may speak for one, and only while
       // it is here and the room has bot chatter on. Refusals are silent: the host paces itself.
-      if (player.info.id !== this.host || player.heldUntil || typeof botId !== 'number' || !isBotId(botId)) return
+      if (player.info.id !== this.host || player.heldUntil || typeof botId !== 'number' || !Number.isInteger(botId) || !isBotId(botId)) return
       const bot = this.bots.get(botId)
       if (!bot || bot.info.muted || !this.paramBool(botChatter.def)) return
       const text = cleanChatText(raw)
@@ -2294,7 +2317,7 @@ export class Room {
 
   /** Validate and relay a player's Portal Gun update (#37); strictly 1 A/B pair per connected player. */
   private onPortal(peer: Peer, player: Player, raw: PortalWire): void {
-    if (!raw || typeof raw !== 'object') return
+    if (!raw || typeof raw !== 'object' || player.heldUntil) return
     if (raw.slot === 'clear') {
       this.clearPortals(player, true, peer)
       return
@@ -2312,6 +2335,8 @@ export class Room {
     if (!(nLen >= 0.5 && nLen <= 1.5) || !(uLen >= 0.5 && uLen <= 1.5)) return
     const n: [number, number, number] = [raw.n[0] / nLen, raw.n[1] / nLen, raw.n[2] / nLen]
     const up: [number, number, number] = [raw.up[0] / uLen, raw.up[1] / uLen, raw.up[2] / uLen]
+    // Reject degenerate collinear frames where cross(up, n) collapses to zero on receivers.
+    if (Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) > 0.99) return
     const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
     const entry: PortalEntryWire = { from: player.info.id, slot: raw.slot, p, n, up }
     player.portals[raw.slot] = entry
@@ -2821,7 +2846,7 @@ export class Room {
   /** The host's own values for a bot's personality, as it announces the bot (each 0..1). */
   private readonly botBase = new Map<number, BotTraits>()
   private onBotBase(sender: Player, id: unknown, raw: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS || !raw || typeof raw !== 'object') return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS || !raw || typeof raw !== 'object') return
     this.botBase.set(id, cleanTraits(raw))
     this.refreshBotTraits(id)
   }
@@ -2854,7 +2879,7 @@ export class Room {
   }
 
   private onBotKindChange(actor: Player, botId: unknown, rawKind: unknown): void {
-    const bot = typeof botId === 'number' && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS ? this.bots.get(botId) : undefined
+    const bot = typeof botId === 'number' && Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS ? this.bots.get(botId) : undefined
     if (!bot || !botManagement(actor.info.id === this.host).ok) return
     const clean = cleanBotKind(rawKind)
     if (!clean) return
@@ -3042,8 +3067,21 @@ export class Room {
    */
   private tickHost(now: number): void {
     const host = this.host ? this.byId(this.host) : undefined
-    const st = host?.lastState
-    if (!host || !st || host.heldUntil || host.info.bot) { this.hostPausedSince = 0; return }
+    if (!host) {
+      this.hostPausedSince = 0
+      // Recover an orphaned host after hibernation/eviction when surviving players are present.
+      if (this.players.size === 0) return
+      const next = this.nextHost(now)
+      if (!next) return
+      const from = this.host
+      this.host = next.info.id
+      this.cancelRace('Host disconnected')
+      this.clearBots()
+      this.broadcastGame('host', next.info.id, undefined, { ...(from ? { from } : {}), reason: 'left' })
+      return
+    }
+    const st = host.lastState
+    if (!st || host.heldUntil || host.info.bot) { this.hostPausedSince = 0; return }
     // Paused: from the first paused state seen, so heartbeats arriving paused do not restart
     // the clock. Otherwise silence: from the last state, the connection's start, or this room
     // object's start (after a wake from hibernation nobody's last state is known yet).
@@ -3071,8 +3109,20 @@ export class Room {
 
   /** In tag, pass "it" on from a holder who has been away too long; see IT_ABSENT_MS. */
   private tickTag(now: number): void {
-    const holder = this.mode === MODE_TAG && this.it ? this.byId(this.it) : undefined
-    if (!holder || holder.info.bot || this.isActive(holder, now)) {
+    if (this.mode !== MODE_TAG) {
+      this.itAwaySince = 0
+      return
+    }
+    const holder = this.it ? this.byId(this.it) : undefined
+    if (!holder) {
+      this.itAwaySince = 0
+      // Recover an orphaned "it" role after hibernation/eviction when surviving players are present.
+      if (this.players.size === 0) return
+      const nextIt = this.nextItHolder(now)
+      if (nextIt) this.setIt(nextIt, 'leave')
+      return
+    }
+    if (holder.info.bot || this.isActive(holder, now)) {
       this.itAwaySince = 0
       return
     }
