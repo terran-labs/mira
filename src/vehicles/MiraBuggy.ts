@@ -31,6 +31,7 @@ import {
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
 import { gripAt } from './surfaceGrip'
+import { unwindFollow, type FollowUnwindInput, type FollowUnwindOut } from './buggyCounterSteer'
 import type { BuggySkin } from './skins/BuggySkin'
 import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
@@ -522,6 +523,8 @@ const BLOW_GAP = 0.12
 const FOLLOW_DEAD = 3
 /** Furthest (degrees) the front wheels swing to follow it. */
 const FOLLOW_MAX = 45
+const FOLLOW_UNWIND_IN: FollowUnwindInput = { target: 0, travel: 0, lastTravel: 0, prevRate: 0, dt: 0, tau: 0, held: 0, follow: 0, dead: 0, max: 0, handbrake: false }
+const FOLLOW_UNWIND_OUT: FollowUnwindOut = { target: 0, tau: 0, rate: 0 }
 /** Speeds (m/s) over which the counter-steer and stability assists come in. */
 const ASSIST_SPEED_MIN = 10
 const ASSIST_SPEED_FULL = 20
@@ -701,6 +704,9 @@ export class MiraBuggy extends Vehicle {
   readonly podRock: number[]
   /** The counter-steer assist's front-wheel swing, degrees, smoothed (buggy.followSmoothing). */
   private followPast = 0
+  /** Previous step's front-axle travel angle (deg) and smoothed closing rate (deg/s) for lead-and-unwind counter-steer (#4). */
+  private lastFollowTravel = 0
+  private followTravelRate = 0
   /** Next-gen tyres: sliding flag and brush wind up (wheel frame, Unity x lateral, z forward). */
   readonly sliding: boolean[]
   private readonly windX: number[]
@@ -1312,20 +1318,47 @@ export class MiraBuggy extends Vehicle {
       const groundShare = Math.max(rawGroundShare, rawGroundShare + (this.peakGroundShare - rawGroundShare) * holdFrac * roughAssist)
       const baseFollow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel * groundShare
       let target = 0
-      if (baseFollow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
-        const travel = Math.atan2(-(vl.x - this.hubZ * yawRate), vl.z) * DEG
+      let followTravel = 0
+      let effFollow = 0
+      const isBuggyChassis = this.chassis === BUGGY_CHASSIS
+      // Keep counter-steer alive smoothly down to low forward speed (0.5 m/s) during deep slides
+      // instead of dropping abruptly to 0 at vl.z = 5 m/s while the vehicle still slides fast (#4).
+      const minFollowFwd = isBuggyChassis ? 0.5 : ASSIST_SPEED_MIN * 0.5
+      if (baseFollow > 0 && vl.z > minFollowFwd) {
+        const fwdFade = isBuggyChassis ? Math.min(1, (vl.z - 0.5) / 2.5) : 1
+        const travel = Math.atan2(-(vl.x - this.hubZ * yawRate), Math.max(vl.z, 1)) * DEG
         // When a rough-ground bump kicks the tail past 12 deg while holding turn lock (never during
         // Shift handbrake), ease steer override so counter-steer catches the slide on 1-2 wheels (#4).
         if (roughAssist > 0 && !this.handbrake && override > 0 && Math.abs(travel) > 12) {
           const excess = Math.min(1, (Math.abs(travel) - 12) / 18)
           override *= 1 - 0.65 * excess * roughAssist
         }
-        const follow = baseFollow * (1 - override)
+        const follow = baseFollow * fwdFade * (1 - override)
         if (follow > 0) {
           target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
         }
+        followTravel = travel
+        effFollow = follow
       }
-      const tau = buggyFollowSmoothing.value
+      let tau = buggyFollowSmoothing.value
+      if (isBuggyChassis) {
+        FOLLOW_UNWIND_IN.target = target
+        FOLLOW_UNWIND_IN.travel = followTravel
+        FOLLOW_UNWIND_IN.lastTravel = this.lastFollowTravel
+        FOLLOW_UNWIND_IN.prevRate = this.followTravelRate
+        FOLLOW_UNWIND_IN.dt = dt
+        FOLLOW_UNWIND_IN.tau = tau
+        FOLLOW_UNWIND_IN.held = this.followPast
+        FOLLOW_UNWIND_IN.follow = effFollow
+        FOLLOW_UNWIND_IN.dead = FOLLOW_DEAD
+        FOLLOW_UNWIND_IN.max = Math.min(FOLLOW_MAX, buggyFollowMax.value)
+        FOLLOW_UNWIND_IN.handbrake = this.handbrake
+        const unwound = unwindFollow(FOLLOW_UNWIND_IN, FOLLOW_UNWIND_OUT)
+        target = unwound.target
+        tau = unwound.tau
+        this.followTravelRate = unwound.rate
+      }
+      this.lastFollowTravel = followTravel
       let followAlpha = 1
       if (tau > 0) {
         if (dt !== this.lastFollowDt || tau !== this.lastFollowTau) {
@@ -1479,6 +1512,16 @@ export class MiraBuggy extends Vehicle {
       ? (Math.tan(this.steerFront) - Math.tan(this.steerRear)) / (2 * this.hubZ)
       : 0
     const serviceBrakeMoving = this.serviceBrake && horizSpeedSq > HOLD_SPEED * HOLD_SPEED
+    // Body broadside angle for axle-symmetric broadside grip reduction (#4): when the chassis is
+    // sliding past SIDE_ANGLE_GRIP (40 deg) and the front wheels counter-steer into the slide,
+    // keeping front tyres at 100% grip while rear tyres drop to 50% (or 13% after a landing hop)
+    // inverts yaw balance and torque-spins the Buggy into an upright 180.
+    const bodyHorizSq = vl.x * vl.x + vl.z * vl.z
+    const bodyBroadsideAngle = this.chassis === BUGGY_CHASSIS &&
+      bodyHorizSq > SIDE_SPEED_MIN * SIDE_SPEED_MIN &&
+      Math.abs(vl.x) > Math.abs(vl.z) * TAN_SIDE_ANGLE_GRIP
+      ? Math.atan2(Math.abs(vl.x), Math.abs(vl.z)) * DEG
+      : 0
     const podReach = (this.chassis.dualRayReach ?? 0) * this.tyreSize
     const widthScale = (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * (this.chassis.wheelRadius / WHEEL_RADIUS)
     const wheelHalfWidth = TYRE_HALF_WIDTH * widthScale
@@ -1629,7 +1672,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -2019,6 +2062,7 @@ export class MiraBuggy extends Vehicle {
     creepCurvature: number,
     serviceBrakeMoving: boolean,
     realReboundShare = 1,
+    bodyBroadsideAngle = 0,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
@@ -2097,10 +2141,13 @@ export class MiraBuggy extends Vehicle {
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
     // and bounces on instead of stopping dead. Only at speed: a parked or crawling tyre holds.
-    if (fastTravel && slipAngle > SIDE_ANGLE_GRIP) {
+    // On Buggy, include bodyBroadsideAngle so counter-steered front wheels never retain full
+    // friction while the rear axle drops into broadside slide (#4 front/rear grip inversion).
+    const broadsideAngle = bodyBroadsideAngle > slipAngle ? bodyBroadsideAngle : slipAngle
+    if (fastTravel && broadsideAngle > SIDE_ANGLE_GRIP) {
       const travel = Math.sqrt(travelSq)
       let ba = 1
-      if (slipAngle < SIDE_ANGLE_SLIDE) { const u = (slipAngle - SIDE_ANGLE_GRIP) / (SIDE_ANGLE_SLIDE - SIDE_ANGLE_GRIP); ba = u * u * (3 - 2 * u) }
+      if (broadsideAngle < SIDE_ANGLE_SLIDE) { const u = (broadsideAngle - SIDE_ANGLE_GRIP) / (SIDE_ANGLE_SLIDE - SIDE_ANGLE_GRIP); ba = u * u * (3 - 2 * u) }
       let bt = 1
       if (travel < SIDE_SPEED_FULL) { const u = (travel - SIDE_SPEED_MIN) / (SIDE_SPEED_FULL - SIDE_SPEED_MIN); bt = u * u * (3 - 2 * u) }
       const broadside = ba * bt
@@ -2513,6 +2560,8 @@ export class MiraBuggy extends Vehicle {
     this.bumpGroundHold = 0
     this.peakGroundShare = 0
     this.followPast = 0
+    this.lastFollowTravel = 0
+    this.followTravelRate = 0
     this.landingSlide = 0
     this.wingTime = 0
     resetAirGyroState(this.airGyro)
