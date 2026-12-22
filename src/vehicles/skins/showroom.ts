@@ -157,7 +157,7 @@ export function setRole<M extends T.Material>(material: M, role: SurfaceRole): M
 // them every pipeline, and when the shading tier changes.
 //
 // Vehicles take turns, so a fleet arriving at once spreads its compiling over many frames.
-// The same pattern as the gear's warm-up (src/weapons/warm.ts).
+// The same pattern as the gear's warm-up (src/gear/warm.ts).
 
 /** Drawn frames a vehicle's proxies stay in the scene. The first draw compiles; the rest are slack for passes that join late. */
 const WARM_FRAMES = 3

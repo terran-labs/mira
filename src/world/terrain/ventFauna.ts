@@ -974,7 +974,7 @@ export class VentFauna {
     return this.uploads
   }
 
-  /** Tube-worm jointed springs (issue 710), for weapons, blasts, gusts and the grapple. */
+  /** Tube-worm jointed springs (issue 710), for gear, blasts, gusts and the grapple. */
   get floraSprings(): SpringFlora | undefined {
     return this.springs
   }

@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
-  floraBend, floraLaunch, floraFlip, floraWakeStrength, floraWeaponForce,
+  floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
   mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, mushroomWheelGive, sceneryStemStrength,
 } from '../../../shared/previewParams'
 import {
@@ -196,8 +196,8 @@ export class SpringFlora {
   impulseByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
     const entry = this.byHandle.get(bodyHandle)
     if (!entry) return false
-    const weaponScale = floraWeaponForce.value
-    if (!(weaponScale > 0)) return true
+    const gearScale = floraGearForce.value
+    if (!(gearScale > 0)) return true
     const inertia = this.inertiaOf(entry)
     const height = this.heightOf(entry)
     const lever = hitY !== undefined
@@ -218,7 +218,7 @@ export class SpringFlora {
         hz = Math.sin(a) * Math.abs(iy) * 0.35
       }
     }
-    const scale = (weaponScale * lever) / inertia
+    const scale = (gearScale * lever) / inertia
     this.addLeanVel(entry.lean, hx * scale, hz * scale)
     return true
   }
@@ -272,13 +272,13 @@ export class SpringFlora {
   /** Radial blast pushing all active plants within `radius` metres outward from `at`. */
   blast(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
     const list = this.activeList
-    const weaponScale = floraWeaponForce.value
+    const gearScale = floraGearForce.value
     if (
       list.length === 0
       || !Number.isFinite(at.x + at.y + at.z)
       || !Number.isFinite(radius) || !(radius > 0)
       || !Number.isFinite(strength) || !(strength > 0)
-      || !(weaponScale > 0)
+      || !(gearScale > 0)
     ) return 0
     const rSq = radius * radius, invRSq = 1 / rSq
     const size = this.size, half = this.halfSize
@@ -303,7 +303,7 @@ export class SpringFlora {
       } else {
         nx = Math.cos(entry.plant.yaw); nz = Math.sin(entry.plant.yaw)
       }
-      const mag = (strength * falloff * weaponScale * 0.85) / this.inertiaOf(entry)
+      const mag = (strength * falloff * gearScale * 0.85) / this.inertiaOf(entry)
       this.addLeanVel(entry.lean, nx * mag, nz * mag)
       count++
     }
@@ -316,7 +316,7 @@ export class SpringFlora {
     range: number, coneCos: number, strength: number,
   ): number {
     const list = this.activeList
-    const weaponScale = floraWeaponForce.value
+    const gearScale = floraGearForce.value
     if (
       list.length === 0
       || !Number.isFinite(origin.x + origin.y + origin.z)
@@ -324,7 +324,7 @@ export class SpringFlora {
       || !Number.isFinite(range) || !(range > 0)
       || !Number.isFinite(coneCos)
       || !Number.isFinite(strength) || !(strength > 0)
-      || !(weaponScale > 0)
+      || !(gearScale > 0)
     ) return 0
     const rangeSq = range * range, invRange = 1 / range
     const size = this.size, half = this.halfSize
@@ -351,7 +351,7 @@ export class SpringFlora {
       const pSq = px * px + pz * pz
       if (pSq > 1e-6) { const invP = 1 / Math.sqrt(pSq); px *= invP; pz *= invP }
       else { px = outX; pz = outZ }
-      const mag = (strength * falloff * weaponScale * 0.75) / this.inertiaOf(entry)
+      const mag = (strength * falloff * gearScale * 0.75) / this.inertiaOf(entry)
       this.addLeanVel(entry.lean, px * mag, pz * mag)
       count++
     }

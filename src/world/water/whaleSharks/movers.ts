@@ -5,7 +5,7 @@
  * the player. Young: the hook passes through as if they were water, and nothing reacts. Ordinary bot
  * shots pass through all sharks. A creature encounter can aim for one adult's tail.
  */
-import type { BungeeMovers } from '../../../weapons/bungee/Bungee'
+import type { BungeeMovers } from '../../../gear/bungee/Bungee'
 import { grappleMayHook, isWhaleSharkCollider, whaleSharkOf } from './bodies'
 import { activeWhaleSharks as active } from './active'
 

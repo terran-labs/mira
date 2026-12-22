@@ -496,7 +496,7 @@ reads a locked pointer), a click sends a tag beam, and right-click still switche
 and chase. Escape releases the cursor, which the browser does itself, so the first Escape
 releases and the next opens the menu; opening the menu any other way releases it too.
 Touch devices never capture. `tools/heavy.sh node tests/ui/cursor.mjs` checks all of it.
-Aiming a beam where the camera looks is the Weapons lane's.
+Aiming a beam where the camera looks is the Gear lane's.
 
 ## World inspector and focus display
 

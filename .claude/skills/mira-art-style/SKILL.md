@@ -25,7 +25,7 @@ Every creature or character meets the manta bar before acceptance:
    - Natural boulders, reef mounds, cobbles, arches, and central mountains never use `flat: true`, flat per-face normals, or blocky low-poly facets. Weld smooth vertex normals and shade with world-space strata, grain, bump, crevice AO, and sediment.
 
 2. **Photorealistic FX and cutout ban (`docs/ART-STYLE.md` Section 7):**
-   - Build fire, heat, thermal updrafts, smoke, silt, and weapon/charge FX from soft volumetric noise wisps, delicate heat shimmer, and fine pinpoint embers or particles.
+   - Build fire, heat, thermal updrafts, smoke, silt, and gear/charge FX from soft volumetric noise wisps, delicate heat shimmer, and fine pinpoint embers or particles.
    - Strictly banned: opaque cartoon teardrop sprites, hard-edged cutout shapes, cover-blended billboard silhouettes, flat solid cones or discs, and blinding full-viewport muzzle flashes.
 
 3. **Geometry-matched structure glows:**

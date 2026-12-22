@@ -37,7 +37,7 @@ import type { BotGearHooks } from '../gear'
 import { createPilot } from '../pilot'
 import type { Navigator } from '../pilot/types'
 import { VOICES, voiceFor } from '../banter/voices'
-import { bungeeAllowed, bungeeVehicles } from '../../weapons/bungee/params'
+import { bungeeAllowed, bungeeVehicles } from '../../gear/bungee/params'
 import { TowRescue, type StuckKind, type TowGear, type TowPhase } from './TowRescue'
 import { MAX_RESCUERS, MishapSchedule, botMishaps, chooseRescuers, pullDirection, rescueAfter, rescuePatience, stuckKind, torn, type Candidate } from './rules'
 

@@ -32,7 +32,7 @@ If networking sends player identity on join, move the existing `startNetworking(
 
 The shell supplies its own speed/status HUD and hides the old `#hud` while mounted. The existing old HUD update can be removed during integration. The scene continues running behind the start screen, but driving input is suspended until Play.
 
-Audio calls for weapon and collision owners:
+Audio calls for gear and collision owners:
 
 ```ts
 audio.play('laserShot', position)

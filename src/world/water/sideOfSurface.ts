@@ -91,7 +91,7 @@ function liveCullMargin(): number {
   return Math.max(SWELL_CULL_MARGIN, sum + 1)
 }
 /**
- * Set by the gear warm-up (weapons/warm.ts) while it is armed after a graphics change: every
+ * Set by the gear warm-up (gear/warm.ts) while it is armed after a graphics change: every
  * clone is drawn then, as in covered precompile, so a clone culled on land still has its
  * pipelines for the new targets before the camera first goes under or a cloud first dips in.
  */

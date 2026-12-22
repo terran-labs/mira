@@ -469,7 +469,7 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. With `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
-  player vehicles, bot reserve looks, Zorb shields and weapons one cold mesh per available
+  player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.
   With the setting off or parallel compilation unavailable, they prepare under entry cover. A
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the

@@ -73,7 +73,7 @@ def emit_anchors(build_id, *, stretch, bumper_face_y, spare_rear_y):
         "ridePosition": eye,
         # Vehicle.ts registers the eye as the shared equipment muzzle because
         # COCKPIT_BELOW_EYE is zero. Omega has no thruster socket.
-        "weaponMuzzle": eye,
+        "gearMuzzle": eye,
         "noseLocal": (0, -.26, -2.48),
         "noseBumperSurface": (0, -.26, -bumper_face_y),
         # OmegaBody.rear + .04 and the stock receiver's -2.495 - .045 lip

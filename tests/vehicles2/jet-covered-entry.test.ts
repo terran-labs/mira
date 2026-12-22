@@ -1,6 +1,6 @@
 /**
  * Regression guard (#408): NO vehicle class may define `drawCoveredGear`, which collides with
- * `System.drawCoveredGear(draw: () => void)` in `Game.warmEntry()` (owned by `weapons/warm.ts`'s
+ * `System.drawCoveredGear(draw: () => void)` in `Game.warmEntry()` (owned by `gear/warm.ts`'s
  * `GearWarm`). Previously `Jet.drawCoveredGear(deploy, draw)` threw `TypeError: draw is not a
  * function` on every Jet entry, and `Omega.drawCoveredGear(draw)` silently shadowed `GearWarm`.
  */

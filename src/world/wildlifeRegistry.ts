@@ -3,7 +3,7 @@
  *
  * Any fauna system (sierraFauna, future worldFauna with otters/turtles/loons, SpaceCrabs, or
  * future planets) calls `registerWildlifeSource` on creation and unregisters on dispose.
- * Bots query this contract for steering, speed moderation, weapon safety, and peaceful Explore
+ * Bots query this contract for steering, speed moderation, gear safety, and peaceful Explore
  * watching without importing any fauna module or hardcoding species names.
  */
 import { nearestImage } from '../../shared/wrap'
@@ -11,8 +11,8 @@ import { nearestImage } from '../../shared/wrap'
 /** Vertical tolerance (metres) for matching ground/shore wildlife against a vehicle or shot ray. */
 export const WILDLIFE_VERTICAL_BAND = 10
 
-/** Extra lateral clearance (metres) kept around every animal along a bot weapon/grapple ray. */
-export const WILDLIFE_WEAPON_MARGIN = 4.5
+/** Extra lateral clearance (metres) kept around every animal along a bot gear/grapple ray. */
+export const WILDLIFE_GEAR_MARGIN = 4.5
 
 /**
  * Default hard personal-space halo (metres, center-to-center) derived from body radius when a
@@ -134,7 +134,7 @@ let rayLen = 0
 let rayEndX = 0
 let rayEndY = 0
 let rayEndZ = 0
-let rayMargin = WILDLIFE_WEAPON_MARGIN
+let rayMargin = WILDLIFE_GEAR_MARGIN
 let rayWrap: number | undefined
 let rayClear = true
 
@@ -181,7 +181,7 @@ export function wildlifeClearanceRay(
   dy: number,
   dz: number,
   length: number,
-  extraMargin = WILDLIFE_WEAPON_MARGIN,
+  extraMargin = WILDLIFE_GEAR_MARGIN,
   wrapSize?: number,
 ): boolean {
   if (sources.length === 0 || !(length > 0)) return true

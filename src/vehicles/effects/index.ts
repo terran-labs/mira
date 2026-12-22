@@ -56,7 +56,7 @@ import {marsRealismActive} from '../../world/terrain/marsRegolith'
 import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
 import type {SurfaceKind} from '../../world/terrain/surface'
 import {windDrift} from '../../world/weather'
-import {warmGear} from '../../weapons/warm'
+import {warmGear} from '../../gear/warm'
 import {MK2_FITTINGS} from '../jetgen/shipped'
 import {hoverPadRange} from '../Hovercraft'
 import {defineParam} from '../../../shared/params'
@@ -222,7 +222,7 @@ class EffectWorld implements System {
     const switched=headlightsEnabled.value||headlightCones.value>0
     this.headlamps.begin(camera)
     // With the preview off nothing is written, whoever draws the batch: the gear warm-up shows
-    // hidden batches for its draws (weapons/warm.ts exposeBatch), and on WebGL 2 that drew the
+    // hidden batches for its draws (gear/warm.ts exposeBatch), and on WebGL 2 that drew the
     // lamps with the preview off. Hiding the meshes only saves their draw calls.
     if(opticsOn){this.lampsWritten=true;const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].writeHeadlamps(this.headlamps,switched?night:0,switched)}
     else this.lampsWritten=false
@@ -403,7 +403,7 @@ class EffectWorld implements System {
     }
     // Gas and embers lean with the wind, and flecks are carried off by it (lava.fleckWind, set each frame).
     this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift;this.crustSparks.drift=windDrift
-    // Dust leans downwind with the weather; weapon sparks are too brief to. Tyre marks are on
+    // Dust leans downwind with the weather; gear sparks are too brief to. Tyre marks are on
     // the ground and take none.
     this.dust.windShare=DUST_WIND;this.dust.drift=windDrift
     this.stats.particles=this.dust.capacity+this.sparks.capacity+this.redSparks.capacity+this.fire.capacity+this.embers.capacity+this.crustSparks.capacity
@@ -1448,7 +1448,7 @@ export function attachVehicleEffects(game:Game,terrain:Terrain,vehicle:Vehicle,o
 }
 
 /** Visual hooks only. Networking retains projectile authority and audio ownership. */
-export function createWeaponEffects(game:Game){
+export function createGearEffects(game:Game){
   const world=worldFor(game);world.retain();let disposed=false
   const green=new T.Color(.7,3,1),red=new T.Color(3,.15,.1)
   return {

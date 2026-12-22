@@ -358,7 +358,7 @@ export class SolarCampfireDirector {
     return Boolean(this.session?.members.some((m) => m.botId === botId))
   }
 
-  /** Called when a host unhooks a bot tether themselves (`unhook` message or weapon hit). */
+  /** Called when a host unhooks a bot tether themselves (`unhook` message or gear hit). */
   unhooked(_by: number, botId: number): void {
     const s = this.session
     if (!s) return

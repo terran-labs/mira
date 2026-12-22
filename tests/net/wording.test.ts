@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import '../../src/modes/params'
 import '../../src/net/params'
-import '../../src/weapons/params'
+import '../../src/gear/params'
 
 const BANNED = /\b(fire[ds]?|firing|shoot(s|ing)?|shots?|lasers?|weapons?|hits?|kill(s|ed|ing)?|eliminat(e|ed|ion)|die[ds]?|dying|death|destroy(s|ed)?|dead|out)\b/i
 

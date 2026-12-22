@@ -9,7 +9,7 @@ import { VehicleMatrixWalk } from './matrixWalk'
 import { fxLuminousEnergy, monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { clearMushroomTrip, sanctuaryVisit, stepMushroomTrip } from '../world/terrain/sanctuaryVisit'
-import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
+import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../gear/cockpit'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
  * Vehicle base class.
@@ -463,7 +463,7 @@ export abstract class Vehicle implements System {
     this.state = new BodyState(this.body, game.world)
     this.matrixWalk = new VehicleMatrixWalk(this.object)
     registerLiquidTerrain(this.body,terrain,this.liquidState)
-    // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
+    // Gear leaves from the middle of the cockpit (gear/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
@@ -1144,7 +1144,7 @@ export abstract class Vehicle implements System {
   }
   /**
    * The foremost point of the body in its own frame (-Z forward, +Y up): where the bumper winch is
-   * (issue 452, weapons/nose.ts). Each vehicle gives its own; this is the fallback for a small body.
+   * (issue 452, gear/nose.ts). Each vehicle gives its own; this is the fallback for a small body.
    */
   noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, -1.90) }
   /** The nose tip as `update` draws it at blend `alpha`: where the Energy Grapple's cord is tied for static anchors. */

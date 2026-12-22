@@ -1,6 +1,6 @@
 import type { VehicleKind } from '../vehicles'
 import type { Input } from '../core/Input'
-import type { GearControls, GearRack } from '../weapons/Gear'
+import type { GearControls, GearRack } from '../gear/Gear'
 import { params } from '../../shared/params'
 import { CAMERA_MODE, normalizeCameraMode } from '../core/cameraModes'
 import './touch-stick.css'

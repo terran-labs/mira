@@ -1545,7 +1545,7 @@ export class BotBrain implements System {
     }
     // VehicleBot.js:124-126 fires once per second if terrain does not block the target
     // and no native wildlife sits near the beam or target (#795).
-    // Weapons consume input.fire; this controller never spawns projectiles itself.
+    // Gear consumes input.fire; this controller never spawns projectiles itself.
     if (p.canFire.value && this.fireTime >= p.fireInterval.value) {
       const delta = this.rayDelta.set(dx, there.y - here.y, dz), lengthSq = delta.lengthSq()
       if (lengthSq > 1e-4) {

@@ -21,7 +21,7 @@ import { WGSLNodeBuilder } from 'three/webgpu'
 import { LavaBankEmbers } from '../../src/world/terrain/LavaBankEmbers'
 import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
 import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
-import { createPulseGlowMaterial } from '../../src/weapons/pulse'
+import { createPulseGlowMaterial } from '../../src/gear/pulse'
 
 function compileFragmentWgsl(mesh: T.Mesh): string {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })

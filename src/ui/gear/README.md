@@ -16,7 +16,7 @@ fallbacks otherwise. Mount it inside `.mira-shell` so it inherits those properti
 
 ```ts
 import { GearSelector, type GearSource } from './gear/GearSelector'
-import { GEAR_LABELS, type GearId } from '../weapons/Gear'
+import { GEAR_LABELS, type GearId } from '../gear/Gear'
 
 // Constructor, after the shell element and touch controls exist:
 this.gearSelector = new GearSelector(this.element, () => {
@@ -31,7 +31,7 @@ this.gearSelector.update(this.isFocus)
 this.gearSelector.dispose()
 ```
 
-The rack on `window.miraNet.gear` (feat/weapons) fits `GearSource`: `list`, `current`,
+The rack on `window.miraNet.gear` (feat/gear) fits `GearSource`: `list`, `current`,
 `select`, `next` and `controls()`, whose `GearControls` and `GearAction` match the shapes
 declared here. It has no `labelOf`, so only the current gear would get its real name (from
 `controls().name`) and the neighbours would fall back to their id. Wrap it with `GEAR_LABELS`:

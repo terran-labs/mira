@@ -400,7 +400,7 @@ export class Materialize implements System {
     finally{meshes.forEach((m,i)=>{m.visible=shown[i]});this.cloud.mesh.visible=this.clock<this.aliveUntil}
   }
 
-  /** True while `vehicle` is held by a materialization. Weapons and tagging should ignore it. */
+  /** True while `vehicle` is held by a materialization. Gear and tagging should ignore it. */
   isHeld(vehicle:Vehicle):boolean {return this.find(vehicle)?.holds??false}
   /** True while any part of `vehicle`'s materialization is running. */
   isMaterializing(vehicle:Vehicle):boolean {return this.find(vehicle)!==undefined}

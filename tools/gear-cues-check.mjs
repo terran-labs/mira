@@ -1,4 +1,4 @@
-/** Tests the live NetClient callback wiring. Audio waveforms are tested separately by Weapons. */
+/** Tests the live NetClient callback wiring. Audio waveforms are tested separately by Gear. */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import {createServer} from 'vite'
 import {spawn} from 'node:child_process'

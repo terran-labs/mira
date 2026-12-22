@@ -1,5 +1,5 @@
 import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
-import { warmGear } from '../../weapons/warm'
+import { warmGear } from '../../gear/warm'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
 import { params, worldGravity } from '../../../shared/params'
@@ -580,7 +580,7 @@ export class WaterEffects implements System {
   get fxStats(){return this.vehicleFx.stats}
   /**
    * Transparent parts on the far side of the water from the camera draw before it
-   * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, non-split weapon
+   * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, non-split gear
    * effects, and the underwater bubbles, which are always below it.
    */
   private readonly across=new AcrossSurface()

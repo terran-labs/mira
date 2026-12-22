@@ -10,10 +10,10 @@
  *
  * Owner playtest tuning (19 December 2026):
  * - Invisible at rest and during approach: zero early pop-up, zero telegraphing, and zero
- *   deflection until a vehicle's physical bounds or a weapon hit actually contact the tight
+ *   deflection until a vehicle's physical bounds or a gear hit actually contact the tight
  *   Zorb shell wrapping just outside the animal's silhouette.
  * - Smooth, danger-proportional active repulsion: slow touches produce only a soft elastic
- *   cushion nudge; faster impacts and weapon hits scale up smoothly into a firmer, bouncy
+ *   cushion nudge; faster impacts and gear hits scale up smoothly into a firmer, bouncy
  *   deflection that keeps the animal safe without violent flinging.
  * - Rapid fade back to completely invisible immediately after the impact-localized pulse.
  */
@@ -239,7 +239,7 @@ export function stepCreatureShield(
 }
 
 /**
- * Absorb an intentional weapon shot landing on a protected animal's tight shell.
+ * Absorb an intentional gear shot landing on a protected animal's tight shell.
  * Fires a crisp, localized Zorb energy pulse at the exact impact spot and fades rapidly.
  */
 export function absorbCreatureShieldLaser(
@@ -280,7 +280,7 @@ export function absorbCreatureShieldLaser(
 const SHIELD_SHOT_COOLDOWN = 0.14
 
 /**
- * Intercept a live in-flight weapon bolt whose last-frame segment intersects the animal's tight
+ * Intercept a live in-flight gear bolt whose last-frame segment intersects the animal's tight
  * protective shell, lighting up the exact entry spot facing the shooter.
  */
 export function absorbCreatureShieldShot(

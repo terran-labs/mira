@@ -23,7 +23,7 @@ import {
 import { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { dustSprite, glowSprite, plasmaSprite } from '../../src/vehicles/effects/sprites'
 import { contactWispSprite } from '../../src/fx/contactWisp'
-import { flashSprite } from '../../src/weapons/impact/flashSprite'
+import { flashSprite } from '../../src/gear/impact/flashSprite'
 import { Emitters } from '../../src/fx/Emitters'
 import { LavaAmbient } from '../../src/fx/LavaAmbient'
 import { LavaBankEmbers } from '../../src/world/terrain/LavaBankEmbers'
@@ -31,7 +31,7 @@ import { GeyserPlume } from '../../src/world/terrain/volcanics'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { Spray } from '../../src/world/water/spray'
 import type { Ripples } from '../../src/world/water/ripples'
-import { PesterCloud } from '../../src/weapons/pester/cloud'
+import { PesterCloud } from '../../src/gear/pester/cloud'
 import { buildStages, shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
 
 type Built = {

@@ -1521,7 +1521,7 @@ export class BenthicReef implements System {
     this.springs?.step(body, dt, extraBodies, wheelsOf)
   }
 
-  /** The chained soft reef, for the weapon, grapple and blast hooks the land's springs answer. */
+  /** The chained soft reef, for the gear, grapple and blast hooks the land's springs answer. */
   get floraSprings(): SpringFlora | undefined { return this.springs }
 
   /**

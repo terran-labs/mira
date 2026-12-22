@@ -85,14 +85,14 @@ import { logError, logEvent, roomTag, sha256Hex } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
 import { KIND_ALPINE, TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
-import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/weapons/params'
-import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/weapons/bungee/params'
-import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '../src/weapons/bigRedParams'
-import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/weapons/thunderParams'
-import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/weapons/thunderRules'
-import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/weapons/pester/params'
-import { portalAllowed } from '../src/weapons/portal/params'
-import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/weapons/yoink/params'
+import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/gear/params'
+import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/gear/bungee/params'
+import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '../src/gear/bigRedParams'
+import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
+import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/gear/thunderRules'
+import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/gear/pester/params'
+import { portalAllowed } from '../src/gear/portal/params'
+import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/gear/yoink/params'
 import {
   KNOCK_WINDOW, WIN_PAUSE, raceAuto, gameMode, kothKnockBonus, kothRespawnDelay, kothTargetScore, tagCooldown, tagRamReach,
   REJOIN_GRACE, gameRejoin,
@@ -263,12 +263,12 @@ interface Player {
   /** Server ms until which a dropped player's place is held, or 0 while connected. */
   heldUntil: number
   lastFireAt: number
-  /** Server ms of the last Big Red (Weapons lane), rate limited on its own. */
+  /** Server ms of the last Big Red (Gear lane), rate limited on its own. */
   lastRedAt: number
   /** A Plasma Thunder charge the room has relayed and not yet seen end, and the server ms of its last relay. */
   charging?: boolean
   chargeAt?: number
-  /** Live Pesters (Weapons lane): shot id to server ms of launch. Capped at pester.max. */
+  /** Live Pesters (Gear lane): shot id to server ms of launch. Capped at pester.max. */
   pesters: Map<number, number>
   /** Who each live Pester chases. */
   pesterTargets: Map<number, number>
@@ -792,7 +792,7 @@ export class Room {
         // tied to the sender counts; anything else is ignored quietly, and an owner on an older
         // build that never answers is not an error (its cord's stretch snap still applies).
         // Explore only: in the games a cord on you is part of the play (the hill's holder pulled
-        // off), and the counter there is the weapons' sever rule, not a free cut.
+        // off), and the counter there is the gear sever rule, not a free cut.
         const owner = typeof msg.from === 'number' ? this.byId(msg.from) : undefined
         if (this.mode !== MODE_EXPLORE || !owner || owner === player || !owner.cordOn || owner.cordTo !== player.info.id) break
         const host = owner.info.bot ? this.byId(this.host) : owner
@@ -2144,7 +2144,7 @@ export class Room {
   }
 
   /**
-   * A Pester launch (Weapons lane): a shot of kind 'pester' chasing vehicle `to`. Its own
+   * A Pester launch (Gear lane): a shot of kind 'pester' chasing vehicle `to`. Its own
    * switch, its own rate, at most pester.max out per player, and a target that is in the room,
    * not the sender, and within range round the wrap. A catch is reported by the caught
    * player's own client as a hit, checked in onHit against the Pester's own lifetime.
@@ -2175,7 +2175,7 @@ export class Room {
   }
 
   /**
-   * A player's Bungee cord (Weapons lane). Checked and relayed; the room keeps no cord state,
+   * A player's Bungee cord (Gear lane). Checked and relayed; the room keeps no cord state,
    * since owners resend every two seconds while attached. A hook must leave from near the
    * sender, an anchor must be within the cord's reach, and a cord can tie only to a vehicle
    * that is in the room.
@@ -2212,7 +2212,7 @@ export class Room {
   }
 
   /**
-   * Yoink (Weapons lane): grab a vehicle and carry it, fling it, or shove it with a gust.
+   * Yoink (Gear lane): grab a vehicle and carry it, fling it, or shove it with a gust.
    *
    * The vehicle acted on is moved by its own client, on the word of the message relayed
    * here, so these checks are all that stand between a modified client and everyone else:
@@ -2278,7 +2278,7 @@ export class Room {
 
   /**
    * The sever rule (the owner's, 19 November 2026): hitting a player who is grappling you with
-   * another weapon severs their cord. `target` was just hit by `by` (a hit accepted here, or a
+   * other gear severs their cord. `target` was just hit by `by` (a hit accepted here, or a
    * Yoink grab or fling); if its cord is tied to `by`, drop it, telling everyone, its owner
    * included. Every client already obeys a cord 'off', old ones too. A hit from anyone else, and
    * a cord on the ground, are left alone. In every mode: in the games it is the only counter.
@@ -2515,7 +2515,7 @@ export class Room {
   }
 
   /**
-   * A Plasma Thunder detonation (src/weapons/thunderRules.ts). One authority: the room takes the
+   * A Plasma Thunder detonation (src/gear/thunderRules.ts). One authority: the room takes the
    * first valid report for a shot and ignores the rest, as for hits. Contact counts as a hit
    * (tags in Tag, contact on the hill); a fuse is a knock (contact on the hill, never a tag);
    * an end catches nobody. Every client bursts where this says.

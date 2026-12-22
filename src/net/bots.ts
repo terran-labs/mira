@@ -95,7 +95,7 @@ export function hillHold(
 
 /**
  * What a host's bot may use in each game (the owner, 18 November 2026), from the gear the room
- * allows (`allowed`, weapons/BotGear.ts botGearOptions):
+ * allows (`allowed`, gear/BotGear.ts botGearOptions):
  *   tag   Plasma Tag at `fireRate` a minute, and Plasma Thunder (its share is chosen when firing)
  *   hill  the Grapple only, at `grappleRate` a minute, kept on two seconds to drag the holder
  *         off. Never Yoink, which "would be too overpowered"; nor Thunder or Chaser.

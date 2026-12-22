@@ -13,7 +13,7 @@ import type { Game } from '../../src/core/Game'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { BuggySkin } from '../../src/vehicles/skins/BuggySkin'
 import { ZorbShield, acquireZorbShield, releaseZorbShield, warmZorbShields } from '../../src/vehicles/zorb'
-import { PortalGun, type PortalVehicle } from '../../src/weapons/portal/PortalGun'
+import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
 import type { Terrain } from '../../src/world/Terrain'
 
 function makeMinimalTerrain(world: RAPIER.World): Terrain {

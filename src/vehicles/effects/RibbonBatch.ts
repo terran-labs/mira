@@ -456,7 +456,7 @@ export class RibbonBatch {
    * Once a frame, from expire(), before anything is drawn: an empty batch (nothing emitted, or
    * everything expired and cleared) is hidden, so it costs no draw call in any pass; one with
    * quads is shown with its full range (restored if a warm-up's undo zeroed it). A batch the gear
-   * warm-up has exposed for a warm draw (three vertices in an empty batch, weapons/warm.ts) is
+   * warm-up has exposed for a warm draw (three vertices in an empty batch, gear/warm.ts) is
    * left as it is: its pipelines are built there and in covered entry (EffectWorld).
    */
   private settle(){
