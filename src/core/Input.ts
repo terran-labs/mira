@@ -501,8 +501,10 @@ export class Input {
     if (this.state.zorb) this.state.special = false
   }
 
-  /** Set by the game when the pointer is held on the canvas. */
-  mouseFire = false
+  /** Set by the game when the pointer is held on the canvas; ignored while paused or typing in Chat. */
+  private mouseFireHeld = false
+  get mouseFire(): boolean { return this.mouseFireHeld }
+  set mouseFire(value: boolean) { this.mouseFireHeld = value && !this.paused && !this.editing }
   private mouseRollLeft = false
   private mouseRollRight = false
   private brakeWasDown = false

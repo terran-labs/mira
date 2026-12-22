@@ -48,6 +48,8 @@ export interface VoiceHost {
   overlay?: HTMLElement
   /** The sidebar covers play: the card has the same controls, so the chip steps aside. */
   panelsOpen?(): boolean
+  /** True while the player is typing in Chat or another text input. */
+  isTyping?(): boolean
 }
 
 const endText: Record<VoiceEndReason, string> = {
@@ -95,8 +97,7 @@ export class VoiceControl {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     if (event.code !== 'KeyM') return
     if (!this.live || !this.driving || this.host.switches.listenOnly) return
-    const target = event.target as HTMLElement | null
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
+    if (this.host.isTyping?.() || isEditableElement(event.target) || isEditableElement(document.activeElement)) return
     event.preventDefault()
     this.toggleMute()
   }
@@ -449,6 +450,12 @@ export class VoiceControl {
     this.chip.remove()
     this.host.unmountVoice?.()
   }
+}
+
+function isEditableElement(el: unknown): boolean {
+  if (!el || typeof el !== 'object') return false
+  const node = el as { tagName?: string; isContentEditable?: boolean }
+  return node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT' || Boolean(node.isContentEditable)
 }
 
 function setText(element: HTMLElement, text: string): void {

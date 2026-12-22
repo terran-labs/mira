@@ -312,4 +312,21 @@ describe('touch stick maths', () => {
     expect(flipReleases).toBe(1)
     expect(flipButton.classList.contains('held')).toBe(false)
   })
+
+  it('ignores throttle button presses and resets active touch controls while Chat is typing', () => {
+    const input = new Input(new EventTarget() as Window)
+    const button = new EventTarget() as unknown as HTMLButtonElement
+    const abort = new AbortController()
+    let heldCount = 0
+    bindThrottleButton(button, input, 1, () => true, (down) => { if (down) heldCount++ }, abort.signal)
+
+    input.typing = true
+    button.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1 }))
+    expect(heldCount).toBe(0)
+
+    input.typing = false
+    button.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 2 }))
+    expect(heldCount).toBe(1)
+    abort.abort()
+  })
 })

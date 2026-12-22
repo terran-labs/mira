@@ -84,4 +84,60 @@ describe('breaking free of a cord on you', () => {
       expect(s.bungee.mine).toBeDefined()
     } finally { s.close() }
   })
+
+  it('ignores KeyG and KeyV while Chat is typing and clears held pay-out on input.onClear', () => {
+    params.set('bungee.allowed', true)
+    vi.stubGlobal('window', { performance })
+    const world = createWorld(0)
+    const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(50, 1, 50), ground)
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 5, 0))
+    world.createCollider(RAPIER.ColliderDesc.ball(1), body)
+    const me = { body, object: new THREE.Group() } as unknown as Vehicle
+    const clearListeners = new Set<() => void>()
+    const inputObj = {
+      state: { fire: false, brakes: false },
+      suspended: false,
+      typing: false,
+      onClear(fn: () => void) { clearListeners.add(fn); return () => clearListeners.delete(fn) },
+    }
+    const game = { world, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), time: 0, input: inputObj } as unknown as Game
+    const target = new EventTarget() as unknown as Window
+    const bungee = new Bungee(game, {
+      self: () => 1, vehicleOf: id => id === 1 ? me : undefined,
+      idOfBody: h => h === body.handle ? 1 : null,
+      owns: id => id === 1, lagOf: () => 0, wrapSize: () => 0, now: () => game.time, inHand: () => true,
+    }, target)
+
+    const step = (n = 1) => { for (let i = 0; i < n; i++) { game.time += 0.02; bungee.fixedUpdate(0.02); world.step() } }
+    try {
+      expect(bungee.launch([0, -1, 0])).toBe(true)
+      step(30)
+      expect(bungee.attached).toBe(true)
+
+      // Hold KeyV before opening Chat; entering Chat clears held keys via onClear so cord does not keep paying out.
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyV', repeat: false }))
+      step(5)
+      const beforeChatLen = bungee.cordLength
+      inputObj.typing = true
+      for (const fn of clearListeners) fn()
+      step(15)
+      expect(bungee.cordLength).toBeCloseTo(beforeChatLen, 4)
+
+      // KeyG and Ctrl+G while typing must not release the attached cord.
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', repeat: false }))
+      expect(bungee.attached).toBe(true)
+
+      // After leaving Chat, Ctrl+G still does not release; plain KeyG does.
+      inputObj.typing = false
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', ctrlKey: true, repeat: false }))
+      expect(bungee.attached).toBe(true)
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', repeat: false }))
+      expect(bungee.attached).toBe(false)
+    } finally {
+      bungee.dispose()
+      expect(clearListeners.size).toBe(0)
+      world.free()
+    }
+  })
 })

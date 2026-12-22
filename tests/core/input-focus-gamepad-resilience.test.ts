@@ -94,10 +94,20 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
 
     input.typing = true
     expect(input.mouseFire).toBe(false)
+    // Canvas pointerdown setting mouseFire while Chat is open must never latch across blur.
+    input.mouseFire = true
+    expect(input.mouseFire).toBe(false)
     expect(input.poll()).toMatchObject({ y: 0, fire: false })
 
     input.typing = false
     expect(input.poll()).toMatchObject({ y: 0, fire: false })
+
+    // Same guarantee while suspended (Pause / modal open).
+    input.suspended = true
+    input.mouseFire = true
+    expect(input.mouseFire).toBe(false)
+    input.suspended = false
+    expect(input.poll()).toMatchObject({ fire: false })
   })
 
   it('notifies onClear synchronously on suspend, typing, blur, and hidden visibilitychange even if poll stops running', () => {
