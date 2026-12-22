@@ -200,6 +200,8 @@ export function arrivalSilhouette(mesh: T.Mesh, material: T.Material): T.Mesh {
   if (mesh instanceof T.InstancedMesh) {
     const copy = new T.InstancedMesh(mesh.geometry, material, mesh.count)
     copy.instanceMatrix = mesh.instanceMatrix
+    // instanceMatrix belongs to the live vehicle mesh; only fire Object3D#dispose on the ghost.
+    copy.dispose = T.Object3D.prototype.dispose
     return copy
   }
   return new T.Mesh(mesh.geometry, material)
@@ -869,6 +871,8 @@ export class ArrivalLook {
     for (const mesh of this.silhouetteWarmMeshes) {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
+    retire(this.object)
+    this.silhouetteWarmMeshes.length = 0
     for (const geometry of this.silhouetteWarmGeometries) geometry.dispose()
     this.silhouetteWarmGeometries.length = 0
     if (this.ownsMaterials) this.materials.dispose()
