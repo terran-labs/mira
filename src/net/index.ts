@@ -553,6 +553,7 @@ export class NetClient implements System {
     const { game, player } = ctx
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
+    this.lastPlayerTeleportSeq = player.teleportSeq ?? 0
     this.colors = [cleanColor(ctx.colors?.body) ?? DEFAULT_COLORS[0], cleanColor(ctx.colors?.accent) ?? DEFAULT_COLORS[1]]
     this.trim = cleanColor(ctx.colors?.trim) ?? DEFAULT_TRIM
     this.bots = ctx.bots ?? null
@@ -749,6 +750,10 @@ export class NetClient implements System {
       onTransit: (rot, pos) => {
         this.ctx.onPortalTransit?.(rot, pos)
         this.ctx.game.invalidatePostHistory?.()
+        if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalSpawnNeeded && !this.pendingPadStack) {
+          this.sendTimer = 0
+          this.sendState()
+        }
       },
       send: (portal) => {
         if (!this.connected || !this.roomPortals) return
@@ -1224,6 +1229,7 @@ export class NetClient implements System {
       }
       this.followSeam(vehicle)
       this.ctx.player = vehicle
+      this.lastPlayerTeleportSeq = vehicle.teleportSeq ?? 0
       this.seat.swap(vehicle)
       this.marker.local = vehicle
       vehicle.isLocal = true
@@ -2127,14 +2133,20 @@ export class NetClient implements System {
 
   /** The vehicle kind last announced to the room for each of our bots, by bot id. */
   private readonly botKinds = new Map<number, string>()
+  private lastPlayerTeleportSeq = 0
+  private lastBotTeleportSeq?: WeakMap<Vehicle, number>
+  private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
     return { ...vehicle.getState(), hoverSub: vehicle.kind === 'hovercraft' && vehicle.wingsOpen && !vehicle.zorbed }
   }
 
   private sendState(): void {
+    const seq = this.ctx.player.teleportSeq ?? 0
+    const teleported = seq !== (this.lastPlayerTeleportSeq ?? 0)
+    this.lastPlayerTeleportSeq = seq
     const s = this.vehicleState(this.ctx.player)
-    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p) }) as Uint8Array<ArrayBuffer>)
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.statesSent++
   }
 
@@ -2161,11 +2173,19 @@ export class NetClient implements System {
       const traits = this.ctx.bots?.traitsOf?.(id - BOT_ID_BASE)
       this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
     }
-    if (bot.state) this.conn.send(encodeState(this.botWireOf(id, t, bot)) as Uint8Array<ArrayBuffer>)
-    else {
+    const seq = bot.teleportSeq ?? 0
+    const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
+    const prevSeq = seqMap.get(bot)
+    const teleported = Boolean(this.forcedBotTeleport?.delete(bot)) || (prevSeq !== undefined && seq !== prevSeq)
+    seqMap.set(bot, seq)
+    if (bot.state) {
+      const m = this.botWireOf(id, t, bot)
+      m.teleported = teleported
+      this.conn.send(encodeState(m) as Uint8Array<ArrayBuffer>)
+    } else {
       // A stand-in with no body snapshot: the state as the vehicle reports it.
       const s = this.vehicleState(bot)
-      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
+      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true, ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     }
     this.stats.botStatesSent++
   }
@@ -2208,6 +2228,7 @@ export class NetClient implements System {
         // The pads the bot manager itself uses (BotBrain): one past the bot's index.
         const s = this.ctx.terrain.spawnPoint(id - BOT_ID_BASE + 1)
         bot.teleport(s.position, s.heading)
+        ;(this.forcedBotTeleport ??= new WeakSet()).add(bot)
       }
     }
   }
@@ -2320,8 +2341,11 @@ export class NetClient implements System {
     origin: (): number => -this.ctx.terrain.size / 2,
   }
 
-  /** The terrain's height, as remote vehicles use it to stay out of the hills. */
-  private readonly groundAt = (x: number, z: number): number => this.ctx.terrain.heightAt(x, z)
+  /** The terrain's support height below a remote vehicle, honouring #705 real-cut cavern floors. */
+  private readonly groundAt = (x: number, z: number, y?: number): number => {
+    const t = this.ctx.terrain
+    return y !== undefined && t.supportBelow ? t.supportBelow(x, y, z) : t.heightAt(x, z)
+  }
 
   /** Side of the wrapping world in metres, or 0 when the world does not wrap. */
   private get wrapSize(): number {
@@ -2492,6 +2516,7 @@ export class NetClient implements System {
     const r = this.remotes.get(info.id)
     if (!r) return
     r.info = info
+    r.vehicle.name = info.name
     const extras = r.vehicle as VehicleExtras
     if (r.owned && needsRebuild(extras.kind, info.kind, extras.config, info.vcfg)) {
       const t = r.vehicle.body.translation()

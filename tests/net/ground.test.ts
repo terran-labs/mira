@@ -139,4 +139,52 @@ describe('RemotePlayer and the ground', () => {
     o.r.push(at(1.1, 20, -5), 1.1, 20)
     expect(step(o, 1.05).y).toBeCloseTo(-5)
   })
+
+  it('honours #705 cavern floors via groundAt(x, z, y) instead of catapulting remotes to the mountain roof', () => {
+    // Exterior roof sits at y = 66 m while cavern floor sits at y = 22 m.
+    const cavernSupport = (_x: number, _z: number, y?: number) => (y !== undefined && y < 60 ? 22 : 66)
+    const o = remote(cavernSupport as never, true)
+    o.body.setTranslation({ x: 0, y: 23, z: 0 }, true)
+    o.r.push(at(1.0, 0, 23), 1.0, 20)
+    o.r.push(at(1.05, 1, 23), 1.05, 20)
+    const p = step(o, 1.025, { x: 4, y: 23, z: 0 })
+    expect(p.y).toBeCloseTo(23, 1)
+    expect(p.y).toBeLessThan(30)
+  })
+
+  it('snaps pose and breaks trails on a short teleported portal jump (< SNAP_DISTANCE)', () => {
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
+    body.setTranslation({ x: 100, y: 5, z: 0 }, true)
+    const snapped: [number, number, number][] = []
+    let tileShifts = 0
+    const object = new THREE.Object3D()
+    object.addEventListener('tileshift' as never, () => { tileShifts++ })
+    const vehicle = {
+      body, object, input: emptyInputLike(), isLocal: true, id: '', name: '',
+      zorb: { followsRemotePose: false },
+      shiftBy() {},
+      snapPose(pos: THREE.Vector3, rot: THREE.Quaternion) {
+        body.setTranslation({ x: pos.x, y: pos.y, z: pos.z }, true)
+        body.setRotation({ x: rot.x, y: rot.y, z: rot.z, w: rot.w }, true)
+        snapped.push([pos.x, pos.y, pos.z])
+      },
+    }
+    const r = new RemotePlayer(info, vehicle as never)
+    const local = { x: 105, y: 5, z: 0 }
+    r.push(at(1.0, 100, 5, [10, 0, 0]), 1.0, 20)
+    r.push({ ...at(1.05, 110, 5, [10, 0, 0]), teleported: true }, 1.05, 20)
+    r.push(at(1.10, 110.5, 5, [10, 0, 0]), 1.10, 20)
+
+    // Mid-interval across the 10 m portal jump: stays at Portal A (zero midpoint smear).
+    r.steer(1.025, 1, local, 40, 0.1)
+    expect(body.translation().x).toBeCloseTo(100, 2)
+    expect(snapped.length).toBe(0)
+
+    // Crossing into post-portal epoch: snaps immediately to Portal B even though 10 m < 15 m SNAP_DISTANCE.
+    r.steer(1.05, 1, local, 40, 0.1)
+    expect(body.translation().x).toBeCloseTo(110, 2)
+    expect(snapped.length).toBe(1)
+    expect(tileShifts).toBe(1)
+  })
 })

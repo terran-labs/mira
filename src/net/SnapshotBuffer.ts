@@ -20,6 +20,8 @@ export interface Snapshot {
   /** Heartbeat from a hidden tab: the vehicle is parked, not lost. */
   paused?: boolean
   hoverSub?: boolean
+  /** Discontinuous snap (Portal Gun transit or teleport): never interpolate from the prior state. */
+  teleported?: boolean
 }
 
 /** The least automatic interpolation delay, seconds (VehicleNet.js 79). */
@@ -48,19 +50,24 @@ export interface Sample {
   /** The newest state says the player's tab is hidden. */
   paused: boolean
   hoverSub: boolean
+  /** Monotonic teleport epoch of the sampled pose; changes whenever playback crosses a teleported state. */
+  epoch: number
 }
 
 export function emptySample(): Sample {
   return {
     p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
     input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false },
-    mode: 'empty', overrun: 0, paused: false, hoverSub: false,
+    mode: 'empty', overrun: 0, paused: false, hoverSub: false, epoch: 0,
   }
 }
 
 export class SnapshotBuffer {
   /** Newest first. */
   readonly states: Snapshot[] = []
+  /** Teleport epoch parallel to `states` (newest first); increments on each `teleported` snapshot. */
+  private readonly epochs: number[] = []
+  private nextEpoch = 0
   /** Smoothed age of states on arrival (sender to us), seconds. */
   ping = 0
   /** Smoothed variation of that age, seconds. */
@@ -109,8 +116,13 @@ export class SnapshotBuffer {
       }
       this.measured++
     }
+    if (s.teleported && head) this.nextEpoch++
     this.states.unshift(s)
-    if (this.states.length > this.capacity) this.states.pop()
+    this.epochs.unshift(this.nextEpoch)
+    if (this.states.length > this.capacity) {
+      this.states.pop()
+      this.epochs.pop()
+    }
     return true
   }
 
@@ -160,18 +172,29 @@ export class SnapshotBuffer {
       while (i < s.length && s[i].t > t) i++
       if (i >= s.length) {
         copy(out, s[s.length - 1])
+        out.epoch = this.epochs[s.length - 1]
       } else {
         const lhs = s[i]
         const rhs = s[i - 1]
-        const span = rhs.t - lhs.t
-        const a = span > 1e-4 ? (t - lhs.t) / span : 0
-        lerp3(out.p, lhs.p, rhs.p, a)
-        lerp3(out.v, lhs.v, rhs.v, a)
-        lerp3(out.w, lhs.w, rhs.w, a)
-        slerp(out.q, lhs.q, rhs.q, a)
-        const controls = t >= rhs.t ? rhs : lhs
-        copyWireInput(out.input, controls.input)
-        out.hoverSub = Boolean(controls.hoverSub)
+        const lhsEpoch = this.epochs[i]
+        const rhsEpoch = this.epochs[i - 1]
+        if (lhsEpoch !== rhsEpoch) {
+          // Never interpolate across a Portal Gun transit or teleport discontinuity.
+          const pick = t >= rhs.t ? rhs : lhs
+          copy(out, pick)
+          out.epoch = pick === rhs ? rhsEpoch : lhsEpoch
+        } else {
+          const span = rhs.t - lhs.t
+          const a = span > 1e-4 ? (t - lhs.t) / span : 0
+          lerp3(out.p, lhs.p, rhs.p, a)
+          lerp3(out.v, lhs.v, rhs.v, a)
+          lerp3(out.w, lhs.w, rhs.w, a)
+          slerp(out.q, lhs.q, rhs.q, a)
+          const controls = t >= rhs.t ? rhs : lhs
+          copyWireInput(out.input, controls.input)
+          out.hoverSub = Boolean(controls.hoverSub)
+          out.epoch = lhsEpoch
+        }
       }
       out.mode = 'interpolate'
       out.overrun = 0
@@ -180,6 +203,7 @@ export class SnapshotBuffer {
     // Past the newest state: carry on along its velocity, which we have from the sender.
     const over = t - head.t
     out.overrun = over
+    out.epoch = this.epochs[0]
     out.q[0] = head.q[0]; out.q[1] = head.q[1]; out.q[2] = head.q[2]; out.q[3] = head.q[3]
     copyWireInput(out.input, head.input)
     out.hoverSub = Boolean(head.hoverSub)
@@ -203,6 +227,7 @@ export class SnapshotBuffer {
 
   clear(): void {
     this.states.length = 0
+    this.epochs.length = 0
   }
 }
 
