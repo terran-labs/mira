@@ -1069,6 +1069,7 @@ export class Cyber extends Vehicle {
     }
 
     this.wheelsGrounded = grounded
+    if (grounded === 0) this.creep = false
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -vy)
 
@@ -1248,9 +1249,9 @@ export class Cyber extends Vehicle {
       }
     }
     // Dedicated air-arming latch (#712, #778) for cold-gas thrusters so throttle or brakes held
-    // unchanged across a jump lip never trigger unwanted nose-dive or belly lift, while keeping
-    // the wheel-gyro `airGyro` state strictly gated on `gyroAirborne`.
-    const airArmable = grounded === 0 && !this.creep && !this.inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
+    // unchanged across a jump lip (including from ground creep) never trigger unwanted nose-dive or
+    // belly lift, while allowing deliberate mid-air Shift lift + W/S pitch at any horizontal speed.
+    const airArmable = grounded === 0 && !this.inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     ARM_IN.throttle = rawThrottle
     ARM_IN.brakes = brakes

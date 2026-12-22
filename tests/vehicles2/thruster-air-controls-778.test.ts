@@ -337,4 +337,37 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
     expect(COLD_GAS.title).toContain('Space nose boost')
     expect(COLD_GAS.title).toContain('Shift belly lift')
   })
+
+  it('keeps Shift belly VTOL lift and W/S pitch active at zero horizontal speed after a standing Space pop', () => {
+    const { h, v, input } = spawnCyber()
+    h.step(v, 90)
+    expect(v.wheelsGrounded).toBe(4)
+
+    // Standing vertical Space pop from 0 m/s horizontal speed.
+    input.state.special = true
+    h.step(v, 45)
+    expect(v.thrusterAirborne).toBe(true)
+    expect(v.thrusterMode).toBe('lift')
+
+    // Release Space briefly to clear pop latch, still near 0 m/s horizontal speed.
+    input.state.special = false
+    h.step(v, 4)
+    expect(v.thrusterPopLatched).toBe(false)
+
+    // Hold Shift (belly lift) + S (pitch up) without Space: ground creep must NOT suppress air thrusters.
+    const pitchBefore = bodyAxes(v).forward.y
+    input.state.brakes = true
+    input.state.y = -1
+    h.step(v, 18)
+    expect(v.creeping).toBe(false)
+    expect(v.thrusterMode).toBe('lift')
+    expect(bodyAxes(v).forward.y).toBeGreaterThan(pitchBefore + 0.1)
+
+    // Add Space while still holding Shift + S at low horizontal speed: fires simultaneous both-mode.
+    input.state.special = true
+    h.step(v, 10)
+    expect(v.creeping).toBe(false)
+    expect(v.thrusterMode).toBe('both')
+    v.dispose()
+  })
 })
