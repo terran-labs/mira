@@ -46,4 +46,11 @@ describe('Inspector Copy/Paste icon-only actions (#174) and active search border
     }
     expect(inspectorCss).toContain('@keyframes wi-search-active-pulse')
   })
+
+  it('syncs .wi-search on native search events and capture-phase Escape so clearing never leaves .is-searching stuck', () => {
+    const inspectorTs = readFileSync('src/ui/inspector/Inspector.ts', 'utf8')
+    expect(inspectorTs).toContain("searchInput.addEventListener('search', syncSearch, { signal })")
+    expect(inspectorTs).toContain("event.code === 'Escape' && event.target === searchInput")
+    expect(inspectorTs).toContain("searchInput.value = ''")
+  })
 })

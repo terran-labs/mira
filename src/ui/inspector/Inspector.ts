@@ -453,12 +453,27 @@ export class Inspector {
     // slow on an iPhone). The work is the browser laying out the rows a search shows and hides,
     // so keystrokes inside one frame share one pass.
     // The first key searches at once; keys that follow within the same frame share one pass.
-    this.element.querySelector<HTMLInputElement>('.wi-search')!.addEventListener('input', event => {
-      this.pendingQuery = (event.target as HTMLInputElement).value
+    const searchInput = this.element.querySelector<HTMLInputElement>('.wi-search')!
+    const syncSearch = () => {
+      this.pendingQuery = searchInput.value
       if (this.searchFrame) return
       this.search(this.pendingQuery)
       this.searchFrame = requestAnimationFrame(() => { this.searchFrame = 0; this.search(this.pendingQuery) })
-    })
+    }
+    searchInput.addEventListener('input', syncSearch, { signal })
+    // Native <input type="search"> Escape or built-in clear can empty the field without firing
+    // 'input' when the shell blurs the field on Escape; sync on 'search', capture-phase Escape,
+    // and blur so an empty search field never leaves .is-searching stuck over hidden cards.
+    searchInput.addEventListener('search', syncSearch, { signal })
+    searchInput.addEventListener('blur', () => {
+      if (searchInput.value !== this.pendingQuery) syncSearch()
+    }, { signal })
+    window.addEventListener('keydown', event => {
+      if (event.code === 'Escape' && event.target === searchInput && !event.isComposing && searchInput.value) {
+        searchInput.value = ''
+        syncSearch()
+      }
+    }, { capture: true, signal })
     // Typing here must not drive the vehicle.
     this.element.addEventListener('keydown', event => { if ((event.target as Element).matches('input[type=search], textarea, input[type=number], .wi-num-edit')) event.stopPropagation() })
     // Enter and Escape finish a number edit. This listens on the window in the capture phase,
