@@ -102,15 +102,15 @@ export class ToastStack {
       options.durationMs ?? (key ? KEYED_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS),
     )
 
-    if (key !== null) {
-      const existing = this.entries.find((e) => e.key === key && !e.leaving)
-      if (existing) {
-        this.applyContent(existing, clean, options.nodes, urgent)
-        this.armDismiss(existing, durationMs)
-        this.syncContainer()
-        this.onLatestText?.(clean)
-        return existing.id
-      }
+    const existing = key !== null
+      ? this.entries.find((e) => e.key === key && !e.leaving)
+      : this.entries.find((e) => e.key === null && !e.leaving && e.text === clean)
+    if (existing) {
+      this.applyContent(existing, clean, options.nodes, urgent)
+      this.armDismiss(existing, durationMs)
+      this.syncContainer()
+      this.onLatestText?.(clean)
+      return existing.id
     }
 
     const item = document.createElement('div')
