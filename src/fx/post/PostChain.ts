@@ -3685,22 +3685,39 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets(disposables, glass?.blur?.passes), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 
-/** Three's pass nodes own their targets directly, including Bloom's arrays of mip targets. */
-function ownedTargets(nodes: Built['disposables']): THREE.RenderTarget[] {
+/**
+ * Three's pass nodes own their targets directly, including Bloom's arrays of mip targets.
+ * Fixed-size RTTNode targets (`autoResize === false`, e.g. the 2x1 `sunSeenTex` probe) are
+ * skipped for `disposables` because `RTTNode.updateBefore()` never resizes them back after
+ * `park()` shrinks `graph.targets` to 1x1; `disposeGraph()` still disposes them via `disposables`.
+ * Externally resized passes (like `glass.blur.passes`) go in `managed` so `park()` and `reuseStats`
+ * keep tracking them.
+ */
+function ownedTargets(nodes: Built['disposables'], managed?: readonly object[]): THREE.RenderTarget[] {
   const targets = new Set<THREE.RenderTarget>()
-  for (const node of nodes) {
-    for (const field of Object.values(node)) {
-      if (field instanceof THREE.RenderTarget) targets.add(field)
-      else if (Array.isArray(field)) {
-        for (const entry of field) if (entry instanceof THREE.RenderTarget) targets.add(entry)
+  const collect = (list: readonly object[], skipFixedRtt: boolean) => {
+    for (const node of list) {
+      if (skipFixedRtt && isFixedSizeRtt(node)) continue
+      for (const field of Object.values(node)) {
+        if (field instanceof THREE.RenderTarget) targets.add(field)
+        else if (Array.isArray(field)) {
+          for (const entry of field) if (entry instanceof THREE.RenderTarget) targets.add(entry)
+        }
       }
     }
   }
+  collect(nodes, true)
+  if (managed) collect(managed, false)
   return [...targets]
+}
+
+function isFixedSizeRtt(node: object): boolean {
+  const candidate = node as { isRTTNode?: boolean; autoResize?: boolean }
+  return candidate.isRTTNode === true && candidate.autoResize === false
 }
 
 function postTierRank(tier: PostTier): number {
