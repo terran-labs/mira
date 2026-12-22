@@ -557,8 +557,8 @@ const lakeCobble = Fn(([cell, point]: [GroundNode, GroundNode]) => {
   const r2 = fract(r.zxy.mul(17.37).add(r.yzx)).toVar()
   const present = smoothstep(0.1, 0.18, r2.x)
   const delta = point.sub(cell.add(0.5).add(r.xy.sub(0.5).mul(0.7))).toVar()
-  // Stretch along a random direction: a flattened, elongated stone.
-  const axis = vec2(r2.y.sub(0.5), r2.z.sub(0.5)).normalize()
+  // Stretch along a random direction: a flattened, elongated stone (offset avoids zero-length normalize).
+  const axis = vec2(r2.y.sub(0.5).add(1e-5), r2.z.sub(0.5)).normalize()
   const along = dot(delta, axis), across = dot(delta, vec2(axis.y.negate(), axis.x))
   const size = mix(float(0.3), float(0.66), r.z).toVar()
   const d2 = along.mul(along).mul(0.55).add(across.mul(across).mul(1.5)).div(size.mul(size)).toVar()

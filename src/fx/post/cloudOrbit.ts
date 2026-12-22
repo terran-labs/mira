@@ -70,5 +70,5 @@ export function cloudOpacity(alpha: number, k: number): number {
 }
 export function cloudOpacityNode(alpha: N, k: N): N {
   const a = alpha.clamp(0, 1)
-  return select(k.lessThanEqual(1), a.mul(k.max(0)), float(1).sub(pow(float(1).sub(a), k)))
+  return select(k.lessThanEqual(1), a.mul(k.max(0)), float(1).sub(pow(float(1).sub(a).max(1e-6), k)))
 }

@@ -48,6 +48,7 @@ import {
   select, smoothstep, step as tslStep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { curveFactor, limbEasedHeight } from '../../world/curve'
 import { lightHandover, nightAmount } from '../../world/sky/skyMath'
 import { seaLevel } from '../../world/seaLevel'
@@ -723,6 +724,6 @@ export function volumetricFog(
   target.renderTarget!.texture.name = 'Fog radiance and opacity'
   target.atView = (at: N, view: N) => volume(at, view)
   const dispose = target.dispose.bind(target)
-  target.dispose = () => { for (const slot of slots) slot.standIn.dispose(); dispose() }
+  target.dispose = () => { for (const slot of slots) deferTextureDispose(slot.standIn); dispose() }
   return target
 }

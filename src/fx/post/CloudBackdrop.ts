@@ -5,6 +5,7 @@ import {
 } from 'three/webgpu'
 import { context, output, passTexture, texture, type pass } from 'three/tsl'
 import { fogSource } from '../../world/weather/fog'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { FALL_OVER_RIVER, WATER_RENDER_ORDER } from '../../world/terrain/volcanics'
 
 type N = any
@@ -195,7 +196,7 @@ export class CloudBackdrop extends Node {
     this.msaaBlit?.dispose()
     this.material.dispose()
     this.msaaMaterial?.dispose()
-    this.scratch?.dispose()
+    deferTextureDispose(this.scratch)
     super.dispose()
   }
 }

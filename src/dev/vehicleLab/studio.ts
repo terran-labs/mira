@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { color, positionWorld, reflector, uniform, vec3 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { floorOpacity, type FloorName } from './logic'
 import { caustic, WATER, WaterAmbience } from './underwater'
 
@@ -195,7 +196,7 @@ export class Studio {
   }
 
   dispose(): void {
-    this.environment.dispose()
+    deferTextureDispose(this.environment)
     this.ambience.dispose()
     for (const m of [this.gloss, this.matte]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.removeFromParent() }
     this.reflector.dispose()
