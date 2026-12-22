@@ -40,6 +40,8 @@ try {
       await page.goto(url.href)
       await page.waitForFunction(() => typeof window.lastLobbyRays === 'number', null, { timeout: 120000 })
       await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+      const menu = page.locator('.lobby-menu-button')
+      if (await menu.isVisible()) await menu.click()
       const gear = page.getByRole('button', { name: 'Settings', exact: true })
       await gear.click()
       const panel = page.locator('#lobby-settings')
