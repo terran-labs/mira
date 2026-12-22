@@ -15,7 +15,7 @@ export interface C2State {
 }
 
 export function c2Rest(value: number): C2State {
-  return { value, velocity: 0, acceleration: 0 }
+  return { value: Number.isFinite(value) ? value : 0, velocity: 0, acceleration: 0 }
 }
 
 /**
@@ -23,13 +23,16 @@ export function c2Rest(value: number): C2State {
  * preventing overshoot past `target`.
  */
 export function c2Redirect(state: C2State, target: number, omega: number): C2State {
+  if (!Number.isFinite(state.value) || !Number.isFinite(target) || !Number.isFinite(omega)) {
+    return c2Rest(Number.isFinite(target) ? target : state.value)
+  }
   const w = Math.max(1e-4, omega)
   const dx = target - state.value
   if (Math.abs(dx) < 1e-9) return { value: state.value, velocity: 0, acceleration: 0 }
   const dir = Math.sign(dx)
   const dist = Math.abs(dx)
-  let v = state.velocity
-  let a = state.acceleration
+  let v = Number.isFinite(state.velocity) ? state.velocity : 0
+  let a = Number.isFinite(state.acceleration) ? state.acceleration : 0
   // For f(t) = (c0 + c1*t + c2*t^2) * exp(-w*t) with c0 = value - target = -dir * dist,
   // keeping dir*c1 <= 0 and dir*c2 <= 0 guarantees f(t) never crosses zero for any t >= 0.
   if (v * dir > 0) {
@@ -46,6 +49,8 @@ export function c2Redirect(state: C2State, target: number, omega: number): C2Sta
  * Solves f''' + 3*w*f'' + 3*w^2*f' + w^3*f = 0 where f = value - target.
  */
 export function c2SpringStep(state: C2State, target: number, omega: number, dt: number): C2State {
+  if (!Number.isFinite(target) || !Number.isFinite(omega)) return c2Rest(Number.isFinite(state.value) ? state.value : 0)
+  if (!Number.isFinite(state.value) || !Number.isFinite(state.velocity) || !Number.isFinite(state.acceleration)) return c2Rest(target)
   if (!(dt > 0) || !Number.isFinite(dt)) return state
   const w = Math.max(1e-4, omega)
   const dx = state.value - target
@@ -70,4 +75,4 @@ export function c2Settled(state: C2State, target: number, posTol: number, velTol
 }
 
 /** Natural frequency omega for a 3-pole C2 spring settling within 1% in `seconds` (8.41 / seconds). */
-export const c2Omega = (seconds: number) => 8.406 / Math.max(0.15, seconds)
+export const c2Omega = (seconds: number) => 8.406 / Math.max(0.15, Number.isFinite(seconds) ? seconds : 0.15)

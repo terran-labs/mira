@@ -35,6 +35,10 @@ export class WordmarkOverlay {
 
   /** Puts the mark over `box` (CSS pixels in its parent) at `opacity`, touching the DOM only for what changed. */
   update(box: PixelRect, opacity: number): void {
+    if (!Number.isFinite(box.x + box.y + box.width + box.height + opacity) || box.width <= 0 || box.height <= 0) {
+      this.hide()
+      return
+    }
     const s = this.shown, style = this.element.style
     if (box.x !== s.x || box.y !== s.y) { style.transform = `translate(${box.x}px, ${box.y}px)`; s.x = box.x; s.y = box.y }
     if (box.width !== s.width) { style.width = `${box.width}px`; s.width = box.width }

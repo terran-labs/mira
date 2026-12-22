@@ -10,19 +10,22 @@ export function insideDisc(disc: ScreenDisc, x: number, y: number): boolean {
 /** How much of disc a is covered by disc b, 0 to 1. */
 export function covered(a: { x: number; y: number; radius: number }, b: { x: number; y: number; radius: number }): number {
   const r = a.radius, s = b.radius
-  if (r <= 0) return 0
+  if (!(r > 0) || !(s > 0) || !Number.isFinite(r + s)) return 0
   const dx = a.x - b.x, dy = a.y - b.y
   const d2 = dx * dx + dy * dy
+  if (!Number.isFinite(d2)) return 0
   const sum = r + s
   if (d2 >= sum * sum) return 0
   const diff = Math.abs(s - r)
   if (d2 <= diff * diff) return s >= r ? 1 : (s * s) / (r * r)
   const r2 = r * r, s2 = s * s
   const d = Math.sqrt(d2)
+  const c1 = Math.max(-1, Math.min(1, (d2 + r2 - s2) / (2 * d * r)))
+  const c2 = Math.max(-1, Math.min(1, (d2 + s2 - r2) / (2 * d * s)))
+  const radical = Math.max(0, (-d + r + s) * (d + r - s) * (d - r + s) * (d + r + s))
   // The lens where two circles cross, as a share of the first circle's area.
-  const lens = r2 * Math.acos((d2 + r2 - s2) / (2 * d * r)) + s2 * Math.acos((d2 + s2 - r2) / (2 * d * s))
-    - 0.5 * Math.sqrt((-d + r + s) * (d + r - s) * (d - r + s) * (d + r + s))
-  return lens / (Math.PI * r2)
+  const lens = r2 * Math.acos(c1) + s2 * Math.acos(c2) - 0.5 * Math.sqrt(radical)
+  return Math.max(0, Math.min(1, lens / (Math.PI * r2)))
 }
 
 /**

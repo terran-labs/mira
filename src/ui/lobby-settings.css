@@ -301,7 +301,8 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     padding: 0 4px;
     letter-spacing: normal;
   }
-  .mira-shell.exploration-ui .lobby-menu-links .lobby-version {
+  .mira-shell.exploration-ui .lobby-menu-links .lobby-community > .lobby-version {
+    padding-inline-start: 2px;
     white-space: normal;
     text-align: left;
     line-height: 1.2;
