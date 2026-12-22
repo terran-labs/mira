@@ -76,6 +76,8 @@ export interface BungeeVehicle {
   }
   /** Its paint (Vehicle.colors): a taut cord glows in its owner's colour. */
   readonly colors?: { readonly body: string; readonly accent: string }
+  /** Monotonic portal transit counter (`Vehicle.teleportSeq`): snaps attached cords on portal teleport. */
+  readonly teleportSeq?: number
   /** Optional wakeboarding tow signal (Rey #459): called each step while tethered so hoverboard carving & wake ramps engage. */
   onWakeboardTow?(
     anchorX: number, anchorY: number, anchorZ: number,
@@ -211,6 +213,11 @@ interface Cord {
   /** Per-end smoothed horizontal acceleration state for Zorbed maglev leveling & turn banking (#515). */
   maglevA: ZorbMaglevState
   maglevB: ZorbMaglevState
+  /** Last seen vehicle instances and portal transit counts, so portal teleports snap cleanly without breaking swaps. */
+  ownerVehicle?: BungeeVehicle
+  ownerTeleportSeq: number
+  targetVehicle?: BungeeVehicle
+  targetTeleportSeq: number
 }
 
 /** A let-go cord fading in a slot of its own, and whose ends it reels back to. */
@@ -856,6 +863,7 @@ export class Bungee implements System {
       return
     }
     if (c.hook) return
+    if (this.teleported(c)) { this.letGo('snapped'); return }
     if (pressed && !control) {
       if (this.game.time - this.lastPress < DOUBLE_TAP) { this.letGo('released'); this.lastPress = -Infinity; return }
       this.lastPress = this.game.time
@@ -887,15 +895,44 @@ export class Bungee implements System {
 
   private makeCord(owner: number): Cord {
     this.remove(owner)
+    const ownerVehicle = this.hooks.vehicleOf(owner)
     const c: Cord = {
       owner, hook: null, to: null, toEnd: 'hitch', fromEnd: 'hitch', at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time,
       pull: 0, mass: 1, twang: 0, flow: 1, phase: 0, paint: { body: '', accent: '', rgb: [...TAUT_RGB] }, slot: this.look.takeCord(),
       drawn: null, drawnRgb: [...SLACK_RGB],
       maglevA: createZorbMaglevState(),
       maglevB: createZorbMaglevState(),
+      ownerVehicle,
+      ownerTeleportSeq: ownerVehicle?.teleportSeq ?? 0,
+      targetVehicle: undefined,
+      targetTeleportSeq: 0,
     }
     this.cords.set(owner, c)
     return c
+  }
+
+  private teleported(c: Cord): boolean {
+    const owner = this.hooks.vehicleOf(c.owner)
+    if (owner) {
+      if (c.ownerVehicle !== owner) {
+        c.ownerVehicle = owner
+        c.ownerTeleportSeq = owner.teleportSeq ?? 0
+      } else if ((owner.teleportSeq ?? 0) !== c.ownerTeleportSeq) {
+        return true
+      }
+    }
+    if (c.to !== null) {
+      const other = this.hooks.vehicleOf(c.to)
+      if (other) {
+        if (c.targetVehicle !== other) {
+          c.targetVehicle = other
+          c.targetTeleportSeq = other.teleportSeq ?? 0
+        } else if ((other.teleportSeq ?? 0) !== c.targetTeleportSeq) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   private remove(owner: number): void {
@@ -946,6 +983,8 @@ export class Bungee implements System {
     c.hook = null
     const targetVehicle = victim !== null ? this.hooks.vehicleOf(victim) : undefined
     c.to = victim
+    c.targetVehicle = targetVehicle
+    c.targetTeleportSeq = targetVehicle?.teleportSeq ?? 0
     c.toEnd = targetVehicle ? this.endFacing(targetVehicle, owner) : 'hitch'
     c.fromEnd = targetVehicle ? this.endFacing(owner, targetVehicle) : 'nose'
     c.at = victim === null ? this.canonical3(h.pos) : null
@@ -1124,6 +1163,10 @@ export class Bungee implements System {
   }
 
   private pullCord(c: Cord, dt: number): void {
+    if (this.teleported(c)) {
+      if (c.owner === this.hooks.self()) this.letGo('snapped')
+      return
+    }
     if (c.to !== null && !this.hooks.vehicleOf(c.to)) {
       if (c.owner === this.hooks.self()) this.letGo('released')
       return

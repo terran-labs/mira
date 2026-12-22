@@ -43,7 +43,7 @@ function setup(extra: Partial<BungeeHooks> = {}) {
     control: () => ({ fire: false, direction: [0, -0.15, -1] }), inHand: () => true, send: c => wires.push(c), ...extra,
   })
   const tick = (n = 1) => { for (let i = 0; i < n; i++) { game.time += DT; bungee.fixedUpdate(DT); bungee.update(DT) } }
-  return { bungee, wires, tick, close: () => { bungee.dispose(); world.free() } }
+  return { bungee, vehicles, wires, tick, close: () => { bungee.dispose(); world.free() } }
 }
 
 describe('severing a cord', () => {
@@ -63,6 +63,50 @@ describe('severing a cord', () => {
       expect(s.wires.at(-1)).toEqual({ s: 'off' })
       // No slot was free, so no effect: the cord is gone all the same.
       expect(s.bungee.fading).toEqual([])
+    } finally { s.close() }
+  })
+
+  it('snaps an attached cord cleanly when either tethered vehicle teleports through a portal, without breaking vehicle swaps', () => {
+    const s = setup()
+    try {
+      // 1. Owner teleports while tethered to vehicle 2: cord snaps immediately before applying backward pull.
+      expect(s.bungee.launch([0, -0.15, -1])).toBe(true)
+      for (let i = 0; i < 50 && !s.bungee.attached; i++) s.tick()
+      expect(s.bungee.attached).toBe(true)
+      const owner = s.vehicles.get(1) as unknown as { teleportSeq: number; body: RAPIER.RigidBody; object: THREE.Group }
+      owner.teleportSeq = 1
+      owner.body.setTranslation({ x: 240, y: 3, z: 0 }, true)
+      owner.body.setLinvel({ x: 0, y: 0, z: -8 }, true)
+      s.tick()
+      expect(s.bungee.attached).toBe(false)
+      expect(s.bungee.mine).toBeUndefined()
+      expect(s.bungee.stats.snapped).toBe(1)
+      expect(s.wires.at(-1)).toEqual({ s: 'off' })
+      // Zero backward slingshot impulse applied on transit step.
+      expect(owner.body.linvel().x).toBeCloseTo(0, 3)
+
+      // 2. Re-attach to ground, swap owner vehicle instance: cord stays attached.
+      owner.body.setTranslation({ x: 0, y: 3, z: 0 }, true)
+      s.tick(30) // clear cooldown
+      expect(s.bungee.launch([0, -0.5, -1])).toBe(true)
+      for (let i = 0; i < 50 && !s.bungee.attached; i++) s.tick()
+      expect(s.bungee.attached).toBe(true)
+      const swapped = { body: owner.body, object: owner.object, teleportSeq: 0 } as unknown as Vehicle
+      s.vehicles.set(1, swapped)
+      s.tick(2)
+      expect(s.bungee.attached).toBe(true)
+
+      // 3. Target vehicle teleports while tethered: cord snaps cleanly.
+      s.bungee.letGo('released')
+      s.tick(30)
+      expect(s.bungee.launch([0, -0.15, -1])).toBe(true)
+      for (let i = 0; i < 50 && !s.bungee.attached; i++) s.tick()
+      expect(s.bungee.attached).toBe(true)
+      const target = s.vehicles.get(2) as unknown as { teleportSeq: number }
+      target.teleportSeq = 1
+      s.tick()
+      expect(s.bungee.attached).toBe(false)
+      expect(s.bungee.stats.snapped).toBe(2)
     } finally { s.close() }
   })
 })
