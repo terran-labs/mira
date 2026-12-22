@@ -29,6 +29,7 @@
 import { RUT_HALF_TRACK } from './ruts'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { resolvedQualityProfile } from '../../core/quality'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
@@ -4169,7 +4170,7 @@ export class GroundCover implements System {
     this.puddleTerrain = undefined
     this.puddlesAt = -1
     if (activeCoverUpload === this.boundCoverUpload) activeCoverUpload = null
-    this.coverTex.dispose()
+    deferTextureDispose(this.coverTex)
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
   }

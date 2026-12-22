@@ -10,6 +10,7 @@
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
@@ -570,7 +571,7 @@ export class RoadField {
   }
 
   dispose(): void {
-    this.texture.dispose()
+    deferTextureDispose(this.texture)
   }
 }
 

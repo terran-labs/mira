@@ -28,6 +28,7 @@ import {
   Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, roughness, texture, uniform, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -520,7 +521,7 @@ export class PuddleField {
     return this.data[j * PUDDLE_N + i] * (1 / 255)
   }
 
-  dispose(): void { this.texture.dispose() }
+  dispose(): void { deferTextureDispose(this.texture) }
 }
 
 /** How deep the shade on the ground is now: 0 while the preview is off or nothing grows. For tests and the lab. */

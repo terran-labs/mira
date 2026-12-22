@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { effectiveSubsystemCeiling } from '../../../core/captureLimits'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
@@ -155,7 +156,7 @@ export class BiomeFloraSystem implements System {
     this.clearWarmMeshes()
     if (this.surfaceStage) {
       this.surfaceStage.surface.mat.dispose()
-      this.surfaceStage.atlas.atlas.dispose()
+      deferTextureDispose(this.surfaceStage.atlas.atlas)
       this.surfaceStage = undefined
     }
     const atlas = desertAtlas(802)
@@ -182,7 +183,7 @@ export class BiomeFloraSystem implements System {
       if (this.surfaceStage) {
         this.clearWarmMeshes()
         this.surfaceStage.surface.mat.dispose()
-        this.surfaceStage.atlas.atlas.dispose()
+        deferTextureDispose(this.surfaceStage.atlas.atlas)
         this.surfaceStage = undefined
       }
       return
@@ -361,11 +362,11 @@ export class BiomeFloraSystem implements System {
     this.clearWarmMeshes()
     this.resources?.forest.dispose()
     this.resources?.surface.mat.dispose()
-    this.resources?.atlas.atlas.dispose()
+    deferTextureDispose(this.resources?.atlas.atlas)
     this.resources = undefined
     if (this.surfaceStage) {
       this.surfaceStage.surface.mat.dispose()
-      this.surfaceStage.atlas.atlas.dispose()
+      deferTextureDispose(this.surfaceStage.atlas.atlas)
       this.surfaceStage = undefined
     }
     this.currentLayout = { sites: [], groves: [] }

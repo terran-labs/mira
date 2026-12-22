@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
@@ -424,7 +425,7 @@ export class ClipmapField {
     this.revision++
     this.data = null
     this.microListeners.clear()
-    this.atlas.dispose()
+    deferTextureDispose(this.atlas)
   }
 
   /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */

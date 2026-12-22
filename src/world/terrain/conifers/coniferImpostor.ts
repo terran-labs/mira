@@ -12,6 +12,7 @@
  * mid mesh mirrors, so the hand-over has no pop and no sorting.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
@@ -155,7 +156,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   normals.dispose()
   return {
     color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: performance.now() - t0,
-    dispose() { colorTarget.dispose(); normalTarget.dispose() },
+    dispose() { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) },
   }
 }
 

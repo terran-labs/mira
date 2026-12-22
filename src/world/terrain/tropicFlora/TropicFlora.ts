@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { System } from '../../../core/Game'
@@ -171,7 +172,7 @@ export class TropicFlora implements System {
         mesh.geometry.dispose()
       }
     for (const m of this.materials) m.dispose()
-    this.atlas?.texture.dispose()
+    deferTextureDispose(this.atlas?.texture)
     this.atlas = undefined
     this.sky = undefined
     this.group.clear()

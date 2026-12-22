@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { forestOccupancy } from '../forest'
@@ -152,7 +153,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         mesh.geometry.dispose()
       }
       surface.material.dispose()
-      atlas.dispose()
+      deferTextureDispose(atlas)
     },
   }
 }

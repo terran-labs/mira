@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -436,7 +437,7 @@ export function createFireFlora(
       farGeometry.dispose()
       baked.dispose()
       surface.material.dispose()
-      map.dispose()
+      deferTextureDispose(map)
     },
   }
 }
