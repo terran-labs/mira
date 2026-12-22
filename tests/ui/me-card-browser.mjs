@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-const base = process.argv[2] ?? 'http://127.0.0.1:5173'
+const base = (process.argv[2] ?? process.env.MIRA_URL ?? 'http://127.0.0.1:5173').replace(/\/$/, '')
 const out = process.argv[3] ?? '/tmp/me-card'
 await mkdir(out, { recursive: true })
 const room = `mecard-${Date.now().toString(36)}`
@@ -46,9 +46,9 @@ try {
   await ready(a)
   await a.evaluate(() => window.mira.params.set('bots.count', 0))
   await openMe(a)
-  // The tank is hidden: three segments.
+  // The tank is hidden: five playable vehicles.
   step('segments', await a.locator('.wi-vehicle-option').evaluateAll(b => b.map(x => x.textContent)))
-  assert.deepEqual(await a.locator('.wi-vehicle-option').evaluateAll(b => b.map(x => x.textContent)), ['Buggy', 'Jet', 'Hovercraft'])
+  assert.deepEqual(await a.locator('.wi-vehicle-option').evaluateAll(b => b.map(x => x.textContent)), ['Buggy', 'Jet', 'Hovercraft', 'Cyber', 'Omega'])
   await a.locator(meCard).screenshot({ path: `${out}/desktop-expanded.png` })
 
   // The linked name is shared by the card, vehicle and room without saving it over the preference.
@@ -101,7 +101,7 @@ try {
   step('key right', await a.evaluate(() => [window.mira.player.kind, document.activeElement?.textContent]))
   assert.equal(await a.evaluate(() => window.mira.player.kind), 'jet')
   await a.keyboard.press('End'); await a.waitForTimeout(800)
-  assert.equal(await a.evaluate(() => window.mira.player.kind), 'hovercraft')
+  assert.equal(await a.evaluate(() => window.mira.player.kind), 'omega')
   await a.keyboard.press('ArrowRight'); await a.waitForTimeout(800)
   step('key wraps', await a.evaluate(() => window.mira.player.kind))
   assert.match(await a.evaluate(() => window.mira.player.kind), /^buggy/)
@@ -142,7 +142,7 @@ try {
   await openMe(p)
   const fits = await p.locator('.wi-vehicle-picker').evaluate(g => ({ clipped: [...g.querySelectorAll('span')].filter(s => s.scrollWidth > s.clientWidth).map(s => s.textContent), width: g.getBoundingClientRect().width, scroll: g.scrollWidth, client: g.clientWidth, heights: [...g.children].map(c => Math.round(c.getBoundingClientRect().height)), rows: new Set([...g.children].map(c => Math.round(c.getBoundingClientRect().top))).size }))
   step('phone picker', fits)
-  assert.deepEqual(fits.clipped, []); assert.equal(fits.rows, 1); assert.ok(fits.scroll <= fits.client + 1); assert.ok(fits.heights.every(h => h >= 44))
+  assert.deepEqual(fits.clipped, []); assert.ok(fits.rows <= 2); assert.ok(fits.scroll <= fits.client + 1); assert.ok(fits.heights.every(h => h >= 44))
   await p.locator(meCard).screenshot({ path: `${out}/phone-expanded.png` })
   await p.screenshot({ path: `${out}/phone-page.png` })
   await p.locator(`${meCard} .wi-head`).click(); await p.waitForTimeout(600)
