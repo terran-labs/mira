@@ -153,9 +153,10 @@ function shaderFamily(kind: ShaderWork, source?: ShaderSource): string {
 }
 
 export function endShaderTiming(kind: ShaderWork, phase: Phase, start: number, end: number, source?: ShaderSource): void {
+  const valid = Number.isFinite(start) && Number.isFinite(end)
   // Calls are synchronous and paired in finally. Only the outer span contributes to
   // wall time. Counts and inclusive totals belong to the phase in which a call started.
-  if (--depth === 0) {
+  if (depth > 0 && --depth === 0 && valid) {
     if (revealAt === Infinity) {
       if (end > start) phases[0].wallMs += end - start
     } else if (start >= revealAt) {
@@ -169,7 +170,7 @@ export function endShaderTiming(kind: ShaderWork, phase: Phase, start: number, e
   }
 
   const row = phases[phase]
-  const ms = Math.max(0, end - start)
+  const ms = valid ? Math.max(0, end - start) : 0
   const total = row.totals[kind]
   total.calls++
   total.ms += ms

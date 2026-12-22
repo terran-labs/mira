@@ -231,11 +231,11 @@ export class BlankFrameRecorder {
       const message = String((event as GPUUncapturedErrorEvent).error?.message ?? event.type).slice(0, 300)
       this.deviceErrorCount++
       if (this.deviceErrors.length < ERRORS_KEPT) this.deviceErrors.push(message)
-      this.current.deviceErrors.push(message)
+      if (this.current.deviceErrors.length < ERRORS_KEPT) this.current.deviceErrors.push(message)
     }
     device.addEventListener?.('uncapturederror', onUncaptured)
     this.cleanups.push(() => device.removeEventListener?.('uncapturederror', onUncaptured))
-    device.lost?.then(() => { this.current.deviceLost = true })
+    device.lost?.then(() => { if (this.hooked) this.current.deviceLost = true }, () => {})
   }
 
   /** Restore wrapped renderer methods, remove window/device listeners, and release the 2D probe canvas. */

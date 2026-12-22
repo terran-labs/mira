@@ -61,7 +61,8 @@ export class PerformanceHistory {
    */
   observe(metrics: FrameMetrics & { intervalForeground?: boolean }, visible: boolean): boolean {
     const ms = metrics.frameMs
-    if (typeof metrics.pipelinesLive === 'number' && typeof metrics.pipelinesFresh === 'number') {
+    if (typeof metrics.pipelinesLive === 'number' && Number.isFinite(metrics.pipelinesLive) && metrics.pipelinesLive >= 0
+      && typeof metrics.pipelinesFresh === 'number' && Number.isFinite(metrics.pipelinesFresh) && metrics.pipelinesFresh >= 0) {
       if (!this.pipelines || metrics.pipelinesFresh > 0 || this.pipelines.live !== metrics.pipelinesLive) {
         const created = (this.pipelines?.created ?? 0) + metrics.pipelinesFresh
         this.dirty = true
@@ -108,7 +109,9 @@ export class PerformanceHistory {
     // A pathological stream must not turn one window into an unbounded allocation.
     if (this.frameCount >= PERFORMANCE_POLICY.maxWindowFrames) { this.resetEvidence(); return false }
     this.frames[this.frameCount++] = ms; this.elapsed += ms
-    this.physics += metrics.physicsMs; this.draws += metrics.drawCalls; this.triangles += metrics.triangles
+    this.physics += Number.isFinite(metrics.physicsMs) && metrics.physicsMs >= 0 ? metrics.physicsMs : 0
+    this.draws += Number.isFinite(metrics.drawCalls) && metrics.drawCalls >= 0 ? metrics.drawCalls : 0
+    this.triangles += Number.isFinite(metrics.triangles) && metrics.triangles >= 0 ? metrics.triangles : 0
     if (ms > 50) this.stalls++
     if (this.elapsed < PERFORMANCE_POLICY.windowMs) return false
     const n = this.frameCount, invN = 1 / n, sorted = this.frames.subarray(0, n).sort()
@@ -134,7 +137,8 @@ export class PerformanceHistory {
     // QualityGovernor keeps scaling resolution silently via its own p90 test.
     const exhausted = !quality.auto || quality.rung === quality.rungs - 1
     if (pressureFrames > 0) {
-      const slow = sorted[Math.floor(pressureFrames * 0.5)] > SLOW_FRAME_SCALE / quality.targetFps
+      const slow = Number.isFinite(quality.targetFps) && quality.targetFps > 0
+        && sorted[Math.floor(pressureFrames * 0.5)] > SLOW_FRAME_SCALE / quality.targetFps
       this.slow = exhausted && slow ? this.slow + pressureMs : 0
     }
     // Bots are part of the offer when they measurably cost frames: fewer bots, or a lower level
