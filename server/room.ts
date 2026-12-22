@@ -1062,11 +1062,12 @@ export class Room {
       this.clearBots()
       if (!next) this.locked = false
     }
-    // "It" is a tag role: announce its move only in tag. A leaver who was host as well gets
-    // both announcements, so the room always hears who the new host is.
+    // "It" is a tag role: announce its move only in tag. Prefer an active remaining player over
+    // a held, paused, or lobby spectator so Tag does not hand "it" to someone away.
     const wasIt = this.it === id
-    if (wasIt) this.it = nextId
-    if (wasIt && this.mode === MODE_TAG) this.setIt(nextId, 'leave')
+    const nextIt = wasIt ? this.nextItHolder(this.now()) : 0
+    if (wasIt) this.it = nextIt
+    if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })
     else if (!wasIt || this.mode !== MODE_TAG) this.persist()
   }
@@ -1768,8 +1769,9 @@ export class Room {
     delete this.scores[id]
     this.broadcast({ type: 'leave', id })
     if (this.it === id) {
-      const next = this.players.values().next().value as Player | undefined
-      this.setIt(next ? next.info.id : 0, 'leave')
+      const nextIt = this.nextItHolder(this.now())
+      if (this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
+      else this.it = nextIt
     }
   }
 
@@ -2016,7 +2018,7 @@ export class Room {
       const st = p.lastState
       const fresh = now - p.lastStateAt <= (p.info.bot ? BOT_EXPIRY_MS : HILL_FRESH_MS)
       const counts = !p.info.bot || (st !== null && Math.hypot(...st.v) > BOT_CONTEST_SPEED)
-      if (!p.heldUntil && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
+      if (!p.heldUntil && p.info.play !== false && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
     }
     const holder = inside.length === 1 && !inside[0].info.bot ? inside[0].info.id : 0
     const contested = inside.length >= 2
@@ -2890,9 +2892,18 @@ export class Room {
   // Idle rooms
   // -------------------------------------------------------------------------------------
 
+  private nextItHolder(now: number): number {
+    for (const p of this.players.values()) if (this.isActive(p, now)) return p.info.id
+    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p.info.id
+    const first = this.players.values().next().value as Player | undefined
+    return first ? first.info.id : 0
+  }
+
   private isActive(p: Player, now: number): boolean {
+    if (p.heldUntil || p.info.play === false) return false
+    if (p.lastState?.paused) return false
     if (now - p.joinedAt < JOIN_GRACE_MS) return true
-    return Boolean(p.lastState && !p.lastState.paused && now - p.lastStateAt < ACTIVE_STATE_MS)
+    return Boolean(p.lastState && now - p.lastStateAt < ACTIVE_STATE_MS)
   }
 
   private anyActive(now: number): boolean {
