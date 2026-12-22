@@ -115,7 +115,7 @@ export type ShotMark = (context: CanvasRenderingContext2D, width: number, height
 
 /** Encode the copied frame as a PNG, with a mark drawn on first if there is one. toBlob encodes off the main thread. */
 export function encodeShot(frame: HTMLCanvasElement, mark?: ShotMark): Promise<Blob | null> {
-  if (mark) { const context = frame.getContext('2d'); if (context) mark(context, frame.width, frame.height) }
+  if (mark) { const context = frame.getContext('2d', { willReadFrequently: true }); if (context) mark(context, frame.width, frame.height) }
   return new Promise(resolve => frame.toBlob(blob => resolve(blob), 'image/png'))
 }
 
