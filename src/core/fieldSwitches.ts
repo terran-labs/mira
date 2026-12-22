@@ -176,7 +176,15 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
   const before = heldValues()
   const s = flashSwitches
   switch (key) {
-    case 'postBase': s.post = on ? 'base' : s.post === 'base' ? null : s.post; break
+    case 'postBase': {
+      const wasOff = s.post === 'off'
+      s.post = on ? 'base' : s.post === 'base' ? null : s.post
+      if (on && wasOff) {
+        hooks.setPost?.(true)
+        if (flatForPostOff) { s.uiFlat = false; flatForPostOff = false; hooks.setFlatGlass?.(false) }
+      }
+      break
+    }
     case 'postOff': {
       s.post = on ? 'off' : s.post === 'off' ? null : s.post
       hooks.setPost?.(!on)
@@ -192,6 +200,9 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?samples=1 and ?samples=4 are one name: turning one on turns the other off.
     case 'samples1': s.samples1 = on; if (on) s.samples4 = false; break
     case 'samples4': s.samples4 = on; if (on) s.samples1 = false; break
+    // ?shadowUpdate=once and ?shadowUpdate=2 are one choice group: turning one on turns the other off.
+    case 'shadowOnce': s.shadowOnce = on; if (on) s.shadowEvery2 = false; break
+    case 'shadowEvery2': s.shadowEvery2 = on; if (on) s.shadowOnce = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {

@@ -226,7 +226,10 @@ export function readNavigationTiming(): StartupTiming['navigation'] {
 let lastStartupTimingRef: StartupTiming | null = null
 let lastStartupPhaseLen = -1
 let lastStartupNav: StartupTiming['navigation'] | undefined
-let lastStartupPipes: StartupTiming['pipelines'] | undefined
+let lastStartupPipeRender = -1
+let lastStartupPipeCompute = -1
+let lastStartupPipeVertex = -1
+let lastStartupPipeFragment = -1
 let lastStartupFallback: string | undefined
 let lastStartupLost: string | undefined
 let lastStartupSampledTextures: number | undefined
@@ -234,11 +237,18 @@ let lastStartupFormatted = ''
 
 /** One line per phase for the overlay: start, duration and name. */
 export function formatStartup(timing: StartupTiming = startupTiming): string {
+  const pipeRender = timing.pipelines?.render ?? -1
+  const pipeCompute = timing.pipelines?.compute ?? -1
+  const pipeVertex = timing.pipelines?.vertexShaders ?? -1
+  const pipeFragment = timing.pipelines?.fragmentShaders ?? -1
   if (
     timing === lastStartupTimingRef
     && timing.phases.length === lastStartupPhaseLen
     && timing.navigation === lastStartupNav
-    && timing.pipelines === lastStartupPipes
+    && pipeRender === lastStartupPipeRender
+    && pipeCompute === lastStartupPipeCompute
+    && pipeVertex === lastStartupPipeVertex
+    && pipeFragment === lastStartupPipeFragment
     && timing.fallbackReason === lastStartupFallback
     && timing.deviceLost === lastStartupLost
     && timing.sampledTextures === lastStartupSampledTextures
@@ -254,7 +264,10 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   lastStartupTimingRef = timing
   lastStartupPhaseLen = timing.phases.length
   lastStartupNav = timing.navigation
-  lastStartupPipes = timing.pipelines
+  lastStartupPipeRender = pipeRender
+  lastStartupPipeCompute = pipeCompute
+  lastStartupPipeVertex = pipeVertex
+  lastStartupPipeFragment = pipeFragment
   lastStartupFallback = timing.fallbackReason
   lastStartupLost = timing.deviceLost
   lastStartupSampledTextures = timing.sampledTextures

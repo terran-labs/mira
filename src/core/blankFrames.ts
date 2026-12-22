@@ -168,6 +168,7 @@ export class BlankFrameRecorder {
   testsAsked = 0
   testsSeen = 0
   private hooked = false
+  private readonly cleanups: (() => void)[] = []
   private adapter: string | null = null
   /** Time spent reading the probe, for the report (milliseconds, running total). */
   probeMs = 0
@@ -189,24 +190,34 @@ export class BlankFrameRecorder {
     if (this.hooked) return
     this.hooked = true
     const r = this.renderer, canvas = r.domElement
-    const copy = r.copyFramebufferToTexture?.bind(r)
-    if (copy) r.copyFramebufferToTexture = (...a: unknown[]) => { this.current.frameCopies++; return copy(...a) }
+    const rawCopy = r.copyFramebufferToTexture
+    if (rawCopy) {
+      const copy = rawCopy.bind(r)
+      const wrappedCopy = (...a: unknown[]) => { this.current.frameCopies++; return copy(...a) }
+      r.copyFramebufferToTexture = wrappedCopy
+      this.cleanups.push(() => { if (r.copyFramebufferToTexture === wrappedCopy) r.copyFramebufferToTexture = rawCopy })
+    }
     for (const name of ['setSize', 'setPixelRatio'] as const) {
-      const f = r[name].bind(r)
-      r[name] = (...a: unknown[]) => {
+      const raw = r[name]
+      const f = raw.bind(r)
+      const wrapped = (...a: unknown[]) => {
         const w = canvas.width, h = canvas.height
         const out = f(...a)
         if (canvas.width !== w || canvas.height !== h) this.current.resized = `${name} ${w}x${h} to ${canvas.width}x${canvas.height}`
         return out
       }
+      r[name] = wrapped
+      this.cleanups.push(() => { if (r[name] === wrapped) r[name] = raw })
     }
     this.watchDevice()
     if (typeof window !== 'undefined') {
+      const onQuality = (event: Event) => {
+        const d = (event as CustomEvent<{ level?: number; rung?: number; pixelRatio?: number; reason?: string }>).detail ?? {}
+        this.current.step = `${d.reason ?? 'change'} to level ${d.level} rung ${d.rung} ratio ${d.pixelRatio}`
+      }
       for (const type of ['mira:quality', 'syn3h:quality']) { // rename-keep: the old event too
-        window.addEventListener(type, event => {
-          const d = (event as CustomEvent<{ level?: number; rung?: number; pixelRatio?: number; reason?: string }>).detail ?? {}
-          this.current.step = `${d.reason ?? 'change'} to level ${d.level} rung ${d.rung} ratio ${d.pixelRatio}`
-        })
+        window.addEventListener(type, onQuality)
+        this.cleanups.push(() => window.removeEventListener(type, onQuality))
       }
     }
   }
@@ -216,13 +227,24 @@ export class BlankFrameRecorder {
     if (!device) return
     const info = (device as unknown as { adapterInfo?: { vendor?: string; architecture?: string; description?: string; device?: string } }).adapterInfo
     if (info) this.adapter = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' / ') || null
-    device.addEventListener?.('uncapturederror', event => {
+    const onUncaptured = (event: Event) => {
       const message = String((event as GPUUncapturedErrorEvent).error?.message ?? event.type).slice(0, 300)
       this.deviceErrorCount++
       if (this.deviceErrors.length < ERRORS_KEPT) this.deviceErrors.push(message)
       this.current.deviceErrors.push(message)
-    })
+    }
+    device.addEventListener?.('uncapturederror', onUncaptured)
+    this.cleanups.push(() => device.removeEventListener?.('uncapturederror', onUncaptured))
     device.lost?.then(() => { this.current.deviceLost = true })
+  }
+
+  /** Restore wrapped renderer methods, remove window/device listeners, and release the 2D probe canvas. */
+  dispose(): void {
+    for (let i = this.cleanups.length - 1; i >= 0; i--) this.cleanups[i]()
+    this.cleanups.length = 0
+    this.hooked = false
+    this.probe = null
+    this.recent.length = 0
   }
 
   /**
@@ -273,6 +295,7 @@ export class BlankFrameRecorder {
     if (kind === 'blank') this.blank++; else this.partly++
     this.lastWords = coincidence({ frame: this.current, before: this.previous, usualCopies: this.usualCopies }).join(', ').replace('nothing', 'none')
     this.recent.push(now)
+    while (this.recent.length && now - this.recent[0] > 60_000) this.recent.shift()
     if (this.events.length < EVENTS_KEPT) {
       this.currentCaptured = true
       this.previousCaptured = true
