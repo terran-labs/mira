@@ -47,4 +47,9 @@ export class PreparedGTAONode extends GTAONode {
       samples: this.samples.value, depth: this.depthNode, normal: this.normalNode }
     return output
   }
+
+  override dispose(): void {
+    this._prepared = undefined
+    super.dispose()
+  }
 }

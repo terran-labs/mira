@@ -60,7 +60,8 @@ const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 /** Where in a cell the sample is taken, frame after frame: a low-discrepancy walk through its depth. */
 const JITTER = [0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875, 0.0625]
 
-const _quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial())
+const _idleMaterial = /*@__PURE__*/ new NodeMaterial()
+const _quad = /*@__PURE__*/ new QuadMesh(_idleMaterial)
 let _rendererState: unknown
 
 const froxelLampAddF16 = wgslFn(`
@@ -517,6 +518,7 @@ export class FroxelFogNode extends Node {
     const startH = this.sun ? Math.max(0, camPos.y - h.sea) * this.sun.weatherInvHeight.value : 0
     ;(u.weatherCam.value as Vector4).set(startH, Math.exp(-startH), 0, 0)
 
+    this.restoreTargets()
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     const readTarget = this.targets[this.read], writeTarget = this.targets[1 - this.read]
     this.historyNode.value = readTarget.texture
@@ -541,6 +543,7 @@ export class FroxelFogNode extends Node {
         this.outNode.value = this.gathered.texture
       }
     } finally {
+      _quad.material = _idleMaterial
       RendererUtils.restoreRendererState(renderer, _rendererState as never)
     }
 
@@ -561,7 +564,11 @@ export class FroxelFogNode extends Node {
   /** A parked post graph shrinks all of its render targets to one texel. */
   restoreTargets(): void {
     const { atlasWidth, atlasHeight } = this.grid
-    if (this.gathered.width === atlasWidth && this.gathered.height === atlasHeight) return
+    if (
+      this.gathered.width === atlasWidth && this.gathered.height === atlasHeight
+      && this.targets[0].width === atlasWidth && this.targets[0].height === atlasHeight
+      && this.targets[1].width === atlasWidth && this.targets[1].height === atlasHeight
+    ) return
     for (const target of this.targets) target.setSize(atlasWidth, atlasHeight)
     this.gathered.setSize(atlasWidth, atlasHeight)
   }
@@ -574,6 +581,8 @@ export class FroxelFogNode extends Node {
     this.sun?.dispose()
     this.targets[0].dispose(); this.targets[1].dispose(); this.gathered.dispose(); this.gatheredStorage.dispose()
     this.injectMaterial.dispose(); this.gatherMaterial.dispose()
+    this.gatherCompute?.dispose?.()
+    super.dispose()
   }
 
   /**
