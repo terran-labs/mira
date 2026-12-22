@@ -131,6 +131,7 @@ export class CraftVoice {
   private readonly swell: OscillatorNode
   private readonly pan: StereoPannerNode
   private readonly sp: SpatialOut = { gain: 0, cutoff: 0, doppler: 1 }
+  private disposed = false
   readonly voicing: Voicing
 
   constructor(private readonly ctx: BaseAudioContext, out: AudioNode, readonly family: VoiceFamily, seed: number, private size: number) {
@@ -179,11 +180,14 @@ export class CraftVoice {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     const t = this.ctx.currentTime
     this.amp.gain.setTargetAtTime(0, t, 0.05)
     const stopAt = t + 0.3
-    for (const o of this.oscs) o.stop(stopAt)
-    this.noise.stop(stopAt); this.swell.stop(stopAt)
+    for (const o of this.oscs) { try { o.stop(stopAt) } catch { /* already stopped */ } }
+    try { this.noise.stop(stopAt) } catch { /* already stopped */ }
+    try { this.swell.stop(stopAt) } catch { /* already stopped */ }
     setTimeout(() => this.pan.disconnect(), 400)
   }
 }
@@ -197,6 +201,7 @@ export class WorldBed {
   private readonly lfo: OscillatorNode
   readonly duck: GainNode
   private readonly gain: GainNode
+  private disposed = false
   constructor(private readonly ctx: BaseAudioContext, out: AudioNode, seed: number) {
     this.gain = new GainNode(ctx, { gain: 0 })
     this.duck = new GainNode(ctx, { gain: 1 })
@@ -213,9 +218,12 @@ export class WorldBed {
   }
   setLevel(level: number): void { this.gain.gain.setTargetAtTime(Math.max(0, level) * 0.35, this.ctx.currentTime, 0.3) }
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     const t = this.ctx.currentTime
     this.gain.gain.setTargetAtTime(0, t, 0.05)
-    this.src.stop(t + 0.3); this.lfo.stop(t + 0.3)
+    try { this.src.stop(t + 0.3) } catch { /* already stopped */ }
+    try { this.lfo.stop(t + 0.3) } catch { /* already stopped */ }
     setTimeout(() => this.gain.disconnect(), 400)
   }
 }
@@ -265,10 +273,12 @@ export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent,
   const u = (k: number) => unitHash(o.seed, 1500, k)
   const stops: AudioScheduledSourceNode[] = []
   const tone = (f0: number, f1: number, start: number, len: number, peak: number, type: OscillatorType = 'sine', attack = 0.02) => {
-    const osc = new OscillatorNode(ctx, { type, frequency: f0 })
+    const startHz = clampAudioHz(ctx, f0, 1)
+    const endHz = clampAudioHz(ctx, Math.max(1, f1), 1)
+    const osc = new OscillatorNode(ctx, { type, frequency: startHz })
     const g = new GainNode(ctx, { gain: 0 })
-    osc.frequency.setValueAtTime(f0, t0 + start)
-    osc.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t0 + start + len)
+    osc.frequency.setValueAtTime(startHz, t0 + start)
+    osc.frequency.exponentialRampToValueAtTime(endHz, t0 + start + len)
     g.gain.setValueAtTime(0, t0 + start)
     g.gain.linearRampToValueAtTime(peak, t0 + start + Math.min(attack, len * 0.5))
     g.gain.exponentialRampToValueAtTime(1e-4, t0 + start + len)
@@ -387,6 +397,7 @@ export class BeamVoice {
   private readonly oscs: OscillatorNode[] = []
   private readonly gain: GainNode
   private readonly base: number[]
+  private disposed = false
   constructor(private readonly ctx: BaseAudioContext, out: AudioNode, seed: number) {
     const f0 = 70 + unitHash(seed, 1800) * 30
     this.base = [f0, f0 * 1.5, f0 * 2.01, f0 * 3]
@@ -412,9 +423,12 @@ export class BeamVoice {
     for (let i = 0; i < this.oscs.length; i++) this.oscs[i].frequency.setTargetAtTime(this.base[i] * (1 + 0.12 * k), t, 0.5)
   }
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     const t = this.ctx.currentTime
     this.gain.gain.setTargetAtTime(0, t, 0.05)
-    this.src.stop(t + 0.3); for (const o of this.oscs) o.stop(t + 0.3)
+    try { this.src.stop(t + 0.3) } catch { /* already stopped */ }
+    for (const o of this.oscs) { try { o.stop(t + 0.3) } catch { /* already stopped */ } }
     setTimeout(() => this.gain.disconnect(), 400)
   }
 }

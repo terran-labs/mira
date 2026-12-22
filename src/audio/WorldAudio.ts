@@ -227,7 +227,8 @@ export class WorldAudio {
   }
   dispose():void{
     if(this.disposed)return;this.disposed=true
-    for(const s of [this.source,this.pulse,this.fallsSource,this.archSource])s.stop()
+    this.lavaPlug.unplug();this.fallsPlug.unplug();this.archPlug.unplug()
+    for(const s of [this.source,this.pulse,this.fallsSource,this.archSource]){try{s.stop()}catch{/* already stopped */}}
     for(const n of [this.source,this.pulse,this.filter,this.gain,this.depth,this.fallsSource,this.fallsFilter,this.fallsGain,this.archSource,this.archFilter,this.archGain])n.disconnect()
   }
 }

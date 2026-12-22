@@ -271,6 +271,7 @@ export class ScoreSynth {
   private themedWorld = false
   private worldTheme: WorldTheme | null = null
   private disposed = false
+  private readonly activeGlass = new Set<() => void>()
 
   /**
    * `lite` builds a cheaper graph for phones: no sung choir (filtered saws stand in), no shimmer,
@@ -1057,14 +1058,34 @@ export class ScoreSynth {
     vca.gain.setValueAtTime(0, t); vca.gain.linearRampToValueAtTime(0.32 * velocity, t + attack); vca.gain.setTargetAtTime(0, t + attack, seconds / 4)
     vca.connect(this.glassBus)
     const partials = GLASS_PARTIALS
+    const oscs: OscillatorNode[] = [], gains: GainNode[] = []
     let playing = partials.length
+    let cleaned = false
+    const stop = () => {
+      if (cleaned) return
+      cleaned = true
+      this.activeGlass.delete(stop)
+      for (let i = 0; i < oscs.length; i++) {
+        oscs[i].onended = null
+        try { oscs[i].stop() } catch { /* already stopped */ }
+        oscs[i].disconnect()
+        gains[i].disconnect()
+      }
+      vca.disconnect()
+    }
+    this.activeGlass.add(stop)
     for (let i = 0; i < partials.length; i++) {
       const [ratio, level, cents] = partials[i]
       const o = c.createOscillator(), g = c.createGain()
-      o.frequency.value = hz * ratio; o.detune.value = cents; g.gain.value = level
+      o.frequency.value = clampAudioHz(c, hz * ratio, 1); o.detune.value = cents; g.gain.value = level
       o.connect(g).connect(vca); o.start(t); o.stop(end)
+      oscs.push(o); gains.push(g)
       // Released on the audio clock's own schedule, so an offline render is never cut short.
-      o.onended = () => { o.disconnect(); g.disconnect(); if (--playing === 0) vca.disconnect() }
+      o.onended = () => {
+        if (cleaned) return
+        o.disconnect(); g.disconnect()
+        if (--playing === 0) { cleaned = true; this.activeGlass.delete(stop); vca.disconnect() }
+      }
     }
   }
 
@@ -1100,6 +1121,7 @@ export class ScoreSynth {
     if (this.disposed) return
     this.disposed = true
     this.resetDescent()
+    for (const stop of [...this.activeGlass]) stop()
     for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started in a closed context */ } }
     for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
   }
