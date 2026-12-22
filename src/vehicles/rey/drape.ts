@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 
 const LINEN = '#eee0c8'
@@ -156,6 +157,7 @@ export class ReyDrape {
     this.object.removeFromParent()
     this.object.geometry.dispose()
     this.material.dispose()
+    retire(this.object)
   }
 
   /** Carry the current flutter and spring state to another sampling density. */
@@ -198,8 +200,10 @@ export class ReyDrape {
     this.torsoMatrix.multiplyMatrices(this.pelvisMatrix, this.rig.torso.matrix)
     this.rig.torso.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
-    this.writeCape(speed, gather)
-    this.writeTail(speed, board, glide, tailDeflection)
+    const safeGather = bounded(gather, 0, 1)
+    const safeTail = bounded(tailDeflection, -1.5, 1.5)
+    this.writeCape(speed, safeGather)
+    this.writeTail(speed, board, glide, safeTail)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }

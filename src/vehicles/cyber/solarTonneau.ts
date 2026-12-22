@@ -352,13 +352,14 @@ export class SolarTonneau {
 
   /** Pose everything at fold value t. */
   pose(t: number): void {
-    this.fold = t
+    const safeT = Number.isFinite(t) ? Math.max(0, Math.min(1, t)) : 0
+    this.fold = safeT
     if (!this.backing || !this.cells || !this.slats || !this.struts) return
-    const ph = solarPhases(t)
+    const ph = solarPhases(safeT)
     // Under the cover nothing is drawn until it starts to open.
     this.array.visible = ph.roll > 0
     for (let i = 0; i < PAGES.length; i++) {
-      this.pageMatrix(i, t, this.m)
+      this.pageMatrix(i, safeT, this.m)
       this.backing.setMatrixAt(i, this.m)
       this.cells.setMatrixAt(i, this.m)
     }
@@ -373,7 +374,7 @@ export class SolarTonneau {
     }
     // The struts: from the vault's floor to the bottom page, under its two quarter lines; each an
     // outer tube carrying the lower half and a slimmer inner one the upper.
-    const top = this.baseY(t) - THICK, span = Math.max(0, top + VAULT_DEPTH)
+    const top = this.baseY(safeT) - THICK, span = Math.max(0, top + VAULT_DEPTH)
     let k = 0
     for (const x of [-w4(this.w), w4(this.w)]) {
       const z = PAGE_FRONT + this.l / 2
@@ -390,8 +391,10 @@ export class SolarTonneau {
   update(deploy: boolean, dt: number): void {
     const target = deploy && this.enabled ? 1 : 0
     if (this.fold === target) return
+    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.5) : 0
+    if (step === 0) return
     const rate = 1 / Math.max(0.1, cyberSolarUnfold.value) * (target ? 1 : 2.5)
-    this.pose(target ? Math.min(1, this.fold + rate * dt) : Math.max(0, this.fold - rate * dt))
+    this.pose(target ? Math.min(1, this.fold + rate * step) : Math.max(0, this.fold - rate * step))
   }
 
   /** Triangles drawn (the pages, the cover, the vault and the struts). */

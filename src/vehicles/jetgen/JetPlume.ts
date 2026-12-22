@@ -811,8 +811,14 @@ export class JetPlume implements ThrusterOutletSource {
    * and their widths and heights, as shares of the designed cone's (1 by default).
    */
   setLevels(rearLength: number, rearStrength: number, portLength: number, portStrength: number, rearWidth = 1, portWidth = 1): void {
-    this.state.set(rearLength, rearStrength, portLength, portStrength)
-    this.widths.x = rearWidth; this.widths.y = portWidth
+    this.state.set(
+      Number.isFinite(rearLength) ? Math.max(0, rearLength) : 0,
+      Number.isFinite(rearStrength) ? Math.max(0, rearStrength) : 0,
+      Number.isFinite(portLength) ? Math.max(0, portLength) : 0,
+      Number.isFinite(portStrength) ? Math.max(0, portStrength) : 0,
+    )
+    this.widths.x = Number.isFinite(rearWidth) ? Math.max(0.05, rearWidth) : 1
+    this.widths.y = Number.isFinite(portWidth) ? Math.max(0.05, portWidth) : 1
   }
 
   /**
@@ -820,12 +826,23 @@ export class JetPlume implements ThrusterOutletSource {
    * by that share, swelling and easing at the look's portPulse rate, and its bands bob further.
    */
   setPortPush(a: number, b: number, c: number, d: number, independentUnderwater = false): void {
-    this.push.set(a, b, c, d)
+    this.push.set(
+      Number.isFinite(a) ? a : 0,
+      Number.isFinite(b) ? b : 0,
+      Number.isFinite(c) ? c : 0,
+      Number.isFinite(d) ? d : 0,
+    )
     this.subRear.w = independentUnderwater ? 1 : 0
   }
 
   /** Bend the rear cones with their nozzles: radians, signed as NextJet.setVector. */
-  setVector(pitch: number, yaw: number, roll: number): void { this.vector.set(pitch, yaw, roll) }
+  setVector(pitch: number, yaw: number, roll: number): void {
+    this.vector.set(
+      Number.isFinite(pitch) ? pitch : 0,
+      Number.isFinite(yaw) ? yaw : 0,
+      Number.isFinite(roll) ? roll : 0,
+    )
+  }
 
   /**
    * @param throttle 0..1
@@ -838,28 +855,30 @@ export class JetPlume implements ThrusterOutletSource {
    */
   set(throttle: number, hover: boolean, dt?: number, grounded = false, repulsorLoad = 0): void {
     this.setLook()
-    const t = Math.min(1, Math.max(0, throttle)), flare = Math.max(0, (t - .85) / .15)
+    const safeThrottle = Number.isFinite(throttle) ? throttle : 0
+    const safeLoad = Number.isFinite(repulsorLoad) ? Math.max(0, repulsorLoad) : 0
+    const t = Math.min(1, Math.max(0, safeThrottle)), flare = Math.max(0, (t - .85) / .15)
     const length = .3 + .7 * t + .3 * flare, strength = .35 + 1.1 * t + .6 * flare
     const idle = jetPlumeWidthIdle.value, width = idle + (1 - idle) * t
     // In hover the rear nozzles stay off and grounded idle hover extinguishes the belly ports;
     // in flight the belly ports are shut.
     const tgt = this.targetScratch
     if (hover) {
-      const off = grounded && t <= .01 && repulsorLoad === 0
+      const off = grounded && t <= .01 && safeLoad === 0
       // The lift thrusters' light as a whole (jet.portIntensity); the shipped ports take throttle's own.
       const intensity = this.portJet.y > 0 ? jetPortIntensity.value : 1
-      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length + repulsorLoad * jetPortReach.value; tgt[3] = off ? 0 : (strength + repulsorLoad * jetPortGlow.value) * intensity; tgt[4] = idle; tgt[5] = width + Math.min(1, repulsorLoad) * PORT_LOAD_WIDTH
+      tgt[0] = 0; tgt[1] = 0; tgt[2] = off ? 0 : length + safeLoad * jetPortReach.value; tgt[3] = off ? 0 : (strength + safeLoad * jetPortGlow.value) * intensity; tgt[4] = idle; tgt[5] = width + Math.min(1, safeLoad) * PORT_LOAD_WIDTH
     } else { tgt[0] = length; tgt[1] = strength; tgt[2] = .3; tgt[3] = 0; tgt[4] = width; tgt[5] = idle }
     const time = dt === undefined || !this.easedOnce ? 0 : jetPlumeEase.value
     this.easedOnce = true
-    const step = Math.max(0, Math.min(dt ?? 0, .1))
+    const step = dt !== undefined && Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0
     // A lift thruster's shock diamonds stand still unless jet.portTravel sets them drifting under load.
-    this.portJet.x = hover && repulsorLoad > 0 ? (this.portJet.x + step * repulsorLoad * jetPortTravel.value) % 1 : 0
+    this.portJet.x = hover && safeLoad > 0 ? (this.portJet.x + step * safeLoad * jetPortTravel.value) % 1 : 0
     const v = this.easedScratch
     for (let i = 0; i < 6; i++) {
       const e = this.eased[i], target = tgt[i]
       if (e.x === target && e.v === 0) { v[i] = target; continue }
-      const lightingPort = repulsorLoad > 0 && (i === 2 || i === 3) && target > e.x
+      const lightingPort = safeLoad > 0 && (i === 2 || i === 3) && target > e.x
       v[i] = criticalEase(e, target, lightingPort ? time * .2 : time, step)
     }
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
@@ -895,7 +914,7 @@ export class JetPlume implements ThrusterOutletSource {
       return
     }
     if (water?.liquidKindAt) this.mesh.updateWorldMatrix(true, false)
-    const e = this.mesh.matrixWorld.elements, { nozzles, ports } = this.fittings, step = Math.max(0, Math.min(dt, .1))
+    const e = this.mesh.matrixWorld.elements, { nozzles, ports } = this.fittings, step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0
     let any = 0
     let anyActive = false
     this.subRear.set(0, 0, 0, this.subRear.w)

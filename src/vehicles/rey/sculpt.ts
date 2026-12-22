@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
@@ -359,6 +360,8 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
       material.dispose()
       headMaterial?.dispose()
       for (const [, source] of [...baseSlots, ...jawSlots]) source.dispose()
+      retire(object)
+      if (headMesh) retire(headMesh)
     },
   }
 }

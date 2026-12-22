@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
@@ -150,10 +151,12 @@ export class ReyRig {
     this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
-    sculpt.update(p.boardBlend)
+    const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
+    sculpt.update(boardBlend)
     if (this.transferGather > 0 || this.transferTail > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
-      const decay = Math.exp(-10 * Math.max(0, p.dt))
+      const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
+      const decay = Math.exp(-10 * dt)
       this.transferGather *= decay
       this.transferTail *= decay
       if (this.transferGather < .005) this.transferGather = 0
@@ -164,13 +167,16 @@ export class ReyRig {
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
   syncPose(dt: number, gather = 0, tailDeflection = 0): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
+    const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
     sculpt.update(0)
-    this.transferGather = gather
-    this.transferTail = tailDeflection
-    this.transferPose.dt = dt
-    this.transferPose.reset = dt === 0
-    drape?.update(this.transferPose, gather, tailDeflection)
+    this.transferGather = safeGather
+    this.transferTail = safeTail
+    this.transferPose.dt = safeDt
+    this.transferPose.reset = safeDt === 0
+    drape?.update(this.transferPose, safeGather, safeTail)
   }
 
   get triangles(): number {
@@ -190,5 +196,7 @@ export class ReyRig {
       drape?.dispose()
       sculpt.dispose()
     }
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }
