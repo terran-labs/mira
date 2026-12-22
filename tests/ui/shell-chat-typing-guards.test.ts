@@ -199,4 +199,137 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
     expect(openVehicleSwitcher).toHaveBeenCalledTimes(1)
     expect(toggleHelp).toHaveBeenCalledTimes(1)
   })
+
+  it('dismisses chatLink.escape() before pausing, respects IME/paused text-field Escape, and gates overlays + Spotlight cleanly', async () => {
+    const { FakeHTMLElement, FakeHTMLTextAreaElement } = stubDom()
+    const { chatLink } = await import('../../src/ui/chat/chatLink')
+    const requestPause = vi.fn()
+    const requestResume = vi.fn()
+    const closeJoin = vi.fn()
+    const syncThrottleBlock = vi.fn()
+    const reportClose = vi.fn()
+    const paletteClose = vi.fn()
+    const helpClose = vi.fn()
+
+    let chatMenuOpen = true
+    chatLink.setEscape(() => {
+      if (!chatMenuOpen) return false
+      chatMenuOpen = false
+      return true
+    })
+
+    const helpDialog = { open: true, getAttribute: () => 'vehicle-switcher-title', close: helpClose }
+    const shell = makeShell({
+      started: true,
+      playing: true,
+      menuVisible: false,
+      userPaused: false,
+      dropping: false,
+      transitioning: false,
+      creationOpen: false,
+      inviteOpen: false,
+      aboutOpen: false,
+      exitAsking: false,
+      qualityVeil: null,
+      _livePhotoOpen: false,
+      presentation: false,
+      shooting: false,
+      capturesCursor: true,
+      lobbySheets: [],
+      lobbySpotlight: { open: false, show: vi.fn() },
+      reportSheet: { isOpen: false, close: reportClose },
+      colorPalette: { isOpen: false, close: paletteClose },
+      vehicleSwitcher: null,
+      playerPanel: { escape: () => false, dialog: { open: false } },
+      inspector: { open: false },
+      element: {
+        classList: { contains: () => false },
+        querySelector: () => null,
+      },
+      game: { input: { suspended: false, typing: false, mouseFire: false, releaseHeld: vi.fn(), poll: vi.fn() }, canvas: {} },
+      requestPause,
+      requestResume,
+      closeJoin,
+      syncThrottleBlock,
+    })
+
+    const keydown = (code: string, extra: Record<string, unknown> = {}) => {
+      const target = extra.target ?? new FakeHTMLElement()
+      const event = {
+        code,
+        key: code === 'Escape' ? 'Escape' : code.replace(/^Key/, '').toLowerCase(),
+        repeat: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        defaultPrevented: false,
+        keyCode: 0,
+        target,
+        preventDefault: vi.fn(),
+        stopImmediatePropagation: vi.fn(),
+        ...extra,
+      } as unknown as KeyboardEvent
+      ;(shell as unknown as { keydown(e: KeyboardEvent): void }).keydown(event)
+      return event
+    }
+
+    try {
+      // 1. Open chat mute menu consumes Escape before Shell pauses.
+      const evMenu = keydown('Escape')
+      expect(chatMenuOpen).toBe(false)
+      expect(evMenu.preventDefault).toHaveBeenCalledOnce()
+      expect(evMenu.stopImmediatePropagation).toHaveBeenCalledOnce()
+      expect(requestPause).not.toHaveBeenCalled()
+
+      // 2. IME composition Escape inside a text field does not blur or pause.
+      const ta = new FakeHTMLTextAreaElement()
+      keydown('Escape', { target: ta, isComposing: true })
+      expect(ta.blurred).toBe(false)
+      expect(requestPause).not.toHaveBeenCalled()
+
+      // 3. Escape in a text field while userPaused blurs the field without resuming pause.
+      ;(shell as unknown as { userPaused: boolean }).userPaused = true
+      keydown('Escape', { target: ta })
+      expect(ta.blurred).toBe(true)
+      expect(requestResume).not.toHaveBeenCalled()
+      ;(shell as unknown as { userPaused: boolean }).userPaused = false
+
+      // 4. InviteView stops propagation on Escape and other keys.
+      ;(shell as unknown as { inviteOpen: boolean }).inviteOpen = true
+      const evInvite = keydown('Escape')
+      expect(closeJoin).toHaveBeenCalledOnce()
+      expect(evInvite.stopImmediatePropagation).toHaveBeenCalledOnce()
+      ;(shell as unknown as { inviteOpen: boolean }).inviteOpen = false
+
+      // 5. ReportSheet, ColorPaletteModal, and VehicleSwitcher close explicitly on Escape.
+      ;(shell as unknown as { reportSheet: { isOpen: boolean; close: () => void } }).reportSheet.isOpen = true
+      keydown('Escape')
+      expect(reportClose).toHaveBeenCalledOnce()
+      ;(shell as unknown as { reportSheet: { isOpen: boolean } }).reportSheet.isOpen = false
+
+      ;(shell as unknown as { colorPalette: { isOpen: boolean; close: () => void } }).colorPalette.isOpen = true
+      keydown('Escape')
+      expect(paletteClose).toHaveBeenCalledOnce()
+      ;(shell as unknown as { colorPalette: { isOpen: boolean } }).colorPalette.isOpen = false
+
+      ;(shell as unknown as { element: { querySelector: (s: string) => unknown } }).element.querySelector = (s: string) =>
+        s === '.play-help-dialog[open]' ? helpDialog : null
+      keydown('Escape')
+      expect(helpClose).toHaveBeenCalledOnce()
+      expect(syncThrottleBlock).toHaveBeenCalledOnce()
+      ;(shell as unknown as { element: { querySelector: () => null } }).element.querySelector = () => null
+
+      // 6. openSearch is blocked over LivePhoto and EjectDialog.
+      const opener = new FakeHTMLElement() as unknown as HTMLElement
+      ;(shell as unknown as { _livePhotoOpen: boolean })._livePhotoOpen = true
+      expect((shell as unknown as { openSearch(el: HTMLElement): boolean }).openSearch(opener)).toBe(false)
+      ;(shell as unknown as { _livePhotoOpen: boolean })._livePhotoOpen = false
+      ;(shell as unknown as { playerPanel: { dialog: { open: boolean } } }).playerPanel.dialog.open = true
+      expect((shell as unknown as { openSearch(el: HTMLElement): boolean }).openSearch(opener)).toBe(false)
+    } finally {
+      chatLink.setEscape(null)
+    }
+  })
 })

@@ -145,7 +145,9 @@ export class LobbySpotlight {
     this.restoreControls()
     this.render([], '')
     this.options.closed?.()
-    if (restoreFocus) this.opener?.focus({ preventScroll: true })
+    if (restoreFocus && this.opener && this.opener.isConnected !== false && !this.opener.closest?.('[hidden], [inert]')) {
+      this.opener.focus({ preventScroll: true })
+    }
     this.opener = undefined
   }
 

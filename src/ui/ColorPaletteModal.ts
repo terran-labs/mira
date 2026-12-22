@@ -62,6 +62,7 @@ export class ColorPaletteModal {
   private readonly closeBtn: HTMLButtonElement
   private readonly abort = new AbortController()
   private items: SavedColorPalette[]
+  private opener?: HTMLElement
 
   constructor(private readonly options: ColorPaletteModalOptions) {
     this.items = loadSavedPalettes(options.storage)
@@ -148,7 +149,10 @@ export class ColorPaletteModal {
 
     dialog.addEventListener('close', () => {
       if (dialog.parentElement) dialog.remove()
+      const opener = this.opener
+      this.opener = undefined
       this.options.onVisibilityChange?.(false)
+      if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
     }, { signal })
 
     this.bodyInput.addEventListener('input', () => {
@@ -190,6 +194,9 @@ export class ColorPaletteModal {
 
   open(): void {
     if (this.isOpen) return
+    this.opener = typeof HTMLElement !== 'undefined' && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement
+      : undefined
     this.items = loadSavedPalettes(this.options.storage)
     this.labelInput.value = ''
     this.setStatus('')

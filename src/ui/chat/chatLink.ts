@@ -12,6 +12,7 @@ type UnreadListener = (count: number, fromPerson: boolean) => void
 
 let opener: (() => void) | null = null
 let personMenu: ((id: number, anchor: HTMLElement, name: string) => void) | null = null
+let escapeHandler: (() => boolean) | null = null
 let unread = 0
 let fromPerson = false
 const listeners = new Set<UnreadListener>()
@@ -38,6 +39,14 @@ export const chatLink = {
     if (!personMenu) return false
     personMenu(id, anchor, name)
     return true
+  },
+
+  /** The chat surface registers how Escape dismisses an open chat popover before Shell pauses. */
+  setEscape(fn: (() => boolean) | null): void { escapeHandler = fn },
+
+  /** Dismiss an open chat popover and restore focus. True when Escape was consumed. */
+  escape(): boolean {
+    return escapeHandler ? escapeHandler() : false
   },
 
   /** The chat surface is the one source of the unread count: 0 once read. */

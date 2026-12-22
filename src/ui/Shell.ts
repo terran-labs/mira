@@ -7,6 +7,7 @@ import { formatInt } from './formatNumber'
 import { readGamepads } from '../../shared/gamepad'
 import { recordInvitedPlay, reportInvite } from '../net/analytics'
 import { FpsMeter } from './FpsMeter'
+import { chatLink } from './chat/chatLink'
 import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
@@ -916,7 +917,7 @@ export class Shell implements System {
         if (this.searchInPlay) {
           // Back to the world as after the guide: driving resumes on the next press, nothing held over.
           this.searchInPlay = false
-          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking
+          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen
           this.touch.enabled = !this.game.input.suspended
           this.syncPanels()
         }
@@ -2385,7 +2386,7 @@ export class Shell implements System {
 
   private syncThrottleBlock(): void {
     if (this.qualityVeil || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
-    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
+    if (this.game?.input) this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
@@ -3159,7 +3160,7 @@ export class Shell implements System {
       if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
       return true
     }
-    if (!this.playing || this.dropping || this.aboutOpen || this.inviteOpen || this.exitAsking || this.qualityVeil) return false
+    if (!this.playing || this.dropping || this.aboutOpen || this.inviteOpen || this.exitAsking || this.qualityVeil || this._livePhotoOpen || this.reportSheet?.isOpen || this.colorPalette?.isOpen || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open) return false
     this.searchInPlay = true
     this.cancelActions?.()
     this.skyTooltip?.hide()
@@ -3209,10 +3210,18 @@ export class Shell implements System {
     if (event.key === 'Escape' && this.galaxy?.pinnedWorld !== undefined) {
       event.preventDefault(); event.stopImmediatePropagation(); this.closePlanetDetails(true); return
     }
-    // Report a bug owns the keyboard as the guide does; the dialog's own Escape closes it.
-    if (this.reportSheet?.isOpen) { event.stopImmediatePropagation(); return }
+    // Report a bug owns the keyboard as the guide does; Escape closes it directly.
+    if (this.reportSheet?.isOpen) {
+      if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.reportSheet.close() }
+      event.stopImmediatePropagation()
+      return
+    }
     // Color Palette modal owns the keyboard while open; Escape closes it directly.
-    if (this.colorPalette?.isOpen) { event.stopImmediatePropagation(); return }
+    if (this.colorPalette?.isOpen) {
+      if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.colorPalette.close() }
+      event.stopImmediatePropagation()
+      return
+    }
     if (this.aboutOpen) {
       // The guide owns the keyboard: Tab, links and disclosures work natively inside it, and
       // no shortcut or driving key reaches the game. Escape closes it and does nothing else.
@@ -3226,9 +3235,10 @@ export class Shell implements System {
     const switchKey = event.code === 'KeyV' && !event.repeat && !inField && !event.ctrlKey && !event.metaKey && !event.altKey
     const helpDialog = this.element.querySelector<HTMLDialogElement>('.play-help-dialog[open]')
     if (helpDialog) {
-      if (switchKey && helpDialog.getAttribute('aria-labelledby') === 'vehicle-switcher-title') {
+      if ((event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) || (switchKey && helpDialog.getAttribute('aria-labelledby') === 'vehicle-switcher-title')) {
         event.preventDefault()
         helpDialog.close()
+        this.syncThrottleBlock()
       }
       event.stopImmediatePropagation()
       return
@@ -3296,8 +3306,9 @@ export class Shell implements System {
       return
     }
     if (this.inviteOpen) {
+      event.stopImmediatePropagation()
       if (event.code === 'Escape') { event.preventDefault(); this.closeJoin() }
-      if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
+      else if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
       return
     }
     if (this.logoStudyEscape && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
@@ -3365,12 +3376,16 @@ export class Shell implements System {
     if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
-      // The eject dialog, then the player panel, close before Escape frees the cursor or pauses.
-      if (this.playerPanel?.escape()) { event.preventDefault(); event.stopImmediatePropagation(); return }
+      // The eject dialog, player panel, and chat mute menu close before Escape frees the cursor or pauses.
+      if (this.playerPanel?.escape() || chatLink.escape()) { event.preventDefault(); event.stopImmediatePropagation(); return }
       // Escape in a text field only leaves the field (chat closes itself): it takes another to
-      // pause, and the interface mode stays as it was.
+      // pause or resume, and IME composition keeps its own Escape first.
       const target = event.target
-      if (this.started && !this.menuVisible && !this.userPaused && target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox|radio|button|color)$/.test(target.type)))) { target.blur(); return }
+      if (this.started && !this.menuVisible && target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox|radio|button|color)$/.test(target.type)))) {
+        if (event.isComposing || event.keyCode === 229) return
+        target.blur()
+        return
+      }
       setInterfaceMode(0)
       event.preventDefault(); event.stopImmediatePropagation()
       // Escape with the cursor captured frees it, which shows the panels. Escape again pauses.
@@ -5484,6 +5499,7 @@ export class Shell implements System {
   private openVehicleSwitcher(): void {
     if (this.element.querySelector('.play-help-dialog')) return
     const wasLocked = document.pointerLockElement === this.game.canvas
+    const opener = typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
     this.releaseCursor()
     const dialog = document.createElement('dialog')
     dialog.className = 'play-help-dialog modal-card wi-glass'
@@ -5529,6 +5545,7 @@ export class Shell implements System {
       this.syncThrottleBlock()
       dialog.remove()
       if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
+      else if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
     }
     this.element.append(dialog)
     dialog.showModal()
