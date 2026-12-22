@@ -293,6 +293,7 @@ export function planeCutAtHeight(worldY: number, size: number): number {
 export const planeCutApplies = (mode: number): boolean => mode >= 4
 
 export function planeWipeAtHeight(eyeY: number, distance: number, halfBand: number): number {
+  if (!Number.isFinite(eyeY) || !Number.isFinite(distance) || !Number.isFinite(halfBand)) return 1
   const h = eyeY / Math.max(1e-6, distance)
   const span = Math.max(1e-4, halfBand)
   const t = Math.max(0, Math.min(1, (h + span) / (2 * span)))

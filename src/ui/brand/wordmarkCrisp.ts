@@ -36,6 +36,8 @@ export interface CrispSubRect {
 
 /** Compute the snapped sub-canvas rectangle covering `box` inside `hostWidth x hostHeight`. */
 export function crispSubRect(box: CssBox, hostWidth: number, hostHeight: number, ratio: number): CrispSubRect | null {
+  if (!(hostWidth > 0) || !(hostHeight > 0) || !(ratio > 0)
+    || !Number.isFinite(hostWidth + hostHeight + ratio + box.x + box.y + box.width + box.height)) return null
   const fullWidth = Math.max(1, Math.round(hostWidth * ratio))
   const fullHeight = Math.max(1, Math.round(hostHeight * ratio))
   const leftCss = Math.max(0, Math.floor((box.x - PAD_CSS) / SNAP_CSS) * SNAP_CSS)

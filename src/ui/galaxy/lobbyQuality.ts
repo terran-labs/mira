@@ -10,7 +10,8 @@
 import { defineParam } from '../../../shared/params'
 import { RELIEF_OFF, type ReliefTier } from './planetRelief'
 
-const G = { group: 'Graphics' as const, scope: 'client' as const }
+const G = { group: 'Graphics' as const, scope: 'client' as const, hidden: true }
+const P = { group: 'Graphics' as const, scope: 'client' as const, lobbyGroup: 'Planets' as const }
 
 /** Highest lobby galaxy render scale on desktop (High and above). */
 export const lobbyRenderScaleMax = defineParam({
@@ -45,7 +46,7 @@ export const lobbyIdleFps = defineParam({
 
 /** Real skylines and cloud tufts on the largest worlds at higher levels (#747, planetRelief.ts): 0 off, 1 on. */
 export const lobbyRelief = defineParam({
-  ...G, id: 'lobby.relief', label: 'Lobby planet skylines and cloud tufts (0 off, 1 on)',
+  ...P, id: 'lobby.relief', label: 'Lobby planet skylines and cloud tufts (0 off, 1 on)',
   default: 1, min: 0, max: 1, step: 1,
 })
 /**
@@ -53,7 +54,7 @@ export const lobbyRelief = defineParam({
  * flatter worlds take down to a third of it (planetRelief.ts reliefShare).
  */
 export const lobbyReliefExaggeration = defineParam({
-  ...G, id: 'lobby.reliefExaggeration', label: 'Lobby planet relief strength',
+  ...P, id: 'lobby.reliefExaggeration', label: 'Lobby planet relief strength',
   default: 0.85, min: 0, max: 1, step: 0.01,
 })
 
