@@ -168,7 +168,7 @@ class YoinkLook {
     this.unwarm()
     this.field.dispose()
     this.edges.release()
-    for (const w of this.waves) { w.mesh.removeFromParent(); w.mesh.dispose(); w.mat.dispose() }
+    for (const w of this.waves) { unregisterAcrossWater(w.mesh); w.mesh.removeFromParent(); w.mesh.dispose(); w.mat.dispose() }
     this.waveGeo.dispose()
   }
 }
@@ -353,6 +353,7 @@ export class Yoink implements System {
 
   /** Another player's Yoink, as relayed. */
   applyRemote(from: number, y: YoinkWire): void {
+    if (!Number.isFinite(from) || !Number.isFinite(y.to)) return
     if (from === this.hooks.self()) {
       // The room ended our carry (too long, out of reach, or the load went away): stop
       // drawing the beam and holding on.
@@ -362,8 +363,13 @@ export class Yoink implements System {
       }
       return
     }
-    if (y.s === 'grab') this.grab(from, y.to)
-    else {
+    if (y.s === 'grab') {
+      if (!this.carries.has(y.to) && this.carries.size >= 32) {
+        const oldest = this.carries.keys().next().value
+        if (oldest !== undefined && oldest !== this.holding) this.endCarry(oldest)
+      }
+      this.grab(from, y.to)
+    } else {
       const carried = this.carries.get(y.to)?.holder === from
       if (carried) this.endCarry(y.to)
       if (y.s === 'fling') this.applyFling(y.to, y.v, carried)
@@ -444,6 +450,7 @@ export class Yoink implements System {
       }
     }
     if (this.waves.length) {
+      const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
       const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
       const br = BEAM_RGB[0] * dim, bg = BEAM_RGB[1] * dim, bb = BEAM_RGB[2] * dim
       const puntScale = yoinkPuntRange.value * 0.35
@@ -451,7 +458,7 @@ export class Yoink implements System {
       const day = 1 - vehicleNightAmount(this.game.scene)
       for (let i = this.waves.length - 1; i >= 0; i--) {
         const w = this.waves[i]
-        w.age += dt
+        w.age += safeDt
         const k = w.age * invLife
         w.mesh.scale.setScalar(1 + k * puntScale)
         w.mat.opacity = 0.8 * Math.max(0, 1 - k)

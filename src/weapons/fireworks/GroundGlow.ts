@@ -86,6 +86,11 @@ export class GroundGlow {
   emit(x: number, z: number, ground: number, radius: number, color: T.Color, seconds: number, delay: number, heightAt?: (x: number, z: number) => number): void {
     const slot = this.slots[this.cursor]
     if (!slot) return
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(ground)
+      || !Number.isFinite(radius) || !(radius > 0)
+      || !Number.isFinite(seconds) || !(seconds > 1e-4)
+      || !Number.isFinite(delay)) return
+    const safeDelay = Math.max(0, delay)
     this.cursor = (this.cursor + 1) % this.slots.length
     const position = slot.mesh.geometry.getAttribute('position') as T.BufferAttribute
     const arr = position.array as Float32Array
@@ -122,14 +127,15 @@ export class GroundGlow {
     slot.litTint.setRGB(0, 0, 0)
     slot.mesh.setColorAt(0, BLACK)
     slot.mesh.instanceColor!.needsUpdate = true
-    slot.start = this.clock + delay; slot.seconds = seconds; slot.invSeconds = 1 / seconds
+    slot.start = this.clock + safeDelay; slot.seconds = seconds; slot.invSeconds = 1 / seconds
     const end = slot.start + seconds
     if (end > this.maxEnd) this.maxEnd = end
     slot.mesh.visible = false
   }
 
   update(dt: number): void {
-    this.clock += Math.min(0.1, dt)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0
+    this.clock += safeDt
     if (this.clock > this.maxEnd && !this.anyVisible) {
       // Idle: every slot's fade is 0, so none may draw. The gear warm-up shows them for its warm
       // draws and puts back what it found; a slot it found shown by another warm draw (and so put

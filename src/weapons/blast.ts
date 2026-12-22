@@ -20,7 +20,7 @@ export type V3 = [number, number, number]
 
 /** How much of the push reaches a body `distance` metres away: 1 at the centre, 0 at the radius, smooth between. */
 export function blastFalloff(distance: number, radius: number): number {
-  if (!(radius > 0) || !(distance < radius)) return 0
+  if (!Number.isFinite(distance) || !Number.isFinite(radius) || !(radius > 0) || !(distance < radius)) return 0
   const u = Math.max(0, distance) / radius
   const k = 1 - u * u
   return k * k
@@ -33,7 +33,7 @@ export function blastFalloff(distance: number, radius: number): number {
  */
 export function blastPush(offset: Readonly<V3>, spec: BlastSpec): V3 | null {
   const radius = spec.radius
-  if (!(radius > 0)) return null
+  if (!Number.isFinite(radius) || !(radius > 0) || !Number.isFinite(spec.push) || !Number.isFinite(spec.lift)) return null
   const ox = offset[0], oy = offset[1], oz = offset[2]
   if (ox >= radius || ox <= -radius || oy >= radius || oy <= -radius || oz >= radius || oz <= -radius) return null
   const dSq = ox * ox + oy * oy + oz * oz
@@ -84,7 +84,8 @@ export class Blast {
    * third of a detonation (about 5 m and a third of the shove).
    */
   at(kind: BlastKind, at: { x: number; y: number; z: number }, share = 1): void {
-    if (!blastAllowed.value || !(share > 0)) return
+    if (!blastAllowed.value || !Number.isFinite(share) || !(share > 0)) return
+    if (!Number.isFinite(at.x) || !Number.isFinite(at.y) || !Number.isFinite(at.z)) return
     const full = blastSpec(kind)
     const radius = share === 1 ? full.radius : full.radius * share
     const pushMax = share === 1 ? full.push : full.push * share

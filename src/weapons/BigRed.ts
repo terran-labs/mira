@@ -156,8 +156,9 @@ export class BigRed implements System {
       if (o) this.hooks.cue?.('bigRedCharge', o.position)
     }
     if (fire && this.charge >= 0 && this.charge < 1) {
+      const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
       const chargeTime = bigRedCharge.value
-      this.charge = Math.min(1, this.charge + dt / (chargeTime > 0.05 ? chargeTime : 0.05))
+      this.charge = Math.min(1, this.charge + step / (chargeTime > 0.05 ? chargeTime : 0.05))
       if (this.charge >= 1) {
         const o = this.hooks.object()
         if (o) this.hooks.cue?.('bigRedReady', o.position)

@@ -57,21 +57,23 @@ export class ChargeMotes {
    * angle and a little more) however near it is: a ring round the view, never across it.
    */
   update(at: THREE.Vector3, charge: number, time: number, facing?: THREE.Quaternion): void {
-    const active = charge >= 0
+    const safeTime = Number.isFinite(time) ? time : this.last
+    const validPos = Number.isFinite(at.x) && Number.isFinite(at.y) && Number.isFinite(at.z)
+    const active = Number.isFinite(charge) && charge >= 0 && validPos
     if (!active && this.warming === 0) {
       if (this.mesh.visible) this.mesh.visible = false
-      this.last = time
+      this.last = safeTime
       return
     }
-    this.mesh.position.copy(at)
-    if (facing) this.mesh.quaternion.copy(facing)
+    if (validPos) this.mesh.position.copy(at)
+    if (facing && Number.isFinite(facing.x + facing.y + facing.z + facing.w)) this.mesh.quaternion.copy(facing)
     const few = levelNumber(graphicsLevel.value) === 0
     const count = Math.min(COUNT, Math.max(0, Math.round(thunderMotes.value * (few ? 0.5 : 1))))
     const meshCount = count > 1 ? count : 1
     this.mesh.count = meshCount
-    const dt = Math.min(0.1, Math.max(0, time - this.last))
-    this.last = time
-    const c = Math.max(0, Math.min(1, charge))
+    const dt = Math.min(0.1, Math.max(0, safeTime - this.last))
+    this.last = safeTime
+    const c = Number.isFinite(charge) ? Math.max(0, Math.min(1, charge)) : 0
     // It winds up: a slow turn as the charge starts, the full rate when it is ready.
     const nextTurn = this.turn + dt * thunderMoteTurns.value * (0.35 + 0.65 * c)
     this.turn = nextTurn - Math.floor(nextTurn)
@@ -84,7 +86,7 @@ export class ChargeMotes {
     const size = thunderMoteSize.value * 0.125
     const arr = this.mesh.instanceMatrix.array as Float32Array
     const invCount = 1 / meshCount
-    const timeOff = time * 0.22 + this.seed * 0.013
+    const timeOff = safeTime * 0.22 + this.seed * 0.013
     const timeOffFrac = timeOff - Math.floor(timeOff)
     const aheadScale = 1 - 0.2 * c
     const sizeScale = size * (0.7 + 0.5 * c)

@@ -31,6 +31,8 @@ interface Charge {
   heardAt: number
 }
 
+const MAX_REMOTE_CHARGES = 64
+
 export class RemoteCharges {
   private readonly live = new Map<number, Charge>()
   private readonly field: { look: ChargeField; release(): void }
@@ -44,12 +46,17 @@ export class RemoteCharges {
 
   /** Vehicle `from` reports its charge: a packed aim, or CHARGE_OFF. Anything else is ignored. */
   apply(from: number, packed: number): void {
+    if (!Number.isFinite(from) || !Number.isFinite(packed)) return
     if (packed === CHARGE_OFF) { this.end(from); return }
     const said = unpackChargeAim(packed)
     if (!said) return
     const d = said.d
     let c = this.live.get(from)
     if (!c) {
+      if (this.live.size >= MAX_REMOTE_CHARGES) {
+        const oldest = this.live.keys().next().value
+        if (oldest !== undefined) this.end(oldest)
+      }
       c = { slot: null, charge: said.charge, heard: new THREE.Vector3(), shown: new THREE.Vector3(d[0], d[1], d[2]), heardAt: 0 }
       this.live.set(from, c)
     }

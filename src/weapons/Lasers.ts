@@ -406,8 +406,10 @@ export class Lasers implements System {
     p.mesh.visible = false
     registerAcrossWater(p.mesh, 'auto')
     this.game.scene.add(p.mesh)
+    if (this.shots.length >= 96) this.kill(0)
     this.shots.push(p)
-    let catchUp = Math.min(MAX_CATCH_UP, Math.max(0, age))
+    const safeAge = Number.isFinite(age) ? age : 0
+    let catchUp = Math.min(MAX_CATCH_UP, Math.max(0, safeAge))
     while (catchUp >= FIXED_DT && this.shots.includes(p)) {
       this.step(p, FIXED_DT)
       catchUp -= FIXED_DT
@@ -455,10 +457,12 @@ export class Lasers implements System {
   }
 
   fixedUpdate(dt: number): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    if (safeDt === 0) return
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const p = this.shots[i]
       p.prev.copy(p.pos)
-      this.step(p, dt)
+      this.step(p, safeDt)
     }
   }
 
@@ -490,10 +494,12 @@ export class Lasers implements System {
   }
 
   update(dt: number, alpha: number): void {
-    this.pulses.update(dt)
-    this.fx.update(dt)
-    this.fireworks.update(dt)
-    if (this.motes.length) this.updateMotes(dt)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
+    this.pulses.update(safeDt)
+    this.fx.update(safeDt)
+    this.fireworks.update(safeDt)
+    if (this.motes.length) this.updateMotes(safeDt)
     // A shot another client spoke for, whose word never came: burst where it ended, no push.
     if (this.waiting.size) {
       for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
@@ -515,14 +521,14 @@ export class Lasers implements System {
       this.redGlowColor.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
     }
     const shots = this.shots
-    for (let i = 0; i < shots.length; i++) this.place(shots[i], dt, alpha)
+    for (let i = 0; i < shots.length; i++) this.place(shots[i], safeDt, safeAlpha)
     const camPos = this.game.camera?.position
     for (let i = this.glows.length - 1; i >= 0; i--) {
       const g = this.glows[i]
-      g.age += dt
+      g.age += safeDt
       const red = g.red
       const t = g.age / (red ? RED_GLOW_SECONDS : GLOW_SECONDS)
-      if (t >= 1 || !this.hooks.centreOf?.(g.shooter, alpha, this.centre)) {
+      if (t >= 1 || !this.hooks.centreOf?.(g.shooter, safeAlpha, this.centre)) {
         this.dropGlow(i)
         continue
       }

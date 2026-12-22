@@ -35,17 +35,19 @@ const EFFECT_FUSE: Readonly<DetonationEffect> = Object.freeze({ tag: false, cont
 const EFFECT_END: Readonly<DetonationEffect> = Object.freeze({ tag: false, contact: false })
 
 export function skipOff(v: Readonly<V3>, n: Readonly<V3>, rule: SkipRule): V3 | null {
-  if (!(rule.left > 0)) return null
+  if (!Number.isFinite(rule.left) || !(rule.left > 0)) return null
+  if (!Number.isFinite(rule.maxAngle) || !Number.isFinite(rule.keep) || !Number.isFinite(rule.bounce)) return null
   const vx = v[0], vy = v[1], vz = v[2]
   const speedSq = vx * vx + vy * vy + vz * vz
-  if (!(speedSq > 1e-12)) return null
+  if (!Number.isFinite(speedSq) || !(speedSq > 1e-12)) return null
   const speed = Math.sqrt(speedSq)
   const nx = n[0], ny = n[1], nz = n[2]
+  if (!Number.isFinite(nx + ny + nz)) return null
   const into = vx * nx + vy * ny + vz * nz
   // Moving away from the surface (grazing out of it): nothing to skip.
-  if (into >= 0) return null
+  if (!Number.isFinite(into) || into >= 0) return null
   const angle = Math.asin(Math.min(1, -into / speed)) * RAD_TO_DEG
-  if (angle >= rule.maxAngle) return null
+  if (!(angle < rule.maxAngle)) return null
   const ax = vx - into * nx, ay = vy - into * ny, az = vz - into * nz
   const out = -into * rule.bounce
   return [ax * rule.keep + nx * out, ay * rule.keep + ny * out, az * rule.keep + nz * out]
@@ -69,7 +71,8 @@ export function nearestOnSegment(a: Readonly<V3>, b: Readonly<V3>, c: Readonly<V
   const ax = a[0], ay = a[1], az = a[2]
   const abx = b[0] - ax, aby = b[1] - ay, abz = b[2] - az
   const len2 = abx * abx + aby * aby + abz * abz
-  const t = len2 > 0 ? Math.max(0, Math.min(1, ((c[0] - ax) * abx + (c[1] - ay) * aby + (c[2] - az) * abz) / len2)) : 0
+  const rawT = Number.isFinite(len2) && len2 > 0 ? ((c[0] - ax) * abx + (c[1] - ay) * aby + (c[2] - az) * abz) / len2 : 0
+  const t = Number.isFinite(rawT) ? Math.max(0, Math.min(1, rawT)) : 0
   const px = ax + abx * t, py = ay + aby * t, pz = az + abz * t
   const dx = c[0] - px, dy = c[1] - py, dz = c[2] - pz
   return { distance: Math.sqrt(dx * dx + dy * dy + dz * dz), point: [px, py, pz] }
@@ -114,7 +117,7 @@ export function fireworkSeed(shooter: number, shot: number): number {
   return (h ^ (h >>> 16)) >>> 0
 }
 export function fireworkShape(seed: number): FireworkShape {
-  return FIREWORK_SHAPES[seed % FIREWORK_SHAPES.length]
+  return FIREWORK_SHAPES[((Number.isFinite(seed) ? seed : 0) >>> 0) % FIREWORK_SHAPES.length]
 }
 
 /**
@@ -168,13 +171,14 @@ export function underLiquid(at: Readonly<V3>, level: number, margin = 0): boolea
  * `samples` points so a crest between the ends is caught, then narrowed by bisection.
  */
 export function submergedAt(a: Readonly<V3>, b: Readonly<V3>, level: (x: number, z: number) => number, samples = 4): number | null {
+  const n = Number.isFinite(samples) ? Math.max(1, Math.min(64, Math.floor(samples))) : 4
   const ax = a[0], ay = a[1], az = a[2]
   const dx = b[0] - ax, dy = b[1] - ay, dz = b[2] - az
   const l0 = level(ax, az)
   if (Number.isFinite(l0) && ay < l0) return 0
   let prev = 0
-  for (let i = 1; i <= samples; i++) {
-    const t = i / samples
+  for (let i = 1; i <= n; i++) {
+    const t = i / n
     const lv = level(ax + dx * t, az + dz * t)
     if (Number.isFinite(lv) && ay + dy * t < lv) {
       let lo = prev, hi = t
@@ -198,13 +202,14 @@ export function submergedAt(a: Readonly<V3>, b: Readonly<V3>, level: (x: number,
  * the same point.
  */
 export function surfacedAt(a: Readonly<V3>, b: Readonly<V3>, level: (x: number, z: number) => number, samples = 4): number | null {
+  const n = Number.isFinite(samples) ? Math.max(1, Math.min(64, Math.floor(samples))) : 4
   const ax = a[0], ay = a[1], az = a[2]
   const dx = b[0] - ax, dy = b[1] - ay, dz = b[2] - az
   const above = (t: number): boolean => { const lv = level(ax + dx * t, az + dz * t); return !Number.isFinite(lv) || ay + dy * t >= lv }
   if (above(0)) return 0
   let prev = 0
-  for (let i = 1; i <= samples; i++) {
-    const t = i / samples
+  for (let i = 1; i <= n; i++) {
+    const t = i / n
     if (above(t)) {
       let lo = prev, hi = t
       for (let k = 0; k < 10; k++) { const mid = (lo + hi) * 0.5; if (above(mid)) hi = mid; else lo = mid }

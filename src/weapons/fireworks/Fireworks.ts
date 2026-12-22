@@ -406,8 +406,9 @@ export class Fireworks {
 
   update(dt: number): void {
     if (this.level !== Math.max(0, Math.min(2, Number(graphicsLevel.value)))) this.rebuild()
-    this.clock += Math.min(0.1, dt)
-    this.glow.update(dt)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0
+    this.clock += safeDt
+    this.glow.update(safeDt)
     if (this.clock > this.anyEnd) {
       // Sleep idle daytime batches instead of re-enabling them every frame when no burst is alive.
       if (this.dayStars.mesh.visible) this.dayStars.mesh.visible = false

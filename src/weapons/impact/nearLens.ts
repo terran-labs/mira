@@ -15,6 +15,8 @@ export const NEAR_MIN = 0.2
 export const NEAR_HIT = 12
 
 export function nearLens(distance: number, full = NEAR_FULL): number {
+  if (!Number.isFinite(full) || !(full > 0)) return 1
+  if (!Number.isFinite(distance)) return 1
   if (distance >= full) return 1
   const ratio = distance / full
   return ratio <= NEAR_MIN ? NEAR_MIN : ratio

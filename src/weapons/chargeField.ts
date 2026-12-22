@@ -47,7 +47,9 @@ export const thunderChargeDetail = defineParam({ id: 'thunder.chargeDetail', lab
 
 /** The funnel's reach for a charge, m: it grows as the charge builds. */
 export function funnelLength(charge: number, full = thunderChargeLength.value): number {
-  return full * (0.72 + 0.28 * Math.max(0, Math.min(1, charge)))
+  const safeFull = Number.isFinite(full) ? Math.max(0, full) : thunderChargeLength.value
+  const safeCharge = Number.isFinite(charge) ? Math.max(0, Math.min(1, charge)) : 0
+  return safeFull * (0.72 + 0.28 * safeCharge)
 }
 
 /** The funnel's radius `u` of the way along (0 at the cockpit end, 1 at the tip), m, as the
@@ -55,8 +57,12 @@ export function funnelLength(charge: number, full = thunderChargeLength.value): 
  * For the driver the tip stays `focusDegrees` off the line of sight; for others it closes.
  */
 export function funnelRadius(u: number, length: number, eye: number, focusDegrees = thunderChargeFocus.value): number {
-  const tip = FUNNEL_TIP_RADIUS + (length * Math.tan(focusDegrees * Math.PI / 180) - FUNNEL_TIP_RADIUS) * eye
-  return FUNNEL_NEAR_RADIUS + (tip - FUNNEL_NEAR_RADIUS) * Math.pow(Math.max(0, Math.min(1, u)), 0.85)
+  const safeU = Number.isFinite(u) ? Math.max(0, Math.min(1, u)) : 0
+  const safeLen = Number.isFinite(length) ? Math.max(0, length) : 0
+  const safeEye = Number.isFinite(eye) ? Math.max(0, Math.min(1, eye)) : 0
+  const safeDeg = Number.isFinite(focusDegrees) ? Math.max(0, Math.min(85, focusDegrees)) : thunderChargeFocus.value
+  const tip = FUNNEL_TIP_RADIUS + (safeLen * Math.tan(safeDeg * Math.PI / 180) - FUNNEL_TIP_RADIUS) * safeEye
+  return FUNNEL_NEAR_RADIUS + (tip - FUNNEL_NEAR_RADIUS) * Math.pow(safeU, 0.85)
 }
 
 /** Inner and outer squared-radius edges of the local driver's clear aiming aperture (#512). */
@@ -70,13 +76,14 @@ export const APERTURE_OUTER_R2 = 0.46
  * outer ring and filaments glow around it. Observers (`driverView = 0`) see the full glowing orb.
  */
 export function chargeAperture(r2: number, driverView: number): { aperture: number; coreScale: number } {
-  const dv = Math.max(0, Math.min(1, driverView))
+  const dv = Number.isFinite(driverView) ? Math.max(0, Math.min(1, driverView)) : 0
   const coreScale = 1 - dv
   if (dv <= 0.001) return { aperture: 1, coreScale }
+  const safeR2 = Number.isFinite(r2) ? Math.max(0, r2) : 0
   let ring = 0
-  if (r2 > APERTURE_INNER_R2) {
-    if (r2 < APERTURE_OUTER_R2) {
-      const t = (r2 - APERTURE_INNER_R2) / (APERTURE_OUTER_R2 - APERTURE_INNER_R2)
+  if (safeR2 > APERTURE_INNER_R2) {
+    if (safeR2 < APERTURE_OUTER_R2) {
+      const t = (safeR2 - APERTURE_INNER_R2) / (APERTURE_OUTER_R2 - APERTURE_INNER_R2)
       ring = t * t * (3 - 2 * t)
     } else ring = 1
   }
@@ -85,7 +92,9 @@ export function chargeAperture(r2: number, driverView: number): { aperture: numb
 
 /** Distance ahead of the cockpit `u` of the way along the funnel, m. */
 export function funnelAhead(u: number, length: number): number {
-  return FUNNEL_NEAR + (length - FUNNEL_NEAR) * u
+  const safeU = Number.isFinite(u) ? Math.max(0, Math.min(1, u)) : 0
+  const safeLen = Number.isFinite(length) ? Math.max(0, length) : 0
+  return FUNNEL_NEAR + (safeLen - FUNNEL_NEAR) * safeU
 }
 
 /**

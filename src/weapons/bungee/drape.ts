@@ -49,7 +49,9 @@ const segState = {
 
 function checkPoint(surface: CordSurface, t: number): void {
   const s = segState
-  const floor = surface.heightAt(s.ax + s.dx * t, s.az + s.dz * t) + s.ca + s.dca * t
+  const h = surface.heightAt(s.ax + s.dx * t, s.az + s.dz * t)
+  if (!Number.isFinite(h)) return
+  const floor = h + s.ca + s.dca * t
   const deficit = floor + t * (1 - t) * s.bend4 - (s.ay + s.dy * t)
   // Keep a clear hitch/anchor connected. Lift its neighboring interior vertex instead.
   const share = s.pinA && s.pinB ? 0 : s.pinA ? t : s.pinB ? 1 - t : 1
@@ -63,12 +65,12 @@ function checkPoint(surface: CordSurface, t: number): void {
 
 function scanCrossings(surface: CordSurface, start: number, end: number, offset: number, cell: number, invCell: number): void {
   const span = end - start
-  if (span > -1e-8 && span < 1e-8) return
+  if (!Number.isFinite(span) || (span > -1e-8 && span < 1e-8)) return
   const lo = start < end ? start : end
   const hi = start > end ? start : end
   const first = Math.ceil((lo - offset) * invCell)
   const last = Math.floor((hi - offset) * invCell)
-  if (first > last) return
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first > last) return
   const invSpan = 1 / span
   for (let k = first; k <= last; k++) {
     const t = (offset + k * cell - start) * invSpan
@@ -94,9 +96,10 @@ export function drapeCord(points: readonly Point[], count: number, surface: Cord
   const lastClearance = preserveContacts ? (lastGap < CORD_CLEARANCE ? lastGap : CORD_CLEARANCE) : CORD_CLEARANCE
   segState.supported = preserveContacts
   const rawCell = surface.cellSize()
-  const cell = rawCell > 0.01 ? rawCell : 0.01
+  const cell = Number.isFinite(rawCell) && rawCell > 0.01 ? rawCell : 0.01
   const invCell = 1 / cell
-  const origin = surface.origin()
+  const rawOrigin = surface.origin()
+  const origin = Number.isFinite(rawOrigin) ? rawOrigin : 0
   const origin2 = 2 * origin
   const lastIdx = count - 1
   const startV = preserveContacts ? 1 : 0
@@ -104,8 +107,11 @@ export function drapeCord(points: readonly Point[], count: number, surface: Cord
   for (let i = startV; i < endV; i++) {
     const p = points[i]
     const clear = i === 0 ? firstClearance : i === lastIdx ? lastClearance : CORD_CLEARANCE
-    const minY = surface.heightAt(p.x, p.z) + clear
-    if (p.y < minY) p.y = minY
+    const h = surface.heightAt(p.x, p.z)
+    if (Number.isFinite(h)) {
+      const minY = h + clear
+      if (p.y < minY) p.y = minY
+    }
   }
   const invR = curveFactor()
   const multiSpan = count > 2

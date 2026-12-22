@@ -156,8 +156,11 @@ export class RingEdges {
   /** Slot `i` this frame: the ring's world matrix, its fade (0 for none), and its band. */
   set(i: number, matrix: THREE.Matrix4 | null, fade: number, at = EDGE_AT, half = EDGE_HALF): void {
     if (i < 0 || i >= EDGE_SLOTS) return
-    this.mesh.setMatrixAt(i, matrix && fade > 0 ? matrix : this.hidden)
-    this.look.setXYZW(i, matrix ? Math.max(0, fade) : 0, at, half, 0)
+    const safeFade = Number.isFinite(fade) ? Math.max(0, fade) : 0
+    const safeAt = Number.isFinite(at) ? at : EDGE_AT
+    const safeHalf = Number.isFinite(half) ? Math.max(1e-3, half) : EDGE_HALF
+    this.mesh.setMatrixAt(i, matrix && safeFade > 0 ? matrix : this.hidden)
+    this.look.setXYZW(i, matrix ? safeFade : 0, safeAt, safeHalf, 0)
   }
 
   /** After the owners' sets, once a frame (any owner may call it). */
@@ -288,16 +291,22 @@ export class ImpactPulses {
   private prevHigh = 0
 
   emit(at: THREE.Vector3, normal: THREE.Vector3, options: PulseOptions): void {
+    if (!Number.isFinite(at.x) || !Number.isFinite(at.y) || !Number.isFinite(at.z)) return
     const idx = this.cursor
     this.cursor = idx + 1 >= CAPACITY ? 0 : idx + 1
     const e = this.entries[idx]
     e.age = 0
-    e.seconds = Math.max(0.05, options.seconds)
-    e.radius = Math.max(0.1, options.radius)
-    e.at.copy(at).addScaledVector(normal, 0.09)
-    e.rotation.setFromUnitVectors(UP, tmpNorm.copy(normal).normalize())
+    e.seconds = Number.isFinite(options.seconds) ? Math.max(0.05, options.seconds) : 0.05
+    e.radius = Number.isFinite(options.radius) ? Math.max(0.1, options.radius) : 0.1
+    tmpNorm.copy(normal)
+    const nLenSq = tmpNorm.lengthSq()
+    if (!Number.isFinite(nLenSq) || nLenSq < 1e-8) tmpNorm.copy(UP)
+    else tmpNorm.multiplyScalar(1 / Math.sqrt(nLenSq))
+    e.at.copy(at).addScaledVector(tmpNorm, 0.09)
+    e.rotation.setFromUnitVectors(UP, tmpNorm)
     e.color.copy(options.color)
-    e.beam = Math.max(0, Math.min(1, options.beam ?? 0))
+    const beam = options.beam ?? 0
+    e.beam = Number.isFinite(beam) ? Math.max(0, Math.min(1, beam)) : 0
     e.darkEdge = options.darkEdge ?? true
     e.zeroed = false
     this.hasLive = true
@@ -309,6 +318,7 @@ export class ImpactPulses {
       if (this.mesh.visible) this.mesh.visible = false
       return
     }
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     let active = false
     let high = 0
     const day = this.edges ? 1 - vehicleNightAmount(this.game.scene) : 1
@@ -320,7 +330,7 @@ export class ImpactPulses {
       const e = this.entries[i]
       if (e.zeroed && e.age >= e.seconds) continue
       high = i + 1
-      e.age += dt
+      e.age += safeDt
       const t = e.age / e.seconds
       const alive = t < 1
       if (!alive) {

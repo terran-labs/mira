@@ -202,6 +202,10 @@ export class Pesters implements System {
       }
     }
     if (oldest && owned >= pesterMax.value) this.pop(oldest)
+    if (this.orbs.length >= 64) {
+      const evicted = this.orbs.shift()!
+      this.cloud.free(evicted.slot)
+    }
     const speed = pesterSpeed.value
     let sdx = shot.d[0], sdy = shot.d[1], sdz = shot.d[2]
     let dLen = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
@@ -214,7 +218,8 @@ export class Pesters implements System {
       slot: this.cloud.take(),
     }
     this.orbs.push(o)
-    let catchUp = Math.min(MAX_CATCH_UP, Math.max(0, age))
+    const safeAge = Number.isFinite(age) ? age : 0
+    let catchUp = Math.min(MAX_CATCH_UP, Math.max(0, safeAge))
     while (catchUp >= FIXED_DT && o.popped < 0) { this.step(o, FIXED_DT); catchUp -= FIXED_DT }
     o.prev.copy(o.pos)
     if (shooter === this.hooks.self()) this.stats.launched++
@@ -262,6 +267,8 @@ export class Pesters implements System {
       if (this.trigger.held && (this.hooks.canLaunch?.() ?? true)) this.hooks.launch(this.pick())
     }
     if (this.orbs.length === 0) return
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    if (safeDt === 0) return
     const size = this.hooks.wrapSize()
     const me = this.hooks.bodyOf(this.hooks.self())?.translation()
     const speed = pesterSpeed.value, turn = pesterTurn.value
@@ -269,7 +276,7 @@ export class Pesters implements System {
     for (let i = 0; i < this.orbs.length; i++) {
       const o = this.orbs[i]
       o.prev.copy(o.pos)
-      if (o.popped < 0) this.step(o, dt, size, me, speed, turn, radiusSq)
+      if (o.popped < 0) this.step(o, safeDt, size, me, speed, turn, radiusSq)
     }
   }
 
@@ -302,13 +309,15 @@ export class Pesters implements System {
       for (let i = 0; i < OUTLINES; i++) this.edges.look.set(this.edgeFirst + i, null, 0)
     }
     this.hadOutlines = showOutlines
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
     const baseRadius = showOutlines ? pesterSize.value * (2.6 * 0.5 * 0.78) : 0
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const o = this.orbs[i]
-      const x = o.prev.x + (o.pos.x - o.prev.x) * alpha, y = o.prev.y + (o.pos.y - o.prev.y) * alpha, z = o.prev.z + (o.pos.z - o.prev.z) * alpha
+      const x = o.prev.x + (o.pos.x - o.prev.x) * safeAlpha, y = o.prev.y + (o.pos.y - o.prev.y) * safeAlpha, z = o.prev.z + (o.pos.z - o.prev.z) * safeAlpha
       if (o.popped >= 0) {
         // Ended: the swarm scatters outward and fades where it was.
-        o.popped += dt
+        o.popped += safeDt
         const k = o.popped * INV_POP_TIME
         if (k >= 1) {
           this.cloud.free(o.slot)

@@ -314,11 +314,12 @@ export class ImpactFx {
 
   update(dt: number): void {
     if (this.level !== Number(graphicsLevel.value)) this.rebuild()
-    this.clock += Math.min(0.1, dt)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0
+    this.clock += safeDt
     this.sparks.flush()
     this.sparks.clock.value = this.clock; this.flash.clock.value = this.clock; this.debris.clock.value = this.clock
     this.scorch.update(this.clock)
-    this.light.update(dt)
+    this.light.update(safeDt)
   }
 
   /** Carry everything drawn across a world seam. */
