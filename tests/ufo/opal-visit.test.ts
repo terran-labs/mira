@@ -21,6 +21,7 @@ import { ACTIVE_CRAFT_CHOICE_IDS } from '../../src/world/ufo/motion/craftChoices
 import { readChoice } from '../../src/world/ufo/motion/controls'
 import { isParallelRoom, parallelRoomName } from '../../src/net/parallel'
 import { ufoVisitURL } from '../../src/dev/theLab/ufoStudiesVisit'
+import { trackedAcrossWater, unsortedTransparent, waterSortOf } from '../../src/world/water/acrossSurface'
 
 function address(href: string) {
   const replaced: { state: unknown; url: string }[] = []
@@ -375,6 +376,36 @@ describe('the visit holds automatic cruising only while its craft is here', () =
     expect(r.holds).toEqual([true])
     r.visit.dispose!()
     expect(r.holds).toEqual([true, false])
+  })
+
+  it('registers visiting craft transparent halos/veils with water sorting and unregisters on dispose', () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 4000)
+    const player = new THREE.Object3D()
+    const abort = new AbortController()
+    const visit = createOpalVisit({
+      game: { scene, camera },
+      terrain: { heightAt: () => 0 },
+      player: () => player,
+      ready: () => true,
+      choice: { shape: OPAL_SHAPES[0], finish: OPAL_SHAPES[0].finish },
+      signal: abort.signal,
+    })
+    for (let i = 0; i < 120; i++) visit.update!(1 / 60, 0)
+    const ufo = scene.getObjectByName('ufo-studies-visit')
+    expect(ufo).toBeDefined()
+    expect(trackedAcrossWater().get(ufo!)).toBe('above')
+    expect(unsortedTransparent(scene)).toEqual([])
+    const halos: THREE.Mesh[] = []
+    ufo!.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.isMesh && (m.material as THREE.Material)?.transparent) halos.push(m)
+    })
+    expect(halos.length).toBeGreaterThan(0)
+    for (const h of halos) expect(waterSortOf(h)).toBe('tracked')
+    visit.dispose!()
+    expect(trackedAcrossWater().has(ufo!)).toBe(false)
+    expect(scene.getObjectByName('ufo-studies-visit')).toBeUndefined()
   })
 })
 

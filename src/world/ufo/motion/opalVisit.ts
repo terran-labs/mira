@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../../core/Game'
 import { curveOffset } from '../../curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { generateCraft, type Craft } from '../craft'
 import { headingOf, noseForward } from './forward'
 import { terrainCeiling, visitImage, visitObstacles, type VisitTerrain } from './visitClearance'
@@ -106,6 +107,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     stage = 'done'
     o.signal.removeEventListener('abort', remove)
     if (craft) {
+      unregisterAcrossWater(craft.object)
       craft.object.removeFromParent()
       craft.dispose()
       craft = null
@@ -133,6 +135,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       craft.object.position.set(x, Math.max(y, top) + radius + 9, z)
       craft.object.name = 'ufo-studies-visit'
       craft.setPresence(0, 1, 0)
+      registerAcrossWater(craft.object, 'above')
       o.game.scene.add(craft.object)
       stage = 'preparing'
       held = true
