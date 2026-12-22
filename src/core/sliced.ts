@@ -11,13 +11,33 @@
 export type SliceStep = void | undefined | PromiseLike<unknown>
 
 const nextFrame = (): Promise<void> => new Promise(resolve => {
-  // A hidden page gets no animation frames; carry on with timers there.
-  if (typeof requestAnimationFrame === 'undefined' || (typeof document !== 'undefined' && document.hidden)) setTimeout(resolve, 0)
-  else requestAnimationFrame(() => resolve())
+  // A hidden page gets no animation frames; carry on with timers there, including when the
+  // tab becomes hidden while a frame callback is already queued.
+  if (typeof requestAnimationFrame === 'undefined' || (typeof document !== 'undefined' && document.hidden)) {
+    setTimeout(resolve, 0)
+    return
+  }
+  let done = false
+  let rafId = 0
+  let timerId: ReturnType<typeof setTimeout> | undefined
+  const finish = () => {
+    if (done) return
+    done = true
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    resolve()
+  }
+  const onVisibility = () => {
+    if (done || typeof document === 'undefined' || !document.hidden) return
+    if (typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(rafId)
+    if (timerId === undefined) timerId = setTimeout(finish, 0)
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+  rafId = requestAnimationFrame(finish)
 })
 
 /** Run `job` a few milliseconds per frame. Resolves when it is done. */
 export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise<void> {
+  const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : 6
   await nextFrame()
   let start = performance.now()
   for (;;) {
@@ -28,7 +48,7 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
       try { await step.value } catch { /* The job reads the outcome itself. */ }
       start = performance.now()
     }
-    if (performance.now() - start >= budgetMs) { await nextFrame(); start = performance.now() }
+    if (performance.now() - start >= budget) { await nextFrame(); start = performance.now() }
   }
 }
 
