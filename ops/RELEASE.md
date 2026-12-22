@@ -71,6 +71,12 @@ No rebuild between beta and production: the bytes the owner approved are the byt
   active-player caution for production (`mira.cc`) deploys only. Automated checks still use
   private room names; a check that fills the public room (the full-room look) runs on a local
   Worker only, never on `beta.mira.cc`.
+- **Close fully implemented issues on beta.** Owner standing direction (22 December 2026): once a
+  GitHub issue is fully implemented and verified live on public beta (`https://beta.mira.cc/`),
+  close it on GitHub immediately with a concise `(AI Generated)` closing comment naming the live
+  beta version and commit, and strip stale workflow labels (`ready-to-merge`, `built-unshipped`,
+  `factory:ready`, `factory:running`). Do not close issues that are only partially implemented,
+  waiting on owner input (`needs-owner`), or parked on unshipped branches (`built-unshipped`).
 - **The fingerprint.** A beta records a sha256 over everything its frozen copy would deploy: each
   file under dist/, both wrangler configs, and the Worker script wrangler bundles from the copy's
   own server code (which takes in the dependencies and bundler too, since a frozen copy links the

@@ -30,10 +30,10 @@ Keep a single root `AGENTS.md` (do not add `CLAUDE.md` or `GEMINI.md` shims that
 
 **Generate it, do not ship it.** Prefer shaders, vector paths, CSS, synthesised audio, and seeded generators over textures, sprites, image files, or recordings.
 
-- **Default to procedural generation** across all assets; run honest head-to-head comparisons as new asset classes or pre-generated techniques emerge.
-- **Parameterise and measure.** Expose controls in `shared/params.ts` or seeded options; measure quality, bytes, TTFF, and frame cost before claiming a win. Use WebGPU, WebGL 2, modern CSS, and Web Audio.
+- **Default to procedural generation** across all assets; run honest head-to-head comparisons as new asset classes emerge.
+- **Parameterise and measure.** Expose controls in `shared/params.ts` or seeded options; measure quality, bytes, TTFF, and frame cost before claiming a win (WebGPU, WebGL 2, modern CSS, Web Audio).
 - **Zero binary asset loads, with two narrow exceptions.** Sci-fi craft, paints, tires, vegetation, audio, and FX stay procedural (`tests/ops/no-bitmaps.test.ts`, `tools/check-shipped-assets.mjs`). Retained originals never authorise runtime fetches; Welcome WebP stills load only on About entry. **Hybrid vehicle geometry (`src/vehicles/AGENTS.md`):** sculpted vehicles may lazy-load build-generated, texture-free, meshopt GLBs (`<= 250 KiB`/file, `<= 1.2 MiB` total). **Biome KTX2 terrain packs (`src/world/AGENTS.md`):** biomes may lazy-load one 8-layer KTX2 array (`<= 600 KiB` mobile / `<= 1.5 MiB` desktop, `<= 2.5 MiB` total) plus the Basis transcoder, with zero lobby/other-biome requests and `?pbrRocks=0` fallback.
-- **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10.5 MiB` gzip (excl. `.map`, `v/`), `0` videos, `<= 250 KiB`/image or vehicle GLB (`<= 1.2 MiB` total), `<= 600 KiB` mobile / `<= 1.5 MiB` desktop terrain KTX2 (`<= 2.5 MiB` total).
+- **Build size and zero media (`tools/build-size-check.mjs`).** Never ship videos (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), stray/textured GLBs, stray KTX2, or dead images in `dist/`. Limits: `<= 23.5 MiB` raw / `<= 10.5 MiB` gzip (excl. `.map`, `v/`), `0` videos, `<= 250 KiB`/image, plus the GLB and KTX2 caps above.
 - **No third-party reference meshes in git.** Keep external `.glb`, `.fbx`, `.blend`, or downloaded models strictly in `/tmp/`; never commit or cite them.
 - **Vehicle contracts (`src/vehicles/AGENTS.md`, `src/vehicles/PATTERN.md`):** sync all anchors on geometry/cabin changes (Rule 9), derive liquid FX generically from `Vehicle.getWaterWheels` and collider/mass bounds (`tests/water/vehicle-water-fx.test.ts`), and follow Option A Hybrid tires (Rule 10, `tests/vehicles2/fleet-tire-standard.test.ts`).
 
@@ -42,17 +42,17 @@ Keep a single root `AGENTS.md` (do not add `CLAUDE.md` or `GEMINI.md` shims that
 A test earns its place only if its failure means a player hits a bug.
 
 - **Invariants block releases; tuning does not.** Stability, finite math, input movement, network round trips, saves, and mode rules stay green (fix or delete failures same day; zero known failures). Never pin feel-tuned values; derive thresholds from `shared/params.ts` and report handling via `npx tsx tools/handling-report.ts`.
-- **Scale validation to risk:** UI/copy/styling gets typecheck + affected tests + desktop/phone look; physics/bots/worldgen adds full suite + one real browser drive against `main`; networking/server adds real Workers boot + two-player smoke; shared code needs full suite; releases use `ops/RELEASE.md` stage tiers (light beta, full production once on exact frozen beta). Add blocking browser look checks only when a named fault recurred.
-- **Keep checks lean.** Run directly via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (no bespoke wrappers, hash pins, or receipt harnesses). Review diff and result once. After two failed runs on an understood failure, fix product or test. Delete high-churn tests freely; justify blocking tests over 10 s.
+- **Scale validation to risk:** UI/copy/styling: typecheck + affected tests + desktop/phone look; physics/bots/worldgen: add full suite + live browser drive against `main`; networking/server: add real Workers boot + two-player smoke; shared code: full suite; releases: `ops/RELEASE.md` stage tiers (light beta, full production once on frozen beta). Add blocking browser look checks only for recurring faults.
+- **Keep checks lean.** Run directly via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (no bespoke wrappers or receipt harnesses). Review diff and result once. After two failed runs on an understood failure, fix product or test. Delete high-churn tests freely; justify blocking tests over 10 s.
 
 ## 3. Game principle: nothing but physics moves a player for where they drove
 
 Non-violent exploration game: never move, reset, or respawn a player's vehicle because of where they drove (lava, deep water, falls, stuck, upside down).
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
-- `Vehicle.uprightRescue` never fires in or over liquid. Only explicit player controls (Flip `U` / touch `FLIP` when applicable, Zorb) and in-fiction physics help (grapple, bot tow cords) may move a player; bot hops never apply to human-driven vehicles.
-- Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only entering a different world spawns at a pad.
-- Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts`. Held by `tests/vehicles2/no-reset.test.ts`.
+- `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords) may move a player; bot hops never apply to human-driven vehicles.
+- Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
+- Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 
 ## 4. Field diagnostics: link switches ship and stay
 
@@ -73,9 +73,9 @@ Every world surface and effect at the same point on a sight line evaluates share
 
 Full operational playbooks live in `ops/PROTOCOL.md` and `ops/RELEASE.md`. Non-negotiables:
 
-- **Backlog and branches:** GitHub issues are the only backlog. State labels: `ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` at creation for Factory-ready issues. Include the issue number in every branch name (`fix/586-...`), push daily, and repeat `Closes #<n>` per issue on PRs/merges to `main`.
-- **GitHub storytelling and unshipped tracking (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first in exact words with original media; one named editor per change posts discoveries and matched evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; read rendered output before acceptance; sweep unmerged branches via `node tools/unshipped-report.mjs`.
-- **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical feature defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
+- **Backlog, branches, and close on beta (`ops/RELEASE.md`):** GitHub issues are the only backlog (`ready-to-merge`, `built-unshipped`, `needs-owner`, `later`; add `--label factory:ready` for Factory-ready filings). Put the issue number in branch names (`fix/586-...`), push daily, and repeat `Closes #<n>` on `main` merges. Close fully implemented issues immediately once verified live on `https://beta.mira.cc/` with a concise `(AI Generated)` comment citing the beta version and commit, stripping stale workflow labels (`ready-to-merge`, `built-unshipped`, `factory:ready`, `factory:running`). Never close partial, `needs-owner`, or `built-unshipped` issues.
+- **GitHub storytelling and unshipped tracking (`ops/PROTOCOL.md`, `mira-github-story`):** record owner feedback first verbatim with original media; one named editor per change posts evidence via `gh issue comment --attach` (never local paths or committed evidence images); standalone PRs; verify rendered output before acceptance; sweep unmerged branches via `node tools/unshipped-report.mjs`.
+- **Releases and channel parity (`ops/RELEASE.md`):** beta first; production promotes the exact frozen beta only on explicit owner approval of that version (no standing approval). Beta and production share identical defaults (`tests/core/channel-parity-680.test.ts`; never use `betaDefault`).
 - **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, Terran Labs/Freed voice, player impact, delta only, no banned words in `tools/lib/public-words.mjs`).
 - **Owner-only gates (explicit approval each time):** production releases, staging Worker crowd tests, committing images to the repo/README, editing/publishing the studio website, rewriting pushed history.
 - **Machine load and safety (`ops/PROTOCOL.md`):** run heavy jobs via `/Users/vtn/dev/Syn3h/tools/heavy.sh` (max 3 heavy builders; check `uptime` and `tools/heavy.sh status`; hold heavy jobs for releases/measurements). Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps.
