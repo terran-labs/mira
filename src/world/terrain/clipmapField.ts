@@ -423,6 +423,7 @@ export class ClipmapField {
     this._cavityPending = false
     this.revision++
     this.data = null
+    this.microListeners.clear()
     this.atlas.dispose()
   }
 

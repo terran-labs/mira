@@ -299,6 +299,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       for (let i = 0; i < drawnCount; i++) drawn += rings[i].geometry.drawRange.count / 3
       return { levels, drawn, full: 2 * (data.resolution - 1) ** 2 }
     },
-    dispose() { for (const ring of rings) ring.geometry.dispose(); field.dispose() },
+    dispose() {
+      setLimbEase(0, 0, 0)
+      for (const ring of rings) ring.geometry.dispose()
+      field.dispose()
+    },
   }
 }

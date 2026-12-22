@@ -3213,8 +3213,11 @@ export class GroundCover implements System {
     const ascent = alpineAscentActive(data)
     const glacial = isFreshwaterWorld(data)
     const sierra = sierraForestActive(data)
-    if (data !== this.puddleTerrain && (glacial || this.puddleTerrain && isFreshwaterWorld(this.puddleTerrain))) {
-      this.hidePuddles()
+    if (data !== this.puddleTerrain) {
+      this.resetTransientEffects()
+      if (glacial || this.puddleTerrain && isFreshwaterWorld(this.puddleTerrain)) {
+        this.hidePuddles()
+      }
     }
     this.puddleTerrain = data
     if (glacial && this.budget.density > 0) prepareSierraRootContacts(data)
@@ -4129,14 +4132,42 @@ export class GroundCover implements System {
     this.layers = []
   }
 
+  private resetTransientEffects(): void {
+    if (swish.hasActive) {
+      // Shift the swish window past its full width so SwishField clears all bent cells and flags upload.
+      const farX = (Number.isFinite(swish.centre.x) ? swish.centre.x : 0) + SWISH_N * SWISH_CELL * 2
+      const farZ = Number.isFinite(swish.centre.y) ? swish.centre.y : 0
+      swish.update(0, farX, farZ, this.prints, 0, coverSwishRise.value)
+    }
+    for (let i = 0; i < this.pulses.length; i++) this.pulses[i].age = this.pulses[i].life
+    this.pulseCursor = 0
+    this.trailOf = null
+    while (this.trail.length) this.trailPool.push(this.trail.pop()!)
+    for (let i = 0; i < this.pressing.length; i++) {
+      const s = this.pressing[i]
+      s.w = 0; s.d2 = Infinity; s.o = null
+    }
+    for (let i = 0; i < benders.length; i++) benders[i].value.w = 0
+    anyBender.value = 0
+    swishTop.value = 0
+    this.riversLoaded = false
+    this.riversData = null
+    this.riversCache = undefined
+  }
+
   dispose(): void {
     this.disposeLayers()
+    this.resetTransientEffects()
+    shadeStrength.value = 0
+    fireflies.out.value = 0
     for (const m of this.material) m.dispose()
     this.material = []
     this.flyLook?.dispose()
     this.flyLook = null
     this.look?.setCoverShade(null)
     this.hidePuddles()
+    this.puddleTerrain = undefined
+    this.puddlesAt = -1
     if (activeCoverUpload === this.boundCoverUpload) activeCoverUpload = null
     this.coverTex.dispose()
     this.unregisterPrePassSkip()

@@ -3534,6 +3534,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curPbrAlpine,
     curGraniteFace,
     curGraniteGrain,
+    curZoneSnow,
     curRoadPad,
     curVein,
     curSnowShadowAmt,
@@ -3562,6 +3563,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curPbrAlpine = saved.curPbrAlpine
       curGraniteFace = saved.curGraniteFace
       curGraniteGrain = saved.curGraniteGrain
+      curZoneSnow = saved.curZoneSnow
       curRoadPad = saved.curRoadPad
       curVein = saved.curVein
       curSnowShadowAmt = saved.curSnowShadowAmt
@@ -4166,8 +4168,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       banks = true
       if (!biomeLava) return
       surfaces.clear()
-      material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness(shadedNormal)
+      const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
+      material.colorNode = buildColour(effectiveGeo)
+      material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
       material.needsUpdate = true
@@ -4175,8 +4178,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
-      material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness(shadedNormal)
+      const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
+      material.colorNode = buildColour(effectiveGeo)
+      material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
       material.needsUpdate = true
@@ -4225,6 +4229,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       stopMicroEnable?.()
       snowListeners.clear()
       groundBiomeListeners.clear()
+      surfaces.clear()
       if (!sharedRoadField) roadField.dispose()
       material.dispose()
     },
