@@ -50,4 +50,22 @@ describe('mute is kept across a reload (#739)', () => {
     expect(audio.storedMuted(broken)).toBe(false)
     expect(() => audio.storeMuted(true, broken)).not.toThrow()
   })
+
+  it('imports audio/unlock and audio/params cleanly when the localStorage getter itself throws SecurityError', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new DOMException('The operation is insecure.', 'SecurityError') },
+    })
+    try {
+      vi.resetModules()
+      const unlock = await import('../../src/audio/unlock')
+      const audio = await import('../../src/audio/params')
+      expect(typeof unlock.audioContext).toBe('function')
+      expect(audio.muted.value).toBe(false)
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original)
+      else delete (globalThis as { localStorage?: unknown }).localStorage
+    }
+  })
 })
