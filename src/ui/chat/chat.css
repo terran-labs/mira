@@ -239,7 +239,8 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
 }
 
 /* A name's mute menu, beside the name, over the panel. */
-.chat-menu { position: fixed; z-index: 70; padding: 4px; border: 1px solid var(--s3-line, rgb(232 232 232 / .42)); border-radius: 8px; background: rgb(12 12 13 / .96); pointer-events: auto; }
+.chat-menu { position: fixed; z-index: 70; max-width: min(260px, calc(100vw - 16px)); box-sizing: border-box; padding: 4px; border: 1px solid var(--s3-line, rgb(232 232 232 / .42)); border-radius: 8px; background: rgb(12 12 13 / .96); pointer-events: auto; }
+.chat-menu > button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-menu[hidden] { display: none; }
 .chat-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
