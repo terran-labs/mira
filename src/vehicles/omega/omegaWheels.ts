@@ -158,7 +158,8 @@ export interface BeltPlace { y: number; z: number; turn: number }
  */
 export function beltAt(s: number, out: BeltPlace): BeltPlace {
   const { points, at, length } = BELT, n = points.length
-  const d = ((s % length) + length) % length
+  const safeS = Number.isFinite(s) ? s : 0
+  const d = ((safeS % length) + length) % length
   let i = 0
   while (i < n - 1 && at[i + 1] <= d) i++
   const a = points[i], b = points[(i + 1) % n], span = at[i + 1] - at[i], t = span > 0 ? (d - at[i]) / span : 0
@@ -231,13 +232,16 @@ export class OmegaWheels {
     }
     if (this.gear === 'tracks') {
       const belt = this.meshes[0]
-      if (!belt) return null
-      this.euler.set(spin, steer, 0)
+      if (!belt || !Number.isFinite(size) || !(size > 1e-6) || !Number.isFinite(width) || !(width > 1e-6)) return null
+      const safeSteer = Number.isFinite(steer) ? steer : 0
+      const safeSpin = Number.isFinite(spin) ? spin : 0
+      const safeRun = Number.isFinite(run) ? run : 0
+      this.euler.set(safeSpin, safeSteer, 0)
       this.matrix.compose(this.place.set(0, 0, 0), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
       const points = treadPoints(belt.geometry)
       let reach = -Infinity
       for (let k = 0; k < BELT_LINKS; k++) {
-        const at = beltAt(k * LINK - run / size, this.beltPlace)
+        const at = beltAt(k * LINK - safeRun / size, this.beltPlace)
         this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
         reach = Math.max(reach, treadReach(points, normal, this.link))
       }
@@ -337,13 +341,18 @@ export class OmegaWheels {
    * the standard, and for a pod how far it has travelled, metres, which runs its belt.
    */
   set(i: number, x: number, y: number, z: number, steer: number, spin: number, size: number, width: number, run = 0): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)
+      || !Number.isFinite(steer) || !Number.isFinite(spin)
+      || !Number.isFinite(size) || !(size > 1e-6)
+      || !Number.isFinite(width) || !(width > 1e-6)) return
+    const safeRun = Number.isFinite(run) ? run : 0
     if (this.glbPods.length > 0) {
       const pod = this.glbPods[i]
       if (!pod) return
       pod.root.position.set(x, y, z)
       pod.root.rotation.y = steer
       pod.scaleNode.scale.set(pod.baseWidthScale * width, pod.baseRadiusScale * size, pod.baseRadiusScale * size)
-      updateTrackPodAnim(pod, spin, run, POD_RADIUS)
+      updateTrackPodAnim(pod, spin, safeRun, POD_RADIUS)
       this.trackBatches?.set(i, pod)
       return
     }
@@ -362,7 +371,7 @@ export class OmegaWheels {
     if (frame instanceof DynamicMeshBatch) frame.setMatrixAt(i, this.matrix, false)
     else frame.setMatrixAt(i, this.matrix)
     for (let k = 0; k < BELT_LINKS; k++) {
-      const at = beltAt(k * LINK - run / size, this.beltPlace)
+      const at = beltAt(k * LINK - safeRun / size, this.beltPlace)
       this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
       belt.setMatrixAt(i * BELT_LINKS + k, this.link)
     }

@@ -100,9 +100,15 @@ export class ReyMotion {
 
   update(p: ReyPoseInput & ReyMotionInput, rig: ReyMotionRig): Readonly<ReyMotionPose> {
     const dt = Number.isFinite(p.dt) ? Math.max(0, Math.min(p.dt, 0.1)) : 0
-    const board = Math.max(0, Math.min(1, p.boardBlend))
+    const speed = Number.isFinite(p.speed) ? Math.max(0, p.speed) : 0
+    const forwardSpeed = Number.isFinite(p.forwardSpeed) ? p.forwardSpeed : 0
+    const lateralSpeed = Number.isFinite(p.lateralSpeed) ? p.lateralSpeed : 0
+    const verticalSpeed = Number.isFinite(p.verticalSpeed) ? p.verticalSpeed : 0
+    const bankRad = Number.isFinite(p.bankRad) ? p.bankRad : 0
+    const crouch = Number.isFinite(p.crouch) ? Math.max(0, Math.min(1, p.crouch)) : 0
+    const board = Math.max(0, Math.min(1, Number.isFinite(p.boardBlend) ? p.boardBlend : 0))
     const blend = board * board * (3 - 2 * board)
-    const grounded = p.grounded && !p.swimming && (p.boardActive || p.verticalSpeed < 3)
+    const grounded = p.grounded && !p.swimming && (p.boardActive || verticalSpeed < 3)
     const onFoot = grounded && board < 0.98
     const root = p.root ?? rig.object
     root.updateWorldMatrix(true, false)
@@ -110,36 +116,36 @@ export class ReyMotion {
     this.inverseRoot.copy(this.rootRotation).invert()
     if (p.reset) this.gait.reset()
     if (onFoot) {
-      this.gait.update(dt, p.speed, this.rootPosition, this.rootRotation, p.terrain, p.forwardSpeed, p.lateralSpeed)
+      this.gait.update(dt, speed, this.rootPosition, this.rootRotation, p.terrain, forwardSpeed, lateralSpeed)
       this.groundWeight = 1
     } else {
       this.gait.reset()
       // On takeoff, carry the last pose in the rider frame. Old world contacts are invalid.
       this.groundWeight = p.reset ? 0 : this.groundWeight * Math.exp(-16 * dt)
     }
-    this.strideWeight = mix(this.strideWeight, Math.min(1, p.speed / 4) * Number(onFoot), 1 - Math.exp(-12 * dt))
+    this.strideWeight = mix(this.strideWeight, Math.min(1, speed / 4) * Number(onFoot), 1 - Math.exp(-12 * dt))
 
     const phase = this.gait.phase
     const swing = Math.cos(phase) * this.strideWeight * (1 - blend)
     const twist = Math.sin(phase) * this.strideWeight * (1 - blend)
     const stanceYaw = blend * 0.98
-    const carve = blend * p.bankRad
-    const steer = Math.max(-1, Math.min(1, p.steer))
-    const glide = p.glideBlend * (1 - blend)
+    const carve = blend * bankRad
+    const steer = Math.max(-1, Math.min(1, Number.isFinite(p.steer) ? p.steer : 0))
+    const glide = Math.max(0, Math.min(1, Number.isFinite(p.glideBlend) ? p.glideBlend : 0)) * (1 - blend)
     rig.boardAnchor.position.set(0, REY_BOARD_Y, 0)
     rig.boardAnchor.rotation.set(0, 0, p.physicalBank ? 0 : -carve)
 
     // Lower the pelvis into reach before solving the soles. The body remains owned by physics.
     // Keep some knee travel in reserve even at speed. Lean into the nose
     // and draw the hips back over the deck rather than hinging at the feet.
-    const load = blend * Math.min(1, p.speed / 10 + Math.abs(carve) * 0.75)
+    const load = blend * Math.min(1, speed / 10 + Math.abs(carve) * 0.75)
     const boardLean = blend * 0.14 + load * 0.18
-    rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - p.crouch * 0.095
+    rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
       - this.strideWeight * (1 - blend) * (0.117 - 0.016 * Math.abs(Math.sin(phase)))
     rig.pelvis.position.x = -carve * 0.16
-    rig.pelvis.position.z = boardLean * 0.21 + blend * 0.04 * Math.max(-1, Math.min(1, -p.verticalSpeed / 5))
+    rig.pelvis.position.z = boardLean * 0.21 + blend * 0.04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
     // The torso extends along +Y, so negative pitch brings the chest toward -Z.
-    const walkLean = Math.min(0.18, Math.max(-0.14, p.forwardSpeed * 0.016))
+    const walkLean = Math.min(0.18, Math.max(-0.14, forwardSpeed * 0.016))
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
       stanceYaw, -carve * 0.23 + twist * 0.036)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
@@ -159,15 +165,18 @@ export class ReyMotion {
 
     if (p.towed) {
       this.aim.set(0, 0, -1)
-      if (p.towDirection) this.aim.copy(p.towDirection).applyQuaternion(this.inverseRoot)
+      if (p.towDirection && Number.isFinite(p.towDirection.x) && Number.isFinite(p.towDirection.y) && Number.isFinite(p.towDirection.z)) {
+        this.aim.copy(p.towDirection).applyQuaternion(this.inverseRoot)
+      }
       // Keep the hands in front of the rider while reaching across toward a side anchor.
       this.aim.z = Math.min(-0.22, this.aim.z)
-      this.aim.normalize()
+      if (this.aim.lengthSq() < 1e-8) this.aim.set(0, 0, -1)
+      else this.aim.normalize()
       this.reach(rig.leftArm, -1)
       this.reach(rig.rightArm, 1)
     } else {
-      const strafe = p.lateralSpeed / Math.max(1, p.speed)
-      const longitudinal = p.forwardSpeed / Math.max(1, p.speed)
+      const strafe = lateralSpeed / Math.max(1, speed)
+      const longitudinal = forwardSpeed / Math.max(1, speed)
       const armSwing = swing * longitudinal * (0.38 + this.strideWeight * 0.25)
       const armX = (1 - blend) * 0.07 + glide * 0.35
       const armZ = 0.14 + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
@@ -183,9 +192,11 @@ export class ReyMotion {
     rig.head.rotation.set(boardLean * 0.6 - 0.08, this.headYaw, carve * 0.3)
     if (p.towed || glide > 0) {
       if (!p.towed) {
-        this.aim.set(p.lateralSpeed, p.verticalSpeed, -Math.max(0.1, p.forwardSpeed)).normalize()
+        this.aim.set(lateralSpeed, verticalSpeed, -Math.max(0.1, forwardSpeed)).normalize()
       }
-      this.right.crossVectors(this.aim, UP).normalize()
+      this.right.crossVectors(this.aim, UP)
+      if (this.right.lengthSq() < 1e-8) this.right.set(1, 0, 0)
+      else this.right.normalize()
       this.up.crossVectors(this.right, this.aim)
       this.aimRotation.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward.copy(this.aim).negate()))
       this.aimRotation.premultiply(this.jointParentFrame(rig.head))
@@ -194,8 +205,8 @@ export class ReyMotion {
 
     this.pose.gaitPhase = phase
     this.pose.boardBlend = blend
-    this.pose.bankRad = p.bankRad
-    this.pose.crouch = p.crouch
+    this.pose.bankRad = bankRad
+    this.pose.crouch = crouch
     this.pose.grounded = grounded
     return this.pose
   }

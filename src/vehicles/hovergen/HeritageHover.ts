@@ -118,9 +118,9 @@ export class HeritageHover {
     this.paint.color.set(body); this.accent.color.set(accent)
     this.glow.color.set(accent); this.glow.emissive.set(accent)
   }
-  setVector(yaw: number): void { this.thruster.rotation.y = -yaw }
+  setVector(yaw: number): void { this.thruster.rotation.y = -(Number.isFinite(yaw) ? yaw : 0) }
   setThrottle(amount: number): void {
-    const clamped = amount <= 0 ? 0 : amount >= 1 ? 1 : amount
+    const clamped = !Number.isFinite(amount) || amount <= 0 ? 0 : amount >= 1 ? 1 : amount
     if (clamped === this.lastThrottle) return
     this.lastThrottle = clamped
     const value = .3 + clamped * .7

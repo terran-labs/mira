@@ -797,10 +797,12 @@ export class OmegaBody {
    * turn dark when `headlights` is false (Zorb).
    */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night): void {
+    const safeNight = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 1
+    const safeHead = Number.isFinite(headLevel) ? Math.max(0, Math.min(1, headLevel)) : safeNight
     const drl = HEAD_DRL * Math.max(0, headlightDrl.value)
-    const k = headlights ? drl + (HEAD_GLOW - drl) * headLevel : 0
+    const k = headlights ? drl + (HEAD_GLOW - drl) * safeHead : 0
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
-    const dark = Math.max(night, headLevel)
+    const dark = Math.max(safeNight, safeHead)
     this.instrumentDarkness = dark
     this.updateInstrumentLight()
     const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
@@ -849,7 +851,7 @@ export class OmegaBody {
   /** 0 a closed SUV, 1 the four roof panels off and stowed. */
   setRoofOpen(open: number): void {
     this.roof.setRoofOpen(open)
-    this.farRoof.visible = open < 0.5
+    this.farRoof.visible = this.roof.open < 0.5
     this.poseGlbRoof(this.roof.open)
     if (this.current !== 0) this.poseDistantRoof?.[this.current - 1](this.roof.open)
   }

@@ -14,8 +14,8 @@ import { holdTail, TailFold, withoutTail } from './TailFold'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { buildHeadlightBay, JET_RIBBON, type OpticalSurface } from './headlightBay'
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
-const clampRange = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
+const clampRange = (v: number, lo: number, hi: number) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0
 const ease = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
 const INV_GEAR_OPEN = 1 / .3
 const INV_GEAR_SWING = 1 / .6
@@ -421,7 +421,8 @@ export class NextJet {
   setHeadlampLevel(level: number): void {
     // The plain packed material keeps a live reference to the colour. Its intensity is
     // captured at merge time, so change the colour to drive emission through every tier.
-    this.ribbonGuide?.emissive.copy(RIBBON_GUIDE_LIGHT).multiplyScalar(17 * level)
+    const safeLevel = Number.isFinite(level) ? Math.max(0, level) : 0
+    this.ribbonGuide?.emissive.copy(RIBBON_GUIDE_LIGHT).multiplyScalar(17 * safeLevel)
   }
 
   private buildLeg(spec: Leg): BuiltLeg {
@@ -507,10 +508,12 @@ export class NextJet {
    * turns the right one's exhaust up) and sideways with yaw.
    */
   setVector(pitch: number, yaw: number, roll = 0, limit = .35, pods = 1): void {
-    const x = clampRange(pitch, -limit, limit), y = clampRange(yaw, -limit, limit), r = clampRange(roll, -limit, limit)
-    if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && pods === this.podVector.y && this.vectorSet) return
+    const safeLimit = Number.isFinite(limit) && limit >= 0 ? limit : .35
+    const safePods = Number.isFinite(pods) ? pods : 1
+    const x = clampRange(pitch, -safeLimit, safeLimit), y = clampRange(yaw, -safeLimit, safeLimit), r = clampRange(roll, -safeLimit, safeLimit)
+    if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && safePods === this.podVector.y && this.vectorSet) return
     this.vectorSet = true
-    this.vector.set(x, y); this.podVector.set(r, pods)
+    this.vector.set(x, y); this.podVector.set(r, safePods)
     const vanes = this.vanes
     for (let i = 0; i < vanes.length; i++) {
       const v = vanes[i]
@@ -519,10 +522,10 @@ export class NextJet {
     }
     // `pods` scales the boom collars' swing: they vector less than the main petals (jet.nacelleVector).
     const podList = this.pods
-    const yPods = y * pods
+    const yPods = y * safePods
     for (let i = 0; i < podList.length; i++) {
       const p = podList[i]
-      p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, yPods, 0, 'YXZ')
+      p.group.rotation.set(-clampRange(x + r * p.side, -safeLimit, safeLimit) * safePods, yPods, 0, 'YXZ')
     }
     this.nozzleBatch?.update()
   }
@@ -536,9 +539,10 @@ export class NextJet {
    * radians (20 degrees by default).
    */
   setControls(pitch: number, roll: number, yaw: number, travel = .35): void {
+    const safeTravel = Number.isFinite(travel) ? travel : .35
     const p = clampRange(pitch, -1, 1), r = clampRange(roll, -1, 1), y = clampRange(yaw, -1, 1)
-    if (p === this.controls.x && r === this.controls.y && y === this.controls.z && travel === this.travel) return
-    this.controls.set(p, r, y); this.travel = travel
+    if (p === this.controls.x && r === this.controls.y && y === this.controls.z && safeTravel === this.travel) return
+    this.controls.set(p, r, y); this.travel = safeTravel
     this.turnFlaps(true)
   }
   private travel = .35

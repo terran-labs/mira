@@ -1001,7 +1001,8 @@ export class CyberSkin implements BuggySkin {
 
   setWheel(index: number, position: T.Vector3, steerAngle: number, spinAngle: number): void {
     const h = this.wheelHandles[index]
-    if (!h) return
+    if (!h || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)
+      || !Number.isFinite(steerAngle) || !Number.isFinite(spinAngle)) return
     h.root.position.copy(position)
     const cap = this.maxHubY(index, position.z)
     if (h.root.position.y > cap) h.root.position.y = cap
@@ -1032,10 +1033,11 @@ export class CyberSkin implements BuggySkin {
 
   setPodRock(index: number, pitchAngle: number): void {
     const h = this.wheelHandles[index]
-    if (h?.trackRock) h.trackRock.rotation.x = pitchAngle
+    if (h?.trackRock && Number.isFinite(pitchAngle)) h.trackRock.rotation.x = pitchAngle
   }
 
   setTyreScale(radiusScale: number, widthScale: number): void {
+    if (!Number.isFinite(radiusScale) || !(radiusScale > 1e-4) || !Number.isFinite(widthScale) || !(widthScale > 1e-4)) return
     this.lastTyreScale = [radiusScale, widthScale]
     this.applyTyreScales()
   }
@@ -1071,8 +1073,10 @@ export class CyberSkin implements BuggySkin {
   ])
 
   setLights(braking: boolean, headlights = false, night = 1, fade?: number): void {
+    const safeNight = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 1
+    const safeFade = fade !== undefined && Number.isFinite(fade) ? Math.max(0, Math.min(1, fade)) : safeNight
     const drlParam = Math.max(0, headlightDrl.value)
-    const dark = Math.max(night, fade ?? night)
+    const dark = Math.max(safeNight, safeFade)
     if (headlights !== this.lastHead || dark !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
       this.lastHead = headlights
       this.lastHeadNight = dark
@@ -1094,9 +1098,13 @@ export class CyberSkin implements BuggySkin {
   setThrusters(level: number, mode: CyberThrusterMode, steerX: number, steerY: number, dt: number, water?: PlumeWater): void {
     const plume = this.plume
     if (!plume) return
-    const eased = this.lastThrustLevel + (level - this.lastThrustLevel) * Math.min(1, dt * (level > this.lastThrustLevel ? 22 : 12))
-    this.lastThrustLevel = eased < 1e-3 && level === 0 ? 0 : eased
-    if (level > 0) this.lastThrustMode = mode
+    const safeLevel = Number.isFinite(level) ? Math.max(0, Math.min(2, level)) : 0
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    const safeSteerX = Number.isFinite(steerX) ? Math.max(-1, Math.min(1, steerX)) : 0
+    const safeSteerY = Number.isFinite(steerY) ? Math.max(-1, Math.min(1, steerY)) : 0
+    const eased = this.lastThrustLevel + (safeLevel - this.lastThrustLevel) * Math.min(1, safeDt * (safeLevel > this.lastThrustLevel ? 22 : 12))
+    this.lastThrustLevel = eased < 1e-3 && safeLevel === 0 ? 0 : eased
+    if (safeLevel > 0) this.lastThrustMode = mode
     else if (this.lastThrustLevel === 0) this.lastThrustMode = 'off'
     const active = this.lastThrustLevel
     if (active <= 0) {
@@ -1109,17 +1117,17 @@ export class CyberSkin implements BuggySkin {
     } else if (this.lastThrustMode === 'both') {
       // Both rear bells and belly VTOL nozzles fire together for diagonal vector thrust.
       plume.setLevels(active * 1.1, active * 1.45, active * 1.25, active * 1.5, 0.9, 0.95)
-      plume.setVector(-steerY * 0.25, -steerX * 0.25, 0)
+      plume.setVector(-safeSteerY * 0.25, -safeSteerX * 0.25, 0)
     } else if (this.lastThrustMode === 'attitude') {
       // Short puffs from the belly nozzles.
       plume.setLevels(0, 0, active * 0.55, active * 0.75, 0.5, 0.55)
-      plume.setVector(-steerY * 0.2, -steerX * 0.2, 0)
+      plume.setVector(-safeSteerY * 0.2, -safeSteerX * 0.2, 0)
     } else {
       // The belly nozzles lift.
       plume.setLevels(0, 0, active * 1.25, active * 1.5, 0.6, 0.95)
-      plume.setVector(-steerY * 0.25, -steerX * 0.25, 0)
+      plume.setVector(-safeSteerY * 0.25, -safeSteerX * 0.25, 0)
     }
-    if (water && (active > 0 || dt > 0)) plume.setWater(water, dt)
+    if (water && (active > 0 || safeDt > 0)) plume.setWater(water, safeDt)
   }
 
   drawCoveredParts(draw: () => void): void {

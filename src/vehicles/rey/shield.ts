@@ -27,6 +27,7 @@ import {
   abs, dot, float, max, mix, normalLocal, normalView, positionLocal, positionViewDirection,
   pow, sin, smoothstep, uniform, vec3,
 } from 'three/tsl'
+import { retire } from '../../core/retire'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 
@@ -66,8 +67,10 @@ export function shieldReachForSpeed(
   velGain: number,
   threshold: number,
 ): number {
-  if (!Number.isFinite(closingSpeed) || closingSpeed <= threshold) return 0
-  return Math.min(MAX_SHIELD_REACH, Math.max(0.4, baseRange) + (closingSpeed - threshold) * Math.max(0, velGain))
+  if (!Number.isFinite(closingSpeed) || !Number.isFinite(threshold) || closingSpeed <= threshold) return 0
+  const safeBase = Number.isFinite(baseRange) ? Math.max(0.4, baseRange) : 0.4
+  const safeGain = Number.isFinite(velGain) ? Math.max(0, velGain) : 0
+  return Math.min(MAX_SHIELD_REACH, safeBase + (closingSpeed - threshold) * safeGain)
 }
 
 /**
@@ -83,26 +86,29 @@ export function evaluateShieldIntercept(
   p: ShieldParams,
 ): ShieldResponse {
   const distSq = rx * rx + ry * ry + rz * rz
-  if (!(distSq > 1e-8)) {
+  if (!(distSq > 1e-8) || !Number.isFinite(distSq)) {
     return { active: false, closingSpeed: 0, reach: 0, penetration: 0, nx: 0, ny: 0, nz: -1, deflectSpeed: 0 }
   }
   const dist = Math.sqrt(distSq)
   const invD = 1 / dist
   const nx = rx * invD, ny = ry * invD, nz = rz * invD
   // Closing speed is positive when the threat moves toward Rey (opposite to outward vector n).
-  const closingSpeed = -(vx * nx + vy * ny + vz * nz)
+  const rawClosing = -(vx * nx + vy * ny + vz * nz)
+  const closingSpeed = Number.isFinite(rawClosing) ? rawClosing : 0
   const reach = shieldReachForSpeed(closingSpeed, p.baseRange, p.velGain, p.threshold)
   if (reach <= 0) {
     return { active: false, closingSpeed: Math.max(0, closingSpeed), reach: 0, penetration: 0, nx, ny, nz, deflectSpeed: 0 }
   }
-  const clearance = Math.max(0, dist - Math.max(0, threatRadius))
+  const safeRadius = Number.isFinite(threatRadius) ? Math.max(0, threatRadius) : 0
+  const clearance = Math.max(0, dist - safeRadius)
   if (clearance >= reach) {
     return { active: false, closingSpeed, reach, penetration: 0, nx, ny, nz, deflectSpeed: 0 }
   }
   const penetration = Math.max(0, Math.min(1, 1 - clearance / Math.max(0.25, reach)))
   // Smooth nonlinear cushion + bounce response, scaled by deflection gain and bounded cleanly.
   const ease = penetration * (0.45 + 0.55 * penetration)
-  const deflectSpeed = Math.min(48, closingSpeed * (0.55 + 0.65 * ease) * Math.max(0.2, p.deflect))
+  const deflect = Number.isFinite(p.deflect) ? Math.max(0.2, p.deflect) : 0.2
+  const deflectSpeed = Math.min(48, closingSpeed * (0.55 + 0.65 * ease) * deflect)
   return { active: true, closingSpeed, reach, penetration, nx, ny, nz, deflectSpeed }
 }
 
@@ -114,6 +120,10 @@ export function deflectProjectileVelocity(
   vx: number, vy: number, vz: number,
   nx: number, ny: number, nz: number,
 ): [number, number, number] {
+  if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)
+    || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) {
+    return [Number.isFinite(vx) ? vx : 0, Number.isFinite(vy) ? vy : 0, Number.isFinite(vz) ? vz : 0]
+  }
   const vn = vx * nx + vy * ny + vz * nz
   if (vn >= 0) return [vx, vy, vz]
   // Reflect velocity cleanly off the shield tangent plane with slight upward lift.
@@ -227,12 +237,16 @@ export class PersonalShieldVisual {
   pulse(worldNormalX: number, worldNormalY: number, worldNormalZ: number, strength: number, bodyQuat: T.Quaternion, isWall = false): void {
     const s = Math.max(0, Math.min(1, Number.isFinite(strength) ? strength : 0))
     if (s <= 0.01) return
+    if (!Number.isFinite(worldNormalX) || !Number.isFinite(worldNormalY) || !Number.isFinite(worldNormalZ)) return
+    if (!Number.isFinite(bodyQuat.x) || !Number.isFinite(bodyQuat.y) || !Number.isFinite(bodyQuat.z) || !Number.isFinite(bodyQuat.w) || bodyQuat.lengthSq() < 1e-8) return
     this.tmpDir.set(worldNormalX, worldNormalY, worldNormalZ)
     if (this.tmpDir.lengthSq() < 1e-6) return
     this.tmpDir.normalize()
-    this.invQuat.copy(bodyQuat).invert()
+    this.invQuat.copy(bodyQuat).normalize().invert()
     this.tmpDir.applyQuaternion(this.invQuat).normalize()
-    this.dirLocal.lerp(this.tmpDir, s >= this.flareLevel ? 0.65 : 0.25).normalize()
+    this.dirLocal.lerp(this.tmpDir, s >= this.flareLevel ? 0.65 : 0.25)
+    if (this.dirLocal.lengthSq() < 1e-6) this.dirLocal.copy(this.tmpDir)
+    else this.dirLocal.normalize()
     this.flareLevel = Math.max(this.flareLevel, s)
     this.wallMix = isWall ? Math.min(1, this.wallMix + 0.55) : Math.max(0, this.wallMix - 0.35)
   }
@@ -256,14 +270,17 @@ export class PersonalShieldVisual {
     this.bundle.wallMode.value = this.wallMix
     this.bundle.hitDir.value.copy(this.dirLocal)
 
-    const expand = 1 + Math.max(0, Math.min(0.65, (reachScale - 1) * 0.22)) + this.flareLevel * 0.1
+    const safeReach = Number.isFinite(reachScale) ? reachScale : 1
+    const expand = 1 + Math.max(0, Math.min(0.65, (safeReach - 1) * 0.22)) + this.flareLevel * 0.1
     this.mesh.scale.set(0.84 * expand, 1.14 * expand, 0.84 * expand)
     this.mesh.visible = this.flareLevel > 0.008
   }
 
   dispose(): void {
     this.detachWaterHalf()
+    this.mesh.removeFromParent()
     this.mesh.geometry.dispose()
     this.bundle.material.dispose()
+    retire(this.mesh)
   }
 }

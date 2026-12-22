@@ -85,7 +85,7 @@ export class CyberLinkages {
   /** Re-pose wheel `index`'s linkage to its drawn hub (body frame). */
   setWheel(index: number, hub: T.Vector3, _steer: number): void {
     const w = this.layout[index]
-    if (!w) return
+    if (!w || !Number.isFinite(hub.x) || !Number.isFinite(hub.y) || !Number.isFinite(hub.z)) return
     const side = w.side
     const f = this.frame
     const rest = f.restHubY - f.ground
@@ -119,6 +119,10 @@ export class CyberLinkages {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.arms.dispose()
+    this.shocks.dispose()
+    this.springs.dispose()
+    this.shafts.dispose()
     for (const g of this.owned) g.dispose()
     this.object.removeFromParent()
     retire(this.object)

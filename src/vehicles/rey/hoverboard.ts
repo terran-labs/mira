@@ -16,6 +16,7 @@
  */
 import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from './boardContact'
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import {
   abs, float, mix, pow, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
@@ -252,10 +253,12 @@ export class EnergyHoverboard {
   dispose(): void {
     this.detachDeckHalf()
     this.detachWaveHalf()
+    this.object.removeFromParent()
     for (const geometry of this.deckLevels) geometry.dispose()
     this.waveMesh.geometry.dispose()
     this.bundle.deckMaterial.dispose()
     this.bundle.waveMaterial.dispose()
+    retire(this.object)
   }
 }
 

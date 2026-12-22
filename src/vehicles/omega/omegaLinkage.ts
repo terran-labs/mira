@@ -116,6 +116,7 @@ export class OmegaLinkage {
   /** Place wheel `i`'s links from its hub. `side` is -1 left, 1 right. */
   set(i: number, side: number, wheel: LinkWheel): void {
     const { x, y, z, restY } = wheel, s = side, k = i * STEEL_PER_WHEEL
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(restY) || !Number.isFinite(s)) return
     const kx = x - s * KNUCKLE_IN
     // The lower wishbone: two legs from the frame, fore and aft, to the lower ball joint.
     B.set(kx, y + LOWER_OUT_DY, z)
