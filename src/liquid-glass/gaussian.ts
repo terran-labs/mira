@@ -1,5 +1,6 @@
 import { Vector2 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, clamp, dot, float, mix, rtt, texture, uniform, uniformArray, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { deferTextureDispose } from '../core/textureLifecycle'
 
 import { glassBlurTaps } from './gaussianKernel'
 
@@ -123,8 +124,8 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
       if (disposed) return
       disposed = true
       horizontal.autoUpdate = vertical.autoUpdate = false
-      horizontal.dispose()
-      vertical.dispose()
+      deferTextureDispose(horizontal)
+      deferTextureDispose(vertical)
     },
   }
 }

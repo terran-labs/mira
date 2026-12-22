@@ -26,17 +26,18 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.goto(`${base}?autoplay=1&room=quality-card-${mode}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    const inspector = page.locator('aside.world-inspector')
     // With ?autoplay=1 the cursor is free and the rail is open; older shells need the toggle.
-    if (touch && await page.locator('.world-inspector').isHidden()) await page.locator('.inspector-toggle').tap()
+    if (touch && await inspector.isHidden()) await page.locator('.inspector-toggle').tap()
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    await page.locator('.world-inspector').waitFor({ state: 'visible' })
+    await inspector.waitFor({ state: 'visible' })
     const press = locator => touch ? locator.tap() : locator.click()
 
     // ---- A sixth card, after World, and no floating panel or header button. ----
-    const sections = await page.locator('.wi-card').evaluateAll(cards => cards.map(card => card.dataset.section))
+    const sections = await inspector.locator('.wi-card').evaluateAll(cards => cards.map(card => card.dataset.section))
     assert.equal(sections[sections.indexOf('world') + 1], 'performance', `Settings follows World: ${sections}`)
     assert.equal(await page.locator('.performance-toggle, .performance-panel').count(), 0, 'the old panel and its button are gone')
-    const card = page.locator('.wi-card[data-section=performance]')
+    const card = inspector.locator('.wi-card[data-section=performance]')
     await press(card.locator('.wi-head')); await settled(page)
     assert.equal(await card.locator('.wi-head h3').innerText().then(t => t.trim().toLowerCase()), 'settings')
     const select = card.getByRole('combobox', { name: 'Quality level' })
@@ -52,6 +53,8 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.doesNotMatch(await card.innerText(), RETIRED, 'no retired words in the card')
 
     // ---- The dropdown chooses a level; the rows under it follow. ----
+    const mediumBudget = touch ? '720' : '960'
+    const highBudget = touch ? '1,000' : '1,600'
     await select.selectOption('2'); await levelIs(page, 2)
     assert.equal(await card.locator('.wi-level-of').innerText(), 'Level 3 of 6')
     const budget = card.locator(`.wi-row[data-id="${BUDGET}"]`)
@@ -59,14 +62,14 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await page.locator(`.wi-card:not([data-section=performance]) .wi-row[data-id="${BUDGET}"]`).count(), 0, 'and only there')
     await budget.evaluate(row => { row.closest('details').open = true }); await budget.scrollIntoViewIfNeeded()
     assert.ok((await budget.locator('.wi-label').boundingBox()).width >= 90, 'fine-tune labels retain readable width')
-    assert.equal(await budget.locator('.wi-num').innerText(), '960')
+    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget)
     assert.match(await card.locator('.wi-head .wi-sum').innerText(), /^Medium/)
 
     // ---- Step arrows. ----
     await down.scrollIntoViewIfNeeded(); await press(up); await levelIs(page, 3)
-    assert.equal(await select.inputValue(), '3'); assert.equal(await budget.locator('.wi-num').innerText(), '1600', 'rows resync on a level change')
+    assert.equal(await select.inputValue(), '3'); assert.equal(await budget.locator('.wi-num').innerText(), highBudget, 'rows resync on a level change')
     await press(down); await levelIs(page, 2)
-    assert.equal(await budget.locator('.wi-num').innerText(), '960')
+    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget)
 
     // ---- The ends disable their arrow. ----
     await select.selectOption('0'); await levelIs(page, 0)
@@ -102,18 +105,18 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await page.evaluate(id => mira.params.get(id).value, BUDGET), 1200)
     assert.equal(await mark.isVisible(), true, 'an override shows its mark')
     assert.equal(await budget.evaluate(row => row.classList.contains('is-changed')), true)
-    assert.match(await mark.getAttribute('aria-label'), /^Reset .* to 960$/)
+    assert.match(await mark.getAttribute('aria-label'), new RegExp(`^Reset .* to ${mediumBudget}$`))
     assert.equal(await resetAll.isDisabled(), false); assert.equal(await resetAll.innerText(), 'Reset all to Medium')
     await page.screenshot({ path: `${shots}/${mode}-override.png` })
     await press(mark)
     await page.waitForFunction(id => !(id in mira.game.quality.getQualityState().overrides), BUDGET)
-    assert.equal(await budget.locator('.wi-num').innerText(), '960', 'reset puts the level value back')
+    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget, 'reset puts the level value back')
     assert.equal(await mark.isVisible(), false)
     await page.evaluate(id => mira.params.set(id, 1440, 'local'), BUDGET)
     await page.waitForFunction(() => Object.keys(mira.game.quality.getQualityState().overrides).length > 0)
     await resetAll.scrollIntoViewIfNeeded(); await press(resetAll)
     await page.waitForFunction(() => Object.keys(mira.game.quality.getQualityState().overrides).length === 0)
-    assert.equal(await budget.locator('.wi-num').innerText(), '960'); assert.equal(await resetAll.isDisabled(), true)
+    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget); assert.equal(await resetAll.isDisabled(), true)
 
     // ---- A focused dropdown is typing: arrow keys and Space never drive. ----
     for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']) {

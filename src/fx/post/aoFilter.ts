@@ -20,6 +20,7 @@ import {
   Fn, If, abs, clamp, dot, exp, float, inverseSqrt, isBackgroundDepth, max, passTexture,
   perspectiveDepthToViewZ, projectionDepth, reference, uv, vec2,
 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -260,7 +261,7 @@ export class BilateralAONode extends Node {
   override dispose(): void {
     this.built = undefined
     super.dispose()
-    this.target.dispose()
+    deferTextureDispose(this.target)
     this._material.dispose()
   }
 }

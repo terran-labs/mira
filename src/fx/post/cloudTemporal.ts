@@ -7,6 +7,7 @@ import {
   inverseSqrt, max, min, mix, passTexture, screenCoordinate,
   select, smoothstep, texture, uniform, uv, vec2, vec4, wgslFn,
 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
@@ -384,8 +385,8 @@ export class CloudTemporal extends Node {
 
   dispose(): void {
     for (const rt of this.targets) {
-      rt.depthTexture?.dispose()
-      rt.dispose()
+      deferTextureDispose(rt.depthTexture)
+      deferTextureDispose(rt)
     }
     this.quad.dispose()
     this.material.dispose()

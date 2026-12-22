@@ -47,6 +47,7 @@ import {
   vec4,
   wgslFn,
 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // Multiply each tap by its small weight before summing so even 65000-nit HDR pixels never overflow f16.
@@ -773,8 +774,8 @@ export class FastBloomNode extends Node {
   }
 
   dispose(): void {
-    for (const rt of this._downTargets) rt.dispose()
-    for (const rt of this._upTargets) rt.dispose()
+    for (const rt of this._downTargets) deferTextureDispose(rt)
+    for (const rt of this._upTargets) deferTextureDispose(rt)
     this._highPassFilterMaterial?.dispose()
     for (const m of this._separableBlurMaterials) m.dispose()
     super.dispose()

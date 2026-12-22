@@ -28,6 +28,7 @@ import {
   smoothstep, textureSize, uniform, uv, vec2, vec4,
 } from 'three/tsl'
 import { CONTACT } from './contactShadowModel'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -269,7 +270,7 @@ export class ContactShadowNode extends Node {
   override dispose(): void {
     this.built = undefined
     super.dispose()
-    this.target.dispose()
+    deferTextureDispose(this.target)
     this._material.dispose()
   }
 }
