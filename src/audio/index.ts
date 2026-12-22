@@ -525,6 +525,7 @@ export class GameAudio implements System {
     if (!visible) return
     this.rollingSample = undefined
     this.stopRoomArrival?.()
+    this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
     if (this.loadingHolds === 0) this.score?.resetDescent()
   }
   private descentWhoosh?: DescentWhoosh
@@ -1009,9 +1010,12 @@ export class GameAudio implements System {
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
-      this.ambience?.dispose(); this.ambience = undefined
+      this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       this.stopRollingTerrainWatch?.()
-      this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => { this.rollingSample = undefined })
+      this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
+        this.rollingSample = undefined
+        this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
+      })
     }
     this.rollingSample = undefined
     this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()
