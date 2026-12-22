@@ -514,6 +514,8 @@ export class GameAudio implements System {
       this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
       this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
     }
+    this.submergeDepth = 0
+    this.submergeAt = NaN
     this.lastSubmergeDepth = NaN
     this.airMix?.dispose(); this.airMix = undefined
     this.voices.clear()
@@ -527,6 +529,29 @@ export class GameAudio implements System {
     this.stopRoomArrival?.()
     this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
     if (this.loadingHolds === 0) this.score?.resetDescent()
+    this.clearWorldStateForLobby()
+  }
+  /** Unmuffle the master lowpass and silence world voices immediately on returning to the Lobby. */
+  private clearWorldStateForLobby(): void {
+    this.submergeDepth = 0
+    const now = this.context?.currentTime
+    if (now === undefined) return
+    this.submergeAt = now
+    if (this.submerge && this.lastSubmergeDepth !== 0) {
+      this.lastSubmergeDepth = 0
+      applySubmerge(this.submerge, 0, now)
+    }
+    this.airMix?.update(undefined, now)
+    if (this.score?.mood) this.score.mood.depth = 0
+    if (!this.enabled) {
+      this.engine?.update(this.motion, false, now, 1)
+      if (this.remote) for (const voice of this.remote.values()) voice.engine.update(this.remoteMotion ?? this.motion, false, now)
+      this.world?.update(0, false, undefined, now)
+      this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
+      this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
+      this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
+      this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
+    }
   }
   private descentWhoosh?: DescentWhoosh
   /** Fade every speaker path, including the score's sustained oscillators, before world loading can block frames. */
@@ -1080,6 +1105,8 @@ export class GameAudio implements System {
   private lastLisFx = NaN; private lastLisFy = NaN; private lastLisFz = NaN
   private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
   private lastCamQx = NaN; private lastCamQy = NaN; private lastCamQz = NaN; private lastCamQw = NaN
+  private submergeDepth = 0
+  private submergeAt = NaN
   private lastSubmergeDepth = NaN
   private airMix?: AtmosphericMix
   private readRollingSurface(contact: Position | undefined, refresh: boolean): SurfaceKind | undefined {
@@ -1362,6 +1389,12 @@ export class GameAudio implements System {
     if (this.enabled) { this.update(); return }
     const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
+    if (this.submerge && this.lastSubmergeDepth !== 0) {
+      this.submergeDepth = 0
+      this.submergeAt = now
+      this.lastSubmergeDepth = 0
+      applySubmerge(this.submerge, 0, now)
+    }
     const heard = this.heardScratch ?? (this.heardScratch = { playing: false, speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0, convoy: this.convoy, relief: undefined, wind: 0 })
     heard.playing = false; heard.speed = 0; heard.throttle = 0; heard.airborne = false
     heard.clearance = 0; heard.altitude = 0; heard.submerged = 0
@@ -1538,7 +1571,20 @@ export class GameAudio implements System {
     heard.air=transmission
     heard.biome=biome
     this.score?.update(heard,now)
-    const submergeDepth = this.score?.mood.depth ?? 0
+    let submergeDepth: number
+    if (this.score) {
+      submergeDepth = this.score.mood.depth
+      this.submergeDepth = submergeDepth
+      this.submergeAt = now
+    } else {
+      const dt = Number.isFinite(this.submergeAt) ? Math.max(0, Math.min(0.2, now - this.submergeAt)) : 0.05
+      this.submergeAt = now
+      const target = this.enabled ? unit(submerged * (1 / 0.6)) : 0
+      const prev = Number.isFinite(this.submergeDepth) ? this.submergeDepth : 0
+      this.submergeDepth = prev + (target - prev) * (1 - Math.exp(-dt / 0.25))
+      if (Math.abs(target - this.submergeDepth) < 1e-4) this.submergeDepth = target
+      submergeDepth = this.submergeDepth
+    }
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {
       this.lastSubmergeDepth = submergeDepth
       applySubmerge(this.submerge!, submergeDepth, now)
