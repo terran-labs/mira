@@ -395,6 +395,7 @@ export class Bungee implements System {
   private sentAt = -Infinity
   private sentRest = 0
   private keepSlack = false
+  private readonly unbind: (() => void)[] = []
   /** Reel held from a button (see setReel): -1 reels in, 1 lets out, 0 does neither. */
   reel: -1 | 0 | 1 = 0
   /** Counts for automated checks. */
@@ -405,14 +406,28 @@ export class Bungee implements System {
     this.look = this.shared.look
     this.marker = hooks.control ? -1 : this.look.takeMarker()
     if (hooks.control) return
-    target.addEventListener('keydown', (e) => {
-      if (e.repeat || game.input.suspended) return
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+    const isEditable = (el: EventTarget | null): boolean =>
+      typeof HTMLElement !== 'undefined' && el instanceof HTMLElement
+      && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+      if (game.input.suspended || game.input.typing) return
+      if (isEditable(e.target)) return
       this.keys.add(e.code)
       if (e.code === 'KeyG') this.letGo('released')
-    })
-    target.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    target.addEventListener('blur', () => this.keys.clear())
+    }
+    const onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code)
+    const onBlur = () => this.keys.clear()
+    target.addEventListener('keydown', onKeyDown)
+    target.addEventListener('keyup', onKeyUp)
+    target.addEventListener('blur', onBlur)
+    this.unbind.push(
+      () => target.removeEventListener?.('keydown', onKeyDown),
+      () => target.removeEventListener?.('keyup', onKeyUp),
+      () => target.removeEventListener?.('blur', onBlur),
+    )
+    const unsubClear = game.input?.onClear?.(() => { this.keys.clear(); this.reel = 0 })
+    if (unsubClear) this.unbind.push(unsubClear)
   }
 
   /** The local player's cord, if any. */
@@ -805,6 +820,9 @@ export class Bungee implements System {
   }
 
   dispose(): void {
+    for (const off of this.unbind.splice(0)) off()
+    this.keys.clear()
+    this.reel = 0
     for (const id of [...this.cords.keys()]) this.remove(id)
     this.dropLoose()
     this.look.freeMarker(this.marker)
@@ -829,8 +847,9 @@ export class Bungee implements System {
       fire = this.trigger.held
       if (!fire) this.waiting = false
     }
+    const inputBlocked = !control && (this.game.input.suspended || this.game.input.typing)
     let pad: Gamepad | null = null
-    if (!this.hooks.control) {
+    if (!this.hooks.control && !inputBlocked) {
       const pads = readGamepads()
       for (let i = 0; i < pads.length; i++) { const p = pads[i]; if (p && p.connected) { pad = p; break } }
     }
@@ -875,9 +894,9 @@ export class Bungee implements System {
     const deepest = Math.max(bungeeMinLength.value, length - (t.maxAccel / (t.omega * t.omega)) * 1.1)
     let rest = c.rest
     // The winch slows over the last few metres of a short cord (issue 530), so it brings a vehicle up to its anchor gently.
-    if (fire || (inHand && this.reel < 0)) rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * dt)
+    if (fire || (!inputBlocked && inHand && this.reel < 0)) rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * dt)
     if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
-    if (inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
+    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, rest))
 
     const timeout = bungeeTimeout.value

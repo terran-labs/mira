@@ -32,7 +32,7 @@ export function bindThrottleButton(
 ): () => void {
   const pointers = new Set<number>()
   button.addEventListener('pointerdown', event => {
-    if (!enabled() || input.suspended || input.throttleBlocked) return
+    if (!enabled() || input.suspended || input.typing || input.throttleBlocked) return
     event.preventDefault()
     try { button.setPointerCapture(event.pointerId) } catch {}
     if (!pointers.size) {
@@ -218,6 +218,8 @@ export class TouchControls {
       if (id === touchLeftHanded.def.id) { this.reset(); this.syncHandedness() }
     })
     signal.addEventListener('abort', unwatch)
+    const unsubClear = input.onClear?.(() => this.reset())
+    if (unsubClear) signal.addEventListener('abort', unsubClear)
     this.syncHandedness()
     this.cameraGestures(signal)
     this.stick(signal)
@@ -252,7 +254,7 @@ export class TouchControls {
       this.resetters.push(release)
       this.buttonReleasers.set(button, release)
       button.addEventListener('pointerdown', (event) => {
-        if (!this.active || input.suspended) return
+        if (!this.active || input.suspended || input.typing) return
         event.preventDefault()
         try { button.setPointerCapture(event.pointerId) } catch {}
         pointers.add(event.pointerId)
@@ -349,7 +351,7 @@ export class TouchControls {
     }
     const candidate = (event: PointerEvent): boolean => this.role(event) === 'drive'
     addEventListener('pointerdown', (event) => {
-      if (!this.active || input.suspended || this.gestures.claimed(event.pointerId) || !candidate(event)) return
+      if (!this.active || input.suspended || input.typing || this.gestures.claimed(event.pointerId) || !candidate(event)) return
       if (pending !== null || pointer !== null) return
       pending = event.pointerId; down.x = event.clientX; down.y = event.clientY
     }, { capture: true, signal })
@@ -413,7 +415,7 @@ export class TouchControls {
     const gestures = this.gestures
     this.resetters.push(() => gestures.reset())
     addEventListener('pointerdown', event => {
-      if (!touchCameraGestures.value || !this.active || this.input.suspended || event.pointerType !== 'touch') return
+      if (!touchCameraGestures.value || !this.active || this.input.suspended || this.input.typing || event.pointerType !== 'touch') return
       const free = this.role(event, true) !== null
       if (gestures.down(event.pointerId, event.clientX, event.clientY, event.timeStamp, free)) {
         this.cancelDriveCandidate()
@@ -422,11 +424,11 @@ export class TouchControls {
       }
     }, { capture: true, signal, passive: false })
     addEventListener('pointermove', event => {
-      if (this.input.suspended) gestures.reset()
+      if (this.input.suspended || this.input.typing) gestures.reset()
       else gestures.move(event.pointerId, event.clientX, event.clientY)
     }, { capture: true, signal })
     for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, event => {
-      if (this.input.suspended) gestures.reset()
+      if (this.input.suspended || this.input.typing) gestures.reset()
       else {
         if (name === 'pointerup') gestures.move(event.pointerId, event.clientX, event.clientY)
         gestures.up(event.pointerId, event.timeStamp, name === 'pointercancel')
@@ -439,11 +441,11 @@ export class TouchControls {
     this.cancelAim = () => touches.reset()
     this.resetters.push(this.cancelAim)
     addEventListener('pointerdown', (event) => {
-      if (!this.active || this.input.suspended || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
+      if (!this.active || this.input.suspended || this.input.typing || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
       if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') event.preventDefault()
     }, { capture: true, signal })
     addEventListener('pointermove', (event) => {
-      if (this.input.suspended) { touches.reset(); return }
+      if (this.input.suspended || this.input.typing) { touches.reset(); return }
       const wasLooking = touches.looking
       if (!touches.move(event.pointerId, event.clientX, event.clientY)) return
       event.preventDefault()
@@ -476,7 +478,7 @@ export class TouchControls {
     }
     this.resetters.push(() => { if (stick.held) { stick.reset(); end() } })
     button.addEventListener('pointerdown', (event) => {
-      if (!this.active || this.input.suspended || stick.held) return
+      if (!this.active || this.input.suspended || this.input.typing || stick.held) return
       event.preventDefault()
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('mira:driveActivity'))
       try { button.setPointerCapture(event.pointerId) } catch { /* The button's listeners still see it while it is over the button. */ }
@@ -676,7 +678,7 @@ export class TouchControls {
 
   update(): void {
     if (!this.available) return
-    const suspended = this.input.suspended
+    const suspended = this.input.suspended || this.input.typing
     if (suspended && !this.wasSuspended) this.reset()
     this.wasSuspended = suspended
     this.syncGearButton()
