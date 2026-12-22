@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { usesGlacialLakeBed } from '../terrain/worldTraits'
 import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../terrain/forestLayout'
@@ -36,23 +37,26 @@ function filteredPeak(x: number, z: number, inverseRadius2: number): number {
 export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: boolean) => void) {
   let bed: WaterBed | undefined
   let packed: THREE.DataTexture | undefined
-  const release = () => { packed?.dispose(); packed = undefined }
+  const release = () => { if (packed) { deferTextureDispose(packed); packed = undefined } }
   return {
     dispose: release,
     setBed(next: WaterBed) {
-      release()
+      const prev = packed
+      packed = undefined
       bed = next
       bind(next.texture, false)
+      deferTextureDispose(prev)
     },
     setCanopy(data: CanopyWorld) {
-      release()
-      if (!bed) return
+      const prev = packed
+      packed = undefined
+      if (!bed) { deferTextureDispose(prev); return }
       // Bed style follows the adopted terrain even on a treeless shore.
       const glacial = data.size === bed.size && usesGlacialLakeBed(data)
       bind(bed.texture, glacial)
-      if (data.size !== bed.size || !data.settings.treeCover || !data.trees.length) return
+      if (data.size !== bed.size || !data.settings.treeCover || !data.trees.length) { deferTextureDispose(prev); return }
       const { width, height, data: native } = bed.texture.image
-      if (!(native instanceof Uint16Array) || width !== height || native.length !== width * height) return
+      if (!(native instanceof Uint16Array) || width !== height || native.length !== width * height) { deferTextureDispose(prev); return }
       const values = new Uint16Array(native.length * 2)
       for (let i = 0; i < native.length; i++) values[i * 2] = native[i]
       const metre = width / bed.size
@@ -103,10 +107,12 @@ export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: bool
         }
       }
       packed = new THREE.DataTexture(values, width, height, THREE.RGFormat, THREE.HalfFloatType)
+      packed.name = 'Water canopy bed'
       packed.wrapS = packed.wrapT = THREE.RepeatWrapping
       packed.minFilter = packed.magFilter = THREE.LinearFilter
-      packed.needsUpdate = true
+      stampSwappableTexture(packed)
       bind(packed, glacial)
+      deferTextureDispose(prev)
     },
   }
 }

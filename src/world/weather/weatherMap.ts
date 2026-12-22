@@ -17,6 +17,7 @@
  * in a few milliseconds. Nothing is shipped as an image.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
 import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
@@ -374,8 +375,7 @@ function mapTexture(data: Uint8Array, cells: number, name: string): THREE.DataTe
   t.generateMipmaps = false
   t.colorSpace = THREE.NoColorSpace
   t.name = name
-  t.needsUpdate = true
-  return t
+  return stampSwappableTexture(t)
 }
 
 let neutral: THREE.DataTexture | null = null
@@ -404,13 +404,14 @@ export function createWeatherMap(
   const build = (targetCells = resolveCells()) => {
     if (!(terrain.size > 0)) return
     if (targetCells !== cells) {
-      // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh DataTexture
-      // and dispose the previous one so promotion from 128 -> 256 never hits a writeTexture extent error.
+      // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh uniquely-versioned
+      // DataTexture and defer disposal of the previous one so promotion from 128 -> 256 never submits
+      // a destroyed texture before consumers rebind.
       const prev = texture
       cells = targetCells
       data = new Uint8Array(cells * cells * 4)
       texture = mapTexture(data, cells, 'Weather map')
-      prev.dispose()
+      deferTextureDispose(prev)
     }
     version++; revision++
     const from = performance.now()
@@ -443,6 +444,6 @@ export function createWeatherMap(
     ensureResolution,
     refresh() { revision++; texture.needsUpdate = true },
     get revision() { return revision },
-    dispose() { unsubscribe(); texture.dispose() },
+    dispose() { unsubscribe(); deferTextureDispose(texture) },
   }
 }

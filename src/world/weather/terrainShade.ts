@@ -46,6 +46,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam } from '../../../shared/params'
@@ -558,7 +559,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
   tex.generateMipmaps = false
-  tex.needsUpdate = true
+  stampSwappableTexture(tex)
   const invSize = uniform(1 / 2048) as N
   const ground = new Float32Array(count), shade = new Float32Array(count), travel = new Float32Array(count)
   const clear = new Float32Array(count), edge = new Float32Array(count), signed = new Float32Array(count), scratch = new Float32Array(count)
@@ -819,7 +820,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       unsubscribe()
       if (activeUpload === upload) activeUpload = null
       if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0; published.blend = 1 }
-      tex.dispose()
+      deferTextureDispose(tex)
     },
   }
 }

@@ -13,6 +13,7 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
@@ -738,7 +739,7 @@ export class Volcanics implements System {
       }
     }
     setWaterSplitBed(null)
-    this.bed?.texture.dispose()
+    deferTextureDispose(this.bed?.texture)
     this.bedSource = { data, heights }
     return bed
   }
@@ -1689,7 +1690,7 @@ export class Volcanics implements System {
     this.geyser.dispose()
     this.fallMaterial.dispose()
     setWaterSplitBed(null)
-    this.bed?.texture.dispose()
+    deferTextureDispose(this.bed?.texture)
     this.bed = null
     this.bedSource = null
     this.emitters.dispose()

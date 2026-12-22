@@ -13,6 +13,7 @@
  *   for major hood/fender breaks, framed by a subtle ~2.2 CSS px dark contrast halo.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
   Fn, If, abs, clamp, float, getViewPosition, length, max, min, mix, renderOutput,
   smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
@@ -515,8 +516,11 @@ export class RideHullOverlayPass {
     const layoutKey = `${count}|${textureFormat}|${textureType}|${colorSpace}|${depthType}`
 
     if (this.target && this.targetLayoutKey !== layoutKey) {
-      this.target.depthTexture?.dispose()
-      this.target.dispose()
+      const oldTarget = this.target
+      this.uniforms.colorTex.value = this.dummyColor
+      this.uniforms.depthTex.value = this.dummyDepth
+      deferTextureDispose(oldTarget.depthTexture)
+      deferTextureDispose(oldTarget)
       this.target = null
     }
     if (!this.target) {
@@ -546,6 +550,8 @@ export class RideHullOverlayPass {
       depthTex.isRenderTargetTexture = true
       depthTex.wrapS = THREE.ClampToEdgeWrapping
       depthTex.wrapT = THREE.ClampToEdgeWrapping
+      stampSwappableTexture(rt.texture, false)
+      stampSwappableTexture(depthTex, false)
       rt.depthTexture = depthTex
       this.target = rt
       this.targetLayoutKey = layoutKey
