@@ -326,7 +326,8 @@ export class GlassPost {
       if (!this.drawPlain) controls.hide()
       this.drawPlain = true
       this.record(false, this.driveBlock)
-      plain.render()
+      if (graph.flatMode) this.renderPlain(graph)
+      else plain.render()
       return
     }
     this.drawPlain = false
@@ -343,8 +344,10 @@ export class GlassPost {
     if (covered) {
       graph.resting?.render()
     }
-    if (!covered && !controls.hasSurface) plain.render()
-    else {
+    if (!covered && !controls.hasSurface) {
+      if (graph.flatMode) this.renderPlain(graph)
+      else plain.render()
+    } else {
       const direct = graph.resting && !controls.pairSlots?.value.z ? graph.resting : graph.pipeline
       if (covered) graph.pipeline.render()
       else this.timing.draw(this.renderer!, direct, graph.blur?.passes ?? EMPTY_PASSES)

@@ -1343,13 +1343,19 @@ export class Game {
       check()
       this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
       // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
+      // Keep isApplyingQuality true through the settle frames so #719 diagnostics classify any
+      // behind-the-veil shader work as covered rather than post-reveal.
+      this.settlingQuality = true
       this.applyingQuality = false
       let clean = 0
-      for (let i = 0; i < 8 && clean < 2; i++) {
+      for (let i = 0; i < 12 && clean < 2; i++) {
         const before = shaderWorkCount()
+        const beforeDraws = this.draws
         await frame(); check()
+        if (!this.paused && this.draws === beforeDraws) continue
         clean = shaderWorkCount() === before ? clean + 1 : 0
       }
+      this.settlingQuality = false
     }
     try {
       const outcome = await run.run(work)
@@ -1370,6 +1376,7 @@ export class Game {
       run.abort()
       if (this.climbRun === run) this.climbRun = null
       this.applyingQuality = false
+      this.settlingQuality = false
       Object.assign(this.climbStats, { lastMs: Math.round(performance.now() - start), slices: slices.map(Math.round), longestSliceMs: Math.round(Math.max(0, ...slices)) })
     }
   }
@@ -1389,8 +1396,9 @@ export class Game {
     } else this.finishHeldClimb()
   }
   private applyingQuality = false
-  /** True while Game is applying a quality change behind a covered veil. */
-  get isApplyingQuality(): boolean { return this.applyingQuality }
+  private settlingQuality = false
+  /** True while Game is applying or settling a quality change behind a covered veil. */
+  get isApplyingQuality(): boolean { return this.applyingQuality || this.settlingQuality }
   /** Manual quality changes given up at MANUAL_PREPARE_HARD_MS (evidence and tests). */
   manualQualityFallbacks = 0
 
@@ -1492,6 +1500,7 @@ export class Game {
       stop.abort()
       signal.removeEventListener('abort', cancel)
       this.applyingQuality = false
+      this.settlingQuality = false
     }
   }
 
@@ -1587,14 +1596,20 @@ export class Game {
     signal.throwIfAborted()
     // Let the ordinary camera, governor and post chain present both temporal targets
     // behind the veil. A slow GPU drain can leave the camera far from its last draw.
+    // Keep isApplyingQuality true through these settle frames so #719 classifies any
+    // behind-the-veil shader work as covered until the veil lowers.
+    this.settlingQuality = true
     this.applyingQuality = false
     let clean = 0
-    for (let i = 0; i < 8 && clean < 2; i++) {
+    for (let i = 0; i < 12 && clean < 2; i++) {
       const before = shaderWorkCount()
+      const beforeDraws = this.draws
       await frame()
       signal.throwIfAborted()
+      if (!this.paused && this.draws === beforeDraws) continue
       clean = shaderWorkCount() === before ? clean + 1 : 0
     }
+    this.settlingQuality = false
   }
 
   /**
@@ -2379,7 +2394,7 @@ export class Game {
       if (!lobbyVehiclePreload.value || (!this.startupWarmPasses && !this.startupFrames) ||
           (this.postChain && this.postChain.activeGraphKey !== 'off' && !this.postChain.vehicleWarmContext)) return null
       const confirmed = this.confirmedVehicleLooks()
-      const idle = () => lobbyVehiclePreload.value && !this.holdDraws && !this.paused && !this.applyingQuality && !document.hidden &&
+      const idle = () => lobbyVehiclePreload.value && !this.holdDraws && !this.paused && !this.isApplyingQuality && !document.hidden &&
         this.view() === 'covered' &&
         !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.confirmedVehicleLooks() === confirmed
       // A reserve can register equipment as it is made. Visit gear after the actual vehicles.

@@ -366,6 +366,38 @@ function setPaintOf(object: T.Object3D, paint: Paint): void {
   paintOf.set(object, paint)
   if (lastPaintObject === object) lastPaintValue = paint
 }
+function copyPhysicalNodeMaterial(source: T.MeshPhysicalMaterial): T.MeshPhysicalNodeMaterial {
+  // Mirrors Three r187 NodeMaterial.prototype.copy while skipping the deprecated
+  // iridescenceThicknessRange accessor so physical glass keeps exact NodeMaterial properties with zero warnings.
+  const copy = new T.MeshPhysicalNodeMaterial()
+  const target = copy as unknown as Record<string, unknown>
+  const src = source as unknown as Record<string, unknown>
+  for (let proto = Object.getPrototypeOf(copy); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    const descriptors = Object.getOwnPropertyDescriptors(proto)
+    for (const property in descriptors) {
+      if (property === 'iridescenceThicknessRange') continue
+      if (descriptors[property].set !== undefined && src[property] !== undefined) {
+        const value = src[property]
+        const current = target[property] as { copy?: (v: unknown) => void } | undefined
+        if (current && typeof current.copy === 'function') current.copy(value)
+        else target[property] = value
+      }
+    }
+  }
+  for (const property in copy) {
+    if (/^(?:is[A-Z]|_)|^(?:id|uuid|version|type|userData|clippingPlanes)$/.test(property)) continue
+    if (target[property] !== undefined && src[property] !== undefined) {
+      const value = src[property]
+      const current = target[property] as { copy?: (v: unknown) => void } | undefined
+      if (current && typeof current.copy === 'function') current.copy(value)
+      else target[property] = value
+    }
+  }
+  copy.clippingPlanes = source.clippingPlanes ? source.clippingPlanes.map(plane => plane.clone()) : null
+  copy.userData = JSON.parse(JSON.stringify(source.userData))
+  return copy
+}
+
 function showroomProxy(mesh: T.Mesh, material: T.Material, castShadow: boolean): T.Mesh {
   // A dynamic batch's vertices already live in its geometry. Clone calls the
   // subclass constructor, which needs a source template and a slot count.
@@ -2361,7 +2393,9 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const source = e.source
           const node = (source as Standard & { isNodeMaterial?: boolean }).isNodeMaterial
             ? source.clone()
-            : (source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()).copy(source)
+            : source instanceof T.MeshPhysicalMaterial
+              ? copyPhysicalNodeMaterial(source)
+              : new T.MeshStandardNodeMaterial().copy(source)
           // Vehicle paint setters hold the authored colors. Keep those references on the new material.
           node.color = source.color
           node.emissive = source.emissive

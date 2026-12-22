@@ -240,6 +240,13 @@ async function main(): Promise<void> {
   }
   const isWebGPU = () => Boolean((game.renderer?.backend as { device?: unknown } | undefined)?.device)
   const driveGlassActive = () => glassShaderSelected(isWebGPU())
+  // Shell.applyQualityBehindVeil only warms the post graph when liquidSelected() holds.
+  // Mobile WebGPU Flat glass also switches PostChain onto a gF|... glass graph on L1 -> L2
+  // and post-setting changes, so warm it behind the active veil before the veil lifts (#719, #771).
+  const warmFlatGlassIfNeeded = async () => {
+    if (!shell.playing || liquidSelected() || !driveGlassActive() || !post || post.selectedGlassPrepared) return
+    await game.prepareManualQuality(() => {}, shell.qualityCheckSignal ?? new AbortController().signal, () => {}, true)
+  }
   let postCheckQueued = false
   const materialChanged = params.onChange((id) => {
     if (id.startsWith('post.') && post && glass && shell.playing && driveGlassActive()) {
@@ -249,7 +256,7 @@ async function main(): Promise<void> {
         queueMicrotask(() => {
           postCheckQueued = false
           if (shell.playing && driveGlassActive() && !post!.selectedGlassPrepared && !shell.transitioning) {
-            shell.applyGlassMaterial(async () => {})
+            shell.applyGlassMaterial(warmFlatGlassIfNeeded)
           }
         })
       }
@@ -283,6 +290,7 @@ async function main(): Promise<void> {
       if (!driveGlassActive()) return
       shell.driveGlassFrame = glass!.driveFrame
       shell.refreshLobbyGlass()
+      await warmFlatGlassIfNeeded()
     })
   })
 
