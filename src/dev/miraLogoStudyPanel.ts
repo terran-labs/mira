@@ -218,7 +218,9 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
     setWordmarkStudy({ ...WORDMARK_STUDY_PRESETS[button.dataset.preset as keyof typeof WORDMARK_STUDY_PRESETS] })
   }, { signal })
   const edit = (change: Partial<WordmarkStudyOptions>) => setWordmarkStudy({ ...current(), ...change })
-  distance.addEventListener('input', () => edit({ depth: distance.valueAsNumber }), { signal })
+  distance.addEventListener('input', () => {
+    if (Number.isFinite(distance.valueAsNumber)) edit({ depth: distance.valueAsNumber })
+  }, { signal })
   facing.addEventListener('change', () => edit({ verticalFacing: facing.checked }), { signal })
   dissolve.addEventListener('change', () => edit({ dissolve: dissolve.checked }), { signal })
 
@@ -247,6 +249,7 @@ export function mountMiraLogoStudyPanel(parent: HTMLElement, signal: AbortSignal
   for (const row of framingRows) {
     row.querySelector('input')!.addEventListener('input', event => {
       const value = (event.target as HTMLInputElement).valueAsNumber
+      if (!Number.isFinite(value)) return
       params.set(row.dataset.param!, degreeRows.has(row) ? toSine(value) : value); syncFraming()
     }, { signal })
   }

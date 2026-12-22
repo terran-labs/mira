@@ -67,7 +67,7 @@ export function mountMiraMotionStudyPanel(host: HTMLElement, signal: AbortSignal
       setMotionStudyAxis(select.value, axis, { mode })
     }, { signal })
     rate.addEventListener('input', () => {
-      if (!rate.disabled) setMotionStudyAxis(select.value, axis, { rate: rate.valueAsNumber })
+      if (!rate.disabled && Number.isFinite(rate.valueAsNumber)) setMotionStudyAxis(select.value, axis, { rate: rate.valueAsNumber })
     }, { signal })
     return { axis, rate, readout, note, modes }
   })

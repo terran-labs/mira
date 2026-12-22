@@ -58,7 +58,9 @@ export async function mountNpcs(panel: HTMLElement, query: URLSearchParams, sign
         return {
           object: pilot.object,
           update: dt => {
-            pilot.update(steering.valueAsNumber, acceleration.valueAsNumber, dt, bumpRemaining > 0 ? 1 : 0)
+            const steer = Number.isFinite(steering.valueAsNumber) ? steering.valueAsNumber : 0
+            const accel = Number.isFinite(acceleration.valueAsNumber) ? acceleration.valueAsNumber : 0
+            pilot.update(steer, accel, dt, bumpRemaining > 0 ? 1 : 0)
             bumpRemaining = Math.max(0, bumpRemaining - dt)
           },
           dispose: () => pilot.dispose(),

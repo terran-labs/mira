@@ -54,6 +54,7 @@ export class Stage {
     grid.addEventListener('lostpointercapture', () => { drag = undefined }, { signal })
     grid.addEventListener('wheel', event => {
       if (this.tiles.length !== 1 || !(event.target instanceof HTMLCanvasElement)) return
+      if (!Number.isFinite(event.deltaY)) return
       event.preventDefault()
       this.zoom = THREE.MathUtils.clamp(this.zoom * Math.exp(event.deltaY * .001), .45, 3)
     }, { passive: false, signal })
@@ -179,9 +180,9 @@ export class Stage {
     if (!this.tiles.length) return
     const tile = this.tiles[this.next++ % this.tiles.length]
     const { canvas, camera, radius, centre } = tile
-    const scale = Math.min(devicePixelRatio, 1.5)
+    const scale = Math.min(devicePixelRatio || 1, 1.5)
     const w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale)
-    if (!w || !h) return
+    if (!(w > 0 && h > 0)) return
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     const backing = this.renderer.domElement
     if (backing.width !== w || backing.height !== h) this.renderer.setSize(w, h, false)
@@ -200,7 +201,8 @@ export class Stage {
     camera.position.copy(this.direction).multiplyScalar(distance * this.zoom).add(centre)
     camera.lookAt(centre)
     const now = performance.now()
-    tile.model.update?.(tile.last ? Math.min(.25, (now - tile.last) / 1000) : 0)
+    const rawDt = tile.last ? (now - tile.last) / 1000 : 0
+    tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
     tile.last = now
     cameraInWater.value = Number(tile.underwater)
     liquidDaylight.value = tile.underwater ? (tile.model.daylight ?? .15) : 1

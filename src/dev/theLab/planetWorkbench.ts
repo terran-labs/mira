@@ -95,17 +95,22 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
     queued = false,
     reset = true
   const shape = { ...sculptDefaults }
+  const readSeed = () => {
+    const n = seed.valueAsNumber
+    return Number.isFinite(n) && n >= 1 ? Math.max(1, Math.min(999998, Math.round(n))) : 1
+  }
   function regenerate() {
     if (busy) {
       queued = true
       return
     }
     busy = true
+    const currentSeed = readSeed()
     const recipe = PLANETS.find((p) => p.id === planet.value)!
     for (const b of picker.querySelectorAll('button'))
       b.setAttribute('aria-pressed', String(b.value === recipe.id))
-    applyPlanet(recipe.id, seed.valueAsNumber, { source: 'preset' })
-    find('world-name').textContent = recipe.label + ' · Seed ' + seed.value
+    applyPlanet(recipe.id, currentSeed, { source: 'preset' })
+    find('world-name').textContent = recipe.label + ' · Seed ' + currentSeed
     const kind = volcano.value as Study['kind']
     find('study-name').textContent = landforms[kind]
     find<HTMLFieldSetElement>('sculpt').disabled = kind === 'stock'
@@ -113,7 +118,7 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
     worker.postMessage({
       ...shape,
       kind,
-      seed: seed.valueAsNumber,
+      seed: currentSeed,
       roads: roads.checked,
       settings: currentTerrainSettings(),
     } satisfies Study)
@@ -155,12 +160,15 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
     input.value = String(numberFrom(q, id, shape[id], min, max))
     shape[id] = input.valueAsNumber
     function update() {
-      shape[id] = input.valueAsNumber
+      const val = input.valueAsNumber
+      if (!Number.isFinite(val)) return false
+      shape[id] = val
       output.value = input.value + (id === 'angle' ? '°' : '')
+      return true
     }
     update()
     input.oninput = () => {
-      update()
+      if (!update()) return
       save(id, input.value)
       regenerate()
     }
@@ -170,10 +178,12 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
   }
   function setTime() {
     const h = hour.valueAsNumber
+    if (!Number.isFinite(h)) return
+    const clamped = Math.max(0, Math.min(23.75, h))
     panel.querySelector<HTMLOutputElement>('output[for=hour]')!.value =
-      String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.round((h % 1) * 60)).padStart(2, '0')
-    scene.light(h)
-    save('hour', hour.value)
+      String(Math.floor(clamped)).padStart(2, '0') + ':' + String(Math.round((clamped % 1) * 60)).padStart(2, '0')
+    scene.light(clamped)
+    save('hour', String(clamped))
   }
   for (const [name, h] of [
     ['Dawn', 6],
