@@ -165,7 +165,9 @@ export class WaterEffects implements System {
   private lastHasW:boolean|null=null
   private lastHasL:boolean|null=null
   renderUpdate(dt:number){
-    this.time+=Math.max(0,dt)
+    const safeDt=Number.isFinite(dt)&&dt>0?dt:0
+    dt=safeDt
+    this.time+=safeDt
     this.vehicleFx.time=this.time
     if(!this.queryApplied&&this.game.time>2){this.queryApplied=true;applyWaterQuery()}
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
@@ -768,9 +770,14 @@ export class WaterEffects implements System {
   private thrusterDt=0
   private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{
     const eye=this.game.camera.position
+    const size=this.terrain.wrapSize??this.terrain.size
+    const half=size*0.5,invSize=size>0?1/size:0
+    const rawX=x-eye.x,rawZ=z-eye.z
+    const wx=(rawX<=half&&rawX>=-half)||!(invSize>0)?x:x-Math.round(rawX*invSize)*size
+    const wz=(rawZ<=half&&rawZ>=-half)||!(invSize>0)?z:z-Math.round(rawZ*invSize)*size
     // The field keeps bubbles within 12 m of the eye only.
-    const ox=x-eye.x,oy=y-eye.y,oz=z-eye.z
-    if(ox*ox+oy*oy+oz*oz<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,this.thrusterDt)
+    const ox=wx-eye.x,oy=y-eye.y,oz=wz-eye.z
+    if(ox*ox+oy*oy+oz*oz<196)this.bubbles.jet(wx,y,wz,dx,dy,dz,reach,power,this.thrusterDt)
   }
   /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
   private thrusterBubbles(dt:number,split=false,camSurface?:number){
