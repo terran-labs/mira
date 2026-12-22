@@ -167,8 +167,9 @@ export function computeIslandLayout(seed: number, s: IslandSettings): IslandLayo
     gully: subSeed(seed, 19), rim: subSeed(seed, 20), channel: subSeed(seed, 21), ridge: subSeed(seed, 22),
     spire: subSeed(seed, 23),
   }
-  const rc = Math.min(s.calderaRadius, s.volcanoRadius * 0.4)
-  const rimHeight = s.plainsHeight + s.volcanoHeight * volcanoProfile(rc / s.volcanoRadius)
+  const safeVolcanoRadius = Number.isFinite(s.volcanoRadius) && s.volcanoRadius > 0 ? s.volcanoRadius : 1
+  const rc = Math.min(Number.isFinite(s.calderaRadius) && s.calderaRadius > 0 ? s.calderaRadius : 1, safeVolcanoRadius * 0.4)
+  const rimHeight = s.plainsHeight + s.volcanoHeight * volcanoProfile(rc / safeVolcanoRadius)
   const lakeLevel = rimHeight - 26
   const lakeRadius = rc * 0.86
 
@@ -304,6 +305,10 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** The analytic island height in metres at a world position. */
 export function islandHeight(L: IslandLayout, s: IslandSettings, x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(s.islandRadius > 0) || !(s.volcanoRadius > 0)) {
+    islandVolcanic = 0
+    return 0
+  }
   const S = L.seeds
   const r = Math.sqrt(x * x + z * z)
   const inv = r > 1e-6 ? 1 / r : 0
@@ -496,24 +501,26 @@ export function islandHeight(L: IslandLayout, s: IslandSettings, x: number, z: n
 export function generateIsland(seed: number, settings: IslandSettings = DEFAULT_ISLAND): IslandData {
   const timings: Record<string, number> = {}
   let t0 = performance.now()
-  const layout = computeIslandLayout(seed | 0, settings)
+  const n = Math.max(2, Math.floor(Number.isFinite(settings.resolution) ? settings.resolution : DEFAULT_ISLAND.resolution))
+  const safeSize = Number.isFinite(settings.size) && settings.size > 0 ? settings.size : DEFAULT_ISLAND.size
+  const safeSettings: IslandSettings = { ...settings, resolution: n, size: safeSize }
+  const layout = computeIslandLayout(seed | 0, safeSettings)
   timings.layout = performance.now() - t0
-  const n = settings.resolution
-  const cell = settings.size / (n - 1)
+  const cell = safeSize / (n - 1)
   const heights = new Float32Array(n * n)
   const volcanic = new Float32Array(n * n)
   t0 = performance.now()
-  const half = settings.size / 2
+  const half = safeSize / 2
   for (let iz = 0; iz < n; iz++) {
     const z = -half + iz * cell
     const row = iz * n
     for (let ix = 0; ix < n; ix++) {
-      heights[row + ix] = islandHeight(layout, settings, -half + ix * cell, z)
+      heights[row + ix] = islandHeight(layout, safeSettings, -half + ix * cell, z)
       volcanic[row + ix] = islandVolcanic
     }
   }
   timings.shape = performance.now() - t0
   // Seat each spawn on the generated ground.
-  for (const p of layout.spawns) p.y = islandHeight(layout, settings, p.x, p.z)
-  return { seed: seed | 0, settings: { ...settings }, size: settings.size, resolution: n, cell, heights, volcanic, layout, timings }
+  for (const p of layout.spawns) p.y = islandHeight(layout, safeSettings, p.x, p.z)
+  return { seed: seed | 0, settings: safeSettings, size: safeSize, resolution: n, cell, heights, volcanic, layout, timings }
 }

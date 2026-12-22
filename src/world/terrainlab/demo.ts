@@ -13,6 +13,7 @@ import {
   Fn, attribute, color, float, mix, mx_noise_float, normalGeometry, cameraPosition, positionWorld, positionWorldDirection, sin, smoothstep, time, uniform, vec2, vec3,
 } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { DEFAULT_ISLAND, type IslandData, type IslandSettings, generateIsland } from './island'
 
 const query = new URLSearchParams(location.search)
@@ -127,8 +128,9 @@ let channelMesh: THREE.Mesh | null = null
 let current: { n: number; size: number; heights: Float32Array; data: IslandData | null } | null = null
 
 function heightAt(x: number, z: number): number {
-  if (!current) return 0
+  if (!current || !Number.isFinite(x) || !Number.isFinite(z)) return 0
   const { n, size, heights } = current
+  if (n < 2 || !(size > 0)) return 0
   const cell = size / (n - 1)
   const gx = Math.min(n - 1.001, Math.max(0, (x + size / 2) / cell))
   const gz = Math.min(n - 1.001, Math.max(0, (z + size / 2) / cell))
@@ -140,7 +142,7 @@ function heightAt(x: number, z: number): number {
 }
 
 function setTerrain(n: number, size: number, heights: Float32Array, volcanic: Float32Array | null) {
-  if (terrainMesh) { scene.remove(terrainMesh); terrainMesh.geometry.dispose() }
+  if (terrainMesh) { scene.remove(terrainMesh); terrainMesh.geometry.dispose(); retire(terrainMesh); terrainMesh = null }
   const geometry = new THREE.PlaneGeometry(size, size, n - 1, n - 1)
   geometry.rotateX(-Math.PI / 2)
   const pos = geometry.attributes.position as THREE.BufferAttribute
@@ -167,7 +169,7 @@ function build(seed: number, overrides: Partial<IslandSettings> = {}): IslandDat
   lakeRadius.value = L.lakeRadius
 
   // Lava channel ribbon: a strip following the trench centre line, a little above its floor.
-  if (channelMesh) { scene.remove(channelMesh); channelMesh.geometry.dispose(); channelMesh = null }
+  if (channelMesh) { scene.remove(channelMesh); channelMesh.geometry.dispose(); retire(channelMesh); channelMesh = null }
   const pts = L.channel
   const count = pts.length / 2
   const verts: number[] = []
@@ -201,14 +203,19 @@ function build(seed: number, overrides: Partial<IslandSettings> = {}): IslandDat
 
 /** Show a heightmap extracted from one of the old Unity terrains, on an island of sea. */
 async function loadReference(name: string) {
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`Invalid reference name: ${name}`)
   const meta = await (await fetch(`/terrainlab-ref/${name}.json`)).json()
   const raw = new Float32Array(await (await fetch(`/terrainlab-ref/${name}.f32`)).arrayBuffer())
   const n0: number = meta.n
+  if (!Number.isInteger(n0) || n0 < 2) throw new Error(`Invalid reference grid size: ${n0}`)
   const step = Math.max(1, Math.round((n0 - 1) / 512))
-  const n = (n0 - 1) / step + 1
-  const size = Number(query.get('size') ?? 2048)
-  const heightScale = Number(query.get('height') ?? 500) * (size / 1000)
-  const sink = Number(query.get('sink') ?? 0.05)
+  const n = Math.floor((n0 - 1) / step) + 1
+  const rawSize = Number(query.get('size') ?? 2048)
+  const size = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 2048
+  const rawHeight = Number(query.get('height') ?? 500)
+  const heightScale = (Number.isFinite(rawHeight) ? rawHeight : 500) * (size / 1000)
+  const rawSink = Number(query.get('sink') ?? 0.05)
+  const sink = Number.isFinite(rawSink) ? rawSink : 0.05
   const heights = new Float32Array(n * n)
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) heights[z * n + x] = (raw[z * step * n0 + x * step] - sink) * heightScale
   current = { n, size, heights, data: null }
@@ -270,7 +277,13 @@ for (const name of Object.keys(views)) {
 const seedInput = document.getElementById('seed') as HTMLInputElement
 document.getElementById('go')!.onclick = () => build(Number(seedInput.value) || 1)
 
-const resize = () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix() }
+const resize = () => {
+  const w = Math.max(1, Math.floor(innerWidth))
+  const h = Math.max(1, Math.floor(innerHeight))
+  renderer.setSize(w, h, false)
+  camera.aspect = w / h
+  camera.updateProjectionMatrix()
+}
 addEventListener('resize', resize)
 resize()
 
@@ -278,4 +291,9 @@ const ref = query.get('ref')
 if (ref) await loadReference(ref)
 else { seedInput.value = query.get('seed') ?? '1'; build(Number(seedInput.value) || 1) }
 setView(query.get('view') ?? 'aerial')
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); (lab.frames as number)++ })
+renderer.setAnimationLoop(() => {
+  controls.update()
+  renderer.render(scene, camera)
+  freeRetired(renderer as unknown as RetireRenderer)
+  ;(lab.frames as number)++
+})

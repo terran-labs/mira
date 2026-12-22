@@ -51,6 +51,7 @@ export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
  * building a trip searches the ground, so each record is tried once.
  */
 export function takeCreatureEvent(plan: number, group: number, member: number, now: number): CreatureEvent | undefined {
+  if (!Number.isFinite(now)) return
   const key = creatureKey({ plan, group, member })
   const entry = live.get(key)
   if (!entry) return
@@ -95,9 +96,11 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
  */
 export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number,
   kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number): CreatureVisit | undefined {
+  if (!Number.isFinite(now + x + z)) return
   const target = room?.active() && room.speaksFor(who) ? room : undefined
   if (!target) return
   const herd = plan.groups[group]
+  if (!herd || !herd.members[member]) return
   const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
   if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
@@ -133,7 +136,7 @@ export interface CreatureTripState {
  */
 export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number, now: number,
   state: CreatureTripState): void {
-  if (state.trip) return
+  if (!Number.isFinite(now) || state.trip) return
   const agreed = takeCreatureEvent(planKey, group, member, now)
   if (agreed && agreed.start >= (state.tripEnd ?? -Infinity)) {
     state.trip = creatureTrip(plan, agreed)

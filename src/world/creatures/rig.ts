@@ -51,13 +51,17 @@ function aim(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
 
 /** The mean pivot height the trunk tilts about, at unit scale. */
 export function trunkHeight(member: CreatureMember): number {
+  const legs = member.spec.species.legs
+  if (!legs.length) return 0
   let mid = 0
-  for (const leg of member.spec.species.legs) mid += leg.hipY
-  return mid / member.spec.species.legs.length
+  for (const leg of legs) mid += leg.hipY
+  return mid / legs.length
 }
 
 export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose: CreaturePose): void {
-  const species = member.spec.species, scale = member.spec.scale, inv = 1 / scale
+  const species = member.spec.species, scale = member.spec.scale
+  if (!(scale > 0) || !Number.isFinite(scale)) return
+  const inv = 1 / scale
   rig.root.position.set(pose.x, pose.y, pose.z)
   rig.root.rotation.y = pose.yaw
   rig.trunk.rotation.set(pose.roll, 0, pose.pitch)
@@ -72,7 +76,8 @@ export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose
     ankle.set(sx, sy + spec.ankle, sz)
     line.subVectors(hip, ankle)
     const span = line.length()
-    line.multiplyScalar(1 / span)
+    if (span > 1e-6) line.multiplyScalar(1 / span)
+    else line.copy(UP)
     // The cannon stands nearly upright under a planted foot and folds as the foot is carried:
     // a foreleg tucks its hoof back under the knee, a hind leg lets the hock trail.
     const lifted = Math.sin(Math.PI * foot.swing)

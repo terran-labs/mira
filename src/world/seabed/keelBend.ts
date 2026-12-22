@@ -76,8 +76,9 @@ export interface KeelBow { aside: number; height: number }
  * never comes in toward the root's axis, never goes below the root and never returns anything not finite.
  */
 export function keelBow(arm: number, aside: number, height: number, clear: number, weight: number, out: KeelBow = { aside: 0, height: 0 }): KeelBow {
-  out.aside = aside; out.height = height
-  if (!(weight > 0) || !Number.isFinite(arm + aside + height + weight) || !(clear < Infinity)) return out
+  out.aside = Number.isFinite(aside) ? aside : 0
+  out.height = Number.isFinite(height) ? height : 0
+  if (!(weight > 0) || !Number.isFinite(arm + aside + height + weight) || !Number.isFinite(clear)) return out
   const k = KEEL_SOFT
   const h = Math.max(k - Math.abs(height - clear), 0) / k
   const capped = Math.max(0, Math.min(height, clear) - h * h * k * 0.25)

@@ -132,7 +132,7 @@ export function stepCreatureShield(
   sharedCooldowns?: Map<number, number>,
   wrapSize = 0,
 ): boolean {
-  if (actor.naturalEscape || !Number.isFinite(now)) return false
+  if (actor.naturalEscape || !Number.isFinite(now) || !Number.isFinite(actor.x + actor.y + actor.z + actor.radius) || !(actor.radius >= 0)) return false
   const scale = Number.isFinite(bounceScale) ? clamp(bounceScale, 0.4, 2.0) : 1.0
   const cooldowns = sharedCooldowns ?? state.cooldowns
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
@@ -252,7 +252,7 @@ export function absorbCreatureShieldLaser(
   now: number,
   wrapSize = 0,
 ): boolean {
-  if (actor.naturalEscape || !Number.isFinite(shotX + shotY + shotZ + shotRadius + now)) return false
+  if (actor.naturalEscape || !Number.isFinite(actor.x + actor.y + actor.z + actor.radius) || !(actor.radius >= 0) || !Number.isFinite(shotX + shotY + shotZ + shotRadius + now)) return false
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
   const dx = hasWrap ? wrapDelta(actor.x, shotX, wrapSize) : shotX - actor.x
   const dy = shotY - actor.y
@@ -292,7 +292,7 @@ export function absorbCreatureShieldShot(
   now: number,
   wrapSize = 0,
 ): boolean {
-  if (actor.naturalEscape || !Number.isFinite(x + y + z + vx + vy + vz + dt + now)) return false
+  if (actor.naturalEscape || !Number.isFinite(actor.x + actor.y + actor.z + actor.radius) || !(actor.radius >= 0) || !Number.isFinite(x + y + z + vx + vy + vz + dt + now)) return false
   if (now - state.impactTime < SHIELD_SHOT_COOLDOWN) return false
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
   const ux = hasWrap ? actor.x + wrapDelta(actor.x, x, wrapSize) : x

@@ -83,8 +83,8 @@ export interface ResolvedFreshwaterHabitat {
 }
 
 const TAU = Math.PI * 2
-const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v
-const smooth01 = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
+const clamp = (v: number, lo: number, hi: number) => !Number.isFinite(v) ? lo : v < lo ? lo : v > hi ? hi : v
+const smooth01 = (x: number) => !(x > 0) ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
 function finiteVec3(v: Vec3XYZ | undefined): v is Vec3XYZ {
@@ -421,17 +421,22 @@ export function evaluateBeaverLodgePose(
   const r = clamp(retreatDepth, 0, 1)
   const ent = lodge.underwaterEntrance
   const exit = lodge.surfaceExit
+  const safeX = Number.isFinite(patrolX) ? patrolX : exit.x
+  const safeZ = Number.isFinite(patrolZ) ? patrolZ : exit.z
+  const safeYaw = Number.isFinite(patrolYaw) ? patrolYaw : 0
+  const safePace = clamp(patrolPace, 0, 1)
+  const safeSurfaceY = Number.isFinite(surfaceY) ? surfaceY : exit.y
 
   if (r <= 1e-4) {
-    out.x = patrolX
-    out.z = patrolZ
-    out.y = surfaceY
-    out.yaw = patrolYaw
+    out.x = safeX
+    out.z = safeZ
+    out.y = safeSurfaceY
+    out.yaw = safeYaw
     out.pitch = 0
     out.roll = 0
     out.submerged = 0
-    out.pace = patrolPace
-    out.rest = 1 - patrolPace
+    out.pace = safePace
+    out.rest = 1 - safePace
     out.play = 0
     out.visible = true
     return out
@@ -444,14 +449,14 @@ export function evaluateBeaverLodgePose(
   if (r < 0.55) {
     const u = smooth01(r / 0.55)
     // Arc gently through `surfaceExit` on the way down so the beaver never clips the bank/dam.
-    const mx = lerp(patrolX, exit.x, 0.5)
-    const mz = lerp(patrolZ, exit.z, 0.5)
-    const q0x = lerp(patrolX, mx, u), q0z = lerp(patrolZ, mz, u)
+    const mx = lerp(safeX, exit.x, 0.5)
+    const mz = lerp(safeZ, exit.z, 0.5)
+    const q0x = lerp(safeX, mx, u), q0z = lerp(safeZ, mz, u)
     const q1x = lerp(mx, ent.x, u), q1z = lerp(mz, ent.z, u)
     x = lerp(q0x, q1x, u)
     z = lerp(q0z, q1z, u)
     const floor = land(x, z)
-    const targetY = lerp(surfaceY, ent.y, u * u)
+    const targetY = lerp(safeSurfaceY, ent.y, u * u)
     y = Number.isFinite(floor) ? Math.max(floor + 0.28, targetY) : targetY
     tx = ent.x - x
     tz = ent.z - z
@@ -467,18 +472,18 @@ export function evaluateBeaverLodgePose(
   }
 
   const hLen = Math.hypot(tx, tz)
-  const travelYaw = hLen > 1e-3 ? Math.atan2(-tz, tx) : patrolYaw
+  const travelYaw = hLen > 1e-3 ? Math.atan2(-tz, tx) : safeYaw
   // Blend yaw smoothly from patrol heading to tunnel heading.
   const yawBlend = smooth01(r / 0.22)
-  const diff = Math.atan2(Math.sin(travelYaw - patrolYaw), Math.cos(travelYaw - patrolYaw))
+  const diff = Math.atan2(Math.sin(travelYaw - safeYaw), Math.cos(travelYaw - safeYaw))
   out.x = x
   out.y = y
   out.z = z
-  out.yaw = patrolYaw + diff * yawBlend
+  out.yaw = safeYaw + diff * yawBlend
   out.pitch = pitch
   out.roll = 0
   out.submerged = smooth01(r / 0.35)
-  out.pace = Math.max(patrolPace, 0.65)
+  out.pace = Math.max(safePace, 0.65)
   out.rest = 0
   out.play = 0
   out.visible = r < 0.96
@@ -508,8 +513,11 @@ export function evaluateRiverOtterPose(
   guest: CuriousUnderwaterGuest | undefined,
   out: AquaticPose,
 ): AquaticPose {
+  const safeT = Number.isFinite(t) ? t : 0
+  const safePhase = Number.isFinite(phase) ? phase : 0
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const cycleLen = 44
-  const localT = (((t + phase) % cycleLen) + cycleLen) % cycleLen
+  const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
   // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
   const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
 
@@ -525,10 +533,10 @@ export function evaluateRiverOtterPose(
   }
   const px = -az, pz = ax
   const aSpeed = 0.24 * (1 - 0.82 * backFloat)
-  const theta = (t + phase * 1.37) * 0.24
+  const theta = (safeT + safePhase * 1.37) * 0.24
   // Slow the angular progression visually during back-float by easing the sample angle.
-  const rx = Math.min(home.radius * 0.72, 5.2) * (0.85 + 0.15 * scale)
-  const rz = Math.min(home.radius * 0.44, 3.1) * (0.85 + 0.15 * scale)
+  const rx = Math.min(home.radius * 0.72, 5.2) * (0.85 + 0.15 * safeScale)
+  const rz = Math.min(home.radius * 0.44, 3.1) * (0.85 + 0.15 * safeScale)
   const u = Math.sin(theta) * rx
   const v = Math.sin(2 * theta) * 0.5 * rz
   const du = Math.cos(theta) * rx * 0.24
@@ -553,13 +561,13 @@ export function evaluateRiverOtterPose(
 
   // Curious underwater visit: if a patient player is underwater nearby, curve smoothly past them!
   let curiousBlend = 0
-  if (guest && backFloat < 0.25) {
+  if (guest && Number.isFinite(guest.x + guest.y + guest.z) && backFloat < 0.25) {
     const gx = guest.x - x, gz = guest.z - z
     const gd = Math.hypot(gx, gz)
     if (gd > 2.2 && gd < 14) {
       curiousBlend = smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
       // Orbit calmly at 2.9 m beside the diving vehicle's canopy.
-      const orbitA = t * 0.48 + phase
+      const orbitA = safeT * 0.48 + safePhase
       const targetX = guest.x + Math.cos(orbitA) * 2.9
       const targetZ = guest.z + Math.sin(orbitA) * 2.9
       const targetFloor = land(targetX, targetZ)
@@ -613,8 +621,10 @@ export function evaluatePondTurtlePose(
   disturbed: number,
   out: AquaticPose,
 ): AquaticPose {
+  const safeT = Number.isFinite(t) ? t : 0
+  const safePhase = Number.isFinite(phase) ? phase : 0
   const cycleLen = 52
-  const localT = (((t + phase) % cycleLen) + cycleLen) % cycleLen
+  const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
   // Symmetric calm plateau: bask 2..22 s when a sunlit perch exists, glide underwater 25..49 s.
   const plateau = bask
     ? smooth01((localT - 0.5) / 2.8) * (1 - smooth01((localT - 22.0) / 3.2))
@@ -623,7 +633,7 @@ export function evaluatePondTurtlePose(
 
   // Quiet underwater figure-oval just above the cobble lake bed.
   const omega = 0.13
-  const ang = (t + phase * 0.7) * omega
+  const ang = (safeT + safePhase * 0.7) * omega
   const rx = glide.radius * 0.78
   const rz = glide.radius * 0.56
   const gx = glide.x + Math.cos(ang) * rx
@@ -691,8 +701,10 @@ export function evaluateDivingLoonPose(
   diveOverride: number,
   out: AquaticPose,
 ): AquaticPose {
+  const safeT = Number.isFinite(t) ? t : 0
+  const safePhase = Number.isFinite(phase) ? phase : 0
   const cycleLen = 38
-  const localT = (((t + phase) % cycleLen) + cycleLen) % cycleLen
+  const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
   // Surface 0..19 s (peering underwater 15.5..18.5 s), smooth dive 19..35 s, surface 35..38 s.
   const naturalDive = smooth01((localT - 18.8) / 2.0) * (1 - smooth01((localT - 34.5) / 2.2))
   const dive = Math.max(naturalDive, clamp(diveOverride, 0, 1))
@@ -702,7 +714,7 @@ export function evaluateDivingLoonPose(
 
   // Wide serene oval across open water; moves slightly brisker while gliding underwater.
   const omega = 0.095
-  const ang = (t + phase * 1.1) * omega
+  const ang = (safeT + safePhase * 1.1) * omega
   const rx = home.radius * 0.88
   const rz = home.radius * 0.62
   const x = home.x + Math.cos(ang) * rx
