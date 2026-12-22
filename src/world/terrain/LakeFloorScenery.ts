@@ -31,6 +31,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastNoise3 } from '../../core/shaderF16'
 import { wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree } from '../curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { freezeMatrix } from '../staticMatrix'
 import {
   type BeaverLodgeAnchor,
@@ -1326,6 +1327,7 @@ export class LakeFloorScenery implements System {
     }
     this.lodgeMeshes = []
     if (this.bubbleMesh) {
+      unregisterAcrossWater(this.bubbleMesh)
       this.group.remove(this.bubbleMesh)
       this.bubbleMesh.geometry.dispose()
       retire(this.bubbleMesh)
@@ -1475,6 +1477,7 @@ export class LakeFloorScenery implements System {
       bMesh.receiveShadow = false
       bMesh.renderOrder = 2
       bMesh.matrixAutoUpdate = false
+      registerAcrossWater(bMesh, 'below')
       this.group.add(bMesh)
       this.bubbleMesh = bMesh
     }
