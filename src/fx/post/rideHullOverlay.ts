@@ -746,8 +746,11 @@ export class RideHullOverlayPass {
     this.uniforms.active.value = 0
     this.uniforms.colorTex.value = this.dummyColor
     this.uniforms.depthTex.value = this.dummyDepth
-    this.target?.depthTexture?.dispose()
-    this.target?.dispose()
+    const target = this.target
+    if (target) {
+      deferTextureDispose(target.depthTexture)
+      deferTextureDispose(target)
+    }
     this.target = null
     this.targetLayoutKey = ''
     this.fallbackQuad?.dispose()
@@ -760,9 +763,9 @@ export class RideHullOverlayPass {
 
   dispose(): void {
     this.releaseTarget()
-    this.dummyColor.dispose()
-    this.dummyDepth.dispose()
-    this.dummyDepthTarget.dispose()
+    deferTextureDispose(this.dummyColor)
+    deferTextureDispose(this.dummyDepth)
+    deferTextureDispose(this.dummyDepthTarget)
   }
 }
 

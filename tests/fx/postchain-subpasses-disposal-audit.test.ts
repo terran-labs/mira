@@ -11,6 +11,8 @@ import { BilateralAONode } from '../../src/fx/post/aoFilter'
 import { ContactShadowNode } from '../../src/fx/post/ContactShadowNode'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
 import { PostChain } from '../../src/fx/post/PostChain'
+import { RideHullOverlayPass } from '../../src/fx/post/rideHullOverlay'
+import { createGlassGaussian } from '../../src/liquid-glass/gaussian'
 
 describe('post-processing sub-passes GPU disposal & park reactivation invariants', () => {
   it('FastBloomNode.setSize restores all targets after PostChain.park shrinks them to 1x1 at the same viewport', () => {
@@ -266,5 +268,81 @@ describe('post-processing sub-passes GPU disposal & park reactivation invariants
     expect(priv.cachedSunScene).toBeNull()
 
     chain.dispose()
+  })
+
+  it('defers GPU texture and render-target disposal by two animation frames across post/glass passes in browser contexts', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    const flushFrame = () => {
+      const batch = rafQueue.splice(0, rafQueue.length)
+      for (const cb of batch) cb(16)
+    }
+
+    const dummyTex = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 2000)
+    const light = new THREE.DirectionalLight()
+    try {
+      const aoFilter = new BilateralAONode(
+        texture(dummyTex),
+        texture(dummyTex),
+        texture(dummyTex),
+        camera,
+        uniform(new THREE.Vector2(1 / 1280, 1 / 720)),
+        uniform(1),
+      )
+      const contact = new ContactShadowNode(texture(dummyTex), texture(dummyTex), camera, light, { temporal: false })
+      const bloom = new FastBloomNode(uniform(new THREE.Vector4(0, 0, 0, 1)), 0.5, 0.5, 0.8)
+      const ct = new CloudTemporal(
+        texture(dummyTex),
+        texture(dummyTex),
+        {
+          projInv: uniform(new THREE.Matrix4()),
+          prevClipFromView: uniform(new THREE.Matrix4()),
+          camWorld: uniform(new THREE.Matrix4()),
+          camPos: uniform(new THREE.Vector3()),
+        },
+        0.5,
+        {
+          coverage: 0.4, density: 0.6, scale: 0.0002, elevation: 0.5,
+          speed: 0.01, worldSize: 2048, atmosphere: 1, offset: new THREE.Vector2(),
+        },
+      )
+      const hull = new RideHullOverlayPass()
+      const src = texture(dummyTex)
+      const blur = createGlassGaussian(at => src.sample(at).rgb, uniform(new THREE.Vector4(1280, 720, 1, 0)))
+
+      const spies = [
+        vi.spyOn((aoFilter as unknown as { target: THREE.RenderTarget }).target, 'dispose'),
+        vi.spyOn((contact as unknown as { target: THREE.RenderTarget }).target, 'dispose'),
+        vi.spyOn((bloom as unknown as { _downTargets: THREE.RenderTarget[] })._downTargets[0], 'dispose'),
+        vi.spyOn((ct as unknown as { targets: THREE.RenderTarget[] }).targets[0], 'dispose'),
+        vi.spyOn((ct as unknown as { targets: THREE.RenderTarget[] }).targets[0].depthTexture!, 'dispose'),
+        vi.spyOn((hull as unknown as { dummyColor: THREE.DataTexture }).dummyColor, 'dispose'),
+        vi.spyOn((hull as unknown as { dummyDepthTarget: THREE.RenderTarget }).dummyDepthTarget, 'dispose'),
+        vi.spyOn(blur.passes[0], 'dispose'),
+        vi.spyOn(blur.passes[1], 'dispose'),
+      ]
+
+      aoFilter.dispose()
+      contact.dispose()
+      bloom.dispose()
+      ct.dispose()
+      hull.dispose()
+      blur.dispose()
+
+      // Frame 0 (synchronous) and after 1 frame: GPU textures/targets remain alive for in-flight submits.
+      for (const spy of spies) expect(spy).toHaveBeenCalledTimes(0)
+      flushFrame()
+      for (const spy of spies) expect(spy).toHaveBeenCalledTimes(0)
+      // Frame 2: every deferred GPU resource disposes exactly once.
+      flushFrame()
+      for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+      dummyTex.dispose()
+    }
   })
 })
