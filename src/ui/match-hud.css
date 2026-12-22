@@ -1,0 +1,48 @@
+/* Mobile placement for King of the Hill match HUD and announcements (MatchHud.ts, #714).
+   Kept in its own stylesheet so phone geometry follows Shell.measureBands() (--gear-bottom,
+   --readouts-top, --readouts-bottom) without modifying shell.css or card-chrome.css. */
+
+/* Portrait phones: place the match card in the open sky band between the touch gear drum
+   (--gear-bottom) and the speed/altitude readouts (--readouts-top), spanning the shared
+   horizontal edges so both right-handed and left-handed layouts stay aligned and clear. */
+@media (max-width: 700px) and (orientation: portrait) {
+  html .mira-shell.exploration-ui.has-touch .match-hud {
+    left: var(--edge-left, 16px);
+    right: var(--edge-right, 16px);
+    top: calc(var(--gear-bottom, 84px) + 10px);
+    width: auto;
+    max-height: calc(var(--readouts-top, 227px) - var(--gear-bottom, 84px) - 18px);
+    overflow: hidden;
+    transform: none;
+    box-sizing: border-box;
+  }
+
+  /* Keep match announcements below the speed/altitude readouts and single-line phone toast. */
+  html .mira-shell.exploration-ui.has-touch .match-announcement,
+  html .mira-shell.exploration-ui.has-touch .match-announcement.round-end {
+    top: calc(var(--readouts-bottom, 260px) + 46px);
+  }
+}
+
+/* Landscape phones: centre the match card cleanly below the planet title (.fh-top, y 34..45)
+   and strictly inside the middle third corridor between .fh-left (SPEED) and .fh-right (ALT),
+   whose inner edges sit at +/- max(182 * --fh-u + 12px, 100cqw / 6) (focus-readouts.css). */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  html .mira-shell.exploration-ui.has-touch .match-hud {
+    top: 52px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(260px, calc(100vw / 3 - 18px));
+    max-height: none;
+    box-sizing: border-box;
+  }
+
+  html .mira-shell.exploration-ui.has-touch .match-announcement {
+    top: 158px;
+  }
+
+  html .mira-shell.exploration-ui.has-touch .match-announcement.round-end {
+    top: 154px;
+  }
+}

@@ -68,6 +68,11 @@ interface RowEntry {
   mutedEl?: HTMLElement
 }
 
+/** True for a player or mode event line that should trigger a live toast notification, excluding static status headers. */
+export function isToastEventLine(line: string): boolean {
+  return !/^(net:|host:|mode:|hill:)/.test(line) && /joined|left|tagged| is it|locked|unlocked/i.test(line)
+}
+
 export class Scoreboard {
   private detailSignature: string | undefined
   private rowLines: string | undefined
@@ -184,7 +189,8 @@ export class Scoreboard {
       const element = document.createElement('div')
       element.className = `score-detail${/^(net:|host:)/.test(line) ? ' is-developer' : ''}`
       element.textContent = line
-      if (!/^(net:|host:)/.test(line) && /joined|left|tagged| is it|locked|unlocked/i.test(line)) {
+      // Static status headers (net:, host:, mode:, hill:) render in the Players card only and never fire event toasts.
+      if (isToastEventLine(line)) {
         events.add(line); if (!this.previousEvents.has(line)) this.notify(line)
       }
       if (first >= 0 && index > first) { element.dataset.afterRows = ''; after.push(element) }

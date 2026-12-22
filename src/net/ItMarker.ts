@@ -246,6 +246,15 @@ export class ItMarker implements System {
     this.dim.value = hotExposureDim(this.game.renderer.toneMappingExposure)
   }
 
+  /** Expose the hidden marker mesh to startup and quality precompilation so Explore -> Tag builds zero late shaders (#408). */
+  precompileMeshes(): Iterable<THREE.Mesh> {
+    return [this.mesh]
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return [this.mesh]
+  }
+
   dispose(): void {
     unregisterAcrossWater(this.mesh)
     this.game.scene.remove(this.mesh)
