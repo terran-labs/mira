@@ -341,7 +341,7 @@ export class FirstUse {
   /** True while it should show. Counts down only while `showing`. */
   pending(dt: number, showing: boolean): boolean {
     if (this.seen) return false
-    if (showing) { this.left -= dt; if (this.left <= 0) this.done() }
+    if (showing && Number.isFinite(dt) && dt > 0) { this.left -= dt; if (this.left <= 0) this.done() }
     return !this.seen
   }
   done(): void { if (this.seen) return; this.seen = true; try { localStorage.setItem(this.key, '1') } catch { /* No storage: it shows again next visit. */ } }

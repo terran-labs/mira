@@ -40,7 +40,8 @@ export function tapLine(template: string, touch: boolean): string {
  */
 export function pickTapMessage(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, touch: boolean, random: () => number = Math.random): string {
   const count = tapMessages.length
-  let index = Math.floor(random() * count)
+  const sample = random()
+  let index = Number.isFinite(sample) ? ((Math.floor(sample * count) % count) + count) % count : 0
   try {
     const saved = Number.parseInt(storage?.getItem(TAP_MESSAGE_KEY) ?? '', 10)
     if (Number.isFinite(saved)) index = ((saved % count) + count) % count

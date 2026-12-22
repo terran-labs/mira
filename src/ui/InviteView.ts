@@ -51,7 +51,8 @@ export class InviteView {
       this.generatedTitle = generatedTitle
       this.roomEl.textContent = generatedTitle || 'Public room'
     }
-    if(count!==this.count){this.count=count;this.countEl.textContent=`${count} ${count===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
+    const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0
+    if(safeCount!==this.count){this.count=safeCount;this.countEl.textContent=`${safeCount} ${safeCount===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
   }
   show():void {this.element.hidden=false;this.closeBtn.focus()}
   hide():void {this.element.hidden=true}
