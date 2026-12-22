@@ -1073,7 +1073,51 @@ async function main(): Promise<void> {
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
   const captureLimits = { apply: applyCaptureLimits, restore: restoreCaptureLimits, state: captureLimitsState, preset4k: CAPTURE_4K_PRESET }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  // `capture` is the filming handle (?capture=1, tools/cinema.mjs, issue 535/619): begin, step
+  // one frame, read the canvas's pixels, end. Starts only off line or alone in its room (bots
+  // aside), and ends the moment anyone else arrives.
+  const othersInRoom = (): number => {
+    const net = sessionNetwork
+    if (!net) return 0
+    let others = 0
+    for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
+    return others
+  }
+  let takeModule: typeof import('./core/captureTake') | null = null
+  game.onCaptureEnded = () => { bots.choreo.release(); takeModule?.releaseTake() }
+  const takeSource = {
+    subjects: () => [{ key: 'player', vehicle: slot.current ?? null }, ...bots.vehicles.map((vehicle, i) => ({ key: `bot${i}`, vehicle }))],
+    clock: () => ({ time: game.time, tick: game.tick }),
+    brains: () => bots.brainList,
+  }
+  const othersReason = () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null }
+  const startReason = (): string | null => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
+    if (!sessionNetwork) return 'this page has not joined a world yet'
+    if (!sessionNetwork.connected) return 'the room has not answered yet; try again once connected'
+    return othersReason()
+  }
+  const capture = {
+    begin: async (options?: { epochMs?: number; seed?: string | number; openGate?: number | null }) => {
+      const refused = startReason()
+      if (refused) throw new Error(`Capture refused: ${refused}`)
+      return game.beginCapture({ ...options, guard: othersReason })
+    },
+    step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
+    frame: (format?: 'rgba' | 'rgb') => game.captureFrame(format),
+    matte: () => game.captureMatte(),
+    get lensView() { return game.captureLensView },
+    end: () => game.endCapture(),
+    get ended() { return game.captureEnded },
+    hideInCapture: (object: Parameters<Game['hideInCapture']>[0]) => game.hideInCapture(object),
+    take: async (options: Parameters<typeof import('./core/captureTake')['startTake']>[2]) => {
+      takeModule ??= await import('./core/captureTake')
+      return takeModule.startTake(game, takeSource, options)
+    },
+    takeSample: () => takeModule?.sampleTake(),
+    takeEnd: () => takeModule?.endTake() ?? null,
+  }
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

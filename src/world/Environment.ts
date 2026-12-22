@@ -83,6 +83,7 @@ import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { currentTemporalDitherOffset } from '../fx/post/aoFilter'
 import { worldSeed } from '../../shared/params'
+import { onCaptureClock } from '../core/clock'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
 const AURORA_SKYLIGHT = 0.032
@@ -791,6 +792,16 @@ export function createEnvironment(
   const avgSky: RGB = [0, 0, 0]
   const auroraResult = { style: 0, drawn: true }
   let adapted = Number.NaN
+  // A capture (core/clock.ts, issue 535) starts with the eye adapted to the scene as it is, and
+  // with cloud drift, aurora curtain clock and reflection cadence reset to zero on the capture's
+  // clock so two runs of a scene agree.
+  const stopCaptureExposure = onCaptureClock(on => {
+    if (!on) return
+    adapted = Number.NaN
+    sky.cloudOffset.value.set(0, 0)
+    curtainSeconds = 0
+    reflectionElapsed = 0
+  })
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
   const hcAtmo = horizonColors(sun, P.currentSkyParams())
@@ -2048,6 +2059,7 @@ export function createEnvironment(
     prepareWorldCapture: prepareReflections,
     dispose() {
       envDisposed = true
+      stopCaptureExposure()
       unsubSkyQuality?.()
       unskipSkyPrePass()
       unlisten()
