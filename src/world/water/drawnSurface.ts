@@ -535,6 +535,25 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   seaState.rev++
 }
 
+/** Clear module-level drawn-sea and lens-blend state on world teardown so Lobby and dry worlds never inherit a stale waterline. */
+export function resetDrawnSea(): void {
+  seaNear = 0
+  seaState.near = false
+  seaState.lava = false
+  seaState.shoal = 0
+  seaState.lensDepth = 0
+  bakedFrame = -1
+  bakedCam = null
+  lensBlend.value = 0
+  if (!planeState.on) {
+    bandMinVal = -1e9
+    bandMaxVal = 1e9
+    bandMin.value = bandMinVal
+    bandMax.value = bandMaxVal
+  }
+  refreshNear()
+}
+
 /** Read a clipmap vertex height from the CPU-baked 9x9 patch at relative integer coords `(gx, gz)`. */
 function sampleGrid(gx: N, gz: N): N {
   const cx = gx.clamp(0, PATCH_N - 1)

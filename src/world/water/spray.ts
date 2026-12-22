@@ -961,6 +961,16 @@ export class Spray {
   }
   /** The world moved by a whole tile under the player: move what spray has left behind with it. */
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }
+  /** Clear live droplets, foam rings, ripplets and wakes on world switch without discarding compiled batches. */
+  clear() {
+    if (!this.sim) return
+    this.sim.clear()
+    this.packed = this.sim.version
+    this.drawnDrops = 0
+    this.drawnFoam = 0
+    if (this.drops) { this.drops.mesh.geometry.instanceCount = 0; this.drops.mesh.visible = false }
+    if (this.foam) { this.foam.mesh.geometry.instanceCount = 0; this.foam.mesh.visible = false }
+  }
   private release() {
     for (const mesh of [this.drops?.mesh, this.foam?.mesh]) if (mesh) {
       unregisterAcrossWater(mesh)

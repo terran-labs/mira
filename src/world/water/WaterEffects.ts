@@ -101,6 +101,7 @@ export class WaterEffects implements System {
     this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
     this.hideUnusedLiquidMeshes()
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
     // behind moves the same way. (The ripple field wraps at the tile, so it needs nothing.)
@@ -827,5 +828,25 @@ export class WaterEffects implements System {
   }
   precompileQualityMeshes(){return this.precompileMeshes()}
   private readonly unwarmSpray: () => void
-  dispose(){this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  private readonly unregen: (() => void) | undefined
+  /** Clear all per-world liquid effects on terrain regeneration so a new world never inherits stale spray, wakes, ripples, or underwater blend. */
+  private resetForWorld(){
+    this.underwater.reset()
+    this.waterline.reset()
+    this.motes.clear()
+    this.spray.clear()
+    this.lavaSpray.clear()
+    this.ripples.clear()
+    this.lens.side=1;this.lens.t=-1;this.lens.offset=0;this.lens.y=NaN;this.lens.desired=NaN;this.lens.envelope=NaN;this.lens.moved=0
+    this.entryCrossings.clear()
+    this.vehicleWaterSurf.clear()
+    this.hadLavaContacts=false
+    setLavaContacts(EMPTY_LAVA_CONTACTS)
+    this.lastHasW=null;this.lastHasL=null
+    this.lastAcrossBelow=null;this.lastAcrossInRiver=false
+    this.syncedStaticAcross=new WeakSet()
+    this.surfMistAccum=0
+    this.hideUnusedLiquidMeshes()
+  }
+  dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

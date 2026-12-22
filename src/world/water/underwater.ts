@@ -39,7 +39,7 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
-import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
@@ -1005,6 +1005,10 @@ export class Underwater {
   private lastShallowG = NaN
   private lastShallowB = NaN
   private lastClarity = NaN
+  private hasLastCam = false
+  private lastCamX = 0
+  private lastCamY = 0
+  private lastCamZ = 0
   /**
    * `wash` (0..1) is the lens rule's waterline moment. It only readies the water's colours for
    * the pixels below the line while the lens centre is still above it. It no longer thickens
@@ -1016,6 +1020,25 @@ export class Underwater {
   update(dt = 1 / 60, wash = 0, knownKind?: 'water' | 'lava' | null, knownSurface?: number) {
     this.restore()
     const p = this.game.camera.position
+    const wrap = (this.terrain as { wrapSize?: number }).wrapSize ?? 0
+    let jumped = false
+    if (this.hasLastCam) {
+      let dx = p.x - this.lastCamX
+      const dy = p.y - this.lastCamY
+      let dz = p.z - this.lastCamZ
+      if (wrap > 0) {
+        const half = wrap * 0.5
+        if (dx > half || dx < -half) dx -= Math.round(dx / wrap) * wrap
+        if (dz > half || dz < -half) dz -= Math.round(dz / wrap) * wrap
+      }
+      // Discontinuous camera jump (> 8 m in one frame, wrap-safe) clears underwater/under-lava
+      // state immediately on the first dry frame instead of carrying stale tint/blur for ~15 frames.
+      jumped = dx * dx + dy * dy + dz * dz > 64
+    }
+    this.hasLastCam = true
+    this.lastCamX = p.x
+    this.lastCamY = p.y
+    this.lastCamZ = p.z
     syncCutout()
     const inCockpit = isInsideActiveCockpit(p.x, p.y, p.z)
     setLensCockpitDry(inCockpit)
@@ -1026,13 +1049,18 @@ export class Underwater {
     const depth = inCockpit ? surface - activeCockpitTopY() : surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
     const split = inCockpit ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
+    const nearSea = lensNearSeaNow()
     const effectiveWash = inCockpit ? 0 : wash
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing. Only the lens's depth
     // drives it: no murk is added for the crossing itself (issue 501).
     const target = wet ? underwaterRamp(depth) : 0
-    const step = Math.max(0, Math.min(0.25, dt)) * 4
-    this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
+    if (jumped && !wet && !split && (kind === null || !nearSea)) {
+      this.blend.value = 0
+    } else {
+      const step = Math.max(0, Math.min(0.25, dt)) * 4
+      this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
+    }
     cameraAmounts.set(this.game.camera, this.blend.value)
     lensBlend.value = this.blend.value
     const mKind = wet ? kind : null, mDepth = wet ? depth : 0
@@ -1043,7 +1071,6 @@ export class Underwater {
     if (!camMedium) { camMedium = { kind: null, depth: 0, amount: 0 }; cameraMedia.set(this.game.camera, camMedium) }
     this.lastCamRef = this.game.camera; this.lastCamMedium = camMedium
     camMedium.kind = mKind; camMedium.depth = mDepth; camMedium.amount = this.blend.value
-    const nearSea = lensNearSeaNow()
     const inSurfaceBand = split || nearSea
     const cover = inSurfaceBand ? lensCoverNow(this.game.camera) : null
     const lavaCross = cover === 'split' || cover === 'under'
@@ -1082,6 +1109,8 @@ export class Underwater {
       this.tint.value.setRGB(look.red, look.green, look.blue)
       this.syncTintHue()
       this.extinction.value = look.extinction
+    } else if (this.blend.value === 0) {
+      this.lava.value = 0
     }
     // The Mire's night glow: out only in the Mire's water after dark (mireGlow.ts).
     if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
@@ -1233,18 +1262,36 @@ export class Underwater {
     return lensNearSeaNow()
   }
 
-  dispose() {
+  /** Clear per-world liquid state on terrain regeneration while keeping the fog graph and lens camera bound. */
+  reset() {
     setLensCockpitDry(false)
     setLensPlane(false)
-    resetWaterSplitSurface()
+    resetDrawnSea()
     resetWaterSight()
+    mireGlowUniforms.strength.value = 0
     this.restore()
     cameraInWater.value = 0
     cameraInLava.value = 0
+    this.blend.value = 0
+    this.lava.value = 0
+    this.hasLastCam = false
+    this.look = -1
+    this.fresh = false
+    this.body = null
+    cameraAmounts.set(this.game.camera, 0)
+    const camMedium = cameraMedia.get(this.game.camera)
+    if (camMedium) { camMedium.kind = null; camMedium.depth = 0; camMedium.amount = 0 }
+    medium.kind = null; medium.depth = 0; medium.amount = 0
+    if (this.sky) this.sky.underwaterAmount = 0
+  }
+
+  dispose() {
+    this.reset()
+    setLensCamera(null)
+    resetWaterSplitSurface()
     cameraAmounts.delete(this.game.camera)
     cameraMedia.delete(this.game.camera)
-    medium.kind = null; medium.depth = 0; medium.amount = 0
-    if (this.sky) { this.sky.underwaterAmount = 0; this.sky.underwaterCamera = null }
+    if (this.sky) this.sky.underwaterCamera = null
     if (this.game.scene.fogNode === this.fogNode) this.game.scene.fogNode = this.savedFog
   }
 }
