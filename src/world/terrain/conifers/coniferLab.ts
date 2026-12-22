@@ -41,7 +41,7 @@ async function main() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.0
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.PCFShadowMap
   document.body.appendChild(renderer.domElement)
   await renderer.init()
 
@@ -72,7 +72,7 @@ async function main() {
     const cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 500)
     cam.position.set(0, 8, 40)
     cam.lookAt(0, 8, 0)
-    await renderer.renderAsync(scene, cam)
+    renderer.render(scene, cam)
     const pipelines = (renderer as unknown as { _pipelines: { caches: Map<unknown, unknown>; programs: { vertex: Map<string, unknown>; fragment: Map<string, unknown> } } })._pipelines
     const wgsl: Record<string, { vertex: number; fragment: number }> = {}
     for (const [name, m] of [['hero', meshes[0]], ['mid', meshes[1]], ['shrub', meshes[2]]] as const) {
@@ -93,7 +93,7 @@ async function main() {
     const cam = new THREE.OrthographicCamera(-1, 1, 0.5, -0.5, 0.1, 10)
     cam.position.z = 2
     renderer.toneMapping = THREE.NoToneMapping
-    await renderer.renderAsync(scene, cam)
+    renderer.render(scene, cam)
     ;(window as unknown as { __conifer: unknown }).__conifer = { atlasMs }
     return
   }
@@ -242,7 +242,7 @@ async function main() {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicNodeMaterial({ map: atlasI.color, transparent: true }))
     const s2 = new THREE.Scene(); s2.background = new THREE.Color(0xd8d8d8); s2.add(plane)
     const cam2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10); cam2.position.z = 2
-    await renderer.renderAsync(s2, cam2)
+    renderer.render(s2, cam2)
     ;(window as unknown as { __conifer: unknown }).__conifer = { bakeMs }
     return
   }
@@ -262,8 +262,8 @@ async function main() {
     camera.updateProjectionMatrix()
     renderer.setSize(innerWidth, innerHeight)
   })
-  await renderer.renderAsync(scene, camera)
-  await renderer.renderAsync(scene, camera)
+  renderer.render(scene, camera)
+  renderer.render(scene, camera)
   let impostorWGSL: { vertex: number; fragment: number } | null = null
   if (impostors.instanceCount) {
     const shader = await renderer.debug.getShaderAsync(scene, camera, impostorMesh)
