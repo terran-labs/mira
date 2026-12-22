@@ -214,4 +214,24 @@ describe('P0 #803: modal X close buttons and icon-only dismiss controls never sh
     fire('keydown', { key: 'Enter', target: button })
     expect(root.dataset.focusBy).toBe('keyboard')
   })
+
+  it('preserves 2px keyboard :focus-visible outlines on vehicle, config, and Game mode pills in both Game card and Vehicle Switcher (#760)', () => {
+    const chrome = readSrc('ui/card-chrome.css')
+    const shellCss = readSrc('ui/shell.css')
+    const focusRule = 'html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button, .wi-config-picker > .wi-config-option):focus-visible'
+    const checkedVehicleIdx = chrome.indexOf('.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):is(.is-on')
+    const checkedConfigIdx = chrome.indexOf('.wi-config-picker > .wi-config-option[aria-checked="true"]')
+    const focusIdx = chrome.indexOf(focusRule)
+
+    expect(checkedVehicleIdx).toBeGreaterThan(-1)
+    expect(checkedConfigIdx).toBeGreaterThan(-1)
+    expect(focusIdx).toBeGreaterThan(checkedVehicleIdx)
+    expect(focusIdx).toBeGreaterThan(checkedConfigIdx)
+    expect(chrome.slice(focusIdx, focusIdx + 360)).toContain('outline: 2px solid white;')
+
+    // Pointer clicks/taps still suppress focus outlines on buttons and color/action inputs.
+    expect(shellCss).toContain('html[data-focus-by="pointer"] .mira-shell')
+    expect(shellCss).toContain('[type="color"]')
+    expect(shellCss).toContain('outline: none !important;')
+  })
 })
