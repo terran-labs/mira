@@ -23,6 +23,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import java.io.File
+import java.io.IOException
 import android.util.Base64
 import android.util.Log
 import android.view.FrameMetrics
@@ -38,6 +39,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
@@ -204,6 +206,40 @@ class MainActivity : Activity() {
     private fun isMiraUrl(url: Uri): Boolean =
         url.scheme == "https" && url.host in setOf("mira.cc", "beta.mira.cc") &&
             url.port in setOf(-1, 443) && url.userInfo == null
+
+    /**
+     * Serves packaged web assets under the flavor's own HTTPS origin when BuildConfig.BUNDLED is
+     * enabled (build.sh --bundled). Live builds return null immediately and intercept nothing.
+     * Unbundled paths such as /presence or /ws fall through to the live network.
+     */
+    private fun openBundledAsset(url: Uri): WebResourceResponse? {
+        if (!BuildConfig.BUNDLED) return null
+        if (url.scheme != "https" || url.host != BuildConfig.HOST ||
+            url.port !in setOf(-1, 443) || url.userInfo != null
+        ) return null
+        val rawPath = url.path.orEmpty()
+        val normalized = when {
+            rawPath.isEmpty() || rawPath == "/" -> "index.html"
+            rawPath.endsWith("/") -> "${rawPath.removePrefix("/")}index.html"
+            else -> rawPath.removePrefix("/")
+        }
+        val segments = normalized.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." || '\\' in it || ':' in it }) return null
+        val assetPath = segments.joinToString("/")
+        val stream = try {
+            assets.open(assetPath)
+        } catch (_: IOException) {
+            return null
+        }
+        val ext = assetPath.substringAfterLast('.', "").lowercase()
+        val mime = BUNDLED_MIME_TYPES[ext]
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: "application/octet-stream"
+        val encoding = if (mime.startsWith("text/") || mime == "application/javascript" ||
+            mime == "application/json" || mime == "image/svg+xml"
+        ) "UTF-8" else null
+        return WebResourceResponse(mime, encoding, stream)
+    }
 
     /** Only the top document of this exact HTTPS origin receives the privileged port. */
     private fun connectReports(url: Uri) {
@@ -485,6 +521,12 @@ class MainActivity : Activity() {
         }
         web.addJavascriptInterface(MiraNative(), "MiraNative")
         web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (BuildConfig.BUNDLED && request.method.equals("GET", ignoreCase = true)) {
+                    openBundledAsset(request.url)
+                } else {
+                    null
+                }
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 disconnectReports()
             }
@@ -597,5 +639,22 @@ class MainActivity : Activity() {
         const val TAG = "Mira"
         private const val THERMAL_HEADROOM_CACHE_MS = 11_000L
         private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+        private val BUNDLED_MIME_TYPES = mapOf(
+            "html" to "text/html",
+            "js" to "application/javascript",
+            "mjs" to "application/javascript",
+            "css" to "text/css",
+            "json" to "application/json",
+            "wasm" to "application/wasm",
+            "svg" to "image/svg+xml",
+            "png" to "image/png",
+            "webp" to "image/webp",
+            "jpg" to "image/jpeg",
+            "jpeg" to "image/jpeg",
+            "ico" to "image/x-icon",
+            "glb" to "model/gltf-binary",
+            "ktx2" to "application/octet-stream",
+            "woff2" to "font/woff2",
+        )
     }
 }

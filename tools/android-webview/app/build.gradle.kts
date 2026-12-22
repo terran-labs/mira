@@ -2,6 +2,7 @@ plugins { id("com.android.application") }
 
 val miraVersion = providers.gradleProperty("miraVersion").get()
 val appIdSuffix = providers.gradleProperty("miraAppIdSuffix").orNull?.trim().orEmpty()
+val miraBundled = providers.gradleProperty("miraBundled").orNull == "true"
 val labelSuffix = if (appIdSuffix.isNotEmpty()) " (Dev)" else ""
 val keyPath = System.getenv("MIRA_ANDROID_KEYSTORE_PATH")
 android {
@@ -12,6 +13,7 @@ android {
         targetSdk = 37
         versionName = miraVersion
         versionCode = providers.gradleProperty("miraVersionCode").get().toInt()
+        buildConfigField("boolean", "BUNDLED", miraBundled.toString())
         if (appIdSuffix.isNotEmpty()) applicationIdSuffix = appIdSuffix
     }
     flavorDimensions += "channel"
@@ -41,6 +43,8 @@ android {
         signingConfig = signingConfigs.getByName(if (keyPath == null) "debug" else "distribution")
     }
     buildFeatures { buildConfig = true }
-    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    sourceSets.getByName("main").assets.setSrcDirs(
+        if (miraBundled) listOf("src/main/assets") else emptyList()
+    )
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
