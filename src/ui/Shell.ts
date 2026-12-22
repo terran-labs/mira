@@ -2809,7 +2809,7 @@ export class Shell implements System {
   }
   private applyPause(paused: boolean, reason: 'user' | 'hidden' | null): void {
     if (paused && reason === 'user' && this._livePhotoOpen) this.exitLivePhoto(false)
-    if (paused) this.skyTooltip?.hide()
+    if (paused) { this.skyTooltip?.hide(); this.touch?.cancelActive?.() }
     if (paused) this.audio.pause(0.5); else this.audio.resume(0.3)
     const user = paused && reason === 'user'
     const changed = user !== this.userPaused
