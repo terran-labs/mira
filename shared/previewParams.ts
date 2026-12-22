@@ -184,7 +184,7 @@ export const lobbyCelestial = defineParam<number>({
  */
 export const lobbyResonantOrbits = defineParam<number>({
   id: 'lobby.resonantOrbits', label: 'Resonant orbits (preview)',
-  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
+  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1, hidden: true,
 })
 export const skyNeighbourWorlds = defineParam<number>({
   id: 'sky.neighbourWorlds', label: 'Neighbour planets and small moons in every sky (preview)',
@@ -913,7 +913,7 @@ export const hoverBrakeTurnBank = defineParam<number>({
  * Off, the lobby is as shipped. A client setting: it is a piece of interface.
  */
 export const lobbyPlanetCards = defineParam<boolean>({
-  id: 'lobby.planetCards', label: 'Planet cards in the lobby (preview)', group: 'Interface', scope: 'client',
+  id: 'lobby.planetCards', label: 'Planet cards in the lobby (preview)', group: 'Interface', lobbyGroup: 'Planets', scope: 'client',
   default: true,
 })
 

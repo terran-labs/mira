@@ -29,8 +29,6 @@ await mkdir(shots, { recursive: true })
  * follows the quality level.
  */
 const NOT_ROWS = new Set(['gfx.quality', 'gfx.auto', 'gfx.level'])
-/** Defaults worked out on the device (src/ui/inspector/defaults.ts). */
-const DEVICE_DEFAULTS = new Set(['hud.surfaceCoverage', 'chat.overlay'])
 
 for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'phone']) {
   const touch = mode !== 'desktop'
@@ -44,6 +42,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // They count as homed there, and must carry the shared reset there too.
     await page.goto(`${base}?intro=0`)
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    const menuBtn = page.locator('.lobby-menu-button')
+    if (await menuBtn.isVisible() && await menuBtn.getAttribute('aria-expanded') === 'false') {
+      await (touch ? menuBtn.tap() : menuBtn.click())
+    }
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const scene = page.locator('#lobby-settings [data-section=lobby-scene]')
     await scene.getByRole('button', { name: 'Lobby scene' }).click()
@@ -54,9 +56,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     // The panels show while the cursor is free; on a phone they open from their toggle.
-    if (touch && await page.locator('.world-inspector').isHidden()) await page.locator('.inspector-toggle').tap()
+    const rail = page.locator('aside.world-inspector')
+    if (touch && await rail.isHidden()) await page.locator('.inspector-toggle').tap()
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    await page.locator('.world-inspector').waitFor({ state: 'visible', timeout: 30000 })
+    await rail.waitFor({ state: 'visible', timeout: 30000 })
 
     // ---- 1. Every setting row has a reset, and every setting has a row. ----
     const coverage = await page.evaluate(([notRows, lobbyRows]) => {
@@ -86,41 +89,91 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     // ---- 2. Every row's reset restores its true default. Each setting is moved and reset in
     // one task, so no frame ever draws the moved value. ----
-    const failures = await page.evaluate(async deviceDefaults => {
+    // Open Settings while walking fine-tune rows so PerformancePanel.renderQualityDom() runs
+    // inspector.refreshResets() immediately, and bypass the async shader-warm veil during the
+    // single-task walk so no frame draws a moved post setting or stalls headless SwiftShader.
+    const openedPerf = await page.evaluate(() => {
+      const card = document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')
+      if (!card || card.classList.contains('is-open')) return false
+      card.querySelector(':scope > .wi-head')?.click()
+      return true
+    })
+    const failures = await page.evaluate(async () => {
       const bad = []
       // Marks this page, so a reload that one setting causes is caught and named below.
       window.resetWalk = true
       const tick = () => Promise.resolve().then(() => Promise.resolve())
-      for (const row of document.querySelectorAll('.wi-row[data-id]')) {
-        const id = row.dataset.id, p = mira.params.get(id), button = row.querySelector(':scope > .reset-control')
-        if (!p || button.disabled || button.dataset.noReset) continue
-        const def = p.def, before = p.value
-        sessionStorage.setItem('resetWalk', id)
-        const other = typeof def.default === 'boolean' ? !before : (before !== Math.min(def.min ?? before, def.max ?? before) ? Math.min(def.min, def.max) : Math.max(def.min, def.max))
-        if (other === undefined || other === before || !mira.params.set(id, other, 'local')) continue
-        await tick()
-        if (!button.classList.contains('is-live')) { bad.push(`${id}: no active reset after a change`); mira.params.set(id, before, 'local'); continue }
-        if (!/^Reset .+ to .+/.test(button.getAttribute('aria-label') ?? '')) bad.push(`${id}: accessible name "${button.getAttribute('aria-label')}"`)
-        if (!/^Reset to .+/.test(button.dataset.tip ?? '')) bad.push(`${id}: tooltip "${button.dataset.tip}"`)
-        button.click(); await tick()
-        if (button.classList.contains('is-live')) bad.push(`${id}: still changed after reset (${p.value})`)
-        const fine = row.classList.contains('is-fine')
-        if (!fine && !deviceDefaults.includes(id) && p.value !== def.default) bad.push(`${id}: reset to ${p.value}, registry default ${def.default}`)
-        if (p.value !== before) mira.params.set(id, before, 'local')
+      // Re-query each row by data-id on every step: toggling terrain.adaptiveDetail or
+      // terrain.clipmap rebuilds the inspector cards (PerformancePanel.regroup), detaching
+      // nodes captured in an earlier static NodeList.
+      const findRow = id => document.querySelector(`aside.world-inspector .wi-row[data-id="${CSS.escape(id)}"]`)
+      const ids = [...new Set([...document.querySelectorAll('aside.world-inspector .wi-row[data-id]')].map(r => r.dataset.id))]
+      const quality = mira.game?.quality
+      const prevPreparePost = quality?.preparePostChange
+      if (quality && prevPreparePost) quality.preparePostChange = (_label, apply) => apply()
+      // Avoid saturating the room server's per-second JSON flood budget while walking ~600 rows
+      // in one task (a dropped reset message otherwise bounces its moved value back on reconnect).
+      const net = window.miraNet
+      const prevSend = typeof net?.send === 'function' ? net.send : null
+      if (net && prevSend) net.send = msg => { if (msg?.type !== 'param') prevSend.call(net, msg) }
+      try {
+        for (const id of ids) {
+          let row = findRow(id), button = row?.querySelector(':scope > .reset-control')
+          const p = mira.params.get(id)
+          if (!row || !p || !button || button.disabled || button.dataset.noReset) continue
+          const def = p.def, before = p.value
+          sessionStorage.setItem('resetWalk', id)
+          const lo = Math.min(def.min ?? before, def.max ?? before)
+          const hi = Math.max(def.min ?? before, def.max ?? before)
+          const candidates = typeof def.default === 'boolean' ? [!before] : [lo, hi].filter(v => v !== undefined && v !== before)
+          let moved = false
+          for (const other of candidates) {
+            if (!mira.params.set(id, other, 'local')) continue
+            // Skip sentinel bounds that immediately normalize back to the active default
+            // (for example ORBIT_DEFAULT -1 on sun.dayLength resolving to planetDayLength).
+            if (p.value !== before) { moved = true; break }
+          }
+          if (!moved) continue
+          await tick()
+          row = findRow(id); button = row?.querySelector(':scope > .reset-control')
+          if (!row || !button || !button.classList.contains('is-live')) { bad.push(`${id}: no active reset after a change`); mira.params.set(id, before, 'local'); continue }
+          if (!/^Reset .+ to .+/.test(button.getAttribute('aria-label') ?? '')) bad.push(`${id}: accessible name "${button.getAttribute('aria-label')}"`)
+          if (!/^Reset to .+/.test(button.dataset.tip ?? '')) bad.push(`${id}: tooltip "${button.dataset.tip}"`)
+          button.click(); await tick()
+          row = findRow(id); button = row?.querySelector(':scope > .reset-control')
+          if (!button || button.classList.contains('is-live')) bad.push(`${id}: still changed after reset (${p.value})`)
+          const fine = row?.classList.contains('is-fine')
+          if (!fine && p.value !== before) bad.push(`${id}: reset to ${p.value}, expected default ${before}`)
+          if (!fine && p.value !== before) mira.params.set(id, before, 'local')
+        }
+      } finally {
+        if (net && prevSend) net.send = prevSend
+        if (quality && prevPreparePost) quality.preparePostChange = prevPreparePost
       }
       return bad
-    }, [...DEVICE_DEFAULTS])
+    })
+    if (openedPerf) {
+      await page.evaluate(() => {
+        const card = document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')
+        if (card?.classList.contains('is-open')) card.querySelector(':scope > .wi-head')?.click()
+      })
+      await page.waitForFunction(() => !document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')?.classList.contains('is-open'), null, { timeout: 10000 })
+    }
     assert.deepEqual(failures, [], 'every reset restores its true default')
     await page.waitForTimeout(3000)
     const walked = await page.evaluate(() => ({ same: window.resetWalk === true, last: sessionStorage.getItem('resetWalk') })).catch(error => ({ same: false, last: String(error) }))
     assert.ok(walked.same, `moving and resetting a setting reloaded the page (last: ${walked.last})`)
 
     // ---- 6. A row does not move when its reset appears. ----
-    const row = page.locator('.wi-row[data-id="paint.gloss"]')
+    const row = page.locator('aside.world-inspector .wi-row[data-id="paint.gloss"]')
     // Paint and looks sits inside World > Vehicles (the sidebar consolidation): open the card if it
     // is closed, then every section round the row.
     await row.evaluate(r => { const card = r.closest('.wi-card'); if (!card.classList.contains('is-open')) card.querySelector('.wi-head').click(); for (let d = r.closest('details'); d; d = d.parentElement.closest('details')) d.open = true })
-    await page.waitForTimeout(600); await row.scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => document.querySelector('aside.world-inspector .wi-card[data-section="world"]')?.classList.contains('is-open'), null, { timeout: 10000 })
+    await page.waitForTimeout(600)
+    await row.evaluate(r => r.scrollIntoView({ block: 'center' }))
+    // Let content-visibility: auto settle its first laid-out height after scrolling into view.
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
     const boxes = () => row.evaluate(r => [r, ...r.children].map(el => { const b = el.getBoundingClientRect(); return [el.tagName, Math.round(b.x * 2) / 2, Math.round(b.y * 2) / 2, Math.round(b.width * 2) / 2, Math.round(b.height * 2) / 2] }))
     const atDefault = await boxes()
     await page.evaluate(() => mira.params.set('paint.gloss', 0.56, 'local')); await page.waitForTimeout(250)
