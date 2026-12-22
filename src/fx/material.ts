@@ -419,6 +419,9 @@ const currentContacts: LavaContact[] = []
 /** Every lava surface's `setContacts`, so vehicle effects update them all together. */
 const sinkers = new Set<(list: readonly LavaContact[]) => void>()
 
+/** Active lava surface contact listeners (for disposal regression tests). */
+export function lavaSinkerCount(): number { return sinkers.size }
+
 /** Update the active list of vehicles intersecting lava (up to LAVA_CONTACTS nearest). */
 export function setLavaContacts(list: readonly LavaContact[]): void {
   const n = Math.min(list.length, LAVA_CONTACTS)
@@ -1488,6 +1491,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   }
   sinkers.add(setContacts)
   setContacts(currentContacts)
+  const origDispose = material.dispose.bind(material)
+  let disposed = false
+  material.dispose = () => {
+    if (disposed) return
+    disposed = true
+    sinkers.delete(setContacts)
+    bedMap.value = NO_BED
+    source = null
+    origDispose()
+  }
   update(0)
   // Drawn first among opaque/liquid things before flames and smoke.
   const renderOrder = -10

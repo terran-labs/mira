@@ -75,9 +75,14 @@ export function buildRibbonGeometry(terrain: Ground, path: readonly { x: number;
 export class LavaFlow implements System {
   readonly mesh: Mesh
   private readonly shader = createLavaMaterial(true)
+  private disposed = false
   constructor(private readonly scene: Scene, terrain: Ground, path: readonly { x: number; z: number }[], width: number) {
     this.mesh = new Mesh(buildRibbonGeometry(terrain, path, width), this.shader.material); scene.add(this.mesh)
   }
-  update(dt: number) { this.shader.update(dt) }
-  dispose() { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose() }
+  update(dt: number) { if (!this.disposed) this.shader.update(dt) }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose()
+  }
 }

@@ -119,6 +119,7 @@ export class LavaAmbient implements System {
   }
 
   prepareBatches(active: boolean): void {
+    if (this.disposed) return
     if (!active && this.totalCount === 0) return
     const budget = active ? Math.min(particleBudget.value, qualityBudget().particles) : 0
     const count = active ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
@@ -146,6 +147,7 @@ export class LavaAmbient implements System {
 
   /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
   update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
+    if (this.disposed) return
     this.prepareBatches(this.on && seaActive)
     if (this.totalCount === 0) return
     if (swell) {
@@ -174,6 +176,9 @@ export class LavaAmbient implements System {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.on = false
+    this.totalCount = 0
+    this.state.bedTexture = NO_BED
     for (const mesh of [this.flames, this.glow, this.smoke]) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose() }
     releaseLavaParticleMaterial('flame')
     releaseLavaParticleMaterial('embers')

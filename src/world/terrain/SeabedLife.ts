@@ -2649,6 +2649,7 @@ export class SeabedLife implements System {
   private lastSyncZ = NaN
   private warmMeshes: THREE.Mesh[] = []
   private drawDistance = 240
+  private disposed = false
   cobbleCount = 0
   grassCount = 0
   kelpCount = 0
@@ -3350,7 +3351,7 @@ export class SeabedLife implements System {
    */
   private rebuilding = false
   rebuild(): void {
-    if (this.rebuilding) return
+    if (this.disposed || this.rebuilding) return
     this.rebuilding = true
     try { this.plant() } finally { this.rebuilding = false }
   }
@@ -3694,6 +3695,7 @@ export class SeabedLife implements System {
   }
 
   update(dt = 0): void {
+    if (this.disposed) return
     syncVegBlend()
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
@@ -4121,6 +4123,14 @@ export class SeabedLife implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    seaWake.clear()
+    this.movers.clear()
+    this.told.clear()
+    this.sites = []
+    this.lastSyncX = NaN
+    this.lastSyncZ = NaN
     this.clear()
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
