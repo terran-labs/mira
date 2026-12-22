@@ -26,7 +26,7 @@ import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
@@ -248,9 +248,16 @@ export interface WorldFaunaRecipe {
  */
 export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors): WorldFaunaHandle {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
+  const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
+  const dxW = (from: number, to: number) => (hasWrap ? wrapDelta(from, to, wrapSize) : to - from)
+  const distW = (ax: number, az: number, bx: number, bz: number) => Math.hypot(dxW(ax, bx), dxW(az, bz))
+  const dist2W = (ax: number, az: number, bx: number, bz: number) => {
+    const dx = dxW(ax, bx), dz = dxW(az, bz)
+    return dx * dx + dz * dz
+  }
   const mobile = resolvedQualityProfile() === 'mobile'
   const seed = worldSeed.value
   const group = joint(scene,'Sierra wildlife')
@@ -444,10 +451,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           let best = 14
           for (let i = 0; i < curPeople.length; i++) {
             const p = curPeople[i]
-            if (p.y > lakeWaterY - 0.35) continue
+            if (p.y > lakeWaterY - 0.35 || !Number.isFinite(p.x + p.z)) continue
             if ((calm.get(p.id)?.speed ?? 0) > 3.8) continue
-            const d = Math.hypot(p.x - otterHome.x, p.z - otterHome.z)
-            if (d < best) { best = d; guestScratch.x = p.x; guestScratch.y = p.y; guestScratch.z = p.z; guest = guestScratch }
+            const dx = dxW(otterHome.x, p.x), dz = dxW(otterHome.z, p.z)
+            const d = Math.hypot(dx, dz)
+            if (d < best) { best = d; guestScratch.x = otterHome.x + dx; guestScratch.y = p.y; guestScratch.z = otterHome.z + dz; guest = guestScratch }
           }
         }
         evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, guest, aPose)
@@ -629,7 +637,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   ) => {
     if (!(faunaShield.value > 0)) { hideShield(target); return }
     placeShieldActor(target, x, y, z, yaw, naturalEscape)
-    if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns)) {
+    if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns, wrapSize)) {
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
@@ -654,18 +662,18 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     for (const actor of actors) {
       if (!actor.swimmer || !actor.root.visible) continue
       const p = actor.root.position
-      if ((x-p.x)**2+(z-p.z)**2 < (SHOT_NEAR+radius)**2) actor.shotUntil = last+SHOT_GONE
+      if (dist2W(p.x, p.z, x, z) < (SHOT_NEAR+radius)**2) actor.shotUntil = last+SHOT_GONE
     }
     if (!(faunaShield.value > 0)) return
     for (const deer of herd) {
       if (!deer.root.visible) continue
       placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
-      absorbCreatureShieldLaser(deer.shieldState, shieldActor, x, y, z, radius, last)
+      absorbCreatureShieldLaser(deer.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
     }
     for (const animal of small) {
       if (!animal.root.visible) continue
       placeShieldActor(animal, animal.pose.x, animal.pose.y, animal.pose.z, animal.pose.yaw, false)
-      absorbCreatureShieldLaser(animal.shieldState, shieldActor, x, y, z, radius, last)
+      absorbCreatureShieldLaser(animal.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
     }
   })
   // Intercept live in-flight laser bolts passing directly through a protected animal's tight shell,
@@ -675,17 +683,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     for (const deer of herd) {
       if (!deer.root.visible) continue
       placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
-      absorbCreatureShieldShot(deer.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
+      absorbCreatureShieldShot(deer.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
     }
     for (const animal of small) {
       if (!animal.root.visible) continue
       placeShieldActor(animal, animal.pose.x, animal.pose.y, animal.pose.z, animal.pose.yaw, false)
-      absorbCreatureShieldShot(animal.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow)
+      absorbCreatureShieldShot(animal.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
     }
   }
   let selfReady = false
   function update(seconds: number) {
-    if (disposed) return
+    if (disposed || !Number.isFinite(seconds)) return
     // Park any pooled shield staged on `scene` by `warmWildlifeMeshes()` once covered precompile ends.
     if (shieldWarmPending) {
       shieldWarmPending = false
@@ -743,14 +751,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!vehicles.length) vehicles = people
     if (!frozen) {
       for (const person of vehicles) {
+        if (!Number.isFinite(person.x + person.z)) continue
         const was = calm.get(person.id)
         if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:simTime,speed:0}); continue }
         // Speed is averaged over a quarter second: physics steps make single frames lumpy.
-        if (dt > 0 && dt < .6) was.speed += (Math.hypot(person.x-was.x,person.z-was.z)/dt-was.speed)*Math.min(1,dt*4)
+        if (dt > 0 && dt < .6) was.speed += (distW(was.x,was.z,person.x,person.z)/dt-was.speed)*Math.min(1,dt*4)
         was.x = person.x; was.z = person.z
         // Settled means staying within a metre of where it stopped; a parked vehicle rocking
         // on its springs is still settled.
-        if (Math.hypot(person.x-was.ax,person.z-was.az) > 1) { was.ax = person.x; was.az = person.z; was.since = simTime }
+        if (distW(was.ax,was.az,person.x,person.z) > 1) { was.ax = person.x; was.az = person.z; was.since = simTime }
       }
     }
     // In a room, a trip is the room's word (world/creatures/events.ts): this client proposes one
@@ -775,18 +784,20 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const spare = creatureStanding(plan,0,index,shown,standing)-3
         let guest: WorldPerson | undefined, best = VISIT_FAR
         if (spare > 9) for (const person of people) {
-          const d = Math.hypot(person.x-standing.x,person.z-standing.z)
+          if (!Number.isFinite(person.x + person.z)) continue
+          const d = distW(standing.x,standing.z,person.x,person.z)
           if (agreeing && !agreeing.speaksFor(person.id)) continue
           if (d > VISIT_NEAR && d < best && simTime-(calm.get(person.id)?.since ?? simTime) > 3) { best = d; guest = person }
         }
         if (guest) {
+          const gx = standing.x + dxW(standing.x, guest.x), gz = standing.z + dxW(standing.z, guest.z)
           // Planning searches the ground, so it is not repeated every frame: one visit per stop,
           // and a few seconds before trying again when the ground would not allow one. In a room
           // the visit is proposed instead, and plays only once the room's record comes back.
           let planned: boolean
-          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,guest.x,guest.z,guest.id))
+          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,gx,gz,guest.id))
           else {
-            deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,guest.x,guest.z,spare)
+            deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,gx,gz,spare)
             deer.visitor = guest.id
             planned = Boolean(deer.trip)
           }
@@ -796,14 +807,16 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
       // further notice of it.
       if (!frozen && !deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
-        if ((calm.get(person.id)?.speed ?? 0) < ASIDE_SPEED || Math.hypot(person.x-pose.x,person.z-pose.z) > ASIDE_NEAR) continue
+        if (!Number.isFinite(person.x + person.z)) continue
+        if ((calm.get(person.id)?.speed ?? 0) < ASIDE_SPEED || distW(pose.x,pose.z,person.x,person.z) > ASIDE_NEAR) continue
         if (agreeing && !agreeing.speaksFor(person.id)) continue
         deer.aside = shown+6
         const spare = creatureStanding(plan,0,index,shown,standing)-3
         if (spare > 5) {
+          const vx = standing.x + dxW(standing.x, person.x), vz = standing.z + dxW(standing.z, person.z)
           // Played here even if the room refuses it, so the animal still makes room for this vehicle.
-          if (agreeing) deer.pending = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,person.x,person.z,person.id)
-          else deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,person.x,person.z,spare)
+          if (agreeing) deer.pending = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,vx,vz,person.id)
+          else deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,vx,vz,spare)
         }
         deer.visitor = undefined
         break
@@ -849,9 +862,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         } else {
           let slowGuest: WorldPerson | undefined, bestSlow = 15
           for (const person of people) {
+            if (!Number.isFinite(person.x + person.z)) continue
             const sp = calm.get(person.id)?.speed ?? 0
             if (sp > 2.8) continue
-            const d = Math.hypot(person.x - pose.x, person.z - pose.z)
+            const d = distW(pose.x, pose.z, person.x, person.z)
             if (d > 2.8 && d < bestSlow) { bestSlow = d; slowGuest = person }
           }
           if (slowGuest) {
@@ -861,7 +875,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           }
         }
       }
-      const direction = Math.atan2(pose.z-lookZ,lookX-pose.x)-pose.yaw
+      const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
@@ -897,15 +911,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           const near = animal.group === 0 ? 2.6 : 1.8, far = animal.group === 0 ? 9.5 : 7.5
           let guest: WorldPerson | undefined, best = far
           for (const person of people) {
+            if (!Number.isFinite(person.x + person.z)) continue
             const info = calm.get(person.id)
             if ((info?.speed ?? 0) > 1.5 || simTime - (info?.since ?? simTime) < 2.0) continue
-            const d = Math.hypot(person.x - standing.x, person.z - standing.z)
+            const d = distW(standing.x, standing.z, person.x, person.z)
             if (d > near && d < best) { best = d; guest = person }
           }
           if (guest) {
+            const gx = standing.x + dxW(standing.x, guest.x), gz = standing.z + dxW(standing.z, guest.z)
             animal.trip = planVisit(
               smallPlan.groups[animal.group], animal.index, standing, Math.ceil(shown * 2) / 2,
-              guest.x, guest.z, spare,
+              gx, gz, spare,
               animal.group === 0
                 ? { near: 2.6, far: 9.5, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
                 : { near: 1.8, far: 7.5, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
@@ -933,8 +949,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       } else if (!pose.moving) {
         let slowGuest: WorldPerson | undefined, bestSlow = 10
         for (const person of people) {
+          if (!Number.isFinite(person.x + person.z)) continue
           if ((calm.get(person.id)?.speed ?? 0) > 2.8) continue
-          const d = Math.hypot(person.x - pose.x, person.z - pose.z)
+          const d = distW(pose.x, pose.z, person.x, person.z)
           if (d > 2.0 && d < bestSlow) { bestSlow = d; slowGuest = person }
         }
         if (slowGuest) {
@@ -942,7 +959,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           curiosity = Math.max(curiosity, THREE.MathUtils.smoothstep(10 - bestSlow, 0, 7) * .65)
         }
       }
-      const direction = Math.atan2(pose.z-lookZ,lookX-pose.x)-pose.yaw
+      const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       const look: SmallLook = {
@@ -1237,6 +1254,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       basin ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler),
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
+      ctx.data.size,
     )
   },
 }
