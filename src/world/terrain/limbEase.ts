@@ -75,6 +75,7 @@ const GROUND_RING_OFFSETS: readonly (readonly [number, number])[] = [
 
 /** Hermite smoothstep, 0 at or below `lo`, 1 at or above `hi`. */
 function smoothstep(lo: number, hi: number, x: number): number {
+  if (!Number.isFinite(x)) return 0
   if (!(hi > lo)) return x >= hi ? 1 : 0
   const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)))
   return t * t * (3 - 2 * t)
@@ -113,13 +114,17 @@ export function updateGroundClearance(
   rawGroundY: number,
   nowMs: number,
 ): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return state.groundY
+  const safeNow = Number.isFinite(nowMs) ? nowMs : state.lastMs
   const target = Math.max(0, Number.isFinite(rawGroundY) ? rawGroundY : 0)
-  const teleported = !state.initialized || Math.hypot(x - state.lastX, z - state.lastZ) > LIMB_EASE_TELEPORT_M
+  const teleported = !state.initialized
+    || !Number.isFinite(state.lastX) || !Number.isFinite(state.lastZ)
+    || Math.hypot(x - state.lastX, z - state.lastZ) > LIMB_EASE_TELEPORT_M
   if (teleported) {
     state.initialized = true
     state.groundY = target
   } else {
-    const dt = Math.min(0.25, Math.max(0, (nowMs - state.lastMs) / 1000))
+    const dt = Number.isFinite(safeNow - state.lastMs) ? Math.min(0.25, Math.max(0, (safeNow - state.lastMs) / 1000)) : 0
     if (dt > 0) {
       // Respond quickly when terrain rises underneath (approaching a mountain), gently when leaving a cliff lip.
       const tau = target >= state.groundY ? 0.25 : 1.5
@@ -129,13 +134,13 @@ export function updateGroundClearance(
   }
   state.lastX = x
   state.lastZ = z
-  state.lastMs = nowMs
+  state.lastMs = safeNow
   return state.groundY
 }
 
 /** The angle round the planet to the limb seen from `height` metres over a sphere of radius `radius`. */
 export function limbAngle(radius: number, height: number): number {
-  if (!(radius > 0) || !(height > 0)) return 0
+  if (!Number.isFinite(radius) || !Number.isFinite(height) || !(radius > 0) || !(height > 0)) return 0
   return Math.acos(radius / (radius + height))
 }
 
@@ -166,9 +171,9 @@ export interface LimbEase {
 
 /** The altitude (metres over the sphere) below which the ease is exactly 0. */
 export function limbEaseFloor(radius: number, halfTile: number, relief: number): number {
-  if (!(radius > 0) || !Number.isFinite(radius)) return Infinity
+  if (!(radius > 0) || !Number.isFinite(radius) || !Number.isFinite(halfTile) || !(halfTile > 0)) return Infinity
   const edge = halfTile / radius
-  const over = limbAngle(radius, Math.max(0, relief))
+  const over = limbAngle(radius, Number.isFinite(relief) ? Math.max(0, relief) : 0)
   const open = edge - over
   if (!(open > 0)) return 0
   if (open >= Math.PI / 2) return Infinity
@@ -181,13 +186,13 @@ export function limbEase(input: LimbEaseInput, out: LimbEase = { gain: 0, from: 
   out.gain = 0
   out.from = 0
   out.to = 0
-  if (!(strength > 0) || !(radius > 0) || !Number.isFinite(radius) || !(halfTile > 0)) return out
+  if (!Number.isFinite(strength) || !(strength > 0) || !(radius > 0) || !Number.isFinite(radius) || !(halfTile > 0) || !Number.isFinite(halfTile) || !Number.isFinite(height)) return out
   const ground = Math.max(0, Number.isFinite(groundHeight) ? groundHeight! : 0)
   const agl = Math.max(0, height - ground)
   const flightGate = smoothstep(LIMB_EASE_AGL_START, LIMB_EASE_AGL_FULL, agl)
   if (!(flightGate > 0)) return out
   const edge = halfTile / radius
-  const over = limbAngle(radius, Math.max(0, relief))
+  const over = limbAngle(radius, Number.isFinite(relief) ? Math.max(0, relief) : 0)
   const limb = limbAngle(radius, height)
   // Closed while the visible cap (limb plus the highest relief over it) ends before the land does,
   // and closed while driving or skimming within LIMB_EASE_AGL_START metres of local terrain.
@@ -209,5 +214,7 @@ export function limbWeight(ease: LimbEase, t: number): number {
 
 /** The drawn height of a point `y` metres over the sphere, with its ease `w`. Below the sphere it is untouched. */
 export function easedHeight(y: number, w: number): number {
-  return y > 0 ? y * (1 - w) : y
+  if (!Number.isFinite(y)) return 0
+  const safeW = Number.isFinite(w) ? Math.max(0, Math.min(1, w)) : 0
+  return y > 0 ? y * (1 - safeW) : y
 }
