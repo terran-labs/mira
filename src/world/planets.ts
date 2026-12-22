@@ -58,7 +58,8 @@ export function applyPlanet(
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
   const nameSeed = options.nameSeed ?? (seed === undefined ? randomNameSeed() : 0)
-  seed ??= randomSeed()
+  const resolvedSeed = seed !== undefined && Number.isFinite(seed) ? Math.min(999999, Math.max(1, Math.round(seed))) : randomSeed()
+  seed = resolvedSeed
   const recipe = planetById(id) ?? PLANETS[0]
   const source = options.source ?? 'local'
   // One snapshot: defaults for everything a recipe could have moved, then this recipe.
@@ -188,7 +189,19 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
       // Only shared world sliders may come from a link.
       const param = params.get(id)
       if (param?.def.scope !== 'world') continue
-      const value: ParamValue = raw === 'true' ? true : raw === 'false' ? false : Number(raw)
+      let value: ParamValue
+      if (typeof param.def.default === 'boolean') {
+        const s = raw.trim().toLowerCase()
+        if (s === 'true' || s === '1') value = true
+        else if (s === 'false' || s === '0') value = false
+        else continue
+      } else {
+        const trimmed = raw.trim()
+        if (!trimmed) continue
+        const n = Number(trimmed)
+        if (!Number.isFinite(n)) continue
+        value = n
+      }
       pairs.push([id, value])
       if (recipe.id === 'alpine' && id === 'terrain.alpineRevision') {
         alpineSierra = typeof value === 'number' && value >= 1 && value <= ALPINE_SIERRA_REVISION
