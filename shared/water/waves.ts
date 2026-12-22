@@ -183,9 +183,10 @@ let lastShoalInvFull = 2
  */
 export function shoalFactor(depth: number, dominantLength: number): number {
   if (!(depth > 0)) return 0
-  if (dominantLength !== lastShoalDomLen) {
-    lastShoalDomLen = dominantLength
-    const scaled = dominantLength * 0.1
+  const dom = Number.isFinite(dominantLength) && dominantLength > 0 ? dominantLength : 0
+  if (dom !== lastShoalDomLen) {
+    lastShoalDomLen = dom
+    const scaled = dom * 0.1
     lastShoalFull = scaled > 0.5 ? scaled : 0.5
     lastShoalInvFull = 1 / lastShoalFull
   }
@@ -199,26 +200,35 @@ export function shoalFactor(depth: number, dominantLength: number): number {
  * Geometric components only: this is the drawn surface.
  */
 export function waveOffset(set: WaveSet, phases: readonly number[], x: number, z: number): number {
-  if (set.amplitude === 0) return 0
+  if (set.amplitude === 0 || !Number.isFinite(x) || !Number.isFinite(z)) return 0
   let h = 0
   const comps = set.components
   for (let i = 0, n = comps.length; i < n; i++) {
     const c = comps[i]
     if (c.lightOnly || c.amplitude === 0) continue
-    h += c.amplitude * Math.sin(c.kx * x + c.kz * z + phases[i])
+    const p = phases[i]
+    if (!Number.isFinite(p)) continue
+    h += c.amplitude * Math.sin(c.kx * x + c.kz * z + p)
   }
   return h
 }
 
 /** Slope of the deep water displacement, dh/dx and dh/dz, all components (as the shading sees it). */
 export function waveSlope(set: WaveSet, phases: readonly number[], x: number, z: number, out = { x: 0, z: 0 }): { x: number; z: number } {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) {
+    out.x = 0
+    out.z = 0
+    return out
+  }
   let sx = 0
   let sz = 0
   const comps = set.components
   for (let i = 0, n = comps.length; i < n; i++) {
     const c = comps[i]
     if (c.amplitude === 0) continue
-    const d = c.amplitude * Math.cos(c.kx * x + c.kz * z + phases[i])
+    const p = phases[i]
+    if (!Number.isFinite(p)) continue
+    const d = c.amplitude * Math.cos(c.kx * x + c.kz * z + p)
     sx += d * c.kx
     sz += d * c.kz
   }
@@ -229,13 +239,15 @@ export function waveSlope(set: WaveSet, phases: readonly number[], x: number, z:
 
 /** Vertical velocity of the surface at (x, z): what a floating thing is pushed with. */
 export function waveVerticalSpeed(set: WaveSet, phases: readonly number[], x: number, z: number): number {
-  if (set.amplitude === 0) return 0
+  if (set.amplitude === 0 || !Number.isFinite(x) || !Number.isFinite(z)) return 0
   let v = 0
   const comps = set.components
   for (let i = 0, n = comps.length; i < n; i++) {
     const c = comps[i]
     if (c.lightOnly || c.amplitude === 0) continue
-    v -= c.amplitude * c.omega * Math.cos(c.kx * x + c.kz * z + phases[i])
+    const p = phases[i]
+    if (!Number.isFinite(p)) continue
+    v -= c.amplitude * c.omega * Math.cos(c.kx * x + c.kz * z + p)
   }
   return v
 }

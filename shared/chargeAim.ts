@@ -75,7 +75,8 @@ export class ChargeAimReporter {
 
   /** The value to send now, or null for nothing. `charge` below 0 means no charge. */
   step(now: number, charge: number, d: AimVector): number | null {
-    if (charge < 0) {
+    if (!Number.isFinite(now)) return null
+    if (!Number.isFinite(charge) || charge < 0) {
       if (this.sent === CHARGE_OFF) return null
       this.sent = CHARGE_OFF
       this.sentAt = now
