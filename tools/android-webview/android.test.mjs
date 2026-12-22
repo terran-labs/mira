@@ -130,3 +130,29 @@ test('release player apps stay HTTPS-only and fixed-host while debug builds allo
   assert.match(netConfig, /<domain\s+includeSubdomains="false">localhost<\/domain>/)
   assert.match(netConfig, /<domain\s+includeSubdomains="false">127\.0\.0\.1<\/domain>/)
 })
+
+test('optional bundled beta benchmark build packages assets only when miraBundled is enabled (#634)', () => {
+  const gradle = readFileSync(new URL('./app/build.gradle.kts', import.meta.url), 'utf8')
+  assert.ok(gradle.includes('val miraBundled = providers.gradleProperty("miraBundled").orNull == "true"'))
+  assert.ok(gradle.includes('buildConfigField("boolean", "BUNDLED", miraBundled.toString())'))
+  assert.ok(gradle.includes('if (miraBundled) listOf("src/main/assets") else emptyList()'))
+
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  assert.doesNotMatch(mainActivity, /\bimport androidx\./)
+  for (const required of [
+    'override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse?',
+    'BuildConfig.BUNDLED',
+    'openBundledAsset(request.url)',
+    '"wasm" to "application/wasm"',
+    'it == ".."',
+    'assets.open(assetPath)',
+  ]) {
+    assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
+  }
+
+  const buildSh = readFileSync(new URL('./build.sh', import.meta.url), 'utf8')
+  assert.ok(buildSh.includes('--bundled'))
+  assert.ok(buildSh.includes('-PmiraBundled=true'))
+  assert.ok(buildSh.includes("find \"$assets_dir\" -name '*.map' -delete"))
+  assert.ok(buildSh.includes('trap cleanup_assets EXIT INT TERM'))
+})
