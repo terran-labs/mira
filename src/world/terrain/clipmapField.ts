@@ -38,29 +38,117 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
-  // Pre-mark only grid cells inside each cavern/cave bounding circle instead of calling nearWeldedRock 262k times.
+  // Pre-mark only grid cells inside each cavern/cave bounding circle and under Space Base avenues/plinths
+  // so bicubic smoothing (+10 mm) and micro-displacement (+45 mm) never poke through paved surfaces (#542).
   let weldedMask: Uint8Array | null = null
-  if (data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0))) {
+  const invCell = 1 / cell
+  const hasCaves = Boolean(data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0)))
+  const hasBases = Boolean(data.spaceBases && data.spaceBases.length > 0)
+  if (hasCaves || hasBases) {
     weldedMask = new Uint8Array(n * n)
-    const invCell = 1 / cell
-    const stampBox = (cx: number, cz: number, reach: number) => {
-      const ix0 = Math.floor((cx - reach + halfSize) * invCell)
-      const ix1 = Math.ceil((cx + reach + halfSize) * invCell)
-      const iz0 = Math.floor((cz - reach + halfSize) * invCell)
-      const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
+    const stampWeldedDisk = (wx: number, wz: number, radius: number) => {
+      const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
+      const r = radius * invCell, r2 = r * r
+      const iz0 = Math.floor(cz - r), iz1 = Math.ceil(cz + r)
+      const ix0 = Math.floor(cx - r), ix1 = Math.ceil(cx + r)
       for (let iz = iz0; iz <= iz1; iz++) {
+        const dz = iz - cz, dz2 = dz * dz
+        if (dz2 > r2) continue
         const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
-        const wz = z * cell - halfSize
         const zRow = z * n
         for (let ix = ix0; ix <= ix1; ix++) {
-          const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
-          const idx = zRow + x
-          if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
+          const dx = ix - cx
+          if (dx * dx + dz2 <= r2) {
+            const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
+            weldedMask![zRow + x] = 1
+          }
         }
       }
     }
-    for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
-    for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
+    const stampWeldedSegment = (ax: number, az: number, bx: number, bz: number, radius: number) => {
+      const gax = (ax + halfSize) * invCell, gaz = (az + halfSize) * invCell
+      const gbx = (bx + halfSize) * invCell, gbz = (bz + halfSize) * invCell
+      const r = radius * invCell, r2 = r * r
+      const dx = gbx - gax, dz = gbz - gaz
+      const len2 = dx * dx + dz * dz
+      const invLen2 = len2 > 1e-9 ? 1 / len2 : 0
+      const iz0 = Math.floor(Math.min(gaz, gbz) - r), iz1 = Math.ceil(Math.max(gaz, gbz) + r)
+      const ix0 = Math.floor(Math.min(gax, gbx) - r), ix1 = Math.ceil(Math.max(gax, gbx) + r)
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
+        const zRow = z * n
+        const pz = iz - gaz
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
+          const idx = zRow + x
+          if (weldedMask![idx]) continue
+          const px = ix - gax
+          let t = invLen2 > 0 ? (px * dx + pz * dz) * invLen2 : 0
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+          const qx = px - dx * t, qz = pz - dz * t
+          if (qx * qx + qz * qz <= r2) weldedMask![idx] = 1
+        }
+      }
+    }
+    if (hasCaves) {
+      const stampBox = (cx: number, cz: number, reach: number) => {
+        const ix0 = Math.floor((cx - reach + halfSize) * invCell)
+        const ix1 = Math.ceil((cx + reach + halfSize) * invCell)
+        const iz0 = Math.floor((cz - reach + halfSize) * invCell)
+        const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
+          const wz = z * cell - halfSize
+          const zRow = z * n
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
+            const idx = zRow + x
+            if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
+          }
+        }
+      }
+      for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
+      for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
+    }
+    if (hasBases) {
+      const margin = cell * 1.5
+      for (const sb of data.spaceBases ?? []) {
+        const cos = Math.cos(sb.yaw), sin = Math.sin(sb.yaw)
+        if (sb.plinthRadius > 0) stampWeldedDisk(sb.x, sb.z, sb.plinthRadius + margin)
+        const disc = sb.plan?.arrivalDisc
+        if (disc) {
+          stampWeldedDisk(sb.x + disc.x * cos + disc.z * sin, sb.z - disc.x * sin + disc.z * cos, disc.radius + margin)
+        }
+        for (const prim of sb.plan?.primitives ?? []) {
+          if (prim.kind === 'avenue') {
+            const pts = prim.points
+            const reach = prim.halfWidth + margin
+            for (let i = 1; i < pts.length; i++) {
+              const a = pts[i - 1], b = pts[i]
+              stampWeldedSegment(
+                sb.x + a[0] * cos + a[2] * sin, sb.z - a[0] * sin + a[2] * cos,
+                sb.x + b[0] * cos + b[2] * sin, sb.z - b[0] * sin + b[2] * cos,
+                reach,
+              )
+            }
+          } else if (prim.kind === 'ramp' && (prim.groundEntry || prim.terrainSeated)) {
+            const pts = prim.points
+            const reach = prim.halfWidth + margin
+            for (let i = 1; i < pts.length; i++) {
+              const a = pts[i - 1], b = pts[i]
+              if (Math.min(a[1], b[1]) <= 2.5) {
+                stampWeldedSegment(
+                  sb.x + a[0] * cos + a[2] * sin, sb.z - a[0] * sin + a[2] * cos,
+                  sb.x + b[0] * cos + b[2] * sin, sb.z - b[0] * sin + b[2] * cos,
+                  reach,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   }
   let top = 0
   const nM1 = n - 1
