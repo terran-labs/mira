@@ -23,6 +23,7 @@ import {
   type BaseArchetypeId,
   type BiosphereSpec,
   type DeckSpec,
+  type RampSpec,
   type DesertSanctuaryId,
   type RailGap,
   type SpaceBaseArchetypeId,
@@ -144,7 +145,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   const rampArc = Math.PI * 0.60
   const rampSweep = [rampJoinA0, rampJoinA1].map(aEnd =>
     arcAvoids(aEnd - chirality * rampArc, aEnd, [jumpA, wingA], 0.5) ? -chirality : chirality)
-  primitives.push({
+  const upperRingDeck: DeckSpec = {
     kind: 'deck',
     x: 0, y: upperY, z: 0,
     radius: upperOuterR, innerRadius: upperInnerR,
@@ -156,7 +157,8 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
       { angle: jumpA, halfArc: 0.24 },
       { angle: wingA, halfArc: 0.24 },
     ],
-  })
+  }
+  primitives.push(upperRingDeck)
 
   // Sweeping curved Mire monolith gateway arches radiating strictly inside the open atrium court (clear of upper ring deck).
   for (let i = 0; i < archCount; i++) {
@@ -274,26 +276,69 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     haloRings: rangeInt(next, 3, 5),
   })
   const blockedRimAngles = [rampJoinA0, rampJoinA1, jumpA, wingA]
+  // Reserve the straight ground-entry exit ray leaving each outer ramp toe so grounded outer spires
+  // never encroach on districtLayout.groundExit()'s 5.8 m half-width avenue corridor (#542).
+  const rampExitRays = primitives
+    .filter((p): p is RampSpec => p.kind === 'ramp' && !p.openTip && p.points.length >= 2)
+    .map(p => {
+      const [toe, up] = p.points
+      const dx = toe[0] - up[0], dz = toe[2] - up[2]
+      const len = Math.hypot(dx, dz) || 1
+      return [toe[0], toe[2], toe[0] + (dx / len) * 40, toe[2] + (dz / len) * 40] as const
+    })
+  const distToSeg = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
+    const dx = bx - ax, dz = bz - az
+    const l2 = dx * dx + dz * dz
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0
+    return Math.hypot(px - (ax + t * dx), pz - (az + t * dz))
+  }
+  // Check ramps, jump, skybridge, and wing decks at ground level; upper ring deck rim clearance
+  // is guaranteed directly by sr = upperOuterR + 2.2 (> upperOuterR + topRadius).
+  const drivableCheckPrims = primitives.filter(p => p !== upperRingDeck)
+  const outerSpires: [number, number][] = []
   const outerSpireCount = rangeInt(next, 3, 4)
   for (let i = 0; i < outerSpireCount; i++) {
     let a = baseYaw + ((i + 0.5) / outerSpireCount) * Math.PI * 2
-    const sr = upperOuterR + 2.2
     const baseR = range(next, 1.3, 1.8)
+    // Keep outer beacons at y = upperY outside upperOuterR (preserving Mire gardenDesign forked
+    // fascia tie-backs on featured bases, #542) and seat each one on a tapered ground-rooted
+    // plinth pedestal so non-featured world spires never float in mid-air, while keeping both
+    // twin ramp ground-entry exit rays open for districtLayout.groundExit().
+    const sr = upperOuterR + 2.2
+    const spireLean = 1.0
+    const plinthBottomR = baseR * 1.38
+    const exitClearance = baseR + spireLean + 1.0 + 5.8 + 0.8
     const spireH = range(next, 18, 26)
     const rings = rangeInt(next, 2, 3)
-    // Search along the rim for the nearest bearing clear of the deck openings and every route;
-    // a spire in the way moves along the rim rather than disappearing (#542).
+    // Search along the rim for the nearest bearing clear of deck openings, ramp exit corridors,
+    // other outer spires, and every drivable route (#542).
     let sx = 0, sz = 0, found = false
-    for (let k = 0; k <= 24 && !found; k++) {
+    for (let k = 0; k <= 36 && !found; k++) {
       for (const sgn of k === 0 ? [1] : [1, -1]) {
         const b = a + sgn * k * 0.08
         const x = Math.cos(b) * sr, z = Math.sin(b) * sr
-        if (blockedRimAngles.every(r => angleDist(b, r) >= 0.42) && isClearOfDrivables(x, z, baseR + 2.0, primitives, upperY)) {
+        if (
+          blockedRimAngles.every(r => angleDist(b, r) >= 0.42) &&
+          rampExitRays.every(([ax, az, bx, bz]) => distToSeg(x, z, ax, az, bx, bz) >= exitClearance) &&
+          outerSpires.every(([ox, oz]) => Math.hypot(x - ox, z - oz) >= 7.0) &&
+          isClearOfDrivables(x, z, plinthBottomR + 1.6, drivableCheckPrims, 0)
+        ) {
           a = b; sx = x; sz = z; found = true; break
         }
       }
     }
     if (!found) continue
+    outerSpires.push([sx, sz])
+    primitives.push({
+      kind: 'plinth',
+      x: sx,
+      y: upperY,
+      z: sz,
+      topRadius: baseR * 1.08,
+      bottomRadius: plinthBottomR,
+      depth: upperY + 5.0,
+      sides: 10,
+    })
     primitives.push({
       kind: 'spire',
       x: sx,
@@ -303,8 +348,8 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
       height: spireH,
       fins: 4,
       haloRings: rings,
-      leanX: -Math.cos(a) * 1.4,
-      leanZ: -Math.sin(a) * 1.4,
+      leanX: -Math.cos(a) * spireLean,
+      leanZ: -Math.sin(a) * spireLean,
     })
   }
 
