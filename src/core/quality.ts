@@ -1827,11 +1827,22 @@ export class QualityController implements QualitySource {
       },
     }
   }
+  private ultraCaptureDepth = 0
+  private ultraCapturePixelRatio: number | null = null
+  /** True while a temporary paused Ultra Shot preset swap is active (suppresses live UI quality veils). */
+  get isUltraCapturing(): boolean { return this.ultraCaptureDepth > 0 }
   /** Render a paused photo with an isolated governor and the full Ultra preset. */
-  async withUltraCapture<T>(capture: () => Promise<T>): Promise<T> {
+  async withUltraCapture<T>(capture: () => Promise<T>, capturePixelRatio?: number): Promise<T> {
     const values = params.snapshot('all')
     const pending = this.pendingPixelRatio
     const session = this.session
+    const prevManual = this.manualChange
+    const prevPost = this.preparePostChange
+    const prevUltraRatio = this.ultraCapturePixelRatio
+    this.ultraCaptureDepth++
+    this.ultraCapturePixelRatio = capturePixelRatio !== undefined && Number.isFinite(capturePixelRatio) && capturePixelRatio > 0 ? capturePixelRatio : null
+    this.manualChange = (_level, apply) => apply()
+    this.preparePostChange = (_label, apply) => apply()
     const sweep = this.beginDiagnosticSweep()
     try {
       this.session = null
@@ -1843,11 +1854,17 @@ export class QualityController implements QualitySource {
       return await capture()
     } finally {
       try {
+        this.ultraCapturePixelRatio = prevUltraRatio
         sweep.restore()
         for (const id of PRESET_IDS) {
           if (values[id] !== undefined && params.get(id)?.value !== values[id]) this.write(id, values[id])
         }
+        // Let any param-change microtasks scheduled by the temporary restore run while isUltraCapturing is still true.
+        await Promise.resolve()
       } finally {
+        this.ultraCaptureDepth = Math.max(0, this.ultraCaptureDepth - 1)
+        this.manualChange = prevManual
+        this.preparePostChange = prevPost
         this.pendingPixelRatio = pending
         this.session = session
       }
@@ -2319,8 +2336,9 @@ export class QualityController implements QualitySource {
     this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
-    if (this.deferPixelRatio) this.pendingPixelRatio = s.pixelRatio
-    else this.renderer?.setPixelRatio(s.pixelRatio)
+    const appliedRatio = this.ultraCapturePixelRatio ?? s.pixelRatio
+    if (this.deferPixelRatio) this.pendingPixelRatio = appliedRatio
+    else this.renderer?.setPixelRatio(appliedRatio)
     if (this.terrain && (levelChanged || !this.terrainWritten)) { this.terrain.setRenderQuality?.({ level: legacyTier(level), quality: level, drawDistance: budget.drawDistance, detail: budget.detail, groundCover: budget.groundCover }); this.terrainWritten = true }
     const effectiveShading = vehicleShading.def.id in this.overrides
       ? Number(this.overrides[vehicleShading.def.id])

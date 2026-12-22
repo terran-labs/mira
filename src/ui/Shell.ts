@@ -867,7 +867,7 @@ export class Shell implements System {
       game.quality.manualChange = (level, apply) => {
         // First entry prepares the chosen preset during descent. An existing session
         // can resume directly from Settings, so prepare a cold preset under its veil.
-        if (!this.started || this.transitioning) { apply(); return }
+        if (!this.started || this.transitioning || game.quality.isUltraCapturing) { apply(); return }
         if (!this.qualityVeil && game.manualQualityReady(level)) { apply(); return }
         this.queuedQuality = { level, apply }
         if (!this.qualityVeil) void this.applyQualityBehindVeil()
@@ -2373,6 +2373,7 @@ export class Shell implements System {
 
   private queuedGlass?: () => Promise<void>
   applyGlassMaterial(load: () => Promise<void>) {
+    if (this.game.quality?.isUltraCapturing) return
     this.queuedGlass = load
     if (!this.qualityVeil) void this.applyQualityBehindVeil()
   }
@@ -2389,7 +2390,7 @@ export class Shell implements System {
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
   private queuePostChange(label: string, apply: () => void, rollbackShading?: () => void): void {
-    if (!this.started || this.transitioning) { apply(); return }
+    if (!this.started || this.transitioning || this.game.quality?.isUltraCapturing) { apply(); return }
     const prev = this.queuedPost?.apply
     // Mixed batches keep the normal level fallback. For successive shading edits
     // only the first snapshot could be warm. Its revision guard protects newer intent.
@@ -2942,6 +2943,7 @@ export class Shell implements System {
   exitLivePhoto(restoreControls = true): void {
     if (!this._livePhotoOpen) return
     this._livePhotoOpen = false
+    this.livePhotoShotReady = null
     clearTimeout(this.livePhotoStatusTimer)
     this.livePhotoSession?.abort()
     this.livePhotoSession = undefined
@@ -2957,32 +2959,46 @@ export class Shell implements System {
     }
   }
 
+  private livePhotoShotReadyKind: ShotKind = 'shot'
+  private livePhotoShotReady: { file: File; copied: boolean } | null = null
+
   /** Capture a live still or paused-accumulation Ultrashot through Mira's existing screenshot pipeline (#597, #560, #796). */
   private async takeLivePhotoShot(ultra = false): Promise<void> {
     if (!this._livePhotoOpen || this.shooting) return
     this.shooting = true
+    const kind: ShotKind = ultra ? 'ultrashot' : 'shot'
     const controls = this.element.querySelectorAll<HTMLButtonElement>('.live-photo-bar button, .live-photo-restore button')
     for (const c of controls) c.disabled = true
     let pausedForUltra = false
     try {
-      if (ultra) {
-        this.setLivePhotoStatus('Preparing Ultrashot…')
-        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-        if (!this._livePhotoOpen) return
-        if (!this.game.isPaused) { this.game.pause(); pausedForUltra = true }
-      }
-      const result = await deliverShotFromGesture(
-        this.captureShot(ultra),
-        shotFileName(currentWorldName(), currentPlanet().label, new Date()),
-        this.touch.available,
-      )
+      // A picture already made, waiting for the fresh tap Safari asked for: share it now inside this gesture.
+      const ready = this.livePhotoShotReadyKind === kind ? this.livePhotoShotReady : null
+      this.livePhotoShotReady = null
+      // Start clipboard delivery synchronously inside the user gesture before yielding for Ultrashot preparation.
+      const result = ready
+        ? { outcome: await shareShot(ready.file), file: ready.file, copied: ready.copied }
+        : await deliverShotFromGesture((async () => {
+            if (ultra) {
+              this.setLivePhotoStatus('Preparing Ultrashot…')
+              await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+              if (!this._livePhotoOpen) return null
+              if (!this.game.isPaused) { this.game.pause(); pausedForUltra = true }
+            }
+            return this.captureShot(ultra)
+          })(), shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
+      if (!this._livePhotoOpen) return
       if (!result) {
         this.setLivePhotoStatus('The view could not be captured', true)
         return
       }
-      this.setLivePhotoStatus(shotDeliveryMessage(result.outcome, result.copied), true)
+      const waiting = result.outcome === 'blocked' && Boolean(result.file)
+      if (waiting && result.file) {
+        this.livePhotoShotReadyKind = kind
+        this.livePhotoShotReady = { file: result.file, copied: result.copied }
+      }
+      this.setLivePhotoStatus(shotDeliveryMessage(result.outcome, result.copied), !waiting)
     } catch {
-      this.setLivePhotoStatus('The view could not be captured', true)
+      if (this._livePhotoOpen) this.setLivePhotoStatus('The view could not be captured', true)
     } finally {
       if (pausedForUltra && this.game.isPaused && !this.userPaused && !document.hidden) this.game.resume(true)
       for (const c of controls) c.disabled = false

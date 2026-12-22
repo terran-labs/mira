@@ -687,9 +687,10 @@ export class Game {
   async ultrashot(): Promise<HTMLCanvasElement | null> {
     if (this.holdDraws || !this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const ratio = this.renderer.getPixelRatio()
+    const targetRatio = snapshotPixelRatio(ratio, devicePixelRatio || 1, Math.max(innerWidth, innerHeight), 3840)
     try {
       return await this.quality.withUltraCapture(async () => {
-        this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight)))
+        this.renderer.setPixelRatio(targetRatio)
         // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
         const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
         if (this.systems) for (const system of this.systems) system.prepareClimb?.()
@@ -707,8 +708,9 @@ export class Game {
         }
         await this.finishWorldFrame(new AbortController().signal, () => {}, false)
         if (!this.paused || this.holdDraws) return null
+        if (this.renderer.getPixelRatio() !== targetRatio) this.renderer.setPixelRatio(targetRatio)
         return this.copyFrame(2, true)
-      })
+      }, targetRatio)
     } finally {
       this.renderer.setPixelRatio(ratio)
       for (const system of this.systems) system.prepareClimb?.()
