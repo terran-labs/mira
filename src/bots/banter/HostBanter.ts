@@ -435,7 +435,9 @@ export class HostBanter implements System {
     const host = this.net.vehicleOf(this.net.id)
     if (!brain || !host || brain.mood !== 'chase' || !brain.vehicle.body.isValid() || !host.body.isValid()) return null
     const a = brain.vehicle.body.translation(), b = host.body.translation()
-    const dx = a.x - b.x, dz = a.z - b.z
+    const w = this.terrain.wrapSize
+    const dx = w ? wrapDelta(b.x, a.x, w) : a.x - b.x
+    const dz = w ? wrapDelta(b.z, a.z, w) : a.z - b.z
     return dx * dx + dz * dz < 2500 ? this.net.id : null
   }
 
@@ -460,7 +462,9 @@ export class HostBanter implements System {
       const trouble = brain.trouble
       const sight = brain.mind?.sightKind ?? null
       const dest = brain.mind?.activity.destination
-      const sdx = dest ? dest.x - p.x : 0, sdz = dest ? dest.z - p.z : 0
+      const w = this.terrain.wrapSize
+      const sdx = dest ? (w ? wrapDelta(p.x, dest.x, w) : dest.x - p.x) : 0
+      const sdz = dest ? (w ? wrapDelta(p.z, dest.z, w) : dest.z - p.z) : 0
       views.push({
         id, name: this.net.displayName(id), role: this.net.botRole?.(id), x: p.x, y: p.y, z: p.z, speed: Math.sqrt(vel.x * vel.x + vel.z * vel.z),
         activity: brain.mind?.activity.kind ?? brain.mood, caption: brain.mind?.caption ?? 'driving about',
@@ -485,7 +489,9 @@ export class HostBanter implements System {
       const d = brain?.directive
       if (d?.kind !== 'chase' || !d.leader.body.isValid()) continue
       const q = d.leader.body.translation()
-      const cdx = q.x - b.x, cdz = q.z - b.z
+      const w = this.terrain.wrapSize
+      const cdx = w ? wrapDelta(b.x, q.x, w) : q.x - b.x
+      const cdz = w ? wrapDelta(b.z, q.z, w) : q.z - b.z
       if (cdx * cdx + cdz * cdz < 36) this.director?.caught(b.id)
     }
   }
@@ -520,9 +526,11 @@ export class HostBanter implements System {
         self.pois ??= pointsOfInterest(self.terrain)
         const water = self.seaKindValue() === 1
         let best: PointOfInterest | null = null, bestD2 = 45 * 45
+        const w = self.terrain.wrapSize
         for (const poi of self.pois) {
           if (poi.kind === 'road-mid') continue
-          const dx = poi.x - x, dz = poi.z - z
+          const dx = w ? wrapDelta(x, poi.x, w) : poi.x - x
+          const dz = w ? wrapDelta(z, poi.z, w) : poi.z - z
           const d2 = dx * dx + dz * dz
           if (d2 < bestD2) { bestD2 = d2; best = poi }
         }

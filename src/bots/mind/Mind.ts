@@ -251,6 +251,7 @@ export class Mind {
   step(dt: number, input: InputState, knownPos?: { x: number; y: number; z: number }): PilotStatus {
     const body = this.vehicle.body
     if (!body.isValid()) return this.idle
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     this.time += dt
     this.budget?.enter(this)
     // Snapshot reads (vehicles/bodyState.ts): the numbers Rapier gives, without a new object

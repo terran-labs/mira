@@ -20,6 +20,7 @@
  * Heading is controlled separately on input.w: the nose follows the wanted direction of travel.
  */
 import * as THREE from 'three/webgpu'
+import { wrapDelta } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetStall, jetSteer } from '../../vehicles/Jet'
@@ -175,17 +176,19 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion(), localSpin = new THREE.Vector3()
 
   const surface = (x: number, z: number) => {
-    const ground = terrain.heightAt(x, z)
+    const rawGround = terrain.heightAt(x, z)
+    const ground = Number.isFinite(rawGround) ? rawGround : 0
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
-    return liq !== undefined && liq > ground ? liq : ground
+    return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
   }
   // Still-surface lookup for high-altitude terrain clearance lookahead: skips 10-sine ocean wave math 30x/step.
   const stillSurface = (x: number, z: number) => {
-    const ground = terrain.heightAt(x, z)
+    const rawGround = terrain.heightAt(x, z)
+    const ground = Number.isFinite(rawGround) ? rawGround : 0
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z)
       ? undefined
       : (terrain.liquidLevelAt?.(x, z) ?? terrain.liquidHeightAt?.(x, z))
-    return liq !== undefined && liq > ground ? liq : ground
+    return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
   }
 
   /**
@@ -227,6 +230,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   }
 
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const body = vehicle.body
     const pose = goal.pose
     const r = pose ? pose.rot : body.rotation()
@@ -236,6 +240,15 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     vel.copy(pose ? pose.linvel : body.linvel())
     // Read into the scratch vector (Rapier's getters take a target): no new object a step.
     body.angvel(angvel)
+    input.brakes = false
+    input.fire = false
+    if (
+      !Number.isFinite(pos.x + pos.y + pos.z + vel.x + vel.y + vel.z + qx + qy + qz + qw) ||
+      !Number.isFinite(goal.x + goal.z + goal.speed)
+    ) {
+      input.x = 0; input.y = 0; input.z = 0.5; input.w = 0; input.special = false
+      return status
+    }
     up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     if (!inertiaCached) {
@@ -244,14 +257,15 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       inertiaCached = inertia.lengthSq() > 0
     }
     if (!(cachedMass > 0)) cachedMass = body.mass()
-    input.brakes = false
-    input.fire = false
 
     const groundHere = surface(pos.x, pos.z)
     const height = pos.y - groundHere
     status.airborne = height > gearHeight + .4
     status.flipped = up.y < .3
-    const dx = goal.x - pos.x, dz = goal.z - pos.z, dist = Math.sqrt(dx * dx + dz * dz)
+    const wrap = terrain.wrapSize
+    const dx = wrap ? wrapDelta(pos.x, goal.x, wrap) : goal.x - pos.x
+    const dz = wrap ? wrapDelta(pos.z, goal.z, wrap) : goal.z - pos.z
+    const dist = Math.sqrt(dx * dx + dz * dz)
 
     // Forward flight only far from the goal; hover does the take off and the arrival.
     const tune = jetPilotTuning
@@ -281,7 +295,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       }
     }
     if (escaping && height > altitude && up.y > .8) escaping = false
-    if (escaping && status.flipped) vehicle.flipUpright()
+    // Never flip or move a human player's vehicle (AGENTS.md no-reset rule, e.g. under Daydream).
+    if (escaping && status.flipped && !vehicle.isLocal) vehicle.flipUpright()
     if (pos.y >= climbOutY || !goal.special) climbOutY = -Infinity
     if (escaping || Number.isFinite(climbOutY) || !goal.special || !far) mode = 'hover'
     else if (mode === 'hover') mode = 'launch'
@@ -337,7 +352,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   function hoverControl(goal: DriveGoal, input: InputState, dt: number, dist: number, height: number, groundHere: number, launching = false): void {
     const mass = cachedMass, g = 9.81
     const tune = jetPilotTuning
-    const dx = goal.x - pos.x, dz = goal.z - pos.z
+    const wrap = terrain.wrapSize
+    const dx = wrap ? wrapDelta(pos.x, goal.x, wrap) : goal.x - pos.x
+    const dz = wrap ? wrapDelta(pos.z, goal.z, wrap) : goal.z - pos.z
     const invDist = dist > 1e-3 ? 1 / dist : 0
     const ux = dx * invDist, uz = dz * invDist
     const hSpeed = Math.sqrt(vel.x * vel.x + vel.z * vel.z)
@@ -531,7 +548,10 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const margin = Math.max(gearHeight2, jetTerrainClearance.value) + (towing ? jetTowClearance.value : 0)
     // The flank the jet is about to turn into: a turn sweeps the track across it.
     const invDistF = 1 / Math.max(dist, 1e-3)
-    let ux = (goal.x - pos.x) * invDistF, uz = (goal.z - pos.z) * invDistF
+    const wrap = terrain.wrapSize
+    const gdx = wrap ? wrapDelta(pos.x, goal.x, wrap) : goal.x - pos.x
+    const gdz = wrap ? wrapDelta(pos.z, goal.z, wrap) : goal.z - pos.z
+    let ux = gdx * invDistF, uz = gdz * invDistF
     const goalTurn = headingError(hx, hz, ux, uz)
     const turning = Math.abs(goalTurn) > .2
     let turnBlocked = false
@@ -579,7 +599,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       let avoided = false
       for (let pi = 0; pi < peers.length; pi++) {
         const peer = peers[pi]
-        const px = pos.x - peer.x, py = pos.y - peer.y, pz = pos.z - peer.z
+        const px = wrap ? wrapDelta(peer.x, pos.x, wrap) : pos.x - peer.x
+        const py = pos.y - peer.y
+        const pz = wrap ? wrapDelta(peer.z, pos.z, wrap) : pos.z - peer.z
         const d3Sq = px * px + py * py + pz * pz
         if (d3Sq > .01 && d3Sq < 576) {
           avoided = true

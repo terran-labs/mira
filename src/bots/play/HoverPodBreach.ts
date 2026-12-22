@@ -15,6 +15,7 @@
  * the water ahead turns shallow, when a bot cannot get under or falls behind, or when a bot is
  * wanted for something else (a race, a rescue, another directive).
  */
+import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BrainDirective } from '../BotBrain'
@@ -46,7 +47,7 @@ export interface PodHooks {
   /** Explore, with no race on. */
   explore(): boolean
   bots(): PodBot[]
-  terrain: { heightAt(x: number, z: number): number; liquidKindAt?(x: number, z: number): string | null; liquidHeightAt?(x: number, z: number): number; liquidLevelAt?(x: number, z: number): number }
+  terrain: { wrapSize?: number; heightAt(x: number, z: number): number; liquidKindAt?(x: number, z: number): string | null; liquidHeightAt?(x: number, z: number): number; liquidLevelAt?(x: number, z: number): number }
   rescuing(botId: number): boolean
   /** The switch (bots.podBreach and the hovercraft's submarine mode). */
   enabled(): boolean
@@ -115,9 +116,15 @@ export class HoverPodBreach {
   tryStart(now = this.hooks.now()): boolean {
     if (this.pod) return false
     const free = this.hooks.bots().filter(b => this.free(b))
+    const w = this.hooks.terrain.wrapSize
     for (const leader of free) {
       const lp = leader.vehicle.body.translation()
-      const near = free.filter(b => b !== leader && Math.hypot(b.vehicle.body.translation().x - lp.x, b.vehicle.body.translation().z - lp.z) <= POD_GATHER)
+      const near = free.filter(b => {
+        if (b === leader) return false
+        const bp = b.vehicle.body.translation()
+        const d = w ? wrapDistance(lp.x, lp.z, bp.x, bp.z, w) : Math.hypot(bp.x - lp.x, bp.z - lp.z)
+        return d <= POD_GATHER
+      })
       if (near.length + 1 < POD_LEAST) continue
       const r = leader.vehicle.body.rotation()
       const fx = -2 * (r.x * r.z + r.w * r.y), fz = -(1 - 2 * (r.x * r.x + r.y * r.y)), len = Math.hypot(fx, fz) || 1
@@ -150,7 +157,9 @@ export class HoverPodBreach {
   /** Metres a member is along the run, and to the right of its centre line. */
   private place(pod: Pod, v: Vehicle): { along: number; side: number; depth: number; speed: number } {
     const p = v.body.translation(), l = v.body.linvel()
-    const rx = p.x - pod.x, rz = p.z - pod.z
+    const w = this.hooks.terrain.wrapSize
+    const rx = w ? wrapDelta(pod.x, p.x, w) : p.x - pod.x
+    const rz = w ? wrapDelta(pod.z, p.z, w) : p.z - pod.z
     const surface = this.hooks.terrain.liquidLevelAt?.(p.x, p.z) ?? this.hooks.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
     return { along: rx * pod.dx + rz * pod.dz, side: -rx * pod.dz + rz * pod.dx, depth: surface - p.y, speed: Math.hypot(l.x, l.z) }
   }
@@ -195,8 +204,17 @@ export class HoverPodBreach {
     const slot = POD_SLOTS[m.slot], here = this.place(pod, m.bot.vehicle)
     // Aim well ahead along the bot's own line, so it holds its place across the pod instead of converging.
     const ahead = pod.phase === 'form' ? Math.max(here.along, 0) + 30 + slot.ahead : POD_RUN + 60
-    m.goal.x = pod.x + pod.dx * ahead - pod.dz * slot.side
-    m.goal.z = pod.z + pod.dz * ahead + pod.dx * slot.side
+    const rawX = pod.x + pod.dx * ahead - pod.dz * slot.side
+    const rawZ = pod.z + pod.dz * ahead + pod.dx * slot.side
+    const w = this.hooks.terrain.wrapSize
+    if (w) {
+      const p = m.bot.vehicle.body.translation()
+      m.goal.x = p.x + wrapDelta(p.x, rawX, w)
+      m.goal.z = p.z + wrapDelta(p.z, rawZ, w)
+    } else {
+      m.goal.x = rawX
+      m.goal.z = rawZ
+    }
     m.goal.speed = pod.phase === 'form' ? POD_FORM_SPEED : POD_SPRINT_SPEED
     m.goal.stopWithin = undefined
     m.goal.noReverse = true
