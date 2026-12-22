@@ -11,7 +11,8 @@ import { cleanDeviceLabel, cleanDeviceModel } from '../../shared/device'
 import { cleanFeatureCodes, featureCodes, gpuFamily, gpuVendor } from '../../shared/gpu'
 import { readLobbyPopulation } from '../../shared/lobbyPopulation'
 import { stripBadgeLookalikes } from '../../shared/nameMarks'
-import { params, sanitize, worldGravity, worldLavaAltitude, worldSeed } from '../../shared/params'
+import { params, sanitize, voiceVolume, worldGravity, worldLavaAltitude, worldSeed } from '../../shared/params'
+import { hoverSubMode } from '../../shared/previewParams'
 import {
   cleanBotKind, cleanColor, cleanDropReport, cleanKind, cleanTrim, cleanVehicleConfig, cleanZone,
   decodeState, encodeState, inZone, parseJson, STATE_BYTES, tileSize, type WireState,
@@ -64,6 +65,33 @@ describe('shared/params sanitize, listener isolation, and applySnapshot hardenin
     // Negative zero is normalized to +0.
     expect(Object.is(sanitize(worldLavaAltitude.def, -0), 0)).toBe(true)
     expect(Object.is(sanitize(worldLavaAltitude.def, '-0'), 0)).toBe(true)
+  })
+
+  it('coerces booleans on 0/1 numeric toggles like hover.subMode while still rejecting hostile values and continuous sliders', () => {
+    const prev = hoverSubMode.value
+    try {
+      expect(sanitize(hoverSubMode.def, false)).toBe(0)
+      expect(sanitize(hoverSubMode.def, true)).toBe(1)
+      params.set(hoverSubMode.def.id, false)
+      expect(hoverSubMode.value).toBe(0)
+      params.set(hoverSubMode.def.id, true)
+      expect(hoverSubMode.value).toBe(1)
+
+      const choiceToggle = { id: 'test.choiceToggle', label: 'Toggle', group: 'Test', scope: 'client' as const, default: 1, choices: [0, 1] as const }
+      expect(sanitize(choiceToggle, false)).toBe(0)
+      expect(sanitize(choiceToggle, true)).toBe(1)
+
+      for (const bad of [null, undefined, '', '   ', [], {}, Symbol('sub'), Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(() => sanitize(hoverSubMode.def, bad)).not.toThrow()
+        expect(sanitize(hoverSubMode.def, bad)).toBe(hoverSubMode.def.default)
+      }
+
+      // Continuous 0..1 sliders (step < 1) still reject booleans instead of jumping to 0 or 1.
+      expect(sanitize(voiceVolume.def, false)).toBe(voiceVolume.def.default)
+      expect(sanitize(voiceVolume.def, true)).toBe(voiceVolume.def.default)
+    } finally {
+      params.set(hoverSubMode.def.id, prev)
+    }
   })
 
   it('enforces one-sided min or max bounds and sanitizes hostile boolean inputs cleanly', () => {

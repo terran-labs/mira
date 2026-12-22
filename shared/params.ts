@@ -71,6 +71,14 @@ export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, _chann
 /** Retained for channel bootstrap callers; beta and production share identical defaults (#680). */
 export function applyChannelDefaults(_channel: Channel): void {}
 
+function isBinaryNumericToggle(def: ParamDef): boolean {
+  if (def.choices) return def.choices.length === 2 && def.choices.includes(0) && def.choices.includes(1)
+  if (def.min === undefined || def.max === undefined || def.step !== 1) return false
+  const lo = def.min < def.max ? def.min : def.max
+  const hi = def.min < def.max ? def.max : def.min
+  return lo === 0 && hi === 1
+}
+
 /** Clamp and coerce a raw value to what the definition allows. */
 export function sanitize(def: ParamDef, raw: unknown): ParamValue {
   if (typeof def.default === 'boolean') {
@@ -86,6 +94,7 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
   }
   let n: number
   if (typeof raw === 'number') n = raw
+  else if (typeof raw === 'boolean' && isBinaryNumericToggle(def)) n = raw ? 1 : 0
   else if (typeof raw === 'string' && raw.trim() !== '') n = Number(raw)
   else n = def.default as number
   if (!Number.isFinite(n)) n = def.default as number
