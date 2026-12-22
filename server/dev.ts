@@ -294,7 +294,9 @@ function attach(ws: WebSocket, name: string, requireOccupied = false, created?: 
     report(r)
     if (r.connectionCount === 0 && rooms.get(name) === r) {
       rooms.delete(name)
-      if (created) reporters.delete(name)
+      reporters.delete(name)
+      clearTimeout(holds.get(r))
+      holds.delete(r)
       stopClock(r, 'empty')
       logEvent('room_cleanup', { room: r.tag, reason: 'empty' })
     } else if (r.heldCount === r.connectionCount) {
