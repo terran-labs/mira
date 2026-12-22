@@ -1468,6 +1468,7 @@ export class Room {
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
     if (bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra)) {
+      const prevValues = this.players.size > 0 ? new Map(this.values) : null
       this.worldChannel = peerChannel
       if (sparse) {
         // A created address retains the room's gravity when a first socket joins after restore.
@@ -1498,7 +1499,7 @@ export class Room {
         logEvent('mode', { room: this.tag, mode, by: 0, via: 'join' })
       }
       this.vacant = false
-      if (this.players.size > 0) this.broadcast({ type: 'reset', reason: 'join', from: 0, params: Object.fromEntries(this.values), game: this.gameState() })
+      if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
     }
     if (keepTerrain) this.vacant = false
     this.establishedWorld = true
@@ -3094,6 +3095,7 @@ export class Room {
   private resetWorld(reason: 'idle' | 'host', from: number): void {
     logEvent('world_reset', { room: this.tag, reason, by: from })
     this.cancelRace('World reset')
+    const prevValues = new Map(this.values)
     const keepHostParams = reason === 'host' && from !== this.host
       ? [...HOST_ONLY_PARAMS].flatMap((id) => {
           const value = this.values.get(id)
@@ -3127,8 +3129,57 @@ export class Room {
     this.activeLeft = false
     this.vacant = reason === 'idle'
     if (reason === 'idle') this.activeAt = this.now()
-    this.broadcast({ type: 'reset', reason, from, params: Object.fromEntries(this.values), game: this.gameState() })
+    this.broadcastReset(reason, from, prevValues)
     this.persist()
+  }
+
+  /**
+   * Compact world parameters for a `reset` broadcast: includes values differing from their
+   * registered default, public-planet identity keys, and values that changed during this reset.
+   * Clients apply omitted world parameters back to defaults in `applyRoomWorld`, keeping reset
+   * frames well within MAX_JSON_BYTES (8192) even with hundreds of registered world settings.
+   */
+  private compactResetParams(prevValues?: ReadonlyMap<string, ParamWireValue> | null): Record<string, ParamWireValue> {
+    const out: Record<string, ParamWireValue> = {}
+    const planetKeys = this.publicPlanet?.values
+    for (const [id, value] of this.values) {
+      const def = registry.get(id)?.def
+      const differsFromDefault = !def || defaultForChannel(def, this.worldChannel) !== value
+      const changed = prevValues ? prevValues.get(id) !== value : false
+      const isPublicIdentity = Boolean(planetKeys && Object.hasOwn(planetKeys, id))
+      if (differsFromDefault || changed || isPublicIdentity) out[id] = value
+    }
+    return out
+  }
+
+  /**
+   * Broadcast a room reset guaranteed to fit within MAX_JSON_BYTES (8192) so clients never drop
+   * the message as oversized. Falls back to non-default-only params and finally an empty-params
+   * reset envelope plus individual `param` messages (matching `welcome`'s fallback).
+   */
+  private broadcastReset(reason: 'idle' | 'host' | 'join', from: number, prevValues?: ReadonlyMap<string, ParamWireValue> | null): void {
+    const game = this.gameState()
+    const compact = this.compactResetParams(prevValues)
+    const message: Extract<ServerMessage, { type: 'reset' }> = { type: 'reset', reason, from, params: compact, game }
+    if (JSON.stringify(message).length <= MAX_JSON_BYTES) {
+      this.broadcast(message)
+      return
+    }
+    const nonDefault: Record<string, ParamWireValue> = {}
+    for (const [id, value] of this.values) {
+      const def = registry.get(id)?.def
+      if (!def || defaultForChannel(def, this.worldChannel) !== value) nonDefault[id] = value
+    }
+    const sparseMsg: Extract<ServerMessage, { type: 'reset' }> = { type: 'reset', reason, from, params: nonDefault, game }
+    if (JSON.stringify(sparseMsg).length <= MAX_JSON_BYTES) {
+      this.broadcast(sparseMsg)
+      return
+    }
+    this.broadcast({ type: 'reset', reason, from, params: {}, game })
+    const paramFrom = from || this.host
+    for (const [id, value] of Object.entries(nonDefault)) {
+      this.broadcast({ type: 'param', id, value, from: paramFrom })
+    }
   }
 
   private raceActive(): boolean {

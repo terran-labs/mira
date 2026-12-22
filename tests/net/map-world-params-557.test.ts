@@ -109,7 +109,7 @@ describe('world minimap layer params (#557)', () => {
     send(host.peer, { type: 'reset' })
     const hostReset = guest.peer.last('reset')!
     for (const p of ALL_MAP_PARAMS) {
-      expect(hostReset.params[p.def.id]).toBe(true)
+      expect(hostReset.params[p.def.id] ?? p.def.default).toBe(true)
     }
   })
 

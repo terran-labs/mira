@@ -776,7 +776,7 @@ describe('Room idle reset', () => {
     }, { alpineRelief4: true })
     const expected = supported ? 4 : before
     expect(a.peer.last('reset')?.reason).toBe(supported ? 'join' : 'idle')
-    expect(a.peer.last('reset')?.params['terrain.alpineRelief']).toBe(expected)
+    expect(a.peer.last('reset')?.params['terrain.alpineRelief'] ?? 0).toBe(expected)
     expect(knownParams(b.peer.json)['terrain.alpineRelief']).toBe(expected)
     expect(room.snapshot().params['terrain.alpineRelief']).toBe(expected)
   })

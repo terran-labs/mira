@@ -170,10 +170,7 @@ export function buildRideOverlayLayerNode(
   const invExposure = float(opts.invExposure ?? 1)
   // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
   // already clamps via tsl_coord_clampS_clampT_2d), so explicit clamp(at, 0, 1) is redundant (#151).
-  // Typed Fn wrappers keep textureLoad + textureDimensions emitted once instead of 14x inline.
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
-  const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-  const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
   const atHull = (depth: N) => {
     if (!opts.cloudAtHull && !opts.waterAtHull) return { cloud: vec4(0), water: float(1) }
     const view = getViewPosition(p, depth, u.projInv).toVar()
@@ -186,13 +183,20 @@ export function buildRideOverlayLayerNode(
   }
   const farDepth = float(opts.reversedDepth ? 0 : 1)
   const closerDepth = (a: N, b: N) => (opts.reversedDepth ? max(a, b) : min(a, b))
-  const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
-    const out = float(curD).toVar()
-    If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
-    return out
-  }, { curD: 'float', aNbr: 'float', pNbr: 'vec2', return: 'float' })
 
   return Fn(() => {
+    // Build typed Fn wrappers per shader build inside this outer Fn so compiling the same post
+    // graph across multiple RenderPipelines (for example Liquid Glass main + restore passes)
+    // never reuses a stale WGSL nodeUniform binding for u.depthTex or u.colorTex while still
+    // emitting textureLoad + textureDimensions once per pipeline instead of 14x inline.
+    const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
+    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
+      const out = float(curD).toVar()
+      If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
+      return out
+    }, { curD: 'float', aNbr: 'float', pNbr: 'vec2', return: 'float' })
+
     const out = vec3(0).toVar()
     const coverage = float(0).toVar()
     If(u.active.greaterThan(0.5), () => {
@@ -363,9 +367,9 @@ export function buildRideFallbackFragmentNode(
   colorSpace: THREE.ColorSpace,
 ): N {
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
-  const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-  const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
   return Fn(() => {
+    const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
+    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
     const res = vec4(0, 0, 0, 0).toVar()
     const p = uv().toVar()
     const rideC = sampleCol(p).toVar()
