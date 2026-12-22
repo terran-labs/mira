@@ -21,12 +21,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   await page.goto(`${process.env.MIRA_URL ?? 'http://127.0.0.1:5187/'}?room=inspector-${Date.now()}&autoplay=1`, { waitUntil: 'load' })
-  await page.waitForFunction(() => window.mira?.game?.tick > 40, null, { timeout: 120000 })
+  await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && !window.mira.game.input.suspended && window.mira.game.tick > 40, null, { timeout: 120000 })
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   // On arrival the browser may or may not have granted the cursor. Either way the panels
   // show exactly when it is free.
-  assert.equal(await page.evaluate(() => (document.querySelector('.world-inspector')?.hidden ?? true)), await page.evaluate(() => !!document.pointerLockElement))
-  if (await page.evaluate(() => !!document.pointerLockElement)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !(document.querySelector('.world-inspector')?.hidden ?? true)) }
+  assert.equal(await page.evaluate(() => (document.querySelector('aside.world-inspector')?.hidden ?? true)), await page.evaluate(() => !!document.pointerLockElement))
+  if (await page.evaluate(() => !!document.pointerLockElement)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !(document.querySelector('aside.world-inspector')?.hidden ?? true)) }
   // With the cursor free the instruments are gone (the owner, 25 November 2026: they show only
   // when the cursor is locked); the display fades, so this waits for it.
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.focus-hud')).opacity === '0', null, { timeout: 5000 })
@@ -35,7 +35,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-focus'), null, { timeout: 5000 })
   await page.waitForTimeout(900)
   // A closed inspector leaves the page (Inspector.park); one still in it must be transparent.
-  assert.equal(await page.evaluate(() => { const rail = document.querySelector('.world-inspector'); return rail ? getComputedStyle(rail).opacity : '0' }), '0')
+  assert.equal(await page.evaluate(() => { const rail = document.querySelector('aside.world-inspector'); return rail ? getComputedStyle(rail).opacity : '0' }), '0')
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.focus-hud')).opacity), '1')
   await page.keyboard.down('w')
   // Arc or Off (30 November 2026), with each reticle. Bug caught: the Dot reticle drew nothing.
@@ -61,7 +61,8 @@ try {
     await page.setViewportSize({ width, height })
     for (const fraction of [0, .25, .5, 1]) {
       // The current full scales: 140 mph (in m/s) and 600 m.
-      await page.evaluate(f => window.mira.shell.focusHud.__update(true, { speed: (140 / 2.23694) * f, altitude: 600 * f, heading: 0, world: 'Arc check', hour: 12 }), fraction)
+      // Clear the 20 Hz SVG draw throttle so each synthetic step renders immediately.
+      await page.evaluate(f => { const hud = window.mira.shell.focusHud; hud.lastDrawAt = -Infinity; hud.__update(true, { speed: (140 / 2.23694) * f, altitude: 600 * f, heading: 0, world: 'Arc check', hour: 12 }) }, fraction)
       const arcs = await page.evaluate(() => {
         const faint = [...document.querySelectorAll('.focus-hud [data-style="0"] .fh-faint')]
         return ['speed', 'altitude'].map((name, i) => {
@@ -90,7 +91,7 @@ try {
   // Letting the cursor go brings the full interface back.
   await page.evaluate(() => document.exitPointerLock())
   await page.waitForFunction(() => !document.querySelector('.mira-shell').classList.contains('is-focus'))
-  await page.waitForFunction(() => (rail => !!rail && getComputedStyle(rail).opacity === '1')(document.querySelector('.world-inspector')))
+  await page.waitForFunction(() => (rail => !!rail && getComputedStyle(rail).opacity === '1')(document.querySelector('aside.world-inspector')))
   // and losing the lock takes the instruments away.
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.focus-hud')).opacity === '0', null, { timeout: 5000 })
   console.log(JSON.stringify({ ok: true, errors }))

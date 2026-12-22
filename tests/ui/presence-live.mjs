@@ -43,7 +43,7 @@ try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
       const errors = []; page.on('pageerror', e => errors.push(e.message))
       await page.goto(origin)
-      await page.waitForFunction(() => document.querySelector('[data-world="alpine"] .galaxy-population')?.textContent === '2 online', null, { timeout: 120000 })
+      await page.waitForFunction(() => document.querySelector('[data-world="alpine"] .galaxy-population')?.textContent === '2 active players', null, { timeout: 120000 })
       await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done')
       await page.evaluate(() => { window.mira.shell.stopAttract(); window.mira.shell.galaxy.wake = 2 })
       await page.waitForTimeout(300)

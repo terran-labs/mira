@@ -53,7 +53,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     const lobbyRows = await scene.locator('.wi-row[data-id]').evaluateAll(rows => rows.map(row => ({ id: row.dataset.id, reset: !!row.querySelector(':scope > button.reset-control') })))
     assert.ok(lobbyRows.length > 0, `${mode}: the lobby's Settings shows its scene settings`)
     await page.goto(`${base}?autoplay=1&room=reset-defaults-${mode}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     // The panels show while the cursor is free; on a phone they open from their toggle.
     const rail = page.locator('aside.world-inspector')
@@ -184,6 +184,11 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     if (touch) assert.ok(target.width >= 44 - .5 && target.height >= 44 - .5, `the reset is a 44 px target (${target.width} × ${target.height})`)
     if (!touch) {
       // The plate names the default and covers no other control: not the next one down.
+      // Settle scroll and move pointer clear before hovering so scroll-to-view does not cancel
+      // tooltip.ts's 350 ms hover delay via the capture scroll listener.
+      await reset.scrollIntoViewIfNeeded()
+      await page.mouse.move(10, 10)
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
       await reset.hover(); await page.waitForFunction(() => document.querySelector('.ui-tip.is-shown'))
       await page.waitForTimeout(250)
       const covered = await page.evaluate(() => {

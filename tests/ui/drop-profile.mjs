@@ -17,8 +17,9 @@ await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 await page.goto(`${base}?room=prof-${Date.now()}`, { waitUntil: 'load' })
-// Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
-await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+// Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the
+// galaxy's own renderer AND lobby.ready() (physics/world ready so deferEntry is cleared) (#745).
+await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && window.mira?.player && !window.mira.shell.deferEntry && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
 await page.evaluate(l => { window.__pin = setInterval(() => { if (window.mira.params.get('gfx.level')?.value !== l) window.mira.params.set('gfx.level', l) }, 400); window.mira.params.set('gfx.level', l) }, level)
 await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
 await page.waitForTimeout(2500)
@@ -28,6 +29,7 @@ await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval'
 await page.evaluate(() => { window.__long = []; new PerformanceObserver(list => { for (const e of list.getEntries()) window.__long.push([e.startTime, e.duration]) }).observe({ entryTypes: ['longtask'] }); window.__marks = []; const shell = document.querySelector('.mira-shell'), overlay = document.querySelector('.shell-overlay'); let was = ''; const tick = () => { const g = window.mira.shell.galaxy; const d = shell.classList.contains('is-descending'); const p = !d ? (shell.classList.contains('is-playing') ? 'ground' : 'before') : overlay.style.opacity === '0' ? 'air' : g?.flightDone ? 'light' : 'flight'; if (p !== was) { window.__marks.push([p, performance.now()]); was = p } if (!window.__done) requestAnimationFrame(tick) }; tick() })
 const where = await page.evaluate(() => window.mira.shell.galaxy.screen.find(s => s.id === 'alpine'))
 await page.mouse.click(where.x, where.y)
+await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
 await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 40000 })
 await page.waitForTimeout(1000)
 const { profile } = await cdp.send('Profiler.stop')

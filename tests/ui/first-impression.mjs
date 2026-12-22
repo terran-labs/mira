@@ -82,9 +82,11 @@ try {
     }
     report.first.push({ view: view.name, hidBy: byTimer ? 'timer' : 'input', early, gone, reopened, closed })
     if (strict) {
-      assert.ok(early.card, `${view.name}: the controls card shows after Play`)
+      // Control tips are off by default (26 November 2026, help.tips=false), so arrival shows no
+      // unrequested controls card; pressing H on desktop opens and closes the full controls card.
+      assert.equal(early.card, null, `${view.name}: no unrequested controls card on arrival`)
       assert.equal(early.overlap, false, `${view.name}: the card is clear of the vehicle`)
-      assert.equal(gone.card, null, `${view.name}: the card leaves on ${byTimer ? 'its timer' : 'first input'}`)
+      assert.equal(gone.card, null, `${view.name}: the card stays hidden after ${byTimer ? 'its timer' : 'first input'}`)
       // Where the full card stands once a player asks for it with H is layout, not asserted.
       if (reopened) { assert.ok(reopened.card, 'H reopens the card'); assert.equal(closed.card, null, 'H closes it again') }
     }
