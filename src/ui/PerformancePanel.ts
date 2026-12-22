@@ -129,6 +129,7 @@ export class PerformancePanel {
   }
   private panelObserver?: IntersectionObserver
   private panelInView = false
+  private syncingHiddenDiagnostics = false
   private blankCount: HTMLElement | null = null
 
   constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
@@ -181,11 +182,9 @@ export class PerformancePanel {
     this.reloadBtn = this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!
     this.copyStatusEl = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
     this.copyTextEl = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
-    if (profiler && typeof IntersectionObserver !== 'undefined') {
+    if (typeof IntersectionObserver !== 'undefined') {
       this.panelObserver = new IntersectionObserver(([entry]) => {
-        this.panelInView = entry.isIntersecting
-        profiler.panel = this.panelInView && this.diagnostics.open
-        if (this.panelInView) this.flushPending()
+        this.setPanelInView(entry.isIntersecting)
       })
       this.panelObserver.observe(this.element)
     }
@@ -337,6 +336,32 @@ export class PerformancePanel {
     // Search Mira can temporarily host these controls while Settings is detached.
     if (!this.element.isConnected && (this.select.isConnected || this.capSelect.isConnected || this.resRow.isConnected)) return true
     return this.inspector ? this.inspector.open && !this.element.hidden && this.element.isConnected : !this.element.hidden
+  }
+
+  /** Sync profiler and diagnostics visibility when the Settings card enters or leaves view. */
+  private setPanelInView(inView: boolean): void {
+    const wasInView = this.panelInView
+    this.panelInView = inView
+    if (this.profiler) this.profiler.panel = inView && this.diagnostics.open
+    if (inView) {
+      this.flushPending()
+      if (this.diagnostics.open && !(this.snapshot?.visible ?? false)) {
+        this.syncingHiddenDiagnostics = true
+        try { this.source?.setDiagnosticsVisible(true) }
+        finally { this.syncingHiddenDiagnostics = false }
+      }
+      return
+    }
+    if (wasInView && (this.diagnostics.open || this.snapshot?.visible)) {
+      // Closing or collapsing Settings while Diagnostics is open stops background sampling
+      // (quality diagnostics + GlassTiming GPU timestamp readbacks) and keeps F3 in sync.
+      this.syncingHiddenDiagnostics = true
+      try {
+        if (this.snapshot?.visible ?? true) this.source?.setDiagnosticsVisible(false)
+      } finally {
+        this.syncingHiddenDiagnostics = false
+      }
+    }
   }
 
   /** Flush any deferred quality/snapshot DOM updates once the panel becomes visible. */
@@ -671,9 +696,9 @@ export class PerformancePanel {
     // that merely repeats it must not undo the player: a fold opened by a click fires its toggle
     // event a task later, and a snapshot published in between still says "not visible", which
     // shut the fold under the player's pointer (blank-frames.mjs, under load, 23 November 2026).
-    if (snapshot.visible !== this.wasVisible && this.diagnostics.open !== snapshot.visible) this.diagnostics.open = snapshot.visible
+    if (!this.syncingHiddenDiagnostics && snapshot.visible !== this.wasVisible && this.diagnostics.open !== snapshot.visible) this.diagnostics.open = snapshot.visible
     // Diagnostics asked for from elsewhere (F3): bring the rail and this card up to show them.
-    if (snapshot.visible && !this.wasVisible) { this.openRail(); this.inspector?.revealCard(PerformancePanel.CARD) }
+    if (!this.syncingHiddenDiagnostics && snapshot.visible && !this.wasVisible) { this.openRail(); this.inspector?.revealCard(PerformancePanel.CARD) }
     this.wasVisible = snapshot.visible
     this.showRecommendation()
     const offer = snapshot.recommendation
@@ -799,6 +824,7 @@ export class PerformancePanel {
   dispose(): void {
     this.panelObserver?.disconnect()
     if (this.profiler) this.profiler.panel = false
+    if (this.snapshot?.visible) this.source?.setDiagnosticsVisible(false)
     this.unsubscribe?.(); this.unsubscribe = undefined; this.source = undefined
     this.qualityUnsubscribe?.(); this.qualityUnsubscribe = undefined; this.quality = undefined
     this.recommendationSize?.disconnect(); this.abort.abort(); this.inspector?.removeCard(PerformancePanel.CARD); this.element.remove(); this.recommendation.remove()

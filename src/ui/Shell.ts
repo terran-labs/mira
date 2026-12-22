@@ -2836,6 +2836,9 @@ export class Shell implements System {
     }
     this.element.classList.toggle('is-paused', user)
     if (user) this.element.classList.remove('is-daydream')
+    // Release Daydream synchronously before the paused loop halts Daydream.update(),
+    // so Resume never returns to half-Daydream with HUD overlapping the Daydream pill.
+    if (user && typeof window !== 'undefined') window.dispatchEvent(new Event('mira:driveActivity'))
     // The sidebar's Pause shows play while paused, and resumes.
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
     if (pause) { const word = user ? 'Resume' : 'Pause'; pause.setAttribute('aria-label', word); pause.dataset.tip = word; pause.querySelector('path')!.setAttribute('d', user ? PLAY_ICON : PAUSE_ICON) }
