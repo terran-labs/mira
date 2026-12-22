@@ -99,12 +99,13 @@
    setting of its own and not as part of choosing the level. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; min-height: var(--wi-hit); margin-top: 8px; padding-top: 4px; border-top: 1px solid transparent; border-image: var(--rule) 1; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-auto { min-height: var(--wi-hit); padding-right: 4px; font-size: 13.5px; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-auto.has-reset { padding-right: calc(var(--reset-slot, 24px) + 4px); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .performance-quality-detail { margin: -4px 2px 8px; color: var(--s3-soft); font-size: 11px; line-height: 1.35; opacity: .85; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button { position: relative; min-height: 30px; padding: 4px 10px; font-size: 11.5px; background: none; border: 1px solid var(--s3-line); box-shadow: none; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button:not(.reset-control) { position: relative; min-height: 30px; padding: 4px 10px; font-size: 11.5px; background: none; border: 1px solid var(--s3-line); box-shadow: none; }
 /* Keep the reset label beside Auto quality at the narrow card width. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools [data-quality=reset-all] { font-family: var(--font-condensed); }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button::after { content: ""; position: absolute; inset: calc((30px - var(--wi-hit)) / 2 - 1px) -1px; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button:disabled { opacity: .4; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button:not(.reset-control)::after { content: ""; position: absolute; inset: calc((30px - var(--wi-hit)) / 2 - 1px) -1px; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button:not(.reset-control):disabled { opacity: .4; }
 /* The frame-rate cap beside "Reset all": a small label and the same quiet select as the level. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-framecap { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: var(--s3-soft); font-size: 11.5px; letter-spacing: .04em; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-framecap select { height: 30px; padding: 0 4px; background: none; border: 0; border-bottom: 1px solid var(--s3-line); border-radius: 0; color: var(--s3-ink); font: 500 13px system-ui, sans-serif; letter-spacing: .06em; }
@@ -123,6 +124,24 @@
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto::after { content: ""; position: absolute; inset: calc((28px - var(--wi-hit)) / 2 - 1px) -4px; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto.is-on { color: #0d0d0d; border-color: transparent; background: var(--s3-accent-2); box-shadow: 0 0 8px rgb(194 194 194 / .45); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-size { grid-column: 1 / -1; grid-row: 3; margin-top: -6px; padding-left: 2px; color: var(--s3-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* Touch screens: give quality level and resolution controls real 44 px button boxes while keeping
+   desktop compact. */
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-level-tools { gap: 8px 12px; }
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-level-tools button:not(.reset-control) { min-height: var(--wi-hit); min-width: var(--wi-hit); padding: 6px 14px; }
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-level-tools button:not(.reset-control)::after { inset: 0; }
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-framecap { min-height: var(--wi-hit); }
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-framecap select { height: var(--wi-hit); }
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-resolution .wi-res-auto { min-height: var(--wi-hit); min-width: var(--wi-hit); padding: 0 14px; }
+.mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-resolution .wi-res-auto::after { inset: 0; }
+@media (pointer: coarse) {
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools { gap: 8px 12px; }
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button:not(.reset-control) { min-height: var(--wi-hit); min-width: var(--wi-hit); padding: 6px 14px; }
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-tools button:not(.reset-control)::after { inset: 0; }
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-framecap { min-height: var(--wi-hit); }
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-framecap select { height: var(--wi-hit); }
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto { min-height: var(--wi-hit); min-width: var(--wi-hit); padding: 0 14px; }
+  .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto::after { inset: 0; }
+}
 /* Fine-tune rows lay out like every other row; their reset is the shared slot (reset-control.css). */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine { grid-template-columns: minmax(0,1fr) 100px var(--wi-num); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine.is-choice { grid-template-columns: minmax(0,82px) 1fr; }
