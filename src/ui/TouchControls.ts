@@ -53,6 +53,9 @@ export function bindThrottleButton(
   }
   return () => {
     if (!pointers.size) return
+    for (const id of pointers) {
+      if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
+    }
     pointers.clear()
     input.releaseThrottle(direction)
     input.cancelThrottle()
@@ -239,15 +242,17 @@ export class TouchControls {
         continue
       }
       const pointers = new Set<number>()
+      let held = false
       const release = () => {
-        const hadPointers = pointers.size > 0
+        const wasHeld = held
+        held = false
         // The Cyber's THRUST is held: letting go stops the thrusters (Space's own release does the same, Cyber.fixedUpdate).
-        if (action === 'special' && this.kind === 'cyber' && hadPointers) input.state.special = false
+        if (action === 'special' && this.kind === 'cyber' && wasHeld) input.state.special = false
         for (const id of pointers) {
           if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
         }
         pointers.clear()
-        if (action === 'letOut') { if (hadPointers) this.key('keyup') }
+        if (action === 'letOut') { if (wasHeld) this.key('keyup') }
         else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false
         button.classList.remove('held')
       }
@@ -258,6 +263,7 @@ export class TouchControls {
         event.preventDefault()
         try { button.setPointerCapture(event.pointerId) } catch {}
         pointers.add(event.pointerId)
+        held = true
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
@@ -270,7 +276,10 @@ export class TouchControls {
         button.classList.add('held'); this.update()
       }, { signal })
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-        button.addEventListener(name, (event) => { pointers.delete(event.pointerId); if (!pointers.size) release() }, { signal })
+        button.addEventListener(name, (event) => {
+          if (!pointers.delete(event.pointerId)) return
+          if (!pointers.size) release()
+        }, { signal })
       }
     }
     // Rotation invalidates the old viewport coordinates. Release all held controls;
@@ -476,7 +485,11 @@ export class TouchControls {
       document.documentElement.dataset.touchAim = 'out'
       this.fadeTimer = window.setTimeout(() => { if (!stick.held) { delete document.documentElement.dataset.touchAim; setTouchAiming(false) } }, TAG_FADE_MS)
     }
-    this.resetters.push(() => { if (stick.held) { stick.reset(); end() } })
+    this.resetters.push(() => {
+      const captured = stick.pointer
+      if (captured !== null && button.hasPointerCapture?.(captured)) try { button.releasePointerCapture(captured) } catch {}
+      if (stick.held) { stick.reset(); end() }
+    })
     button.addEventListener('pointerdown', (event) => {
       if (!this.active || this.input.suspended || this.input.typing || stick.held) return
       event.preventDefault()
