@@ -68,6 +68,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // ---- 1. Lobby Settings ----
     await page.goto(`${base}?intro=0&gfx=3`)
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    const menuBtn = page.locator('.lobby-menu-button')
+    if (await menuBtn.isVisible() && await menuBtn.getAttribute('aria-expanded') === 'false') {
+      await press(menuBtn)
+    }
     await press(page.getByRole('button', { name: 'Settings', exact: true }))
     const lobbyPanel = page.locator('#lobby-settings')
     await lobbyPanel.waitFor({ state: 'visible' })
@@ -216,7 +220,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.goto(`${base}?autoplay=1&room=section-json-${mode}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-    if (touch && await page.locator('.world-inspector').isHidden()) await press(page.locator('.inspector-toggle'))
+    if (touch && await page.locator('aside.world-inspector').isHidden()) await press(page.locator('.inspector-toggle'))
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
     const rail = page.locator('.mira-shell > .world-inspector:not(.lobby-settings)')
     await rail.waitFor({ state: 'visible', timeout: 30000 })

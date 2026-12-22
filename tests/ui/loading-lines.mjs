@@ -62,16 +62,16 @@ try {
   // A host's markup is shown as text. Hold the game in its world phase so the veil stays up.
   {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } }), cdp = await page.context().newCDPSession(page)
-    // Throttled as the views above are, so the veil is certainly still up when the check runs.
+    // Throttled enough that the veil is still up when LoadingScreen mounts, without stacking 4x CPU
+    // throttling over hundreds of unbundled dev-server modules (which can exceed 60 s before mount).
     await cdp.send('Network.enable')
     await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: 8_000_000 / 8, uploadThroughput: 500_000 })
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
     await page.route(/\.wasm(\?|$)/, async route => { await new Promise(r => setTimeout(r, 14000)); await route.continue() })
     // The dev server loads hundreds of modules: past the default 250 resource entries the
     // LoadingScreen module's own entry, which the check finds it by, may not be recorded.
     await page.addInitScript(() => performance.setResourceTimingBufferSize(5000))
     await page.goto(`${base}?room=lines-markup-${Date.now()}`, { waitUntil: 'commit' })
-    await page.waitForFunction(() => document.querySelector('.mira-loading'), null, { timeout: 60000 })
+    await page.waitForFunction(() => document.querySelector('.mira-loading'), null, { timeout: 120000 })
     const markup = await page.evaluate(async () => {
       // The exact URL the app loaded, so this is the app's own instance, not a second one.
       const url = performance.getEntriesByType('resource').map(e => e.name).find(name => name.includes('/src/ui/LoadingScreen.ts'))

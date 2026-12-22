@@ -13,8 +13,13 @@ await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'] })
 // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
 const ready = page => page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
-// Skips the opening as a player would (a key), and holds the graphics level.
-const settle = async page => { await page.keyboard.press('Shift'); await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) }) }
+// Skips the opening as a player would (a key once the opening has started), and holds the graphics level.
+const settle = async page => {
+  await page.waitForFunction(() => !window.mira?.shell?.galaxy?.opening || typeof window.mira.shell.galaxy.opening.start === 'number', null, { timeout: 30000 })
+  await page.keyboard.press('Shift')
+  await page.waitForFunction(() => !window.mira?.shell?.galaxy?.opening, null, { timeout: 30000 })
+  await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
+}
 /** A point on the world's disc that nothing is drawn over (a label can cover part of a world). */
 const onDisc = (page, w) => page.evaluate(w => { for (const [dx, dy] of [[0, 0], [0, 0.5], [0.5, 0], [-0.5, 0], [0, -0.5], [0.4, 0.4], [-0.4, 0.4]]) { const x = w.x + dx * w.radius, y = w.y + dy * w.radius; if (document.elementFromPoint(x, y)?.classList.contains('galaxy-canvas')) return { x, y } } return null }, w)
 const crop = (p, r = 3.2) => ({ x: Math.max(0, p.x - p.radius * r), y: Math.max(0, p.y - p.radius * r), width: p.radius * r * 2, height: p.radius * r * 2 })
@@ -62,7 +67,9 @@ try {
     // A phone: a finger pressed on a world (no hover on touch). Held down with raw touch events.
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }), page = await context.newPage()
     await page.goto(`${base}?room=glow-phone-${Date.now()}`); await ready(page)
-    await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) }); await page.waitForTimeout(9000)
+    await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
+    await page.waitForFunction(() => !window.mira?.shell?.galaxy?.opening, null, { timeout: 30000 })
+    await page.waitForTimeout(500)
     await page.evaluate(() => { mira.shell.galaxy.clockHold = true })
     const world = await page.evaluate(() => mira.shell.galaxy.screen.filter(p => p.visible).sort((a, b) => b.radius - a.radius)[0])
     const at = await onDisc(page, world), cdp = await context.newCDPSession(page)
