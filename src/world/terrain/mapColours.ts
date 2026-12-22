@@ -30,7 +30,7 @@ export type MapSurface = Readonly<Record<
 >>
 
 const mixHex = (a: number, b: number, t: number): number => {
-  if (t <= 0) return a
+  if (!(t > 0)) return a
   if (t >= 1) return b
   const u = 1 - t
   return (

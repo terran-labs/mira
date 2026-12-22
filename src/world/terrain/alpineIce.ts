@@ -137,8 +137,10 @@ export class AlpineIceGround {
       const bx = p.getX(b), bz = p.getZ(b), cx = p.getX(c), cz = p.getZ(c)
       const ux = bx - ax, uz = bz - az, vx = cx - ax, vz = cz - az
       const area = ux * vz - uz * vx
-      if (Math.abs(area) < 1e-5) continue
-      const tri = { ax, ay, az, ux, uy: p.getY(b) - ay, uz, vx, vy: p.getY(c) - ay, vz, invArea: 1 / area }
+      if (!(Math.abs(area) >= 1e-5)) continue
+      const by = p.getY(b), cy = p.getY(c)
+      if (!Number.isFinite(ay) || !Number.isFinite(by) || !Number.isFinite(cy)) continue
+      const tri = { ax, ay, az, ux, uy: by - ay, uz, vx, vy: cy - ay, vz, invArea: 1 / area }
       for (let z = Math.floor(Math.min(az, bz, cz) / CELL); z <= Math.floor(Math.max(az, bz, cz) / CELL); z++) {
         for (let x = Math.floor(Math.min(ax, bx, cx) / CELL); x <= Math.floor(Math.max(ax, bx, cx) / CELL); x++) {
           const key = z * GRID_STRIDE + x

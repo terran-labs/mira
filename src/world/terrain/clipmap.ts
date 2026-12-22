@@ -41,7 +41,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   const cutover = new ClipmapCutover()
   let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
   let apronStep = 0, apronX = 0, apronZ = 0
-  const spacingFor = (target: number) => data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / target)))
+  const spacingFor = (target: number) => {
+    const safeTarget = Number.isFinite(target) && target > 0 ? target : data.cell
+    return data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / safeTarget)))
+  }
   const reserveMeshes = () => {
     const smallest = spacingFor(0.5), half = data.size / 2
     const levels = 1 + Math.max(0, Math.ceil(Math.log2(half / ((RING_RADIUS - 2) * smallest))))
@@ -82,6 +85,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   const sampleHeight = (x: number, z: number) => sampler.heightAt(x, z)
   const updateLod = (camera: T.Vector3) => {
     const cx = camera.x, cz = camera.z
+    if (!Number.isFinite(cx) || !Number.isFinite(camera.y) || !Number.isFinite(cz)) return
     field.eye.value.set(cx, cz)
     const spacing = clipmapSpacing.value
     if (data.cell !== lastCell || spacing !== lastSpacing) {
@@ -256,6 +260,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     update(next) { for (const _ of updateSteps(next)) { /* synchronous rebuild */ } },
     setLodDistances() { /* spacing follows the graphics preset directly */ },
     heightAt(rawX, rawZ) {
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawZ)) return 0
       const eyeX = field.eye.value.x, eyeZ = field.eye.value.y
       const size = data.size, half = size * 0.5
       const relX = rawX - eyeX, relZ = rawZ - eyeZ

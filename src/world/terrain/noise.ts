@@ -107,8 +107,10 @@ export function clamp01(t: number): number {
 
 /** Hermite smoothstep. Works with edge0 > edge1 for a falling edge. */
 export function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = (x - edge0) / (edge1 - edge0)
-  if (t <= 0) return 0
+  const span = edge1 - edge0
+  if (span === 0) return x < edge0 ? 0 : 1
+  const t = (x - edge0) / span
+  if (!(t > 0)) return 0
   if (t >= 1) return 1
   return t * t * (3 - 2 * t)
 }

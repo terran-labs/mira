@@ -60,6 +60,7 @@ function pickType(look: number, roll: number): PeakType {
 /** The shortest signed offset from b to a on a tile `size` wide. */
 export function wrapDelta(a: number, b: number, size: number): number {
   const d = a - b
+  if (!(size > 0) || !Number.isFinite(size)) return d
   return d - size * Math.round(d / size)
 }
 
@@ -101,6 +102,7 @@ export function placeIsles(seed: number, count: number, size: number, homeReach:
 
 /** The island mask value (`rr`, 1 at the waterline, lower inland) of the nearest isle at (x, z). */
 export function isleMask(isles: readonly Isle[], x: number, z: number, size: number, wobble: number, coastWobble: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return Infinity
   let best = Infinity
   for (let k = 0; k < isles.length; k++) {
     const i = isles[k]
@@ -166,10 +168,12 @@ export function placePeaks(seed: number, count: number, size: number, look: numb
       const p = padInfo[pi]
       // The same clearances the massifs keep (shapeHeight): the pad's clearing and a corridor in.
       if (distSq(x, z, p.x, p.z, size) < padClearSq) { blocked = true; break }
-      const along = (x * p.x + localZ * p.padZ) / p.len
-      if (along > 0 && along < p.len) {
-        const across = Math.abs(x * p.padZ - localZ * p.x) / p.len
-        if (across < corrClear) { blocked = true; break }
+      if (p.len > 1e-6) {
+        const along = (x * p.x + localZ * p.padZ) / p.len
+        if (along > 0 && along < p.len) {
+          const across = Math.abs(x * p.padZ - localZ * p.x) / p.len
+          if (across < corrClear) { blocked = true; break }
+        }
       }
     }
     if (blocked) continue
@@ -221,6 +225,10 @@ export let peaksVolcanic = 0
  * their flanks. Sets `peaksVolcanic`.
  */
 export function peaksHeight(peaks: readonly Peak[], x: number, z: number, size: number, roughness: number, volcanicLook: boolean): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) {
+    peaksVolcanic = 0
+    return 0
+  }
   let h = 0
   let rock = 0
   for (let i = 0; i < peaks.length; i++) {
