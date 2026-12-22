@@ -117,8 +117,8 @@ async function main(): Promise<void> {
   // old fixed seed 1, so their measurements compare from run to run.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const reloaded = navigation?.type === 'reload'
-  const localView = import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
-  const showUpdates = !import.meta.env.DEV && consumeUpdateReload()
+  const showUpdates = consumeUpdateReload()
+  const localView = !showUpdates && import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
   const returnLobbyURL = () => {
     const url = new URL(location.href)

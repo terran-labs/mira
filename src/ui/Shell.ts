@@ -120,7 +120,7 @@ import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
 import { UpdateNotice } from './updates/UpdateNotice'
-import { rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
+import { hasPendingUpdateReload, rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
 import { TintTransition, randomTintPair, type TintPair } from '../vehicles/tints'
@@ -1105,7 +1105,7 @@ export class Shell implements System {
         hiddenView = document.hidden ? { href: location.href, view: this.localReloadView() } : undefined
       }, { capture: true, signal })
       window.addEventListener('pagehide', event => {
-        if (event.persisted) return
+        if (event.persisted || hasPendingUpdateReload()) return
         const snapshot = hiddenView ?? { href: location.href, view: this.localReloadView() }
         rememberLocalReloadView(snapshot.href, snapshot.view)
       }, { signal })
@@ -2007,6 +2007,7 @@ export class Shell implements System {
    */
   private hidePlayControls(): void {
     this.skyTooltip?.hide()
+    this.playerPanel?.close(false)
     for (const selector of ['.shell-hud', '.hud-navigation']) this.element.querySelector<HTMLElement>(selector)!.hidden = true
     // Clear shader-drawn glass stamps synchronously across both shell and body-mounted touch
     // controls so leaving from pause (while GlassButton was suspended) never exposes a 1-frame
@@ -5746,7 +5747,8 @@ export class Shell implements System {
         (net.players.get(a.id)?.slot ?? 0) - (net.players.get(b.id)?.slot ?? 0) || a.id - b.id)
     }
     this.sessionPlayers = players
-    this.playerPanel?.update(players, id => this.hudBoard.nameButton(id))
+    const reconnecting = Boolean(net && !net.connected && this.started && !this.menuVisible)
+    this.playerPanel?.update(players, id => this.hudBoard.nameButton(id), reconnecting)
     this.sessionBotCount = players ? players.filter(player => player.bot).length : (this.localBotStatus?.count() ?? 0)
     const people = players ? players.length - this.sessionBotCount : this.sessionLines.filter(line => parseScoreRow(line)).length
     if (people !== this.playerCount) { this.playerCount = people; this.updateInvite() }
@@ -5988,7 +5990,7 @@ export class Shell implements System {
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }

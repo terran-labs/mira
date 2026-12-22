@@ -254,8 +254,9 @@ export class PlayerPanel {
   }
 
   /** The roster changed: refresh what is shown, or close when that player has gone. */
-  update(players: readonly SessionPlayer[] | undefined, anchorFor: (id: number) => HTMLButtonElement | null): void {
+  update(players: readonly SessionPlayer[] | undefined, anchorFor: (id: number) => HTMLButtonElement | null, preserveOnDisconnect = false): void {
     if (this.id === null || this.element.hidden) return
+    if (players === undefined && preserveOnDisconnect) return
     const player = players?.find(p => p.id === this.id)
     if (!player) { this.close(false); return }
     this.player = player

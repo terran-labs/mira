@@ -34,7 +34,7 @@ export class UpdateNotice {
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!
     const update = () => {
-      if (import.meta.env.DEV || !this.version) reload()
+      if (!this.version) reload()
       else reloadForUpdate(reload)
     }
     this.banner.querySelector('.update-reload')!.addEventListener('click', update, { signal })
