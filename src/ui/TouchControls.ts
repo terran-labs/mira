@@ -175,6 +175,7 @@ export class TouchControls {
   private specialButton?: HTMLElement
   private flipButton?: HTMLElement
   private brakesButton?: HTMLElement
+  private readonly buttonReleasers = new Map<HTMLElement, () => void>()
   private actionsEl?: HTMLElement
   private stickLabel?: HTMLElement
   private hoverSubEnabled = false
@@ -237,10 +238,19 @@ export class TouchControls {
       }
       const pointers = new Set<number>()
       const release = () => {
+        const hadPointers = pointers.size > 0
         // The Cyber's THRUST is held: letting go stops the thrusters (Space's own release does the same, Cyber.fixedUpdate).
-        if (action === 'special' && this.kind === 'cyber' && pointers.size) input.state.special = false
-        pointers.clear(); if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
+        if (action === 'special' && this.kind === 'cyber' && hadPointers) input.state.special = false
+        for (const id of pointers) {
+          if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
+        }
+        pointers.clear()
+        if (action === 'letOut') { if (hadPointers) this.key('keyup') }
+        else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false
+        button.classList.remove('held')
+      }
       this.resetters.push(release)
+      this.buttonReleasers.set(button, release)
       button.addEventListener('pointerdown', (event) => {
         if (!this.active || input.suspended) return
         event.preventDefault()
@@ -627,7 +637,9 @@ export class TouchControls {
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
-      special.hidden = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
+      const hideSpecial = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
+      special.hidden = hideSpecial
+      if (hideSpecial) this.buttonReleasers?.get(special)?.()
     }
   }
   set enabled(value: boolean) {
@@ -678,7 +690,11 @@ export class TouchControls {
     const cord = Boolean(this.gear?.attached())
     if (cord !== this.lastCord) {
       this.lastCord = cord
-      for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
+      for (let i = 0; i < this.cordButtons.length; i++) {
+        const btn = this.cordButtons[i]
+        btn.hidden = !cord
+        if (!cord) this.buttonReleasers?.get(btn)?.()
+      }
     }
     // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
@@ -705,8 +721,14 @@ export class TouchControls {
   setFlipReady(ready: boolean): void {
     if (ready === this.flipReady || !this.available) return
     this.flipReady = ready
-    if (this.flipButton) this.flipButton.hidden = !ready
-    if (this.brakesButton) this.brakesButton.hidden = ready
+    if (this.flipButton) {
+      this.flipButton.hidden = !ready
+      if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
+    }
+    if (this.brakesButton) {
+      this.brakesButton.hidden = ready
+      if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
+    }
   }
   /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
   setAirLiftReady(ready: boolean): void {
