@@ -25,15 +25,16 @@ export class ServerClock {
 
   /** A first, rough sync from a message that carries the server time but no round trip. */
   seed(serverTime: number): void {
-    if (this.synced) return
+    if (this.synced || !Number.isFinite(serverTime)) return
     this.offset = serverTime * 1000 - this.localNow()
   }
 
   /** `sentAt` is the local ms the ping left; `serverTime` is the server's seconds in the pong. */
   pong(sentAt: number, serverTime: number): void {
+    if (!Number.isFinite(sentAt) || !Number.isFinite(serverTime)) return
     const now = this.localNow()
     const rtt = now - sentAt
-    if (rtt < 0 || rtt > 10000) return
+    if (!Number.isFinite(rtt) || rtt < 0 || rtt > 10000) return
     const idx = this.sampleCursor
     this.sampleRtt[idx] = rtt
     this.sampleOffset[idx] = serverTime * 1000 + rtt * 0.5 - now

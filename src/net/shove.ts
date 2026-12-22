@@ -112,6 +112,7 @@ export class ShoveQueue {
       list.splice(i, 1)
       const px = p.push[0], py = p.push[1], pz = p.push[2]
       const len = Math.sqrt(px * px + py * py + pz * pz)
+      if (!Number.isFinite(len) || len < 1e-6) continue
       const invLen = 1 / len
       const nx = px * invLen, ny = py * invLen, nz = pz * invLen
       const lc = lastContact(p.from)
@@ -119,11 +120,24 @@ export class ShoveQueue {
       const ref = touchedBefore ? p.velBefore : p.velAtArrival
       const gained = (velNow[0] - ref[0]) * nx + (velNow[1] - ref[1]) * ny + (velNow[2] - ref[2]) * nz
       const rest = len - gained < len ? len - gained : len
-      if (rest < MIN_REMAINDER) continue
+      if (!Number.isFinite(rest) || rest < MIN_REMAINDER) continue
       if (!out) out = []
       out.push({ from: p.from, push: [nx * rest, ny * rest, nz * rest] })
     }
     return out ?? EMPTY_SHOVES
+  }
+
+  /** Drop any pending shove from a player who left. */
+  remove(from: number): void {
+    const list = this.pending
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].from === from) list.splice(i, 1)
+    }
+  }
+
+  /** Drop all pending shoves (disconnect, room switch, terrain rebuild, vehicle swap). */
+  clear(): void {
+    this.pending.length = 0
   }
 
   get size(): number {
