@@ -25,6 +25,7 @@
  */
 import * as T from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
+import { retire } from '../../core/retire'
 
 /** The Leviathan's unfolding solar array: 0 the plain tonneau, 1 the 3 x 3 book-fold array. */
 export const cyberSolarArray = defineParam({
@@ -220,6 +221,7 @@ export class SolarTonneau {
   /** The cover's length along the deck. */
   private readonly len: number
   private enabled = false
+  private disposed = false
 
   constructor(readonly cover: CoverFrame, ground: number, private readonly mats: { frame: T.Material; cell: T.Material; tonneau: T.Material; liner: T.Material; strut: T.Material }) {
     this.object.name = 'cyber-solar-tonneau'
@@ -237,14 +239,22 @@ export class SolarTonneau {
     return c.half0 + (c.half1 - c.half0) * Math.max(0, Math.min(1, (z + 0.03) / this.len))
   }
 
+  private clearMeshes(): void {
+    const dropped = [...this.array.children, ...this.lid.children]
+    this.array.clear()
+    this.lid.clear()
+    for (const m of [this.backing, this.cells, this.slats, this.struts]) m?.dispose()
+    for (const g of this.owned) g.dispose()
+    this.owned.length = 0
+    this.backing = this.cells = this.slats = this.struts = null
+    if (dropped.length) retire(...dropped)
+  }
+
   /** Build the array (true) or remove it (false). */
   setEnabled(on: boolean): void {
     if (on === this.enabled) return
     this.enabled = on
-    this.array.clear(); this.lid.clear()
-    for (const g of this.owned) g.dispose()
-    this.owned.length = 0
-    this.backing = this.cells = this.slats = this.struts = null
+    this.clearMeshes()
     if (!on) return
     const back = pageGeometry(this.w, this.l, false), cell = pageGeometry(this.w, this.l, true)
     this.owned.push(back, cell)
@@ -445,8 +455,12 @@ export class SolarTonneau {
   }
 
   dispose(): void {
-    for (const g of this.owned) g.dispose()
+    if (this.disposed) return
+    this.disposed = true
+    this.enabled = false
+    this.clearMeshes()
     this.object.removeFromParent()
+    retire(this.object)
   }
 }
 
