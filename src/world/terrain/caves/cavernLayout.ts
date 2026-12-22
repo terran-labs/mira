@@ -70,6 +70,7 @@ export function nearCavern(data: TerrainData, x: number, z: number, margin: numb
 
 /** nearCavern for one placement; the cavern family's plan test in the terrain inset registry (#762). */
 export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
+  if (!Number.isFinite(x + z + margin) || (belowRoofAt !== undefined && !Number.isFinite(belowRoofAt))) return false
   const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
   if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) return false
   const cx = c.centreX - dx, cz = c.centreZ - dz
@@ -87,6 +88,7 @@ export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, 
  * the ground the join was built on, so the terrain mesh keeps its plain cells (cliffSubdivision.ts).
  */
 export function nearWeldedRock(data: TerrainData, x: number, z: number): boolean {
+  if (!Number.isFinite(x + z)) return false
   // Bare terrain data (a tool or a test with heights alone) has no settings, and no caves.
   if (!data.settings?.caves) return false
   if (nearCavern(data, x, z, CAVERN_REACH + data.cell)) return true

@@ -9,6 +9,7 @@
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
 import { smoothstep } from '../noise'
+import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
 /** A rectangle of the height grid as it was before the cavern was carved into it. */
@@ -224,10 +225,11 @@ export function isBurrow(c: CavernPlacement): boolean {
  * volcanic magma pool (#705 Phase 3). Gentle sloped dish (<= 1.05 m deep, <= 16 deg rim slope)
  * so every vehicle drives straight back out onto the wide basalt shelf under its own power.
  */
-export function magmaBasinDrop(c: CavernPlacement, x: number, z: number): number {
+export function magmaBasinDrop(c: CavernPlacement, x: number, z: number, size = 0): number {
   const mp = c.magmaPool
-  if (!mp) return 0
-  const dx = x - mp.x, dz = z - mp.z
+  if (!mp || !Number.isFinite(x + z)) return 0
+  const dx = size > 0 ? wrapDelta(x, mp.x, size) : x - mp.x
+  const dz = size > 0 ? wrapDelta(z, mp.z, size) : z - mp.z
   const outer = mp.radius + 2.6
   const d2 = dx * dx + dz * dz
   if (d2 >= outer * outer) return 0
@@ -245,12 +247,15 @@ export function cavernMagmaPoolSurfaceAt(
   x: number,
   z: number,
   fallback: number,
+  size = 0,
 ): number {
+  if (!Number.isFinite(x + z)) return fallback
   let y = fallback
   for (let i = 0; i < caverns.length; i++) {
     const mp = caverns[i].magmaPool
     if (!mp || mp.surface <= y) continue
-    const dx = x - mp.x, dz = z - mp.z
+    const dx = size > 0 ? wrapDelta(x, mp.x, size) : x - mp.x
+    const dz = size > 0 ? wrapDelta(z, mp.z, size) : z - mp.z
     if (dx * dx + dz * dz < mp.radius * mp.radius) y = mp.surface
   }
   return y

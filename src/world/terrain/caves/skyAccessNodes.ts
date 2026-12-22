@@ -17,6 +17,7 @@
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
@@ -88,17 +89,6 @@ let nextAtlasVersion = 1
 const MIN_ATLAS_HEIGHT = 256
 const ATLAS_HEIGHT_STEP = 64
 
-function deferDispose(tex: DataTexture): void {
-  // Never destroy a replaced GPU texture synchronously during a world-switch slice while a
-  // frame or render context may still submit it; two animation frames ensure in-flight submits
-  // have completed and active bind groups have moved to the new generation.
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => requestAnimationFrame(() => tex.dispose()))
-  } else {
-    tex.dispose()
-  }
-}
-
 /**
  * Lay out a world's grids in the texture before any is built (#715): their sizes are known from
  * their frames. The texture starts all zero, which reads as open sky (sky access 1) everywhere,
@@ -131,7 +121,7 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
     shelf = Math.max(shelf, f.nt + PAD)
   }
   const height = y + shelf
-  for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: -1 })
+  for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: NaN })
 
   // Fast path: reuse the live backing texture in place whenever the packed atlas fits.
   if (atlasTex && atlasData && width <= atlasWidth && height <= atlasHeight) {
@@ -161,7 +151,7 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   nextAtlasVersion = tex.version
   atlasTex = tex
   atlasNode.value = tex
-  if (old !== blank) deferDispose(old)
+  if (old !== blank) deferTextureDispose(old)
   live.invSize.set(1 / allocWidth, 1 / allocHeight)
   return atlasData.byteLength
 }
@@ -198,6 +188,7 @@ export function setSkyAccessGrids(grids: readonly AccessGrid[], size: number): n
 
 /** Index of the unbuilt enclosure nearest the camera, or -1 when all are built. */
 export function nearestUnbuilt(camX: number, camZ: number, started: ReadonlySet<number>): number {
+  if (!Number.isFinite(camX + camZ)) return -1
   let best = -1, bestD = Infinity
   placed.forEach((p, i) => {
     if (started.has(i)) return
@@ -216,10 +207,10 @@ const order: { p: Placed; d: number; ox: number; oz: number }[] = []
  * on the wrapping world, with its fade-in weight. Once a frame after the camera has moved.
  */
 export function followSkyAccess(camX: number, camZ: number, now = performance.now()): void {
-  if (placed.length === 0) { live.count = 0; return }
+  if (placed.length === 0 || !Number.isFinite(camX + camZ)) { live.count = 0; return }
   order.length = 0
   for (const p of placed) {
-    if (p.readyAt < 0) continue
+    if (!p.grid) continue
     const g = p.frame
     const dx = worldSize > 0 ? wrapDelta(camX, g.centreX, worldSize) : g.centreX - camX
     const dz = worldSize > 0 ? wrapDelta(camZ, g.centreZ, worldSize) : g.centreZ - camZ
@@ -245,6 +236,7 @@ export function followSkyAccess(camX: number, camZ: number, now = performance.no
  * at noon (#715). A few multiplies a cave.
  */
 export function skyAccessHere(x: number, y: number, z: number, now = performance.now()): number {
+  if (!Number.isFinite(x + y + z)) return 1
   let a = 1
   for (const p of placed) {
     const g = p.grid

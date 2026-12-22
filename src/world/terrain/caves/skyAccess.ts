@@ -24,6 +24,7 @@
  * shaders; tests read the same grids on the CPU through `skyAccessAt`.
  */
 import type { TerrainData } from '../generate'
+import { wrapDelta } from '../../../../shared/wrap'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, tunnelEndS } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
 import { springCaveArchLean, springCaveMouthStyle, springCaveVaultSdf, springHoodBrowReach } from './hoodVolume'
@@ -277,12 +278,16 @@ export function buildAccessGrids(data: TerrainData): AccessGrid[] {
 }
 
 /** Sky access at a point from every grid: the darkest wins (grids do not overlap in practice). */
-export function skyAccessAt(grids: readonly AccessGrid[], x: number, y: number, z: number, falloff: number, floor: number): number {
+export function skyAccessAt(grids: readonly AccessGrid[], x: number, y: number, z: number, falloff: number, floor: number, worldSize = 0): number {
+  if (!Number.isFinite(x + y + z)) return 1
   let a = 1
   for (const g of grids) {
-    const dx = x - g.centreX, dz = z - g.centreZ
+    const dx = worldSize > 0 ? wrapDelta(x, g.centreX, worldSize) : g.centreX - x
+    const dz = worldSize > 0 ? wrapDelta(z, g.centreZ, worldSize) : g.centreZ - z
     if (dx * dx + dz * dz > g.radius * g.radius) continue
-    const v = skyAccess(gridDistanceAt(g, x, y, z), falloff, floor)
+    const qx = worldSize > 0 ? g.centreX - dx : x
+    const qz = worldSize > 0 ? g.centreZ - dz : z
+    const v = skyAccess(gridDistanceAt(g, qx, y, qz), falloff, floor)
     if (v < a) a = v
   }
   return a
