@@ -5,7 +5,11 @@ import { avenueNormalSampler } from '../../src/world/architecture/avenueSurface'
 import { ARCH_PALETTES, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { buildMergedSolidBuffer, buildSpaceBaseGeometry, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH } from '../../src/world/architecture/meshBuilder'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
-import type { TerrainData } from '../../src/world/terrain/generate'
+import { packClipmap, SMOOTH_FLAG } from '../../src/world/terrain/clipmapField'
+import { MICRO_FLAG } from '../../src/world/terrain/clipmapMicro'
+import { applyPlanet } from '../../src/world/planets'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 
 beforeAll(() => RAPIER.init())
@@ -146,4 +150,42 @@ it('keeps the same terrain normal on both sides of a rotated grid boundary', () 
   for (const point of [[0, 0, 0], [2.1, 8, -3.2], [-8, -3, 6]] as const) {
     expect(new THREE.Vector3(...normalAt([...point])).distanceTo(expected)).toBeLessThan(1e-8)
   }
+})
+
+it('disables clipmap bicubic smoothing and micro-displacement under Space Base avenues on Mars and Moon (#542)', () => {
+  for (const planet of ['ares', 'moon'] as const) {
+    applyPlanet(planet, 1, { nameSeed: 1 })
+    const data = generateTerrain(1, { ...currentTerrainSettings(), spaceBases: 2 })
+    expect(data.spaceBases?.length ?? 0).toBeGreaterThan(0)
+    const rgba = packClipmap(data)
+    const n = data.resolution - 1
+    const half = data.size * 0.5
+    let checkedAvenues = 0
+    for (const sb of data.spaceBases ?? []) {
+      const cos = Math.cos(sb.yaw), sin = Math.sin(sb.yaw)
+      for (const prim of sb.plan?.primitives ?? []) {
+        if (prim.kind !== 'avenue') continue
+        checkedAvenues++
+        for (const pt of prim.points) {
+          const wx = sb.x + pt[0] * cos + pt[2] * sin
+          const wz = sb.z - pt[0] * sin + pt[2] * cos
+          const gx = Math.floor((wx + half) / data.cell)
+          const gz = Math.floor((wz + half) / data.cell)
+          // Every corner of the heightfield cell beneath an avenue must carry SMOOTH_FLAG = 0 and MICRO_FLAG = 0
+          // so terrain ripples (+45 mm) and bicubic smoothing (+10 mm) never poke through the +8 mm avenue surface.
+          for (const dz of [0, 1]) {
+            for (const dx of [0, 1]) {
+              const ix = (((gx + dx) % n) + n) % n
+              const iz = (((gz + dz) % n) + n) % n
+              const flags = Math.floor(rgba[(iz * n + ix) * 4 + 3])
+              expect((flags & SMOOTH_FLAG) === 0, `${planet} smooth flag at (${ix},${iz})`).toBe(true)
+              expect((flags & MICRO_FLAG) === 0, `${planet} micro flag at (${ix},${iz})`).toBe(true)
+            }
+          }
+        }
+      }
+    }
+    expect(checkedAvenues).toBeGreaterThan(0)
+  }
+  applyPlanet('volcanic', 1, { nameSeed: 0 })
 })
