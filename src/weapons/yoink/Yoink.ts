@@ -182,6 +182,7 @@ export class Yoink implements System {
    * grabbed, holding is the carry, and that same hold never grabs again.
    */
   private readonly trigger = new HeldFire()
+  private readonly unsubClear?: () => void
   private waiting = false
   private readyAt = 0
   /** Counts for automated checks. */
@@ -190,6 +191,7 @@ export class Yoink implements System {
   constructor(private readonly game: Game, private readonly hooks: YoinkHooks) {
     this.shared = sharedLook(game, 'yoink', () => new YoinkLook(game))
     this.look = this.shared.look
+    this.unsubClear = !hooks.control ? game.input?.onClear?.(() => this.cancel()) : undefined
   }
 
   /** The vehicle the local player is carrying, or null. */
@@ -463,6 +465,7 @@ export class Yoink implements System {
   }
 
   dispose(): void {
+    this.unsubClear?.()
     this.clearCarries()
     this.endFloraCarry()
     for (const w of this.waves) {
@@ -488,9 +491,20 @@ export class Yoink implements System {
       if (pressed) this.press()
       else if (released) this.release()
     } else {
-      const { pressed, released } = this.trigger.step(this.game.input.state.fire, this.hooks.inHand())
-      if (pressed || (this.waiting && this.trigger.held)) this.waiting = this.press() !== 'grab'
-      else if (released) { this.waiting = false; this.release() }
+      const inHand = this.hooks.inHand()
+      const suspended = Boolean(this.game.input.suspended || this.game.input.typing)
+      if (suspended) {
+        if (this.holding !== null || this.floraCarry !== null || this.trigger.held || this.waiting) this.cancel()
+        else this.trigger.step(false, inHand)
+      } else {
+        const { pressed, released } = this.trigger.step(this.game.input.state.fire, inHand)
+        if (pressed || (this.waiting && this.trigger.held)) this.waiting = this.press() !== 'grab'
+        else if (released) {
+          this.waiting = false
+          if (inHand) this.release()
+          else this.drop()
+        }
+      }
     }
     const to = this.holding
     if (to !== null) {

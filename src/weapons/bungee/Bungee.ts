@@ -836,6 +836,7 @@ export class Bungee implements System {
     const input = this.game.input.state
     const inHand = this.hooks.inHand()
     const control = this.hooks.control?.()
+    const inputBlocked = !control && (this.game.input.suspended || this.game.input.typing)
     let fire: boolean, pressed: boolean
     if (control) {
       // A bot: as always.
@@ -843,11 +844,10 @@ export class Bungee implements System {
       pressed = fire && !this.fireWas
       this.fireWas = fire
     } else {
-      pressed = this.trigger.step(input.fire, inHand).pressed
+      pressed = this.trigger.step(!inputBlocked && input.fire, inHand).pressed
       fire = this.trigger.held
       if (!fire) this.waiting = false
     }
-    const inputBlocked = !control && (this.game.input.suspended || this.game.input.typing)
     let pad: Gamepad | null = null
     if (!this.hooks.control && !inputBlocked) {
       const pads = readGamepads()
@@ -861,7 +861,7 @@ export class Bungee implements System {
     // Tied to by someone else's cord: the grabbed player's ways out (the Foreman, 19 November
     // 2026). A double tap of brake asks every such cord's owner to let go, and so does the first
     // press of their own Grapple, instead of launching it. Never for a bot's Bungee (controlled).
-    if (!this.hooks.control && this.hooks.mayUnhook?.()) {
+    if (!this.hooks.control && !inputBlocked && this.hooks.mayUnhook?.()) {
       const on = this.hookedBy()
       const brake = input.brakes
       if (on.length && brake && !this.brakeWas) {
