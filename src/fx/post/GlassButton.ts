@@ -505,6 +505,7 @@ export class GlassButton {
     this.pairSlots?.value.set(-1, -1, 0, 0)
     this.pairBrake = this.pairZorb = undefined
     this.zorbScaling = false
+    this.pressed.clear()
     for (const press of this.presses.values()) press.clear()
     this.presses.clear()
     this.pressesSettled = true
@@ -516,5 +517,18 @@ export class GlassButton {
     this.present()
     this.dirty = true
   }
-  dispose(): void { this.hide(); this.events.abort(); this.resize.disconnect(); this.changes.disconnect(); this.membership.disconnect() }
+  dispose(): void {
+    this.hide()
+    this.events.abort()
+    this.resize.disconnect()
+    this.changes.disconnect()
+    this.membership.disconnect()
+    this.controls.length = 0
+    this.cardStack = null
+    this.rectScratch.length = 0
+    this.pressList.length = 0
+    this.pressCentres.length = 0
+    this.visitedScratch.clear()
+    this.stylesScratch.clear()
+  }
 }

@@ -21,9 +21,20 @@ export class GlassTiming {
   ms: number | null = null
   private next = 0
   private pending = false
+  private generation = 0
   private readonly ids = new Set<string>()
   private readonly quads: Object3D[] = []
   private readonly prevHandlers: Object3D['onAfterRender'][] = []
+
+  reset(): void {
+    this.generation++
+    this.monitoring = false
+    this.pending = false
+    this.ms = null
+    this.sampledAt = -Infinity
+    this.next = 0
+    this.ids.clear()
+  }
 
   draw(renderer: WebGPURenderer, pipeline: { render(): void }, blurPasses: readonly object[]) {
     const count = blurPasses.length
@@ -69,8 +80,9 @@ export class GlassTiming {
       pipeline.render()
       this.pending = true
       this.ms = null
+      const gen = this.generation
       void backend.resolveTimestampsAsync('render').then(() => {
-        if (ids.size !== count) return
+        if (gen !== this.generation || ids.size !== count) return
         let sum = 0
         for (const id of ids) {
           if (!backend.hasTimestampQuery(id)) return
@@ -80,7 +92,7 @@ export class GlassTiming {
         }
         this.ms = sum
         this.sampledAt = started
-      }).catch(() => {}).finally(() => { this.pending = false })
+      }).catch(() => {}).finally(() => { if (gen === this.generation) this.pending = false })
     } finally {
       for (let i = 0; i < prevHandlers.length; i++) quads[i].onAfterRender = prevHandlers[i]
       quads.length = 0; prevHandlers.length = 0

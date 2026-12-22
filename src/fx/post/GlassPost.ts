@@ -388,6 +388,7 @@ export class GlassPost {
 
   release(reason = 'post graph unavailable') {
     this.clearRail()
+    this.timing.reset()
     this.setDrivePresent(false)
     if (this.graphReady) this.controls?.hide()
     this.graphReady = false
@@ -398,11 +399,14 @@ export class GlassPost {
 
   dispose() {
     this.clearRail()
+    this.timing.reset()
     this.setDrivePresent(false)
     delete document.documentElement.dataset.driveGlass
     this.unsubscribe()
     document.documentElement.style.removeProperty('--glass-extra-scale')
     this.setPausedDraw()
     this.controls?.dispose()
+    this.controls = undefined
+    this.renderer = undefined
   }
 }

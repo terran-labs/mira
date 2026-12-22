@@ -77,7 +77,7 @@ export class ParamPanel {
   setWorldEditable(editable: boolean): void {
     for (const entry of this.bindings.values()) entry.binding.disabled = !editable && entry.world
   }
-  dispose(): void { this.unsubscribe(); this.built?.dispose(); this.element.remove() }
+  dispose(): void { this.unsubscribe(); this.hide(); this.element.remove() }
 
   /** Add controls for any parameters defined since the last call. */
   sync(): void {
