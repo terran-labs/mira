@@ -12,6 +12,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
+import { retire } from '../../../core/retire'
 import { CONIFER_FADE } from './coniferMaterial'
 import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
@@ -238,9 +239,11 @@ export class ConiferForest {
   /** Drop the impostors so the next bake draws them again (after the atlas changed). */
   unbake(): void {
     if (!this.impostor) return
-    this.impostor.removeFromParent()
-    this.impostor.geometry.dispose()
+    const impostor = this.impostor
     this.impostor = undefined
+    impostor.removeFromParent()
+    impostor.geometry.dispose()
+    retire(impostor)
   }
 
   get bakeMs(): number { return impostorCache?.atlas.bakeMs ?? 0 }
@@ -422,8 +425,11 @@ export class ConiferForest {
   }
 
   dispose(): void {
-    for (const list of [this.hero, this.mid, this.midShadow, this.warm]) for (const mesh of list) mesh.dispose()
-    this.impostor?.geometry.dispose()
+    for (const list of [this.hero, this.mid, this.midShadow, this.warm]) {
+      for (const mesh of list) mesh.dispose()
+      list.length = 0
+    }
+    this.unbake()
     this.group.removeFromParent()
   }
 }

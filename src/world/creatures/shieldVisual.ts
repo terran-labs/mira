@@ -10,6 +10,7 @@
  *   impact region before rapidly fading back to completely invisible (~0.5 s).
  */
 import * as THREE from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { attachWaterHalf, mayHaveWaterSplit } from '../water/sideOfSurface'
 import {
   acquireZorbShieldShared, emitZorbPulse, releaseZorbShieldShared,
@@ -174,6 +175,7 @@ export class CreatureShieldVisual implements ShieldData {
     this.disposed = true
     this.detachHalf()
     this.scene.remove(this.mesh)
+    retire(this.mesh, this.beyond)
     releaseZorbShieldShared()
   }
 }
