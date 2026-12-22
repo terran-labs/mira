@@ -275,8 +275,11 @@ export class ChatBucket {
   }
 
   private refill(now: number): void {
+    if (!Number.isFinite(now)) return
+    if (!Number.isFinite(this.at)) this.at = now
     const dt = Math.max(0, now - this.at) / 1000
     this.at = now
-    this.tokens = Math.min(this.burst, this.tokens + dt / this.refillS)
+    const refillS = Number.isFinite(this.refillS) && this.refillS > 0 ? this.refillS : 1
+    this.tokens = Math.min(this.burst, this.tokens + dt / refillS)
   }
 }

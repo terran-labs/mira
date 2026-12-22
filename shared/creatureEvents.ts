@@ -109,9 +109,11 @@ export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].co
  * with at least that much of it still to come: a trip already over, or nearly, is refused.
  */
 export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'>, now = e.start): boolean {
+  if (!Object.prototype.hasOwnProperty.call(CREATURE_TRIP_LIMITS, e.kind)) return false
+  if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  return Boolean(limits) && length >= limits.least && length <= limits.most && e.end - now >= limits.least
+  return length >= limits.least && length <= limits.most && e.end - now >= limits.least
 }
 
 
