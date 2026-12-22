@@ -325,16 +325,18 @@ export class Composer {
   setContour(heights: readonly number[] | null): void {
     if (!heights || heights.length < 16) { this.contour = null; return }
     let low = heights[0], high = heights[0]
-    for (let i = 1; i < heights.length; i++) {
+    if (!Number.isFinite(low)) { this.contour = null; return }
+    for (let i = 1; i < 16; i++) {
       const h = heights[i]
+      if (!Number.isFinite(h)) { this.contour = null; return }
       if (h < low) low = h
       if (h > high) high = h
     }
     const range = high - low
-    if (range < 1.5) { this.contour = null; return }
+    if (!(range >= 1.5)) { this.contour = null; return }
     const scale = 5 / range
     const buf = this.contourBuf
-    for (let i = 0; i < 16; i++) buf[i] = Math.round((heights[i] - low) * scale)
+    for (let i = 0; i < 16; i++) buf[i] = Math.min(5, Math.max(0, Math.round((heights[i] - low) * scale)))
     this.contour = buf
   }
   /** The nth tone of the chord now sounding, counted upward from `low`. For notes play adds on top, such as tag beams. */

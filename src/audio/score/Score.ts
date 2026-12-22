@@ -320,7 +320,8 @@ export class Score {
   }
   /** Report a shot or a hit. `amount` is roughly 0.1 for a distant shot and 0.5 for being hit. */
   combat(amount: number): void {
-    this.mood.heat = unit(this.mood.heat + Math.max(0, amount))
+    if (!Number.isFinite(amount) || amount <= 0) return
+    this.mood.heat = unit(this.mood.heat + amount)
     if (this.setting(scoreTagNotes) && this.active && this.tags.length - this.tagHead < 8) this.tags.push(amount)
     // Being tagged is answered at once, outside the bar grid.
     if (amount >= 0.45 && this.active) this.synth.braam()
@@ -329,7 +330,7 @@ export class Score {
     if (match) {
       this.match.holding = match.holding
       this.match.contested = match.contested
-      this.match.progress = match.progress
+      this.match.progress = unit(match.progress)
     } else {
       this.match.holding = false
       this.match.contested = false
@@ -368,7 +369,8 @@ export class Score {
   private weather(input: ScoreInput, now: number, themed: boolean): void {
     const on = this.setting(scoreWeather) && this.active && input.playing
     // Something closing at 30 m/s raises the telemetry beep about a semitone and a half: a real Doppler shift, exaggerated threefold.
-    const closing = on ? this.convoy[0]?.closing ?? 0 : 0
+    const rawClosing = on ? this.convoy[0]?.closing ?? 0 : 0
+    const closing = Number.isFinite(rawClosing) ? rawClosing : 0
     this.synth.doppler = 1 + Math.max(-0.3, Math.min(0.3, closing * DOPPLER_SCALE))
     if (themed) {
       if (!input.airborne) this.flightWeatherSpent = false
@@ -415,6 +417,7 @@ export class Score {
 
   update(input: ScoreInput, knownNow?: number): void {
     const now = knownNow ?? this.context.currentTime
+    if (!Number.isFinite(now)) return
     this.pollUnderruns(now)
     const lite = this.setting(scoreLite)
     const network = lite || this.setting(scoreNetworkHall)
@@ -432,7 +435,7 @@ export class Score {
       if (this.settings) Object.assign(this.synth.trim, old.trim)
       this.synth.setLevel(this.active ? 1 : 0, 0.6)
     }
-    const elapsed = Math.max(0, now - this.last)
+    const elapsed = Number.isFinite(this.last) ? Math.max(0, now - this.last) : 0
     const dt = Math.min(0.25, elapsed)
     this.last = now
     const activeProfile = this.resolveProfile(input)
@@ -486,15 +489,17 @@ export class Score {
       if (this.convoy.length !== n) { this.convoy.length = n; this.convoyDirty = true }
       for (let i = 0; i < n; i++) {
         const v = input.convoy[i]
-        const cl = v.closing ?? 0
+        const dist = Number.isFinite(v.distance) ? Math.max(0, v.distance) : 1000
+        const pan = Number.isFinite(v.pan) ? Math.max(-1, Math.min(1, v.pan)) : 0
+        const cl = Number.isFinite(v.closing) ? v.closing! : 0
         const slot = this.convoy[i]
         if (slot) {
-          if (slot.distance !== v.distance || slot.pan !== v.pan || slot.closing !== cl) {
-            slot.distance = v.distance; slot.pan = v.pan; slot.closing = cl
+          if (slot.distance !== dist || slot.pan !== pan || slot.closing !== cl) {
+            slot.distance = dist; slot.pan = pan; slot.closing = cl
             this.convoyDirty = true
           }
         } else {
-          this.convoy[i] = { distance: v.distance, pan: v.pan, closing: cl }
+          this.convoy[i] = { distance: dist, pan, closing: cl }
           this.convoyDirty = true
         }
       }
@@ -542,8 +547,9 @@ export class Score {
     this.weather(input, now, theme !== null)
 
     const level = levels(m, this.levelScratch, this.activeProfile?.tempoRange)
-    const targetBpm = theme ? theme.restBpm + (theme.cruiseBpm - theme.restBpm) * (m.travel ?? 0) : level.bpm
-    this.bpm = follow(this.bpm, targetBpm * this.setting(scoreTempo), 4, dt)
+    const targetBpm = theme ? theme.restBpm + (theme.cruiseBpm - theme.restBpm) * unit(m.travel ?? 0) : level.bpm
+    const scaledBpm = Math.max(20, Math.min(240, targetBpm * this.setting(scoreTempo)))
+    this.bpm = follow(Number.isFinite(this.bpm) ? this.bpm : 88, scaledBpm, 4, dt)
     // The release arrives at once and fades over the section that follows it.
     this.release = follow(this.release, this.composer.role === 'release' && this.active ? 1 : 0, this.composer.role === 'release' ? 0.4 : 5, dt)
     const arc = this.arcScratch
@@ -572,7 +578,7 @@ export class Score {
     if (!this.active) return
     // After a stall (a hidden tab, a long frame) start again from now; never play catch-up.
     if (this.nextTime < now - 0.05) { this.nextTime = now + 0.06; this.stalls++ }
-    const duration = 15 / this.bpm
+    const duration = 15 / Math.max(20, Number.isFinite(this.bpm) ? this.bpm : 88)
     while (this.nextTime < now + LOOKAHEAD) {
       const step = this.composer.step(m)
       // One tag beam per sixteenth, each a chord tone higher than the last: rapid beams become a rising run.

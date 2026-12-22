@@ -21,6 +21,7 @@ class Pluck extends AudioWorkletProcessor {
   }
   random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 2147483648 - 1 }
   start(note, firstFrame) {
+    if (!note || !Number.isFinite(note.hz) || note.hz <= 0 || !Number.isFinite(note.velocity) || !Number.isFinite(note.sustain) || note.sustain <= 0) return
     const period = sampleRate / note.hz
     if (!(period > 4 && period < 4094)) return
     // The quietest voice gives way (avoid Array.reduce closure on the audio thread).

@@ -135,7 +135,10 @@ export class UnderwaterAmbience {
 
   update(depth: number, clearance: number, volume: number, extras?: UnderwaterAcousticExtras) {
     if (this.disposed) return
-    const target = depth > 0 && volume > 0 ? depthRamp(depth, 0, .5) * volume : 0
+    const safeDepth = Number.isFinite(depth) && depth > 0 ? depth : 0
+    const safeClearance = Number.isFinite(clearance) ? clearance : 20
+    const safeVolume = Number.isFinite(volume) && volume > 0 ? Math.min(4, volume) : 0
+    const target = safeDepth > 0 && safeVolume > 0 ? depthRamp(safeDepth, 0, .5) * safeVolume : 0
     const ventProx = target > 0 ? clampUnit(extras?.ventProximity) : 0
     const seaCave = target > 0 ? clampUnit(extras?.seaCaveEnclosure) : 0
     if (target === 0 && this.gain === 0 && this.lastVent <= 0 && this.lastCave <= 0 && !this.ventSource && !this.caveSource) {
@@ -181,9 +184,9 @@ export class UnderwaterAmbience {
     }
     if (!target) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; this.bubbleAt = 0; this.shimmerAt = 0; return }
     if (this.last >= 0 && now - this.last < .08) return
-    const descent = this.last < 0 ? 0 : (depth - this.depth) / (now - this.last)
-    const layer = underwaterLayers(depth, clearance, descent, true, this.layerScratch, extras?.marine === true)
-    this.depth = depth
+    const descent = this.last < 0 ? 0 : (safeDepth - this.depth) / (now - this.last)
+    const layer = underwaterLayers(safeDepth, safeClearance, descent, true, this.layerScratch, extras?.marine === true)
+    this.depth = safeDepth
     this.last = now
     if (layer.shrimp && now >= this.shrimpAt) {
       this.note('shrimp', 1800 + this.random() * 2400, .012, .12 * layer.shrimp, now)
@@ -273,7 +276,8 @@ export class UnderwaterAmbience {
     }
     envelope.gain.setValueAtTime(0, t)
     const attack = kind === 'crystal' ? duration * .24 : duration * .17
-    envelope.gain.linearRampToValueAtTime(gain, t + attack)
+    const peakGain = Math.max(1e-5, Number.isFinite(gain) ? gain : 0)
+    envelope.gain.linearRampToValueAtTime(peakGain, t + attack)
     envelope.gain.exponentialRampToValueAtTime(.000001, t + duration)
     envelope.gain.linearRampToValueAtTime(0, t + duration + .002)
     const cleanup = () => {

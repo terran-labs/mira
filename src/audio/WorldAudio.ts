@@ -1,3 +1,4 @@
+import { nearestImage } from '../../shared/wrap'
 import type { Terrain } from '../world/Terrain'
 import { alpineAscentActive } from '../world/terrain/alpineValley'
 import type { TerrainData } from '../world/terrain/generate'
@@ -94,8 +95,9 @@ export function sampleAlpineAscentAmbience(
 
 export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number}):number {
   if(terrain.hasLava&&!terrain.hasLava())return 0
-  let near=0
   const px=p.x,py=p.y,pz=p.z
+  if(!Number.isFinite(px)||!Number.isFinite(py)||!Number.isFinite(pz))return 0
+  let near=0
   // Sparse rings find nearby rivers and coastlines without scanning the terrain mesh.
   // Radii increase monotonically, so stop checking outer rings once a closer hit beats them.
   const liquidKindAt=terrain.liquidKindAt
@@ -121,13 +123,17 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
   }
   const vents=terrain.vents?.()
   if(vents&&near<1){
+    const size=terrain.data?.size??terrain.size??0
     const maxVentD=(1-near)*70
     let bestVentD2=maxVentD*maxVentD
     for(let i=0,n=vents.length;i<n;i++){
-      const v=vents[i],dx=v.x-px
+      const v=vents[i]
+      const vx=size>0?nearestImage(v.x,px,size):v.x
+      const dx=vx-px
       const dx2=dx*dx
       if(dx2>=bestVentD2)continue
-      const dz=v.z-pz,h2=dx2+dz*dz
+      const vz=size>0?nearestImage(v.z,pz,size):v.z
+      const dz=vz-pz,h2=dx2+dz*dz
       if(h2>=bestVentD2)continue
       const dy=v.y-py,d2=h2+dy*dy
       if(d2<bestVentD2)bestVentD2=d2

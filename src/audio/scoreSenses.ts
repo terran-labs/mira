@@ -1,3 +1,5 @@
+import { nearestImage } from '../../shared/wrap'
+
 /**
  * What the adaptive score hears of the world around the player, beyond the player's own
  * motion: the other vehicles nearby (a "convoy") and the shape of the ground ahead (its
@@ -27,19 +29,23 @@ export const RELIEF_STEP = 10
  */
 const byDistance = (a: ConvoyVoice, b: ConvoyVoice) => a.distance - b.distance
 
-export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Point, forward: Point, up: Point, others: readonly T[], where: (other: T) => Point, memory: WeakMap<T, number>, seconds: number): ConvoyVoice[] {
+export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Point, forward: Point, up: Point, others: readonly T[], where: (other: T) => Point, memory: WeakMap<T, number>, seconds: number, worldSize = 0): ConvoyVoice[] {
   const n = others.length
-  if (n === 0) { out.length = 0; return out }
+  if (n === 0 || !Number.isFinite(listener.x) || !Number.isFinite(listener.y) || !Number.isFinite(listener.z)) { out.length = 0; return out }
   // right = forward x up
   let rx = forward.y * up.z - forward.z * up.y, ry = forward.z * up.x - forward.x * up.z, rz = forward.x * up.y - forward.y * up.x
   const rlSq = rx * rx + ry * ry + rz * rz
-  if (rlSq > 0) { const invRl = 1 / Math.sqrt(rlSq); rx *= invRl; ry *= invRl; rz *= invRl }
+  if (rlSq > 0 && Number.isFinite(rlSq)) { const invRl = 1 / Math.sqrt(rlSq); rx *= invRl; ry *= invRl; rz *= invRl }
+  else { rx = 0; ry = 0; rz = 0 }
   const lx = listener.x, ly = listener.y, lz = listener.z
-  const invSec = seconds > 0 ? 1 / seconds : 0
+  const invSec = Number.isFinite(seconds) && seconds > 0 ? 1 / seconds : 0
   let count = 0
   for (let i = 0; i < n; i++) {
     const other = others[i]
-    const p = where(other), dx = p.x - lx, dy = p.y - ly, dz = p.z - lz
+    const p = where(other)
+    const ox = worldSize > 0 && Number.isFinite(p.x) ? nearestImage(p.x, lx, worldSize) : p.x
+    const oz = worldSize > 0 && Number.isFinite(p.z) ? nearestImage(p.z, lz, worldSize) : p.z
+    const dx = ox - lx, dy = p.y - ly, dz = oz - lz
     const distSq = dx * dx + dy * dy + dz * dz
     if (!Number.isFinite(distSq)) continue
     const distance = Math.sqrt(distSq)
@@ -49,11 +55,12 @@ export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Poin
     voice.distance = distance
     if (distance > 0.001) {
       const rawPan = (dx * rx + dy * ry + dz * rz) / distance
-      voice.pan = rawPan < -1 ? -1 : rawPan > 1 ? 1 : rawPan
+      voice.pan = Number.isFinite(rawPan) ? (rawPan < -1 ? -1 : rawPan > 1 ? 1 : rawPan) : 0
     } else {
       voice.pan = 0
     }
-    voice.closing = before === undefined || invSec === 0 ? 0 : (before - distance) * invSec
+    const rawClosing = before === undefined || invSec === 0 ? 0 : (before - distance) * invSec
+    voice.closing = Number.isFinite(rawClosing) ? rawClosing : 0
     count++
   }
   out.length = count
@@ -67,8 +74,9 @@ export function senseConvoy<T extends object>(out: ConvoyVoice[], listener: Poin
  * undefined when the vehicle is all but still, since then there is no "ahead".
  */
 export function senseRelief(out: number[], from: Point, velocity: Point, heightAt: (x: number, z: number) => number): number[] | undefined {
+  if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(from.z)) return undefined
   const speedSq = velocity.x * velocity.x + velocity.z * velocity.z
-  if (!(speedSq > 1)) return undefined
+  if (!Number.isFinite(speedSq) || !(speedSq > 1)) return undefined
   const scale = RELIEF_STEP / Math.sqrt(speedSq)
   const stepX = velocity.x * scale, stepZ = velocity.z * scale
   let px = from.x, pz = from.z

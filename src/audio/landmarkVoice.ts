@@ -22,10 +22,12 @@
  * Silent when `world.monumentEffect` is 0, outside the game (the
  * lobby), and when the landmark is out of range.
  */
+import { nearestImage } from '../../shared/wrap'
 import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
 import { monumentPhenomena } from '../../shared/previewParams'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
 import { IdlePlug, unit } from './Engine'
+import { clampAudioHz } from './nyquist'
 import { landmarkAnswer, landmarkRange, landmarkVolume } from './params'
 
 /**
@@ -133,10 +135,13 @@ export function landmarkMix(
   enabled: boolean,
   volume: number = landmarkVolume.value, range: number = landmarkRange.value, answer: number = landmarkAnswer.value,
   out: LandmarkMix = { gain: 0, cutoff: 420, shimmer: 0, pan: 0 },
+  worldSize = 0,
 ): LandmarkMix {
   const effect = Number.isFinite(s.effect) ? Math.max(0, Math.min(2, s.effect)) : 0
-  if (!enabled || !s.active || !(effect > 0)) { out.gain = 0; out.cutoff = 420; out.shimmer = 0; out.pan = 0; return out }
-  const dx = s.x - lx, dy = s.y - ly, dz = s.z - lz
+  if (!enabled || !s.active || !(effect > 0) || !Number.isFinite(lx) || !Number.isFinite(ly) || !Number.isFinite(lz)) { out.gain = 0; out.cutoff = 420; out.shimmer = 0; out.pan = 0; return out }
+  const sx = worldSize > 0 && Number.isFinite(s.x) ? nearestImage(s.x, lx, worldSize) : s.x
+  const sz = worldSize > 0 && Number.isFinite(s.z) ? nearestImage(s.z, lz, worldSize) : s.z
+  const dx = sx - lx, dy = s.y - ly, dz = sz - lz
   const dSq = dx * dx + dy * dy + dz * dz
   const r = Math.max(1, Number.isFinite(range) ? range : 360)
   const sw = Math.min(1.5, unit(s.swell) * Math.max(0, Math.min(2, Number.isFinite(answer) ? answer : 0)) * effect)
@@ -264,9 +269,11 @@ export class LandmarkVoice {
    * Once per rendered frame with the shared landmark state, the listener's world position and
    * its rotation, and whether the game is in play (false in the lobby).
    */
-  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number, worldLevel = 1, transmission = 1): LandmarkMix {
+  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number, worldLevel = 1, transmission = 1, worldSize = 0): LandmarkMix {
     if (this.disposed) return this.last
     const now = knownNow ?? this.context.currentTime
+    const safeWorldLevel = Number.isFinite(worldLevel) ? Math.max(0, Math.min(4, worldLevel)) : 0
+    const safeTransmission = Number.isFinite(transmission) ? Math.max(0, Math.min(2, transmission)) : 1
     if (this.thunderLevel && now >= this.thunderUntil) this.disconnectThunder()
     const visit = sanctuaryVisit
     const phenomena = monumentPhenomena.value
@@ -284,18 +291,18 @@ export class LandmarkVoice {
     this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
-    const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
+    const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last, worldSize)
     const strike = Boolean(enabled && phenomena && visit.effect === 3 && visit.elapsed < 0.5)
     if (strike && !this.striking && this.thunder) {
       if (!this.thunderLevel) {
         this.thunderLevel = this.context.createGain()
         this.thunder.connect(this.thunderLevel).connect(this.pan)
       }
-      this.thunderLevel.gain.value = this.lastThunderLevel = worldLevel * transmission
+      this.thunderLevel.gain.value = this.lastThunderLevel = safeWorldLevel * safeTransmission
       this.thunderUntil = now + 2.45
       scheduleSanctuaryThunder(this.thunder.gain, now)
     }
-    const thunderLevel = enabled ? worldLevel * transmission : 0
+    const thunderLevel = enabled ? safeWorldLevel * safeTransmission : 0
     if (this.thunderLevel && this.lastThunderLevel !== thunderLevel) {
       this.lastThunderLevel = thunderLevel
       this.thunderLevel.gain.setTargetAtTime(thunderLevel, now, .03)
@@ -309,8 +316,10 @@ export class LandmarkVoice {
       mix.gain *= 1 + visit.strength
       mix.shimmer *= 1 + 3 * visit.strength
     }
-    mix.gain *= worldLevel
-    mix.shimmer *= worldLevel
+    mix.gain *= safeWorldLevel
+    mix.shimmer *= safeWorldLevel
+    const cutoffHz = clampAudioHz(this.context, mix.cutoff, 1)
+    mix.cutoff = cutoffHz
     const audible = mix.gain > 1e-4 || this.lastGain > 1e-4 || mix.shimmer > 1e-4 || this.lastShimmer > 1e-4 || this.striking
     this.outputPlug.step(mix.gain + mix.shimmer + (this.striking ? 1 : 0), now)
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
@@ -320,7 +329,7 @@ export class LandmarkVoice {
       this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
     }
     if (audible) {
-      if (!(Math.abs(mix.cutoff - this.lastCutoff) <= 0.5)) { this.lastCutoff = mix.cutoff; this.filter.frequency.setTargetAtTime(mix.cutoff, now, 0.3) }
+      if (!(Math.abs(cutoffHz - this.lastCutoff) <= 0.5)) { this.lastCutoff = cutoffHz; this.filter.frequency.setTargetAtTime(cutoffHz, now, 0.3) }
       if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
     }
     return mix

@@ -604,10 +604,13 @@ export class ScoreSynth {
   /** Overall level of the score, for fading it in and out. */
   setLevel(level: number, seconds = 1.5): void {
     const now = this.context.currentTime
-    if (level > 0 && this.parked) { this.out.connect(this.output); this.parked = false }
-    this.parkAt = level > 0 ? Infinity : now + seconds * 2 + 0.5
+    const safeLevel = Number.isFinite(level) && level > 0 ? level : 0
+    const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+    if (safeLevel > 0 && this.parked) { this.out.connect(this.output); this.parked = false }
+    this.parkAt = safeLevel > 0 ? Infinity : now + safeSeconds * 2 + 0.5
     this.out.gain.cancelScheduledValues(now)
-    this.out.gain.setTargetAtTime(level, now, seconds / 3)
+    if (safeSeconds <= 0) this.out.gain.setValueAtTime(safeLevel, now)
+    else this.out.gain.setTargetAtTime(safeLevel, now, Math.max(0.001, safeSeconds / 3))
   }
 
   private readonly lvlTargets = new Float64Array(42).fill(NaN)
@@ -802,7 +805,7 @@ export class ScoreSynth {
       // A turn to a dark mode lands with low brass as well as the sub drop.
       if (!this.themedWorld && step.impact && (ch.mode === 'phrygian' || ch.mode === 'harmonic')) this.braam(t)
       // Echoes fall on dotted eighths. Retimed only here so a tempo drift never warbles them.
-      const delayTarget = Math.min(1.4, duration * 3)
+      const delayTarget = Math.max(0.01, Math.min(1.4, Number.isFinite(duration) ? duration * 3 : 0.375))
       for (let i = 0; i < this.delays.length; i++) this.delays[i].delayTime.setTargetAtTime(delayTarget, t, 0.2)
     }
     // If the worklet is still loading, play the hook on the existing sequencer. Both tiers
@@ -815,9 +818,9 @@ export class ScoreSynth {
       const gate = pluckFallback ? Math.min(0.2, duration * arp.steps) : duration * arp.steps
       const soft = arp.articulation === 'soft' || arp.articulation === 'echo'
       const cutoff = this.themedWorld ? (soft ? 1150 : 1850) : 2600
-      for (let i = 0; i < this.arpOscs.length; i++) this.arpOscs[i].frequency.setValueAtTime(hz, at)
-      this.arpFilter.frequency.setValueAtTime(350 + this.brightness * cutoff * arp.velocity, at)
-      this.arpFilter.frequency.setTargetAtTime(180 + this.brightness * 500, at, 0.12)
+      for (let i = 0; i < this.arpOscs.length; i++) this.arpOscs[i].frequency.setValueAtTime(clampAudioHz(this.context, hz, 1), at)
+      this.arpFilter.frequency.setValueAtTime(clampAudioHz(this.context, 350 + this.brightness * cutoff * arp.velocity, 1), at)
+      this.arpFilter.frequency.setTargetAtTime(clampAudioHz(this.context, 180 + this.brightness * 500, 1), at, 0.12)
       const attack = arp.articulation === 'swell' ? Math.min(0.09, gate * 0.3) : this.themedWorld ? 0.012 : 0.005
       if (this.themedWorld) this.arpVca.gain.cancelScheduledValues(at)
       this.arpVca.gain.setTargetAtTime(0.5 * arp.velocity, at, attack)
@@ -884,7 +887,7 @@ export class ScoreSynth {
       for (let i = 0; i < this.bellPartials.length; i++) {
         const part = this.bellPartials[i]
         const warm = this.themedWorld && part.ratio > 1.5 ? (part.ratio > 2.1 ? 0.12 : 0.34) : 1
-        part.osc.frequency.setValueAtTime(hz * part.ratio, at)
+        part.osc.frequency.setValueAtTime(clampAudioHz(this.context, hz * part.ratio, 1), at)
         part.vca.gain.setTargetAtTime(part.level * bellGain * warm, at, this.themedWorld ? 0.018 : 0.002)
         part.vca.gain.setTargetAtTime(0, at + (this.themedWorld ? 0.055 : 0.01), part.ring * 0.45)
       }
@@ -898,7 +901,8 @@ export class ScoreSynth {
     }
     if (step.beep && old > 0) {
       this.beepPlug.wake(t + duration * 1.2 + 0.2)
-      this.beep.frequency.setValueAtTime(midiHz(step.beep) * this.doppler, t)
+      const dop = Number.isFinite(this.doppler) && this.doppler > 0 ? this.doppler : 1
+      this.beep.frequency.setValueAtTime(clampAudioHz(this.context, midiHz(step.beep) * dop, 1), t)
       this.beepVca.gain.setTargetAtTime(0.1, t, 0.004); this.beepVca.gain.setTargetAtTime(0, t + duration * 1.2, 0.008)
     }
     const drumsAudible = !this.themedWorld || this.lvlTargets[23] > 0
@@ -954,8 +958,8 @@ export class ScoreSynth {
       const hz = this.chordHz[voice]
       const oscs = this.padOscs[voice]
       for (let oi = 0; oi < oscs.length; oi++) oscs[oi].frequency.setTargetAtTime(hz, time, glide)
-      this.organOscs[voice].frequency.setTargetAtTime(hz, time, glide)
-      this.haloOscs[voice]?.frequency.setTargetAtTime(hz * 4, time, glide)
+      this.organOscs[voice].frequency.setTargetAtTime(clampAudioHz(this.context, hz, 1), time, glide)
+      this.haloOscs[voice]?.frequency.setTargetAtTime(clampAudioHz(this.context, hz * 4, 1), time, glide)
     }
   }
 
@@ -994,7 +998,7 @@ export class ScoreSynth {
       const entry = rise[n]
       const place = (n + this.risePhase) * invLen
       // A partial that wraps from the top to the bottom is silent at both ends, so it can jump.
-      entry.osc.frequency.setTargetAtTime(freq, now, place < 0.02 ? 0.001 : 0.05)
+      entry.osc.frequency.setTargetAtTime(clampAudioHz(this.context, freq, 1), now, place < 0.02 ? 0.001 : 0.05)
       const s = Math.sin(Math.PI * place)
       entry.vca.gain.setTargetAtTime(0.5 * s * s, now, 0.05)
     }
@@ -1005,17 +1009,25 @@ export class ScoreSynth {
    * handful of quick rising chirps. `place` is -1..1 across the stereo field.
    */
   whistler(time: number, from: number, to: number, seconds: number, place: number, level = 1): void {
-    this.weatherPlug.wake(time + seconds * 2.5 + 0.2)
-    this.sweepPan.pan.setValueAtTime(place, time)
-    this.sweep.frequency.setValueAtTime(from, time); this.sweep.frequency.exponentialRampToValueAtTime(to, time + seconds)
-    this.sweepVca.gain.setTargetAtTime(0.4 * level, time, seconds * 0.12); this.sweepVca.gain.setTargetAtTime(0, time + seconds * 0.6, seconds * 0.15)
+    const dur = Number.isFinite(seconds) && seconds > 0.05 ? seconds : 0.05
+    const pan = Number.isFinite(place) ? Math.max(-1, Math.min(1, place)) : 0
+    const lvl = Number.isFinite(level) && level >= 0 ? level : 0
+    this.weatherPlug.wake(time + dur * 2.5 + 0.2)
+    this.sweepPan.pan.setValueAtTime(pan, time)
+    this.sweep.frequency.setValueAtTime(clampAudioHz(this.context, from, 1), time)
+    this.sweep.frequency.exponentialRampToValueAtTime(clampAudioHz(this.context, to, 1), time + dur)
+    this.sweepVca.gain.setTargetAtTime(0.4 * lvl, time, dur * 0.12); this.sweepVca.gain.setTargetAtTime(0, time + dur * 0.6, dur * 0.15)
   }
   chorus(time: number, chirps: number, place: number): void {
-    this.weatherPlug.wake(time + chirps * 0.19 + 0.6)
-    for (let n = 0; n < chirps; n++) {
+    const count = Number.isFinite(chirps) && chirps > 0 ? Math.min(12, Math.floor(chirps)) : 0
+    if (!count) return
+    const pan = Number.isFinite(place) ? Math.max(-1, Math.min(1, place)) : 0
+    this.weatherPlug.wake(time + count * 0.19 + 0.6)
+    for (let n = 0; n < count; n++) {
       const at = time + n * 0.19, from = 1400 + 300 * (n % 3)
-      this.sweepPan.pan.setValueAtTime(place, at)
-      this.sweep.frequency.setValueAtTime(from, at); this.sweep.frequency.exponentialRampToValueAtTime(from * 2.1, at + 0.14)
+      this.sweepPan.pan.setValueAtTime(pan, at)
+      this.sweep.frequency.setValueAtTime(clampAudioHz(this.context, from, 1), at)
+      this.sweep.frequency.exponentialRampToValueAtTime(clampAudioHz(this.context, from * 2.1, 1), at + 0.14)
       this.sweepVca.gain.setTargetAtTime(0.28, at, 0.015); this.sweepVca.gain.setTargetAtTime(0, at + 0.09, 0.02)
     }
   }
@@ -1053,9 +1065,11 @@ export class ScoreSynth {
    * Built per note and released when it ends; the lobby asks for one every few seconds.
    */
   private glass(hz: number, t: number, velocity: number, seconds: number): void {
-    if (this.disposed) return
-    const c = this.context, vca = c.createGain(), attack = 1.2, end = t + attack + seconds * 1.5
-    vca.gain.setValueAtTime(0, t); vca.gain.linearRampToValueAtTime(0.32 * velocity, t + attack); vca.gain.setTargetAtTime(0, t + attack, seconds / 4)
+    if (this.disposed || !Number.isFinite(hz) || hz <= 0) return
+    const dur = Number.isFinite(seconds) && seconds > 0.05 ? seconds : 0.05
+    const vel = unit(velocity)
+    const c = this.context, vca = c.createGain(), attack = 1.2, end = t + attack + dur * 1.5
+    vca.gain.setValueAtTime(0, t); vca.gain.linearRampToValueAtTime(0.32 * vel, t + attack); vca.gain.setTargetAtTime(0, t + attack, dur / 4)
     vca.connect(this.glassBus)
     const partials = GLASS_PARTIALS
     const oscs: OscillatorNode[] = [], gains: GainNode[] = []
