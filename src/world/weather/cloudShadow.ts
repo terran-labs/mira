@@ -234,8 +234,30 @@ export interface CloudShadowFrame extends CloudShadowState {
   weatherTexture: DataTexture | null
 }
 
+/** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
+export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
+  if (!weatherNode) return
+  const next = weatherTexture ?? neutralWeatherTexture()
+  if (weatherNode.value !== next) weatherNode.value = next
+}
+
+/** Zero cloud-shadow strength and release any world weather texture back to the neutral stand-in. */
+export function resetCloudShadow(): void {
+  u.strength.value = 0
+  syncCloudShadowTexture(null)
+}
+
+/** Currently bound weather map texture on the shared cloud-shadow node (for tests). */
+export function cloudShadowWeatherTexture(): DataTexture | null {
+  return (weatherNode?.value as DataTexture | null) ?? null
+}
+
 /** Per frame, from Environment: the numbers the shade reads. No allocation. */
 export function updateCloudShadow(f: CloudShadowFrame): void {
+  // Always keep the bound weather texture live even when strength is 0 (night, airless world,
+  // disabled shadows, or 128 -> 256 weatherMap swap) so WebGPU bind groups never reference a
+  // deferred-disposed DataTexture.
+  syncCloudShadowTexture(f.weatherTexture)
   const strength = cloudShadowStrength(f)
   u.strength.value = strength
   if (!(strength > 0)) return
@@ -260,7 +282,6 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
     f.cover * 1.8 * weatherAmount,
     weatherAmount * LIFT_COVER * Math.min(f.planetCover, 1),
   )
-  if (weatherNode) weatherNode.value = f.weatherTexture ?? neutralWeatherTexture()
   const atlas = bakedCloudAtlas()
   if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
 }

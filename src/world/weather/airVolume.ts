@@ -98,6 +98,7 @@ export class AirVolume {
   private filledCameraOfFrame: THREE.Camera | null = null
   private readonly filledView = new THREE.Matrix4()
   private readonly filledProjection = new THREE.Matrix4()
+  private disposed = false
   /** Fills so far, for tools and the frame cost report. */
   fills = 0
 
@@ -169,7 +170,7 @@ export class AirVolume {
 
   /** Fill the atlas for `camera`, once per frame and camera; called by the readers' trigger node. */
   fill(renderer: THREE.WebGPURenderer | null, camera: THREE.Camera | null, frame: number, force = false): void {
-    if (!renderer || !camera) return
+    if (this.disposed || !renderer || !camera) return
     if (!force && frame === this.filledFrame && camera === this.filledCamera
       && this.filledView.equals(camera.matrixWorldInverse) && sameProjection(this.filledProjection, camera.projectionMatrix)) return
     this.filledFrame = frame; this.filledCamera = camera
@@ -214,6 +215,18 @@ export class AirVolume {
     transmit.assign(mix(vec3(1), thr, nearShare))
     return { transmit, inscatter }
   }
+
+  /** Dispose GPU render target, quad mesh, and material, and release module-level references. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.filledCamera = null
+    this.filledCameraOfFrame = null
+    this.target.dispose()
+    this.material.dispose()
+    this.quad.dispose()
+    if (airVolumeStats.volume === this) airVolumeStats.volume = null
+  }
 }
 
 /** ?airVolume=0, read once at start: the switch takes effect after a reload (fieldSwitches.ts). */
@@ -226,4 +239,12 @@ export function airVolumeOf(layers: FogLayers): AirVolume | null {
   let volume = volumes.get(layers)
   if (!volume) { volume = new AirVolume(layers); volumes.set(layers, volume); airVolumeStats.volume = volume }
   return volume
+}
+
+/** Dispose and detach any air volume created for `layers` (called when Environment tears down). */
+export function disposeAirVolume(layers: FogLayers): void {
+  const volume = volumes.get(layers)
+  if (!volume) return
+  volumes.delete(layers)
+  volume.dispose()
 }
