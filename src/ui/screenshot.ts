@@ -138,7 +138,8 @@ export function shotDeliveryMessage(outcome: ShotOutcome, copied: boolean): stri
 export function shareableShot(blob: Blob, name: string): File | null {
   if (typeof File === 'undefined' || typeof navigator.share !== 'function') return null
   const file = new File([blob], name, { type: 'image/png' })
-  return navigator.canShare?.({ files: [file] }) ? file : null
+  try { return navigator.canShare?.({ files: [file] }) ? file : null }
+  catch { return null }
 }
 
 /**
