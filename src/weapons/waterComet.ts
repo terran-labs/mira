@@ -66,10 +66,12 @@ export class WaterComet {
   }
 
   setSize(mesh: WaterCometMesh, size: number, tail: number): void {
+    const safeSize = Number.isFinite(size) ? Math.max(1e-3, size) : 1e-3
+    const safeTail = Number.isFinite(tail) ? Math.max(1e-3, tail) : safeSize
     // Keep the nose rounded from launch, when only a short tail has formed.
-    const capY = Math.max(PROFILE_CAP, 0.85 * PROFILE_RADIUS * size / tail)
+    const capY = Math.max(PROFILE_CAP, 0.85 * PROFILE_RADIUS * safeSize / safeTail)
     mesh.userData.cometCapStretch = capY / PROFILE_CAP
-    mesh.scale.set(size, tail, size)
+    mesh.scale.set(safeSize, safeTail, safeSize)
     mesh.boundingSphere.center.set(0, (capY - 1) * 0.5, 0)
     mesh.boundingSphere.radius = Math.hypot(PROFILE_RADIUS, (capY + 1) * 0.5)
   }

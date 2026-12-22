@@ -33,9 +33,11 @@ export interface CordTuning {
 
 /** Reduced mass of two ends. Pass Infinity for an anchor. */
 export function reducedMass(a: number, b: number): number {
-  if (!Number.isFinite(b)) return a
+  if (Number.isNaN(a) || Number.isNaN(b) || a <= 0 || b <= 0) return 0
+  if (!Number.isFinite(b)) return Number.isFinite(a) ? a : 0
   if (!Number.isFinite(a)) return b
-  return (a * b) / (a + b)
+  const sum = a + b
+  return sum > 0 ? (a * b) / sum : 0
 }
 
 /**
@@ -48,6 +50,8 @@ export function reducedMass(a: number, b: number): number {
  * @param mass   reduced mass of the pair, kg
  */
 export function cordPull(length: number, rest: number, rate: number, mass: number, t: CordTuning): number {
+  if (!Number.isFinite(length) || !Number.isFinite(rest) || !Number.isFinite(rate) || !Number.isFinite(mass) || !(mass > 0)) return 0
+  if (!Number.isFinite(t.omega) || !Number.isFinite(t.zeta) || !Number.isFinite(t.maxAccel) || !(t.maxAccel > 0)) return 0
   const stretch = length - rest
   if (stretch <= 0) return 0
   // The spring alone is capped; damping keeps half a cap of headroom above it, so a cord
@@ -65,19 +69,21 @@ export function cordPull(length: number, rest: number, rate: number, mass: numbe
  * the parabola of the same arc length, close enough to a catenary for drawing.
  */
 export function cordSag(span: number, rest: number): number {
-  if (rest <= span) return 0
+  if (!Number.isFinite(span) || !Number.isFinite(rest) || span <= 0 || rest <= span) return 0
   return Math.sqrt(0.375 * span * (rest - span))
 }
 
 /** Tension as a 0 to 1 glow: 0 slack, 1 at the cap. */
 export function cordGlow(pull: number, mass: number, t: CordTuning): number {
-  if (!(mass > 0) || !(t.maxAccel > 0)) return 0
+  if (!Number.isFinite(pull) || !(pull > 0) || !Number.isFinite(mass) || !(mass > 0) || !Number.isFinite(t.maxAccel) || !(t.maxAccel > 0)) return 0
   const g = pull / (mass * t.maxAccel)
   return g < 1 ? g : 1
 }
 
 /** Where a late-seen end is now, to first order: position plus velocity times its lag. */
 export function predict(p: number, v: number, lag: number): number {
+  if (!Number.isFinite(p)) return 0
+  if (!Number.isFinite(v) || !Number.isFinite(lag)) return p
   const clamped = lag <= 0 ? 0 : lag >= 0.5 ? 0.5 : lag
   return p + v * clamped
 }
@@ -90,7 +96,7 @@ export interface QuatLike { x: number; y: number; z: number; w: number }
  * Falls back to `center` when the ball has zero radius or the target coincides with the centre.
  */
 export function zorbShellPoint<T extends Vec3Like>(center: Vec3Like, target: Vec3Like, radius: number, out: T): T {
-  if (!(radius > 0)) {
+  if (!Number.isFinite(radius) || !(radius > 0)) {
     out.x = center.x; out.y = center.y; out.z = center.z
     return out
   }
@@ -98,7 +104,7 @@ export function zorbShellPoint<T extends Vec3Like>(center: Vec3Like, target: Vec
   const dy = target.y - center.y
   const dz = target.z - center.z
   const lenSq = dx * dx + dy * dy + dz * dz
-  if (lenSq < 1e-8) {
+  if (!Number.isFinite(lenSq) || lenSq < 1e-8) {
     out.x = center.x; out.y = center.y; out.z = center.z
     return out
   }
@@ -159,7 +165,9 @@ export function stepZorbMaglev(
   out: Vec3Like,
 ): boolean {
   out.x = 0; out.y = 0; out.z = 0
-  if (!(dt > 0) || !(tuning.kp > 0)) return false
+  if (!Number.isFinite(dt) || !(dt > 0) || !Number.isFinite(tuning.kp) || !(tuning.kp > 0)) return false
+  if (!Number.isFinite(v.x + v.y + v.z + w.x + w.y + w.z + q.x + q.y + q.z + q.w)) return false
+  if (!Number.isFinite(gravity) || !Number.isFinite(contact)) return false
 
   let rawAx = 0
   let rawAz = 0

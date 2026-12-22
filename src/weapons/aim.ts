@@ -59,8 +59,13 @@ export function beamAimDirection(game: Game, body: RAPIER.RigidBody): [number, n
 /** Cast from `from` along unit `dir`, ignoring `skip`, water and lava surfaces, and sensors. */
 export function castAim(game: Game, from: THREE.Vector3, dir: THREE.Vector3, range: number, skip?: RAPIER.RigidBody):
   { point: THREE.Vector3; normal: THREE.Vector3; handle: number | null; toi: number } | null {
+  if (!Number.isFinite(range) || !(range > 0)) return null
+  if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(from.z)) return null
+  const dirLenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z
+  if (!Number.isFinite(dirLenSq) || !(dirLenSq > 1e-12)) return null
+  const invLen = Math.abs(dirLenSq - 1) > 1e-4 ? 1 / Math.sqrt(dirLenSq) : 1
   _rayOrigin.x = from.x; _rayOrigin.y = from.y; _rayOrigin.z = from.z
-  _rayDir.x = dir.x; _rayDir.y = dir.y; _rayDir.z = dir.z
+  _rayDir.x = dir.x * invLen; _rayDir.y = dir.y * invLen; _rayDir.z = dir.z * invLen
   ray.origin = _rayOrigin
   ray.dir = _rayDir
   const hit = game.world.castRayAndGetNormal(

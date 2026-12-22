@@ -409,8 +409,12 @@ export class SparkBatch {
 
   /** One spark, born now or `delay` seconds from now (a firework's later stages). */
   emit(at: { x: number; y: number; z: number }, velocity: { x: number; y: number; z: number }, spec: SparkSpec, color: T.Color, delay = 0): void {
+    if (!Number.isFinite(at.x + at.y + at.z) || !Number.isFinite(velocity.x + velocity.y + velocity.z)) return
+    if (!Number.isFinite(spec.life) || !(spec.life > 0) || !Number.isFinite(spec.width) || !Number.isFinite(spec.drag)) return
+    if (!Number.isFinite(spec.gravity) || !Number.isFinite(spec.streak) || !Number.isFinite(spec.normal.x + spec.normal.y + spec.normal.z + spec.bounce)) return
+    const safeDelay = Number.isFinite(delay) && delay > 0 ? delay : 0
     const i = this.next; const next = i + 1; this.next = next >= this.capacity ? 0 : next; this.emitted++
-    const birth = this.clock.value + Math.max(0, delay)
+    const birth = this.clock.value + safeDelay
     const expiry = birth + spec.life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
     this.mesh.geometry.instanceCount = Math.min(this.emitted, this.capacity)

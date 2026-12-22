@@ -261,7 +261,7 @@ export class PesterCloud {
   }
 
   free(slot: number): void {
-    if (slot < 0) return
+    if (slot < 0 || slot >= CLOUD_ORBS) return
     if (this.used[slot]) { this.used[slot] = false; this.activeCount-- }
     this.centre[slot * 4 + 3] = 0
     const lc = this.lightCentre.array as Float32Array
@@ -273,10 +273,16 @@ export class PesterCloud {
    * to 1 (about to catch it) and `scatter` from 0 to 1 as it ends.
    */
   set(slot: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, energy: number, scatter: number): void {
-    if (slot < 0) return
+    if (slot < 0 || slot >= CLOUD_ORBS) return
+    if (!Number.isFinite(x + y + z)) return
     const i = slot * 4
-    this.centre[i] = x; this.centre[i + 1] = y; this.centre[i + 2] = z; this.centre[i + 3] = Math.max(1e-3, energy)
-    this.motion[i] = vx; this.motion[i + 1] = vy; this.motion[i + 2] = vz; this.motion[i + 3] = Math.min(1, Math.max(0, scatter))
+    const safeE = Number.isFinite(energy) ? Math.max(1e-3, energy) : 1e-3
+    const safeS = Number.isFinite(scatter) ? Math.min(1, Math.max(0, scatter)) : 0
+    this.centre[i] = x; this.centre[i + 1] = y; this.centre[i + 2] = z; this.centre[i + 3] = safeE
+    this.motion[i] = Number.isFinite(vx) ? vx : 0
+    this.motion[i + 1] = Number.isFinite(vy) ? vy : 0
+    this.motion[i + 2] = Number.isFinite(vz) ? vz : 0
+    this.motion[i + 3] = safeS
   }
 
   /**

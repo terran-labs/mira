@@ -16,6 +16,7 @@ import { params } from '../../../shared/params'
 import type { PortalWire } from '../../../shared/protocol'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
+import { retire } from '../../core/retire'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { DISTURBANCE_LASER, emitDisturbance } from '../../world/disturbance'
 import type { Terrain } from '../../world/Terrain'
@@ -329,6 +330,7 @@ export class PortalGun implements System {
 
   /** Apply a portal message relayed from the room server (for any player, or welcome replay). */
   applyRemote(from: number, wire: PortalWire): void {
+    if (!Number.isFinite(from)) return
     if (!portalAllowed.value && wire.slot !== 'clear') return
     if (wire.slot === 'clear') {
       this.forgetOwner(from)
@@ -338,6 +340,12 @@ export class PortalGun implements System {
     if (!isFiniteVec3(wire.p) || !isFiniteVec3(wire.n) || !isFiniteVec3(wire.up)) return
     const canonical = this.canonicalizePose({ p: wire.p, n: wire.n, up: wire.up })
     if (!canonical) return
+    if (!this.pairs.has(from) && this.pairs.size >= 32) {
+      const self = this.hooks.self()
+      for (const owner of this.pairs.keys()) {
+        if (owner !== self) { this.forgetOwner(owner); break }
+      }
+    }
     this.setPortal(from, wire.slot, canonical, false)
   }
 
@@ -451,12 +459,13 @@ export class PortalGun implements System {
 
   update(dt: number): void {
     // Pause-freeze safe (#796): never advance portal vortex shader time when dt <= 0.
-    if (dt > 0) {
-      this.uTime.value += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    if (safeDt > 0) {
+      this.uTime.value += safeDt
       this.sparks.clock.value = this.game.time
       for (const pair of this.pairs.values()) {
-        if (pair.a) pair.a.age = Math.min(1, pair.a.age + dt / 0.22)
-        if (pair.b) pair.b.age = Math.min(1, pair.b.age + dt / 0.22)
+        if (pair.a) pair.a.age = Math.min(1, pair.a.age + safeDt / 0.22)
+        if (pair.b) pair.b.age = Math.min(1, pair.b.age + safeDt / 0.22)
       }
     }
     this.sparks.flush()
@@ -475,6 +484,8 @@ export class PortalGun implements System {
     this.clearAll()
     unregisterAcrossWater(this.warmMeshA)
     unregisterAcrossWater(this.warmMeshB)
+    this.warmMeshA.removeFromParent()
+    this.warmMeshB.removeFromParent()
     this.warmMeshA.dispose()
     this.warmMeshB.dispose()
     this.sparks.dispose()
@@ -482,6 +493,7 @@ export class PortalGun implements System {
     this.warmRigA.material.dispose()
     this.warmRigB.material.dispose()
     this.root.removeFromParent()
+    retire(this.root)
   }
 
   private performTransit(
@@ -602,7 +614,7 @@ export class PortalGun implements System {
     }
     unregisterAcrossWater(portal.mesh)
     portal.mesh.removeFromParent()
-    portal.mesh.dispose()
+    retire(portal.mesh)
     portal.rig.material.dispose()
   }
 

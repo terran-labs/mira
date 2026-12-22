@@ -27,6 +27,7 @@ import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
+import { retire } from '../../core/retire'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { aimFrom, type GearControl } from '../aim'
 import { sharedLook } from '../warm'
@@ -358,7 +359,9 @@ export class CordView {
   }
 
   dispose(): void {
+    this.group.removeFromParent()
     for (const { geo } of this.layers) geo.dispose()
+    retire(this.group)
   }
 }
 
@@ -789,15 +792,16 @@ export class Bungee implements System {
       if (this.cords.size) for (const id of [...this.cords.keys()]) this.remove(id)
       return
     }
-    this.controls(dt)
-    if (this.cords.size) {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    this.controls(safeDt)
+    if (this.cords.size && safeDt > 0) {
       const snap = this.cordScratch
       snap.length = 0
       for (const c of this.cords.values()) snap.push(c)
       for (let i = 0; i < snap.length; i++) {
         const c = snap[i]
-        if (c.hook) this.flyHook(c, dt)
-        else this.pullCord(c, dt)
+        if (c.hook) this.flyHook(c, safeDt)
+        else this.pullCord(c, safeDt)
       }
       snap.length = 0
     }
@@ -808,7 +812,8 @@ export class Bungee implements System {
   private alpha = 1
 
   update(dt: number, alpha = 1): void {
-    this.alpha = alpha
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    this.alpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
     const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine
     if (this.cords.size === 0 && this.loose.length === 0 && !needReticle) {
       if (this.wasDrawing) {
@@ -823,9 +828,9 @@ export class Bungee implements System {
     const camPos = this.look.begin(this.game.camera, this.game.time)
     if (this.cords.size) {
       const t = this.tuning()
-      for (const c of this.cords.values()) this.drawCord(c, dt, camPos, t)
+      for (const c of this.cords.values()) this.drawCord(c, safeDt, camPos, t)
     }
-    if (this.loose.length) this.drawLoose(dt)
+    if (this.loose.length) this.drawLoose(safeDt)
     this.drawReticle(camPos)
     this.look.flush()
   }

@@ -232,7 +232,12 @@ export class ScorchMarks {
 
   /** A scorch at `at`, lying on unit `normal`, `size` m across, lasting `life` s, glowing `glow`. */
   emit(at: T.Vector3, normal: T.Vector3, size: number, life: number, glow: T.Color, darkness: number, seed: number): void {
-    if (this.limit <= 0 || !(life > 0)) return
+    if (this.limit <= 0 || !Number.isFinite(life) || !(life > 0) || !Number.isFinite(size) || !(size > 0)) return
+    if (!Number.isFinite(at.x + at.y + at.z) || !Number.isFinite(darkness) || !Number.isFinite(seed)) return
+    const nLenSq = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z
+    if (!Number.isFinite(nLenSq) || nLenSq < 1e-8) return
+    const invN = Math.abs(nLenSq - 1) > 1e-4 ? 1 / Math.sqrt(nLenSq) : 1
+    const nx = normal.x * invN, ny = normal.y * invN, nz = normal.z * invN
     const cap = Math.min(this.limit, SCORCH_CAPACITY)
     // Reclaim expired pool slots so a new burst draws only active instances instead of a stale full pool.
     if (this.used > 0 && this.clock.value > this.maxExpiry) {
@@ -245,8 +250,9 @@ export class ScorchMarks {
     const liveCount = Math.min(this.used, cap)
     this.mesh.count = liveCount; this.beyond.count = liveCount
     if (!this.mesh.visible) this.mesh.visible = true
-    this.place.position.copy(at).addScaledVector(normal, 0.04)
-    this.place.quaternion.setFromUnitVectors(UP, normal).multiply(this.turn.setFromAxisAngle(UP, seed * Math.PI * 2))
+    this.place.position.set(at.x + nx * 0.04, at.y + ny * 0.04, at.z + nz * 0.04)
+    this.place.quaternion.setFromUnitVectors(UP, this.place.up.set(nx, ny, nz)).multiply(this.turn.setFromAxisAngle(UP, seed * Math.PI * 2))
+    this.place.up.set(0, 1, 0)
     this.place.scale.setScalar(size); this.place.updateMatrix()
     this.mesh.setMatrixAt(i, this.place.matrix); markRange(this.mesh.instanceMatrix, i * 16, 16); this.mesh.instanceMatrix.needsUpdate = true
     this.state.setXYZW(i, this.clock.value, life, seed, darkness); markRange(this.state, i * 4, 4); this.state.needsUpdate = true

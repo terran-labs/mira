@@ -101,8 +101,10 @@ export class LooseCord {
 
   /** 1 when made, falling to 0 at the end of its life. */
   get fade(): number {
+    if (!Number.isFinite(this.life) || !(this.life > 0)) return 0
     const x = this.age / this.life
-    if (x >= 1) return 0
+    if (!Number.isFinite(x) || x >= 1) return 0
+    if (x <= 0) return 1
     const rem = 1 - x
     return rem * Math.sqrt(rem)
   }
@@ -120,17 +122,18 @@ export class LooseCord {
    * keeps every point above the surface.
    */
   step(dt: number, ownerEnd: THREE.Vector3 | null, farEnd: THREE.Vector3 | null, ground?: (x: number, z: number) => number): void {
-    if (!(dt > 0)) return
-    this.age += dt
+    if (!Number.isFinite(dt) || !(dt > 0)) return
+    const safeDt = Math.min(dt, 0.25)
+    this.age += safeDt
     const pos = this.pos
     const next = this.next
     const vel = this.vel
     const rest = this.rest
     const n = pos.length - 1
-    const pinA = this.kind !== 'sail' && ownerEnd !== null
-    const pinB = this.kind === 'severed' && farEnd !== null
-    const keep = Math.pow(DRAG, dt)
-    const gravDt = GRAVITY * dt
+    const pinA = this.kind !== 'sail' && ownerEnd !== null && Number.isFinite(ownerEnd.x + ownerEnd.y + ownerEnd.z)
+    const pinB = this.kind === 'severed' && farEnd !== null && Number.isFinite(farEnd.x + farEnd.y + farEnd.z)
+    const keep = Math.pow(DRAG, safeDt)
+    const gravDt = GRAVITY * safeDt
     for (let i = 0; i <= n; i++) {
       const v = vel[i]
       const vx = v.x * keep
@@ -139,14 +142,14 @@ export class LooseCord {
       v.x = vx; v.y = vy; v.z = vz
       const p = pos[i]
       const nx = next[i]
-      nx.x = p.x + vx * dt
-      nx.y = p.y + vy * dt
-      nx.z = p.z + vz * dt
+      nx.x = p.x + vx * safeDt
+      nx.y = p.y + vy * safeDt
+      nx.z = p.z + vz * safeDt
     }
     if (pinA) next[0].copy(ownerEnd!)
     if (pinB) next[n].copy(farEnd!)
     // Reeling in: segment lengths shrink toward nothing, so each piece draws back to its pin.
-    const rawReel = 1 - this.age / (this.life * REEL_SHARE)
+    const rawReel = this.life > 0 ? 1 - this.age / (this.life * REEL_SHARE) : 0
     const reel = this.kind === 'sail' ? 1 : rawReel > 0.02 ? rawReel : 0.02
     const cut = this.cut
     for (let pass = 0; pass < PASSES; pass++) {
@@ -167,12 +170,15 @@ export class LooseCord {
         if (wq) { q.x -= cx; q.y -= cy; q.z -= cz }
       }
     }
-    const invDt = 1 / dt
+    const invDt = 1 / safeDt
     for (let i = 0; i <= n; i++) {
       const p = next[i]
       if (ground) {
-        const floorY = ground(p.x, p.z) + 0.05
-        if (p.y < floorY) p.y = floorY
+        const g = ground(p.x, p.z)
+        if (Number.isFinite(g)) {
+          const floorY = g + 0.05
+          if (p.y < floorY) p.y = floorY
+        }
       }
       const prev = pos[i]
       const v = vel[i]
