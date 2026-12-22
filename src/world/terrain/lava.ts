@@ -501,6 +501,22 @@ function makeCarveScratch(size: number): CarveScratch {
   }
 }
 
+/** Wrap grid index into [0, nMax - 1] so river/basin edits stay continuous across +-size/2 seams. */
+function wrapGridIndex(k: number, nMax: number): number {
+  const m = k % nMax
+  return m < 0 ? m + nMax : m
+}
+
+/** Mirror a height delta written at row 0 / col 0 onto the matching closing seam edge nMax. */
+function mirrorSeamDelta(h: Float32Array, n: number, ix: number, iz: number, delta: number): void {
+  const nMax = n - 1
+  if (ix === 0) h[iz * n + nMax] += delta
+  if (iz === 0) {
+    h[nMax * n + ix] += delta
+    if (ix === 0) h[nMax * n + nMax] += delta
+  }
+}
+
 /** Use the closest cross section once per vertex. Taking the lowest of
  * overlapping segments would undercut the bed before each steep drop. */
 function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: CarveScratch): void {
@@ -522,18 +538,15 @@ function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: Carve
     const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + bank + half) / c)
     const minZRaw = Math.floor(((az < bz ? az : bz) - bank + half) / c)
     const maxZRaw = Math.ceil(((az > bz ? az : bz) + bank + half) / c)
-    const minX = minXRaw > 0 ? minXRaw : 0
-    const maxX = maxXRaw < nMax ? maxXRaw : nMax
-    const minZ = minZRaw > 0 ? minZRaw : 0
-    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
     const dx = bx - ax, dz = bz - az
     const len2 = dx * dx + dz * dz
     const hasLen = len2 > 0
-    for (let iz = minZ; iz <= maxZ; iz++) {
+    for (let iz = minZRaw; iz <= maxZRaw; iz++) {
       const z = -half + iz * c
       const zDot = (z - az) * dz
-      const izRow = iz * n
-      for (let ix = minX; ix <= maxX; ix++) {
+      const izW = iz >= 0 && iz < nMax ? iz : wrapGridIndex(iz, nMax)
+      const izRow = izW * n
+      for (let ix = minXRaw; ix <= maxXRaw; ix++) {
         const x = -half + ix * c
         let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
         t = t < 0 ? 0 : t > 1 ? 1 : t
@@ -541,7 +554,8 @@ function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: Carve
         const pz = az + dz * t - z
         const d2 = px * px + pz * pz
         if (d2 > r2) continue
-        const idx = izRow + ix
+        const ixW = ix >= 0 && ix < nMax ? ix : wrapGridIndex(ix, nMax)
+        const idx = izRow + ixW
         if (d2 >= bestD2[idx]) continue
         const d = Math.sqrt(d2)
         if (d >= bestD[idx]) continue
@@ -565,8 +579,12 @@ function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: Carve
     const surface = a.y + (b.y - a.y) * t
     const bed = surface - RIVER_LAVA_DEPTH
     // Keep the portion submerged in the receiving sea at its natural depth.
-    const floor = surface <= 0 ? Math.min(bed, data.heights[i]) : bed
-    data.heights[i] = floor + smoothstep(floorHalf, bank, distance) * (data.heights[i] - floor)
+    const prevH = data.heights[i]
+    const floor = surface <= 0 ? Math.min(bed, prevH) : bed
+    const nextH = floor + smoothstep(floorHalf, bank, distance) * (prevH - floor)
+    data.heights[i] = nextH
+    const ix = i % n, iz = (i - ix) / n
+    if ((ix === 0 || iz === 0) && nextH !== prevH) mirrorSeamDelta(data.heights, n, ix, iz, nextH - prevH)
     scorch(data, i, distance)
   }
 }
@@ -836,18 +854,15 @@ function carveRiverChannelV2(
     const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + maxReach + half) / cell)
     const minZRaw = Math.floor(((az < bz ? az : bz) - maxReach + half) / cell)
     const maxZRaw = Math.ceil(((az > bz ? az : bz) + maxReach + half) / cell)
-    const minX = minXRaw > 0 ? minXRaw : 0
-    const maxX = maxXRaw < nMax ? maxXRaw : nMax
-    const minZ = minZRaw > 0 ? minZRaw : 0
-    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
     const dx = bx - ax, dz = bz - az
     const len2 = dx * dx + dz * dz
     const hasLen = len2 > 0
-    for (let iz = minZ; iz <= maxZ; iz++) {
+    for (let iz = minZRaw; iz <= maxZRaw; iz++) {
       const z = -half + iz * cell
       const zDot = (z - az) * dz
-      const izRow = iz * n
-      for (let ix = minX; ix <= maxX; ix++) {
+      const izW = iz >= 0 && iz < nMax ? iz : wrapGridIndex(iz, nMax)
+      const izRow = izW * n
+      for (let ix = minXRaw; ix <= maxXRaw; ix++) {
         const x = -half + ix * cell
         let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
         t = t < 0 ? 0 : t > 1 ? 1 : t
@@ -855,7 +870,8 @@ function carveRiverChannelV2(
         const pz = az + dz * t - z
         const d2 = px * px + pz * pz
         if (d2 > r2) continue
-        const idx = izRow + ix
+        const ixW = ix >= 0 && ix < nMax ? ix : wrapGridIndex(ix, nMax)
+        const idx = izRow + ixW
         if (d2 >= bestD2[idx]) continue
         const d = Math.sqrt(d2)
         if (d >= bestD[idx]) continue
@@ -886,6 +902,10 @@ function carveRiverChannelV2(
     const iz = (i - ix) / n
     const vx = -half + ix * cell
     const vz = -half + iz * cell
+    const prevH = h[i]
+    const finishSeam = () => {
+      if ((ix === 0 || iz === 0) && h[i] !== prevH) mirrorSeamDelta(h, n, ix, iz, h[i] - prevH)
+    }
 
     const onRoad = fording ? smoothstep(FORD_HALF + 6, FORD_HALF, data.roadDist[i]) : 0
     const roadProtect = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
@@ -918,7 +938,7 @@ function carveRiverChannelV2(
     }
 
     // 2. Both-side natural bank containment on low cross-sloped flanks.
-    if (d <= localWetHalf - 0.15 || roadProtect <= 0) continue
+    if (d <= localWetHalf - 0.15 || roadProtect <= 0) { finishSeam(); continue }
 
     // Mask bank-raising cleanly to 0 only at free-falling cliff plunges (waterfalls launch >= 0.8),
     // ocean mouths, and receiving still basins.
@@ -946,15 +966,15 @@ function carveRiverChannelV2(
       if (dr < clear + 4) basinMask = Math.min(basinMask, smoothstep(clear, clear + 4, dr))
     }
     const containMask = roadProtect * fallMask * seaMask * tribMask * basinMask
-    if (containMask <= 0) continue
+    if (containMask <= 0) { finishSeam(); continue }
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
     const bankCrest = surface + 1.2 + 0.35 * bankNoise
     const deficit = bankCrest - h[i]
-    if (deficit <= 0) continue
+    if (deficit <= 0) { finishSeam(); continue }
 
     const bankTailOuter = localCrestOuter + Math.min(28, Math.max(12, deficit * 2.2))
-    if (d >= bankTailOuter) continue
+    if (d >= bankTailOuter) { finishSeam(); continue }
 
     let rw: number
     if (d < localWetHalf + 0.9) {
@@ -965,6 +985,7 @@ function carveRiverChannelV2(
       rw = smoothstep(bankTailOuter, localCrestOuter, d)
     }
     h[i] += deficit * rw * containMask
+    finishSeam()
   }
 }
 
@@ -1180,7 +1201,8 @@ export const lavaPass: TerrainPass = {
         const distance = v.radius * (0.55 + roll() * 1.45)
         const x = v.x + dx * distance, z = v.z + dz * distance
         const radius = 11 + roll() * 8
-        if (Math.max(Math.abs(x), Math.abs(z)) + radius >= data.size / 2) continue
+        const rimOuter = Math.max(SCORCH_RADIUS, Math.max(5.5, data.cell * 1.5) + Math.min(26, Math.max(14, radius * 0.38))) + data.cell
+        if (Math.max(Math.abs(x), Math.abs(z)) + radius + rimOuter >= data.size / 2) continue
         const surface = ringMin(s, x, z, radius) - 0.4
         if (surface < 8 || s.heightAt(x, z) - surface > radius * 0.65) continue
         if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + radius) continue
@@ -1278,15 +1300,17 @@ function containBasins(data: TerrainData): void {
       return !(b.x + pad < rb.minX || b.x - pad > rb.maxX || b.z + pad < rb.minZ || b.z - pad > rb.maxZ)
     })
 
-    const ix0 = Math.max(0, Math.floor((b.x - outerFade + half) / cell))
-    const ix1 = Math.min(n - 1, Math.ceil((b.x + outerFade + half) / cell))
-    const iz0 = Math.max(0, Math.floor((b.z - outerFade + half) / cell))
-    const iz1 = Math.min(n - 1, Math.ceil((b.z + outerFade + half) / cell))
+    const nMax = n - 1
+    const ix0 = Math.floor((b.x - outerFade + half) / cell)
+    const ix1 = Math.ceil((b.x + outerFade + half) / cell)
+    const iz0 = Math.floor((b.z - outerFade + half) / cell)
+    const iz1 = Math.ceil((b.z + outerFade + half) / cell)
 
     for (let iz = iz0; iz <= iz1; iz++) {
       const z = -half + iz * cell
       const dz = z - b.z
-      const row = iz * n
+      const izW = iz >= 0 && iz < nMax ? iz : wrapGridIndex(iz, nMax)
+      const row = izW * n
       for (let ix = ix0; ix <= ix1; ix++) {
         const x = -half + ix * cell
         const dx = x - b.x
@@ -1299,7 +1323,8 @@ function containBasins(data: TerrainData): void {
         else rw = smoothstep(outerFade, crestOuter, d)
         if (rw <= 0) continue
 
-        const i = row + ix
+        const ixW = ix >= 0 && ix < nMax ? ix : wrapGridIndex(ix, nMax)
+        const i = row + ixW
         // Keep roads level and untouched.
         const roadW = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, roadDist[i])
         if (roadW <= 0) continue
@@ -1325,7 +1350,9 @@ function containBasins(data: TerrainData): void {
         if (riverW <= 0) continue
 
         const w = rw * roadW * riverW
-        h[i] += (rimTop - h[i]) * w
+        const delta = (rimTop - h[i]) * w
+        h[i] += delta
+        if ((ixW === 0 || izW === 0) && delta !== 0) mirrorSeamDelta(h, n, ixW, izW, delta)
       }
     }
   }
