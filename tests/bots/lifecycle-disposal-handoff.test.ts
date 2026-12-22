@@ -218,4 +218,60 @@ describe('Bot lifecycle, disposal, and host handoff', () => {
       world.free()
     }
   })
+
+  it('preserves slot ids, names, and personality natures across terrain regeneration', () => {
+    const saved = params.snapshot('all')
+    const world = createWorld(9.81)
+    const { game } = makeGame(world)
+    const regenListeners = new Set<() => void>()
+    const terrain = makeTerrain(regenListeners)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    player.id = 'player'
+    params.set(botsKeepCount.def.id, true)
+    params.set(botCount.def.id, 2)
+    const manager = new BotManager(game, terrain, player)
+    try {
+      manager.update(1 / 60)
+      expect(manager.vehicles).toHaveLength(2)
+      const firstId = manager.vehicles[0].id
+      const firstName = manager.vehicles[0].name
+      const firstNature = { ...manager.traitsOf(0) }
+      expect(firstId).toBe('bot-0')
+
+      // Simulate same-world quality rebuild: terrain regenerates and bots respawn on the same seed.
+      for (const listener of regenListeners) listener()
+      expect(manager.vehicles).toHaveLength(0)
+
+      manager.update(1 / 60)
+      expect(manager.vehicles).toHaveLength(2)
+      expect(manager.vehicles[0].id).toBe(firstId)
+      expect(manager.vehicles[0].name).toBe(firstName)
+      expect(manager.traitsOf(0)).toEqual(firstNature)
+
+      // Simulate pacer/budget lowering botCount to 0 and restoring it: slot 0 keeps bot-0 and its nature.
+      params.set(botCount.def.id, 0)
+      manager.update(1 / 60)
+      expect(manager.vehicles).toHaveLength(0)
+      params.set(botCount.def.id, 2)
+      manager.update(1 / 60)
+      expect(manager.vehicles).toHaveLength(2)
+      expect(manager.vehicles[0].id).toBe(firstId)
+      expect(manager.vehicles[0].name).toBe(firstName)
+      expect(manager.traitsOf(0)).toEqual(firstNature)
+
+      // Ejecting slot 0 shifts bot-1 into slot 0; a newly added slot 1 gets a distinct id instead of colliding with bot-1.
+      manager.ejectBot(0)
+      expect(manager.vehicles).toHaveLength(1)
+      expect(manager.vehicles[0].id).toBe('bot-1')
+      params.set(botCount.def.id, 2)
+      manager.update(1 / 60)
+      expect(manager.vehicles).toHaveLength(2)
+      expect(manager.vehicles[1].id).not.toBe(manager.vehicles[0].id)
+    } finally {
+      manager.dispose()
+      player.dispose()
+      world.free()
+      params.applySnapshot(saved)
+    }
+  })
 })

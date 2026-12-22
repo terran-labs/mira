@@ -38,6 +38,9 @@ try {
     await page.goto(`${url}?room=label-motion-${name}-${Date.now()}`)
     await page.waitForFunction(() => document.documentElement.dataset.boot === 'done' && window.mira?.shell?.galaxy && !window.mira.shell.galaxy.opening &&
       document.querySelectorAll('.galaxy-label:not([hidden])').length > 2, null, { timeout: 180000 })
+    // Headless Chrome draws slowly, and the governor would step down to level 0 mid-trace,
+    // retiring the 3D galaxy. Hold level 2 (as galaxy.mjs does) so this checks label motion.
+    await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
     await page.evaluate(() => document.fonts.ready.then(() => true))
     await page.waitForTimeout(2000)
     // Sample every animation frame, with the planets the galaxy last laid out (its layout callback
@@ -53,7 +56,7 @@ try {
         for (const chip of document.querySelectorAll('.galaxy-label')) {
           if (chip.hidden) continue
           const r = chip.getBoundingClientRect(), at = (chip.style.translate || '').split(' ').map(parseFloat)
-          names[chip.dataset.world] = { opacity: Number(getComputedStyle(chip).opacity), box: [r.left, r.top, r.right, r.bottom], at }
+          names[chip.dataset.world] = { opacity: Number(getComputedStyle(chip).opacity), box: [r.left, r.top, r.right, r.bottom], at, cls: chip.className }
         }
         frames.push({ t, planets: { ...planets }, names })
       }
@@ -79,7 +82,7 @@ try {
         // A .35 s ease-out fade legitimately advances past 0.6 during a slow headless frame stall (> 135 ms);
         // an instant cut still exceeds both FLASH (0.6) and the max fade progress possible in dt.
         const maxFade = 1 - (1 - Math.min(1, (dt + 0.03) / 0.35)) ** 2.2
-        if (Math.abs(now.opacity - was.opacity) > Math.max(FLASH, maxFade)) flashes.push(`${id} ${was.opacity.toFixed(2)} to ${now.opacity.toFixed(2)} in ${(dt * 1000).toFixed(0)} ms at frame ${i}`)
+        if (Math.abs(now.opacity - was.opacity) > Math.max(FLASH, maxFade)) flashes.push(`${id} ${was.opacity.toFixed(2)} [${was.cls}] to ${now.opacity.toFixed(2)} [${now.cls}] in ${(dt * 1000).toFixed(0)} ms at frame ${i}`)
         if (Math.min(now.opacity, was.opacity) >= SHOWN && now.at.length === 2 && was.at.length === 2 && a.planets[id] && b.planets[id]) {
           const step = Math.hypot((now.at[0] - was.at[0]) - (b.planets[id][0] - a.planets[id][0]), (now.at[1] - was.at[1]) - (b.planets[id][1] - a.planets[id][1]))
           if (step > JUMP) jumps.push(`${id} ${step.toFixed(0)} px at frame ${i}`)

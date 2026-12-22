@@ -679,6 +679,7 @@ export class BotManager implements System {
       this.leaving.delete(bot)
       this.removeDeparting(bot, brain)
     }
+    this.nextBotId = 0
     this.clearScratch()
   }
   private isSpotSafe(x: number, z: number, floats: boolean): MaterializationSurface | null {
@@ -805,7 +806,21 @@ export class BotManager implements System {
       if (!place) return null
       const start = performance.now()
       const bot = this.acquireBotVehicle(kind, place.position, place.heading)
-      bot.isLocal = false; bot.id = `bot-${this.nextBotId++}`; bot.name = uniqueBotName(`${worldSeed.value}:${bot.id}`, new Set([this.player.name, ...this.bots.map(other => other.name), ...[...this.leaving.keys()].map(other => other.name)].filter(Boolean).map(n => n!.toLowerCase())))
+      bot.isLocal = false
+      // Prefer the deterministic slot id (`bot-${index}`) when unoccupied so quality rebuilds and
+      // pacer departures/re-arrivals preserve a slot's name and personality nature; fall back to
+      // `nextBotId` when an earlier slot was ejected and its neighbour still holds `bot-${index}`.
+      const slotId = `bot-${index}`
+      const usedIds = new Set(this.bots.map(other => other.id))
+      while (usedIds.has(`bot-${this.nextBotId}`)) this.nextBotId++
+      bot.id = usedIds.has(slotId) ? `bot-${this.nextBotId++}` : slotId
+      if (index >= this.nextBotId) this.nextBotId = index + 1
+      const takenNames = new Set([
+        this.player.name,
+        ...this.bots.map(other => other.name),
+        ...[...this.leaving.keys()].filter(other => other.id !== bot.id).map(other => other.name),
+      ].filter(Boolean).map(n => n!.toLowerCase()))
+      bot.name = uniqueBotName(`${worldSeed.value}:${bot.id}`, takenNames)
       bot.setColors(`hsl(${(index * 137.508 + 15) % 360}, 85%, 55%)`, '#ffffff')
       try { performance.measure('mira:bot build', { start, end: performance.now(), detail: kind }) } catch { /* Older engines. */ }
       return { bot, place }

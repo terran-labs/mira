@@ -275,6 +275,7 @@ for (const view of ['desktop', 'portrait', 'landscape']) {
         s.position.z += 14; s.position.y = window.mira.terrain.heightAt(s.position.x, s.position.z) + 1.5
         window.mira.player.teleport(s.position, 0)
         window.mira.camera?.clearCinematicPose?.(0)
+        window.mira.camera?.snapBehind?.()
       })
       await b.page.waitForTimeout(1500)
       tag = await b.page.evaluate(() => {

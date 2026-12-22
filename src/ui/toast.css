@@ -33,6 +33,11 @@
   opacity: 1;
 }
 
+/* Desktop in play: sit below the centred world and heading line (.fh-top, y 34..46), matching shell.css. */
+.mira-shell.exploration-ui.is-playing:not(.has-touch, .has-match, .has-landmark-race) > .shell-toast.toast-stack {
+  top: max(72px, env(safe-area-inset-top));
+}
+
 .mira-shell > .shell-toast.toast-stack[hidden] {
   display: none;
 }

@@ -46,7 +46,7 @@ try {
     }
     const audio = mira.audio, cues = [], impacts = []
     const originalCue = audio.cue, originalImpact = audio.impact, enabled = audio.enabled, terrain = audio.terrain
-    const vehicle = { object: {position: {x:0,y:0,z:0}}, wingsOpen:false, landedThisStep:false, landingImpact:12, zorbed:false }
+    const vehicle = { body: { isValid: () => true }, object: {position: {x:0,y:0,z:0}}, wingsOpen:false, landedThisStep:false, landingImpact:12, zorbed:false }
     try {
       audio.enabled=true; audio.terrain=undefined
       audio.cue=name=>cues.push(name); audio.impact=strength=>impacts.push(strength)

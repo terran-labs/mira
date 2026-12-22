@@ -25,8 +25,8 @@ try {
     await page.goto(`${base}?autoplay=1&room=touch-aim-${name}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-    if (await page.locator('.world-inspector').isVisible()) await page.locator('.panels-close').tap()
-    await page.locator('.world-inspector').waitFor({ state: 'hidden' })
+    if (await page.locator('aside.world-inspector').isVisible()) await page.locator('.panels-close').tap()
+    await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
     await page.locator('.touch-controls').waitFor({ state: 'visible' })
     await page.waitForFunction(() => !document.querySelector('.mira-shell')?.hasAttribute('data-hud-reveal'), null, { timeout: 10000 })
     await page.evaluate(() => {
@@ -79,9 +79,10 @@ try {
       }
       assert.ok(map.width >= 88, `${hand}: minimap stays readable (${map.width} px)`)
 
-      // Points on the game view: the stick finger low on the driving side, where a thumb rests; the aim finger above the buttons.
+      // Points on the game view: the stick finger low on the driving side, where a thumb rests; the aim finger above the buttons and Controls pill.
+      const nav = await box('.hud-navigation')
       const driveX = hand === 'right' ? width * 0.25 : width * 0.75, aimX = hand === 'right' ? width * 0.8 : width * 0.2
-      const driveY = height - 110, aimY = Math.max(40, actions.y - 60)
+      const driveY = height - 110, aimY = Math.max(40, Math.min(actions.y, nav ? nav.y : actions.y) - 40)
       for (const [x, y] of [[driveX, driveY], [aimX, aimY]]) assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, [x, y]), 'game', `${hand}: ${x},${y} is game view`)
 
       // Steer and aim at once: finger 1 drives forward and right, finger 2 drags 120 px toward the middle.
@@ -102,8 +103,9 @@ try {
       // line and covers nothing the player reads or touches.
       await page.evaluate(() => window.mira.shell.toast('Joined room touch-aim-…794854727 as Bartholomew'))
       await page.waitForTimeout(150)
+      // #540 unified toast stack clamps long messages to at most 2 lines (<= 48 px on touch).
       const toast = await box('.shell-toast')
-      assert.ok(toast && toast.height < 32, `${name} ${hand}: toast is one line ${JSON.stringify(toast)}`)
+      assert.ok(toast && toast.height <= 48, `${name} ${hand}: toast stays within 2 lines ${JSON.stringify(toast)}`)
       const covers = [['.shell-minimap', 'minimap'], ['.touch-actions', 'buttons'], ['.touch-stick', 'stick'], ['.inspector-toggle', 'Panels tab']]
       for (const [selector, what] of covers) { const other = await box(selector); assert.ok(!overlaps(toast, other), `${name} ${hand}: toast clears the ${what} ${JSON.stringify([toast, other])}`) }
       for (const [selector, what] of [['.gear-selector', 'gear selector'], ['.fh-top', 'heading'], ['.fh-left', 'speed readout'], ['.fh-right', 'height readout']]) {
@@ -136,7 +138,7 @@ try {
     assert.match(await page.locator('.touch-stick-label').textContent(), /Drag on the right to drive/)
     // It is a Me card setting in the sidebar.
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-    if (!(await page.locator('.world-inspector').isVisible())) await page.locator('.inspector-toggle').tap()
+    if (!(await page.locator('aside.world-inspector').isVisible())) await page.locator('.inspector-toggle').tap()
     assert.ok(await page.locator('.wi-cards > [data-section=performance]').getByText('Left-handed touch', { exact: false }).count() > 0, 'setting listed in the Settings card')
     await page.evaluate(() => window.mira.params.set('touch.leftHanded', false))
 
@@ -151,9 +153,13 @@ try {
     await page.goto(`${base}?autoplay=1&room=touch-aim-desktop-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-    await page.waitForFunction(() => !document.querySelector('.mira-shell')?.hasAttribute('data-hud-reveal'), null, { timeout: 10000 })
+    await page.waitForFunction(() => {
+      const shell = document.querySelector('.mira-shell')
+      const top = document.querySelector('.fh-top')
+      return shell?.classList.contains('is-playing') && !shell.hasAttribute('data-hud-reveal') && (top?.getBoundingClientRect().height ?? 0) > 0
+    }, null, { timeout: 30000 })
     // Toasts are hidden while the sidebar is open (exploration.css); clicking into the game closes it.
-    if (await page.locator('.world-inspector').isVisible()) { await page.mouse.click(720, 650); await page.locator('.world-inspector').waitFor({ state: 'hidden' }) }
+    if (await page.locator('aside.world-inspector').isVisible()) { await page.mouse.click(720, 650); await page.locator('aside.world-inspector').waitFor({ state: 'hidden' }) }
     await page.evaluate(() => window.mira.shell.toast('Joined room touch-aim-…794854727 as Bartholomew'))
     await page.waitForTimeout(400)
     const toast = await page.locator('.shell-toast').boundingBox()
@@ -164,7 +170,7 @@ try {
     }
     const heading = await page.locator('.fh-top').first().boundingBox()
     assert.ok(heading && !overlaps(toast, heading), `desktop: toast clears the heading line ${JSON.stringify([toast, heading])}`)
-    const rail = page.locator('.world-inspector')
+    const rail = page.locator('aside.world-inspector')
     if (await rail.isVisible()) assert.ok(!overlaps(toast, await rail.boundingBox()), 'desktop: toast clears the sidebar')
     console.log('desktop: ok')
     await page.screenshot({ path: `${out}/desktop-toast.png` })
