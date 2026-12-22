@@ -1298,6 +1298,9 @@ export abstract class Vehicle implements System {
     this.prevQuat.copy(rotation)
   }
 
+  /** Monotonic count incremented on each portal transit (`teleportPose`), used by Bungee to snap tethers cleanly. */
+  teleportSeq = 0
+
   /**
    * Momentum-preserving portal transit (#37): moves the body, resets the previous-step ground
    * sweep anchor (`currPos`/`prevPos`) so short portals never trigger false underground rescue,
@@ -1323,6 +1326,7 @@ export abstract class Vehicle implements System {
     this.object.quaternion.copy(rotation)
     this.body.setLinvel({ x: linvel.x, y: linvel.y, z: linvel.z }, true)
     this.body.setAngvel({ x: angvel.x, y: angvel.y, z: angvel.z }, true)
+    this.teleportSeq++
   }
 
   getState(): VehicleState {
