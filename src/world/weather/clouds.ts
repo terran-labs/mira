@@ -19,7 +19,7 @@ const frame = {} as WindFrame
 
 /** Advance a cloud UV offset by one frame. `speed` is the `weather.cloudSpeed` slider. */
 export function advanceCloudDrift(offset: { x: number; y: number }, speed: number, dt: number, terrain?: Partial<Terrain> | null): void {
-  if (speed === 0 || dt === 0) return
+  if (!Number.isFinite(speed) || !Number.isFinite(dt) || speed === 0 || dt === 0) return
   const f = currentWindFrame(terrain, frame)
   const step = speed * dt
   if (!(f.atmosphere > 0)) {

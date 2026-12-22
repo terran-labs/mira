@@ -343,6 +343,10 @@ export interface WeatherSample { coverage: number; kind: number; moisture: numbe
 
 /** The map at a world position, bilinear and wrapping, each channel 0..1. Pass `out` to reuse an object each frame. */
 export function sampleWeatherMap(map: WeatherMapData, x: number, z: number, out: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }): WeatherSample {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(map.size > 0) || !(map.cells > 0)) {
+    out.coverage = 0; out.kind = 0; out.moisture = 0; out.lift = 0
+    return out
+  }
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   let x0: number, x1: number, z0: number, z1: number

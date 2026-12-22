@@ -170,7 +170,7 @@ export class ThermalPlumes implements System {
   }
 
   update(dt: number): void {
-    this.time += dt
+    if (Number.isFinite(dt) && dt > 0) this.time += dt
     const columns = atmosphereValue() > 0.05 && thermals.value > 0 ? thermalColumns(this.terrain, worldSeed.value) : null
     if (!columns?.length && this.mesh.geometry.instanceCount === 0 && this.bubbles.count === 0) return
     const localized = localizedThermals.value > 0

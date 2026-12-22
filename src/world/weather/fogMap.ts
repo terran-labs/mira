@@ -371,6 +371,11 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
 
 /** The map's value (coast, valley, floor) at world (x, z), bilinear and wrapping, for the CPU. */
 export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: number; valley: number; top: number; bridge?: number } = { coast: 0, valley: 0, top: 0 }) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(map.size > 0) || !(map.cells > 0)) {
+    out.coast = 0; out.valley = 0; out.top = 0
+    if (out.bridge !== undefined) out.bridge = 0
+    return out
+  }
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   let x0: number, x1: number, z0: number, z1: number
@@ -408,12 +413,18 @@ let lastFogHour = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoas
  */
 export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
   const res = out ?? { coast: 0, valley: 0 }
+  if (!Number.isFinite(hour)) {
+    res.coast = 0; res.valley = 0
+    return res
+  }
+  const safeAllDay = Number.isFinite(allDay) ? allDay : 0
   const nightShare = fogNightBankShare.value
-  if (hour === lastFogHour && allDay === lastFogAllDay && nightShare === lastFogNightShare) {
+  if (hour === lastFogHour && safeAllDay === lastFogAllDay && nightShare === lastFogNightShare) {
     res.coast = lastFogCoast
     res.valley = lastFogValley
     return res
   }
+  allDay = safeAllDay
   const h = ((hour % 24) + 24) % 24
   let dDawn = Math.abs(h - FOG_DAWN.peak)
   if (dDawn > 12) dDawn = 24 - dDawn

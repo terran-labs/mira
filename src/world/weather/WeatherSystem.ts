@@ -97,8 +97,9 @@ export class WeatherSystem implements System {
     // Through the snapshot where there is one (bodyState.ts): the same numbers, without a wasm read.
     const s = v.state
     const p = s ? s.translation() : b.translation()
-    if (!this.exposed(v, p, terrain)) { v.wind.set(0, 0, 0); return }
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z) || !this.exposed(v, p, terrain)) { v.wind.set(0, 0, 0); return }
     const linvel = s ? s.linvel() : b.linvel()
+    if (!Number.isFinite(linvel.x) || !Number.isFinite(linvel.y) || !Number.isFinite(linvel.z)) { v.wind.set(0, 0, 0); return }
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, linvel, exposureOf(v), v.mass ?? b.mass(), f.atmosphere, this.a)
     const cols = knownColumns !== undefined
@@ -149,5 +150,10 @@ export class WeatherSystem implements System {
     return true
   }
 
-  dispose(): void {}
+  dispose(): void {
+    if (this.lastTerrain !== null) {
+      setWindTerrain(null)
+      this.lastTerrain = null
+    }
+  }
 }

@@ -77,7 +77,14 @@ export function windAcceleration<T extends Vec3Like>(
   w: Vec3Like, v: Vec3Like, cda: number, mass: number, air: number, out: T,
 ): T {
   const wx = w.x, wy = w.y, wz = w.z
-  if (mass <= 0 || cda <= 0 || air <= 0 || (wx === 0 && wy === 0 && wz === 0)) {
+  if (
+    !(mass > 0) || !Number.isFinite(mass) ||
+    !(cda > 0) || !Number.isFinite(cda) ||
+    !(air > 0) || !Number.isFinite(air) ||
+    !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz) ||
+    !Number.isFinite(v.x) || !Number.isFinite(v.z) ||
+    (wx === 0 && wy === 0 && wz === 0)
+  ) {
     out.x = 0; out.y = 0; out.z = 0
     return out
   }
