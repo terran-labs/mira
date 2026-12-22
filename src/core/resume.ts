@@ -136,10 +136,11 @@ interface ResumeOptions {
 export class ResumeSession implements System {
   private settled = false
   private restored = false
+  private pendingWorldSnapshot = false
   private elapsed = 0
   private world: Record<string, ParamValue>
   private readonly cameraModeParam = params.get('camera.mode')
-  private readonly fixedEntrySeed: number | null | undefined
+  private fixedEntrySeed: number | null | undefined
   private readonly unsubscribe: () => void
   private readonly onHide = () => this.save()
   constructor(private readonly options: ResumeOptions) {
@@ -207,16 +208,35 @@ export class ResumeSession implements System {
     this.restored = false
     this.snapshotInitialWorld()
   }
+  /** Clear prior-world host edits and entry seed when switching to another world in place. */
+  resetForWorldSwitch(entrySearch?: string): void {
+    this.settled = true
+    this.restored = false
+    this.elapsed = 0
+    this.world = {}
+    this.pendingWorldSnapshot = true
+    this.fixedEntrySeed = entrySearch !== undefined ? linkSeed(new URLSearchParams(entrySearch)) : null
+    try { sessionStore()?.removeItem(RESUME_KEY) } catch { /* Private browsing and restricted storage must not stop play. */ }
+  }
   update(dt: number): void {
     if (!this.settled) {
       this.restoreOnEntry()
       if (!this.settled) return
+    }
+    if (this.pendingWorldSnapshot && (!this.options.network || this.options.network.connected)) {
+      this.pendingWorldSnapshot = false
+      this.snapshotInitialWorld()
     }
     this.elapsed += dt
     if (this.elapsed >= 1.5) { this.elapsed = 0; this.save() }
   }
   save(): void {
     if (!this.settled || this.options.canSave?.() === false) return
+    if (this.pendingWorldSnapshot) {
+      if (this.options.network && !this.options.network.connected) return
+      this.pendingWorldSnapshot = false
+      this.snapshotInitialWorld()
+    }
     const start = longFrames.start()
     const o = this.options, state = o.player.getState()
     const entrySeed = this.fixedEntrySeed !== undefined
