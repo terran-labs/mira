@@ -577,6 +577,16 @@ class HeadlightRig extends T.Group {
   }
 }
 
+/**
+ * True when a single-frame displacement exceeds what the vehicle could physically cover at its
+ * current speed (for example a short Portal Gun transit or teleport), so tyre marks and trails
+ * end cleanly instead of stretching across the gap (#37).
+ */
+export function isEffectDiscontinuity(distSq: number, speed: number, dt: number): boolean {
+  const maxStep = Math.min(30, Math.max(6, speed * Math.max(dt, 0.05) * 2.5 + 3))
+  return !Number.isFinite(distSq) || distSq > maxStep * maxStep
+}
+
 class VehicleEffects {
   private readonly root=new T.Group()
   private readonly headMaterial=new T.MeshBasicMaterial({color:new T.Color(2.447059,2.858824,3)})
@@ -980,10 +990,10 @@ class VehicleEffects {
   private point(x:number,y:number,z:number,out:T.Vector3){return out.set(x*this.size,y*this.size,z*this.size).applyQuaternion(this.vehicle.object.quaternion).add(this.vehicle.object.position)}
   update(dt:number,drawDistSq:number,rateScale:number,lavaRateScale:number,night:number){
     const v=this.vehicle,w=this.world,p=v.object.position
-    if(p.distanceToSquared(this.lastPosition)>900)this.reset()
+    const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
+    if(isEffectDiscontinuity(p.distanceToSquared(this.lastPosition),speed,dt))this.reset()
     this.syncLampPose()
     this.lastPosition.copy(p);this.q.copy(v.object.quaternion)
-    const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
     rawVelocity.set(raw.x,raw.y,raw.z)
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
     const trailAccent = fxLuminousEnergy.value > 0 && typeof v.energyTint === 'function' ? v.energyTint() : v.colors.accent
@@ -1125,7 +1135,8 @@ class VehicleEffects {
             // Carry the surface's authored contrast into the tyre shader.
             const c=markRatio(look,kind,style,markVariant(style))
             markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
-            if(!hasMark){
+            if(!hasMark||isEffectDiscontinuity(stepSq,speed,dt)){
+              if(hasMark)this.endMark(i)
               prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
               this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
             }else{
@@ -1133,10 +1144,16 @@ class VehicleEffects {
               side.copy(wp).sub(prev).cross(normal).normalize()
               const start=this.runLength[i],end=start+step
               const id=w.marks.mark(prev,wp,side,.5*rutWidth(style,tank?TANK_MARK_WIDTH*2:contact?.width??1,tyreLoad)*(laid.width/style.width),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i],laid.tint)
-              this.head[i]=id;this.headEnd[i]=end
-              if(id>=0&&step>=clamp(speed*.1,.75,2.5)){
-                this.remember(i,id,start,end);this.head[i]=-1
-                this.runLength[i]=end;this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock;prev.copy(wp)
+              if(id<0){
+                this.endMark(i)
+                prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
+                this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
+              }else{
+                this.head[i]=id;this.headEnd[i]=end
+                if(step>=clamp(speed*.1,.75,2.5)){
+                  this.remember(i,id,start,end);this.head[i]=-1
+                  this.runLength[i]=end;this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock;prev.copy(wp)
+                }
               }
             }
           }
