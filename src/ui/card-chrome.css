@@ -297,6 +297,22 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
    wraps centred when it does not fit (the owner: "those should be centered rather than
    left-aligned"). Label-and-control rows and the full-width vehicle picker are not action rows. */
 html .mira-shell .world-inspector .card-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+html .mira-shell.exploration-ui.has-touch .world-inspector .card-actions > button.panel-action:not([hidden]) {
+  height: auto; min-height: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px);
+  padding: 8px 14px; border-radius: var(--glass-control-radius, 24px);
+}
+html .mira-shell.exploration-ui.has-touch .world-inspector .card-actions > button.panel-action:not([hidden])::after {
+  content: none;
+}
+@media (pointer: coarse) {
+  html .mira-shell.exploration-ui .world-inspector .card-actions > button.panel-action:not([hidden]) {
+    height: auto; min-height: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px);
+    padding: 8px 14px; border-radius: var(--glass-control-radius, 24px);
+  }
+  html .mira-shell.exploration-ui .world-inspector .card-actions > button.panel-action:not([hidden])::after {
+    content: none;
+  }
+}
 
 /* ---- The accordion arrow (accordionArrow.ts): one chevron that turns as its section opens ----
    Right when closed, down when open, turned about its own centre so nothing slides sideways. */
