@@ -1025,7 +1025,7 @@ export class QualityGovernor {
   get paceMs() { return Math.max(this.displayMs ?? 0, this.capMs) }
   /** The cap changed (a setting or the ?frameCap switch). The target follows it; evidence restarts. */
   setFrameCap(hz: number): GovernorChange | null {
-    const next = hz > 0 ? hz : 0
+    const next = Number.isFinite(hz) && hz > 0 ? hz : 0
     if (next === this.frameCap) return null
     this.frameCap = next
     return this.change('manual', GOVERNOR.manualSettleMs)
@@ -1033,7 +1033,7 @@ export class QualityGovernor {
   /** The highest automatic render scale changed. Keeps the ratio drawn now where the new axis still has it. */
   setMaxRatio(ratio: number): GovernorChange | null {
     const next = Number(ratio)
-    if (!(next > 0) || next === this.maxRatio) return null
+    if (!Number.isFinite(next) || !(next > 0) || next === this.maxRatio) return null
     const from = this.settings
     this.maxRatio = next; this.ladder = this.ladderFor(this.level)
     this.postHeldOff = false; this.heldTerrainRadius = null
@@ -1106,6 +1106,7 @@ export class QualityGovernor {
    * is never moved. Returns the change to apply, or null.
    */
   noteThermal(status: number): GovernorChange | null {
+    if (!Number.isFinite(status)) return null
     const before = this.thermal
     this.thermal = Math.max(0, Math.round(status))
     if (!this.auto || this.levelPinned || this.level === 0) return null
@@ -1125,6 +1126,7 @@ export class QualityGovernor {
    * not trip the GPU hang watchdog (GL_GUILTY_CONTEXT_RESET_KHR seen at status 3 on Fold8).
    */
   prepareEntryThermal(status = this.thermal): GovernorChange | null {
+    if (!Number.isFinite(status)) return null
     this.thermal = Math.max(0, Math.round(status))
     if (!this.auto || this.levelPinned || this.thermal < GOVERNOR.thermalDropAt) return null
     const maxLevel = (this.thermal >= GOVERNOR.thermalDropAt + 1 ? 1 : 2) as QualityLevel
@@ -1265,7 +1267,7 @@ export class QualityGovernor {
   setCeiling(level: QualityLevel) { this.ceiling = level }
   /** The window moved to a display with another pixel ratio. Keeps the post budget. */
   setDevicePixelRatio(dpr: number): GovernorChange | null {
-    if (!(dpr > 0) || dpr === this.devicePixelRatio) return null
+    if (!Number.isFinite(dpr) || !(dpr > 0) || dpr === this.devicePixelRatio) return null
     const from = this.settings
     this.devicePixelRatio = dpr; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
     // The new display starts where the level starts; slow frames shed again within seconds, headroom climbs.
@@ -2410,10 +2412,11 @@ export class QualityController implements QualitySource {
     const hidden = document.hidden
     const wasLoading=this.loading
     const counted=this.history.observe(metrics,!hidden)
+    const dtMs = Number.isFinite(metrics.frameMs) && metrics.frameMs > 0 ? metrics.frameMs : 0
     if (this.counting) {
       const c = this.counting
       if (typeof metrics.pipelinesFresh === 'number') c.record.pipelinesCreated = (c.record.pipelinesCreated ?? 0) + metrics.pipelinesFresh
-      c.leftMs -= Math.max(0, metrics.frameMs); if (c.leftMs <= 0) this.counting = null
+      c.leftMs -= dtMs; if (c.leftMs <= 0) this.counting = null
     }
     if (this.loading && metrics.drawCalls > 0) {
       this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
@@ -2445,9 +2448,9 @@ export class QualityController implements QualitySource {
     this.botChangesSeen=botChanges
     // Ease toward the rung's budget: full while effects are not faded (or none are active).
     const wanted = this.targetPostBudget
-    const step = Math.min(1, Math.max(0, metrics.frameMs) * 0.002)
+    const step = Math.min(1, dtMs * 0.002)
     this.budget += Math.max(-step, Math.min(step, wanted - this.budget))
-    this.hudElapsed += metrics.frameMs
+    this.hudElapsed += dtMs
     if (this.hud && !this.hud.hidden && this.hudElapsed >= 250) {
       this.hudElapsed = 0
       const g = this.governor, s = g.settings, kind = s.kind === 'base' ? 'full' : s.kind

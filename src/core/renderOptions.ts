@@ -95,7 +95,8 @@ export async function startRenderer<R extends StartableRenderer>(make: (forceWeb
     return { renderer, fallbackReason: options.forceWebGL ? undefined : options.skipWebGPU }
   }
   const first = make(false, false)
-  const result = await withDeadline(first.init(), options.deadlineMs)
+  const firstInit = first.init()
+  const result = await withDeadline(firstInit, options.deadlineMs)
   if (result.ok) {
     if ((first.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) {
       rendererReasons.set(first, 'webgpu')
@@ -109,8 +110,8 @@ export async function startRenderer<R extends StartableRenderer>(make: (forceWeb
   const reason = result.reason === 'timeout'
     ? `WebGPU startup took longer than ${options.deadlineMs} ms`
     : `WebGPU startup failed: ${result.error instanceof Error ? result.error.message : String(result.error)}`
-  // A stalled init may still finish later; release whatever it acquired.
-  if (result.reason === 'timeout') first.init().then(() => first.dispose?.(), () => {})
+  // A stalled init may still finish later; release whatever it acquired without starting a second init.
+  if (result.reason === 'timeout') firstInit.then(() => first.dispose?.(), () => {})
   else first.dispose?.()
   const second = make(true, true)
   await second.init()
