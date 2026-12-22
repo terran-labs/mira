@@ -175,6 +175,7 @@ export class BotBrain implements System {
   private racing = false
   mood: 'chase' | 'roam' = 'chase'
   private moodTime = 0
+  private mindPursuing = false
   private steer = 0
   /**
    * The game being played, when networking tells the manager. In tag, the bot that is "it"
@@ -275,7 +276,7 @@ export class BotBrain implements System {
     this.moodTime = duckling
       ? this.mood === 'chase' ? 20 + spell * 25 : (4 + spell * 8) * (0.5 + p.playfulness.value)
       : this.mood === 'chase' ? 15 + spell * 20 : 30 + spell * 40
-    this.mind!.reset(); this.reversing = false; this.trunkBackTime = 0; this.immobileTime = 0; this.strategyTime = 0
+    this.mind!.reset(); this.mindPursuing = false; this.reversing = false; this.trunkBackTime = 0; this.immobileTime = 0; this.strategyTime = 0
     this.lastPosition.copy(this.vehicle.body.translation())
   }
   private nearestOther(here: { x: number; z: number }): Vehicle | null {
@@ -1011,9 +1012,26 @@ export class BotBrain implements System {
         }
       }
       // The original pursuit below steers wheels. A hovercraft or a jet chases through its
-      // mind instead: it tails the target with its own pilot.
+      // mind instead: it tails the target with its own pilot. When not hunting for contact,
+      // honour Mind voluntarily ending an idle follow instead of forcing it straight back into
+      // pursue on the next step while the target is still parked.
       const wheeled = this.vehicle.kind !== 'jet' && this.vehicle.kind !== 'hovercraft'
-      if (!wheeled && this.mood === 'chase' && this.target && (this.mind.activity.leader !== this.target || this.mind.activity.kind !== 'follow')) this.mind.pursue(this.target, Math.max(this.moodTime, this.hunting ? 5 : 0), this.hunting)
+      if (!wheeled && this.mood === 'chase' && this.target) {
+        const followingTarget = this.mind.activity.leader === this.target && this.mind.activity.kind === 'follow'
+        if (this.hunting) {
+          if (!followingTarget) this.mind.pursue(this.target, Math.max(this.moodTime, 5), true)
+          this.mindPursuing = true
+        } else if (!followingTarget) {
+          const tv = this.target.state.linvel()
+          const targetMoving = tv.x * tv.x + tv.z * tv.z >= 2.25
+          if (!this.mindPursuing || targetMoving || p.freeSpirit.value <= 0) {
+            this.mind.pursue(this.target, Math.max(this.moodTime, 0), false)
+            this.mindPursuing = true
+          }
+        }
+      } else if (this.mood !== 'chase') {
+        this.mindPursuing = false
+      }
       if (this.mood === 'roam' || !this.target || !wheeled) { this.roam(dt, input, here); return }
     }
     if (!this.target) return

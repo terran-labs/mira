@@ -6,6 +6,7 @@
  * Host only, ticked from HostBanter alongside PlayDirector and GrappleRideDirector.
  */
 import { isBotId } from '../../../shared/protocol'
+import { wrapDistance } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BotBrain, BotTerrain } from '../BotBrain'
@@ -26,6 +27,8 @@ export const SKY_TOW_HOOK_WAIT_S = 2.5
 export const SKY_TOW_COOLDOWN_S = 45
 /** Max distance between hoister jet and candidate target bot, metres. */
 export const SKY_TOW_RANGE = 95
+/** Horizontal clearance from the materialization pad within which bots are never hoisted/dropped. */
+export const SKY_TOW_PAD_CLEAR = 28
 
 const CHECK_INTERVAL_S = 3
 const LINES = [
@@ -146,6 +149,8 @@ export class SkyTowDirector {
     let best1: SkyTowBot | null = null, best1Dist = Infinity
     let best2: SkyTowBot | null = null, best2Dist = Infinity
     let targetCount = 0
+    const padPos = this.hooks.terrain.materializationPoint?.()?.position
+    const wrap = this.hooks.terrain.wrapSize ?? 0
     for (let i = 0; i < roster.length; i++) {
       const b = roster[i]
       if (
@@ -153,9 +158,17 @@ export class SkyTowDirector {
         !isBotId(b.id) ||
         !b.vehicle.body.isValid() ||
         b.vehicle.zorbed ||
+        b.vehicle.object?.userData?.materializing ||
         b.brain.raceGoal ||
         this.hooks.rescuing(b.id)
       ) continue
+      if (padPos) {
+        const bp = b.vehicle.body.translation()
+        const padDist = wrap > 0
+          ? wrapDistance(bp.x, bp.z, padPos.x, padPos.z, wrap)
+          : Math.hypot(bp.x - padPos.x, bp.z - padPos.z)
+        if (padDist < SKY_TOW_PAD_CLEAR) continue
+      }
       const d = this.hooks.distance(hoister.vehicle, b.vehicle)
       if (d > SKY_TOW_RANGE) continue
       targetCount++
