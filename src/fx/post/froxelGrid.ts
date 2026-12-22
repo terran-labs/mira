@@ -50,8 +50,11 @@ export function froxelGrid(slices: number): FroxelGrid | null {
 
 /** A grid of any size in the same atlas layout: `slices` tiles, eight across. */
 export function froxelGridSized(width: number, height: number, slices: number): FroxelGrid {
-  const tilesX = 8, tilesY = Math.ceil(slices / tilesX)
-  return { width, height, slices, tilesX, tilesY, atlasWidth: width * tilesX, atlasHeight: height * tilesY }
+  const w = Math.max(1, Number.isFinite(width) ? Math.round(width) : 1)
+  const h = Math.max(1, Number.isFinite(height) ? Math.round(height) : 1)
+  const s = Math.max(1, Number.isFinite(slices) ? Math.round(slices) : 1)
+  const tilesX = 8, tilesY = Math.ceil(s / tilesX)
+  return { width: w, height: h, slices: s, tilesX, tilesY, atlasWidth: w * tilesX, atlasHeight: h * tilesY }
 }
 
 /**
@@ -66,7 +69,8 @@ const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 
 /** Metres from the camera at a depth coordinate `s` (0 at the near end, 1 at the far). */
 export function froxelDistance(s: number): number {
-  return FROXEL_NEAR * Math.exp(Math.min(1, Math.max(0, s)) * LOG_SPAN)
+  const clamped = Number.isFinite(s) ? Math.min(1, Math.max(0, s)) : 0
+  return FROXEL_NEAR * Math.exp(clamped * LOG_SPAN)
 }
 
 /** The depth coordinate (0 to 1) of a distance in metres: froxelDistance's inverse, clamped to the volume. */
@@ -106,6 +110,7 @@ export function atlasCell(grid: FroxelGrid, x: number, y: number, out = { u: 0, 
 
 /** How much of the volume shows at a distance: 1 through most of it, falling to 0 at its far end. */
 export function froxelFade(distance: number): number {
+  if (!Number.isFinite(distance)) return 0
   const t = Math.min(1, Math.max(0, (distance - FROXEL_FAR * (1 - FROXEL_HANDOFF)) / (FROXEL_FAR * FROXEL_HANDOFF)))
   return 1 - t * t * (3 - 2 * t)
 }

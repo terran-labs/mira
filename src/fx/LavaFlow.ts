@@ -15,14 +15,15 @@ export function traceDownhill(terrain: Ground, start: { x: number; z: number }, 
   const e = step * 0.25
   const minStep = step / 64
   let x = Math.max(-half, Math.min(half, start.x)), z = Math.max(-half, Math.min(half, start.z))
-  let h = terrain.heightAt(x, z)
+  const rawH = terrain.heightAt(x, z)
+  let h = Number.isFinite(rawH) ? rawH : 0
   const path = [new Vector3(x, h, z)]
   for (let i = 0; i < count; i++) {
     if (h <= stopHeight) break
     const dx = terrain.heightAt(Math.max(-half, x - e), z) - terrain.heightAt(Math.min(half, x + e), z)
     const dz = terrain.heightAt(x, Math.max(-half, z - e)) - terrain.heightAt(x, Math.min(half, z + e))
     const length = Math.sqrt(dx * dx + dz * dz)
-    if (length < 1e-8) break
+    if (!Number.isFinite(length) || length < 1e-8) break
     const invLen = 1 / length
     const ux = dx * invLen, uz = dz * invLen
     let accepted = false
@@ -30,7 +31,7 @@ export function traceDownhill(terrain: Ground, start: { x: number; z: number }, 
       const nx = Math.max(-half, Math.min(half, x + ux * s))
       const nz = Math.max(-half, Math.min(half, z + uz * s))
       const nh = terrain.heightAt(nx, nz)
-      if (nh < h - 1e-7) { x = nx; z = nz; h = nh; path.push(new Vector3(x, nh, z)); accepted = true; break }
+      if (Number.isFinite(nh) && nh < h - 1e-7) { x = nx; z = nz; h = nh; path.push(new Vector3(x, nh, z)); accepted = true; break }
     }
     if (!accepted) break
   }
@@ -59,10 +60,12 @@ export function buildRibbonGeometry(terrain: Ground, path: readonly { x: number;
     const scale = halfW / length
     const ox = -dz * scale, oz = dx * scale
     const lx = p.x - ox, lz = p.z - oz
-    positions[pOff++] = lx; positions[pOff++] = terrain.heightAt(lx, lz) + lift; positions[pOff++] = lz
+    const lh = terrain.heightAt(lx, lz)
+    positions[pOff++] = lx; positions[pOff++] = (Number.isFinite(lh) ? lh : 0) + lift; positions[pOff++] = lz
     uvs[uOff++] = -halfW; uvs[uOff++] = distance
     const rx = p.x + ox, rz = p.z + oz
-    positions[pOff++] = rx; positions[pOff++] = terrain.heightAt(rx, rz) + lift; positions[pOff++] = rz
+    const rh = terrain.heightAt(rx, rz)
+    positions[pOff++] = rx; positions[pOff++] = (Number.isFinite(rh) ? rh : 0) + lift; positions[pOff++] = rz
     uvs[uOff++] = halfW; uvs[uOff++] = distance
     if (i > 0) {
       const a = (i - 1) * 2

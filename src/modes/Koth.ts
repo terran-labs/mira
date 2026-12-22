@@ -101,7 +101,10 @@ export class LocalRescue {
 
   /** Run after each physics step while King of the Hill is on. */
   check(): void {
-    const what = this.timer.step(this.game.time, inStickyLiquid(this.terrain, this.player.body.translation()), Infinity)
+    if (this.player.detached) return
+    const b = this.player.body
+    if (!b || (typeof b.isValid === 'function' && !b.isValid())) return
+    const what = this.timer.step(this.game.time, inStickyLiquid(this.terrain, b.translation()), Infinity)
     if (what === 'stuck') this.onStuck()
     else if (what === 'crawled') this.onFreed()
   }
