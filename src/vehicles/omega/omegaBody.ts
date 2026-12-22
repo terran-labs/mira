@@ -15,6 +15,7 @@
  * are drawn by omegaWheels.ts and sprung, steered and driven by Omega.ts. The spare on the gate is the body's.
  */
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -706,6 +707,7 @@ export class OmegaBody {
     }
     for (const g of geometries) g.dispose()
     for (const m of materials) m.dispose()
+    if (retired.length) retire(...retired)
 
     this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]

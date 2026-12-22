@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
@@ -604,5 +605,7 @@ export class NextJet {
     this.geometries.forEach(g => { if (!isSharedGeometry(g)) g.dispose() })
     new Set(Object.values(this.materials)).forEach(m => m.dispose())
     this.ribbonGuide?.dispose()
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }

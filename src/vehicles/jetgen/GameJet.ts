@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
@@ -308,5 +309,7 @@ export class GameJet {
     this.mediumModels[1]?.dispose()
     this.detachFar?.(); this.detachFar = undefined
     this.farPaint.dispose()
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }

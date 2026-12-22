@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { Builder } from '../jetgen/shapes'
 import type { HoverDesign } from './designs'
 
@@ -158,6 +159,8 @@ export class NextHover {
   dispose(): void {
     this.geometries.forEach(g => g.dispose())
     Object.values(this.materials).forEach(m => m.dispose()); this.head.dispose(); this.tail.dispose()
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }
 

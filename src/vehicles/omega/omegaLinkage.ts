@@ -13,6 +13,7 @@
  */
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { DynamicMeshBatch } from '../skins/dynamicBatch'
 import { mergedMaterial } from '../skins/mergeStatic'
 import { craftMaterial } from './craftKit'
@@ -141,9 +142,11 @@ export class OmegaLinkage {
   }
 
   dispose(): void {
+    this.object.removeFromParent()
     this.mesh.geometry.dispose()
     this.steel.geometry.dispose()
     this.shocks.geometry.dispose()
     for (const material of this.materials) material.dispose()
+    retire(this.object, this.mesh)
   }
 }

@@ -10,6 +10,7 @@
  * get none of this.
  */
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import type { WheelSpec } from '../MiraBuggy'
 
 /** Per build: the well's inner wall (half width, m), the hub's drawn rest height over the drawing's ground, and the drawing's ground. */
@@ -113,8 +114,13 @@ export class CyberLinkages {
     this.shafts.instanceMatrix.needsUpdate = true
   }
 
+  private disposed = false
+
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     for (const g of this.owned) g.dispose()
     this.object.removeFromParent()
+    retire(this.object)
   }
 }

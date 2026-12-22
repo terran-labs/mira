@@ -1,4 +1,5 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { retire } from '../core/retire'
 import { pickEnergyTint } from './effects/energyTint'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
@@ -1406,6 +1407,7 @@ export abstract class Vehicle implements System {
     this.visualDetails.clear()
     this.visualDetailList.length = 0
     this.game.scene.remove(this.object)
+    retire(this.object)
     if (!this.detached) this.game.world.removeRigidBody(this.body)
     this.detached = true
   }

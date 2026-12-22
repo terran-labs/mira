@@ -3,6 +3,7 @@ import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
@@ -1558,6 +1559,7 @@ export class Hovercraft extends Vehicle {
   }
   override dispose(): void {
     this.study.dispose()
+    retire(this.study.object)
     super.dispose()
   }
 }

@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { mergedMaterial } from '../skins/mergeStatic'
 import { wrapTrackScroll } from '../skins/showroom'
 import type { TrackPodHandle } from '../trackPod'
@@ -76,6 +77,7 @@ export class OmegaTrackBatches {
       mesh.geometry.dispose()
       mesh.dispose()
     }
+    retire(...this.meshes)
     for (const material of this.packedMaterials) material.dispose()
   }
 }

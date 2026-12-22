@@ -10,6 +10,7 @@ import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './s
 import { DynamicMeshBatch } from './dynamicBatch'
 import { createForceFieldState, forceField, hitForceFieldState, type ForceFieldState } from './forceField'
 import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
@@ -1267,6 +1268,8 @@ export class MiraBuggySkin implements BuggySkin {
     this.disposed = true
     this.unlistenLamps()
     this.detachDetail()
+    const dropped: THREE.Object3D[] = []
+    this.object.traverse(o => { if (o instanceof THREE.Mesh) dropped.push(o) })
     this.sparks?.dispose()
     for (const stator of this.stators) stator.dispose()
     this.detachShowroom()
@@ -1275,5 +1278,6 @@ export class MiraBuggySkin implements BuggySkin {
     for (const detach of this.detachWaterHalves) detach()
     this.detachWaterHalves.length = 0
     this.object.clear()
+    retire(this.object, ...dropped, ...this.coveredWingMeshes)
   }
 }
