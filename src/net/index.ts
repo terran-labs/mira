@@ -943,10 +943,25 @@ export class NetClient implements System {
   }
 
   leaveWorld(): void {
-    this.exitWorld(true)
+    this.exitWorld(true, true)
   }
 
-  private exitWorld(deliberate: boolean): void {
+  /** Clear local match, hill beacon and (on explicit exit/switch) mode so Lobby and fresh rooms stay clean. */
+  private resetLocalMatchState(resetMode: boolean): void {
+    this.game = {
+      it: 0, scores: {}, host: 0, locked: false, mode: MODE_EXPLORE,
+      koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {} },
+    }
+    this.localZone = null
+    this.localZoneKey = ''
+    this.zoneTimer = 0
+    this.hill.setZone(null)
+    this.marker.target = null
+    if (resetMode && gameMode.value !== MODE_EXPLORE) params.set(gameMode.def.id, MODE_EXPLORE, 'remote')
+    this.pushMatch()
+  }
+
+  private exitWorld(deliberate: boolean, resetMode = false): void {
     if (this.outsideWorld || this.localAfterFull) return
     this.outsideWorld = true
     this.pendingPadStack = null
@@ -954,6 +969,7 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    this.resetLocalMatchState(resetMode)
   }
 
   returnToWorld(spawn = false): void {
@@ -1034,6 +1050,7 @@ export class NetClient implements System {
     this.ctx.room = nextRoom
     this.assignedRoom = this.loadAssignedSeat(nextRoom)
     this.uiDirty = true
+    this.resetLocalMatchState(true)
     beforeOpen?.()
     this.conn.open()
   }
@@ -1484,9 +1501,9 @@ export class NetClient implements System {
       this.send({ type: 'ping', t: performance.now() })
     }
     this.updateBotRole()
-    const koth = this.mode === MODE_KOTH
+    const koth = !this.outsideWorld && this.mode === MODE_KOTH
     this.updateHill(dt, koth)
-    const it = koth ? 0 : this.game.it
+    const it = this.outsideWorld || koth ? 0 : this.game.it
     this.marker.target = it ? (this.vehicleOf(it) ?? null) : null
     const stuck = koth && this.connected ? this.game.koth.out : EMPTY_STUCK
     const holder = koth ? this.game.koth.holder : 0
@@ -1620,6 +1637,10 @@ export class NetClient implements System {
 
   /** Compute the zone from the terrain; the host tells the room; everyone draws it. */
   private updateHill(dt: number, koth: boolean): void {
+    if (this.outsideWorld) {
+      this.hill.setZone(null)
+      return
+    }
     this.zoneTimer -= dt
     if (koth && this.zoneTimer <= 0) {
       this.zoneTimer = 1
