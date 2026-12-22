@@ -121,19 +121,23 @@ export const AUDIO_FADE_FLOOR = 0.0001
 
 /** Schedule a smooth logarithmic (exponential) master gain fade-out without clicking (#543). */
 export function scheduleMasterFadeOut(gain: AudioParam, now: number, seconds: number): void {
+  if (!Number.isFinite(now)) return
   holdGain(gain, now)
-  if (seconds <= 0) {
+  const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  if (safeSeconds <= 0) {
     gain.setValueAtTime(0, now)
     return
   }
-  const tau = Math.max(0.02, seconds / AUDIO_FADE_TAU_DIVISOR)
+  const tau = Math.max(0.02, safeSeconds / AUDIO_FADE_TAU_DIVISOR)
   gain.setTargetAtTime(0, now, tau)
 }
 
 /** Schedule a smooth logarithmic (exponential) master gain fade-in back to `target` (#543). */
 export function scheduleMasterFadeIn(gain: AudioParam, now: number, target: number, seconds: number): void {
+  if (!Number.isFinite(now)) return
   const safeTarget = Number.isFinite(target) && target > 0 ? target : 0
-  if (seconds <= 0 || safeTarget <= 0) {
+  const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  if (safeSeconds <= 0 || safeTarget <= 0) {
     gain.cancelScheduledValues(now)
     gain.setValueAtTime(safeTarget, now)
     return
@@ -141,7 +145,7 @@ export function scheduleMasterFadeIn(gain: AudioParam, now: number, target: numb
   const current = Number.isFinite(gain.value) && gain.value > AUDIO_FADE_FLOOR ? gain.value : 0
   gain.cancelScheduledValues(now)
   gain.setValueAtTime(current, now)
-  const tau = Math.max(0.02, seconds / 4)
+  const tau = Math.max(0.02, safeSeconds / 4)
   gain.setTargetAtTime(safeTarget, now, tau)
 }
 /** One frame: the opening starts on the frame after the veil lifts, so its sound waits that long. */
@@ -463,7 +467,8 @@ export class GameAudio implements System {
   beginIfRunning(popSeconds: number, smoothScore = true): boolean {
     const context = this.context, master = this.master?.gain, score = this.score
     if (this.bangAt || this.disposed || this.paused || this.backgrounded || this.enabled || this.loadingHolds > 0 ||
-        this.silenced || this.musicSilenced || context?.state !== 'running' || !master || !score) return false
+        this.silenced || this.musicSilenced || context?.state !== 'running' || !master || !score ||
+        !Number.isFinite(popSeconds) || popSeconds <= 0) return false
     const now = context.currentTime
     const latency = Math.min(0.1, Math.max(0, context.outputLatency || context.baseLatency || 0))
     const start = now + Math.max(0.01, BANG_FRAME - latency)
@@ -756,7 +761,7 @@ export class GameAudio implements System {
       return
     }
     if (this.silenced) {
-      this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend() } }, 200)
+      this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend()?.catch(() => {}) } }, 200)
     } else if (this.hushed || context.state !== 'running') {
       this.hushed = false
       void context.resume().catch(() => {})
@@ -1696,7 +1701,7 @@ export class GameAudio implements System {
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
     this.local=undefined;this.terrain=undefined;this.vehicleSource=()=>[]
-    void this.context?.close(); void this.pending?.close(); this.pending = undefined
+    void this.context?.close()?.catch(() => {}); void this.pending?.close()?.catch(() => {}); this.pending = undefined
   }
 }
 

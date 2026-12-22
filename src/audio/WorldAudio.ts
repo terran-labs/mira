@@ -185,6 +185,9 @@ export class WorldAudio {
     kRate(this.filter.frequency,this.filter.Q,this.pulse.frequency,this.fallsFilter.frequency,this.fallsFilter.Q,this.archFilter.frequency,this.archFilter.Q)
   }
   update(proximity:number,enabled:boolean,extras?:WorldAudioMix,knownNow?:number):void{
+    if(this.disposed)return
+    const now=knownNow ?? this.context.currentTime
+    if(!Number.isFinite(now))return
     const prox=unit(proximity),level=enabled?prox*.3:0
     const falls=enabled&&extras?.waterfall?unit(extras.waterfall):0
     const draft=enabled&&extras?.archDraft?unit(extras.archDraft):0
@@ -197,12 +200,10 @@ export class WorldAudio {
     const dD=draft-this.lastDraft,draftChanged=!(dD<=1e-4&&dD>=-1e-4)
     if(!levelChanged&&!proxChanged&&!waterChanged&&!draftChanged){
       if(this.lavaPlug.connected||this.fallsPlug.connected||this.archPlug.connected){
-        const now=knownNow ?? this.context.currentTime
         this.lavaPlug.step(level,now);this.fallsPlug.step(waterActivity,now);this.archPlug.step(draft,now)
       }
       return
     }
-    const now=knownNow ?? this.context.currentTime
     this.lavaPlug.step(level,now);this.fallsPlug.step(waterActivity,now);this.archPlug.step(draft,now)
     if(levelChanged){
       this.lastLevel=level

@@ -17,11 +17,18 @@ class Pluck extends AudioWorkletProcessor {
     }))
     this.pending = []
     this.seed = 22222
-    this.port.onmessage = event => this.pending.push(event.data)
+    this.port.onmessage = event => {
+      const data = event.data
+      if (!data || !Number.isFinite(data.t)) return
+      if (this.pending.length >= 64) this.pending.shift()
+      this.pending.push(data)
+    }
   }
   random() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 2147483648 - 1 }
   start(note, firstFrame) {
     if (!note || !Number.isFinite(note.hz) || note.hz <= 0 || !Number.isFinite(note.velocity) || !Number.isFinite(note.sustain) || note.sustain <= 0) return
+    const vel = Math.max(0, Math.min(1, note.velocity))
+    if (vel <= 0) return
     const period = sampleRate / note.hz
     if (!(period > 4 && period < 4094)) return
     // The quietest voice gives way (avoid Array.reduce closure on the audio thread).
@@ -35,7 +42,7 @@ class Pluck extends AudioWorkletProcessor {
     // Loop gain for the asked decay: -60 dB after `sustain` seconds of periods.
     voice.loss = Math.pow(10, -3 / (note.hz * note.sustain))
     // A soft pluck is a duller burst: smooth the noise more when the velocity is low.
-    const smoothing = 0.15 + 0.75 * note.velocity
+    const smoothing = 0.15 + 0.75 * vel
     const line = voice.line, len = voice.length, invHalfRange = 1 / 2147483648
     let last = 0, sum = 0, seed = this.seed
     for (let i = 0; i < len; i++) {
@@ -45,15 +52,17 @@ class Pluck extends AudioWorkletProcessor {
     }
     this.seed = seed
     // Remove the average so the string does not carry a constant offset.
-    const mean = sum / len, vel = note.velocity
+    const mean = sum / len
     if (note.tine) {
       const phaseStep = 2 * Math.PI / len
       // A struck tine starts at a zero crossing. Seed the strike's overtone polarity and
       // taper the old noise at the seam, so the body rings without a broadband click.
       const colour = note.articulation === 'echo' ? 0.48 : note.articulation === 'soft' ? 0.7 : 1
-      const overtone = note.tine.overtone * colour * (0.65 + 0.35 * vel) * (seed >= 2147483648 ? 1 : -1)
+      const tineOvertone = Number.isFinite(note.tine.overtone) ? note.tine.overtone : 0
+      const tineTexture = Number.isFinite(note.tine.texture) ? note.tine.texture : 0
+      const overtone = tineOvertone * colour * (0.65 + 0.35 * vel) * (seed >= 2147483648 ? 1 : -1)
       const bodyStep = 2 * Math.cos(phaseStep), harmonicStep = 2 * Math.cos(2 * phaseStep)
-      const edge = 8 / len, textureGain = colour * note.tine.texture
+      const edge = 8 / len, textureGain = colour * tineTexture
       let body = 0, previousBody = -Math.sin(phaseStep)
       let harmonic = 0, previousHarmonic = -Math.sin(2 * phaseStep)
       let total = 0
@@ -101,6 +110,11 @@ class Pluck extends AudioWorkletProcessor {
         at = next; sample = nextVal
       }
       voice.at = at
+      if (!Number.isFinite(peak)) {
+        line.fill(0, 0, length)
+        voice.level = 0
+        continue
+      }
       // Track the envelope so a finished string frees its voice.
       // A partial opening quantum can contain only the strike's zero crossing.
       // Judge decay after the first full quantum so a quiet onset is not stolen.

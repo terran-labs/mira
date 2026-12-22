@@ -19,9 +19,9 @@ class Shimmer extends AudioWorkletProcessor {
   }
   constructor(options) {
     super()
-    this.size = 32768
-    this.grain = Math.round(sampleRate * 0.09)
-    this.echo = Math.round(sampleRate * 0.31)
+    this.grain = Math.max(2, Math.round(sampleRate * 0.09))
+    this.echo = Math.max(1, Math.round(sampleRate * 0.31))
+    this.size = 1 << Math.ceil(Math.log2(Math.max(32768, this.echo + this.grain + 16)))
     this.lines = [new Float32Array(this.size), new Float32Array(this.size)]
     this.returns = [new Float32Array(this.size), new Float32Array(this.size)]
     // The grain window's sine, one value per position in a grain: it was two Math.sin calls a
@@ -49,7 +49,9 @@ class Shimmer extends AudioWorkletProcessor {
       if (!heard) return true
       this.asleep = false; this.quietFrames = 0
     }
-    const feedback = parameters.feedback[0], mask = this.size - 1, grain = this.grain, half = grain >> 1, echo = this.echo, table = this.window
+    const rawFeedback = parameters.feedback[0]
+    const feedback = Number.isFinite(rawFeedback) ? Math.max(0, Math.min(0.7, rawFeedback)) : 0.45
+    const mask = this.size - 1, grain = this.grain, half = grain >> 1, echo = this.echo, table = this.window
     let loud = 0
     for (let channel = 0; channel < 2; channel++) {
       const input = inputs[0]?.[channel] ?? inputs[0]?.[0], output = outputs[0][channel]
@@ -59,7 +61,8 @@ class Shimmer extends AudioWorkletProcessor {
       for (let i = 0; i < frames; i++) {
         // What went up an octave a moment ago returns, duller, to go up again.
         dark += 0.3 * (back[(write - echo) & mask] - dark)
-        const x = input ? input[i] : 0
+        const rawX = input ? input[i] : 0
+        const x = Number.isFinite(rawX) ? rawX : 0
         if (x > loud) loud = x; else if (-x > loud) loud = -x
         line[write] = x + feedback * dark
         // Two read heads half a grain apart, each under its window. Reading twice as fast as
@@ -73,7 +76,11 @@ class Shimmer extends AudioWorkletProcessor {
         output[i] = out
         write = (write + 1) & mask; head = head + 1 === grain ? 0 : head + 1
       }
-      this.dark[channel] = dark
+      if (Number.isFinite(dark)) {
+        this.dark[channel] = dark
+      } else {
+        line.fill(0); back.fill(0); output.fill(0); this.dark[channel] = 0
+      }
       if (channel === 1 || !outputs[0][1]) { this.write = write; this.head = head }
     }
     if (this.canSleep) {
