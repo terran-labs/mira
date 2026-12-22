@@ -1,6 +1,7 @@
 import { formatInt } from './formatNumber'
 import { markedName, markedText, type MarkedPlayer } from './playerMarks'
 import { setLiveText } from './liveText'
+import './match-hud.css'
 export interface MatchScore { name: string; score: number; you?: boolean }
 export interface MatchState {
   mode: 'tag' | 'koth'
