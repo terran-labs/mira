@@ -68,8 +68,8 @@ export function omegaRideDriveTelemetry(
 }
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 /** Compass bearing in degrees, 0 north, clockwise, from the game's heading. */
-export const bearing = (heading: number) => ((-(heading * 180) / Math.PI) % 360 + 360) % 360
-export const compassPoint = (degrees: number) => POINTS[Math.round(degrees / 45) % 8]
+export const bearing = (heading: number) => Number.isFinite(heading) ? ((-(heading * 180) / Math.PI) % 360 + 360) % 360 : 0
+export const compassPoint = (degrees: number) => Number.isFinite(degrees) ? POINTS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8] : 'N'
 // An arc of radius 210 from 150 to 210 degrees (left) or -30 to 30 (right), as an SVG path.
 const DEG_TO_RAD = Math.PI / 180
 const arc = (from: number, to: number) => { const p = (a: number) => `${(Math.cos(a * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(a * DEG_TO_RAD) * 210).toFixed(1)}`; return `M${p(from)}A210 210 0 0 ${to > from ? 1 : 0} ${p(to)}` }

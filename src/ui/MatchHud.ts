@@ -112,7 +112,8 @@ export class MatchHud {
     const roster = this.roster()
     holder.append(...markedText(next.winner ? `${next.winner} wins` : next.contested ? 'Contested · scoring paused' : next.holderName ? next.holderIsYou ? 'You hold the hill' : `${next.holderName} holds the hill` : 'Hill unclaimed', roster))
     const timer = document.createElement('small')
-    const holderScore = next.scores.find(row => next.holderIsYou ? row.you : row.name === next.holderName)?.score ?? 0
+    const rawHolderScore = next.scores.find(row => next.holderIsYou ? row.you : row.name === next.holderName)?.score
+    const holderScore = typeof rawHolderScore === 'number' && Number.isFinite(rawHolderScore) ? Math.max(0, rawHolderScore) : 0
     timer.textContent = next.winner ? 'Round complete' : next.contested ? `First to ${formatInt(next.target)}s wins` : next.holderName ? `${formatInt(Math.ceil(Math.max(0, next.target - holderScore)))}s to win` : `Hold for ${formatInt(next.target)}s to win`
     const race = document.createElement('div'); race.className = 'match-race'
     for (const row of raceScores(next.scores)) {

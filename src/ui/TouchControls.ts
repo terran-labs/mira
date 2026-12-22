@@ -262,7 +262,9 @@ export class TouchControls {
         if (!this.active || input.suspended || input.typing) return
         event.preventDefault()
         try { button.setPointerCapture(event.pointerId) } catch {}
+        const first = pointers.size === 0
         pointers.add(event.pointerId)
+        if (!first) return
         held = true
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
@@ -447,20 +449,41 @@ export class TouchControls {
 
   private aim(signal: AbortSignal): void {
     const touches = new AimTouches({ look: (dx, dy) => this.onLook(dx, dy), zoom: (deltaY) => this.onZoom(deltaY) }, () => touchPinchSpeed.value)
-    this.cancelAim = () => touches.reset()
+    let capturedEl: Element | null = null
+    let capturedId: number | null = null
+    const releaseCapture = () => {
+      if (capturedEl && capturedId !== null && capturedEl.hasPointerCapture?.(capturedId)) {
+        try { capturedEl.releasePointerCapture(capturedId) } catch { /* Already released. */ }
+      }
+      capturedEl = null; capturedId = null
+    }
+    this.cancelAim = () => { releaseCapture(); touches.reset() }
     this.resetters.push(this.cancelAim)
     addEventListener('pointerdown', (event) => {
       if (!this.active || this.input.suspended || this.input.typing || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
-      if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') event.preventDefault()
+      if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') {
+        releaseCapture()
+        event.preventDefault()
+      }
     }, { capture: true, signal })
     addEventListener('pointermove', (event) => {
-      if (this.input.suspended || this.input.typing) { touches.reset(); return }
+      if (this.input.suspended || this.input.typing) { this.cancelAim(); return }
       const wasLooking = touches.looking
       if (!touches.move(event.pointerId, event.clientX, event.clientY)) return
       event.preventDefault()
-      if (!wasLooking && touches.looking) try { (event.target as Element).setPointerCapture?.(event.pointerId) } catch { /* The window listeners still follow it. */ }
+      if (!wasLooking && touches.looking && event.target instanceof Element) {
+        try {
+          event.target.setPointerCapture?.(event.pointerId)
+          capturedEl = event.target
+          capturedId = event.pointerId
+        } catch { /* The window listeners still follow it. */ }
+      }
     }, { capture: true, signal })
-    for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, (event) => touches.up(event.pointerId), { capture: true, signal })
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === capturedId) releaseCapture()
+      touches.up(event.pointerId)
+    }
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) addEventListener(name, end, { capture: true, signal })
   }
 
   /**

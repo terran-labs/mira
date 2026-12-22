@@ -14,8 +14,16 @@ export function reloadForUpdate(reload: () => void): void {
   reload()
 }
 
+export function hasPendingUpdateReload(): boolean {
+  try { return sessionStorage.getItem(SHOW_UPDATES) === '1' } catch { return false }
+}
+
 export function consumeUpdateReload(): boolean {
-  return takeReloadRequest() === '1'
+  try {
+    if (sessionStorage.getItem(SHOW_UPDATES) !== '1') return false
+    sessionStorage.removeItem(SHOW_UPDATES)
+    return true
+  } catch { return false }
 }
 
 function takeReloadRequest(): string | null {
