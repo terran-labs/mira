@@ -313,7 +313,7 @@ export class GroundPools {
   }
 
   dispose(): void {
-    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
+    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.dispose(); this.beyond.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
 }
 

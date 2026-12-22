@@ -58,6 +58,7 @@ import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } fro
 import { RayCaster } from './rayCast'
 import type { Game, System } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
+import { retire } from '../core/retire'
 import { type InputState, KEEP_SPECIAL_ON_EXIT, emptyInput } from '../core/Input'
 import type { Terrain } from '../world/Terrain'
 import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './buoyancy'
@@ -1788,6 +1789,7 @@ export function warmZorbShields(game: Game): System {
       fullAnchor.dispose()
       qualityAnchor.dispose()
       for (const mesh of fallbackMeshes) mesh.removeFromParent()
+      if (fallbackMeshes.length) retire(...fallbackMeshes)
       fallbackMeshes.length = 0
       if (materials) { releaseShared(); materials = undefined }
     },
@@ -2077,6 +2079,7 @@ export class ZorbShield implements ShieldData {
     this.detachHalf()
     this.detachMorphHalf()
     this.scene.remove(this.mesh)
+    retire(this.mesh, this.beyond, this.morph, this.morphBeyond)
     releaseShared()
   }
 }
