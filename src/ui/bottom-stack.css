@@ -39,7 +39,7 @@ html .mira-shell > .bottom-stack > * {
 html .mira-shell > .bottom-stack > #mira-build-notice { position: relative; inset: auto; transform: none; order: 1; z-index: auto; }
 html .mira-shell > .bottom-stack > .room-notice { order: 0; }
 html .mira-shell > .bottom-stack > .race-hud { order: 2; }
-html .mira-shell > .bottom-stack > .performance-recommendation { order: 3; }
+html .mira-shell.mira-shell > .bottom-stack.bottom-stack > .performance-recommendation { position: relative; inset: auto; transform: none; translate: none; max-width: 100%; order: 3; }
 html .mira-shell > .bottom-stack > .entry-warm-progress { order: 4; pointer-events: none; }
 html .mira-shell > .bottom-stack > .entry-wait .entry-wait-retry { pointer-events: auto; }
 html .mira-shell > .bottom-stack > .pause-actions { position: relative; left: auto; bottom: auto; translate: none; order: 5; animation: bottom-stack-in .3s ease-out both; }
@@ -47,9 +47,11 @@ html .mira-shell > .bottom-stack > .voice-chip { order: 6; }
 @keyframes bottom-stack-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { html .mira-shell > .bottom-stack > .pause-actions { animation: none; } }
 
-/* A touch phone in play: above the thumb controls and the minimap (--notice-bottom, glass.css). */
-@media (max-width: 800px) {
-  html .mira-shell.mira-shell.has-touch > .bottom-stack.bottom-stack { bottom: var(--notice-bottom); z-index: 21; }
+/* On touch screens in play: above the panels drawer (z-index 21) so notices and offers stay reachable on tablets and landscape phones too. */
+html .mira-shell.mira-shell.has-touch > .bottom-stack.bottom-stack { z-index: 22; }
+/* A touch portrait phone in play: above the thumb controls and the minimap (--notice-bottom, glass.css). */
+@media (max-width: 800px) and (min-height: 501px) {
+  html .mira-shell.mira-shell.has-touch > .bottom-stack.bottom-stack { bottom: var(--notice-bottom); }
 }
 /* Paused: above the veil, at the edge (the thumb controls are hidden), with only what a paused
    player can act on. (As strong as the touch rule above and after it, so paused wins.) */
@@ -74,7 +76,7 @@ html .mira-shell.exploration-ui.has-touch > .bottom-stack > #mira-build-notice {
 html:root .mira-shell.has-touch.has-bottom-notice .spawn-help { visibility: hidden; }
 
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-  html .mira-shell.has-touch.is-playing:not(.is-paused) > .bottom-stack.bottom-stack {
+  html .mira-shell.has-touch.is-playing:not(.is-paused):not(.is-panels) > .bottom-stack.bottom-stack {
     bottom: var(--thumb-base);
     left: var(--drive-left-clearance); right: var(--drive-right-clearance);
     margin-inline: auto; transform: none;

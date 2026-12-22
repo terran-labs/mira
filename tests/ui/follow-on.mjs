@@ -36,8 +36,16 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop','ip
         return null
       }, null, { timeout: 30000 }).then(h => h.jsonValue())
       const chip = page.locator(`.galaxy-label[data-world="${worldId}"]`)
-      await chip.focus(); await page.keyboard.press('Enter')
-      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
+      if (mode === 'desktop') {
+        await chip.focus(); await page.keyboard.press('Enter')
+        await page.locator('.planet-card.is-pinned.is-shown .pc-enter').press('Enter')
+      } else {
+        // Real touch tap on a .galaxy-label must complete Galaxy.up(), release pointers, and pin the card in WebKit.
+        await chip.tap()
+        await page.locator('.planet-card.is-pinned.is-shown .pc-enter').waitFor({ state: 'visible', timeout: 15000 })
+        assert.equal(await page.evaluate(() => mira.shell.galaxy?.pointers?.size ?? 0), 0, `${mode}: tapping a planet label releases all active galaxy pointers`)
+        await page.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
+      }
     }
     await enterFromLobby()
     await page.waitForFunction(()=>window.mira?.shell.playing && window.miraNet?.connected && !mira.shell.dropping,null,{timeout:120000})

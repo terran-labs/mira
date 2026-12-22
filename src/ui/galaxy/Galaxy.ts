@@ -3625,7 +3625,15 @@ export class Galaxy {
         const caption = label(event.target)
         if (event.button === 0 && (event.target === canvas || (caption && this.live))) this.down(event, caption)
       }, options)
-      canvas.addEventListener('pointermove', event => { this.move(event); this.point(event) }, options)
+      canvas.addEventListener('pointermove', event => { this.point(event) }, options)
+      // Track active pointers on window in capture phase: WebKit touch pointers started on a
+      // .galaxy-label child keep delivering pointermove/pointerup/pointercancel to the original
+      // target instead of canvas even after canvas.setPointerCapture().
+      window.addEventListener('pointermove', event => {
+        if (!this.pointers.has(event.pointerId)) return
+        this.move(event)
+        if (this.drag?.moved) this.pointAt(undefined)
+      }, { capture: true, signal })
       this.host.addEventListener('pointermove', event => {
         const caption = label(event.target)
         if (caption && event.pointerType === 'mouse') this.point(event, caption)
@@ -3639,7 +3647,12 @@ export class Galaxy {
       }, options)
       this.host.addEventListener('focusin', event => this.focusCaption(label(event.target) ?? null), options)
       this.host.addEventListener('focusout', () => this.focusCaption(null), options)
-      for (const type of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(type, event => this.up(event, type === 'pointerup'), options)
+      for (const type of ['pointerup', 'pointercancel'] as const) {
+        window.addEventListener(type, event => {
+          if (!this.pointers.has(event.pointerId) && this.skipped?.pointer !== event.pointerId) return
+          this.up(event, type === 'pointerup')
+        }, { capture: true, signal })
+      }
       canvas.addEventListener('wheel', event => { event.preventDefault(); this.handled = performance.now(); this.wake = 2; this.cancelFollowSearch(); this.selectionManual = true; if (this.chosen < 0) { this.overviewInput = this.handled; this.distance = Math.min(this.farthest, Math.max(6, this.distance * Math.exp(event.deltaY * 0.0012))) } }, { signal, passive: false })
       // The first view is the arrival view for this screen (arrivalPose).
       if (!this.framed) {
@@ -5780,7 +5793,8 @@ export class Galaxy {
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
     this.point(event, caption)
-    this.canvas.setPointerCapture(event.pointerId); this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    try { this.canvas.setPointerCapture(event.pointerId) } catch {}
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (this.pointers.size === 1) {
       // A finger stops a coast where it is, and picks up a stretched tilt where it shows.
       this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target: caption ? this.pointerTarget(event, 0, caption) : undefined }; this.adopt()
