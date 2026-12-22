@@ -10,7 +10,7 @@ import { curveOffsetAt } from '../../src/world/curve'
 import { waterLevelMapWanted } from '../../src/world/terrain/ProceduralTerrain'
 import {
   WATER_LEVEL_CHECK_CELLS, WATER_LEVEL_DRY, WATER_LEVEL_SEA, clearWaterLevelMap,
-  flatFromDrawnCpu, inlandAirStopCpu, waterLevelMapData, waterLevelTexel,
+  flatFromDrawnCpu, inlandAirStopCpu, waterField, waterLevelMapData, waterLevelTexel,
 } from '../../src/world/weather/waterLevelMap'
 import { seaShieldDistance } from '../../src/world/water/seaShield'
 import { buildWaterLevelMap } from '../../src/world/weather/waterLevelMap'
@@ -102,7 +102,11 @@ describe('building the inland level map without a long frame (#631)', () => {
     const prevFog = postFroxelFog.value
     try {
       clearWaterLevelMap()
-      expect(waterLevelMapData()).toHaveLength(1)
+      // clearWaterLevelMap keeps the backing GPU texture alive for WebGPU TextureNode reuse
+      // while clearing the active waterField and shader flags.
+      expect(waterField.live).toBe(false)
+      expect(waterField.size).toBe(0)
+      expect(waterLevelMapData().length).toBeGreaterThanOrEqual(1)
       for (const [slices, fog] of [[0, 1], [64, 0], [64, 1]]) {
         params.set(postFroxelSlices.def.id, slices)
         params.set(postFroxelFog.def.id, fog)
