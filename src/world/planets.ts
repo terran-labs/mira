@@ -53,7 +53,7 @@ export function randomSeed(): number {
  * registry, so sliders, the terrain and the network all see it. Returns the seed used.
  */
 export function applyPlanet(
-  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean } = {},
+  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean; resetWorld?: boolean } = {},
 ): number {
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
@@ -62,19 +62,28 @@ export function applyPlanet(
   seed = resolvedSeed
   const recipe = planetById(id) ?? PLANETS[0]
   const source = options.source ?? 'local'
-  // One snapshot: defaults for everything a recipe could have moved, then this recipe.
+  // One snapshot: defaults for everything the target world should reset, then this recipe.
   const values: Record<string, ParamValue> = {}
-  for (let i = 0; i < RECIPE_KEYS.length; i++) {
-    const k = RECIPE_KEYS[i]
-    const def = params.get(k)?.def
-    if (def) values[k] = def.default as ParamValue
-  }
-  // A selection from Alpine resets its world options alongside the normal recipe keys.
-  // Keep the old recipe as the baseline for sparse links and old worlds.
-  if (hasAlpineWorldSettings()) {
-    for (const k of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
+  if (options.resetWorld) {
+    // Switching to another world clears every shared world setting back to its registry default
+    // before applying the destination recipe, while leaving all client preferences untouched.
+    for (const { def, value } of params.all()) {
+      if (def.scope !== 'world' || def.id === worldSeed.def.id || def.id === worldNameSeed.def.id || def.id === 'sun.dayEpoch') continue
+      if (value !== def.default) values[def.id] = def.default
+    }
+  } else {
+    for (let i = 0; i < RECIPE_KEYS.length; i++) {
+      const k = RECIPE_KEYS[i]
       const def = params.get(k)?.def
-      if (def?.scope === 'world') values[k] = def.default as ParamValue
+      if (def) values[k] = def.default as ParamValue
+    }
+    // A selection from Alpine resets its world options alongside the normal recipe keys.
+    // Keep the old recipe as the baseline for sparse links and old worlds.
+    if (hasAlpineWorldSettings()) {
+      for (const k of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
+        const def = params.get(k)?.def
+        if (def?.scope === 'world') values[k] = def.default as ParamValue
+      }
     }
   }
   Object.assign(values, recipe.values)

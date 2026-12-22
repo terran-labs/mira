@@ -702,6 +702,7 @@ async function main(): Promise<void> {
       if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
         applyPlanet(target.recipe, seed, {
           nameSeed, source: 'preset',
+          resetWorld: !query.has('world'),
           ...(freshTime !== undefined ? { timeOfDay: freshTime } : {}),
         })
         appliedPreset = true
@@ -938,10 +939,12 @@ async function main(): Promise<void> {
       applyPlanet(recipe, seed, {
         nameSeed, source: 'preset',
         fresh: claiming,
+        resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
       if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
     })
+    sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
     return true
   }
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
