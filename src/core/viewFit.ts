@@ -36,10 +36,10 @@ export class ViewFit {
   private invWidth = 0
   constructor(private readonly renderer: SizedRenderer, private readonly camera: AspectCamera, private readonly scratch: Vector2) {}
 
-  /** Record the canvas's size. A hidden or unlaid-out canvas (zero) is ignored. */
+  /** Record the canvas's size. A hidden, unlaid-out, or non-finite canvas size is ignored. */
   measure(width: number, height: number): void {
     const w = Math.round(width), h = Math.round(height)
-    if (w > 0 && h > 0) { this.width = w; this.height = h; this.invWidth = 1 / w }
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) { this.width = w; this.height = h; this.invWidth = 1 / w }
   }
 
   /** Whether the renderer or the camera disagrees with the measured size. No allocation. */
@@ -47,7 +47,7 @@ export class ViewFit {
     const { width, height } = this
     if (!width || !height) return false
     const size = this.renderer.getSize(this.scratch)
-    return size.x !== width || size.y !== height || Math.abs(this.camera.aspect * height * this.invWidth - 1) > ASPECT_SLACK
+    return size.x !== width || size.y !== height || !(Math.abs(this.camera.aspect * height * this.invWidth - 1) <= ASPECT_SLACK)
   }
 
   /**

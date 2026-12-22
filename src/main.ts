@@ -231,9 +231,14 @@ async function main(): Promise<void> {
   let loading: Promise<void> | undefined
   const loadGlass = () => glass ? Promise.resolve() : (loading ??= import('./fx/post/GlassPost').then(({ GlassPost }) => {
     glass = new GlassPost(mode === 'target' ? 'target' : 'inline')
-    post?.attachGlass(glass)
-    shell.driveGlassFrame = glass.driveFrame
-    shell.refreshLobbyGlass()
+    // Respect a style toggle that turned glass off while the module chunk was loading.
+    if (driveGlassActive()) {
+      post?.attachGlass(glass)
+      shell.driveGlassFrame = glass.driveFrame
+      shell.refreshLobbyGlass()
+    } else {
+      glass.release(glassStyle.value === 0 ? liquidQualityHint : 'CSS material selected')
+    }
   }).finally(() => { loading = undefined }))
   if (liquidSelected()) {
     void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
@@ -529,7 +534,7 @@ async function main(): Promise<void> {
       document.documentElement.toggleAttribute('data-flash-backdrop', want)
     }
   }, 250)
-  game.add({ dispose: () => { clearInterval(backdrop); document.documentElement.removeAttribute('data-flash-backdrop') } }, 'Canvas backdrop')
+  game.add({ dispose: () => { clearInterval(backdrop); backdropStyle.remove(); document.documentElement.removeAttribute('data-flash-backdrop') } }, 'Canvas backdrop')
   game.add({ dispose: () => { stopCounter?.(); stopCounter = null } }, 'Blank frame counter')
   // The same switches, live from Performance, Diagnostics, Field switches (core/fieldSwitches.ts).
   setFieldSwitchHooks({
@@ -593,6 +598,7 @@ async function main(): Promise<void> {
   const lifecycle = new PageLifecycle()
   lifecycle.onChange((state) => { if (state === 'hidden') pause.pause('hidden'); else pause.resume('hidden') })
   if (lifecycle.hidden) pause.pause('hidden')
+  game.add({ dispose: () => lifecycle.dispose() }, 'Page lifecycle')
   // The shell owns the Escape trigger, the overlay and the audio fade, all from this control.
   ;(shell as unknown as { setPauseControl?: (control: PauseControl) => void }).setPauseControl?.(pause)
   let netStatusLine = ''
@@ -948,7 +954,8 @@ async function main(): Promise<void> {
     return true
   }
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
-  params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
+  const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
+  game.add({ dispose: offShareLocation }, 'Share location preference')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // The world can be entered now: an entry asked for while it was being built is made here, at
