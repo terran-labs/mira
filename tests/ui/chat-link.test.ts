@@ -21,3 +21,18 @@ it('the unread count reaches subscribers once per change, and stops after unsubs
   expect(chatLink.unread).toBe(5)
   chatLink.setUnread(0, false)
 })
+
+it('escape() delegates to the registered chat surface handler and clears cleanly on null', () => {
+  chatLink.setEscape(null)
+  expect(chatLink.escape()).toBe(false)
+  let open = true
+  chatLink.setEscape(() => {
+    if (!open) return false
+    open = false
+    return true
+  })
+  expect(chatLink.escape()).toBe(true)
+  expect(open).toBe(false)
+  expect(chatLink.escape()).toBe(false)
+  chatLink.setEscape(null)
+})

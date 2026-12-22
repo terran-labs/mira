@@ -302,6 +302,7 @@ export class ChatCard {
     // The left column's Chat row, and anything else, opens chat through the link.
     chatLink.setOpener(() => this.openAndFocus())
     chatLink.setPersonMenu((id, anchor, name) => this.showMenu(id, anchor, name))
+    chatLink.setEscape(() => this.escape())
     this.stripTimer = setInterval(() => this.fadeStrip(), 1000)
     this.syncHand()
     this.syncTabs()
@@ -407,9 +408,17 @@ export class ChatCard {
     if (restoreFocus && anchor?.isConnected) anchor.focus()
   }
 
+  /** Dismiss the per-player mute menu on Escape and restore focus; true when consumed. */
+  escape(): boolean {
+    if (this.menu.hidden) return false
+    this.closeMenu(true)
+    return true
+  }
+
   dispose(): void {
     chatLink.setOpener(null)
     chatLink.setPersonMenu(null)
+    chatLink.setEscape(null)
     for (const t of this.speaking.values()) clearTimeout(t)
     this.keyboardOff?.()
     this.abort.abort()
