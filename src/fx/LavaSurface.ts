@@ -8,6 +8,7 @@ export class LavaSurface implements System {
   readonly mesh: Mesh
   private readonly shader = createLavaMaterial(false, true)
   private lastAltitude = NaN
+  private disposed = false
   constructor(private readonly scene: Scene, terrain: Pick<Terrain, 'size' | 'heightAt'>) {
     const geometry = new PlaneGeometry(terrain.size, terrain.size, 128, 128)
     geometry.rotateX(-Math.PI / 2)
@@ -29,6 +30,7 @@ export class LavaSurface implements System {
     this.update(0)
   }
   update(dt: number) {
+    if (this.disposed) return
     const alt = worldLavaAltitude.value
     if (alt !== this.lastAltitude) {
       this.lastAltitude = alt
@@ -36,5 +38,9 @@ export class LavaSurface implements System {
     }
     this.shader.update(dt, alt)
   }
-  dispose() { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose() }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose()
+  }
 }

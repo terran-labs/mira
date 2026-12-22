@@ -23,11 +23,13 @@ export class Emitters implements System {
   private readonly state = createLavaParticleState(0)
   private dirty = false
   private budget = -1
+  private disposed = false
   /** At most 48 particles per vent, 2400 globally by default, and three draws. */
   particleCount = 0
   get ventCount() { return this.vents.length }
   constructor(private readonly scene: Scene) {}
   addVent(position: { x: number; y: number; z: number }, options: VentOptions) {
+    if (this.disposed) return
     if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z) ||
         !Number.isFinite(options.radius) || !Number.isFinite(options.height) || !Number.isFinite(options.intensity)) throw new Error('Vent values must be finite')
     if (options.radius <= 0 || options.height <= 0 || options.intensity < 0) throw new Error('Invalid vent dimensions')
@@ -99,11 +101,12 @@ export class Emitters implements System {
   private lastNearX = NaN
   private lastNearZ = NaN
   prepareBatches(): void {
-    if (!this.vents.length) return
+    if (this.disposed || !this.vents.length) return
     const budget = Math.max(0, Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents))
     if (this.dirty || budget !== this.budget) this.rebuild(budget)
   }
   update(dt: number) {
+    if (this.disposed) return
     if (this.vents.length === 0 && !this.dirty && this.meshes.length === 0) return
     // The weather's wind at the vent nearest the camera (one sample: all vents share one
     // uniform, and the nearest is the one that is seen), plus the old lava.windX and windZ
@@ -131,6 +134,8 @@ export class Emitters implements System {
     this.prepareBatches()
   }
   dispose() {
+    if (this.disposed) return
+    this.disposed = true
     this.clear()
     for (const kind of this.materials.keys()) releaseLavaParticleMaterial(kind)
     this.materials.clear()
