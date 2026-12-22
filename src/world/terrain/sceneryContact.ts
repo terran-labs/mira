@@ -10,6 +10,13 @@ let lastDecay = 1
 
 /** Fixed-step angular spring, expressed in world axes so wrapping cannot reverse a bend. */
 export function recover(lean: Lean, dt: number, stiffness: number, damping: number, limit: number): boolean {
+  if (!Number.isFinite(lean.x + lean.z + lean.vx + lean.vz)) {
+    lean.x = lean.z = lean.vx = lean.vz = 0
+    return false
+  }
+  if (!(dt > 0) || !Number.isFinite(dt + stiffness + damping + limit) || !(limit > 0)) {
+    return lean.x !== 0 || lean.z !== 0 || lean.vx !== 0 || lean.vz !== 0
+  }
   if (dt !== lastDecayDt || damping !== lastDecayDamping) {
     lastDecayDt = dt; lastDecayDamping = damping
     lastDecay = Math.exp(-damping * dt)
@@ -19,6 +26,10 @@ export function recover(lean: Lean, dt: number, stiffness: number, damping: numb
   lean.vz = (lean.vz - stiffness * lean.z * dt) * decay
   lean.x += lean.vx * dt
   lean.z += lean.vz * dt
+  if (!Number.isFinite(lean.x + lean.z + lean.vx + lean.vz)) {
+    lean.x = lean.z = lean.vx = lean.vz = 0
+    return false
+  }
   const lenSq = lean.x * lean.x + lean.z * lean.z
   if (lenSq > limit * limit) {
     const inv = limit / Math.sqrt(lenSq)
@@ -104,10 +115,12 @@ export function chassisGap(body: RigidBody, point: { x: number; y: number; z: nu
 /** Use the actual chassis at its current orientation, including a nose-first approach. */
 export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number, dx: number, dz: number,
   radius: number, vx: number, vz: number, dt: number) {
+  if (!Number.isFinite(scale + dx + dz + radius + vx + vz + dt)) return
   const maxR = radius + 8
   const d2 = dx * dx + dz * dz
   if (d2 > maxR * maxR || !body.isDynamic()) return
   const p = body.translation()
+  if (!Number.isFinite(p.x + p.y + p.z)) return
   _probe.x = p.x - dx; _probe.y = p.y; _probe.z = p.z - dz
   const gap = chassisGap(body, _probe)
   if (gap >= radius) return
@@ -116,6 +129,7 @@ export function vehicleContact(body: RigidBody, part: SceneryPart, scale: number
 
 export function applyContact(body: RigidBody, force: NonNullable<ReturnType<typeof contact>>) {
   const m = body.mass()
+  if (!Number.isFinite(m + force.x + force.y + force.z) || !(m > 0)) return
   _impulse.x = force.x * m; _impulse.y = force.y * m; _impulse.z = force.z * m
   body.applyImpulse(_impulse, true)
 }

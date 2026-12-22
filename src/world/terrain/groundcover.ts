@@ -492,6 +492,7 @@ const evalBenderFn = Fn(([foot, b, invSpan]: [GroundNode, GroundNode, GroundNode
  */
 const swish = new SwishField()
 const swishCentre = uniform(new THREE.Vector2()).setGroup(renderGroup)
+const swishShift = uniform(new THREE.Vector2()).setGroup(renderGroup)
 // Its render update sends the track map's changed rows to the GPU (swish.ts `upload`) before the
 // frame's draws bind it; the value itself is set in `update`.
 const swishTop = uniform(1).setGroup(renderGroup).onRenderUpdate(({ renderer }) => { if (renderer) swish.upload(renderer) })
@@ -2115,13 +2116,18 @@ class Layer {
  */
 export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: number): number {
   const lava = sampler.data.lava
+  const size = sampler.data.size, half = size * 0.5
   let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
   if (best <= 0) return 1
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
     const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
-    const dx = p.x - x, dz = p.z - z
+    let dx = p.x - x, dz = p.z - z
+    if (size > 0) {
+      if (dx > half) dx -= size; else if (dx < -half) dx += size
+      if (dz > half) dz -= size; else if (dz < -half) dz += size
+    }
     const d2 = dx * dx + dz * dz
     if (d2 >= cap * cap) continue
     const d = Math.sqrt(d2) - p.radius
@@ -2356,7 +2362,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
               If(edgeMax.greaterThan(swishHalf - 3), () => {
                 inMap.assign(invHermite(edgeMax, swishHalf - 3, 1 / 3))
               })
-              const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
+              const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL)).add(swishShift)).level(float(0)).toVar()
               If(track.z.greaterThan(0.001), () => {
                 const raw = track.z.mul(swishTop).min(1).toVar()
                 const h = float(1).toVar()
@@ -2687,6 +2693,7 @@ export class GroundCover implements System {
   /** Every plant layer drawn in one call (MergedCover), when mergeDraws is on; null otherwise. */
   private merged: MergedCover | null = null
   private readonly scare = new FireflyScare()
+  private disposed = false
   private amount = -1
   /** The sliders the planting was last done for: a change in any replants. */
   private plantedCover = Number.NaN
@@ -2899,7 +2906,7 @@ export class GroundCover implements System {
 
   /** Trigger a short radial ripple in nearby grass and flowers (blast, gust, shockwave). */
   pulse(x: number, z: number, radius: number, strength = 1): void {
-    if (!(radius > 0) || !(strength > 0)) return
+    if (this.disposed || !Number.isFinite(x + z + radius + strength) || !(radius > 0) || !(strength > 0)) return
     let slot = this.pulses[0]
     let found = false
     for (let i = 0; i < this.pulses.length; i++) {
@@ -3004,6 +3011,7 @@ export class GroundCover implements System {
    * coverage texture instead of re-uploading all 8 full mip levels on every scroll step.
    */
   uploadCover(renderer: { backend?: unknown }): void {
+    if (this.disposed) return
     const backend = renderer.backend as CoverTexBackend | undefined
     const queue = backend?.isWebGPUBackend ? backend.device?.queue : undefined
     if (!queue || !backend?.has?.(this.coverTex)) return
@@ -3183,6 +3191,7 @@ export class GroundCover implements System {
    * not divide the tile is replanted as before.
    */
   shiftTile(dx: number, dz: number): void {
+    if (this.disposed || !Number.isFinite(dx + dz)) return
     const cx = Math.round(dx / SHADE_SPACING), cz = Math.round(dz / SHADE_SPACING)
     const shade = Math.abs(cx * SHADE_SPACING - dx) < 1e-6 && Math.abs(cz * SHADE_SPACING - dz) < 1e-6
     let shadeCarried = true
@@ -3195,6 +3204,28 @@ export class GroundCover implements System {
       this.coverOff.z = wrapIndex(this.coverOff.z - cz, SHADE_N)
       ;(coverShift.value as THREE.Vector2).set(this.coverOff.x / SHADE_N, this.coverOff.z / SHADE_N)
     }
+    if (swish.shiftTile(dx, dz)) {
+      swishShift.value.set(swish.offX / SWISH_N, swish.offZ / SWISH_N)
+      swishCentre.value.copy(swish.centre)
+    }
+    this.scare.shiftTile(dx, dz)
+    for (let i = 0; i < this.pulses.length; i++) {
+      const p = this.pulses[i]
+      if (p.age < p.life) { p.x += dx; p.z += dz }
+    }
+    if (this.vehicles) {
+      for (const o of this.vehicles()) {
+        const was = this.last.get(o)
+        if (was) { was.x += dx; was.z += dz }
+        const wt = this.trails.get(o)
+        if (wt) {
+          for (let i = 0; i < wt.length; i += 2) {
+            if (Number.isFinite(wt[i])) wt[i] += dx
+            if (Number.isFinite(wt[i + 1])) wt[i + 1] += dz
+          }
+        }
+      }
+    }
     // Otherwise the shading layer kept its slot offset and replants under it: so does the map.
     // The contact shade under the plants is redrawn round the camera at the next update, not after
     // its usual 0.1 s wait; the bend trail behind the nearest vehicle moves with it.
@@ -3204,6 +3235,7 @@ export class GroundCover implements System {
   }
 
   rebuild(): void {
+    if (this.disposed) return
     // New layers start with their slots at the map's own grid.
     this.coverOff.x = 0; this.coverOff.z = 0
     ;(coverShift.value as THREE.Vector2).set(0, 0)
@@ -3817,9 +3849,10 @@ export class GroundCover implements System {
   private readonly compactBudget = { used: false, replantUsed: false }
 
   update(dt = 1 / 60): void {
+    if (this.disposed) return
     const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
     if (thinStart.value !== start) { thinStart.value = start; thinSpan.value = 0.95 - start }
-    this.updateLayers(dt)
+    this.updateLayers(Number.isFinite(dt) && dt > 0 ? dt : 0)
     // After every layer has written its batches this frame (and whatever the early returns skipped).
     this.merged?.sync()
   }
@@ -3874,6 +3907,7 @@ export class GroundCover implements System {
       this.scare.update(dt, this.camera.position, this.vehicles?.() ?? null, this.heightAtBound)
     }
     const p = this.camera.position
+    if (!Number.isFinite(p.x + p.z)) return
     let shadeChanged = false, plantsChanged = false
     // One deadline for all layers, so the frame's replanting is bounded however many
     // layers scrolled at once.
@@ -4134,6 +4168,8 @@ export class GroundCover implements System {
   }
 
   private resetTransientEffects(): void {
+    swish.resetShift()
+    swishShift.value.set(0, 0)
     if (swish.hasActive) {
       // Shift the swish window past its full width so SwishField clears all bent cells and flags upload.
       const farX = (Number.isFinite(swish.centre.x) ? swish.centre.x : 0) + SWISH_N * SWISH_CELL * 2
@@ -4157,6 +4193,8 @@ export class GroundCover implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.disposeLayers()
     this.resetTransientEffects()
     shadeStrength.value = 0

@@ -8,6 +8,7 @@
  * rims, canyon/mesa talus aprons, and clustered rocky plains, leaving open aeolian megaripple
  * corridors and strictly clearing roads, pads, monuments, arches, caves, and caverns.
  */
+import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { LOOK_MARS } from './marsRegolith'
@@ -59,8 +60,10 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
   const half = data.size * 0.5
   const invCell = 1 / data.cell
   const n = data.resolution
-  let ix = Math.round((x + half) * invCell)
-  let iz = Math.round((z + half) * invCell)
+  const wx = x >= -half && x < half ? x : wrapCoord(x, data.size)
+  const wz = z >= -half && z < half ? z : wrapCoord(z, data.size)
+  let ix = Math.round((wx + half) * invCell)
+  let iz = Math.round((wz + half) * invCell)
   if (ix < 0) ix = 0; else if (ix >= n) ix = n - 1
   if (iz < 0) iz = 0; else if (iz >= n) iz = n - 1
   return iz * n + ix

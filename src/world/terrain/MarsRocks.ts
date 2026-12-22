@@ -24,6 +24,7 @@ import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -613,6 +614,7 @@ export class MarsRocks implements System {
   private readonly rotQuat = new THREE.Quaternion()
   private readonly unsubscribe: () => void
   private lastActive = false
+  private disposed = false
   /** Total Mars rocks planted for the current world (0 on non-Mars or when preview is off). */
   planted = 0
   /** Total solid physics boulders active for the current world. */
@@ -740,6 +742,7 @@ export class MarsRocks implements System {
   }
 
   rebuild(): void {
+    if (this.disposed) return
     this.clear()
     const data = this.sampler.data
     this.size = data.size
@@ -902,6 +905,7 @@ export class MarsRocks implements System {
 
   /** Shift and stream solid boulder colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (this.disposed || !Number.isFinite(px + pz)) return
     if (!this.streamColliders) {
       if (!this.colliders.length || (Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)) return
       this.syncX = px
@@ -1068,8 +1072,10 @@ export class MarsRocks implements System {
   }
 
   update(): void {
+    if (this.disposed) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
+    if (!Number.isFinite(camX + camZ)) return
     this.shoreBoulders?.update(camX, camZ)
     if (!this.blocks.length) return
     if (camX === this.lastCamX && camZ === this.lastCamZ) return
@@ -1135,8 +1141,8 @@ export class MarsRocks implements System {
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]
       this.group.remove(b.group)
-      for (const m of b.fine) m.dispose()
-      for (const m of b.coarse) m.dispose()
+      for (const m of b.fine) { m.dispose(); retire(m) }
+      for (const m of b.coarse) { m.dispose(); retire(m) }
     }
     this.blocks = []
     this.shoreBoulders?.clear()
@@ -1151,6 +1157,8 @@ export class MarsRocks implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.unsubscribe()
     this.clear()
     this.shoreBoulders?.dispose()

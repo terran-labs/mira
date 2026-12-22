@@ -127,6 +127,7 @@ export function mushroomColliders(m: MushroomContact): RAPIER.ColliderDesc[] {
 }
 
 export function bendMushroomColliders(body: RAPIER.RigidBody, m: MushroomContact, x: number, z: number, angle: number) {
+  if (!Number.isFinite(x + z + angle + m.neckHeight + m.height) || !(m.neckHeight > 1e-4)) return
   const dx = angle ? x / angle : 0, dz = angle ? z / angle : 0
   axis.set(dz, 0, -dx)
   restPoint(m, 0, a)
@@ -163,7 +164,7 @@ export function mushroomBentPoint(
   m: MushroomContact, leanX: number, leanZ: number, angle: number,
   local: { x: number; y: number; z: number }, out: THREE.Vector3,
 ): THREE.Vector3 {
-  if (!(angle > 1e-6)) return out.set(local.x, local.y, local.z)
+  if (!Number.isFinite(leanX + leanZ + angle) || !(angle > 1e-6)) return out.set(local.x, local.y, local.z)
   const dx = leanX / angle, dz = leanZ / angle
   axis.set(dz, 0, -dx)
   if (local.y <= m.neckHeight) {
@@ -186,7 +187,7 @@ export function mushroomRestPoint(
   m: MushroomContact, leanX: number, leanZ: number, angle: number,
   bent: { x: number; y: number; z: number }, out: { x: number; y: number; z: number },
 ): { x: number; y: number; z: number } {
-  if (!(angle > 1e-6)) { out.x = bent.x; out.y = bent.y; out.z = bent.z; return out }
+  if (!Number.isFinite(leanX + leanZ + angle) || !(angle > 1e-6)) { out.x = bent.x; out.y = bent.y; out.z = bent.z; return out }
   const dx = leanX / angle, dz = leanZ / angle
   axis.set(dz, 0, -dx)
   sampleMushroomBend(m.neckHeight, angle, 1, sample)

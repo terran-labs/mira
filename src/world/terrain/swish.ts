@@ -93,6 +93,10 @@ export class SwishField {
   /** World cell at the window's low corner, in cells. */
   private ox = NaN
   private oz = NaN
+  /** Cell offset in the repeating texture, shifted across world-wrap seams so tracks stay intact. */
+  offX = 0
+  offZ = 0
+  private disposed = false
   /** Compact list of cells with bend > 0 so update() decays only bent cells instead of all 9,216. */
   private readonly activeList = new Int32Array(SWISH_N * SWISH_N)
   private readonly activePos = new Int32Array(SWISH_N * SWISH_N).fill(-1)
@@ -175,24 +179,54 @@ export class SwishField {
 
   /** The bend at a world point, 0..1 as the shader sees it before easing. For tests. */
   bendAt(x: number, z: number): number {
-    const i = mod(Math.floor(z / SWISH_CELL), SWISH_N) * SWISH_N + mod(Math.floor(x / SWISH_CELL), SWISH_N)
+    if (!Number.isFinite(x + z)) return 0
+    const i = mod(Math.floor(z / SWISH_CELL) + this.offZ, SWISH_N) * SWISH_N + mod(Math.floor(x / SWISH_CELL) + this.offX, SWISH_N)
     return Math.min(1, this.bend[i])
   }
   /** The push direction stored at a world point, decoded. For tests. */
   pushAt(x: number, z: number): { x: number; z: number } {
-    const i = mod(Math.floor(z / SWISH_CELL), SWISH_N) * SWISH_N + mod(Math.floor(x / SWISH_CELL), SWISH_N)
+    if (!Number.isFinite(x + z)) return { x: 0, z: 0 }
+    const i = mod(Math.floor(z / SWISH_CELL) + this.offZ, SWISH_N) * SWISH_N + mod(Math.floor(x / SWISH_CELL) + this.offX, SWISH_N)
     return { x: (this.data[i * 4] - 128) / 127, z: (this.data[i * 4 + 1] - 128) / 127 }
+  }
+
+  /**
+   * Carry the track window across a toroidal world-wrap seam (`dx`, `dz` metres) without
+   * clearing bent cells or uploading the texture: shifting `offX`/`offZ` keeps every bent cell
+   * mapped to its existing texel while the shader adds `(offX / SWISH_N, offZ / SWISH_N)` to UV.
+   */
+  shiftTile(dx: number, dz: number): boolean {
+    if (this.disposed || !Number.isFinite(dx + dz)) return false
+    const cx = Math.round(dx * INV_SWISH_CELL), cz = Math.round(dz * INV_SWISH_CELL)
+    if (Math.abs(cx * SWISH_CELL - dx) > 1e-6 || Math.abs(cz * SWISH_CELL - dz) > 1e-6) return false
+    if (Number.isFinite(this.ox)) this.ox += cx
+    if (Number.isFinite(this.oz)) this.oz += cz
+    this.centre.x += dx
+    this.centre.y += dz
+    this.offX = mod(this.offX - cx, SWISH_N)
+    this.offZ = mod(this.offZ - cz, SWISH_N)
+    return true
+  }
+
+  /** Reset toroidal UV shift when clearing transient effects between worlds. */
+  resetShift(): void {
+    this.offX = 0
+    this.offZ = 0
   }
 
   /** Follow the camera, let bent cells rise, then press the footprints in. */
   update(dt: number, camX: number, camZ: number, prints: readonly Footprint[], count: number, rise: number, hold = coverSwishHold.value): void {
+    if (this.disposed || !Number.isFinite(camX + camZ)) return
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeRise = Number.isFinite(rise) ? rise : 4
+    const safeHold = Number.isFinite(hold) ? hold : 0.5
     this.follow(camX, camZ)
     this.frame = (this.frame + 1) >>> 0 || 1
-    const invRise = 1 / Math.max(0.1, rise)
-    const top = 1 + Math.max(0, hold) * invRise
+    const invRise = 1 / Math.max(0.1, safeRise)
+    const top = 1 + Math.max(0, safeHold) * invRise
     let changed = false
-    if (this.activeCount > 0 && dt > 0) {
-      const fall = dt * invRise, b = this.bend, d = this.data, dX = this.dirX, dZ = this.dirZ, invTop255 = 255 / top
+    if (this.activeCount > 0 && safeDt > 0) {
+      const fall = safeDt * invRise, b = this.bend, d = this.data, dX = this.dirX, dZ = this.dirZ, invTop255 = 255 / top
       const list = this.activeList, rows = this.rowDirty
       for (let idx = this.activeCount - 1; idx >= 0; idx--) {
         const i = list[idx]
@@ -215,7 +249,7 @@ export class SwishField {
         if (v <= 0) this.removeActive(i)
       }
     }
-    for (let i = 0; i < count; i++) if (prints[i].w > 0 && this.stamp(prints[i], top, dt)) changed = true
+    for (let i = 0; i < count; i++) if (prints[i].w > 0 && this.stamp(prints[i], top, safeDt)) changed = true
     this.top = top
     if (changed) this.changed()
   }
@@ -256,6 +290,7 @@ export class SwishField {
    * again. Otherwise nothing is done here: `changed` has already flagged the whole map.
    */
   upload(renderer: { backend?: unknown }): void {
+    if (this.disposed) return
     const backend = renderer.backend as RowBackend | undefined
     if (!backend?.isWebGPUBackend || !backend.device || !backend.has?.(this.texture)) return
     const gpu = backend.get?.(this.texture)?.texture
@@ -289,14 +324,14 @@ export class SwishField {
       const prevOx = ox - dx, prevOz = oz - dz, b = this.bend
       const absDx = dx < 0 ? -dx : dx, absDz = dz < 0 ? -dz : dz
       for (let k = 0; k < absDx; k++) {
-        const col = mod(dx > 0 ? prevOx + SWISH_N + k : ox + k, SWISH_N)
+        const col = mod((dx > 0 ? prevOx + SWISH_N + k : ox + k) + this.offX, SWISH_N)
         for (let r = 0; r < SWISH_N; r++) {
           const idx = r * SWISH_N + col
           if (b[idx] > 0) { this.clearCell(idx); dirty = true }
         }
       }
       for (let k = 0; k < absDz; k++) {
-        const rowOff = mod(dz > 0 ? prevOz + SWISH_N + k : oz + k, SWISH_N) * SWISH_N
+        const rowOff = mod((dz > 0 ? prevOz + SWISH_N + k : oz + k) + this.offZ, SWISH_N) * SWISH_N
         for (let c = 0; c < SWISH_N; c++) {
           const idx = rowOff + c
           if (b[idx] > 0) { this.clearCell(idx); dirty = true }
@@ -311,6 +346,9 @@ export class SwishField {
    * fast vehicle leaves a continuous track. The lateral offset parts the sides of the track.
    */
   private stamp(p: Footprint, top: number, dt: number): boolean {
+    if (!Number.isFinite(p.x + p.z + p.px + p.pz + p.fx + p.fz + p.halfLength + p.halfWidth + p.w)) return false
+    if (p.travelX !== undefined && !Number.isFinite(p.travelX)) return false
+    if (p.travelZ !== undefined && !Number.isFinite(p.travelZ)) return false
     const mx = p.x - p.px, mz = p.z - p.pz, moved = Math.sqrt(mx * mx + mz * mz)
     // Teleports and respawns are not drives: press only where it is now. Anything a vehicle
     // could cover in the frame (80 m/s, plus slack) is a drive, however slow the frame.
@@ -348,8 +386,8 @@ export class SwishField {
       const i0 = Math.max(Math.floor((cx - padX) * invCell), oxMin), i1 = Math.min(Math.floor((cx + padX) * invCell), oxMax)
       const j0 = Math.max(Math.floor((cz - padZ) * invCell), ozMin), j1 = Math.min(Math.floor((cz + padZ) * invCell), ozMax)
       if (i0 > i1 || j0 > j1) continue
-      const colStart = mod(i0, SWISH_N)
-      let row = mod(j0, SWISH_N)
+      const colStart = mod(i0 + this.offX, SWISH_N)
+      let row = mod(j0 + this.offZ, SWISH_N)
       for (let j = j0; j <= j1; j++) {
         const z = (j + 0.5) * SWISH_CELL, rowOff = row * SWISH_N
         let col = colStart
@@ -416,5 +454,9 @@ export class SwishField {
     return hit
   }
 
-  dispose(): void { deferTextureDispose(this.texture) }
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    deferTextureDispose(this.texture)
+  }
 }

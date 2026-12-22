@@ -831,6 +831,7 @@ export class BenthicReef implements System {
   private drawDistance = 260
   private requestedDrawDistance = 260
   private warmMeshes: THREE.InstancedMesh[] = []
+  private disposed = false
   count = 0
 
   constructor(
@@ -1091,7 +1092,7 @@ export class BenthicReef implements System {
    */
   private rebuilding = false
   rebuild(): void {
-    if (this.rebuilding) return
+    if (this.disposed || this.rebuilding) return
     this.rebuilding = true
     try { this.plant() } finally { this.rebuilding = false }
   }
@@ -1330,6 +1331,7 @@ export class BenthicReef implements System {
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), streaming nearby specs when enabled. */
   syncColliders(px: number, pz: number): void {
+    if (this.disposed || !Number.isFinite(px + pz)) return
     if (!this.built) {
       this.lastSyncX = px
       this.lastSyncZ = pz
@@ -1441,7 +1443,7 @@ export class BenthicReef implements System {
    * but physics moves a player). Stony corals are firm static colliders and need nothing here.
    */
   interact(body: RAPIER.RigidBody, dt: number): void {
-    if (!this.brushEnabled || this.softCount === 0 || !(dt > 0) || !body.isDynamic()) return
+    if (this.disposed || !this.brushEnabled || this.softCount === 0 || !(dt > 0 && Number.isFinite(dt)) || !body.isDynamic()) return
     const strength = waterPlantWake.value > 0 ? Math.max(0, Math.min(2, reefBrushDrag.value)) : 0
     if (!(strength > 0)) return
     const p = body.translation()
@@ -1515,6 +1517,7 @@ export class BenthicReef implements System {
    * vehicle in the water push the chained forms, as `Grottos.interact` does for mushrooms.
    */
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    if (this.disposed || !(dt > 0 && Number.isFinite(dt))) return
     this.springs?.step(body, dt, extraBodies, wheelsOf)
   }
 
@@ -1562,6 +1565,7 @@ export class BenthicReef implements System {
   }
 
   update(): void {
+    if (this.disposed) return
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
@@ -1582,6 +1586,7 @@ export class BenthicReef implements System {
     if (qLevel !== this.activeQuality || isMobile !== this.activeMobile) this.applyQuality(qLevel)
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
+    if (!Number.isFinite(c.x + c.y + c.z)) return
     const q = this.camera.quaternion
     const size = this.sampler.data.size
     const halfSize = size * 0.5
@@ -1681,6 +1686,8 @@ export class BenthicReef implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.clear()
     this.lastSyncX = NaN
     this.lastSyncZ = NaN

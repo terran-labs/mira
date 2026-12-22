@@ -20,6 +20,8 @@ import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './
 import { usePlantIrradiance, useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
@@ -549,6 +551,7 @@ export class Trees implements System {
   private coniferMaterial?: THREE.MeshStandardNodeMaterial
   private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
+  private disposed = false
   /** Plants currently planted. */
   count = 0
 
@@ -666,6 +669,7 @@ export class Trees implements System {
   }
 
   rebuild(): void {
+    if (this.disposed) return
     this.clear()
     const data = this.sampler.data
     if (scenerySpringPhysics.value) this.springs = new SpringFlora(this.world, data.size)
@@ -931,7 +935,7 @@ export class Trees implements System {
         const worker = new Worker(new URL('./conifers/coniferAtlasWorker.ts', import.meta.url), { type: 'module' })
         this.atlasWorker = worker
         worker.onmessage = (event: MessageEvent<{ levels: AtlasLevels }>) => {
-          if (this.atlasWorker !== worker) return
+          if (this.disposed || this.atlasWorker !== worker) return
           this.finerAtlas = event.data.levels
           worker.terminate()
           this.atlasWorker = undefined
@@ -1015,6 +1019,7 @@ export class Trees implements System {
   }
 
   syncColliders(px: number, pz: number): void {
+    if (this.disposed || !Number.isFinite(px + pz)) return
     if (!!this.springs !== !!scenerySpringPhysics.value) this.rebuild()
     const dpx = px - this.lastX, dpz = pz - this.lastZ
     if (dpx * dpx + dpz * dpz < 144) return
@@ -1120,14 +1125,16 @@ export class Trees implements System {
   }
 
   update(): void {
+    if (this.disposed) return
     // Planted as soon as the worker has answered (or failed, or passed its deadline).
     this.plantDeferredConifers(false)
     const patches = this.patches
     const nPatches = patches.length
-    if (nPatches === 0) return
+    if (nPatches === 0 && !this.conifers) return
     const c = this.camera.position
     const q = this.camera.quaternion
     const camX = c.x, camY = c.y, camZ = c.z
+    if (!Number.isFinite(camX + camY + camZ)) return
     const drawDist = this.drawDistance
     const hs = horizonState()
     const curved = hs.invR > 0
@@ -1181,8 +1188,11 @@ export class Trees implements System {
     this.lastUpdEyeDist = eyeDist; this.lastUpdDrawDist = drawDist
     if (hasFrustum) {
       for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      if (nPatches === 0) return
       this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
       this.frustum.setFromProjectionMatrix(this.projScreen)
+    } else if (nPatches === 0) {
+      return
     }
     const size = this.sampler.data.size
     const half = size * 0.5
@@ -1338,6 +1348,7 @@ export class Trees implements System {
     for (const p of this.patches) {
       this.group.remove(p)
       p.dispose()
+      retire(p)
     }
     for (const entry of this.capsules.values()) this.world.removeCollider(entry.collider, true)
     this.capsules.clear()
@@ -1350,18 +1361,20 @@ export class Trees implements System {
     if (this.shrubWarmMesh) {
       this.shrubWarmMesh.removeFromParent()
       this.shrubWarmMesh.dispose()
+      retire(this.shrubWarmMesh)
       this.shrubWarmMesh = undefined
     }
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
         mesh.removeFromParent()
         mesh.dispose()
+        retire(mesh)
       }
       this.canopyWarmMeshes = undefined
     }
     if (this.needleMaterial) {
-      this.needleMaterial.map?.dispose()
-      this.needleMaterial.alphaMap?.dispose()
+      if (this.needleMaterial.map) deferTextureDispose(this.needleMaterial.map)
+      if (this.needleMaterial.alphaMap) deferTextureDispose(this.needleMaterial.alphaMap)
       this.needleMaterial.dispose()
       this.needleMaterial = undefined
     }
@@ -1380,6 +1393,8 @@ export class Trees implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.clear()
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
@@ -1388,8 +1403,14 @@ export class Trees implements System {
     this.glow.dispose()
     this.coniferMaterial?.dispose()
     this.shrubMaterial?.dispose()
-    this.coniferAtlasTexture?.dispose()
-    this.atlasWorker?.terminate()
+    if (this.coniferAtlasTexture) {
+      deferTextureDispose(this.coniferAtlasTexture)
+      this.coniferAtlasTexture = undefined
+    }
+    if (this.atlasWorker) {
+      this.atlasWorker.terminate()
+      this.atlasWorker = undefined
+    }
   }
 }
 
