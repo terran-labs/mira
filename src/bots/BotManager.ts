@@ -711,6 +711,8 @@ export class BotManager implements System {
         occupants,
         probe: (x, z) => this.isSpotSafe(x, z, floats),
         allowStackAboveBots: true,
+        humanClearRadius: floats ? 11 : 10,
+        vehicleClearRadius: floats ? 9.5 : 8.5,
         wrapSize: wrap,
         slot: index,
       })
@@ -790,22 +792,41 @@ export class BotManager implements System {
       longFrames.event('bot.add')
       const brain = new BotBrain(this.game, this.terrain, bot, this.player, index)
       brain.requestRecovery = () => {
-        // Reuse the same vehicle and stable identity when sticky terrain defeats it, keeping clear of human players.
-        const humans = this.materializationOccupants().filter(o => o.human)
+        // Reuse the same vehicle and stable identity when sticky terrain defeats it, keeping clear
+        // of both human players and other bots so recovery never teleports inside another hull.
+        const humans: { x: number; z: number }[] = []
+        const otherBots: { x: number; z: number }[] = []
+        const isAlive = (v: Vehicle) => typeof v.body.isValid !== 'function' || v.body.isValid()
+        for (const o of this.materializationOccupants()) {
+          if (o.human) humans.push(o)
+        }
+        for (const other of this.bots) {
+          if (other === bot || !isAlive(other)) continue
+          otherBots.push(other.body.translation())
+        }
+        for (const other of this.leaving.keys()) {
+          if (other === bot || !isAlive(other)) continue
+          otherBots.push(other.body.translation())
+        }
         const wrap = this.terrain.wrapSize ?? 0
+        const minHuman = Math.max(HUMAN_CLEAR_RADIUS, 10)
+        const minBot = 8.5
+        const clear = (x: number, z: number) =>
+          !humans.some(h => flatDistXZ(h.x, h.z, x, z, wrap) < minHuman) &&
+          !otherBots.some(b => flatDistXZ(b.x, b.z, x, z, wrap) < minBot)
         for (let attempt = 0; attempt < 16; attempt++) {
           const spawn = this.terrain.spawnPoint(index + attempt + 1)
           if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
-          if (humans.some(h => flatDistXZ(h.x, h.z, spawn.position.x, spawn.position.z, wrap) < HUMAN_CLEAR_RADIUS)) continue
+          if (!clear(spawn.position.x, spawn.position.z)) continue
           bot.teleport(spawn.position, spawn.heading); return true
         }
         for (let attempt = 0; attempt < 16; attempt++) {
           const spawn = this.terrain.spawnPoint(index + attempt + 1)
           for (let side = 0; side < 4; side++) {
             const a = spawn.heading + side * (Math.PI / 2)
-            const x = spawn.position.x + Math.sin(a) * 8, z = spawn.position.z + Math.cos(a) * 8
+            const x = spawn.position.x + Math.sin(a) * 10, z = spawn.position.z + Math.cos(a) * 10
             if (!isSafeGround(this.terrain, x, z)) continue
-            if (humans.some(h => flatDistXZ(h.x, h.z, x, z, wrap) < HUMAN_CLEAR_RADIUS)) continue
+            if (!clear(x, z)) continue
             bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
           }
         }
