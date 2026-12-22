@@ -506,6 +506,7 @@ export class Jet extends Vehicle {
    * reverse; 0 with the brakes on); in hover the lift axis (Q below zero is the descent).
    */
   get thrustReadout(): number {
+    if (this.immersed) return 0
     if (this.throttleLatchState !== null) return this.throttleLatchState
     return this.hoverMode?clamp(this.input.z,-1,1):this.input.brakes?0:clamp(this.input.z,0,1)
   }
@@ -1117,10 +1118,28 @@ export class Jet extends Vehicle {
   protected override applyColors():void {
     this.model?.setColors(this.colors.body, this.colors.accent, this.colors.trim)
   }
-  override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0)}
+  private resetTransientLiquidAndFlight(): void {
+    this.immersed = false
+    this.tumbleClock = 0
+    this.tumblePhase = 0
+    this.wasFlying = false
+    this.catchRemaining = 0
+    this.object.userData.repulsorBurst = 0
+    this.object.userData.repulsorLoad = 0
+  }
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetTransientLiquidAndFlight()
+  }
+  override teleport(position:THREE.Vector3,heading=0):void {
+    this.resetTransientLiquidAndFlight()
+    super.teleport(position,heading)
+    this.smoothed.set(0,0,0,0)
+  }
   /** A fresh jet: gear as built and any altitude-hold release from an earlier arrival forgotten. */
   override resetForWorld():void {
     super.resetForWorld()
+    this.resetTransientLiquidAndFlight()
     this.gearAmount = 0
     this.gearCollider.setEnabled(false)
     this.colliderGear = 0
