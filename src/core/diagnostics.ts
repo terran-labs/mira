@@ -35,11 +35,18 @@ export interface StartupTiming {
 export const startupTiming: StartupTiming = { phases: [] }
 if (typeof window !== 'undefined') (window as unknown as { miraStartup: StartupTiming }).miraStartup = startupTiming
 
+const MAX_STARTUP_PHASES = 256
+const MAX_ENTRY_STEPS = 128
+
 /** Record a phase that ran from `startMs` until now. */
 export function recordStartupPhase(name: string, startMs: number, detail?: string, end?: number): number {
-  const endMs = end ?? (typeof performance !== 'undefined' ? performance.now() : startMs)
-  startupTiming.phases.push({ name, startMs, endMs, ms: endMs - startMs, detail })
-  try { performance.measure(`mira:${name}`, { start: startMs, end: endMs, detail }) } catch { /* Older engines lack measure options. */ }
+  const safeStart = Number.isFinite(startMs) ? startMs : 0
+  const rawEnd = end ?? (typeof performance !== 'undefined' ? performance.now() : safeStart)
+  const endMs = Number.isFinite(rawEnd) ? rawEnd : safeStart
+  if (startupTiming.phases.length < MAX_STARTUP_PHASES) {
+    startupTiming.phases.push({ name, startMs: safeStart, endMs, ms: Math.max(0, endMs - safeStart), detail })
+  }
+  try { performance.measure(`mira:${name}`, { start: safeStart, end: endMs, detail }) } catch { /* Older engines lack measure options. */ }
   return endMs
 }
 
@@ -51,6 +58,7 @@ export async function timeStartup<T>(name: string, step: () => Promise<T> | T): 
 
 /** First startup terrain generation, before any room or player world changes. */
 export function recordInitialTerrainGeneration(durationMs: number): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return
   startupTiming.initialTerrainMs ??= durationMs
 }
 
@@ -80,11 +88,12 @@ export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' 
  * several steps. Only its remaining wait belongs to the pipeline wait step. */
 export function recordEntryStep(name: EntryStep, endMs = performance.now()): void {
   const t = startupTiming
-  if (t.playRequestMs === undefined || t.firstPlayableFrameMs !== undefined) return
+  if (!Number.isFinite(endMs) || t.playRequestMs === undefined || t.firstPlayableFrameMs !== undefined) return
   if (t.firstRevealMs !== undefined && name !== 'reveal to playable') return
   const steps = t.entrySteps ??= []
+  if (steps.length >= MAX_ENTRY_STEPS) return
   const startMs = steps.at(-1)?.endMs ?? t.playRequestMs
-  steps.push({ name, startMs, endMs, ms: endMs - startMs })
+  steps.push({ name, startMs, endMs, ms: Math.max(0, endMs - startMs) })
 }
 
 /** Returns true only at the first actual fade or immediate menu close into play. */
@@ -107,6 +116,7 @@ export function recordStartupGameDraw(playing: boolean): void {
 }
 
 export function recordStartupPrecompile(durationMs: number): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return
   if (startupTiming.playRequestMs === undefined || startupTiming.firstRevealMs !== undefined) return
   startupTiming.entryPrecompileMs ??= durationMs
 }
@@ -215,10 +225,11 @@ export function readNavigationTiming(): StartupTiming['navigation'] {
   if (typeof performance === 'undefined' || !performance.getEntriesByType) return undefined
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const scripts = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(r => r.initiatorType === 'script' || r.initiatorType === 'other' && /\.(m?js|ts)(\?|$)/.test(r.name))
+  const finite = (n: number | undefined) => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
   startupTiming.navigation = {
-    responseEndMs: nav?.responseEnd ?? 0, domContentLoadedMs: nav?.domContentLoadedEventEnd ?? 0, loadEventMs: nav?.loadEventEnd ?? 0,
-    scripts: scripts.length, scriptBytes: scripts.reduce((sum, r) => sum + (r.transferSize || r.encodedBodySize || 0), 0),
-    lastScriptEndMs: scripts.reduce((max, r) => Math.max(max, r.responseEnd), 0),
+    responseEndMs: finite(nav?.responseEnd), domContentLoadedMs: finite(nav?.domContentLoadedEventEnd), loadEventMs: finite(nav?.loadEventEnd),
+    scripts: scripts.length, scriptBytes: scripts.reduce((sum, r) => sum + (finite(r.transferSize) || finite(r.encodedBodySize)), 0),
+    lastScriptEndMs: scripts.reduce((max, r) => Math.max(max, finite(r.responseEnd)), 0),
   }
   return startupTiming.navigation
 }
@@ -254,8 +265,9 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
     && timing.sampledTextures === lastStartupSampledTextures
   ) return lastStartupFormatted
   const nav = timing.navigation
-  const lines = timing.phases.map(p => `${p.startMs.toFixed(0).padStart(6)} +${p.ms.toFixed(0).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
-  if (nav) lines.unshift(`html ${nav.responseEndMs.toFixed(0)}, ${nav.scripts} scripts ${(nav.scriptBytes / 1024).toFixed(0)} KB, last script ${nav.lastScriptEndMs.toFixed(0)}, DOMContentLoaded ${nav.domContentLoadedMs.toFixed(0)}`)
+  const fmt = (n: number) => Number.isFinite(n) ? n.toFixed(0) : '0'
+  const lines = timing.phases.map(p => `${fmt(p.startMs).padStart(6)} +${fmt(p.ms).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
+  if (nav) lines.unshift(`html ${fmt(nav.responseEndMs)}, ${nav.scripts} scripts ${fmt(nav.scriptBytes / 1024)} KB, last script ${fmt(nav.lastScriptEndMs)}, DOMContentLoaded ${fmt(nav.domContentLoadedMs)}`)
   if (timing.pipelines) lines.push(`pipelines ${timing.pipelines.render} render, ${timing.pipelines.compute} compute, shaders ${timing.pipelines.vertexShaders} vertex / ${timing.pipelines.fragmentShaders} fragment`)
   if (timing.sampledTextures !== undefined) lines.push(`textures per shader: ${timing.sampledTextures}`)
   if (timing.fallbackReason) lines.push(`fallback: ${timing.fallbackReason}`)
@@ -465,17 +477,19 @@ export function installRenderDiagnostics(game: Game): () => void {
   const read=(): PerformanceEnvironment=>{
     const environment=readPerformanceEnvironment(game),r=game.renderer
     // Bounded compatibility data for existing capture tools; no global hooks or timer.
-    ;(window as unknown as {miraDiagnostics:unknown}).miraDiagnostics={
-      ...environment,adapter:environment.adapter??'not exposed',maxTexture:environment.maxTextureSize,
-      canvas:`${game.canvas.width} x ${game.canvas.height}`,pixelRatio:r?.getPixelRatio(),
-      firstDrawSubmittedMs:game.performance.firstFrameMs,tick:game.tick,fps:game.fps,
-      draws:game.performance.drawCalls,errors:[...errors],startup:formatStartup(),
-      contextEvents:[],webglContexts:'not tracked',
+    if(typeof window!=='undefined'){
+      ;(window as unknown as {miraDiagnostics:unknown}).miraDiagnostics={
+        ...environment,adapter:environment.adapter??'not exposed',maxTexture:environment.maxTextureSize,
+        canvas:`${game.canvas.width} x ${game.canvas.height}`,pixelRatio:r?.getPixelRatio(),
+        firstDrawSubmittedMs:game.performance.firstFrameMs,tick:game.tick,fps:game.fps,
+        draws:game.performance.drawCalls,errors:[...errors],startup:formatStartup(),
+        contextEvents:[],webglContexts:'not tracked',
+      }
     }
     return environment
   }
   game.quality.setPerformanceEnvironment(read)
-  if(new URLSearchParams(location.search).get('diag')==='1')game.quality.setDiagnosticsVisible(true)
+  if(typeof location!=='undefined'&&new URLSearchParams(location.search).get('diag')==='1')game.quality.setDiagnosticsVisible(true)
   const observed=new WeakSet<object>()
   return () => {
     const renderer=game.renderer

@@ -65,21 +65,27 @@ export function freshVehicle(
  * see AGENTS.md). A sea-level glide is not a rebuild and moves nobody.
  */
 export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
+  const x = Number.isFinite(at.x) ? at.x : 0
+  const z = Number.isFinite(at.z) ? at.z : 0
+  const safeClearance = Number.isFinite(clearance) ? clearance : SPAWN_CLEARANCE
   // From the vehicle's own height where it has one: under a roof (#705 trial) that is the floor beneath.
-  const ground = terrain.supportBelow && at.y !== undefined && Number.isFinite(at.y) ? terrain.supportBelow(at.x, at.y, at.z) : terrain.heightAt(at.x, at.z)
-  const liquid = terrain.liquidHeightAt?.(at.x, at.z) ?? -Infinity
-  return new THREE.Vector3(at.x, Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) + clearance, at.z)
+  const rawGround = terrain.supportBelow && at.y !== undefined && Number.isFinite(at.y) ? terrain.supportBelow(x, at.y, z) : terrain.heightAt(x, z)
+  const ground = Number.isFinite(rawGround) ? rawGround : 0
+  const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
+  return new THREE.Vector3(x, Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) + safeClearance, z)
 }
 
 /** The heading a vehicle faces, from its forward axis on the ground (its up axis when nose-down). */
 export function headingOf(r: { x: number; y: number; z: number; w: number }): number {
+  if (!Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z) || !Number.isFinite(r.w)) return 0
   let fx = -2 * (r.w * r.y + r.x * r.z)
   let fz = -(1 - 2 * (r.x * r.x + r.y * r.y))
   if (fx * fx + fz * fz < 0.01) {
     fx = 2 * (r.w * r.z - r.x * r.y)
     fz = -2 * (r.y * r.z + r.w * r.x)
   }
-  return Math.atan2(-fx, -fz)
+  const heading = Math.atan2(-fx, -fz)
+  return Number.isFinite(heading) ? heading : 0
 }
 
 /**
