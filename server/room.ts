@@ -292,6 +292,7 @@ interface Player {
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
+const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
@@ -1478,7 +1479,7 @@ export class Room {
         if (gravity !== undefined) this.storeParam(worldGravity.def.id, gravity)
       }
       for (const id in incoming ?? {}) {
-        if (!acceptsIncoming(id)) continue
+        if (!incoming || !Object.hasOwn(incoming, id) || !acceptsIncoming(id)) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
@@ -2073,15 +2074,22 @@ export class Room {
     if (this.dist(shot.o, st.p) > 8 + speed * 0.5) return
     if (shot.boost < 0 || shot.boost > Math.max(5, speed * 1.5)) return
     // Never let a client claim a firing time far from now: projectiles are replayed from it.
-    shot.t = Math.min(now / 1000, Math.max(now / 1000 - 1, shot.t))
+    const t = Math.min(now / 1000, Math.max(now / 1000 - 1, shot.t))
     const len = Math.hypot(...shot.d)
-    shot.d = [shot.d[0] / len, shot.d[1] / len, shot.d[2] / len]
+    const cleanShot: ShotInfo = {
+      id: shot.id,
+      o: [shot.o[0], shot.o[1], shot.o[2]],
+      d: [shot.d[0] / len, shot.d[1] / len, shot.d[2] / len],
+      boost: shot.boost,
+      t,
+      ...(red ? { k: 'red' as const } : {}),
+    }
     if (red) player.lastRedAt = now
     else player.lastFireAt = now
-    player.shots.set(shot.id, now)
-    if (red) { player.reds.set(shot.id, shot.boost); if (player.reds.size > 64) player.reds.delete(player.reds.keys().next().value as number) }
+    player.shots.set(cleanShot.id, now)
+    if (red) { player.reds.set(cleanShot.id, cleanShot.boost); if (player.reds.size > 64) player.reds.delete(player.reds.keys().next().value as number) }
     if (player.shots.size > 64) player.shots.delete(player.shots.keys().next().value as number)
-    this.broadcast({ type: 'fire', from: player.info.id, shot }, peer)
+    this.broadcast({ type: 'fire', from: player.info.id, shot: cleanShot }, peer)
   }
 
   /**
@@ -2112,7 +2120,7 @@ export class Room {
     player.pesterTargets.set(shot.id, target.info.id)
     player.shots.set(shot.id, now)
     if (player.shots.size > 64) player.shots.delete(player.shots.keys().next().value as number)
-    this.broadcast({ type: 'fire', from: player.info.id, shot: { id: shot.id, o: shot.o, d: shot.d, boost: 0, t: shot.t, k: 'pester', to: target.info.id } }, peer)
+    this.broadcast({ type: 'fire', from: player.info.id, shot: { id: shot.id, o: [shot.o[0], shot.o[1], shot.o[2]], d: shot.d, boost: 0, t: shot.t, k: 'pester', to: target.info.id } }, peer)
   }
 
   /**
@@ -2558,6 +2566,7 @@ export class Room {
 
   /** Distance between two positions, the short way round on a wrapping world. */
   private dist(a: readonly number[], b: readonly number[]): number {
+    if (!isWorldVec3(a) || !isWorldVec3(b)) return Infinity
     const size = this.wrapSize()
     if (!(size > 0)) return dist(a, b)
     return Math.hypot(wrapDistance(a[0], a[2], b[0], b[2], size), a[1] - b[1])
@@ -2834,7 +2843,7 @@ export class Room {
   }
 
   private validateParam(id: string, raw: unknown): ParamWireValue | null {
-    if (typeof id !== 'string' || !ID_PATTERN.test(id)) return null
+    if (typeof id !== 'string' || !ID_PATTERN.test(id) || FORBIDDEN_PARAM_IDS.has(id)) return null
     const known = registry.get(id)
     if (known) {
       if (known.def.scope !== 'world') return null
@@ -3425,6 +3434,11 @@ function dist(a: readonly number[], b: readonly number[]): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 }
 
+const MAX_WORLD_COORD = 1e5
+function isWorldVec3(v: unknown): v is [number, number, number] {
+  return isVec3(v) && Math.abs(v[0]) <= MAX_WORLD_COORD && Math.abs(v[1]) <= MAX_WORLD_COORD && Math.abs(v[2]) <= MAX_WORLD_COORD
+}
+
 /** A well formed cord message, rebuilt from only the fields it should have; null otherwise. */
 function cleanCord(c: unknown): CordWire | null {
   if (!c || typeof c !== 'object') return null
@@ -3433,8 +3447,8 @@ function cleanCord(c: unknown): CordWire | null {
   const vec = (v: unknown): v is [number, number, number] => isVec3(v)
   if (o.s === 'off') return { s: 'off' }
   if (o.s === 'hook') {
-    if (!vec(o.o) || !vec(o.d) || !num(o.t) || Math.hypot(...o.d) > 2000) return null
-    return { s: 'hook', o: o.o, d: o.d, t: o.t }
+    if (!isWorldVec3(o.o) || !vec(o.d) || !num(o.t) || Math.hypot(...o.d) > 2000) return null
+    return { s: 'hook', o: [o.o[0], o.o[1], o.o[2]], d: [o.d[0], o.d[1], o.d[2]], t: o.t }
   }
   if (o.s === 'on' && num(o.r)) {
     if (num(o.to) && Number.isInteger(o.to)) {
@@ -3447,13 +3461,13 @@ function cleanCord(c: unknown): CordWire | null {
       }
     }
     // The surface normal is a direction: anything that is not about unit length is replaced.
-    const unit = vec(o.n) && Math.abs(Math.hypot(...o.n) - 1) < 0.05
+    const normal: [number, number, number] = vec(o.n) && Math.abs(Math.hypot(...o.n) - 1) < 0.05 ? [o.n[0], o.n[1], o.n[2]] : [0, 1, 0]
     // A whale shark tie (#717): a small integer key and a hook point within a body length.
     const shark = num(o.sh) && Number.isInteger(o.sh) && o.sh >= 0 && o.sh < 65536 && vec(o.sn) && o.sn.every(v => Math.abs(v) < 40)
-    if (vec(o.at)) {
+    if (isWorldVec3(o.at)) {
       return {
-        s: 'on', at: o.at, n: unit ? (o.n as [number, number, number]) : [0, 1, 0],
-        ...(shark ? { sh: o.sh as number, sn: o.sn as [number, number, number] } : {}),
+        s: 'on', at: [o.at[0], o.at[1], o.at[2]], n: normal,
+        ...(shark ? { sh: o.sh as number, sn: [(o.sn as [number, number, number])[0], (o.sn as [number, number, number])[1], (o.sn as [number, number, number])[2]] } : {}),
         r: o.r,
       }
     }
@@ -3503,7 +3517,7 @@ function isShot(s: unknown): s is ShotInfo {
   const o = s as ShotInfo
   return (
     typeof o.id === 'number' && Number.isInteger(o.id) &&
-    isVec3(o.o) && isVec3(o.d) && Math.hypot(...o.d) > 0.5 && Math.hypot(...o.d) < 1.5 &&
+    isWorldVec3(o.o) && isVec3(o.d) && Math.hypot(...o.d) > 0.5 && Math.hypot(...o.d) < 1.5 &&
     typeof o.boost === 'number' && Number.isFinite(o.boost) &&
     typeof o.t === 'number' && Number.isFinite(o.t)
   )
