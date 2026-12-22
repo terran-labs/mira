@@ -99,6 +99,7 @@ function finish(): void {
 
 /** Start gliding from wherever the sea is now to a new level. */
 function retarget(level: number): void {
+  if (!Number.isFinite(level)) return
   const t = clock()
   sample(t)
   from = cachedLevel; fromSpeed = cachedSpeed; m0 = fromSpeed * GLIDE_SECONDS
