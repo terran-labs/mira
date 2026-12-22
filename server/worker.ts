@@ -490,7 +490,14 @@ async function overflowSwitch(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'POST') return new Response('GET or POST', { status: 405, headers: { allow: 'GET, POST' } })
   let on: boolean | undefined
   if (req.method === 'POST') {
-    const body = (await req.json().catch(() => null)) as { on?: unknown } | null
+    if (Number(req.headers.get('content-length') ?? 0) > 256) {
+      void req.body?.cancel().catch(() => {})
+      return new Response('body too large', { status: 413 })
+    }
+    const text = await readCapped(req.body, 256).catch(() => null)
+    if (text === null) return new Response('body too large', { status: 413 })
+    let body: { on?: unknown } | null = null
+    try { body = JSON.parse(text) as { on?: unknown } | null } catch { /* malformed JSON */ }
     if (typeof body?.on !== 'boolean') return new Response('expected {"on": true|false}', { status: 400 })
     on = body.on
   }
