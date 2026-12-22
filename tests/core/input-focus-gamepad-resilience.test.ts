@@ -219,4 +219,66 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
     input.poll()
     expect(input.state.special).toBe(!prevSpecial)
   })
+
+  it('clears held Mouse 4/5 air-roll and mouseFire when pointer lock exits without pointerup', () => {
+    const doc = new EventTarget() as EventTarget & { hidden: boolean; pointerLockElement: object | null }
+    doc.hidden = false
+    doc.pointerLockElement = { tagName: 'CANVAS' }
+    const win = new EventTarget() as EventTarget & { document: typeof doc }
+    win.document = doc
+    vi.stubGlobal('navigator', {})
+    const input = new Input(win as unknown as Window)
+    let clears = 0
+    input.onClear(() => { clears++ })
+
+    input.mouseFire = true
+    win.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 3, preventDefault: () => {} }))
+    expect(input.poll()).toMatchObject({ fire: true, w: -1 })
+
+    // Exiting pointer lock (e.g. Escape) drops mouseFire and Mouse 4/5 roll synchronously.
+    doc.pointerLockElement = null
+    doc.dispatchEvent(new Event('pointerlockchange'))
+    expect(clears).toBe(1)
+    expect(input.mouseFire).toBe(false)
+    expect(input.state.fire).toBe(false)
+    expect(input.state.w).toBe(0)
+    expect(input.poll()).toMatchObject({ fire: false, w: 0 })
+  })
+
+  it('clears held throttleButtons on suspend/throttleBlocked, ignores non-finite throttle directions, and unbinds listeners on dispose', () => {
+    const { win, doc } = makeWindowWithDoc()
+    vi.stubGlobal('navigator', {})
+    const input = new Input(win)
+
+    // Holding touch throttle across Pause must not leave throttleButtons stuck after resume.
+    input.pressThrottle(1, 100)
+    expect(input.conflictingThrottle(true, 'KeyR')).toBe(true)
+    input.suspended = true
+    input.suspended = false
+    expect(input.conflictingThrottle(true, 'KeyR')).toBe(false)
+
+    // Same for throttleBlocked (world transition veil).
+    input.pressThrottle(-1, 200)
+    input.throttleBlocked = true
+    input.throttleBlocked = false
+    expect(input.conflictingThrottle(true, 'KeyR')).toBe(false)
+
+    // Non-finite or zero directions never poison throttlePresses or throttleButtons.
+    input.takeThrottlePresses()
+    input.pressThrottle(Number.NaN, 300)
+    input.pressThrottle(Number.POSITIVE_INFINITY, 310)
+    input.pressThrottle(0, 320)
+    input.releaseThrottle(Number.NaN, 330)
+    input.throttleEdge('touchUp', Number.NaN, 'press', 340)
+    expect(input.takeThrottlePresses()).toBeUndefined()
+    expect(input.conflictingThrottle(true, 'KeyR')).toBe(false)
+
+    // dispose() removes all window and document listeners cleanly.
+    input.dispose()
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyW', repeat: false }))
+    win.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 4, preventDefault: () => {} }))
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(input.poll()).toMatchObject({ y: 0, w: 0 })
+  })
 })

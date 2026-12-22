@@ -51,6 +51,7 @@ interface RenderPipelineDescriptorLike {
 }
 
 interface DeviceLike {
+  lost?: Promise<unknown>
   createBindGroupLayout?(desc: BindGroupLayoutDescriptorLike): object
   createPipelineLayout?(desc: PipelineLayoutDescriptorLike): object
   createRenderPipeline?(desc: RenderPipelineDescriptorLike): object
@@ -109,11 +110,21 @@ export function installRenderPipelineCache(renderer: THREE.WebGPURenderer): void
   const plCache = new Map<string, object>()
   const syncPipeCache = new Map<string, object>()
   const asyncPipeCache = new Map<string, Promise<object>>()
+  let lost = false
+  if (typeof device.lost?.then === 'function') {
+    device.lost.then(() => {
+      lost = true
+      bglCache.clear()
+      plCache.clear()
+      syncPipeCache.clear()
+      asyncPipeCache.clear()
+    }, () => {})
+  }
 
   if (typeof device.createBindGroupLayout === 'function') {
     const origBgl = device.createBindGroupLayout.bind(device)
     device.createBindGroupLayout = (desc: BindGroupLayoutDescriptorLike): object => {
-      if (!desc || !desc.entries) return origBgl(desc)
+      if (lost || !desc || !desc.entries) return origBgl(desc)
       let key: string
       try {
         const entries = Array.from(desc.entries, canonicalValue)
@@ -125,9 +136,11 @@ export function installRenderPipelineCache(renderer: THREE.WebGPURenderer): void
       let cached = bglCache.get(key)
       if (cached !== undefined) return cached
       cached = origBgl(desc)
-      evictOldest(bglCache, MAX_CACHED_LAYOUTS)
-      bglCache.set(key, cached)
-      idOf(cached)
+      if (!lost) {
+        evictOldest(bglCache, MAX_CACHED_LAYOUTS)
+        bglCache.set(key, cached)
+        idOf(cached)
+      }
       return cached
     }
   }
@@ -135,7 +148,7 @@ export function installRenderPipelineCache(renderer: THREE.WebGPURenderer): void
   if (typeof device.createPipelineLayout === 'function') {
     const origPl = device.createPipelineLayout.bind(device)
     device.createPipelineLayout = (desc: PipelineLayoutDescriptorLike): object => {
-      if (!desc || !desc.bindGroupLayouts) return origPl(desc)
+      if (lost || !desc || !desc.bindGroupLayouts) return origPl(desc)
       let key: string
       try {
         key = Array.from(desc.bindGroupLayouts, g => idOf(g)).join(',')
@@ -145,9 +158,11 @@ export function installRenderPipelineCache(renderer: THREE.WebGPURenderer): void
       let cached = plCache.get(key)
       if (cached !== undefined) return cached
       cached = origPl(desc)
-      evictOldest(plCache, MAX_CACHED_LAYOUTS)
-      plCache.set(key, cached)
-      idOf(cached)
+      if (!lost) {
+        evictOldest(plCache, MAX_CACHED_LAYOUTS)
+        plCache.set(key, cached)
+        idOf(cached)
+      }
       return cached
     }
   }
@@ -181,17 +196,21 @@ export function installRenderPipelineCache(renderer: THREE.WebGPURenderer): void
   const origAsync = device.createRenderPipelineAsync.bind(device)
 
   device.createRenderPipeline = (desc: RenderPipelineDescriptorLike): object => {
+    if (lost) return origSync(desc)
     const key = pipelineKey(desc)
     if (key === null) return origSync(desc)
     const cached = syncPipeCache.get(key)
     if (cached !== undefined) return cached
     const created = origSync(desc)
-    evictOldest(syncPipeCache, MAX_CACHED_PIPELINES)
-    syncPipeCache.set(key, created)
+    if (!lost) {
+      evictOldest(syncPipeCache, MAX_CACHED_PIPELINES)
+      syncPipeCache.set(key, created)
+    }
     return created
   }
 
   device.createRenderPipelineAsync = (desc: RenderPipelineDescriptorLike): Promise<object> => {
+    if (lost) return origAsync(desc)
     const key = pipelineKey(desc)
     if (key === null) return origAsync(desc)
     const ready = syncPipeCache.get(key)
@@ -200,8 +219,10 @@ export function installRenderPipelineCache(renderer: THREE.WebGPURenderer): void
     if (pending !== undefined) return pending
     const promise = origAsync(desc).then(
       (pipe) => {
-        evictOldest(syncPipeCache, MAX_CACHED_PIPELINES)
-        syncPipeCache.set(key, pipe)
+        if (!lost) {
+          evictOldest(syncPipeCache, MAX_CACHED_PIPELINES)
+          syncPipeCache.set(key, pipe)
+        }
         asyncPipeCache.delete(key)
         return pipe
       },

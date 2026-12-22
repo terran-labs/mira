@@ -21,6 +21,7 @@ describe('installOpaqueShadowStrip', () => {
     const fakeCol = { isNode: true }
     const cases = [
       { transparent: true },
+      { alphaHash: true },
       { alphaTest: 0.5 },
       { alphaMap: {} },
       { alphaTestNode: { isNode: true } },
@@ -38,6 +39,25 @@ describe('installOpaqueShadowStrip', () => {
       installOpaqueShadowStrip(renderer as never)
       expect(renderer._getShadowNodes(mat as never).colorNode).toBe(fakeCol)
     }
+  })
+
+  it('does not mutate Three.js cached shadow entries in place when a material later becomes transparent', () => {
+    const fakeCol = { isNode: true, name: 'dynamicAlpha' }
+    const sharedCacheEntry = { version: 1, colorNode: fakeCol, depthNode: null, positionNode: null }
+    const renderer = {
+      _getShadowNodes: (_m: unknown) => sharedCacheEntry,
+    }
+    installOpaqueShadowStrip(renderer as never)
+
+    const material = { transparent: false, alphaTest: 0 }
+    const opaqueShadow = renderer._getShadowNodes(material as never)
+    expect(opaqueShadow.colorNode).toBeNull()
+    expect(sharedCacheEntry.colorNode).toBe(fakeCol)
+
+    // Material toggles transparent without bumping material.version (same cached object returned by Three).
+    material.transparent = true
+    const transparentShadow = renderer._getShadowNodes(material as never)
+    expect(transparentShadow.colorNode).toBe(fakeCol)
   })
 
   it('is idempotent when installed twice on the same renderer', () => {
