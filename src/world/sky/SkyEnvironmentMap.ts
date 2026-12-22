@@ -194,13 +194,16 @@ export class SkyEnvironmentMap {
 
   invalidate() { this.dirty = true }
   setGroundBounce(color: THREE.Color, gain = 0, replace = 0) {
-    const g = gain > 0 ? gain : 0
-    const rep = Math.max(0, Math.min(1, replace))
-    ;(this.groundBounce.value as THREE.Vector3).set(color.r, color.g, color.b)
+    const r = Number.isFinite(color.r) ? Math.max(0, color.r) : 0
+    const cg = Number.isFinite(color.g) ? Math.max(0, color.g) : 0
+    const b = Number.isFinite(color.b) ? Math.max(0, color.b) : 0
+    const g = Number.isFinite(gain) && gain > 0 ? gain : 0
+    const rep = Number.isFinite(replace) ? Math.max(0, Math.min(1, replace)) : 0
+    ;(this.groundBounce.value as THREE.Vector3).set(r, cg, b)
     this.groundBounceGain.value = g
     this.groundBounceReplace.value = rep
     if (this.ready && !this.dirty && this.nextLod < 0 && groundBounceRefreshDue(
-      color.r, color.g, color.b, g,
+      r, cg, b, g,
       this.capturedBounce.x, this.capturedBounce.y, this.capturedBounce.z, this.capturedBounceGain,
       this.elapsed,
       rep,

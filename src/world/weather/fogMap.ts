@@ -360,11 +360,11 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
   const len = src.length < out.length ? src.length : out.length
   const toHalfFloat = THREE.DataUtils.toHalfFloat
   for (let i = 0; i < len; i += 4) {
-    const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2]
+    const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2], v3 = src[i + 3]
     out[i] = v0 === 0 ? 0 : (v0 === 1 ? 0x3c00 : toHalfFloat(v0))
     out[i + 1] = v1 === 0 ? 0 : (v1 === 1 ? 0x3c00 : toHalfFloat(v1))
     out[i + 2] = v2 === 0 ? 0 : toHalfFloat(v2)
-    out[i + 3] = 0
+    out[i + 3] = v3 === 0 ? 0 : (v3 === 1 ? 0x3c00 : toHalfFloat(v3))
   }
   t.needsUpdate = true
 }

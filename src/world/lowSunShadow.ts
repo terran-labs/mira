@@ -46,8 +46,11 @@ export function sunShadowFade(sunY: number) {
 // CSM places the near side of the view frustum one lightMargin ahead of the
 // camera. The cascade's width bounds the frustum diameter in every direction.
 export function cascadeFar(far: number, width: number, margin: number, grazing: number) {
+  const safeFar = Number.isFinite(far) && far > 0 ? far : 0
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0
+  const safeMargin = Number.isFinite(margin) && margin > 0 ? margin : 0
   const g = Number.isFinite(grazing) ? MathUtils.clamp(grazing, 0, 1) : 0
-  return MathUtils.lerp(far, Math.min(far, width + margin + 1), g)
+  return MathUtils.lerp(safeFar, Math.min(safeFar, safeWidth + safeMargin + 1), g)
 }
 
 export function cascadeNormalBias(texel: number, grazing: number) {

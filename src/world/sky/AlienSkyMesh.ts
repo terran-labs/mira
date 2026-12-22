@@ -41,6 +41,7 @@ import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { AURORA_MIN_LEVEL, auroraLight, createAuroraUniforms, skyAuroraStyle } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, NIGHT_GLOW_SUN_SUPPRESS, atmoLive } from './planetaryAtmo'
@@ -1126,7 +1127,9 @@ export class AlienSkyMesh extends Mesh {
   private mapKey?: string
 
   updateOrbitMap(terrain: Terrain, x: number, z: number): void {
-    this.orbitTile.value.set(x, z, 1 / Math.max(1, terrain.size))
+    const safeX = Number.isFinite(x) ? x : 0
+    const safeZ = Number.isFinite(z) ? z : 0
+    this.orbitTile.value.set(safeX, safeZ, 1 / Math.max(1, terrain.size))
     const key = terrain.mapColourKey?.()
     if (!terrain.mapColourAt || key === this.mapKey) return
     this.mapKey = key
@@ -2463,7 +2466,16 @@ export class AlienSkyMesh extends Mesh {
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
-    material.dispose = () => { unlistenTier(); this.disposeViewLut(); this.skyPlanetAtlas.dispose(); origDispose() }
+    let disposed = false
+    material.dispose = () => {
+      if (disposed) return
+      disposed = true
+      unlistenTier()
+      this.disposeViewLut()
+      this.skyPlanetAtlas.dispose()
+      deferTextureDispose(this.orbitMap)
+      origDispose()
+    }
 
     material.side = BackSide
     material.depthTest = true

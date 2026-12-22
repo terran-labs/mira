@@ -32,6 +32,7 @@ import { Fn, If, array, clamp, exp, float, floor, fract, getScreenPosition, getV
 import { froxelGridSized, AIR_VOLUME_NEAR, AIR_VOLUME_FAR, type FroxelGrid } from '../../fx/post/froxelGrid'
 import { curveStateNode, curveWorldOffset } from '../curve'
 import { flashSwitches } from '../../core/flashSwitches'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { AirSample, FogLayers } from './fog'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -222,7 +223,7 @@ export class AirVolume {
     this.disposed = true
     this.filledCamera = null
     this.filledCameraOfFrame = null
-    this.target.dispose()
+    deferTextureDispose(this.target)
     this.material.dispose()
     this.quad.dispose()
     if (airVolumeStats.volume === this) airVolumeStats.volume = null
