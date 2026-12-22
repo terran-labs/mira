@@ -185,9 +185,9 @@ function sampleField(
   maxX: number, maxY: number, maxZ: number, sy: number, sz: number,
   px: number, py: number, pz: number,
 ): number {
-  px = px < 0 ? 0 : px > maxX ? maxX : px
-  py = py < 0 ? 0 : py > maxY ? maxY : py
-  pz = pz < 0 ? 0 : pz > maxZ ? maxZ : pz
+  px = !Number.isFinite(px) || px < 0 ? 0 : px > maxX ? maxX : px
+  py = !Number.isFinite(py) || py < 0 ? 0 : py > maxY ? maxY : py
+  pz = !Number.isFinite(pz) || pz < 0 ? 0 : pz > maxZ ? maxZ : pz
   const x0 = px | 0, y0 = py | 0, z0 = pz | 0
   const fx = px - x0, fy = py - y0, fz = pz - z0
   const i = (z0 * ny + y0) * nx + x0
@@ -215,7 +215,7 @@ export function fieldGradient(
   const gy = sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y + e, z) - sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y - e, z)
   const gz = sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y, z + e) - sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, x, y, z - e)
   const l = Math.sqrt(gx * gx + gy * gy + gz * gz)
-  if (l < 1e-9) { out.x = 0; out.y = -1; out.z = 0; return out }
+  if (!Number.isFinite(l) || l < 1e-9) { out.x = 0; out.y = -1; out.z = 0; return out }
   const invL = 1 / l
   out.x = gx * invL; out.y = gy * invL; out.z = gz * invL
   return out

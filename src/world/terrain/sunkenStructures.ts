@@ -1141,7 +1141,12 @@ export function sunkenGateForceAt(
   vz = 0,
   strength: number = worldSunkenGateBoost.value,
 ): boolean {
-  if (data.settings.dry > 0 || seaKind !== 1 || !(strength > 0) || !Number.isFinite(clockSec) || !Number.isFinite(sea)) return false
+  if (
+    data.settings.dry > 0 || seaKind !== 1
+    || !Number.isFinite(strength) || !(strength > 0)
+    || !Number.isFinite(clockSec) || !Number.isFinite(sea)
+    || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)
+  ) return false
   const sites = buildSunkenLayout(data, sea)
   let info = ringGatesByLayout.get(sites)
   if (!info) {

@@ -10,6 +10,7 @@ import {
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
+import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -231,7 +232,7 @@ export class MaterializationPad implements System {
   }
 
   setArrivalGlow(strength: number): void {
-    this.fxActive.value = strength > 0 && this.pad.y >= seaLevel() - 0.15 ? strength : 0
+    this.fxActive.value = Number.isFinite(strength) && strength > 0 && this.pad.y >= seaLevel() - 0.15 ? strength : 0
     this.fxMesh.visible = this.fxActive.value > 0
   }
 
@@ -307,14 +308,15 @@ export class MaterializationPad implements System {
   }
 
   update(dt: number): void {
-    this.clockSec += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.clockSec += safeDt
     this.place()
     if (!this.group.visible) return
     const breathScale = (Math.sin(this.clockSec * 1.6) * 0.18 + 0.82) * 1.6
     const fc = this.fxColor.value
     this.padEmit.value.setRGB(fc.r * breathScale, fc.g * breathScale, fc.b * breathScale)
     if (this.fxMesh.visible) {
-      this.moteClock.value += dt * padMoteSpeed.value
+      this.moteClock.value += safeDt * padMoteSpeed.value
       this.moteRadius.value = padMoteRadius.value
     }
   }
@@ -323,6 +325,8 @@ export class MaterializationPad implements System {
     unregisterAcrossWater(this.fxMesh)
     this.padMesh.geometry.dispose()
     this.fxMesh.geometry.dispose()
+    retire(this.padMesh)
+    retire(this.fxMesh)
     this.releasePadMaterial()
     this.fxMaterial.dispose()
     this.scene.remove(this.group)

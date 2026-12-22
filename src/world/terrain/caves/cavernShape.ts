@@ -532,8 +532,8 @@ export function groundBefore(c: CavernPlacement, cell: number, half: number, x: 
 export function samplePatch(g: GroundPatch, layer: Float32Array, cell: number, half: number, x: number, z: number, triangles: boolean): number {
   let gx = (x + half) / cell - g.ix0
   let gz = (z + half) / cell - g.iz0
-  gx = gx < 0 ? 0 : gx > g.nx - 1.0001 ? g.nx - 1.0001 : gx
-  gz = gz < 0 ? 0 : gz > g.nz - 1.0001 ? g.nz - 1.0001 : gz
+  gx = !Number.isFinite(gx) || gx < 0 ? 0 : gx > g.nx - 1.0001 ? g.nx - 1.0001 : gx
+  gz = !Number.isFinite(gz) || gz < 0 ? 0 : gz > g.nz - 1.0001 ? g.nz - 1.0001 : gz
   const ix = Math.floor(gx), iz = Math.floor(gz)
   const fx = gx - ix, fz = gz - iz
   const i = iz * g.nx + ix

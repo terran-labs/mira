@@ -273,7 +273,13 @@ export class SpringFlora {
   blast(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
     const list = this.activeList
     const weaponScale = floraWeaponForce.value
-    if (list.length === 0 || !(radius > 0) || !(strength > 0) || !(weaponScale > 0)) return 0
+    if (
+      list.length === 0
+      || !Number.isFinite(at.x + at.y + at.z)
+      || !Number.isFinite(radius) || !(radius > 0)
+      || !Number.isFinite(strength) || !(strength > 0)
+      || !(weaponScale > 0)
+    ) return 0
     const rSq = radius * radius, invRSq = 1 / rSq
     const size = this.size, half = this.halfSize
     let count = 0
@@ -311,7 +317,15 @@ export class SpringFlora {
   ): number {
     const list = this.activeList
     const weaponScale = floraWeaponForce.value
-    if (list.length === 0 || !(range > 0) || !(strength > 0) || !(weaponScale > 0)) return 0
+    if (
+      list.length === 0
+      || !Number.isFinite(origin.x + origin.y + origin.z)
+      || !Number.isFinite(dir.x + dir.y + dir.z)
+      || !Number.isFinite(range) || !(range > 0)
+      || !Number.isFinite(coneCos)
+      || !Number.isFinite(strength) || !(strength > 0)
+      || !(weaponScale > 0)
+    ) return 0
     const rangeSq = range * range, invRange = 1 / range
     const size = this.size, half = this.halfSize
     let count = 0
@@ -350,7 +364,13 @@ export class SpringFlora {
     range: number, coneCos: number,
   ): (FloraPick & { score: number }) | null {
     const list = this.activeList
-    if (list.length === 0 || !(range > 0)) return null
+    if (
+      list.length === 0
+      || !Number.isFinite(origin.x + origin.y + origin.z)
+      || !Number.isFinite(dir.x + dir.y + dir.z)
+      || !Number.isFinite(range) || !(range > 0)
+      || !Number.isFinite(coneCos)
+    ) return null
     const rangeSq = range * range, invRange = 1 / range
     const size = this.size, half = this.halfSize
     let best: Active | null = null
@@ -476,9 +496,11 @@ export class SpringFlora {
   }
 
   step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
+    if (!Number.isFinite(dt) || dt < 0 || !body.isValid()) return
     if (!this.hasPlants && this.activeList.length === 0) return
     const p = body.translation(pos)
     const px = p.x, py = p.y, pz = p.z
+    if (!Number.isFinite(px + py + pz)) return
     const size = this.size, half = this.halfSize
     this.wakeNear(px, py, pz, true)
     // Bots and other players wake the plants they reach too (issue 710): a coral a bot meets far
