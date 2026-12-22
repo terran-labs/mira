@@ -33,6 +33,9 @@
 }
 @media (orientation: landscape) {
   .mira-shell.has-touch .chat-strip { top: var(--edge-top, 16px); bottom: auto; right: var(--edge-right, 16px); left: max(calc(50% + 150px), calc(100% - var(--edge-right, 16px) - 300px)); width: auto; align-items: flex-end; }
+  /* Left-handed landscape mirrors the gear drum to the top right, so the chat strip mirrors to
+     the top left and stays clear of both the drum and the centre toast column. */
+  html[data-touch-hand="left"] .mira-shell.has-touch .chat-strip { left: var(--edge-left, 16px); right: max(calc(50% + 150px), calc(100% - var(--edge-left, 16px) - 300px)); align-items: flex-start; }
 }
 /* Upright, a phone's system toast ("Joined room ...") takes the same band for a moment: the chat
    line waits, unseen but kept, and shows when the toast goes. On its side they never meet. */

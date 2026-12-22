@@ -2004,6 +2004,17 @@ export class Shell implements System {
   private hidePlayControls(): void {
     this.skyTooltip?.hide()
     for (const selector of ['.shell-hud', '.hud-navigation']) this.element.querySelector<HTMLElement>(selector)!.hidden = true
+    // Clear shader-drawn glass stamps synchronously across both shell and body-mounted touch
+    // controls so leaving from pause (while GlassButton was suspended) never exposes a 1-frame
+    // stale glass surface during ascent.
+    for (const root of [this.element, this.touch?.element]) {
+      if (!root) continue
+      for (const el of root.querySelectorAll<HTMLElement>(
+        '.hud-navigation[data-glass-surface="shader"], .hud-navigation [data-glass-surface="shader"], .shell-hud [data-glass-surface="shader"], .touch-actions [data-glass-surface="shader"], .gear-actions [data-glass-surface="shader"], .daydream-pill[data-glass-surface="shader"]',
+      )) {
+        delete el.dataset.glassSurface
+      }
+    }
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld(rejoined = false) {
