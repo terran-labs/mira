@@ -1554,6 +1554,7 @@ export class Monument implements System {
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     if (this.pendingMain) this.ensureMainBuilt(true)
     this.syncArchEnabled()
     this.hasSynced = true
@@ -1855,14 +1856,15 @@ export class Monument implements System {
     const inlay = structureInlay.value
     this.archTuning.value.set(structureDetail.value, structurePolish.value, inlay)
     this.archLampScaled.value.copy(this.archLamp.value).multiplyScalar(inlay)
-    this.clock.value += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.clock.value += safeDt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
     const breath = Math.sin(this.clock.value * 0.7) * 0.1 + 0.9
     this.emissiveGain.value = breath * (Math.min(1, eff) * 0.4 + 0.6) * 2.1
     if (this.fxMesh) this.fxMesh.visible = eff > 0.01
     this.place()
-    this.answer(dt, eff)
+    this.answer(safeDt, eff)
   }
 
   /**

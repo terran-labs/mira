@@ -923,6 +923,7 @@ export class Grottos implements System {
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), lazily building nearby stands. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     const moved = !(Math.abs(px - this.syncX) < GROTTO_SYNC_STEP && Math.abs(pz - this.syncZ) < GROTTO_SYNC_STEP)
     if (!this.lazyStands) {
       if (!this.colliders.length || !moved) return
@@ -1053,6 +1054,7 @@ export class Grottos implements System {
   }
 
   interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    if (!Number.isFinite(dt) || dt < 0) return
     this.springs?.step(body, dt, extraBodies, wheelsOf)
     this.checkColliderContacts(body, extraBodies)
     const part = SceneryCatalog.mushroom.parts.stem

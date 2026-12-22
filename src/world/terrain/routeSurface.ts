@@ -360,6 +360,7 @@ export function roadSurfacePaletteFor(look: number): RoadSurfacePalette {
  * a junction. Taking minima makes the result independent of road order. */
 export function rasterCauseway(roads: readonly Road[], size: number, resolution: number, out: Uint8Array): void {
   out.fill(0)
+  if (!Number.isFinite(size) || !(size > 0) || !Number.isFinite(resolution) || resolution < 2) return
   let hasCauseway = false
   for (let i = 0; i < roads.length; i++) {
     if (roads[i].surface === 'causeway') { hasCauseway = true; break }

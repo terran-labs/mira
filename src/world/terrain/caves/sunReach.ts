@@ -30,7 +30,7 @@ const _l = { s: 0, t: 0 }
 /** Share of the floor's sample points with a clear line to the sun; 0 when the sun is down. */
 export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: number; y: number; z: number }): number {
   const len = Math.hypot(sun.x, sun.y, sun.z)
-  if (!(len > 0) || sun.y <= 0) return 0
+  if (!Number.isFinite(len) || !(len > 0) || !Number.isFinite(sun.y) || sun.y <= 0) return 0
   const dx = sun.x / len, dy = sun.y / len, dz = sun.z / len
   let lit = 0
   const sStart = c.portal + 2

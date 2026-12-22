@@ -541,7 +541,7 @@ export class SunkenStructures implements System {
 
   /** Shift or stream each wreck's colliders around the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
-    if (!this.placed.length) return
+    if (!this.placed.length || !Number.isFinite(px) || !Number.isFinite(pz)) return
     const step = this.streamColliders ? STREAM_SYNC_STEP : 6
     if (Math.abs(px - this.syncX) < step && Math.abs(pz - this.syncZ) < step) return
     this.syncX = px
@@ -743,7 +743,8 @@ export class SunkenStructures implements System {
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
     if (!this.built || kind !== this.builtSeaKind || (!Object.is(sea, this.builtSea) && seaSettled())) this.rebuild()
-    this.clock.value += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.clock.value += safeDt
     const glow = Math.max(0, Math.min(2, worldSunkenGlow.value))
     this.glowScale.value = glow
     if (this.placed.length && glow > 0.001) this.auraBreath.value = Math.sin(this.clock.value * 0.37) * 0.14 + 0.86

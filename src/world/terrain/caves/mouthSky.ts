@@ -15,7 +15,8 @@ export const luminance = (c: readonly number[]): number => LUM[0] * c[0] + LUM[1
  */
 export function recolourAmbient(ambient: readonly number[], mouth: readonly number[], share: number, gain: number, out: RGB = [0, 0, 0]): RGB {
   const l = luminance(ambient), ml = Math.max(luminance(mouth), 1e-6)
-  const w = share < 0 ? 0 : share > 1 ? 1 : share
-  for (let i = 0; i < 3; i++) out[i] = ambient[i] + ((mouth[i] / ml) * l * gain - ambient[i]) * w
+  const w = !Number.isFinite(share) ? 0 : share < 0 ? 0 : share > 1 ? 1 : share
+  const g = Number.isFinite(gain) ? gain : 1
+  for (let i = 0; i < 3; i++) out[i] = ambient[i] + ((mouth[i] / ml) * l * g - ambient[i]) * w
   return out
 }

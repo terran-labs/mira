@@ -22,6 +22,7 @@ import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, posi
 import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -335,6 +336,7 @@ export class LavaBankRocks {
 
   /** Choose each block's level of detail for the camera. Returns the blocks drawn. */
   update(cameraX: number, cameraZ: number): number {
+    if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return this.lastDrawn
     const on = rockShareNow() > 0
     if (!on) {
       if (!this.anyVisible) return 0
@@ -388,6 +390,7 @@ export class LavaBankRocks {
       this.group.remove(b.group)
       b.fine.geometry.dispose(); b.coarse.geometry.dispose()
       b.fine.dispose(); b.coarse.dispose()
+      retire(b.fine); retire(b.coarse)
     }
     this.blocks = []
     this.anyVisible = false

@@ -295,9 +295,9 @@ export function caveRockGeometry(name: string, a: {
   // Arches and hot lava spring caves pass no fill/mouth (zeros, so no daylight bounce there);
   // dry caverns (#602/#644) and cold water spring caves (#660) bake both strictly on interior rock.
   const caveFill = new Float32Array(count)
-  if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
+  if (fill) for (let i = 0; i < count; i++) { const v = fill[i]; caveFill[i] = !Number.isFinite(v) || v < 0 ? 0 : v > 1 ? 1 : v }
   const caveMouth = new Float32Array(count)
-  if (mouth) for (let i = 0; i < count; i++) caveMouth[i] = mouth[i] < 0 ? 0 : mouth[i] > 1 ? 1 : mouth[i]
+  if (mouth) for (let i = 0; i < count; i++) { const v = mouth[i]; caveMouth[i] = !Number.isFinite(v) || v < 0 ? 0 : v > 1 ? 1 : v }
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
   g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
