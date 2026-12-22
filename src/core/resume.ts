@@ -18,7 +18,7 @@ export interface ResumeSnapshot {
   world: Record<string, ParamValue>
   kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
-  wingsOpen: boolean; special: boolean; cameraMode: number; timeOfDay: number
+  wingsOpen: boolean; special: boolean; zorbed?: boolean; cameraMode: number; timeOfDay: number
 }
 import { canonicalRoom, isDefaultRoom, roomFromQuery } from './roomAddress'
 import { publicRecipeOf } from './publicWorlds'
@@ -42,6 +42,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
     if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
+    if (s.zorbed !== undefined && typeof s.zorbed !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
     if (s.entrySeed !== undefined && s.entrySeed !== null && !finite(s.entrySeed)) return null
     if (!s.world || typeof s.world !== 'object' || Array.isArray(s.world) || Object.keys(s.world).length > 1000) return null
@@ -56,12 +57,16 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
  */
 export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore()): ResumeSnapshot | null {
   if (!storage) return null
+  const askedRoom = roomFromQuery(query)
   let saved: ResumeSnapshot | null
-  try { saved = parseResume(storage.getItem(RESUME_KEY), roomFromQuery(query)) } catch { return null }
+  try { saved = parseResume(storage.getItem(RESUME_KEY), askedRoom) } catch { return null }
   if (!saved) return null
   // An explicit ?planet=<id> invite points at that planet's public world: never let a prior
   // public session on another planet overwrite it. Reloading the same planet still resumes.
-  const linkPlanet = publicRecipeOf(query.get('room')) ?? query.get('planet')?.trim().toLowerCase()
+  // When an explicit private or parallel ?room= already matched saved.room above, preserve that
+  // room's saved pose even when ?planet=<id> stays in the URL.
+  const linkPlanet = publicRecipeOf(query.get('room'))
+    ?? (isDefaultRoom(askedRoom) ? query.get('planet')?.trim().toLowerCase() : null)
   if (linkPlanet && publicRecipeOf(saved.room) !== linkPlanet) return null
   // The unchanged URL can still contain the seed from before a host edited it. A link to a
   // different seed (?seed= or ?world=recipe.seed) is a new destination and wins.
@@ -175,6 +180,10 @@ export class ResumeSession implements System {
       o.game.input.state.special = s.special
       o.player.input.special = s.special
       o.player.wingsOpen = s.wingsOpen
+      if (s.zorbed) {
+        o.game.input.state.zorb = true
+        o.player.input.zorb = true
+      }
       o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
       o.network?.setProfile?.({ colors: s.colors })
       params.set('camera.mode', normalizeCameraMode(s.cameraMode))
@@ -210,7 +219,7 @@ export class ResumeSession implements System {
       entrySeed,
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
-      wingsOpen: o.player.wingsOpen, special: o.game.input.state.special,
+      wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }
     try { (o.storage ?? sessionStorage).setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
