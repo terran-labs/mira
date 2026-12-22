@@ -1631,6 +1631,25 @@ export class Cyber extends Vehicle {
   }
 
   private readonly lastPos = new THREE.Vector3(NaN, 0, 0)
+
+  protected override onShiftBy(dx: number, dz: number): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].point.x += dx
+      this.wheelEffects[i].point.z += dz
+    }
+    if (Number.isFinite(this.lastPos.x)) {
+      this.lastPos.x += dx
+      this.lastPos.z += dz
+    }
+  }
+
+  protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
+    this.lastPos.set(NaN, 0, 0)
+  }
   private sideCheckIn = 0
   private sidesClear = false
   private readonly sideRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 })

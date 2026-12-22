@@ -1340,6 +1340,20 @@ export class Omega extends Vehicle {
     }
   }
 
+  protected override onShiftBy(dx: number, dz: number): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].point.x += dx
+      this.wheelEffects[i].point.z += dz
+    }
+  }
+
+  protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
+  }
+
   override setParked(parked: boolean): void {
     super.setParked(parked)
     if (parked) this.resetTransientState()

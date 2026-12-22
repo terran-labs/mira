@@ -1404,6 +1404,17 @@ export class Hovercraft extends Vehicle {
     return this.planeViewDeflection
   }
 
+  protected override onShiftBy(dx: number, dz: number): void {
+    if (this.planeViewSet) {
+      this.planeViewAt.x += dx
+      this.planeViewAt.z += dz
+    }
+  }
+
+  protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    this.planeViewSet = false
+  }
+
   private clearSubDiveTransition(): void {
     this.subDiveElapsed = -1
     this.subDiveDuration = 0

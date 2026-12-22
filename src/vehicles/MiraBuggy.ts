@@ -2543,6 +2543,7 @@ export class MiraBuggy extends Vehicle {
   }
 
   override teleport(position: THREE.Vector3, heading = 0): void {
+    if (!Number.isFinite(position.x + position.y + position.z)) return
     // Take the new tyre size at once. With non-standard tyres, never place the body lower than
     // it rests on them (restHeight), so it cannot start with its tyres in the ground and be
     // thrown up by its springs. Spawn points are already higher than that; a resumed or held
@@ -2551,6 +2552,27 @@ export class MiraBuggy extends Vehicle {
     const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
     this.resetTransientState()
+  }
+
+  protected override onShiftBy(dx: number, dz: number): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].point.x += dx
+      this.wheelEffects[i].point.z += dz
+    }
+    if (this.carriedValid) {
+      this.carriedLast.x += dx
+      this.carriedLast.z += dz
+    }
+  }
+
+  protected override onTeleportPose(linvel: THREE.Vector3): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
+    this.blowLast.copy(linvel)
+    this.blowValid = false
+    this.carriedValid = false
   }
 
   // ---- visuals -------------------------------------------------------------------------

@@ -545,6 +545,7 @@ export abstract class Vehicle implements System {
   protected readonly stepRot = { x: 0, y: 0, z: 0, w: 1 }
 
   fixedUpdate(dt: number): void {
+    if (!Number.isFinite(dt) || !(dt > 0)) return
     // Ignore all new input while held, including rescue and mechanism toggles. The current
     // wing and zorb state stays intact; only the materialization system moves the body.
     if (this.object.userData.materializing === true) {
@@ -588,6 +589,12 @@ export abstract class Vehicle implements System {
         this.flipReadyFor = canFlipNow ? this.flipReadyFor + dt : 0
       }
     }
+    // Sanitize numeric axes so a non-finite remote/bot/gamepad input can never poison vehicle forces.
+    const inp = this.input
+    if (!Number.isFinite(inp.x)) inp.x = 0
+    if (!Number.isFinite(inp.y)) inp.y = 0
+    if (!Number.isFinite(inp.z)) inp.z = 0
+    if (!Number.isFinite(inp.w)) inp.w = 0
     this.body.resetForces(true)
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
@@ -622,24 +629,28 @@ export abstract class Vehicle implements System {
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
     // the integrator. A force, never a velocity write: buggies integrate their own accelerations.
     const w=this.wind
-    const hasWind=w.x!==0||w.y!==0||w.z!==0
+    const hasWind=(w.x!==0||w.y!==0||w.z!==0)&&Number.isFinite(w.x+w.y+w.z)
     const hasWorldForce=!!this.terrain.worldForceAt
     if((hasWind||hasWorldForce)&&!kinematic){
       let mass=-1
       const fv=this.forceScratch
       if(hasWind){
         mass=this.bodyMass()
-        fv.x=w.x*mass;fv.y=w.y*mass;fv.z=w.z*mass
-        this.body.addForce(fv,true)
+        if(Number.isFinite(mass)&&mass>0){
+          fv.x=w.x*mass;fv.y=w.y*mass;fv.z=w.z*mass
+          this.body.addForce(fv,true)
+        }
       }
       if(hasWorldForce){
         const p=this.stepPos;const v=this.body.linvel()
         this.terrain.worldForceAt!(p.x,p.y,p.z,this.worldForce,v.x,v.z)
         const f=this.worldForce
-        if(f.x!==0||f.y!==0||f.z!==0){
+        if((f.x!==0||f.y!==0||f.z!==0)&&Number.isFinite(f.x+f.y+f.z)){
           if(mass<0)mass=this.bodyMass()
-          fv.x=f.x*mass;fv.y=f.y*mass;fv.z=f.z*mass
-          this.body.addForce(fv,true)
+          if(Number.isFinite(mass)&&mass>0){
+            fv.x=f.x*mass;fv.y=f.y*mass;fv.z=f.z*mass
+            this.body.addForce(fv,true)
+          }
         }
       }
     }
@@ -906,19 +917,27 @@ export abstract class Vehicle implements System {
     return true
   }
 
+  /** Subclass hook called inside `shiftBy` before `tileshift` fires to shift cached world positions. */
+  protected onShiftBy(_dx: number, _dz: number): void {}
+  /** Subclass hook called inside `teleportPose` to clear stale world-space contacts and velocity deltas. */
+  protected onTeleportPose(_linvel: THREE.Vector3): void {}
+
   /**
    * Move by a whole world tile across the seam of a wrapping world. Velocity and rotation
    * are kept and the drawn position moves with the body, so nothing is seen to jump.
    * Announces the move afterwards as a `tileshift` event on `object` (see TileShiftEvent).
    */
   shiftBy(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return
     const t = this.body.translation()
     const fv = this.forceScratch ?? SHIFT_SCRATCH
     fv.x = t.x + dx; fv.y = t.y; fv.z = t.z + dz
     this.body.setTranslation(fv, true)
     this.prevPos.x += dx; this.prevPos.z += dz
     this.currPos.x += dx; this.currPos.z += dz
+    if (this.swapStillPos) { this.swapStillPos.x += dx; this.swapStillPos.z += dz }
     this.object.position.x += dx; this.object.position.z += dz
+    this.onShiftBy?.(dx, dz)
     ;(this.object as THREE.Object3D<VehicleObjectEvents>).dispatchEvent({ type: 'tileshift', dx, dz })
   }
 
@@ -1021,8 +1040,12 @@ export abstract class Vehicle implements System {
     this.currQuat.set(r.x, r.y, r.z, r.w)
     if (this.isLocal) this.sampleSwapRest(kinematic)
     if (this.zorb.active) {
-      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.state.linvel())
-      this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, dt, this.terrain)
+      const validDt = Number.isFinite(dt) && dt > 0
+      const safeDt = validDt ? dt : FIXED_DT
+      const v = kinematic
+        ? (validDt ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.set(0, 0, 0))
+        : this.zorbVelocity.copy(this.state.linvel())
+      this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, safeDt, this.terrain)
       this.zorb.capSpin(kinematic)
     }
   }
@@ -1185,15 +1208,17 @@ export abstract class Vehicle implements System {
   }
 
   update(dt: number, alpha: number): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
     const p = this.prevPos, c = this.currPos
-    if (alpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) this.object.position.copy(c)
-    else this.object.position.lerpVectors(p, c, alpha)
+    if (safeAlpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) this.object.position.copy(c)
+    else this.object.position.lerpVectors(p, c, safeAlpha)
     const pq = this.prevQuat, cq = this.currQuat
-    if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
-    else this.object.quaternion.slerpQuaternions(pq, cq, alpha)
-    if (vehicleWetBounce.value > 0 && dt > 0) {
+    if (safeAlpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
+    else this.object.quaternion.slerpQuaternions(pq, cq, safeAlpha)
+    if (vehicleWetBounce.value > 0 && safeDt > 0) {
       if (!this.zorbed) this.sampleWetFootprint(this.surfaceResponse)
-      this.surfaceResponse.finish(dt)
+      this.surfaceResponse.finish(safeDt)
     } else if (vehicleWetBounce.value === 0 && (this.surfaceResponse.wetness || this.surfaceResponse.groundGain)) {
       this.surfaceResponse.reset()
     }
@@ -1214,7 +1239,7 @@ export abstract class Vehicle implements System {
       this.liveColors.accent.set(this.energyTint())
       this.applyColors()
     }
-    this.updateZorbShield(dt,distance)
+    this.updateZorbShield(safeDt,distance)
   }
 
   /** Distance-cull shadow casting on remote/bot vehicles without touching authored non-casters. */
@@ -1305,6 +1330,7 @@ export abstract class Vehicle implements System {
 
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
+    if (!Number.isFinite(position.x + position.y + position.z)) return
     this.throttleGesture.reset()
     this.lastFlipTime = -Infinity
     this.landedThisStep = false
@@ -1312,10 +1338,11 @@ export abstract class Vehicle implements System {
     this.flipReadyFor = 0
     this.stuckSteps = 0
     this.resetLiquidState(false)
-    tmpQuat.setFromAxisAngle(UP_AXIS, heading)
+    tmpQuat.setFromAxisAngle(UP_AXIS, Number.isFinite(heading) ? heading : 0)
     this.snapPose(position, tmpQuat)
     this.body.setLinvel(ZERO_VEC, true)
     this.body.setAngvel(ZERO_VEC, true)
+    this.zorb.syncVelocity(this.zorbVelocity.set(0, 0, 0))
   }
 
   /** Minimum height of the vehicle centre above ground on flat surfaces (m). */
@@ -1348,6 +1375,9 @@ export abstract class Vehicle implements System {
     linvel: THREE.Vector3,
     angvel: THREE.Vector3,
   ): void {
+    if (!Number.isFinite(position.x + position.y + position.z)) return
+    const qLenSq = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w
+    const safeRot = Number.isFinite(qLenSq) && qLenSq > 1e-8 ? tmpQuat.copy(rotation).normalize() : tmpQuat.copy(this.currQuat)
     const safePos = position.clone()
     const half = this.terrain.size * 0.5
     const wraps = (this.terrain.wrapSize ?? 0) > 0
@@ -1357,11 +1387,23 @@ export abstract class Vehicle implements System {
       const ground = this.groundUnder(safePos.x, safePos.y + 1.5, safePos.z)
       if (Number.isFinite(ground)) safePos.y = Math.max(safePos.y, ground + this.bottomOffset)
     }
-    this.snapPose(safePos, rotation)
+    const safeLin = this.zorbVelocity.set(
+      Number.isFinite(linvel.x) ? linvel.x : 0,
+      Number.isFinite(linvel.y) ? linvel.y : 0,
+      Number.isFinite(linvel.z) ? linvel.z : 0,
+    )
+    const safeAngX = Number.isFinite(angvel.x) ? angvel.x : 0
+    const safeAngY = Number.isFinite(angvel.y) ? angvel.y : 0
+    const safeAngZ = Number.isFinite(angvel.z) ? angvel.z : 0
+    this.landedThisStep = false
+    this.landingImpact = 0
+    this.snapPose(safePos, safeRot)
     this.object.position.copy(safePos)
-    this.object.quaternion.copy(rotation)
-    this.body.setLinvel({ x: linvel.x, y: linvel.y, z: linvel.z }, true)
-    this.body.setAngvel({ x: angvel.x, y: angvel.y, z: angvel.z }, true)
+    this.object.quaternion.copy(safeRot)
+    this.body.setLinvel({ x: safeLin.x, y: safeLin.y, z: safeLin.z }, true)
+    this.body.setAngvel({ x: safeAngX, y: safeAngY, z: safeAngZ }, true)
+    this.zorb.syncVelocity(safeLin)
+    this.onTeleportPose?.(safeLin)
     this.teleportSeq++
   }
 

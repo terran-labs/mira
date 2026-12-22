@@ -1147,6 +1147,18 @@ export class ZorbBall {
     return f.share
   }
 
+  /** Sync tracked velocity across a portal transit or teleport so rotated exit velocity never triggers a fake collision impact. */
+  syncVelocity(velocity: THREE.Vector3): void {
+    if (!this.collider) { this.hasVelocity = false; this.impact = 0; return }
+    if (Number.isFinite(velocity.x + velocity.y + velocity.z)) {
+      this.lastVelocity.copy(velocity)
+      this.hasVelocity = true
+    } else {
+      this.hasVelocity = false
+    }
+    this.impact = 0
+  }
+
   /**
    * After the physics step: measure impacts and ground contact for the shield. Works from the
    * body's motion, so remote copies (often kinematic, which Rapier gives no terrain contacts)
@@ -1155,6 +1167,7 @@ export class ZorbBall {
    */
   observe(velocity: THREE.Vector3, centre: THREE.Vector3, gravity: { x: number; y: number; z: number }, dt: number, terrain: ZorbTerrain): void {
     if (!this.collider) { this.hasVelocity = false; this.contact = 0; this.sail = 0; return }
+    if (!Number.isFinite(velocity.x + velocity.y + velocity.z + centre.x + centre.y + centre.z) || !Number.isFinite(dt) || !(dt > 0)) return
     // Closing: the shrinking ball lowering the car, and the car settling onto its wheels or a
     // slope, are not blows. Flaring for them lit the fading shield up again (the owner's
     // "flash where it turns green and gets larger and then smaller" when closing).
@@ -1872,6 +1885,7 @@ export class ZorbShield implements ShieldData {
    * with normal speed i > 3 sets it to rest + i * .1.
    */
   update(dt: number, ball: ZorbBall, vehicle: THREE.Object3D, accent: THREE.ColorRepresentation, cheap: boolean): boolean {
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const on = ball.on
     // Read both either way, so nothing left over flares a later shield. Once switched off the
     // shield only fades and shrinks: no flare, no swell.
