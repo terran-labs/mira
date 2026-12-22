@@ -1,8 +1,9 @@
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
+import { lavaSurfaceAt } from '../lava'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -29,6 +30,8 @@ export const GLACIAL_ROAD_CLEAR = ROAD_FLAT_HALF + 6.0
 export const GLACIAL_PAD_CLEAR = Math.max(38, SPAWN_BLEND_RADIUS * 0.65, PAD_VEGETATION_CLEAR + 10)
 /** Extra clearance beyond each space base's footprint / graded approach ramp (#542). */
 export const GLACIAL_SPACE_BASE_MARGIN = 12
+/** Bank clearance beyond each glacial river's half-width so flora never grows through river ice. */
+export const GLACIAL_RIVER_MARGIN = 3.5
 
 const unit = (h: number) => (h >>> 0) / 4294967296
 
@@ -66,22 +69,32 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   for (const sb of data.spaceBases ?? []) {
     const r = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN
     excl.push({ x: sb.x, z: sb.z, r2: r * r })
+    if (sb.featured) excl.push({ x: sb.featured.x, z: sb.featured.z, r2: 38 * 38 })
   }
   for (const a of data.arches ?? []) {
     const r = a.pierRadius + 5
     const r2 = r * r
     for (const pier of archPierPositions(a)) excl.push({ x: pier.x, z: pier.z, r2 })
   }
+  if (data.lava.lake) {
+    const r = data.lava.lake.radius + 5
+    excl.push({ x: data.lava.lake.x, z: data.lava.lake.z, r2: r * r })
+  }
   for (const p of data.lava.pools) {
     const r = p.radius + 5
     excl.push({ x: p.x, z: p.z, r2: r * r })
   }
+  for (const lake of data.inlandLakes ?? []) {
+    const r = lake.radius + 5
+    excl.push({ x: lake.x, z: lake.z, r2: r * r })
+  }
   const padR2 = GLACIAL_PAD_CLEAR * GLACIAL_PAD_CLEAR
   const spawns = data.layout.spawns
   const roads = data.roads
+  const rivers = data.lava.rivers
   const roadCap = GLACIAL_ROAD_CLEAR + 4
 
-  const isExcluded = (x: number, z: number): boolean => {
+  const isExcluded = (x: number, z: number, y: number): boolean => {
     for (let i = 0; i < spawns.length; i++) {
       const dx = wrapDelta(x, spawns[i].x, size)
       const dz = wrapDelta(z, spawns[i].z, size)
@@ -99,6 +112,14 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
           return true
       }
     }
+    if (rivers.length > 0) {
+      for (let i = 0; i < rivers.length; i++) {
+        const clear = rivers[i].width * 0.5 + GLACIAL_RIVER_MARGIN
+        if (distanceToPolylineCapped(rivers[i].points, false, x, z, clear) < clear) return true
+      }
+    }
+    const surface = lavaSurfaceAt(data.lava, x, z, seaDatum)
+    if (Number.isFinite(surface) && y < surface + 0.6) return true
     return false
   }
 
@@ -108,10 +129,10 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   // Grow a bell on the sheltered side of a clump. Recheck its own footprint
   // so a permitted parent can never reach across a pad or graded approach.
   function chimes(x: number, z: number, angle: number, distance: number) {
-    x += Math.cos(angle) * distance
-    z += Math.sin(angle) * distance
+    x = wrapCoord(x + Math.cos(angle) * distance, size)
+    z = wrapCoord(z + Math.sin(angle) * distance, size)
     const y = sampler.heightAt(x, z)
-    if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z)) return
+    if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z, y)) return
     sampler.normalAt(x, z, n)
     if (n.y < 0.82) return
     const height = 0.73 + 0.47 * random()
@@ -155,7 +176,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       sampler.normalAt(x, z, n)
       if (n.y < 0.72) continue
-      if (isExcluded(x, z)) continue
+      if (isExcluded(x, z, y)) continue
 
       const h2 = hash2(cx, cz, seed + 31)
       const scale = lerp(0.74, 1.32, unit(h2))
@@ -204,7 +225,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
       sampler.normalAt(x, z, n)
       if (n.y < 0.78) continue
-      if (isExcluded(x, z)) continue
+      if (isExcluded(x, z, y)) continue
 
       const h2 = hash2(cx, cz, seed + 89)
       const scale = lerp(0.8, 1.38, unit(h2))
