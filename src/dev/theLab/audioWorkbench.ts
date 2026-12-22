@@ -445,8 +445,10 @@ export async function mountAudio(
     input.value = String(get())
     output.value = format(get())
     input.addEventListener('input', () => {
-      set(input.valueAsNumber)
-      output.value = format(input.valueAsNumber)
+      const value = input.valueAsNumber
+      if (!Number.isFinite(value)) return
+      set(value)
+      output.value = format(value)
     }, { signal })
     label.append(output, input)
     parent.append(label)
@@ -889,9 +891,19 @@ export async function mountAudio(
   find('audio-prev-var').addEventListener('click', () => selectVariation(((state.variation + 3) % 4) as VariationIndex), { signal })
   find('audio-next-var').addEventListener('click', () => selectVariation(((state.variation + 1) % 4) as VariationIndex), { signal })
 
+  const pendingTimers = new Set<number>()
+  const scheduleTimer = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      pendingTimers.delete(id)
+      if (!signal.aborted) fn()
+    }, ms)
+    pendingTimers.add(id)
+  }
+
   find('trig-laser').addEventListener('click', async () => {
     if (!isPlaying) await togglePlay()
-    for (let i = 0; i < 4; i++) setTimeout(() => fireBeam(i === 2), i * 110)
+    if (signal.aborted) return
+    for (let i = 0; i < 4; i++) scheduleTimer(() => fireBeam(i === 2), i * 110)
   }, { signal })
   find('trig-hit').addEventListener('click', async () => {
     if (!isPlaying) await togglePlay()
@@ -944,7 +956,7 @@ export async function mountAudio(
     try { await navigator.clipboard.writeText(text); ok = true } catch { /* clipboard optional */ }
     const copyBtn = find<HTMLButtonElement>('audio-copy-picks')
     copyBtn.textContent = ok ? 'Copied Picks!' : 'Clipboard unavailable'
-    setTimeout(() => { copyBtn.textContent = 'Copy Saved Picks' }, 2000)
+    scheduleTimer(() => { copyBtn.textContent = 'Copy Saved Picks' }, 2000)
   }, { signal })
 
   window.addEventListener('keydown', (event) => {
@@ -1128,6 +1140,9 @@ export async function mountAudio(
   raf = requestAnimationFrame(frame)
 
   signal.addEventListener('abort', () => {
+    isPlaying = false
+    for (const id of pendingTimers) clearTimeout(id)
+    pendingTimers.clear()
     cancelAnimationFrame(raf)
     notifyPortalAudio(false)
     biomeAmbience?.dispose()

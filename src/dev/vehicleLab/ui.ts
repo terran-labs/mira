@@ -121,7 +121,7 @@ export function slider(label: string, o: { min: number; max: number; step: numbe
   const places = decimals(o.step || .01)
   const show = (v: number) => { input.value = String(v); out.textContent = v.toFixed(places) }
   show(o.value)
-  input.oninput = () => { const v = Number(input.value); out.textContent = v.toFixed(places); onChange(v) }
+  input.oninput = () => { const v = Number(input.value); if (!Number.isFinite(v)) return; out.textContent = v.toFixed(places); onChange(v) }
   const head = el('div', 'slider-head')
   head.append(text, out)
   if (o.reset) head.append(resetButton(label, o.reset))

@@ -11,6 +11,7 @@
 import * as THREE from 'three/webgpu'
 import { color, float, mix, positionLocal, pow, smoothstep, vec3 } from 'three/tsl'
 import { freeRetired, type RetireRenderer } from '../../core/retire'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { LEVIATHAN_ENVELOPE } from '../../world/architecture/grammar'
 
 export interface View {
@@ -128,7 +129,8 @@ export class UfoViews {
   remove(view: View) {
     this.views.delete(view)
     this.observer.unobserve(view.canvas)
-    this.opaqueDepth.get(view)?.dispose()
+    // Defer destroying the depth RenderTarget across two frames while the shared renderer is live.
+    deferTextureDispose(this.opaqueDepth.get(view))
     this.opaqueDepth.delete(view)
   }
 
@@ -214,7 +216,8 @@ export class UfoViews {
       if (v.canvas.width !== w || v.canvas.height !== h) { v.canvas.width = w; v.canvas.height = h }
       v.camera.aspect = w / h
       v.camera.updateProjectionMatrix()
-      v.update?.(v.last ? Math.min(0.25, (now - v.last) / 1000) : 0)
+      const rawDt = v.last ? (now - v.last) / 1000 : 0
+      v.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(0.25, rawDt)) : 0)
       v.last = now
       const depth = this.opaqueDepth.get(v)
       if (depth) this.drawOpaqueDepth(v, depth, w, h)
@@ -231,6 +234,7 @@ export class UfoViews {
   dispose(): Promise<void> | undefined {
     if (this.disposed) return
     this.disposed = true
+    void this.renderer.setAnimationLoop(null)
     this.observer.disconnect()
     this.views.clear()
     for (const target of this.opaqueDepth.values()) target.dispose()
@@ -238,7 +242,6 @@ export class UfoViews {
     this.envTarget?.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
-    void this.renderer.setAnimationLoop(null)
     return this.renderer.dispose()
   }
 }

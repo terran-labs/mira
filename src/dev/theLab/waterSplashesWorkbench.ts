@@ -311,7 +311,8 @@ export async function mountWaterSplashes(
   const tick = (now: number) => {
     if (signal.aborted) return
     raf = requestAnimationFrame(tick)
-    const rawDt = Math.min(0.05, Math.max(0, (now - last) / 1000))
+    const delta = (now - last) / 1000
+    const rawDt = Number.isFinite(delta) ? Math.min(0.05, Math.max(0, delta)) : 0
     last = now
     const simDt = controller.step(rawDt)
     simClock += simDt
@@ -331,6 +332,7 @@ export async function mountWaterSplashes(
     resize.disconnect()
     orbit.dispose()
     controller.dispose()
+    rippleField.dispose()
     oceanGeom.dispose()
     water.material.dispose()
     reflections.dispose()

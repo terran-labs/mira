@@ -409,8 +409,16 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   formSelect.addEventListener('change', () => { bench.form = formSelect.value; void rebuild() }, { signal })
   seedInput.addEventListener('change', () => { bench.seed = Math.trunc(seedInput.valueAsNumber) || 0; void rebuild() }, { signal })
   $('#ufo-another').addEventListener('click', () => { bench.seed = Math.floor(Math.random() * 99999); void rebuild() }, { signal })
-  scaleInput.addEventListener('input', () => { scaleOut.value = formatMetres(10 ** scaleInput.valueAsNumber) }, { signal })
-  scaleInput.addEventListener('change', () => { bench.scale = 10 ** scaleInput.valueAsNumber; void rebuild() }, { signal })
+  scaleInput.addEventListener('input', () => {
+    const exp = scaleInput.valueAsNumber
+    if (Number.isFinite(exp)) scaleOut.value = formatMetres(10 ** exp)
+  }, { signal })
+  scaleInput.addEventListener('change', () => {
+    const exp = scaleInput.valueAsNumber
+    if (!Number.isFinite(exp)) return
+    bench.scale = 10 ** exp
+    void rebuild()
+  }, { signal })
   naturalInput.addEventListener('change', () => { if (naturalInput.checked) { bench.scale = 0; void rebuild() } }, { signal })
   styleSelect.addEventListener('change', () => {
     bench.style = styleSelect.value as CraftStyleId
@@ -554,7 +562,9 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     input.min = String(p.def.min); input.max = String(p.def.max); input.step = String(p.def.step ?? 'any')
     input.value = String(p.value)
     input.addEventListener('input', () => {
-      params.set(id, input.valueAsNumber)
+      const value = input.valueAsNumber
+      if (!Number.isFinite(value)) return
+      params.set(id, value)
       out.value = String(p.value)
       save('p.' + id, String(p.value))
     }, { signal })
@@ -640,6 +650,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     mistView.live = false
     const exposed = window as unknown as { __ufoFrame?: () => { cpuMs: number; gpuMs: number; triangles: number; variant: string } }
     exposed.__ufoFrame = () => ({ cpuMs: views.frameMs, gpuMs, triangles: benchCraft?.triangles ?? 0, variant: benchCraft?.variant ?? '' })
+    signal.addEventListener('abort', () => { delete exposed.__ufoFrame }, { once: true })
     const r = views.renderer as unknown as { resolveTimestampsAsync?: (t: string) => Promise<number | undefined>; info: { render: { timestamp?: number } } }
     const poll = async () => {
       while (!signal.aborted) {

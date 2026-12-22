@@ -595,12 +595,13 @@ export async function createAtmosphereScene(
   )
 
   await renderer.setAnimationLoop(() => {
-    if (!sampler || !canvas.clientWidth) return
+    if (!sampler || !(canvas.clientWidth > 0 && canvas.clientHeight > 0)) return
     const now = performance.now()
-    const dt = Math.min(0.1, (now - prior) / 1000)
+    const rawDt = (now - prior) / 1000
+    const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(0.1, rawDt)) : 0
     prior = now
-    const w = canvas.clientWidth
-    const h = canvas.clientHeight
+    const w = Math.max(1, Math.round(canvas.clientWidth))
+    const h = Math.max(1, Math.round(canvas.clientHeight))
     if (
       Math.abs(canvas.width - w * renderer.getPixelRatio()) >= 1 ||
       Math.abs(canvas.height - h * renderer.getPixelRatio()) >= 1
@@ -644,6 +645,7 @@ export async function createAtmosphereScene(
     display,
     view,
     setHour(nextHour: number) {
+      if (!Number.isFinite(nextHour)) return
       hour = nextHour
       syncAtmosphereAndLight(performance.now() * 0.001)
     },

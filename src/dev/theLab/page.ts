@@ -53,12 +53,13 @@ export function mountCollection(category: Category, signal: AbortSignal) {
         output.value = input.value
       }
       input.addEventListener(def.deferred ? 'change' : 'input', () => {
+        if (input.type !== 'checkbox' && !Number.isFinite(input.valueAsNumber)) return
         params.set(id, input.type === 'checkbox' ? input.checked : input.valueAsNumber)
         output.value = String(param.value)
         const url = new URL(location.href)
         url.searchParams.set(key, typeof param.value === 'boolean' ? String(Number(param.value)) : String(param.value))
         history.replaceState(null, '', url)
-      })
+      }, { signal })
       label.append(input, output)
       controls.append(label)
     }

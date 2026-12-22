@@ -1008,7 +1008,8 @@ export async function mountSpaceBases(
   const stepFrame = (now: number) => {
     if (signal.aborted) return
     raf = requestAnimationFrame(stepFrame)
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000))
+    const rawDt = (now - lastNow) / 1000
+    const dt = Number.isFinite(rawDt) ? Math.min(0.05, Math.max(0.001, rawDt)) : 0.001
     lastNow = now
     labGame.time += dt
     labGame.frames++
