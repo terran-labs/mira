@@ -11,7 +11,6 @@ import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, isVehicleSelectable, type VehicleKind } from './index'
 import { resolveVehicleConfig } from './configs'
-import { CYBER_CONFIG, LEVIATHAN_REST_HEIGHT } from './cyber/params'
 import { OMEGA } from './omega/omegaBody'
 import { omegaBuild } from './omega/omegaChassis'
 import { POD_RADIUS } from './omega/omegaWheels'
@@ -21,7 +20,7 @@ import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
 import { Hovercraft } from './Hovercraft'
 import { hoverSubMode } from '../../shared/previewParams'
 import { MiraBuggy } from './MiraBuggy'
-import { Cyber } from './cyber/Cyber'
+import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
@@ -77,7 +76,7 @@ function cacheKey(kind: VehicleKind, config = 0): string {
 
 function swapRestHeight(kind: string, config = 0): number {
   const key = canonicalVehicleKind(kind)
-  if (key === 'cyber' && config === CYBER_CONFIG.leviathan) return LEVIATHAN_REST_HEIGHT
+  if (key === 'cyber') return cyberBuildFor(config).baseRest
   if (key === 'omega') {
     const b = omegaBuild(config)
     const r = (b.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * b.tyre
@@ -222,7 +221,7 @@ export function createVehicleSwapper(
       const vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
       vehicle.setParked(true)
       vehicle.isLocal = true
-      vehicle.setColors(player.colors.body, player.colors.accent)
+      vehicle.setColors(player.colors.body, player.colors.accent, player.colors.trim)
       cache.set(key, vehicle)
       return vehicle
     } catch (error) {
@@ -323,7 +322,7 @@ export function createVehicleSwapper(
         next.id = previous.id
         next.name = previous.name
         next.spawnSlot = previous.spawnSlot
-        next.setColors(previous.colors.body, previous.colors.accent)
+        next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
         if (baseKind !== prevBaseKind || (baseKind === 'cyber' && cfg !== 0)) {

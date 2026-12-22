@@ -582,6 +582,7 @@ export abstract class Vehicle implements System {
         entryRot = safety.r
         entryVelocity = safety.v
         const canFlipNow = !this.zorbed
+          && this.game.time - this.lastFlipTime >= Vehicle.FLIP_COOLDOWN
           && safety.upY < Vehicle.FLIP_TILT
           && safety.speedSq < Vehicle.FLIP_MAX_SPEED * Vehicle.FLIP_MAX_SPEED
         this.flipReadyFor = canFlipNow ? this.flipReadyFor + dt : 0
@@ -1090,6 +1091,7 @@ export abstract class Vehicle implements System {
       this.landingImpact = 0
       this.flipReadyFor = 0
       this.stuckSteps = 0
+      this.lastFlipTime = -Infinity
     }
     this.throttleGesture.reset()
     this.body.setEnabled(!parked)
