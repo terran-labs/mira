@@ -236,10 +236,10 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
     v: [vx, vy, vz],
     w: [wx, wy, wz],
     input: {
-      x: dv.getInt8(O_IN) / AXIS_SCALE,
-      y: dv.getInt8(O_IN + 1) / AXIS_SCALE,
-      z: dv.getInt8(O_IN + 2) / AXIS_SCALE,
-      w: dv.getInt8(O_IN + 3) / AXIS_SCALE,
+      x: Math.max(-1, dv.getInt8(O_IN) / AXIS_SCALE),
+      y: Math.max(-1, dv.getInt8(O_IN + 1) / AXIS_SCALE),
+      z: Math.max(-1, dv.getInt8(O_IN + 2) / AXIS_SCALE),
+      w: Math.max(-1, dv.getInt8(O_IN + 3) / AXIS_SCALE),
       brakes: (flags & FLAG_BRAKES) !== 0,
       special: (flags & FLAG_SPECIAL) !== 0,
       fire: (flags & FLAG_FIRE) !== 0,
@@ -371,7 +371,11 @@ export const TILE_STEP = 256
  * The room server and the terrain generator both use it.
  */
 export function tileSize(stored: unknown): number {
-  const v = typeof stored === 'number' ? stored : Number(stored)
+  const v = typeof stored === 'number'
+    ? stored
+    : typeof stored === 'string' && stored.trim() !== ''
+      ? Number(stored)
+      : Number.NaN
   const exponent = Number.isFinite(v) ? Math.min(2, Math.max(0, v)) : 1
   return Math.min(TILE_MAX, Math.max(TILE_MIN, Math.round((TILE_MIN * 2 ** exponent) / TILE_STEP) * TILE_STEP))
 }
@@ -797,6 +801,7 @@ export const RENAME_INTERVAL_MS = 2000
 
 /** Parse a control message without throwing. Returns null on anything malformed. */
 export function parseJson<T>(text: string, handshake?: 'hello' | 'welcome', onOversize?: (length: number) => void): T | null {
+  if (typeof text !== 'string') return null
   // Voice negotiation carries SDP and may use the larger voice budget (shared/voice.ts).
   const limit = Math.max(MAX_VOICE_JSON_BYTES, !handshake ? 0 : handshake === 'hello' ? maxHelloChars() : maxWelcomeChars())
   if (text.length > limit) {
@@ -805,11 +810,14 @@ export function parseJson<T>(text: string, handshake?: 'hello' | 'welcome', onOv
   }
   try {
     const v = JSON.parse(text)
-    if (text.length > MAX_JSON_BYTES && v?.type !== handshake && !(text.length <= MAX_VOICE_JSON_BYTES && VOICE_SDP_MESSAGES.has(v?.type))) {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.prototype.hasOwnProperty.call(v, 'type') || typeof v.type !== 'string') {
+      return null
+    }
+    if (text.length > MAX_JSON_BYTES && v.type !== handshake && !(text.length <= MAX_VOICE_JSON_BYTES && VOICE_SDP_MESSAGES.has(v.type))) {
       onOversize?.(text.length)
       return null
     }
-    return v && typeof v === 'object' && typeof v.type === 'string' ? (v as T) : null
+    return v as T
   } catch {
     return null
   }
@@ -840,7 +848,7 @@ const DROP_REASONS = new Set(['silent', 'replaced', 'protocol', 'full', 'going a
 
 /** A DropReport from the wire, made safe to log: clamped numbers, known enums, a short word. */
 export function cleanDropReport(raw: unknown): DropReport | null {
-  if (!raw || typeof raw !== 'object') return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const ms = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1e8, Math.round(v))) : -1
   // Only the reasons the room and the browser are known to give; anything else, which could

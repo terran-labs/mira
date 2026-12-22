@@ -95,8 +95,9 @@ export function featureCodes(features: Iterable<string> | null | undefined): str
   if (!features) return ''
   const out = new Set<string>()
   for (const f of features) {
-    const code = GPU_FEATURES[f]
-    if (code) out.add(code)
+    if (typeof f === 'string' && Object.prototype.hasOwnProperty.call(GPU_FEATURES, f)) {
+      out.add(GPU_FEATURES[f])
+    }
   }
   return out.size ? [...out].sort().join(',') : ''
 }

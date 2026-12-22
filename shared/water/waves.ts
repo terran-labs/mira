@@ -107,17 +107,22 @@ function phaseFromSeed(seed: number, i: number): number {
  */
 export function buildWaves(s: WaveSettings): WaveSet {
   const components: WaveComponent[] = new Array(WAVE_COUNT)
-  const heightHalf = Math.max(0, Math.min(WAVE_MAX_HEIGHT, s.height)) * 0.5
+  const heightRaw = Number.isFinite(s.height) ? s.height : 0
+  const heightHalf = Math.max(0, Math.min(WAVE_MAX_HEIGHT, heightRaw)) * 0.5
   const ampScale = heightHalf * INV_WEIGHT_SUM
-  const tauOverTile = TAU / s.tileSize
-  const gravity = Math.max(0, s.gravity)
-  const minGeomLen = s.minGeometricLength ?? 0
+  const tileSize = Number.isFinite(s.tileSize) && s.tileSize > 0 ? s.tileSize : 2048
+  const tauOverTile = TAU / tileSize
+  const gravity = Number.isFinite(s.gravity) && s.gravity > 0 ? s.gravity : 0
+  const minGeomLen = Number.isFinite(s.minGeometricLength) ? (s.minGeometricLength as number) : 0
+  const baseLength = Number.isFinite(s.length) && s.length > 0 ? s.length : 1
+  const direction = Number.isFinite(s.direction) ? s.direction : 0
+  const seed = Number.isFinite(s.seed) ? (s.seed | 0) : 0
   let totalAmp = 0
   for (let i = 0; i < WAVE_COUNT; i++) {
-    const wanted = Math.max(1, s.length * LENGTH_RATIO[i])
-    const angle = s.direction + ANGLE[i]
+    const wanted = Math.max(1, baseLength * LENGTH_RATIO[i])
+    const angle = direction + ANGLE[i]
     const ca = Math.cos(angle), sa = Math.sin(angle)
-    const tileOverWanted = s.tileSize / wanted
+    const tileOverWanted = tileSize / wanted
     let m = Math.round(tileOverWanted * ca)
     let n = Math.round(tileOverWanted * sa)
     if (m === 0 && n === 0) m = 1
@@ -143,12 +148,12 @@ export function buildWaves(s: WaveSettings): WaveSet {
       kz,
       amplitude,
       omega: Math.sqrt(gravity * k),
-      phase0: phaseFromSeed(s.seed, i),
+      phase0: phaseFromSeed(seed, i),
       length,
       lightOnly,
     }
   }
-  return { components, amplitude: totalAmp, dominantLength: Math.max(1, s.length) }
+  return { components, amplitude: totalAmp, dominantLength: Math.max(1, baseLength) }
 }
 
 /**
@@ -156,11 +161,12 @@ export function buildWaves(s: WaveSettings): WaveSet {
  * Waves travel along +k: sin(k . x - omega t + phase0).
  */
 export function wavePhases(set: WaveSet, t: number, out: number[] = []): number[] {
+  const time = Number.isFinite(t) ? t : 0
   const comps = set.components
   const n = comps.length
   for (let i = 0; i < n; i++) {
     const c = comps[i]
-    const p = (c.phase0 - c.omega * t) % TAU
+    const p = (c.phase0 - c.omega * time) % TAU
     out[i] = p < 0 ? p + TAU : p
   }
   out.length = n
