@@ -76,10 +76,14 @@ const INV_24_TWO_PI = (Math.PI * 2) / 24
  * volcano without changing the hour.
  */
 export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out: Vec3 = [0, 0, 0], declination = 0): Vec3 {
-  const h = (hour - 12) * INV_24_TWO_PI
-  const lat = tiltDeg * DEG
-  const cosDec = declination === 0 ? 1 : Math.cos(declination)
-  const polar = declination === 0 ? 0 : Math.sin(declination)
+  const safeHour = Number.isFinite(hour) ? hour : 12
+  const safeTilt = Number.isFinite(tiltDeg) ? tiltDeg : 0
+  const safeAz = Number.isFinite(azimuthDeg) ? azimuthDeg : 0
+  const safeDec = Number.isFinite(declination) ? declination : 0
+  const h = (safeHour - 12) * INV_24_TWO_PI
+  const lat = safeTilt * DEG
+  const cosDec = safeDec === 0 ? 1 : Math.cos(safeDec)
+  const polar = safeDec === 0 ? 0 : Math.sin(safeDec)
   const cosLat = Math.cos(lat), sinLat = Math.sin(lat)
   const meridian = cosDec * Math.cos(h)
   const up = cosLat * meridian + sinLat * polar
@@ -88,13 +92,13 @@ export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out:
   // Local frame: east = +X, north = -Z. Then rotate about Y by the azimuth.
   const x0 = east
   const z0 = -north
-  if (azimuthDeg === 0) {
+  if (safeAz === 0) {
     out[0] = x0
     out[1] = up
     out[2] = z0
     return out
   }
-  const a = azimuthDeg * DEG
+  const a = safeAz * DEG
   const c = Math.cos(a)
   const s = Math.sin(a)
   out[0] = x0 * c + z0 * s
@@ -105,9 +109,15 @@ export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out:
 
 /** Surface coordinates in radians. Each complete tile has the same solar frame. */
 export function solarCoordinates(x: number, z: number, size: number, scale: number, tilt: number, out: { longitude: number; latitude: number }): void {
+  if (!(size > 0) || !Number.isFinite(size) || !Number.isFinite(scale) || !Number.isFinite(x) || !Number.isFinite(z)) {
+    out.longitude = 0
+    out.latitude = 0
+    return
+  }
+  const safeTilt = Number.isFinite(tilt) ? tilt : 0
   const radiansPerMetre = 2 * Math.PI * Math.round(scale) / size
   out.longitude = radiansPerMetre * x
-  out.latitude = -tilt * DEG * Math.sin(radiansPerMetre * z)
+  out.latitude = -safeTilt * DEG * Math.sin(radiansPerMetre * z)
 }
 
 export function wrapHour(hour: number): number {
@@ -120,6 +130,7 @@ let _sunELastY = NaN
 let _sunELastVal = 0
 /** Preetham's sun intensity, including the earth shadow cutoff just below the horizon. */
 export function sunE(sunY: number): number {
+  if (!Number.isFinite(sunY)) return 0
   if (sunY === _sunELastY) return _sunELastVal
   const zenithAngle = Math.acos(clamp(sunY, -1, 1))
   _sunELastY = sunY

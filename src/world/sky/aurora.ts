@@ -68,8 +68,10 @@ export type AuroraUniforms = ReturnType<typeof createAuroraUniforms>
  * drawn in its place: the room asked for something this device does not draw).
  */
 export function auroraStyleFor(look: number, style: number, level: number, seed: number, night: number, out?: { style: number; drawn: boolean }): { style: number; drawn: boolean } {
-  const wanted = Math.max(0, Math.min(4, Math.round(style)))
-  const rounded = Math.round(look)
+  const wanted = Number.isFinite(style) ? Math.max(0, Math.min(4, Math.round(style))) : 0
+  const rounded = Number.isFinite(look) ? Math.round(look) : 0
+  const safeSeed = Number.isFinite(seed) ? Math.round(seed) : 0
+  const safeNight = Number.isFinite(night) ? Math.round(night) : 0
   let resolved: number
   let drawn: boolean
   if (wanted === 0 || (rounded !== 2 && rounded !== 4)) {
@@ -77,7 +79,7 @@ export function auroraStyleFor(look: number, style: number, level: number, seed:
     drawn = true
   } else {
     // Each world starts on its own parity. Both renderers receive the same concrete style.
-    resolved = wanted === 4 ? 1 + ((Math.round(seed) ^ night) & 1) : wanted
+    resolved = wanted === 4 ? 1 + ((safeSeed ^ safeNight) & 1) : wanted
     drawn = level >= AURORA_MIN_LEVEL
   }
   if (out) {
@@ -110,7 +112,9 @@ export function auroraSeed(seed: number): number {
  * sky takes most of what is left before the clouds themselves cover it.
  */
 export function auroraWeatherFade(moon: number, cloudCoverage: number): number {
-  const m = Math.min(1, Math.max(0, moon)), c = Math.min(1, Math.max(0, (cloudCoverage - 0.35) / 0.55))
+  const safeMoon = Number.isFinite(moon) ? moon : 0
+  const safeCloud = Number.isFinite(cloudCoverage) ? cloudCoverage : 0
+  const m = Math.min(1, Math.max(0, safeMoon)), c = Math.min(1, Math.max(0, (safeCloud - 0.35) / 0.55))
   return (1 - 0.35 * m) * (1 - 0.75 * c * c * (3 - 2 * c))
 }
 

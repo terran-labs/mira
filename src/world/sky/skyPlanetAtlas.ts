@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { qualityLevel } from '../../core/quality'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { paintPlanetMap } from '../planetMap'
 import { planetById } from '../planets'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
@@ -156,6 +157,6 @@ export class SkyPlanetAtlas {
   }
 
   dispose(): void {
-    this.texture.dispose()
+    deferTextureDispose(this.texture)
   }
 }

@@ -49,6 +49,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { atmoLive } from './planetaryAtmo'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { atmoMarchNode, atmoU, getAtmoLutVersion, type AtmoRayVars } from './atmoNodes'
 import { terminatorLive } from './terminator'
 import {
@@ -327,7 +328,7 @@ export class SkyViewLut {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.target.dispose()
+    deferTextureDispose(this.target)
     this.material.dispose()
     this.quad.dispose()
   }

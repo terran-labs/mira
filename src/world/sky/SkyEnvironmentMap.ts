@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { longFrames } from '../../core/longFrames'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
@@ -268,8 +269,9 @@ export class SkyEnvironmentMap {
   update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
     if (immediate) this.dirty = true
-    this.elapsed += dt
-    if (this.ready && !this.dirty && dt <= 0) return // Another draw of the same simulation frame.
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.elapsed += safeDt
+    if (this.ready && !this.dirty && safeDt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
       const sun = this.sky.sunDirection.value
       if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
@@ -350,8 +352,8 @@ export class SkyEnvironmentMap {
     this.disposed = true
     if (this.scene.environment === this.target.texture) this.scene.environment = this.previous
     this.scene.environmentIntensity = this.previousIntensity
-    this.source.dispose()
-    this.target.dispose()
+    deferTextureDispose(this.source)
+    deferTextureDispose(this.target)
     this.filter.material.dispose()
     this.filter.geometry.dispose()
     this.capture.clear()

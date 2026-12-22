@@ -63,6 +63,7 @@ import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { disposeAirVolume } from './weather/airVolume'
+import { deferTextureDispose } from '../core/textureLifecycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -1016,7 +1017,9 @@ export function createEnvironment(
     poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt * 0.05)) : want
     sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
   }
-  const update = (dt: number) => {
+  const update = (rawDt: number) => {
+    if (envDisposed) return
+    const dt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
     const roomNow = dayNow()
@@ -2060,7 +2063,7 @@ export function createEnvironment(
       weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
-      sky.orbitMap.dispose()
+      deferTextureDispose(sky.orbitMap)
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0
