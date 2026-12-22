@@ -125,6 +125,9 @@ html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .wi-vehicle-picker
 }
 html .mira-shell.exploration-ui .world-inspector .wi-vehicle-picker { justify-content: flex-start; }
 html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .glass-stops) { justify-content: flex-end; }
+/* Preserve 12 px vertical row-gap between wrapped segmented rows (outranking theme-halo.css's
+   gap: 2px 4px) so adjacent 32 px pills + 6 px ::after overhangs keep full 44 px touch targets. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg { row-gap: 12px; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .wi-vehicle-option, .glass-stops > button) {
   position: relative; flex: 0 0 auto; box-sizing: border-box; min-width: 0; width: auto; height: 32px; min-height: 32px; margin: 0; padding: 0 12px;
   font: 400 13px/1 system-ui, sans-serif; letter-spacing: .02em; color: var(--s3-ink); text-decoration: none; white-space: nowrap;
@@ -145,6 +148,9 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button,
    first). */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+  /* Preserve the 6 px top/bottom touch-target overhang of .wi-seg > button::after (32 + 12 = 44 px)
+     inside the row's content-visibility paint boundary when wrapped below the label. */
+  padding-block: 6px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-label { flex: 1 1 7em; min-width: 0; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-seg { flex: 0 1 auto; margin-left: auto; }

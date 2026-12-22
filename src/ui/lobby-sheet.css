@@ -76,10 +76,11 @@
 /* In a sheet it stands in the column's upper right, level with the title (the body's top padding). */
 .mira-shell.exploration-ui .lobby-sheet .lobby-sheet-close { position: absolute; right: 8px; top: 30px; }
 /* The sheets keep their larger X (#758): a 28 px icon at stroke 2, on every input; cards draw the
-   smaller one (card-chrome.css). --sheet-close-ink is measured from this size. */
-html .mira-shell.exploration-ui .lobby-sheet button.lobby-sheet-close svg { width: 28px; height: 28px; }
-html .mira-shell.exploration-ui .lobby-sheet button.lobby-sheet-close path { stroke-width: 2; }
-html .mira-shell.exploration-ui .lobby-sheet button.lobby-sheet-close:is(:hover, :active) path { stroke-width: 2.9; }
+   smaller one (card-chrome.css). --sheet-close-ink is measured from this size. Carry .card-close
+   so this rule outranks card-chrome.css's .has-touch button.card-close svg override. */
+html .mira-shell.exploration-ui .lobby-sheet button.card-close.lobby-sheet-close svg { width: 28px; height: 28px; }
+html .mira-shell.exploration-ui .lobby-sheet button.card-close.lobby-sheet-close path { stroke-width: 2; }
+html .mira-shell.exploration-ui .lobby-sheet button.card-close.lobby-sheet-close:is(:hover, :active) path { stroke-width: 2.9; }
 @media (max-width: 600px), (max-height: 500px) { .mira-shell.exploration-ui .lobby-sheet .lobby-sheet-close { top: 22px; } }
 
 /* About's text, as in the in-play guide, without its rules between sections. */

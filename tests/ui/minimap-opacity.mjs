@@ -34,6 +34,11 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'i
     await page.goto(`${base}?autoplay=1&room=minimap-${mode}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 60, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    await page.waitForFunction(() => {
+      const shell = document.querySelector('.mira-shell'), map = document.querySelector('.shell-minimap')
+      if (!shell?.classList.contains('is-playing') || shell.classList.contains('is-descending') || !map) return false
+      return Number(getComputedStyle(map).opacity) >= 0.99 && !map.getAnimations().some(a => a.playState === 'running')
+    }, null, { timeout: 120000 })
     await page.waitForTimeout(2500) // the vehicle settles on its pad
     const box = await page.locator('.shell-minimap').boundingBox()
     // The centre fifth of the map, clear of the feathered edge and the compass ring.

@@ -13,7 +13,7 @@ const out = 'tests/ui/artifacts/polish'
 await mkdir(out, { recursive: true })
 
 const settled = page => page.waitForFunction(
-  () => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.target?.classList?.contains('wi-card')),
+  () => !document.querySelector('aside.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.target?.classList?.contains('wi-card')),
   null,
   { timeout: 15000 }
 )
@@ -34,7 +34,7 @@ for (const mode of ['desktop', 'phone']) {
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await page.waitForTimeout(500)
 
-    const rail = page.locator('.world-inspector')
+    const rail = page.locator('aside.world-inspector')
     if (touch) {
       if (await rail.isHidden()) await page.locator('.inspector-toggle').tap()
       await rail.waitFor({ state: 'visible' })
@@ -213,7 +213,7 @@ for (const mode of ['desktop', 'phone']) {
     const search = rail.locator('.rail-command > .wi-search')
     await search.fill('headlight')
     await search.blur()
-    await page.waitForFunction(() => document.querySelector('.world-inspector.is-searching .wi-search.is-active') !== null, null, { timeout: 5000 })
+    await page.waitForFunction(() => document.querySelector('aside.world-inspector.is-searching .wi-search.is-active') !== null, null, { timeout: 5000 })
     const activeStyle = await search.evaluate(el => {
       const s = getComputedStyle(el)
       return { anim: s.animationName, duration: s.animationDuration, outlineStyle: s.outlineStyle, outlineWidth: parseFloat(s.outlineWidth), outlineColor: s.outlineColor }

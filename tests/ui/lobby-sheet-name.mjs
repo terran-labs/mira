@@ -80,7 +80,11 @@ try {
       await page.mouse.move(c.x + c.width * 0.5, c.y + c.height * 0.95, { steps: 12 }); await page.mouse.up()
       await page.waitForTimeout(800)
       await page.evaluate(s => window.mira.shell.openLobbySheet(window.mira.shell[s]), sheet)
-      await page.waitForTimeout(1600)
+      await page.waitForFunction(() => {
+        const g = window.mira.shell.galaxy, want = g.freshPose()
+        return Math.abs(g.pitch - want.pitch) < 1e-3 && Math.abs(g.distance / want.distance - 1) < 1e-3 && g.markShown > 0.99
+      }, null, { timeout: 10000 })
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
       const open = await view(page)
       whole(open, `${name}, ${sheet} open`)
       assert.ok(open.box.y <= 32, `${name}, ${sheet} open: the name sits at the full top of the screen (${JSON.stringify(open.box)})`)
