@@ -88,7 +88,7 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
   let last = 0
   horizontal.name = 'Glass horizontal blur'
   vertical.name = 'Glass vertical blur'
-  let width = 0, height = 0
+  let width = 0, height = 0, disposed = false
   return {
     passes: [horizontal, vertical],
     // Schedule the horizontal draw on the composite before the vertical
@@ -99,7 +99,10 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
       return vec2(sample.a, dot(sample.rgb, luma))
     },
     update(w: number, h: number, active: boolean) {
-      const sameSize = w === width && h === height
+      if (disposed) return
+      const safeW = Number.isFinite(w) && w > 0 ? w : 1
+      const safeH = Number.isFinite(h) && h > 0 ? h : 1
+      const sameSize = safeW === width && safeH === height
       if (!active && !last && sameSize) {
         if (horizontal.autoUpdate) horizontal.autoUpdate = vertical.autoUpdate = false
         return
@@ -109,13 +112,19 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
       step.value = last && sameSize ? tintAdaptation(now - last) : 1
       last = active ? now : 0
       if (sameSize) return
-      width = w
-      height = h
-      const qw = Math.max(1, Math.ceil(w * 0.25))
-      const qh = Math.max(1, Math.ceil(h * 0.25))
+      width = safeW
+      height = safeH
+      const qw = Math.max(1, Math.ceil(safeW * 0.25))
+      const qh = Math.max(1, Math.ceil(safeH * 0.25))
       horizontal.setSize(qw, qh)
       vertical.setSize(qw, qh)
     },
-    dispose() { horizontal.dispose(); vertical.dispose() },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      horizontal.autoUpdate = vertical.autoUpdate = false
+      horizontal.dispose()
+      vertical.dispose()
+    },
   }
 }
