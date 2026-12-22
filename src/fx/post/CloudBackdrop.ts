@@ -191,6 +191,8 @@ export class CloudBackdrop extends Node {
   }
 
   dispose(): void {
+    this.quad.dispose()
+    this.msaaBlit?.dispose()
     this.material.dispose()
     this.msaaMaterial?.dispose()
     this.scratch?.dispose()

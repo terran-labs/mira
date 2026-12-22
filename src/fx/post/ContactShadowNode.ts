@@ -32,7 +32,8 @@ import { CONTACT } from './contactShadowModel'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const _quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial())
+const _idleMaterial = /*@__PURE__*/ new NodeMaterial()
+const _quad = /*@__PURE__*/ new QuadMesh(_idleMaterial)
 const _size = /*@__PURE__*/ new Vector2()
 let _state: N
 
@@ -141,16 +142,20 @@ export class ContactShadowNode extends Node {
     this.warmed = true
     const renderer = frame.renderer
     _state = RendererUtils.resetRendererState(renderer, _state)
-    const size = renderer.getDrawingBufferSize(_size)
-    this.setSize(size.width, size.height)
-    this.frameCount = (this.frameCount + 1) % CONTACT.frameCycle
-    this.frame.value = this.frameCount
-    _quad.material = this._material
-    _quad.name = 'SSS'
-    renderer.setClearColor(0xffffff, 1)
-    renderer.setRenderTarget(this.target)
-    _quad.render(renderer)
-    RendererUtils.restoreRendererState(renderer, _state)
+    try {
+      const size = renderer.getDrawingBufferSize(_size)
+      this.setSize(size.width, size.height)
+      this.frameCount = (this.frameCount + 1) % CONTACT.frameCycle
+      this.frame.value = this.frameCount
+      _quad.material = this._material
+      _quad.name = 'SSS'
+      renderer.setClearColor(0xffffff, 1)
+      renderer.setRenderTarget(this.target)
+      _quad.render(renderer)
+    } finally {
+      _quad.material = _idleMaterial
+      RendererUtils.restoreRendererState(renderer, _state)
+    }
     return undefined
   }
 
@@ -262,6 +267,7 @@ export class ContactShadowNode extends Node {
   }
 
   override dispose(): void {
+    this.built = undefined
     super.dispose()
     this.target.dispose()
     this._material.dispose()

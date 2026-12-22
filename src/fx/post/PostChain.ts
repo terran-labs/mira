@@ -1284,7 +1284,18 @@ export class PostChain {
       scope.context !== context || scope.device !== device || scope.scene !== scene || scope.camera !== camera
     const sky = !changed && this.sky?.parent === scene ? this.sky : findSky(scene)
     if (changed || sky !== this.sky) {
-      if (scope) this.clearGraphs()
+      if (scope) {
+        this.clearGraphs()
+        if (changed) {
+          this.sharedSceneContextCache.clear()
+          this.sharedMergedContextCache.clear()
+          this.aoStubEverOn = false
+          this.contactStubEverOn = false
+          this.velocityMrtEverOn = false
+          this.cachedSunLight = null
+          this.cachedSunScene = null
+        }
+      }
       if (this.sky && this.sky !== sky) this.sky.rays.strength.value = 0
       this.sky = sky
       this.scope = { renderer, backend, context, device, scene, camera }
@@ -1738,6 +1749,9 @@ export class PostChain {
     if (graph.sssNode && this.sharedContactTexNode.value === graph.sssNode.getTextureNode().value) {
       this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
     }
+    if (graph.froxelFog && this.scope?.scene.userData.froxelFog === graph.froxelFog.stats) {
+      delete this.scope.scene.userData.froxelFog
+    }
     graph.pipeline.dispose()
     for (const node of graph.disposables) node.dispose?.()
   }
@@ -1797,6 +1811,9 @@ export class PostChain {
     this.rideOverlay.releaseTarget()
     this.glass?.release()
     this.setGraphEffectsActive(false)
+    const warm = this.warmGraph
+    this.warmGraph = undefined
+    if (warm && warm !== this.built && !this.standby.has(warm.key)) this.disposeGraph(warm)
     if (this.built) this.disposeGraph(this.built)
     for (const graph of this.standby.values()) this.disposeGraph(graph)
     this.built = null
@@ -1819,6 +1836,8 @@ export class PostChain {
     this.aoStubEverOn = false
     this.contactStubEverOn = false
     this.velocityMrtEverOn = false
+    this.cachedSunLight = null
+    this.cachedSunScene = null
     this.glass?.dispose()
     this.disposed = true
     this.lensInLava = false

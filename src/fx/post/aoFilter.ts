@@ -159,7 +159,8 @@ export function bilateralAoSample(
   })()
 }
 
-const _quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial())
+const _idleMaterial = /*@__PURE__*/ new NodeMaterial()
+const _quad = /*@__PURE__*/ new QuadMesh(_idleMaterial)
 const _size = /*@__PURE__*/ new Vector2()
 let _state: N
 
@@ -222,14 +223,18 @@ export class BilateralAONode extends Node {
     this.warmed = true
     const renderer = frame.renderer
     _state = RendererUtils.resetRendererState(renderer, _state)
-    const size = renderer.getDrawingBufferSize(_size)
-    this.setSize(size.width, size.height)
-    _quad.material = this._material
-    _quad.name = 'AO Filter'
-    renderer.setClearColor(0xffffff, 1)
-    renderer.setRenderTarget(this.target)
-    _quad.render(renderer)
-    RendererUtils.restoreRendererState(renderer, _state)
+    try {
+      const size = renderer.getDrawingBufferSize(_size)
+      this.setSize(size.width, size.height)
+      _quad.material = this._material
+      _quad.name = 'AO Filter'
+      renderer.setClearColor(0xffffff, 1)
+      renderer.setRenderTarget(this.target)
+      _quad.render(renderer)
+    } finally {
+      _quad.material = _idleMaterial
+      RendererUtils.restoreRendererState(renderer, _state)
+    }
     return undefined
   }
 
@@ -253,6 +258,7 @@ export class BilateralAONode extends Node {
   }
 
   override dispose(): void {
+    this.built = undefined
     super.dispose()
     this.target.dispose()
     this._material.dispose()

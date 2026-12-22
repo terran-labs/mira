@@ -383,7 +383,11 @@ export class CloudTemporal extends Node {
   }
 
   dispose(): void {
-    for (const rt of this.targets) rt.dispose()
+    for (const rt of this.targets) {
+      rt.depthTexture?.dispose()
+      rt.dispose()
+    }
+    this.quad.dispose()
     this.material.dispose()
     super.dispose()
   }

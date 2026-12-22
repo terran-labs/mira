@@ -59,7 +59,8 @@ import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const _quadMesh = new QuadMesh(new NodeMaterial())
+const _idleMaterial = new NodeMaterial()
+const _quadMesh = new QuadMesh(_idleMaterial)
 const _size = new Vector2()
 
 function halton(index: number, base: number): number {
@@ -395,26 +396,29 @@ export class TAAUNode extends Node {
     const writeTarget = this._targets[1 - this._readIndex]
     this.cloudBackdrop?.draw(frame, writeTarget)
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
-    // Mirror mipmap settings if a downstream consumer (such as GlassPost) enabled them on the initial output texture.
-    if (this._targets[1].texture.generateMipmaps && !this._targets[0].texture.generateMipmaps) {
-      this._targets[0].texture.generateMipmaps = true
-      this._targets[0].texture.minFilter = this._targets[1].texture.minFilter
+    try {
+      // Mirror mipmap settings if a downstream consumer (such as GlassPost) enabled them on the initial output texture.
+      if (this._targets[1].texture.generateMipmaps && !this._targets[0].texture.generateMipmaps) {
+        this._targets[0].texture.generateMipmaps = true
+        this._targets[0].texture.minFilter = this._targets[1].texture.minFilter
+      }
+      this._historyTexNode.value = readTarget.texture
+      this._hasHistory.value = this._validHistory ? 1 : 0
+
+      renderer.setRenderTarget(writeTarget)
+      _quadMesh.material = this._resolveMaterial
+      _quadMesh.name = 'TAAU'
+      _quadMesh.render(renderer)
+      renderer.setRenderTarget(null)
+
+      // Point downstream passes at the freshly written ping-pong buffer (zero texture copy).
+      this._textureNode.value = writeTarget.texture as Texture
+      this._readIndex = 1 - this._readIndex
+      this._validHistory = true
+    } finally {
+      _quadMesh.material = _idleMaterial
+      RendererUtils.restoreRendererState(renderer, _rendererState as never)
     }
-    this._historyTexNode.value = readTarget.texture
-    this._hasHistory.value = this._validHistory ? 1 : 0
-
-    renderer.setRenderTarget(writeTarget)
-    _quadMesh.material = this._resolveMaterial
-    _quadMesh.name = 'TAAU'
-    _quadMesh.render(renderer)
-    renderer.setRenderTarget(null)
-
-    // Point downstream passes at the freshly written ping-pong buffer (zero texture copy).
-    this._textureNode.value = writeTarget.texture as Texture
-    this._readIndex = 1 - this._readIndex
-    this._validHistory = true
-
-    RendererUtils.restoreRendererState(renderer, _rendererState as never)
   }
 
   setup(builder: N): N {
@@ -654,6 +658,7 @@ export class TAAUNode extends Node {
     this._targets[0].dispose()
     this._targets[1].dispose()
     this._resolveMaterial.dispose()
+    super.dispose()
   }
 }
 
