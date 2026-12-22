@@ -14,7 +14,12 @@ fn allows_in_app(url: &tauri::Url, home: &tauri::Url) -> bool {
     }
     match url.host_str().map(str::to_ascii_lowercase).as_deref() {
         Some("challenges.cloudflare.com") | Some("static.cloudflareinsights.com") => true,
-        Some(host) if host.ends_with(".cloudflareaccess.com") => true,
+        Some(host)
+            if host.len() > ".cloudflareaccess.com".len()
+                && host.ends_with(".cloudflareaccess.com") =>
+        {
+            true
+        }
         _ => false,
     }
 }
@@ -49,4 +54,26 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Mira could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allows_in_app;
+    use tauri::Url;
+
+    #[test]
+    fn allows_home_and_cloudflare_subdomains_only() {
+        let home = Url::parse("https://mira.cc/").unwrap();
+        assert!(allows_in_app(&Url::parse("https://mira.cc/?planet=alpine").unwrap(), &home));
+        assert!(allows_in_app(&Url::parse("https://challenges.cloudflare.com/turnstile").unwrap(), &home));
+        assert!(allows_in_app(&Url::parse("https://static.cloudflareinsights.com/beacon.min.js").unwrap(), &home));
+        assert!(allows_in_app(&Url::parse("https://terran.cloudflareaccess.com/cdn-cgi/access/login").unwrap(), &home));
+
+        assert!(!allows_in_app(&Url::parse("https://beta.mira.cc/").unwrap(), &home));
+        assert!(!allows_in_app(&Url::parse("https://.cloudflareaccess.com/").unwrap(), &home));
+        assert!(!allows_in_app(&Url::parse("https://evilcloudflareaccess.com/").unwrap(), &home));
+        assert!(!allows_in_app(&Url::parse("http://terran.cloudflareaccess.com/").unwrap(), &home));
+        assert!(!allows_in_app(&Url::parse("https://user@terran.cloudflareaccess.com/").unwrap(), &home));
+        assert!(!allows_in_app(&Url::parse("https://terran.cloudflareaccess.com:8443/").unwrap(), &home));
+    }
 }

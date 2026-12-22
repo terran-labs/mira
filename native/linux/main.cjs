@@ -20,7 +20,7 @@ function allowsInApp(dest) {
   const host = dest.hostname.toLowerCase();
   return host === 'challenges.cloudflare.com'
     || host === 'static.cloudflareinsights.com'
-    || host.endsWith('.cloudflareaccess.com');
+    || (host.length > '.cloudflareaccess.com'.length && host.endsWith('.cloudflareaccess.com'));
 }
 
 function navigate(target) {
