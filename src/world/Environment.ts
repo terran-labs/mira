@@ -61,7 +61,8 @@ import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShaf
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
 import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
-import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { disposeAirVolume } from './weather/airVolume'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -896,9 +897,19 @@ export function createEnvironment(
     weatherMap,
   }
 
+  // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
+  // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
+  const ensureWeatherResolution = (): boolean => {
+    if (!weatherMap.ensureResolution()) return false
+    syncCloudShadowTexture(weatherMap.texture)
+    if (atmoShade.strength > 0) setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
+    else setAtmoShadeMaps(null, null)
+    return true
+  }
+
   // A paused capture can switch the cloud graph between simulation updates.
   const syncCloudShadow = () => {
-    weatherMap.ensureResolution()
+    ensureWeatherResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
     const lowDeckShare = cloudVolumeShare
@@ -924,7 +935,7 @@ export function createEnvironment(
 
   const unlisten = params.onChange((id, value) => {
     if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
-      weatherMap.ensureResolution()
+      ensureWeatherResolution()
     }
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
@@ -1167,7 +1178,7 @@ export function createEnvironment(
     atmoShade.skyFloor = Math.max(0, Math.min(1, skyShaftSkyFloor.value))
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
     if (shafts > 0) {
-      weatherMap.ensureResolution()
+      ensureWeatherResolution()
       terrainShade.refresh(sunDirection)
       setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
       atmoShade.invSize = 1 / Math.max(1, _terrain.size)
@@ -1177,6 +1188,8 @@ export function createEnvironment(
       atmoShade.landTop = terrainShade.maxCeiling
       // No land shadow or cloud stands higher than this: steps above it are not asked.
       atmoShade.top = Math.max(atmoLive.cloudHeight, terrainShade.maxCeiling) + 60
+    } else {
+      setAtmoShadeMaps(null, null)
     }
     // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.
     atmoShade.crisp = planetary ? spaceSunCrisp(skySpaceSun.value, atmoLive.air) : 0
@@ -2036,6 +2049,12 @@ export function createEnvironment(
       unskipSkyPrePass()
       unlisten()
       unbindDay()
+      // Detach shared shader texture nodes and air volume before disposing their backing textures.
+      disposeAirVolume(haze)
+      setAtmoShadeMaps(null, null)
+      atmoShade.strength = 0
+      atmoShade.crisp = 0
+      resetCloudShadow()
       banks.dispose()
       terrainShade.dispose()
       weatherMap.dispose()
@@ -2049,11 +2068,14 @@ export function createEnvironment(
       atmoLive.sunPathPin = 0
       aerialLive.on = 0
       terminatorLive.on = 0
+      sunOpticsLive.on = 0
+      horizonSky.valid = false
       localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
       light.dispose()
+      hemi.dispose()
       sky.geometry.dispose()
       sky.disposeViewLut()
       ;(sky.material as THREE.Material).dispose()

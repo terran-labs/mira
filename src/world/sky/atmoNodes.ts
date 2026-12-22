@@ -10,6 +10,7 @@
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { stampSwappableTexture } from '../../core/textureLifecycle'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, SUN_PATH_MS_CAP, SUN_PATH_MS_GAIN, SUN_PATH_MS_START, SUN_PATH_OZONE_G, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { duskLiftU, lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
@@ -194,10 +195,10 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
 export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
-blankHalf.needsUpdate = true
+stampSwappableTexture(blankHalf)
 const blankByte = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat)
 blankByte.name = 'Limb shaft weather stand-in'
-blankByte.needsUpdate = true
+stampSwappableTexture(blankByte)
 const shadeNode: N = texture(blankHalf)
 const weatherNode: N = texture(blankByte)
 const shadeValue = new Vector4(), shade2Value = new Vector4()
@@ -227,6 +228,11 @@ export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture
   const s = shade ?? blankHalf, w = weather ?? blankByte
   if (shadeNode.value !== s) shadeNode.value = s
   if (weatherNode.value !== w) weatherNode.value = w
+}
+
+/** Currently bound limb-shaft shade and weather textures (for tests). */
+export function getAtmoShadeMaps(): { shade: DataTexture; weather: DataTexture } {
+  return { shade: shadeNode.value as DataTexture, weather: weatherNode.value as DataTexture }
 }
 
 let atmoLutVersion = 0
