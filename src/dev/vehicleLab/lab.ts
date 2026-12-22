@@ -17,6 +17,7 @@ import * as THREE from 'three/webgpu'
 import { Engine, type MotionAudio } from '../../audio/Engine'
 import { SURFACES, synthImpact, type ImpactKind } from '../../audio/Impacts'
 import { classifyDevice, SHADING_CAP, vehicleShading } from '../../core/quality'
+import { freeRetired, type RetireRenderer } from '../../core/retire'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { params as gameParams, type ParamDef } from '../../../shared/params'
 import { countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
@@ -255,10 +256,25 @@ async function main(): Promise<void> {
   }
   let opticalBloom: ReturnType<typeof lampBloom> | undefined
 
+  const disposeDetached = (roots: THREE.Object3D[], ownsInstanced: boolean): void => {
+    for (const root of roots) {
+      root.traverse(o => {
+        if (ownsInstanced && o instanceof THREE.InstancedMesh) o.dispose()
+        else THREE.Object3D.prototype.dispose.call(o)
+      })
+    }
+  }
+
   const ensure = (s: Session, e: Entry): Promise<LabModel> => {
     e.building ??= s.exhibit.build(e.info, ctx).then(model => {
       // Built after the vehicle was switched away: nobody wants it.
-      if (s.dead) { model.dispose?.(); return model }
+      if (s.dead) {
+        const dropped: THREE.Object3D[] = []
+        model.object.traverse(o => { dropped.push(o) })
+        model.dispose?.()
+        disposeDetached(dropped, false)
+        return model
+      }
       e.model = model
       e.root.add(model.object)
       // Lift the vehicle so its ground contact sits on the floor (y = 0).
@@ -274,6 +290,13 @@ async function main(): Promise<void> {
     return e.building
   }
 
+  function clearCopies() {
+    if (!copies.children.length) return
+    const dropped = copies.children.slice()
+    copies.clear()
+    disposeDetached(dropped, true)
+  }
+
   function teardown() {
     if (!session) return
     session.dead = true
@@ -281,12 +304,17 @@ async function main(): Promise<void> {
     paired = false
     // An exhibit may have put the studio under water (LabContext.setUnderwater); the next one starts dry.
     studio.setWater(false)
-    copies.clear()
+    clearCopies()
+    const dropped: THREE.Object3D[] = []
     for (const e of session.entries) {
       e.root.removeFromParent()
-      e.model?.object.removeFromParent()
-      e.model?.dispose?.()
+      if (e.model) {
+        e.model.object.traverse(o => { dropped.push(o) })
+        e.model.object.removeFromParent()
+        e.model.dispose?.()
+      }
     }
+    if (dropped.length) disposeDetached(dropped, false)
     session = null
     entries = []
   }
@@ -832,7 +860,7 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------------------------------------
 
   function layout() {
-    copies.clear()
+    clearCopies()
     const e = entries[current]
     if (!e) return
     const spacing = Math.max(...visible().map(x => x.size.x)) + 1.4
@@ -1089,6 +1117,7 @@ async function main(): Promise<void> {
       opticalBloom ??= lampBloom()
       opticalBloom.pipeline.render()
     } else renderer.render(scene, camera)
+    freeRetired(renderer as unknown as RetireRenderer)
     cpuTime.push(performance.now() - t0)
     frames++
     if (frames > 3 && session && entries[current]?.model) {

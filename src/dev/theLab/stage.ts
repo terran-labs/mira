@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { manifestSpecimen } from './manifestation'
-import { freeRetired, type RetireRenderer } from '../../core/retire'
+import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { paletteFor } from '../../world/terrain/palettes'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
 import { visibleBounds } from '../vehicleLab/logic'
@@ -63,13 +63,21 @@ export class Stage {
   }
 
   private clear() {
+    const dropped: THREE.Object3D[] = []
     for (const tile of this.tiles) {
+      tile.model.object.traverse(o => { dropped.push(o) })
+      tile.model.object.removeFromParent()
       tile.model.dispose?.()
-      tile.floor?.geometry.dispose()
-      tile.floor?.material.dispose()
+      if (tile.floor) {
+        tile.floor.removeFromParent()
+        dropped.push(tile.floor)
+        tile.floor.geometry.dispose()
+        tile.floor.material.dispose()
+      }
       tile.scene.traverse(obj => { if (obj instanceof THREE.DirectionalLight) obj.dispose() })
       tile.scene.clear()
     }
+    if (dropped.length) retire(...dropped)
     this.tiles = []
     this.corners = []
     this.grid.replaceChildren()
@@ -80,6 +88,7 @@ export class Stage {
     this.disposed = true
     ++this.version
     this.clear()
+    void this.renderer.setAnimationLoop(null)
     return this.renderer.dispose()
   }
 
@@ -94,7 +103,13 @@ export class Stage {
       if (version !== this.version) return
       const camera = new THREE.PerspectiveCamera(34, 1, .02, 3000)
       const model = await exhibit.build(look, { renderer: this.renderer, camera })
-      if (version !== this.version) { model.dispose?.(); return }
+      if (version !== this.version) {
+        const dropped: THREE.Object3D[] = []
+        model.object.traverse(o => { dropped.push(o) })
+        model.dispose?.()
+        retire(...dropped)
+        return
+      }
       const scene = new THREE.Scene()
       const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'

@@ -337,6 +337,8 @@ export async function mountWaterSplashes(
     sky.geometry.dispose()
     if (Array.isArray(sky.material)) sky.material.forEach(m => m.dispose())
     else sky.material.dispose()
+    key.dispose()
+    fill.dispose()
     params.set(terrainLook.def.id, prevTerrainLook)
     waitForLabRelease(signal, renderer.dispose())
   }, { once: true })

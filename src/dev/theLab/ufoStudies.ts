@@ -16,6 +16,7 @@ import {
   type Craft, type CraftLod, type CraftStyleId,
 } from '../../world/ufo/craft'
 import { disposeMistMaterial } from '../../world/ufo/craft/mist'
+import { retire } from '../../core/retire'
 import { waitForLabRelease } from './lifetime'
 import { SPECIMENS, type Specimen, type StudyClassId } from './ufoStudiesBoard'
 import { OPAL_FINISHES, OPAL_SHAPES, type OpalShape } from '../../world/ufo/motion/opalVisitSwitch'
@@ -117,7 +118,15 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     disposeMistMaterial()
   })
   const make = (o: Parameters<typeof generateCraft>[0]) => { const c = generateCraft(o); crafts.add(c); return c }
-  const drop = (c: Craft | undefined) => { if (c) { c.dispose(); crafts.delete(c) } }
+  const drop = (c: Craft | undefined) => {
+    if (!c) return
+    const dropped: THREE.Object3D[] = []
+    c.object.traverse(o => { dropped.push(o) })
+    c.object.removeFromParent()
+    c.dispose()
+    retire(...dropped)
+    crafts.delete(c)
+  }
 
   /** Place a craft in a view: hovering with its lowest point at `clearance` above the ground. */
   function seat(c: Craft, clearance: number) {
@@ -503,12 +512,12 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     try {
       await views.prepare(next.object, mistView)
     } catch (error) {
-      haze?.dispose()
+      if (haze) { haze.dispose(); retire(haze.mesh) }
       drop(next)
       throw error
     }
-    if (v !== mist.version || signal.aborted) { haze?.dispose(); drop(next); return }
-    mist.haze?.dispose()
+    if (v !== mist.version || signal.aborted) { if (haze) { haze.dispose(); retire(haze.mesh) } drop(next); return }
+    if (mist.haze) { mist.haze.dispose(); retire(mist.haze.mesh) }
     drop(mist.craft)
     mist.craft = next
     mist.haze = haze
