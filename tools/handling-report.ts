@@ -893,7 +893,7 @@ const cyberReport = wheeledTruckReport(
       try {
         v.isLocal = false; bed.run(2)
         const y0 = v.body.translation().y
-        v.input.w = 1
+        v.input.special = true
         let peak = y0
         bed.run(10, () => { peak = Math.max(peak, v.body.translation().y) })
         return peak - y0
@@ -912,7 +912,7 @@ const cyberReport = wheeledTruckReport(
       } finally { v.dispose(); bed.game.world.free() }
     })
     return [
-      fig('Cold-gas thruster peak launch height (single E burn)', 'm', launch),
+      fig('Cold-gas thruster peak launch height (single Space burn)', 'm', launch),
       fig('Leviathan 6x6 top speed on flat', 'm/s', leviTop),
     ]
   },
@@ -1009,7 +1009,7 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
   cyber: {
     run: cyberReport, presets: TRUCK_DEFAULT_PRESET,
-    how: 'Cyber Standard 4x4 (plus cold-gas launch height on E and Leviathan 6x6 top speed). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
+    how: 'Cyber Standard 4x4 (plus cold-gas launch height on Space and Leviathan 6x6 top speed). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
   },
   omega: {
     run: omegaReport, presets: TRUCK_DEFAULT_PRESET,
