@@ -26,10 +26,11 @@ import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
 import { reseatPosition } from '../../src/core/worldEntry'
-import { createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
+import { COLLIDER_MARGIN, createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
 import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
 import { FLOOR_LIFT, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
@@ -347,14 +348,67 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     testRoll(lower)
     testRoll(upper)
 
-    // Periodic collider recentering reuses the exact same collider handles (zero BVH rebuilds)
-    // and keeps raycast hits valid around the new centre.
+    // Periodic collider recentering reuses the exact same collider array and keeps raycast hits
+    // valid around the new centre, covering the full COLLIDER_MARGIN on every side with zero leaks.
     const sameHandles = recenterTerrainColliders(world, terrainColliders, data, cx + 128, cz - 128)
     expect(sameHandles).toBe(terrainColliders)
     world.step()
     const hitTopAfterRecenter = castDown(hillY + 10)
     expect(Math.abs(hitTopAfterRecenter - hillY)).toBeLessThan(0.25)
 
+    world.free()
+  })
+
+  it('chunked real-hole colliders cover the full COLLIDER_MARGIN on all four sides across off-grid centres and seam wraps with zero leaks', async () => {
+    await initPhysics()
+    const data = mireWorld()
+    applyRealHoleOpenings(data)
+    const sampler = new HeightSampler(data)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const half = data.size / 2
+    const margin = COLLIDER_MARGIN * data.cell
+    const terrainColliders = createTerrainColliders(world, data, 584, -438)
+    world.step()
+    expect(world.colliders.len()).toBe(terrainColliders.length)
+
+    const assertCoverage = (cx: number, cz: number) => {
+      const span = half + margin - 2
+      const offsets = [
+        [span, 0], [-span, 0], [0, span], [0, -span],
+        [span, span], [-span, span], [span, -span], [-span, -span],
+        [half - 44, 0], [-(half - 44), 0], [0, half - 44], [0, -(half - 44)],
+      ]
+      for (const [ox, oz] of offsets) {
+        const qx = cx + ox, qz = cz + oz
+        const h = sampler.heightAt(qx, qz)
+        const ray = new RAPIER.Ray({ x: qx, y: h + 80, z: qz }, { x: 0, y: -1, z: 0 })
+        const hit = world.castRay(ray, 200, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_ALL, GROUP_TERRAIN))
+        expect(hit, `missing chunked terrain collider at (${qx}, ${qz}) around (${cx}, ${cz})`).not.toBeNull()
+        expect(Math.abs((h + 80 - hit!.timeOfImpact) - h)).toBeLessThan(0.25)
+      }
+    }
+
+    assertCoverage(584, -438)
+
+    // Mid-tile shift: array stays identical, handle count stays exact (zero leaked colliders).
+    const afterShift = recenterTerrainColliders(world, terrainColliders, data, 712, -310)
+    expect(afterShift).toBe(terrainColliders)
+    world.step()
+    expect(world.colliders.len()).toBe(terrainColliders.length)
+    assertCoverage(712, -310)
+
+    // Full +/-size seam wrap: every single collider handle is reused via setTranslation (0 creates/removes).
+    const beforeWrapHandles = new Set(terrainColliders.map(c => c.handle))
+    const afterWrap = recenterTerrainColliders(world, terrainColliders, data, 712 - data.size, -310 + data.size)
+    expect(afterWrap).toBe(terrainColliders)
+    world.step()
+    expect(new Set(terrainColliders.map(c => c.handle))).toEqual(beforeWrapHandles)
+    expect(world.colliders.len()).toBe(terrainColliders.length)
+    assertCoverage(712 - data.size, -310 + data.size)
+
+    // Disposal removes every chunk collider cleanly.
+    for (const c of terrainColliders) world.removeCollider(c, false)
+    expect(world.colliders.len()).toBe(0)
     world.free()
   })
 
