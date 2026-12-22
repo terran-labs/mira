@@ -13,7 +13,7 @@
 import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
-import { prepareResume, type ResumeSnapshot } from './resume'
+import { linkSeed, prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, publicRecipeOf } from './publicWorlds'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
@@ -60,8 +60,11 @@ export function applyStartWorld(
   else if (ordinaryAlpine && !query.has('seed')) {
     applyPlanet('alpine', canonicalSeed('alpine'), { nameSeed: canonicalNameSeed('alpine'), source: 'preset' })
   }
-  else if (query.has('planet')) applyPlanet(query.get('planet')!, query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
-  else if (query.has('seed')) params.set(worldSeed.def.id, query.get('seed'), 'preset')
+  else if (query.has('planet')) applyPlanet(query.get('planet')!, linkSeed(query) ?? random(), { source: 'preset' })
+  else if (query.has('seed')) {
+    const parsedSeed = linkSeed(query)
+    if (parsedSeed !== null) params.set(worldSeed.def.id, parsedSeed, 'preset')
+  }
   else if (roomRecipe && LOBBY_ORBIT_HIDDEN.has(roomRecipe)) {
     applyPlanet(roomRecipe, canonicalSeed(roomRecipe), { nameSeed: canonicalNameSeed(roomRecipe), source: 'preset' })
   }
@@ -85,7 +88,7 @@ export function applyStartWorld(
         .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
       params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay }, 'preset')
     } else if (!saved) {
-      applyPlanet('alpine', query.has('seed') ? Number(query.get('seed')) : random(), { source: 'preset' })
+      applyPlanet('alpine', linkSeed(query) ?? random(), { source: 'preset' })
     }
   }
   // A reload in a planet's public room: the clean address names no planet, the saved room does

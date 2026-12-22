@@ -83,11 +83,19 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   params.set('camera.mode', normalizeCameraMode(saved.cameraMode))
   return saved
 }
-/** The seed an address names, by ?seed= or inside ?world=recipe.seed, or null if none. */
+/** The seed an address names, by ?seed= or inside ?world=recipe.seed, or null if none or invalid. */
 export function linkSeed(query: URLSearchParams): number | null {
-  if (query.has('seed')) return Number(query.get('seed'))
+  if (query.has('seed')) {
+    const raw = query.get('seed')?.trim() ?? ''
+    if (!raw) return null
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return null
+    return Math.min(999999, Math.max(1, Math.round(n)))
+  }
   const world = /^[a-z]+\.(\d+)/.exec(query.get('world')?.trim() ?? '')
-  return world ? Number(world[1]) : null
+  if (!world) return null
+  const n = Number(world[1])
+  return Number.isFinite(n) ? Math.min(999999, Math.max(1, Math.round(n))) : null
 }
 /** 'buggy-syn3h' is an alias, and the retired 'buggy-classic' now resumes as the Mira buggy. */
 const normalizeKind = (kind: string) => kind === 'buggy-syn3h' || kind === 'buggy-classic' ? 'buggy' : kind

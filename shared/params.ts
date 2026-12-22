@@ -73,9 +73,18 @@ export function applyChannelDefaults(_channel: Channel): void {}
 
 /** Clamp and coerce a raw value to what the definition allows. */
 export function sanitize(def: ParamDef, raw: unknown): ParamValue {
-  if (typeof def.default === 'boolean') return Boolean(raw)
+  if (typeof def.default === 'boolean') {
+    if (typeof raw === 'string') {
+      const s = raw.trim().toLowerCase()
+      if (s === 'true' || s === '1') return true
+      if (s === 'false' || s === '0' || s === '') return false
+      return def.default
+    }
+    return Boolean(raw)
+  }
   let n = Number(raw)
   if (!Number.isFinite(n)) n = def.default as number
+  if (def.id === 'world.seed' || def.id === 'world.nameSeed') n = Math.round(n)
   if (def.aliases) {
     const rounded = Math.round(n)
     if (Object.prototype.hasOwnProperty.call(def.aliases, rounded)) n = def.aliases[rounded]
