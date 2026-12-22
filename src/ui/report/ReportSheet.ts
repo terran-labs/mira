@@ -96,8 +96,20 @@ export class ReportSheet {
     discordBtn.addEventListener('click', () => { void this.post('Discord') }, { signal })
     sheet.querySelector('.report-github')!.addEventListener('click', () => { void this.post('GitHub') }, { signal })
     this.whatEl.addEventListener('input', () => this.render(), { signal })
-    // Enter in the field is "done", not a submit: it leaves the text as it is.
-    this.whatEl.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); discordBtn.focus() } }, { signal })
+    // Enter in the field is "done", not a submit: it leaves the text as it is and moves focus
+    // to the primary action. Listen on window capture so this runs before Shell's capture gate.
+    const onWhatEnter = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Enter') return
+      event.preventDefault()
+      discordBtn.focus()
+    }
+    this.whatEl.addEventListener('keydown', onWhatEnter, { signal })
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', event => {
+        if (!this.isOpen || event.target !== this.whatEl) return
+        onWhatEnter(event)
+      }, { capture: true, signal })
+    }
     // The dialog's own Escape (cancel) and any other close go through close().
     sheet.addEventListener('cancel', event => { event.preventDefault(); this.close() }, { signal })
     sheet.addEventListener('close', () => { if (!sheet.open) this.close() }, { signal })
