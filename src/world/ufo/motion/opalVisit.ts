@@ -131,6 +131,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       radius = craft.anchors?.hullEnvelope.boundingRadius ?? radius
       player.getWorldPosition(previousPlayer)
       const { x, y, z } = previousPlayer
+      if (!Number.isFinite(x + y + z)) { remove(); return }
       const top = terrainCeiling(o.terrain, { minX: x, maxX: x, minZ: z, maxZ: z }, radius, y, 60)
       craft.object.position.set(x, Math.max(y, top) + radius + 9, z)
       craft.object.name = 'ufo-studies-visit'
@@ -195,7 +196,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       projected.copy(relative).add(eye).project(camera)
       const horizontal = (Math.abs(projected.x) + halfWidth * projection[0] / depth) / 0.86
       const vertical = (Math.abs(projected.y - 0.08) + halfHeight * projection[5] / depth) / 0.7
-      const range = Math.hypot(relative.x, relative.z)
+      const range = Math.max(1e-4, Math.hypot(relative.x, relative.z))
       const lowerHullSlope = (relative.y - halfHeight) / range
       score = Math.max(score, horizontal, vertical, greetingOcclusion(pose, lead.x * time, lead.z * time, lowerHullSlope))
     }
@@ -407,6 +408,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       o.game.camera.getWorldPosition(eye)
       const x = visitImage(sample.x, eye.x, o.terrain.wrapSize)
       const z = visitImage(sample.z, eye.z, o.terrain.wrapSize)
+      if (!Number.isFinite(x + sample.y + z + sample.yaw)) return
       const fade = fadeRemaining > 0 ? visitEase(fadeRemaining / REACQUIRE_FADE_S) : 1
       const presence = visitPresence(sample.presence * fade, Math.hypot(x - eye.x, z - eye.z), sample.reach, o.terrain.wrapSize)
       craft.object.position.set(x, sample.y, z)

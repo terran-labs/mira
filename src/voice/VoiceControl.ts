@@ -311,9 +311,10 @@ export class VoiceControl {
     const element = new Audio()
     let loading = false
     const position = () => {
-      const silent = loading || this.host.muted(id) || muted.value || masterVolume.value === 0
+      const rawVolume = Number.isFinite(masterVolume.value) ? masterVolume.value : 1
+      const silent = loading || this.host.muted(id) || muted.value || rawVolume <= 0
       if (element.muted !== silent) element.muted = silent
-      const volume = Math.min(1, Math.max(0, masterVolume.value))
+      const volume = Math.min(1, Math.max(0, rawVolume))
       if (element.volume !== volume) element.volume = volume
     }
     // The direct output bypasses Web Audio, so apply the hold before its first sample.
