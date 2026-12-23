@@ -33,8 +33,9 @@ export function shoreNearNow(): number {
   return Math.max(0, Math.min(200, Number.isFinite(value) ? value : SHORE_BOULDER_NEAR))
 }
 
-export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: ShoreForm = 0): THREE.BufferGeometry {
-  return weatheredGranite(kind === 1 ? 6 : form, detail, kind === 1)
+/** `chips` turns the small stones into broken talus chips; shore and river cobbles stay rounded. */
+export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: GraniteForm = 0, chips = false): THREE.BufferGeometry {
+  return weatheredGranite(kind === 1 ? 6 : form, detail, kind === 1 ? (chips ? 'chip' : true) : false)
 }
 
 export const createShoreBoulderMaterial = () => graniteMaterial()
@@ -69,7 +70,8 @@ export class ShoreBoulders {
   private lastNear = NaN
   stats = { boulders: 0, cobbles: 0, solid: 0 }
 
-  constructor(parent: THREE.Object3D) {
+  /** `chips`: draw the small stones as broken talus chips rather than rounded cobbles (#821). */
+  constructor(parent: THREE.Object3D, private readonly chips = false) {
     this.group.name = 'shore-boulders'
     freezeMatrix(this.group)
     parent.add(this.group)
@@ -116,7 +118,7 @@ export class ShoreBoulders {
     for (const { list, levels } of this.batches.values()) {
       const count = list.length, { form, kind } = list[0]
       for (const detail of kind === 1 ? [1, 0] : [3, 1, 0]) {
-        const geo = weatheredGranite(kind === 1 ? 6 : form, detail, kind === 1)
+        const geo = buildShoreStoneGeometry(detail, kind, form, this.chips)
         const water = new THREE.InstancedBufferAttribute(new Float32Array(count), 1)
         const ground = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
         geo.setAttribute('aStoneWaterY', water)

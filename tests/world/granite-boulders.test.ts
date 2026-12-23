@@ -126,6 +126,24 @@ describe('Weathered granite (#821)', () => {
     console.log('Largest flat patch, percent of surface (form/level)', worst)
   })
 
+  it('breaks talus chips from a block while shore cobbles stay rounded and unchanged', () => {
+    // Talus chips were drawn as the round cobble, scattered like mushroom caps around broken
+    // blocks (#821). Chips and cobbles share a seed, so building chips must not reshape a cobble.
+    const limit: Record<number, number> = { 1: 0.05, 0: 0.08 }
+    for (const detail of [1, 0]) {
+      const before = weatheredGranite(6, detail, true).getAttribute('position').array
+      const chip = weatheredGranite(6, detail, 'chip')
+      const after = weatheredGranite(6, detail, true).getAttribute('position').array
+      expect(Array.from(after)).toEqual(Array.from(before))
+      expect(openEdges(chip)).toBe(0)
+      expect(largestFlatPatch(chip), `chip level ${detail}`).toBeLessThanOrEqual(limit[detail])
+      const p = chip.getAttribute('position').array
+      expect(p.length).toBe(before.length)
+      expect(p.some((v, i) => Math.abs(v - before[i]) > 0.02), 'a chip is not the cobble').toBe(true)
+      chip.dispose()
+    }
+  })
+
   it('keeps every level the same stone: base, crown and rim agree', () => {
     for (const form of FORMS) {
       const extent = LEVELS.map(detail => {

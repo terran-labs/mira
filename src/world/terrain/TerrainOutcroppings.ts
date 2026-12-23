@@ -296,7 +296,7 @@ export class TerrainOutcroppings implements System {
     if (procedural) {
       const debris = plantTalus(data, this.sampler, items)
       if (debris.length) {
-        this.talus ??= new ShoreBoulders(this.scene)
+        this.talus ??= new ShoreBoulders(this.scene, true)
         this.talus.group.name = 'granite-talus'
         this.talus.rebuild(debris, data.size, this.sampler)
         for (const stone of debris) {
