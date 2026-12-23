@@ -10,6 +10,12 @@ import { rng, smoothstep } from '../noise'
  * - exfoliation shells: curved sheets peeled back from the crown, each a softened step,
  * - spalled hollows: shallow dished scars with broken rims,
  * - joint cracks and, on the twin and cleft forms, a deep split from the crown down.
+ * Talus (forms 6 and 7) is built the other way round, from the block inward: fresh rockfall below a
+ * headwall is an angular joint-bounded block (a tabular slab, a wedge), its edges worn to a small
+ * radius and its faces rough. So it starts as a convex polytope of joint planes, rounds the edges
+ * with a bevel near 7 percent of its size, then displaces each face at three scales (a broad bow,
+ * centimetre spall steps, a fine grain) so no patch stays coplanar while corners and straight
+ * runs still read in the silhouette.
  * Nothing in it is flat: the owner, 23 December 2026, on a faceted boulder in Valneos Alpine:
  * "Why are we using poly art rock boulder styling here?"
  *
@@ -35,6 +41,8 @@ interface FormRange {
   spalls: number // spalled hollows
   split: [number, number] // depth of a crown-down split (0: a fine crack only)
   taper: [number, number] // a wedge narrowing along its length
+  block?: 'slab' | 'wedge' // talus: a joint-bounded polytope instead of a rounded mass
+  rough?: [number, number] // relief on a block face, as a share of the radius
 }
 const FORMS: Record<GraniteForm, FormRange> = {
   0: { round: [2.4, 3.0], height: [0.76, 0.86], long: [1.05, 1.3], lump: [0.07, 0.1], shells: 2, spalls: 2, split: [0, 0], taper: [0, 0.08] },
@@ -43,8 +51,8 @@ const FORMS: Record<GraniteForm, FormRange> = {
   3: { round: [2.5, 3.0], height: [0.88, 0.96], long: [1.15, 1.35], lump: [0.06, 0.09], shells: 1, spalls: 2, split: [0.34, 0.42], taper: [0, 0.05] },
   4: { round: [2.2, 2.6], height: [0.74, 0.82], long: [1.0, 1.2], lump: [0.08, 0.11], shells: 2, spalls: 2, split: [0, 0], taper: [0, 0.06] },
   5: { round: [2.3, 2.7], height: [0.88, 0.96], long: [1.05, 1.25], lump: [0.07, 0.1], shells: 1, spalls: 2, split: [0.28, 0.36], taper: [0, 0.06] },
-  6: { round: [2.6, 3.0], height: [0.68, 0.76], long: [1.1, 1.35], lump: [0.05, 0.08], shells: 1, spalls: 2, split: [0, 0], taper: [0.05, 0.15] },
-  7: { round: [2.6, 3.1], height: [0.78, 0.86], long: [1.15, 1.45], lump: [0.05, 0.08], shells: 0, spalls: 3, split: [0, 0], taper: [0.08, 0.16] },
+  6: { round: [2, 2], height: [0.56, 0.64], long: [1.3, 1.5], lump: [0, 0], shells: 0, spalls: 0, split: [0, 0], taper: [0, 0], block: 'slab', rough: [0.036, 0.042] },
+  7: { round: [2, 2], height: [0.8, 0.9], long: [1.25, 1.45], lump: [0, 0], shells: 0, spalls: 0, split: [0, 0], taper: [0, 0], block: 'wedge', rough: [0.036, 0.042] },
 }
 
 export interface GraniteShape {
@@ -52,6 +60,9 @@ export interface GraniteShape {
   shells: { axis: Vector3; at: number; depth: number }[]
   spalls: { at: Vector3; size: number; depth: number }[]
   crack: { normal: Vector3; offset: number; depth: number; width: number }
+  /** Talus: the joint planes of the block (outward normal, distance from the centre). Empty otherwise. */
+  cuts: { normal: Vector3; offset: number }[]
+  rough: number
   seed: number
   // Joint frame for the shader's painted veins (surface.ts reads aStoneJoint.xy).
   dip: number; tilt: number; lean: number
@@ -79,7 +90,7 @@ export function graniteShape(form: GraniteForm, debris = false): GraniteShape {
   }
   const crackDir = new Vector3(1, (r() - 0.5) * 0.5, (r() - 0.5) * 0.8).normalize()
   const split = debris ? 0 : range(r, f.split)
-  return {
+  const shape: GraniteShape = {
     round: debris ? 2.3 + r() * 0.4 : range(r, f.round),
     height: debris ? 0.7 + r() * 0.2 : range(r, f.height),
     long: debris ? 1 + r() * 0.25 : range(r, f.long),
@@ -89,9 +100,31 @@ export function graniteShape(form: GraniteForm, debris = false): GraniteShape {
     crack: split > 0
       ? { normal: crackDir, offset: (r() - 0.5) * 0.2, depth: split, width: 0.26 }
       : { normal: crackDir, offset: (r() - 0.5) * 0.5, depth: debris ? 0 : 0.035, width: 0.09 },
+    cuts: [], rough: 0,
     seed,
     dip: (r() - 0.5) * 0.6, tilt: (r() - 0.5) * 0.4, lean: (r() - 0.5) * 0.5,
   }
+  if (f.block && !debris) {
+    // Joint planes, from their own stream so the rounded forms keep their shapes: a box out of
+    // square (joints are never quite orthogonal), then oblique joints that knock off corners.
+    // A slab is wide and thin; a wedge's crown falls away along its length.
+    const q = rng(seed + 7), { height, long } = shape
+    shape.rough = range(q, f.rough ?? [0.03, 0.03])
+    const j = () => (q() - 0.5) * 0.16
+    const add = (x: number, y: number, z: number, o: number) => shape.cuts.push({ normal: new Vector3(x, y, z).normalize(), offset: o })
+    const wedge = f.block === 'wedge'
+    add(j() + (wedge ? 0.5 : 0), 1, j(), height * (wedge ? 0.92 : 1))
+    add(j(), -1, j(), 0.85)
+    add(1, j(), j(), long * (wedge ? 0.92 : 1)); add(-1, j(), j(), long * (0.92 + q() * 0.08))
+    add(j(), j(), 1, 0.9 + q() * 0.08); add(j(), j(), -1, 0.86 + q() * 0.08)
+    for (let i = 0; i < (wedge ? 3 : 4); i++) {
+      const az = (i / (wedge ? 3 : 4) + 0.12 + q() * 0.12) * Math.PI * 2
+      add(Math.cos(az) * long, (q() - 0.3) * 0.9, Math.sin(az), (wedge ? 1.02 : 0.98) + q() * 0.1)
+    }
+    // A wedge's thick butt end breaks off along a joint that dips back from its crown.
+    if (wedge) add(-1, 0.7, (q() - 0.5) * 0.4, long * 0.88)
+  }
+  return shape
 }
 
 // Seeded 3D gradient noise, about -1 to 1. Small and self-contained: the module builds its
@@ -121,6 +154,7 @@ function gradientNoise(seed: number) {
 
 /** The surface along a unit direction: a point and how sheltered it is (1 open, lower in cracks and scars). */
 function surfaceAt(shape: GraniteShape, noise: (x: number, y: number, z: number) => number, d: Vector3, out: Vector3): number {
+  if (shape.cuts.length) return blockAt(shape, noise, d, out)
   const { round: p, height, long, lump, taper } = shape
   // Superellipsoid radius along d, with axes (long, height, 1). Bowed faces, round corners.
   const ax = long, ay = height, az = 1
@@ -163,6 +197,41 @@ function surfaceAt(shape: GraniteShape, noise: (x: number, y: number, z: number)
   const flare = 1 + 0.08 * smoothstep(-0.1, -0.7, d.y)
   out.x *= flare
   out.z *= flare
+  return Math.max(0.22, shade)
+}
+
+/** Bevel of a talus block's edges, in units of its half size: about 7 percent of the piece. */
+const BEVEL = 0.085
+
+/**
+ * A talus block along unit direction d: the radius to the nearest joint plane, the planes joined
+ * by a smooth minimum (the worn edge), then relief at three scales on every face. Returns shelter.
+ */
+function blockAt(shape: GraniteShape, noise: (x: number, y: number, z: number) => number, d: Vector3, out: Vector3): number {
+  const rough = shape.rough
+  let r = Infinity, shade = 1
+  shape.cuts.forEach((c, i) => {
+    const facing = d.dot(c.normal)
+    if (facing <= 0.04) return
+    // Relief is sampled at the point on the face, not by direction, so its scale stays even out
+    // to the face's far corners (a flat face is stretched in direction space away from its centre).
+    const base = c.offset / facing, x = d.x * base, y = d.y * base, z = d.z * base
+    // Broad bow: a face swells a little at its middle. Spall steps: each face breaks across ragged
+    // risers into offset sheets a few centimetres apart.
+    const bow = rough * 5 * facing * facing * (0.7 + 0.3 * noise(x * 1.1 + i * 2.1, y * 1.1, z * 1.1 + 7))
+    const step = rough * (1.2 * smoothstep(-0.2, 0.2, noise(x * 2.2 + i * 5.3, y * 2.2 + 41, z * 2.2 - i * 3.1))
+      + 0.8 * smoothstep(-0.16, 0.16, noise(x * 3.4 - i * 2.9, y * 3.4, z * 3.4 + 43)))
+    const ri = base + bow - step
+    if (r === Infinity) { r = ri; return }
+    const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (ri - r) / BEVEL))
+    r = ri * (1 - h) + r * h - BEVEL * h * (1 - h)
+  })
+  // Grain everywhere at the surface point, three octaves from hand-span to fingertip: rough rock.
+  const x = d.x * r, y = d.y * r, z = d.z * r
+  r *= 1 + rough * (1.25 * noise(x * 2.8 + 47, y * 2.8, z * 2.8 - 5) + 0.9 * noise(x * 6.2 + 31, y * 6.2, z * 6.2) + 0.35 * noise(x * 12.5, y * 12.5 + 37, z * 12.5))
+  out.copy(d).multiplyScalar(r)
+  // Shelter: lower in the hollow behind a step, for the shader's contact shade.
+  shade -= 0.15 * Math.max(0, 0.5 - Math.abs(noise(d.x * 2.4 + 41, d.y * 2.4, d.z * 2.4)))
   return Math.max(0.22, shade)
 }
 
