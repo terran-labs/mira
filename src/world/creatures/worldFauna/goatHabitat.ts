@@ -52,7 +52,7 @@ export const MOUNTAIN_GOAT: SpeciesSpec = {
   aside: bound,
 }
 
-const spring: GaitSpec = { ...bound, stride: 1.75, speed: 5, lift: .2, bob: .22, rock: .2, ramp: .3 }
+const spring: GaitSpec = { ...bound, stride: 1.5, speed: 5, lift: .2, bob: .22, rock: .2, ramp: .3 }
 /** A kid keeps up on legs half as long, so it goes everywhere at a spring. */
 export const GOAT_KID: SpeciesSpec = { ...MOUNTAIN_GOAT, fast: spring, aside: spring, turnRadius: .7, hurryOver: 2 }
 
@@ -64,8 +64,11 @@ export const GOAT_MEMBERS: GroupSpec['members'] = [
   { species: MOUNTAIN_GOAT, scale: 1, lag: 3.8, side: 2.2 },
 ]
 
-/** The steepest ground a goat walks, rise over run: about 43 degrees. */
-export const GOAT_MAX_SLOPE = .94
+/**
+ * The steepest ground a goat walks, rise over run: about 41 degrees. Straight up anything steeper,
+ * a bound reaches so far down the hill for its hind feet that the belly meets the rock.
+ */
+export const GOAT_MAX_SLOPE = .86
 /** Least distance between two bands' homes, metres: further than twice what any screen draws one from. */
 export const GOAT_SPACING = 420
 /** Homes keep this far from an arrival pad, metres. */
