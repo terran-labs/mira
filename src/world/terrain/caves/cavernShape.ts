@@ -8,6 +8,7 @@
  *
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
+import { channelOffset, springCavity, springFloorRise, type SpringSurvey } from './springSection'
 import { smoothstep } from '../noise'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
@@ -218,6 +219,8 @@ export interface CavernPlacement {
   seed: number
   /** Surveyed Alpine 373048 cliff spring outlet (#572); exclusively set on that surveyed pilot. */
   outletPilot?: true
+  /** Measured banks and bedding for new headwaters only. */
+  springSurvey?: SpringSurvey
   /** Reversible real-hole trial (#705, caves/realHoles.ts): hill stays uncarved; cave owns its terrain cells. */
   realHole?: true
   /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
@@ -565,6 +568,7 @@ export function centreline(c: CavernPlacement, s: number): number {
   const descent = c.descent
   const end = descent ? chamberCentreS(c) : c.length
   const original = c.bend * smoothstep(end * 0.2, end * 0.9, s)
+  if (c.springSurvey) return original + channelOffset(c, s)
   return descent ? original + descent.bend * smoothstep(descent.startS, descent.levelS, s) : original
 }
 
@@ -1058,6 +1062,9 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     body = smoothMax(hill, collar, 3)
   }
 
+  if (c.springSurvey && c.realHole) {
+    cavity = springCavity(c, s, dt, y - floor, cavity, FLOOR_LIFT + springFloorRise(c, s, dt))
+  }
   out.value = smoothMin(body, cavity, 1.4)
   // Skin where neither the cavity nor the collar is near the surface.
   // (measured, for the collar, by how far the join still holds the rock off the hill).
@@ -1263,6 +1270,7 @@ export function rockFieldColumn(
   const s31 = s * 0.31, t31 = t * 0.31
   const s20 = s * 0.2, t20 = t * 0.2
 
+  const springBed = c.springSurvey && c.realHole ? FLOOR_LIFT + springFloorRise(c, s, dt) : 0
   const floorRelief = floor + 0.2
   let fi = start
   for (let j = 0; j < ny; j++, fi += stride) {
@@ -1387,6 +1395,7 @@ export function rockFieldColumn(
       const collar = -4 + (rawCollar + 4) * floorFade
       body = smoothMax(hill, collar, 3)
     }
+    if (springBed > 0) cavity = springCavity(c, s, dt, y - floor, cavity, springBed)
     out[fi] = smoothMin(body, cavity, 1.4)
   }
 }

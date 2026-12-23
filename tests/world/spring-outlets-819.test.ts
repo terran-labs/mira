@@ -10,7 +10,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { centreline, floorAt, isSpringOutlet, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { springBed, springCavePoolSurfaceAt, visitSpringBed } from '../../src/world/terrain/springCaveLayout'
@@ -100,6 +100,25 @@ describe('a cave drawn as an object on the hill (#819)', () => {
       }
       for (const c of outlets) {
         expect(c.realHole).toBe(true)
+        // A lip cut with a different field from the lining leaves a daylight slit.
+        // Check solid versus void across the banks, throat and crown.
+        const column = new Float32Array(25)
+        const sample = { value: 0, skin: 0 }
+        let mismatches = 0
+        for (let s = 0; s <= c.portal + 2; s += 0.75) {
+          const y0 = floorAt(c, s) - 0.25
+          for (let offset = -c.tunnelHalf; offset <= c.tunnelHalf; offset += 0.75) {
+            const t = centreline(c, s) + offset
+            const p = toWorld(c, s, t, { x: 0, z: 0 })
+            const h = terrainSurfaceAt(data, p.x, p.z)
+            rockFieldColumn(c, s, t, y0, 0.4, column.length, h, column, 0, 1)
+            for (let i = 0; i < column.length; i++) {
+              const value = rockField(c, s, t, y0 + i * 0.4, h, sample).value
+              if ((value < 0) !== (column[i] < 0)) mismatches++
+            }
+          }
+        }
+        expect(mismatches).toBe(0)
         for (const step of [1, 2]) {
           const { rock, collider, ground } = buildCavernVolume(data, c, step)
           expect(collider.vertices).toEqual(rock.positions)

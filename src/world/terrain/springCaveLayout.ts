@@ -15,7 +15,8 @@ import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 import { planCarvedSpringOutlet, routeCarvedSpringOutlet, shelfNear, surveySpringOutlet } from './caves/alpineOutletPilot'
 import { carveCavern } from './caves/cavernLayout'
-import { type CavernPlacement, floorAt, FLOOR_LIFT, isSpringOutlet, planDistance, toLocal } from './caves/cavernShape'
+import { springFloorRise } from './caves/springSection'
+import { centreline, type CavernPlacement, floorAt, FLOOR_LIFT, isSpringOutlet, planDistance, toLocal } from './caves/cavernShape'
 
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
@@ -224,7 +225,10 @@ export function springBedHeight(data: TerrainData, x: number, z: number, height:
   for (const c of data.caverns) {
     if (!c.realHole || !isSpringOutlet(c) || Math.abs(x - c.centreX) > c.clearRadius || Math.abs(z - c.centreZ) > c.clearRadius) continue
     const local = toLocal(c, x, z, { s: 0, t: 0 })
-    if (planDistance(c, local.s, local.t) <= 0) return Math.min(height, floorAt(c, local.s) + FLOOR_LIFT)
+    if (planDistance(c, local.s, local.t) <= 0) {
+      const rise = c.springSurvey ? springFloorRise(c, local.s, local.t - centreline(c, local.s)) : 0
+      return Math.min(height, floorAt(c, local.s) + FLOOR_LIFT + rise)
+    }
   }
   return height
 }

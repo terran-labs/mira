@@ -175,6 +175,8 @@ function combinedSurfaceField(data: TerrainData, caverns: readonly CavernPlaceme
 }
 
 const LATTICE = 4
+// Sample the same fine detail in cell selection and lip triangulation.
+const SPRING_LATTICE = LATTICE * 2
 /** How far above and below the surface a cell is probed for rock that stands proud or air that opens it. */
 const PROBE = 0.05
 /**
@@ -202,8 +204,9 @@ function cellChanged(
   const local = { s: 0, t: 0 }
   toLocal(c, x0 + cell / 2, z0 + cell / 2, local)
   if (planDistance(c, local.s, local.t) > 14) return false
-  for (let j = 0; j <= LATTICE; j++) for (let i = 0; i <= LATTICE; i++) {
-    const x = x0 + i * cell / LATTICE, z = z0 + j * cell / LATTICE
+  const lattice = c.springSurvey ? SPRING_LATTICE : LATTICE
+  for (let j = 0; j <= lattice; j++) for (let i = 0; i <= lattice; i++) {
+    const x = x0 + i * cell / lattice, z = z0 + j * cell / lattice
     if (surfaceField(data, c, x, z, -PROBE, sample) < 0) return true // air under the surface: an opening
     if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
   }
@@ -246,6 +249,7 @@ function assembleSkinForCells(
   scanIz1: number,
 ): HoleSkin {
   const n = data.resolution, cells = n - 1, cell = data.cell, half = data.size / 2
+  const lattice = cutCaverns.some(c => c.springSurvey) ? SPRING_LATTICE : LATTICE
   const sample: RockSample = { value: 0, skin: 0 }
   let ix0 = cells, iz0 = cells, ix1 = -1, iz1 = -1
   let changedCells = 0, ringCells = 0
@@ -339,20 +343,20 @@ function assembleSkinForCells(
     if (!isMine(ci)) continue
     const x0 = -half + ix * cell, z0 = -half + iz * cell
     if (globalChanged[ci]) {
-      const step = cell / LATTICE
-      for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
+      const step = cell / lattice
+      for (let j = 0; j < lattice; j++) for (let i = 0; i < lattice; i++) {
         const a = vertex(x0 + i * step, z0 + j * step), b = vertex(x0 + (i + 1) * step, z0 + j * step)
         const d = vertex(x0 + i * step, z0 + (j + 1) * step), e = vertex(x0 + (i + 1) * step, z0 + (j + 1) * step)
         // The terrain's split of a cell (mesh.ts, sampler.ts): (a, d, b) and (b, d, e).
         clipped(a, d, b); clipped(b, d, e)
       }
     } else if (globalRing1[ci]) {
-      // Inner ring cell: fan from its centre so it shares 1 m lattice vertices with any changed
+      // Inner ring cell: fan from its centre so it shares the same edge vertices with any changed
       // neighbour and only the 4 m corners with outer ring cells (zero T-junctions).
       const ring: number[] = []
       const edge = (fx0: number, fz0: number, fx1: number, fz1: number, nx: number, nz: number) => {
         const neighbourChanged = nx >= 0 && nz >= 0 && nx < cells && nz < cells && globalChanged[nz * cells + nx] === 1
-        const steps = neighbourChanged ? LATTICE : 1
+        const steps = neighbourChanged ? lattice : 1
         for (let k = 0; k < steps; k++) {
           const t = k / steps
           ring.push(vertex(x0 + (fx0 + (fx1 - fx0) * t) * cell, z0 + (fz0 + (fz1 - fz0) * t) * cell))
