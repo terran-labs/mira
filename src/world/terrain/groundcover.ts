@@ -79,7 +79,7 @@ import { paletteFor } from './palettes'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
-import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
+import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackFootNode, type Footprint } from './swish'
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
@@ -819,7 +819,7 @@ export class MergedCover {
       for (let v = 0; v < this.verts[i]; v++) {
         const src = index ? index.getX(v) : v, o = (this.shapeAt[i] + v) * SHAPE_FLOATS
         shapeArr[o] = pos.getX(src); shapeArr[o + 1] = pos.getY(src); shapeArr[o + 2] = pos.getZ(src)
-        if (col) { shapeArr[o + 4] = col.getX(src); shapeArr[o + 5] = col.getY(src); shapeArr[o + 6] = col.getZ(src) }
+        if (col) { shapeArr[o + 4] = col.getX(src); shapeArr[o + 5] = col.getY(src); shapeArr[o + 6] = col.getZ(src); if (col.itemSize > 3) shapeArr[o + 7] = col.getW(src) }
         if (sh) { shapeArr[o + 8] = sh.getX(src); shapeArr[o + 9] = sh.getY(src); shapeArr[o + 10] = sh.getZ(src); shapeArr[o + 11] = sh.getW(src) }
       }
     }
@@ -859,6 +859,7 @@ export class MergedCover {
       groundAttr: plantNode.element(plant.add(3)) as unknown as CoverV4,
       local: shapeNode.element(vertex).xyz as unknown as CoverV3,
       baseColor: shapeNode.element(vertex.add(1)).xyz as unknown as CoverV3,
+      trackFoot: shapeNode.element(vertex.add(1)).w as unknown as CoverF,
       shape: shapeNode.element(vertex.add(2)) as unknown as CoverV4,
       drawnReach: reachScale.mul(reachRow.x) as unknown as CoverF,
       invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
@@ -2310,6 +2311,8 @@ const reachTerm = (x: number) => reachScale.mul(x)
 type CoverF = ReturnType<typeof reachTerm>
 interface CoverInputs {
   origin: CoverV3; param: CoverV4; plantTint: CoverV3; groundAttr: CoverV4; local: CoverV3; baseColor: CoverV3; shape: CoverV4
+  /** Where this vertex's blade reads the track map, from the plant's middle (packTrackFoot). */
+  trackFoot: CoverF
   drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
 }
 
@@ -2321,7 +2324,8 @@ function attributeInputs(reach: number): CoverInputs {
     plantTint: attribute<'vec3'>('aPlantTint', 'vec3'),
     groundAttr: attribute<'vec4'>('aGround', 'vec4'),
     local: attribute<'vec3'>('position', 'vec3'),
-    baseColor: attribute<'vec3'>('color', 'vec3'),
+    baseColor: attribute<'vec4'>('color', 'vec4').xyz as unknown as CoverV3,
+    trackFoot: attribute<'vec4'>('color', 'vec4').w as unknown as CoverF,
     shape: attribute<'vec4'>('aShape', 'vec4'),
     drawnReach: reachScale.mul(reach),
     invBandReach: invReachScale.mul(5 / reach),
@@ -2334,7 +2338,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
 }
 
 function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
-  const { origin, param, plantTint, groundAttr, local, baseColor, shape } = inputs
+  const { origin, param, plantTint, groundAttr, local, baseColor, shape, trackFoot } = inputs
   const sway = shape.x
   const tintMix = shape.y
   const glow = shape.z
@@ -2445,7 +2449,12 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
               If(edgeMax.greaterThan(swishHalf - 3), () => {
                 inMap.assign(invHermite(edgeMax, swishHalf - 3, 1 / 3))
               })
-              const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL)).add(swishShift)).level(float(0)).toVar()
+              // Read at this blade's own place, turned and scaled with its plant: an Alpine clump is over a
+              // metre across, so blades under a tyre can belong to plants centred outside its track (#822).
+              const own = trackFootNode(trackFoot).toVar()
+              const cY = cos(param.x).toVar(), sY = sin(param.x).toVar()
+              const stand = foot.add(vec2(own.x.mul(cY).add(own.y.mul(sY)), own.y.mul(cY).sub(own.x.mul(sY))).mul(sz)).toVar()
+              const track = texture(swish.texture, stand.mul(1 / (SWISH_N * SWISH_CELL)).add(swishShift)).level(float(0)).toVar()
               If(track.z.greaterThan(0.001), () => {
                 const raw = track.z.mul(swishTop).min(1).toVar()
                 const h = float(1).toVar()
