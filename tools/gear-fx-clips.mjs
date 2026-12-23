@@ -5,24 +5,28 @@
  * are the same on every run. Needs `npx vite build` in that checkout first.
  *
  *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> [--tag before] [--port 5825]
+ *     [--part 1/3] [--skip-done] [--minutes 40]       films REVIEW, the set both builders share
  *     [--scenes tag,thunder,portal,wings,zorb] [--cams orbit,ride] [--times day,dusk,night]
- *     [--sizes desktop,phone] [--stills] [--probe] [--minutes 40]
+ *     [--sizes desktop,phone] [--stills] [--probe]    any of the first four films that instead
  *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> --cockpits
  *
- * Alpine Sierra, seed 894493, revision 2. A Buggy set down at START and driving for LEAD seconds
- * before frame 0. Each clip is 8 s at 60 frames a second and starts from a fresh page, so nothing of
- * one clip (Thunder's fireworks, say) is left in the next. --cockpits takes stills from the driver's
- * seat across one Plasma Tag shot, for each vehicle in COCKPITS, at night,
- * when a flash in the cabin is at its worst.
+ * Alpine Sierra, seed 894493, revision 2. A Buggy crosses AT on frame 0 already holding its scene's
+ * speed: it is set down `back` metres short of there and driven for `lead` seconds first. Each clip is
+ * 8 s at 60 frames a second and starts from a fresh page, so nothing of one clip (Thunder's fireworks,
+ * say) is left in the next. --cockpits takes stills from the driver's seat across one Plasma Tag shot,
+ * for each vehicle in COCKPITS, at night, when a flash in the cabin is at its worst; all but the Buggy
+ * are parked there.
  *
  * Writes <tag>-<scene>-<cam>-<time>-<size>.mp4, or numbered .png stills at the seconds listed in
- * SCENES, and a .json trace: per frame the vehicle's speed, vertical speed and throttle, and the
+ * SCENES, and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on
+ * the ground and hub heights in the body's frame (metres: their change is the suspension's travel), and the
  * picture's brightness, 0 to 1: `mean` for all of it, `low` for the lower half, `glass` for the middle
  * of the view ahead (the windscreen in Ride) and `green`, how far green stands above red and blue there.
  */
 import { chromium } from 'playwright-core'
 import { WebSocketServer } from 'ws'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,10 +38,16 @@ const opt = (name, fallback) => { const i = args.indexOf('--' + name); return i 
 const has = (name) => args.includes('--' + name)
 const list = (name, fallback) => String(opt(name, fallback)).split(',')
 
-const FPS = 60, SECONDS = 8, LEAD = 4
+const FPS = 60, SECONDS = 8
 const EPOCH = Date.UTC(2026, 11, 23, 12, 0, 0)
-/** Where the vehicle is set down LEAD seconds before the first frame: the owner's meadow. */
-const START = JSON.parse(opt('start', '{"x":332.5,"z":-570.2,"heading":3.927}'))
+/** Where the vehicle is on the first frame: the owner's meadow. */
+const AT = JSON.parse(opt('at', '{"x":332.5,"z":-570.2,"heading":3.927}'))
+/** What the owner compares: size, time, camera, scene. Day only where a bright sky changes how it reads. */
+const REVIEW = [
+  ...['orbit', 'ride'].flatMap((cam) => ['tag', 'thunder', 'portal', 'wings', 'zorb'].map((name) => ['desktop', 'dusk', cam, name])),
+  ['desktop', 'night', 'ride', 'tag'], ['desktop', 'day', 'orbit', 'tag'], ['desktop', 'day', 'orbit', 'portal'],
+  ['phone', 'dusk', 'orbit', 'tag'], ['phone', 'dusk', 'ride', 'tag'],
+]
 /** Every vehicle any player can take, for the cockpit stills (Rey is admin only, the Tank is not offered). */
 const COCKPITS = String(opt('vehicles', 'buggy,jet,hovercraft,cyber,omega')).split(',')
 /** Orbit stands off the Buggy's right shoulder, so a shot is seen from the side as it leaves. Radians. */
@@ -47,20 +57,24 @@ const SIZES = {
   desktop: { width: 1920, height: 1080, ratio: 1, level: Number(opt('level', 4)), touch: false },
   phone: { width: 390, height: 844, ratio: 2, level: Number(opt('phoneLevel', 2)), touch: true },
 }
-/** Seconds from the first frame. `ahead` and `side` are metres along and across the Buggy's heading. */
+/**
+ * Seconds from the first frame. `ahead` and `side` are metres along and across the Buggy's heading.
+ * `speed` (m/s) is held by the throttle, as a driver would; `back` and `aside` (m) are how far short of
+ * and beside the frame 0 spot it is set down, measured so that it crosses that spot on frame 0.
+ */
 const SCENES = {
-  tag: { gear: 'beam', throttle: 0.45, stills: [0.82, 0.9, 1.1, 1.36, 3.0, 3.12, 5.3], cues: [
+  tag: { gear: 'beam', speed: 9, lead: 8, back: 71, aside: -0.3, stills: [0.82, 0.9, 1.1, 1.36, 3.0, 3.12, 5.3], cues: [
     { at: 0.8, shot: { ahead: 60 } }, { at: 1.05, shot: { ahead: 60, side: 3 } }, { at: 1.3, shot: { ahead: 60, side: -3 } },
     { at: 2.9, shot: { ahead: 16 } }, { at: 3.15, shot: { ahead: 16, side: 3 } },
     { at: 5.2, shot: { ahead: 200, up: 12 } }, { at: 5.45, shot: { ahead: 200, up: 12 } }, { at: 5.7, shot: { ahead: 200, up: 12 } }] },
-  thunder: { gear: 'red', throttle: 0.35, stills: [1.4, 2.4, 3.03, 3.1, 3.25, 3.5, 4.0, 6.6], cues: [
+  thunder: { gear: 'red', speed: 6.5, lead: 8, back: 53.9, aside: 0.1, stills: [1.4, 2.4, 3.03, 3.1, 3.25, 3.5, 4.0, 6.6], cues: [
     { at: 0.6, hold: true }, { at: 3.0, hold: false }, { at: 4.6, hold: true }, { at: 6.5, hold: false }] },
-  portal: { gear: 'portal', throttle: 0.4, stills: [1.05, 1.3, 2.0, 2.4, 3.2, 4.5, 6.0], cues: [
+  portal: { gear: 'portal', speed: 10, lead: 8, back: 77, aside: -0.4, stills: [1.05, 1.3, 2.0, 2.4, 3.2, 4.5, 6.0], cues: [
     { at: 0.8, portal: { slot: 0, ahead: 48 } }, { at: 1.8, portal: { slot: 1, ahead: 48, side: 14 } }] },
-  // At full throttle the meadow runs out under a ramp, so Wings has the nearest open run found.
-  wings: { start: { x: -491, z: -255, heading: 0 }, gear: 'beam', throttle: 1, stills: [1.3, 2.0, 3.5, 5.0, 6.7], cues: [{ at: 1, wings: true }, { at: 6.4, wings: false }] },
-  cockpit: { gear: 'beam', throttle: 0.35, stills: [0.7, 0.8, 0.817, 0.834, 0.85, 0.867, 0.884, 0.95], cues: [{ at: 0.8, shot: { ahead: 60 } }] },
-  zorb: { gear: 'beam', throttle: 0.5, stills: [1.2, 1.6, 2.5, 4.0, 6.3], cues: [{ at: 1, zorb: true }, { at: 6, zorb: false }] },
+  // At this speed the meadow runs out under a ramp, so Wings has the nearest open run found.
+  wings: { at: { x: -491, z: -371.5, heading: 0 }, gear: 'beam', speed: 28, lead: 6, back: 116.5, aside: 0, stills: [1.3, 2.0, 3.5, 5.0, 6.7], cues: [{ at: 1, wings: true }, { at: 6.4, wings: false }] },
+  cockpit: { gear: 'beam', throttle: 0.35, lead: 4, stills: [0.7, 0.8, 0.817, 0.834, 0.85, 0.867, 0.884, 0.95], cues: [{ at: 0.8, shot: { ahead: 60 } }] },
+  zorb: { gear: 'beam', speed: 11, lead: 8, back: 83.1, aside: -0.1, stills: [1.2, 1.6, 2.5, 4.0, 6.3], cues: [{ at: 1, zorb: true }, { at: 6, zorb: false }] },
 }
 
 const out = resolve(opt('out', '/tmp/mira825/clips')), dir = resolve(opt('dir', join(here, '..'))), tag = opt('tag', 'now')
@@ -75,6 +89,23 @@ await new Promise((ok, fail) => {
   server.stdout.on('data', (d) => String(d).includes('listening') && ok())
   server.once('exit', (code) => fail(new Error(`the server exited with ${code}`)))
 })
+
+/** Where a scene's vehicle is set down, `back` short of its frame 0 spot along its heading and `aside` to the right. */
+function startOf(scene) {
+  const at = scene.at ?? AT, back = scene.back ?? 0, aside = scene.aside ?? 0, fx = -Math.sin(at.heading), fz = -Math.cos(at.heading)
+  return { x: at.x - fx * back - fz * aside, z: at.z - fz * back + fx * aside, heading: at.heading }
+}
+
+/** The first second: the filming rule wants a speed held within 3%, and nothing settling. */
+function firstSecond(trace) {
+  const rows = trace.slice(0, FPS), span = (list) => [Math.min(...list), Math.max(...list)], [slow, fast] = span(rows.map((r) => r.speed))
+  const hubs = rows[0].wheels.map((_, k) => rows.map((r) => r.wheels[k]))
+  return {
+    speed: [slow, fast], speedChange: fast > 0.5 ? +((fast - slow) / fast).toFixed(4) : 0, vy: Math.max(...rows.map((r) => Math.abs(r.vy))), throttle: span(rows.map((r) => r.throttle)),
+    grounded: span(rows.map((r) => r.grounded)), travel: hubs.map((h) => { const [a, b] = span(h); return +(b - a).toFixed(4) }),
+    travelInAFrame: +Math.max(0, ...hubs.flatMap((h) => h.slice(1).map((y, i) => Math.abs(y - h[i])))).toFixed(4),
+  }
+}
 
 /** In the page: nothing still building, streaming or arriving, for `quiet` checks in a row. */
 async function settle({ quiet, max }) {
@@ -91,7 +122,7 @@ async function settle({ quiet, max }) {
 }
 
 /** In the page: the whole clip. Frames go to the sink as RGB; the trace comes back. */
-async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour, sink, still }) {
+async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink, still }) {
   const s = window.mira, net = window.miraNet, g = s.game, wall = window.__cinemaWall
   const V = g.camera.position.constructor
   g.captureHidesMarkers = false
@@ -102,7 +133,16 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
   window.__placeAtStart(s, start)
   s.camera.snapBehind()
   const ext = g.input.external, dt = 1000 / fps, trace = []
-  ext.z = scene.throttle
+  ext.z = scene.throttle ?? 0
+  // Hold the scene's speed with the throttle alone. The sum (what the slope and drag need) only
+  // gathers near that speed, so the run up to it does not overshoot.
+  let sum = 0
+  const drive = () => {
+    if (!scene.speed) return
+    const v = s.player.body.linvel(), short = scene.speed - Math.hypot(v.x, v.y, v.z), clamp = (n) => Math.max(0, Math.min(1, n))
+    if (Math.abs(short) < 1.5) sum = clamp(sum + short * 0.4 / fps)
+    ext.z = clamp(sum + short * 0.5)
+  }
   const cues = scene.cues.slice(), clicks = new Set(scene.stills.map((t) => Math.round(t * fps)))
   const where = (d) => {
     const p = s.player.body.translation(), q = s.player.body.rotation()
@@ -134,8 +174,8 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
     const turn = Math.atan2(-v.x, -v.z) + orbit.yaw - s.camera.yaw
     s.camera.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.05; s.camera.pitch = orbit.pitch
   }
-  for (let i = 0; i < lead * fps; i++) {
-    hold(); s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
+  for (let i = 0; i < scene.lead * fps; i++) {
+    hold(); drive(); s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
   const socket = new WebSocket(sink); socket.binaryType = 'arraybuffer'
   await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = () => fail(new Error('no sink')) })
   let ack = null; socket.onmessage = () => { const a = ack; ack = null; a?.() }
@@ -145,10 +185,12 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
     for (let i = 0; i < seconds * fps; i++) {
       while (cues.length && cues[0].at * fps <= i) run(cues.shift())
       const shoot = !still || clicks.has(i)
-      hold()
+      hold(); drive()
       if (!s.capture.step(dt, { grab: shoot })) throw new Error(`frame ${i} was not drawn`)
       built += g.performance.pipelinesFresh ?? 0
-      const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), vy: +v.y.toFixed(2), throttle: ext.z }
+      const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +ext.z.toFixed(3),
+        grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
+      if (i === 0) { const p = s.player.body.translation(); row.at = [p.x, p.y, p.z].map((n) => +n.toFixed(2)) }
       if (shoot) {
         const f = await s.capture.frame('rgb'), px = f.pixels, w = f.width, h = f.height
         let all = 0, low = 0, glass = 0, green = 0, n = 0, m = 0, k = 0
@@ -172,7 +214,7 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
   return { trace, built, kind: s.player.kind }
 }
 
-/** In the page: how smooth and open the ground is each way from START, for choosing its heading. */
+/** In the page: how smooth and open the ground is each way from AT, for choosing its heading. */
 function probe(start) {
   const s = window.mira, t = s.terrain, H = (x, z) => t.heightAt(x, z), found = []
   for (let k = 0; k < 32; k++) {
@@ -193,15 +235,20 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 let failed = 0
 try {
   const cockpits = has('cockpits')
-  for (const sizeName of list('sizes', cockpits ? 'desktop' : 'desktop,phone')) {
+  const review = !cockpits && !['scenes', 'cams', 'times', 'sizes', 'probe'].some(has)
+  const [part, parts] = String(opt('part', '1/1')).split('/').map(Number)
+  const mine = REVIEW.filter((_, i) => i % parts === part - 1)
+  for (const sizeName of review ? [...new Set(mine.map((r) => r[0]))] : list('sizes', cockpits ? 'desktop' : 'desktop,phone')) {
     const size = SIZES[sizeName]
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch })
     await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
     const takes = []
-    if (cockpits) for (const time of list('times', 'night')) for (const vehicle of COCKPITS) takes.push({ time, cam: 'ride', name: 'cockpit', vehicle })
+    if (review) takes.push(...mine.filter((r) => r[0] === sizeName).map(([, time, cam, name]) => ({ time, cam, name, vehicle: 'buggy' })))
+    else if (cockpits) for (const time of list('times', 'night')) for (const vehicle of COCKPITS) takes.push({ time, cam: 'ride', name: 'cockpit', vehicle })
     else for (const time of list('times', 'day,dusk')) for (const cam of list('cams', 'orbit,ride')) for (const name of list('scenes', 'tag,thunder,portal,wings,zorb')) takes.push({ time, cam, name, vehicle: 'buggy' })
     for (const { time, cam, name, vehicle } of takes) {
       const clip = `${tag}-${cockpits ? `${name}-${vehicle}` : name}-${cam}-${time}-${sizeName}`, t0 = Date.now(), scene = SCENES[name], still = cockpits || has('stills')
+      if (has('skip-done') && existsSync(join(out, `${clip}.json`))) continue
       const w = size.width * size.ratio, h = size.height * size.ratio
       // A fresh page each time: Thunder's fireworks would otherwise burst in the next clip's sky.
       const page = await context.newPage(), errors = []
@@ -215,7 +262,7 @@ try {
         'sun.dayLength': 0, 'sun.spatialScale': 0, 'sun.timeOfDay': HOURS[time], 'terrain.alpineRevision': 2, 'camera.autoFollow': false, 'camera.distance': 6, ...JSON.parse(opt('params', '{}')) } })
       await page.evaluate(`window.__placeAtStart = ${placeAtStart}; window.__portalLift = ${opt('portalLift', 2.6)}`)
       console.log(`${sizeName}: room after ${held.waitedMs} ms, missing ${held.missing.join(',') || 'none'}, settled ${await page.evaluate(settle, { quiet: 15, max: 120000 })} ms`)
-      if (has('probe')) { console.log(JSON.stringify(await page.evaluate(probe, START), null, 1)); await page.close(); break }
+      if (has('probe')) { console.log(JSON.stringify(await page.evaluate(probe, AT), null, 1)); await page.close(); break }
       await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
       const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: w * h * 3 + 1024 })
       await new Promise((ok) => wss.once('listening', ok))
@@ -225,18 +272,17 @@ try {
       const ended = new Promise((ok) => ff.once('exit', ok))
       wss.on('connection', (ws) => ws.on('message', (data) => { const next = () => ws.send('ok'); ff.stdin.write(data) ? next() : ff.stdin.once('drain', next) }))
       try {
-        const r = await page.evaluate(film, { scene, cam, orbit: ORBIT, start: scene.start ?? START, fps: FPS, seconds: SECONDS, lead: LEAD, epoch: EPOCH, hour: HOURS[time], sink: `ws://127.0.0.1:${wss.address().port}`, still })
+        const r = await page.evaluate(film, { scene, cam, orbit: ORBIT, start: startOf(scene), fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: HOURS[time], sink: `ws://127.0.0.1:${wss.address().port}`, still })
         ff.stdin.end(); const code = await ended
-        const first = r.trace.slice(0, FPS), sp = first.map((x) => x.speed)
         // The largest jump of the view ahead over the six frames before it: in Ride, a flash in the glass.
         const lit = r.trace.filter((x) => x.glass !== undefined), jump = { by: 0, at: 0 }
         for (let i = 6; i < lit.length && !still; i++) {
           const by = lit[i].glass - lit.slice(i - 6, i).map((x) => x.glass).sort((a, b) => a - b)[3]
           if (by > jump.by) { jump.by = +by.toFixed(4); jump.at = lit[i].i }
         }
-        const report = { clip, code, kind: r.kind, glassJump: jump, seconds: (Date.now() - t0) / 1000, builtInView: r.built, firstSecond: { speed: [Math.min(...sp), Math.max(...sp)], vy: Math.max(...first.map((x) => Math.abs(x.vy))) }, errors: errors.splice(0) }
+        const report = { clip, code, kind: r.kind, glassJump: jump, seconds: (Date.now() - t0) / 1000, builtInView: r.built, at: r.trace[0].at, firstSecond: firstSecond(r.trace), errors: errors.splice(0) }
         console.log(JSON.stringify(report))
-        await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, start: scene.start ?? START, vehicle, hour: HOURS[time], stills: scene.stills, trace: r.trace }))
+        await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, start: startOf(scene), vehicle, hour: HOURS[time], stills: scene.stills, trace: r.trace }))
       } catch (e) { failed++; ff.stdin.end(); console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }
       wss.close(); await page.close()
     }
