@@ -24,7 +24,10 @@ import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSk
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
 
-/** Procedural cave-rock biome profile (#805): zero extra sampled textures, pure shader parameters. */
+/** Skin weight where the clipmap takes over the entire surface. */
+export const OUTER_ROCK_ISO = 0.14
+
+/** Procedural cave-rock biome profile (#805). */
 export interface CaveRockBiomeProfile {
   /** Damp moss and lichen vein weight on Alpine, Tropic, and Mire cave ledges and walls [0..1]. */
   moss: number
@@ -164,11 +167,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Where the rock's sky light is the mouth's (#644); arches carry none.
   const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
-  // For caves, keep the outer collar smoothly matched to the exterior slope colour (`inside = 0`)
-  // and ease gently into interior stone as `a0` falls from 0.35 to 0.02 so the cliff-to-throat
-  // transition has zero abrupt colour or texture jump (#762, #705).
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), smoothstep(0.35, 0.02, a0)).toVar()
-  const exteriorStoneFade = float(1).sub(smoothstep(0.25, 0.80, a0))
+  // The split edge must reach full ground albedo, roughness and relief together.
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
+  const exteriorStoneFade = inside
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
@@ -202,7 +203,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       outCol.mulAssign(light)
     }).Else(() => {
-      // Fade exterior stone-grain relief smoothly to 0 as `a0 -> 0.80` so outer cavern collar
+      // Fade exterior stone-grain relief smoothly to 0 at the split so outer cavern collar
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
@@ -238,7 +239,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const veinWarp = sin(p.x.mul(0.95).sub(p.z.mul(0.83))).mul(0.7).add(cos(p.y.mul(1.35).add(p.x.mul(0.47))).mul(0.45))
         const veinPhase = abs(sin(p.x.mul(0.73).add(p.y.mul(1.45)).sub(p.z.mul(0.61)).add(veinWarp)))
         const veinPatch = smoothstep(0.52, 0.90, sin(p.x.mul(0.29).add(p.z.mul(0.23))).mul(cos(p.y.mul(0.37).sub(p.x.mul(0.17)))).mul(0.5).add(0.5))
-        const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.24)
+        const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
         rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
         const frostW = biomeA.y.mul(inside).toVar()

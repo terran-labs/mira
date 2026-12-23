@@ -26,6 +26,7 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
+import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
 
@@ -150,6 +151,9 @@ export class Builder {
   pos: number[] = []
   col: number[] = []
   shape: number[] = []
+  /** Per vertex, where its blade reads the wheel tracks (packTrackFoot): 0 is the plant's middle. */
+  private feet: number[] = []
+  private foot = 0
   private readonly invRoot: number
   /**
    * `root` is the height in metres over which a plant fades in from the ground's colour.
@@ -159,12 +163,20 @@ export class Builder {
   constructor(private readonly root = 0.18) {
     this.invRoot = 1 / root
   }
+  /**
+   * What follows is one blade or frond of a plant wider than a cell of the track map (swish.ts): it
+   * reads the map at (x, z), its root or a frond's middle, so the blades a wheel passes over lie down
+   * and their neighbours stand. Read only at the plant's middle, blades right under a tyre stayed up
+   * when their plant was centred outside its track (issue 822).
+   */
+  blade(x: number, z: number): void { this.foot = packTrackFoot(x, z) }
   v(x: number, y: number, z: number, c: THREE.Color, sway: number, tint = 0, glow = 0, earth = 0): void {
     this.pos.push(x, y, z)
     this.col.push(c.r, c.g, c.b)
     const tRaw = y * this.invRoot
     const t = tRaw <= 0 ? 0 : tRaw >= 1 ? 1 : tRaw
     this.shape.push(sway, tint, glow, t * t * (3 - 2 * t) * (1 - earth))
+    this.feet.push(this.foot)
   }
   /** One triangle. */
   tri(a: number[], b: number[], c: number[], col: THREE.Color[], sway: number[], tint = 0, glow: readonly number[] = ZERO_GLOW, earth = 0): void {
@@ -175,7 +187,11 @@ export class Builder {
   build(): THREE.BufferGeometry {
     const g = new THREE.InstancedBufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3))
+    // The reading place rides in the colour's fourth number, so it costs no vertex buffer.
+    const wide = this.feet.some((f) => f !== 0)
+    g.setAttribute('color', wide
+      ? new THREE.Float32BufferAttribute(this.feet.flatMap((f, i) => [this.col[i * 3], this.col[i * 3 + 1], this.col[i * 3 + 2], f]), 4)
+      : new THREE.Float32BufferAttribute(this.col, 3))
     // Packed into one vec4 (sway, tint, glow, own): WebGPU allows only eight vertex buffers
     // and the instances take four.
     g.setAttribute('aShape', new THREE.Float32BufferAttribute(this.shape, 4))

@@ -2,13 +2,13 @@
  * Pillar 1: Sculpted Dripstone Speleothems (#805 Track B).
  *
  * Procedurally builds ribbed, tapered ceiling stalactites, wall-hugging stalagmites, and
- * joined flowstone curtain columns keyed to each cavern's biome geology (karst limestone,
+ * folded flowstone curtains keyed to each cavern's biome geology (karst limestone,
  * volcanic basalt, glacial icicles, sandstone ochre, mossy slate).
  *
  * Strict #705 clearance:
  *  - Ceiling stalactites clamp their length so their lowest tip always clears `CLEAR_LANE_TOP`
  *    by at least 0.75 m over driving lanes.
- *  - Stalagmites and flowstone columns stand strictly outside `CLEAR_LANE_HALF` and every
+ *  - Stalagmites and flowstone curtains stand strictly outside `CLEAR_LANE_HALF` and every
  *    turnaround room, verified vertex-by-vertex with rollback before committing.
  */
 import { rng } from '../../noise'
@@ -24,7 +24,6 @@ import {
   type BiomeWonderPalette,
   type RockAnchor,
   type RockSurfaceBuckets,
-  WONDER_MODE_CRYSTAL,
   WONDER_MODE_STONE,
   type WonderBuilder,
   type WonderLod,
@@ -34,7 +33,7 @@ import {
 } from './types'
 
 export interface SpeleothemSite {
-  kind: 'stalactite' | 'stalagmite' | 'column'
+  kind: 'stalactite' | 'stalagmite' | 'curtain'
   x: number
   y: number
   z: number
@@ -42,8 +41,6 @@ export interface SpeleothemSite {
   length: number
   /** Base radius (m). */
   radius: number
-  /** Number of companion satellite formations (0..3) in the same geological cluster. */
-  satellites: number
   light: number
   seed: number
 }
@@ -84,25 +81,20 @@ export function planSpeleothems(
       const maxLen = overLane
         ? a.heightAboveFloor - (CLEAR_LANE_TOP + 0.85)
         : a.heightAboveFloor - 1.5
-      if (maxLen < 0.75) continue
+      if (maxLen < 0.85) continue
       if (!farEnough(a.x, a.y, a.z, minSpacing)) continue
-      const desired = 0.85 + rand() * (overLane ? 1.85 : 2.9)
+      const desired = 1.45 + rand() * (overLane ? 2.1 : 2.9)
       const length = Math.min(maxLen, desired)
       const radius = Math.min(0.55, Math.max(0.14, length * (0.14 + rand() * 0.08)))
-      // Occasionally promote a deep flank stalactite into a joined floor-to-ceiling flowstone column.
-      const canColumn = !overLane
-        && laneDist >= CLEAR_LANE_HALF + 2.1
-        && a.heightAboveFloor >= 3.8
-        && a.heightAboveFloor <= 9.2
-        && rand() < 0.22
+      // A folded sheet follows a ceiling joint, with its entire hem above the lane.
+      const curtain = length > 1.5 && (placed === 0 || rand() < 0.26)
       sites.push({
-        kind: canColumn ? 'column' : 'stalactite',
+        kind: curtain ? 'curtain' : 'stalactite',
         x: a.x,
         y: a.y,
         z: a.z,
-        length: canColumn ? a.heightAboveFloor + 0.35 : length,
-        radius: canColumn ? Math.min(0.68, 0.34 + rand() * 0.26) : radius,
-        satellites: canColumn ? 1 : (rand() < 0.72 ? 1 + Math.floor(rand() * 2) : 0),
+        length,
+        radius,
         light: a.light,
         seed: (c.seed ^ (sites.length * 0x9e3779b1) ^ Math.floor(rand() * 0xffff)) >>> 0,
       })
@@ -141,7 +133,6 @@ export function planSpeleothems(
         z: pz,
         length,
         radius,
-        satellites: rand() < 0.65 ? 1 + Math.floor(rand() * 2) : 0,
         light: a.light,
         seed: (c.seed ^ (sites.length * 0x6c8e9cf5) ^ Math.floor(rand() * 0xffff)) >>> 0,
       })
@@ -161,174 +152,78 @@ export function planSpeleothems(
   return sites
 }
 
-function emitStalactite(
-  bd: WonderBuilder,
-  x: number, y: number, z: number,
-  len: number, radius: number,
-  light: number, pal: BiomeWonderPalette,
-  sides: number, lod: WonderLod,
-  phase: number, spin: number,
-): void {
-  const mode = pal.icySpeleothems ? WONDER_MODE_CRYSTAL : WONDER_MODE_STONE
-  const rootCol = scaleRGB(pal.stone, light * 0.88)
-  const midCol = scaleRGB(pal.wetStone, light * 1.02)
-  const tipCol = scaleRGB(lerpRGB(pal.wetStone, pal.crystalPrimary, pal.icySpeleothems ? 0.55 : 0.14), light * 1.1)
-  const innerMid = pal.icySpeleothems ? 0.35 : 0
-  const innerTip = pal.icySpeleothems ? 0.72 : 0
-  const wetSparkle = pal.icySpeleothems ? 0.75 : 0.52
+/**
+ * Sweep a flared root into an asymmetric drip. The first ring closes behind
+ * the sampled surface so even a sloping vault cuts into solid stone.
+ * Curtains fold along a joint and drain into scallops at different heights.
+ */
+function emitDrip(bd: WonderBuilder, s: SpeleothemSite, pal: BiomeWonderPalette, lod: WonderLod): void {
+  const up = s.kind === 'stalagmite'
+  const sheet = s.kind === 'curtain'
+  const sides = sheet ? [36, 14, 10][lod] : [18, 10, 7][lod]
+  const rows = [11, 5, 4][lod]
+  const rand = rng(s.seed)
+  const spin = rand() * Math.PI * 2, phase = rand() * Math.PI * 2
+  const cs = Math.cos(spin), sn = Math.sin(spin)
+  const base = bd.pos.length / 3
+  const lean = rand() * 0.42 - 0.21
+  const embed = Math.min(0.52, s.radius * 1.3)
+  const height = s.length + embed
+  const root = s.y + (up ? -embed : embed)
+  const flutes = lod === 0 ? 5 : 4
+  const triangle = (a: number, b: number, c: number) => {
+    if (up) bd.idx.push(a, c, b)
+    else bd.idx.push(a, b, c)
+  }
 
-  const rings = lod === 2
-    ? [
-        { r: radius * 1.35, h: -0.22, col: rootCol, mode, inner: 0.1, sparkle: 0.25 },
-        { r: radius * 0.62, h: len * 0.48, col: midCol, mode, inner: innerMid, sparkle: wetSparkle },
-        { r: 0.012, h: len, col: tipCol, mode, inner: innerTip, sparkle: wetSparkle },
-      ]
-    : [
-        { r: radius * 1.42, h: -0.25, col: rootCol, mode, inner: 0.08, sparkle: 0.22 },
-        { r: radius * 0.96, h: len * 0.16, col: lerpRGB(rootCol, midCol, 0.45), mode, inner: innerMid * 0.5, sparkle: wetSparkle * 0.7 },
-        { r: radius * 0.74, h: len * 0.42, col: midCol, mode, inner: innerMid, sparkle: wetSparkle },
-        // Subtle calcitic drip-collar bulge halfway down.
-        { r: radius * 0.54, h: len * 0.64, col: midCol, mode, inner: innerMid * 1.1, sparkle: wetSparkle },
-        { r: radius * 0.24, h: len * 0.86, col: tipCol, mode, inner: innerTip * 0.85, sparkle: wetSparkle },
-        { r: 0.012, h: len, col: tipCol, mode, inner: innerTip, sparkle: wetSparkle },
-      ]
+  for (let j = 0; j <= rows; j++) {
+    const u = j / rows
+    const flare = 1.3 * Math.exp(-u * 7)
+    const taper = up ? Math.pow(1 - u, 0.37) : Math.pow(1 - u, 1.53)
+    const wet = 0.1 + 0.86 * Math.min(1, u * 2.2)
+    const tone = lerpRGB(pal.stone, pal.wetStone, wet)
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2
+      const x = Math.cos(a), z = Math.sin(a)
+      const vein = Math.sin(flutes * a + 0.45 * Math.sin(a * 2 + phase) + phase + 0.6 * u)
+      const rib = 1 + 0.21 * vein + 0.15 * Math.sin(a * 3 - phase + u) + 0.07 * Math.cos(9 * a - u * 2)
+      const fold = Math.sin(7 * x + phase + u * 0.36)
+      const drip = sheet ? 0.69 + 0.23 * fold + 0.08 * x : 1
+      const r = (taper + flare + 0.055) * rib * (1 + 0.12 * Math.sin(16 * u + phase + x * 2 + z))
+      const across = x * (sheet ? 1.94 - u * 0.55 : r) + lean * u + 0.055 * Math.sin(9 * u + phase)
+      const depth = sheet ? 0.41 * fold + z * (0.13 + 0.35 * r) : z * r
+      const y = root + (up ? 1 : -1) * u * height * drip
+      const color = scaleRGB(tone, s.light * (1.04 + 0.36 * vein + 0.12 * Math.sin(a * 7 + phase)))
+      bd.vertex(s.x + (cs * across - sn * depth) * s.radius, y,
+        s.z + (sn * across + cs * depth) * s.radius, color, WONDER_MODE_STONE, 0, wet, phase)
+      if (j === 0) continue
+      const start = base + (j - 1) * sides
+      const a0 = start + i, a1 = start + (i + 1) % sides
+      triangle(a0, a1, a0 + sides)
+      triangle(a1, a1 + sides, a0 + sides)
+    }
+  }
 
-  bd.addTaperedAxisMesh(
-    x, y, z, 0, -1, 0,
-    rings, sides, phase,
-    lod === 0 ? 5 : 0, lod === 0 ? 0.12 : 0, spin,
-    false, false,
-  )
+  // Span the thin sheet across its thickness so the hem follows the folds.
+  const end = base + rows * sides
+  for (let i = 1; i < sides - 1; i++) {
+    const k = Math.ceil(i / 2)
+    const p = k, q = i % 2 ? sides - k : k + 1, r = i % 2 ? (sides - k + 1) % sides : sides - k
+    triangle(base + p, base + r, base + q)
+    triangle(end + p, end + q, end + r)
+  }
 }
 
-function emitStalagmite(
-  bd: WonderBuilder,
-  x: number, y: number, z: number,
-  len: number, radius: number,
-  light: number, pal: BiomeWonderPalette,
-  sides: number, lod: WonderLod,
-  phase: number, spin: number,
-): void {
-  const mode = pal.icySpeleothems ? WONDER_MODE_CRYSTAL : WONDER_MODE_STONE
-  const baseCol = scaleRGB(pal.stone, light * 0.84)
-  const midCol = scaleRGB(pal.wetStone, light * 1.0)
-  const crownCol = scaleRGB(lerpRGB(pal.wetStone, pal.crystalSecondary, pal.icySpeleothems ? 0.42 : 0.12), light * 1.08)
-  const innerTop = pal.icySpeleothems ? 0.55 : 0
-  const wet = pal.icySpeleothems ? 0.65 : 0.48
-
-  const rings = lod === 2
-    ? [
-        { r: radius * 1.38, h: 0, col: baseCol, mode, inner: 0.05, sparkle: 0.2 },
-        { r: radius * 0.65, h: len * 0.55, col: midCol, mode, inner: innerTop * 0.5, sparkle: wet },
-        { r: radius * 0.14, h: len, col: crownCol, mode, inner: innerTop, sparkle: wet },
-      ]
-    : [
-        { r: radius * 1.48, h: 0, col: baseCol, mode, inner: 0.05, sparkle: 0.2 },
-        // Terraced dripstone flare skirt at base.
-        { r: radius * 1.08, h: len * 0.2, col: lerpRGB(baseCol, midCol, 0.45), mode, inner: innerTop * 0.25, sparkle: wet * 0.7 },
-        { r: radius * 0.86, h: len * 0.42, col: midCol, mode, inner: innerTop * 0.5, sparkle: wet },
-        { r: radius * 0.58, h: len * 0.72, col: midCol, mode, inner: innerTop * 0.75, sparkle: wet },
-        { r: radius * 0.34, h: len * 0.9, col: crownCol, mode, inner: innerTop * 0.9, sparkle: wet },
-        { r: radius * 0.08, h: len, col: crownCol, mode, inner: innerTop, sparkle: wet },
-      ]
-
-  bd.addTaperedAxisMesh(
-    x, y, z, 0, 1, 0,
-    rings, sides, phase,
-    lod === 0 ? 6 : 0, lod === 0 ? 0.1 : 0, spin,
-    false, true,
-  )
-}
-
-function emitFlowstoneColumn(
-  bd: WonderBuilder,
-  x: number, ceilingY: number, z: number,
-  height: number, radius: number,
-  light: number, pal: BiomeWonderPalette,
-  sides: number, lod: WonderLod,
-  phase: number, spin: number,
-): void {
-  const mode = pal.icySpeleothems ? WONDER_MODE_CRYSTAL : WONDER_MODE_STONE
-  const rootCol = scaleRGB(pal.stone, light * 0.86)
-  const waistCol = scaleRGB(pal.wetStone, light * 1.04)
-  const inner = pal.icySpeleothems ? 0.42 : 0
-  const wet = pal.icySpeleothems ? 0.7 : 0.56
-
-  const rings = lod === 2
-    ? [
-        { r: radius * 1.6, h: -0.25, col: rootCol, mode, inner: inner * 0.4, sparkle: 0.28 },
-        { r: radius * 0.62, h: height * 0.5, col: waistCol, mode, inner, sparkle: wet },
-        { r: radius * 1.65, h: height + 0.25, col: rootCol, mode, inner: inner * 0.4, sparkle: 0.28 },
-      ]
-    : [
-        { r: radius * 1.72, h: -0.25, col: rootCol, mode, inner: inner * 0.35, sparkle: 0.25 },
-        { r: radius * 1.08, h: height * 0.18, col: lerpRGB(rootCol, waistCol, 0.5), mode, inner: inner * 0.65, sparkle: wet * 0.8 },
-        { r: radius * 0.64, h: height * 0.42, col: waistCol, mode, inner, sparkle: wet },
-        { r: radius * 0.76, h: height * 0.58, col: waistCol, mode, inner: inner * 0.9, sparkle: wet },
-        { r: radius * 1.14, h: height * 0.82, col: lerpRGB(rootCol, waistCol, 0.5), mode, inner: inner * 0.65, sparkle: wet * 0.8 },
-        { r: radius * 1.78, h: height + 0.25, col: rootCol, mode, inner: inner * 0.35, sparkle: 0.25 },
-      ]
-
-  bd.addTaperedAxisMesh(
-    x, ceilingY, z, 0, -1, 0,
-    rings, sides, phase,
-    lod === 0 ? 7 : 0, lod === 0 ? 0.14 : 0, spin,
-    false, false,
-  )
-}
-
-/** Emit all speleothem sites into `bd`, rolling back any individual piece that nears a clear lane. */
 export function buildSpeleothems(
-  bd: WonderBuilder,
-  c: CavernPlacement,
-  sites: readonly SpeleothemSite[],
-  pal: BiomeWonderPalette,
-  lod: WonderLod,
+  bd: WonderBuilder, c: CavernPlacement, sites: readonly SpeleothemSite[],
+  pal: BiomeWonderPalette, lod: WonderLod,
 ): number {
-  const sides = lod === 0 ? 9 : lod === 1 ? 6 : 5
-  const step = lod === 2 ? 2 : 1
   let built = 0
-
-  for (let i = 0; i < sites.length; i += step) {
-    const s = sites[i]
-    const rand = rng(s.seed)
-    const phase = rand()
-    const spin = rand() * Math.PI * 2
+  for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
     const cp = bd.checkpoint()
-    if (s.kind === 'stalactite') {
-      emitStalactite(bd, s.x, s.y, s.z, s.length, s.radius, s.light, pal, sides, lod, phase, spin)
-    } else if (s.kind === 'stalagmite') {
-      emitStalagmite(bd, s.x, s.y, s.z, s.length, s.radius, s.light, pal, sides, lod, phase, spin)
-    } else {
-      emitFlowstoneColumn(bd, s.x, s.y, s.z, s.length, s.radius, s.light, pal, sides, lod, phase, spin)
-    }
-    if (verticesReachClearLane(c, bd.pos, cp.pos)) {
-      bd.rollback(cp)
-      continue
-    }
-    built++
-
-    // Satellite companion dripstones around the hero formation (skipped on Minimal/Low LOD2).
-    const satCount = lod === 0 ? s.satellites : lod === 1 ? Math.min(1, s.satellites) : 0
-    for (let k = 0; k < satCount; k++) {
-      const ang = spin + (k + 0.5) * 2.1 + (rand() - 0.5) * 0.6
-      const dist = s.radius * (1.8 + rand() * 1.4)
-      const sx = s.x + Math.cos(ang) * dist
-      const sz = s.z + Math.sin(ang) * dist
-      const subLen = s.kind === 'column'
-        ? Math.min(2.2, s.length * (0.28 + rand() * 0.16))
-        : s.length * (0.45 + rand() * 0.3)
-      const subRad = s.radius * (0.52 + rand() * 0.24)
-      const satCp = bd.checkpoint()
-      if (s.kind === 'stalagmite') {
-        emitStalagmite(bd, sx, s.y, sz, subLen, subRad, s.light, pal, Math.max(5, sides - 2), lod, rand(), rand() * Math.PI * 2)
-      } else {
-        emitStalactite(bd, sx, s.y + 0.1, sz, subLen, subRad, s.light, pal, Math.max(5, sides - 2), lod, rand(), rand() * Math.PI * 2)
-      }
-      if (verticesReachClearLane(c, bd.pos, satCp.pos)) {
-        bd.rollback(satCp)
-      }
-    }
+    emitDrip(bd, sites[i], pal, lod)
+    if (verticesReachClearLane(c, bd.pos, cp.pos)) bd.rollback(cp)
+    else built++
   }
   return built
 }
