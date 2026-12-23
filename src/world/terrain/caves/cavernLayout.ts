@@ -27,7 +27,7 @@ import {
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
-import { attachCavernBranches, extendCavernDescent, findHillsideBurrows } from './hillsideBurrows'
+import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -281,6 +281,22 @@ interface TunnelArchetypeSpec {
   bendMag: number
   minOverburden: number
   maxGrade: number
+}
+
+const GRAND_CATHEDRAL_EPIC_SPEC: TunnelArchetypeSpec = {
+  archetype: 'grand-cathedral',
+  seedSalt: 6621,
+  minLen: 155,
+  maxLen: 255,
+  tunnelHalf: 6.2,
+  tunnelHeight: 12.2,
+  chamberLong: 26,
+  chamberWide: 22,
+  chamberHeight: 21.5,
+  apron: 12,
+  bendMag: 14,
+  minOverburden: 8.5,
+  maxGrade: 0.11,
 }
 
 const GRAND_CATHEDRAL_SPEC: TunnelArchetypeSpec = {
@@ -609,11 +625,20 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
     for (const step of steps.slice(1)) for (const t of tries) { const r = t(step, around); if (r) return r }
     return null
   }
-  const grand = first([24, 12, 8], [
-    (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
-    (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
-    (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
-  ])
+  const preSierra = isPreSierraSavedAlpine(data.settings)
+  const grandSpecs: ((step: number, around?: readonly [number, number][]) => CavernPlacement | null)[] = preSierra
+    ? [
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+    ]
+    : [
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+    ]
+  const grand = first([24, 12, 8], grandSpecs)
   if (grand) {
     placed.push(grand)
     all.push(grand)
@@ -696,17 +721,21 @@ export const cavernPass: TerrainPass = {
       if (site) {
         attachCavernBranches(data, sampler, site, placed)
         const cavern = extendCavernDescent(data, sampler, site, placed)
+        attachCavernNetworkEnhancements(data, sampler, cavern, placed)
         carveCavern(data, cavern)
         placed.push(cavern)
       }
       const tunnels = findMountainTunnels(data, placed)
       for (const t of tunnels) {
+        attachCavernBranches(data, sampler, t, placed)
+        attachCavernNetworkEnhancements(data, sampler, t, placed)
         carveCavern(data, t)
         placed.push(t)
       }
       const volcanoChambers = findVolcanoChambers(data, placed)
       for (const vc of volcanoChambers) {
         attachCavernBranches(data, sampler, vc, placed)
+        attachCavernNetworkEnhancements(data, sampler, vc, placed)
         carveCavern(data, vc)
         placed.push(vc)
       }

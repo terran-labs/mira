@@ -52,6 +52,72 @@ export interface CavernBranch {
   /** Back turnaround pocket plan radius and crown height (metres). */
   pocketRadius: number
   pocketHeight: number
+  /** Optional index of the parent primary branch in `c.branches` when this is a secondary sub-branch (#805). */
+  parentBranchIndex?: number
+  /** True when the terminal pocket is enlarged into a vaulted cathedral dome (#805). */
+  cathedral?: boolean
+}
+
+/** One node along an interconnecting subterranean loop corridor in parent cavern `(s, t)` space (#805). */
+export interface CavernLoopNode {
+  s: number
+  t: number
+}
+
+/**
+ * Interconnecting subterranean loop / shortcut ring joining two distant passages or chambers
+ * inside the same cavern volume so drivers can traverse full circuits instead of hitting dead ends (#805).
+ */
+export interface CavernLoop {
+  /** Ordered polyline nodes in parent cavern `(s, t)` space (`points.length >= 2`). */
+  points: readonly CavernLoopNode[]
+  /** Gallery half-width in metres (>= 4.8 for wide vehicle clearance). */
+  halfWidth: number
+  /** Vault crown height above the shared floor in metres. */
+  height: number
+}
+
+/**
+ * Extra vaulted cathedral or junction chamber carved inside a cavern network (#805).
+ */
+export interface CavernChamber {
+  /** Cavern-local `(s, t)` centre of the dome. */
+  s: number
+  t: number
+  radiusLong: number
+  radiusWide: number
+  /** Alias for `radiusLong` used by Track C `skyAccess.ts` enclosure bounds. */
+  long?: number
+  /** Alias for `radiusWide` used by Track C `skyAccess.ts` enclosure bounds. */
+  wide?: number
+  height: number
+  /** True when this dome is a tall vaulted cathedral chamber (>= 18 m). */
+  cathedral?: boolean
+  /** Optional standing natural rock pillar placed safely clear of the clear lane and turnaround room. */
+  pillar?: { s: number; t: number; radius: number }
+}
+
+/**
+ * Natural skylight chimney / ceiling vent opening from a deep chamber or gallery up through
+ * the hillside surface so sunlight and sky light stream directly into the cavern (#805).
+ * Exposed on `CavernPlacement.skylights` for lighting, sun shafts, and interior formations.
+ */
+export interface CavernSkylight {
+  /** Cavern-local `(s, t)` centre of the chimney throat. */
+  s: number
+  t: number
+  /** Canonical world-space `(x, z)` centre of the skylight opening (metres). */
+  worldX: number
+  worldZ: number
+  /** World-space aliases read by Track C `skyAccess.ts` / `sunReach.ts` skylight pooling. */
+  x?: number
+  z?: number
+  /** Clear throat radius at ceiling level (metres; flares wider toward the hillside rim). */
+  radius: number
+  /** Floor height directly below the skylight (metres). */
+  floorY: number
+  /** Pre-carve terrain surface height at the skylight rim (metres). */
+  rimY: number
 }
 
 export const OPENING_PROFILES: readonly OpeningProfile[] = ['arch', 'cleft', 'karst-ledge', 'terrace', 'catenary', 'burrow']
@@ -193,8 +259,16 @@ export interface CavernPlacement {
    * portal, so its rock darkens over that depth rather than a cavern's 16 m, and further.
    */
   shelter?: true
-  /** Optional 1 to 2 welded branching subterranean side galleries and turnaround pockets (#705 Phase 4). */
+  /** Optional welded primary branching subterranean side galleries and turnaround pockets (#705, #805). */
   branches?: CavernBranch[]
+  /** Optional secondary sub-branches forking off primary branches (#805). */
+  subBranches?: CavernBranch[]
+  /** Optional interconnecting subterranean loop / shortcut ring corridors (#805). */
+  loops?: CavernLoop[]
+  /** Optional extra vaulted cathedral/junction chambers with off-lane rock pillars (#805). */
+  chambers?: CavernChamber[]
+  /** Optional natural skylight chimneys punched upward through the hillside roof (#805). */
+  skylights?: CavernSkylight[]
   /** Rear extension of a single-mouth cave, sharing one heightfield floor with the original route (#748). */
   descent?: {
     startS: number
@@ -314,11 +388,47 @@ export function clearLaneDistance(c: CavernPlacement, s: number, t: number): num
       const uc = u < 0 ? 0 : u > b.length ? b.length : u
       const bd = Math.hypot(s - b.startS - uc * b.dirS, t - b.startT - uc * b.dirT)
       if (bd < d) d = bd
-      if (c.descent && i === branches.length - 1) {
+      if (b.pocketRadius >= TURN_ROOM_RADIUS + 2) {
         const roomDistance = Math.hypot(s - b.startS - b.length * b.dirS, t - b.startT - b.length * b.dirT)
           - TURN_ROOM_RADIUS + CLEAR_LANE_HALF
         if (roomDistance < d) d = roomDistance
       }
+    }
+  }
+  const subBranches = c.subBranches
+  if (subBranches) {
+    for (let i = 0; i < subBranches.length; i++) {
+      const b = subBranches[i]
+      const u = (s - b.startS) * b.dirS + (t - b.startT) * b.dirT
+      const uc = u < 0 ? 0 : u > b.length ? b.length : u
+      const bd = Math.hypot(s - b.startS - uc * b.dirS, t - b.startT - uc * b.dirT)
+      if (bd < d) d = bd
+      if (b.pocketRadius >= TURN_ROOM_RADIUS + 2) {
+        const roomDistance = Math.hypot(s - b.startS - b.length * b.dirS, t - b.startT - b.length * b.dirT)
+          - TURN_ROOM_RADIUS + CLEAR_LANE_HALF
+        if (roomDistance < d) d = roomDistance
+      }
+    }
+  }
+  const loops = c.loops
+  if (loops) {
+    for (let i = 0; i < loops.length; i++) {
+      const pts = loops[i].points
+      for (let j = 0; j + 1 < pts.length; j++) {
+        const p = pts[j], q = pts[j + 1]
+        const ds = q.s - p.s, dt = q.t - p.t, len2 = ds * ds + dt * dt
+        const k = len2 > 0 ? Math.max(0, Math.min(1, ((s - p.s) * ds + (t - p.t) * dt) / len2)) : 0
+        const ld = Math.hypot(s - p.s - k * ds, t - p.t - k * dt)
+        if (ld < d) d = ld
+      }
+    }
+  }
+  const chambers = c.chambers
+  if (chambers) {
+    for (let i = 0; i < chambers.length; i++) {
+      const ch = chambers[i]
+      const rd = Math.hypot(s - ch.s, t - ch.t) - TURN_ROOM_RADIUS + CLEAR_LANE_HALF
+      if (rd < d) d = rd
     }
   }
   return d
@@ -501,9 +611,47 @@ export function branchPlanDistance(b: CavernBranch, s: number, t: number): numbe
   return tube < pocket ? tube : pocket
 }
 
+/** Plan distance (metres) from `(s, t)` to an interconnecting loop polyline gallery. */
+export function loopPlanDistance(loop: CavernLoop, s: number, t: number): number {
+  const pts = loop.points
+  let minDist2 = Infinity
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1]
+    const ds = q.s - p.s, dt = q.t - p.t
+    const len2 = ds * ds + dt * dt
+    const k = len2 > 0 ? Math.max(0, Math.min(1, ((s - p.s) * ds + (t - p.t) * dt) / len2)) : 0
+    const dx = s - (p.s + k * ds), dz = t - (p.t + k * dt)
+    const d2 = dx * dx + dz * dz
+    if (d2 < minDist2) minDist2 = d2
+  }
+  return Math.sqrt(minDist2) - loop.halfWidth
+}
+
+/** Plan distance (metres) from `(s, t)` to an extra vaulted chamber dome. */
+export function chamberPlanDistance(ch: CavernChamber, s: number, t: number): number {
+  const es = (s - ch.s) / ch.radiusLong
+  const et = (t - ch.t) / ch.radiusWide
+  return (Math.sqrt(es * es + et * et) - 1) * Math.min(ch.radiusLong, ch.radiusWide)
+}
+
+/** Total subterranean passage length (main bore + chamber + primary branches + sub-branches + loops), metres. */
+export function cavernTotalLength(c: CavernPlacement): number {
+  let total = c.length + (hasChamber(c) ? c.chamberLong : 0)
+  for (const b of c.branches ?? []) total += b.length + b.pocketRadius
+  for (const b of c.subBranches ?? []) total += b.length + b.pocketRadius
+  for (const loop of c.loops ?? []) {
+    for (let i = 0; i + 1 < loop.points.length; i++) {
+      const a = loop.points[i], b = loop.points[i + 1]
+      total += Math.hypot(b.s - a.s, b.t - a.t)
+    }
+  }
+  return total
+}
+
 /**
  * Plan distance to the cavity's outline in metres: negative inside the tunnel, chamber, or any
- * welded side branch, positive outside. Without the rock's relief, so it is cheap and smooth.
+ * welded side branch, sub-branch, loop corridor, or vaulted dome, positive outside. Without the
+ * rock's relief, so it is cheap and smooth.
  */
 export function planDistance(c: CavernPlacement, s: number, t: number): number {
   const endS = tunnelEndS(c)
@@ -523,6 +671,27 @@ export function planDistance(c: CavernPlacement, s: number, t: number): number {
     for (let i = 0; i < branches.length; i++) {
       const bd = branchPlanDistance(branches[i], s, t)
       if (bd < d) d = bd
+    }
+  }
+  const subBranches = c.subBranches
+  if (subBranches && subBranches.length > 0) {
+    for (let i = 0; i < subBranches.length; i++) {
+      const bd = branchPlanDistance(subBranches[i], s, t)
+      if (bd < d) d = bd
+    }
+  }
+  const loops = c.loops
+  if (loops && loops.length > 0) {
+    for (let i = 0; i < loops.length; i++) {
+      const ld = loopPlanDistance(loops[i], s, t)
+      if (ld < d) d = ld
+    }
+  }
+  const chambers = c.chambers
+  if (chambers && chambers.length > 0) {
+    for (let i = 0; i < chambers.length; i++) {
+      const cd = chamberPlanDistance(chambers[i], s, t)
+      if (cd < d) d = cd
     }
   }
   return d
@@ -733,34 +902,78 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     // trench across the chamber's doorway.
     cavity = smoothMin(tube, chamber, 3)
   }
+  const carveBranch = (b: CavernBranch): void => {
+    const bds = s - b.startS, bdt = t - b.startT
+    const u = bds * b.dirS + bdt * b.dirT
+    const v = -bds * b.dirT + bdt * b.dirS
+    const uc = u < 0 ? 0 : u > b.length ? b.length : u
+    const acrossB = Math.hypot(u - uc, v)
+    const bTubeH = b.height - FLOOR_LIFT
+    const bTubeScale = Math.min(b.halfWidth, b.height)
+    let bTube: number
+    if (y >= tubeTopBase) {
+      const ea = acrossB / b.halfWidth
+      const ey = (y - tubeTopBase) / bTubeH
+      bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
+    } else bTube = acrossB - b.halfWidth
+    const pr = Math.hypot(u - b.length, v)
+    const pNorm = pr / b.pocketRadius
+    const pScale = Math.min(b.pocketRadius, b.pocketHeight)
+    let bPocket: number
+    if (y >= floor + FLOOR_LIFT) {
+      const eyP = (y - (floor + FLOOR_LIFT)) / b.pocketHeight
+      bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
+    } else bPocket = pr - b.pocketRadius
+    const bCav = smoothMin(bTube, bPocket, 2.2)
+    cavity = smoothMin(cavity, bCav, 2.4)
+  }
   const branches = c.branches
   if (branches && branches.length > 0) {
-    const branchFloorTop = floor + FLOOR_LIFT
-    for (let bi = 0; bi < branches.length; bi++) {
-      const b = branches[bi]
-      const bds = s - b.startS, bdt = t - b.startT
-      const u = bds * b.dirS + bdt * b.dirT
-      const v = -bds * b.dirT + bdt * b.dirS
-      const uc = u < 0 ? 0 : u > b.length ? b.length : u
-      const acrossB = Math.hypot(u - uc, v)
-      const bTubeH = b.height - FLOOR_LIFT
-      const bTubeScale = Math.min(b.halfWidth, b.height)
-      let bTube: number
-      if (y >= tubeTopBase) {
-        const ea = acrossB / b.halfWidth
-        const ey = (y - tubeTopBase) / bTubeH
-        bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
-      } else bTube = acrossB - b.halfWidth
-      const pr = Math.hypot(u - b.length, v)
-      const pNorm = pr / b.pocketRadius
-      const pScale = Math.min(b.pocketRadius, b.pocketHeight)
-      let bPocket: number
-      if (y >= branchFloorTop) {
-        const eyP = (y - branchFloorTop) / b.pocketHeight
-        bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
-      } else bPocket = pr - b.pocketRadius
-      const bCav = smoothMin(bTube, bPocket, 2.2)
-      cavity = smoothMin(cavity, bCav, 2.4)
+    for (let bi = 0; bi < branches.length; bi++) carveBranch(branches[bi])
+  }
+  const subBranches = c.subBranches
+  if (subBranches && subBranches.length > 0) {
+    for (let bi = 0; bi < subBranches.length; bi++) carveBranch(subBranches[bi])
+  }
+  const loops = c.loops
+  if (loops && loops.length > 0) {
+    for (let li = 0; li < loops.length; li++) {
+      const loop = loops[li]
+      const acrossL = loopPlanDistance(loop, s, t) + loop.halfWidth
+      const lH = loop.height - FLOOR_LIFT
+      const lScale = Math.min(loop.halfWidth, loop.height)
+      const lTube = y >= tubeTopBase
+        ? (Math.pow(Math.pow(acrossL / loop.halfWidth, 2.2) + Math.pow((y - tubeTopBase) / lH, 2.2), 1 / 2.2) - 1) * lScale
+        : acrossL - loop.halfWidth
+      cavity = smoothMin(cavity, lTube, 2.4)
+    }
+  }
+  const extraChambers = c.chambers
+  if (extraChambers && extraChambers.length > 0) {
+    const chFloorTop = floor + FLOOR_LIFT
+    for (let ci = 0; ci < extraChambers.length; ci++) {
+      const ch = extraChambers[ci]
+      const esC = (s - ch.s) / ch.radiusLong, etC = (t - ch.t) / ch.radiusWide
+      const p2 = esC * esC + etC * etC
+      const pScale = Math.min(ch.radiusLong, ch.radiusWide)
+      const chSdf = y >= chFloorTop
+        ? (Math.sqrt(p2 + ((y - chFloorTop) / ch.height) ** 2) - 1) * Math.min(pScale, ch.height)
+        : (Math.sqrt(p2) - 1) * pScale
+      cavity = smoothMin(cavity, chSdf, 2.8)
+    }
+  }
+  const skylights = c.skylights
+  if (skylights && skylights.length > 0) {
+    const capY = floor + 3.5
+    for (let si = 0; si < skylights.length; si++) {
+      const sk = skylights[si]
+      const r = Math.hypot(s - sk.s, t - sk.t)
+      if (r > sk.radius * 1.6 + 8) continue
+      const span = Math.max(4, sk.rimY - capY)
+      const frac = y <= capY ? 0 : y >= sk.rimY ? 1 : (y - capY) / span
+      const effR = sk.radius * (1 + 0.24 * frac * frac)
+      const chimney = smoothMax(r - effR, capY - y, 1.5)
+      cavity = smoothMin(cavity, chimney, 2.0)
     }
   }
   const under = tubeBase - y
@@ -813,6 +1026,23 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       }
     }
   }
+  if (extraChambers && extraChambers.length > 0) {
+    for (let ci = 0; ci < extraChambers.length; ci++) {
+      const ch = extraChambers[ci]
+      const pil = ch.pillar
+      if (!pil) continue
+      const psC = s - pil.s, ptC = t - pil.t
+      const pr2c = psC * psC + ptC * ptC
+      if (pr2c < 81) {
+        const pr = Math.sqrt(pr2c)
+        let pu = (y - floor) / ch.height
+        pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+        const flare = (2 * pu - 1) * (2 * pu - 1)
+        const pillar = pil.radius + 1.8 * flare * flare + 0.45 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 719 + ci * 31) - pr
+        cavity = smoothMax(cavity, pillar, 2)
+      }
+    }
+  }
 
   // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
   // Real-hole caverns (#705) keep the uncarved HoleSkin cliff right up to the 12-step bisected
@@ -834,6 +1064,38 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   out.skin = smoothstep(0.4, 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
   return out
 }
+
+const COL_MAX_BR = 16
+const colBrEa = new Float64Array(COL_MAX_BR)
+const colBrInvH = new Float64Array(COL_MAX_BR)
+const colBrTubeScale = new Float64Array(COL_MAX_BR)
+const colBrTubeBelow = new Float64Array(COL_MAX_BR)
+const colBrPNorm2 = new Float64Array(COL_MAX_BR)
+const colBrInvPH = new Float64Array(COL_MAX_BR)
+const colBrPScale = new Float64Array(COL_MAX_BR)
+const colBrPBelow = new Float64Array(COL_MAX_BR)
+
+const COL_MAX_LP = 8
+const colLpEa = new Float64Array(COL_MAX_LP)
+const colLpInvH = new Float64Array(COL_MAX_LP)
+const colLpScale = new Float64Array(COL_MAX_LP)
+const colLpBelow = new Float64Array(COL_MAX_LP)
+
+const COL_MAX_CH = 8
+const colChP2 = new Float64Array(COL_MAX_CH)
+const colChInvH = new Float64Array(COL_MAX_CH)
+const colChScale = new Float64Array(COL_MAX_CH)
+const colChBelow = new Float64Array(COL_MAX_CH)
+const colChPilR = new Float64Array(COL_MAX_CH)
+const colChPilPr = new Float64Array(COL_MAX_CH)
+const colChPilSeed = new Int32Array(COL_MAX_CH)
+const colChHasPil = new Uint8Array(COL_MAX_CH)
+
+const COL_MAX_SK = 8
+const colSkR = new Float64Array(COL_MAX_SK)
+const colSkRadius = new Float64Array(COL_MAX_SK)
+const colSkRimY = new Float64Array(COL_MAX_SK)
+const colSkSpan = new Float64Array(COL_MAX_SK)
 
 /**
  * Sample an entire vertical voxel column of `rockField` at fixed `(s, t)`, hoisting all
@@ -876,48 +1138,108 @@ export function rockFieldColumn(
   const chamberFloorTop = floor + FLOOR_LIFT
   const invChamberH = withChamber ? 1 / c.chamberHeight : 0
 
-  // Hoist column-invariant branch geometry out of the y loop so `rockFieldColumn` matches `rockField` exactly.
-  const branches = c.branches
-  const branchCount = branches ? branches.length : 0
-  let bAcross0 = 0, bEa0 = 0, bInvH0 = 0, bTubeScale0 = 0, bTubeBelow0 = 0, bPNorm20 = 0, bInvPH0 = 0, bPScale0 = 0, bPBelow0 = 0
-  let bAcross1 = 0, bEa1 = 0, bInvH1 = 0, bTubeScale1 = 0, bTubeBelow1 = 0, bPNorm21 = 0, bInvPH1 = 0, bPScale1 = 0, bPBelow1 = 0
-  if (branchCount > 0) {
-    const b0 = branches![0]
-    const bds0 = s - b0.startS, bdt0 = t - b0.startT
-    const u0 = bds0 * b0.dirS + bdt0 * b0.dirT
-    const v0 = -bds0 * b0.dirT + bdt0 * b0.dirS
-    const uc0 = u0 < 0 ? 0 : u0 > b0.length ? b0.length : u0
-    bAcross0 = Math.hypot(u0 - uc0, v0)
-    bEa0 = Math.pow(bAcross0 / b0.halfWidth, 2.2)
-    bInvH0 = 1 / (b0.height - FLOOR_LIFT)
-    bTubeScale0 = Math.min(b0.halfWidth, b0.height)
-    bTubeBelow0 = bAcross0 - b0.halfWidth
-    const pr0 = Math.hypot(u0 - b0.length, v0)
-    const pn0 = pr0 / b0.pocketRadius
-    bPNorm20 = pn0 * pn0
-    bInvPH0 = 1 / b0.pocketHeight
-    bPScale0 = Math.min(b0.pocketRadius, b0.pocketHeight)
-    bPBelow0 = pr0 - b0.pocketRadius
+  // Hoist column-invariant branch, sub-branch, loop, extra-chamber, and skylight geometry into
+  // module-level scratch arrays (zero per-column heap allocations across 20k+ columns).
+  let maxColTop = tubeBelow <= 12 ? tubeTopBase + tubeH + 9 : -1e9
+  if (withChamber && chamberBelow <= 12) {
+    const chTop = chamberFloorTop + c.chamberHeight + 9
+    if (chTop > maxColTop) maxColTop = chTop
   }
-  if (branchCount > 1) {
-    const b1 = branches![1]
-    const bds1 = s - b1.startS, bdt1 = t - b1.startT
-    const u1 = bds1 * b1.dirS + bdt1 * b1.dirT
-    const v1 = -bds1 * b1.dirT + bdt1 * b1.dirS
-    const uc1 = u1 < 0 ? 0 : u1 > b1.length ? b1.length : u1
-    bAcross1 = Math.hypot(u1 - uc1, v1)
-    bEa1 = Math.pow(bAcross1 / b1.halfWidth, 2.2)
-    bInvH1 = 1 / (b1.height - FLOOR_LIFT)
-    bTubeScale1 = Math.min(b1.halfWidth, b1.height)
-    bTubeBelow1 = bAcross1 - b1.halfWidth
-    const pr1 = Math.hypot(u1 - b1.length, v1)
-    const pn1 = pr1 / b1.pocketRadius
-    bPNorm21 = pn1 * pn1
-    bInvPH1 = 1 / b1.pocketHeight
-    bPScale1 = Math.min(b1.pocketRadius, b1.pocketHeight)
-    bPBelow1 = pr1 - b1.pocketRadius
+  let nBr = 0
+  const pushColBranch = (b: CavernBranch) => {
+    const bds = s - b.startS, bdt = t - b.startT
+    const u = bds * b.dirS + bdt * b.dirT
+    const v = -bds * b.dirT + bdt * b.dirS
+    const uc = u < 0 ? 0 : u > b.length ? b.length : u
+    const acrossB = Math.hypot(u - uc, v)
+    const pr = Math.hypot(u - b.length, v)
+    const tubeBelowB = acrossB - b.halfWidth
+    const pBelow = pr - b.pocketRadius
+    // Columns more than 12 m outside both gallery and pocket cannot move the smoothMin surface.
+    if (tubeBelowB > 12 && pBelow > 12) return
+    if (nBr >= COL_MAX_BR) return
+    const pn = pr / b.pocketRadius
+    colBrEa[nBr] = Math.pow(acrossB / b.halfWidth, 2.2)
+    colBrInvH[nBr] = 1 / (b.height - FLOOR_LIFT)
+    colBrTubeScale[nBr] = Math.min(b.halfWidth, b.height)
+    colBrTubeBelow[nBr] = tubeBelowB
+    colBrPNorm2[nBr] = pn * pn
+    colBrInvPH[nBr] = 1 / b.pocketHeight
+    colBrPScale[nBr] = Math.min(b.pocketRadius, b.pocketHeight)
+    colBrPBelow[nBr] = pBelow
+    if (tubeBelowB <= 12) {
+      const bt = tubeTopBase + (b.height - FLOOR_LIFT) + 9
+      if (bt > maxColTop) maxColTop = bt
+    }
+    if (pBelow <= 12) {
+      const pt = chamberFloorTop + b.pocketHeight + 9
+      if (pt > maxColTop) maxColTop = pt
+    }
+    nBr++
+  }
+  if (c.branches) for (let i = 0; i < c.branches.length; i++) pushColBranch(c.branches[i])
+  if (c.subBranches) for (let i = 0; i < c.subBranches.length; i++) pushColBranch(c.subBranches[i])
+
+  let nLp = 0
+  if (c.loops) {
+    for (let i = 0; i < c.loops.length && nLp < COL_MAX_LP; i++) {
+      const loop = c.loops[i]
+      const below = loopPlanDistance(loop, s, t)
+      if (below > 12) continue
+      const acrossL = below + loop.halfWidth
+      colLpEa[nLp] = Math.pow(acrossL / loop.halfWidth, 2.2)
+      colLpInvH[nLp] = 1 / (loop.height - FLOOR_LIFT)
+      colLpScale[nLp] = Math.min(loop.halfWidth, loop.height)
+      colLpBelow[nLp] = below
+      const lt = tubeTopBase + (loop.height - FLOOR_LIFT) + 9
+      if (lt > maxColTop) maxColTop = lt
+      nLp++
+    }
   }
 
+  let nCh = 0
+  if (c.chambers) {
+    for (let ci = 0; ci < c.chambers.length && nCh < COL_MAX_CH; ci++) {
+      const ch = c.chambers[ci]
+      const esC = (s - ch.s) / ch.radiusLong, etC = (t - ch.t) / ch.radiusWide
+      const p2 = esC * esC + etC * etC
+      const pScale = Math.min(ch.radiusLong, ch.radiusWide)
+      const below = (Math.sqrt(p2) - 1) * pScale
+      const pil = ch.pillar
+      const pr2c = pil ? (s - pil.s) ** 2 + (t - pil.t) ** 2 : 100
+      const hasPil = Boolean(pil && pr2c < 81)
+      if (below > 12 && !hasPil) continue
+      colChP2[nCh] = p2
+      colChInvH[nCh] = 1 / ch.height
+      colChScale[nCh] = Math.min(pScale, ch.height)
+      colChBelow[nCh] = below
+      colChPilR[nCh] = pil ? pil.radius : 0
+      colChPilPr[nCh] = hasPil ? Math.sqrt(pr2c) : 0
+      colChPilSeed[nCh] = c.seed + 719 + ci * 31
+      colChHasPil[nCh] = hasPil ? 1 : 0
+      const ct = chamberFloorTop + ch.height + 9
+      if (ct > maxColTop) maxColTop = ct
+      nCh++
+    }
+  }
+
+  let nSk = 0
+  const skyCapY = floor + 3.5
+  if (c.skylights) {
+    for (let si = 0; si < c.skylights.length && nSk < COL_MAX_SK; si++) {
+      const sk = c.skylights[si]
+      const r = Math.hypot(s - sk.s, t - sk.t)
+      if (r > sk.radius * 1.6 + 8) continue
+      colSkR[nSk] = r
+      colSkRadius[nSk] = sk.radius
+      colSkRimY[nSk] = sk.rimY
+      colSkSpan[nSk] = Math.max(4, sk.rimY - skyCapY)
+      nSk++
+    }
+  }
+
+  const nearMainTube = tubeBelow <= 12
+  const nearMainChamber = withChamber && chamberBelow <= 12
   const sideSign = Math.sign(c.bend || 1)
   const pillarAt = withChamber ? chamberPillarLocal(c) : null
   const ps = pillarAt ? s - pillarAt.s : 100
@@ -946,16 +1268,19 @@ export function rockFieldColumn(
   for (let j = 0; j < ny; j++, fi += stride) {
     const y = y0 + j * voxel
     const hill = ground - y
-    if (hill < -6) {
-      // y increases monotonically with j, so every remaining voxel above this height also has hill < -6.
+    if (hill < -6 || (nSk === 0 && y > maxColTop)) {
+      // Above hill + 6 (air) or far above every local cavity ceiling with no skylight, no cavity
+      // or collar can touch the zero isosurface: the field is strictly the hill skin (ground - y).
       for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
       break
     }
-    const tube = y >= tubeTopBase
-      ? profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
-      : tubeBelow
+    const tube = !nearMainTube
+      ? tubeBelow
+      : y >= tubeTopBase
+        ? profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
+        : tubeBelow
     let cavity = tube
-    if (withChamber) {
+    if (nearMainChamber) {
       let chamber: number
       if (y >= chamberFloorTop) {
         const ey = (y - chamberFloorTop) * invChamberH
@@ -963,42 +1288,65 @@ export function rockFieldColumn(
       } else chamber = chamberBelow
       cavity = smoothMin(tube, chamber, 3)
     }
-    if (branchCount > 0) {
-      const bTube0 = y >= tubeTopBase
-        ? (Math.pow(bEa0 + Math.pow((y - tubeTopBase) * bInvH0, 2.2), 1 / 2.2) - 1) * bTubeScale0
-        : bTubeBelow0
-      const bPocket0 = y >= chamberFloorTop
-        ? (Math.sqrt(bPNorm20 + ((y - chamberFloorTop) * bInvPH0) ** 2) - 1) * bPScale0
-        : bPBelow0
-      cavity = smoothMin(cavity, smoothMin(bTube0, bPocket0, 2.2), 2.4)
-      if (branchCount > 1) {
-        const bTube1 = y >= tubeTopBase
-          ? (Math.pow(bEa1 + Math.pow((y - tubeTopBase) * bInvH1, 2.2), 1 / 2.2) - 1) * bTubeScale1
-          : bTubeBelow1
-        const bPocket1 = y >= chamberFloorTop
-          ? (Math.sqrt(bPNorm21 + ((y - chamberFloorTop) * bInvPH1) ** 2) - 1) * bPScale1
-          : bPBelow1
-        cavity = smoothMin(cavity, smoothMin(bTube1, bPocket1, 2.2), 2.4)
+    for (let bi = 0; bi < nBr; bi++) {
+      const tb = colBrTubeBelow[bi]
+      const pb = colBrPBelow[bi]
+      const cut = cavity + 2.4
+      if (tb >= cut && pb >= cut) continue
+      let bMin = 1e6
+      if (tb < cut) {
+        const yOff = y - tubeTopBase
+        if (yOff <= 0) bMin = tb
+        else {
+          const vn = yOff * colBrInvH[bi]
+          if ((vn - 1) * colBrTubeScale[bi] < cut) {
+            bMin = (Math.pow(colBrEa[bi] + Math.pow(vn, 2.2), 1 / 2.2) - 1) * colBrTubeScale[bi]
+          }
+        }
       }
-      for (let bi = 2; bi < branchCount; bi++) {
-        const b = branches![bi]
-        const bds = s - b.startS, bdt = t - b.startT
-        const u = bds * b.dirS + bdt * b.dirT
-        const v = -bds * b.dirT + bdt * b.dirS
-        const uc = u < 0 ? 0 : u > b.length ? b.length : u
-        const acrossB = Math.hypot(u - uc, v)
-        const bTubeH = b.height - FLOOR_LIFT
-        const bTubeScale = Math.min(b.halfWidth, b.height)
-        const bTube = y >= tubeTopBase
-          ? (Math.pow(Math.pow(acrossB / b.halfWidth, 2.2) + Math.pow((y - tubeTopBase) / bTubeH, 2.2), 1 / 2.2) - 1) * bTubeScale
-          : acrossB - b.halfWidth
-        const pr = Math.hypot(u - b.length, v)
-        const pn = pr / b.pocketRadius
-        const bPocket = y >= chamberFloorTop
-          ? (Math.sqrt(pn * pn + ((y - chamberFloorTop) / b.pocketHeight) ** 2) - 1) * Math.min(b.pocketRadius, b.pocketHeight)
-          : pr - b.pocketRadius
-        cavity = smoothMin(cavity, smoothMin(bTube, bPocket, 2.2), 2.4)
+      if (pb < cut) {
+        const yOff = y - chamberFloorTop
+        let bPocket: number
+        if (yOff <= 0) bPocket = pb
+        else {
+          const vn = yOff * colBrInvPH[bi]
+          bPocket = (vn - 1) * colBrPScale[bi] < cut
+            ? (Math.sqrt(colBrPNorm2[bi] + vn * vn) - 1) * colBrPScale[bi]
+            : 1e6
+        }
+        bMin = bMin < 1e5 ? smoothMin(bMin, bPocket, 2.2) : bPocket
       }
+      if (bMin < cut) cavity = smoothMin(cavity, bMin, 2.4)
+    }
+    for (let li = 0; li < nLp; li++) {
+      const lb = colLpBelow[li]
+      const cut = cavity + 2.4
+      if (lb >= cut) continue
+      const yOff = y - tubeTopBase
+      let lTube: number
+      if (yOff <= 0) lTube = lb
+      else {
+        const vn = yOff * colLpInvH[li]
+        if ((vn - 1) * colLpScale[li] >= cut) continue
+        lTube = (Math.pow(colLpEa[li] + Math.pow(vn, 2.2), 1 / 2.2) - 1) * colLpScale[li]
+      }
+      if (lTube < cut) cavity = smoothMin(cavity, lTube, 2.4)
+    }
+    for (let ci = 0; ci < nCh; ci++) {
+      const cb = colChBelow[ci]
+      const cut = cavity + 2.8
+      if (cb >= cut) continue
+      const chSdf = y >= chamberFloorTop
+        ? (Math.sqrt(colChP2[ci] + ((y - chamberFloorTop) * colChInvH[ci]) ** 2) - 1) * colChScale[ci]
+        : cb
+      if (chSdf < cut) cavity = smoothMin(cavity, chSdf, 2.8)
+    }
+    for (let si = 0; si < nSk; si++) {
+      const rimY = colSkRimY[si]
+      const frac = y <= skyCapY ? 0 : y >= rimY ? 1 : (y - skyCapY) / colSkSpan[si]
+      const effR = colSkRadius[si] * (1 + 0.24 * frac * frac)
+      const chimney = smoothMax(colSkR[si] - effR, skyCapY - y, 1.5)
+      cavity = smoothMin(cavity, chimney, 2.0)
     }
     const under = tubeBase - y
     if (under > cavity) cavity = under
@@ -1023,6 +1371,14 @@ export function rockFieldColumn(
       pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
       const flare = (2 * pu - 1) * (2 * pu - 1)
       const pillar = 1.7 + 2.4 * flare * flare + 0.5 * noise3(s20, y * 0.16, t20, c.seed + 547) - prB
+      cavity = smoothMax(cavity, pillar, 2)
+    }
+    for (let ci = 0; ci < nCh; ci++) {
+      if (!colChHasPil[ci]) continue
+      let pu = (y - floor) * colChInvH[ci]
+      pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+      const flare = (2 * pu - 1) * (2 * pu - 1)
+      const pillar = colChPilR[ci] + 1.8 * flare * flare + 0.45 * noise3(s20, y * 0.16, t20, colChPilSeed[ci]) - colChPilPr[ci]
       cavity = smoothMax(cavity, pillar, 2)
     }
     let body = hill

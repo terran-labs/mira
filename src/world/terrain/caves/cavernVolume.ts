@@ -195,7 +195,7 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   const tailT = centreline(c, endS)
   let t0 = Math.min(0, c.bend, tailT) - reachT, t1 = Math.max(0, c.bend, tailT) + reachT
   let maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
-  for (const b of c.branches ?? []) {
+  const expandBranch = (b: { startS: number; startT: number; dirS: number; dirT: number; length: number; halfWidth: number; height: number; pocketRadius: number; pocketHeight: number }) => {
     const eS = b.startS + b.dirS * b.length
     const eT = b.startT + b.dirT * b.length
     const padS = b.pocketRadius + VOLUME_MARGIN
@@ -210,6 +210,27 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     if (eT + padT > t1) t1 = eT + padT
     if (b.height > maxCavityH) maxCavityH = b.height
     if (b.pocketHeight > maxCavityH) maxCavityH = b.pocketHeight
+  }
+  for (const b of c.branches ?? []) expandBranch(b)
+  for (const b of c.subBranches ?? []) expandBranch(b)
+  for (const loop of c.loops ?? []) {
+    const pad = loop.halfWidth + VOLUME_MARGIN
+    for (const p of loop.points) {
+      if (p.s - pad < s0) s0 = p.s - pad
+      if (p.s + pad > s1) s1 = p.s + pad
+      if (p.t - pad < t0) t0 = p.t - pad
+      if (p.t + pad > t1) t1 = p.t + pad
+    }
+    if (loop.height > maxCavityH) maxCavityH = loop.height
+  }
+  for (const ch of c.chambers ?? []) {
+    const padS = ch.radiusLong + VOLUME_MARGIN
+    const padT = ch.radiusWide + VOLUME_MARGIN
+    if (ch.s - padS < s0) s0 = ch.s - padS
+    if (ch.s + padS > s1) s1 = ch.s + padS
+    if (ch.t - padT < t0) t0 = ch.t - padT
+    if (ch.t + padT > t1) t1 = ch.t + padT
+    if (ch.height > maxCavityH) maxCavityH = ch.height
   }
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
@@ -235,7 +256,9 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     }
   }
   const cellsX = gNx - 1, cellsZ = gNz - 1
-  const portalBandY = maxFloorY + maxCavityH + 8
+  // Only cells dipping near the tunnel portal crown need extra cliff-lip headroom; tall deep
+  // interior cathedral vaults sit well inside the mountain and must not inflate yTop everywhere.
+  const portalBandY = maxFloorY + c.tunnelHeight + 8
   const maxYTop = baseYTop + (c.through ? 44 : 26)
   // Expand the meshed volume box to enclose every hillside patch cell where the carved cavity or
   // portal collar actually breaks the uncarved surface (minPv < 2.5, rising above the floor and
@@ -264,6 +287,7 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     }
   }
   const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
+  const skylights = c.skylights
   let yTop = baseYTop
   {
     // On sheer mountain/volcano cliffs, a single 4 m cell straddling the portal lip can jump
@@ -288,6 +312,14 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
       }
     }
   }
+  const nonSkyYTopLim = yTop - 1
+  if (skylights && skylights.length > 0) {
+    const skyMaxY = Math.max(yTop, baseYTop + 34)
+    for (let si = 0; si < skylights.length; si++) {
+      const needY = skylights[si].rimY + 4
+      if (needY > yTop) yTop = needY < skyMaxY ? needY : skyMaxY
+    }
+  }
   /** 1 where a grid cell of the hill's surface is drawn. */
   const covered = new Uint8Array(cellsX * cellsZ)
   const limit = CAVERN_REACH - 2
@@ -306,7 +338,21 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
       const top = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
       // Only near the cavity's outline, where the tunnel and its collar can break the surface.
       const near = Math.min(pva, pvb, pvc, pvd) < BREACH_REACH
-      if (inside && near && top < yTopLim) continue
+      if (inside && near && top < nonSkyYTopLim) continue
+      // Hand cells surrounding any skylight chimney opening to the meshed skin so the flat hill
+      // grid never caps over a skylight vent (#805).
+      if (inside && skylights && skylights.length > 0 && top < yTopLim) {
+        let nearSky = false
+        const cellS = (ps[a] + ps[b] + ps[c0] + ps[d0]) * 0.25
+        const cellT = (pt[a] + pt[b] + pt[c0] + pt[d0]) * 0.25
+        for (let si = 0; si < skylights.length; si++) {
+          const sk = skylights[si]
+          const cutR = sk.radius * 1.45 + 5.5
+          const ds = cellS - sk.s, dt = cellT - sk.t
+          if (ds * ds + dt * dt < cutR * cutR) { nearSky = true; break }
+        }
+        if (nearSky) continue
+      }
       covered[iz * cellsX + ix] = 1
     }
   }
@@ -500,7 +546,9 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           toWorld(c, s, t, world)
           const original = heightBefore(world.x, world.z)
           const ground = fieldGround(s, t, original)
-          const hillSkin = rockField(c, s, t, y, ground, sample).skin
+          // Deep underground interior vertices (`ground - y > 4.5`) always have `cavity - hill < 0.4`
+          // so `rockField(...).skin` is identically 0; skip full SDF evaluation on ~90% of vertices.
+          const hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
           const distIn = c.through && c.exitPortal !== undefined
             ? Math.min(s - c.portal, c.exitPortal - s)
             : s - c.portal
@@ -585,7 +633,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
           const depth = c.shelter ? smoothstep(-2, Math.max(4, (c.length - c.portal) * 0.6), distIn) : smoothstep(-3, 16, distIn)
           const darkest = c.shelter ? 0.8 : 0.62
-          vOcc[v] = onFloor ? 1 - darkest * depth : 1 - darkest * depth * (1 - skin)
+          let occ = onFloor ? 1 - darkest * depth : 1 - darkest * depth * (1 - skin)
           // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
           // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
           // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
@@ -594,7 +642,27 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
           // Keep mouth-sky tinting focused on the recessed portal throat and inner lip rather
           // than staining the sunlit exterior hillside collar (#644, #662, #705).
-          vMouth[v] = smoothstep(-4.5, 0.5, distIn) * (1 - smoothstep(0.15, 0.7, skin32))
+          let mouthVal = smoothstep(-4.5, 0.5, distIn) * (1 - smoothstep(0.15, 0.7, skin32))
+          const skyList = c.skylights
+          if (skyList && skyList.length > 0 && skin32 < 0.999) {
+            let skyGlow = 0
+            for (let si = 0; si < skyList.length; si++) {
+              const sk = skyList[si]
+              const sr = Math.hypot(s - sk.s, t - sk.t)
+              if (sr >= sk.radius * 2.6) continue
+              const shaftReach = 1 - smoothstep(sk.radius * 0.9, sk.radius * 2.5, sr)
+              const heightReach = smoothstep(floorY - 0.5, Math.min(sk.rimY, floorY + 12), y)
+              const glow = shaftReach * (0.45 + 0.55 * heightReach)
+              if (glow > skyGlow) skyGlow = glow
+            }
+            if (skyGlow > 0) {
+              occ = occ + (1 - occ) * skyGlow * 0.85
+              const skyMouth = skyGlow * (1 - smoothstep(0.15, 0.7, skin32))
+              if (skyMouth > mouthVal) mouthVal = skyMouth
+            }
+          }
+          vOcc[v] = occ
+          vMouth[v] = mouthVal
           if (volcanicGlow > 0 && skin < 0.5) {
             const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
             if (depthFactor > 0.001) {
