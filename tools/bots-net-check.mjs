@@ -104,7 +104,7 @@ try {
 
   // 3. The match. Choose Tag explicitly; rooms start in Explore.
   await a.evaluate(() => window.mira.params.set('game.mode', 0))
-  await a.waitForFunction(() => window.miraNet.game.mode === 0)
+  await a.waitForFunction(() => window.miraNet.game.mode === 0 && window.mira.bots.match?.mode === 'tag', null, { timeout: 10000 })
   const tag1 = { host: await matchOf(a), guest: await matchOf(b), it: await a.evaluate(() => window.miraNet.game.it) }
   check('3. tag: the host\'s bots are told which vehicle is "it"; the guest\'s are told nothing', tag1.host?.mode === 'tag' && tag1.host.it === (tag1.it === idA ? 'the host player' : tag1.host.it) && tag1.host.it !== null && tag1.guest === null, tag1)
   // Exercise a real contact, including fresh replicated positions and the room cooldown.
