@@ -27,6 +27,7 @@ import {
 import { isSeaCavern, isSubmergedCavern } from '../world/terrain/caves/seaCaveLayout'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
+import { clampAudioHz } from './nyquist'
 import type { AudioTerrain } from './WorldAudio'
 
 export interface AcousticPoint {
@@ -130,6 +131,20 @@ export function cavernAcousticsAt(
       }
     }
 
+    // Rear descending chamber extension (#748, #805) can open into a deeper cathedral vault.
+    let descentBack = -Infinity
+    const descent = c.descent
+    if (descent) {
+      descentBack = descent.levelS + Math.max(c.chamberLong, c.tunnelHalf * 2)
+      if (descent.cathedral && s >= descent.startS - 4) {
+        const dSpan = Math.max(8, descent.levelS - descent.startS)
+        const dProx = smoothstep(descent.startS - 4, descent.startS + dSpan * 0.6, s)
+        const dCrown = floor + Math.max(c.chamberHeight, c.tunnelHeight + 6)
+        if (dCrown > crown) crown = dCrown
+        if (dProx > chamberProx) chamberProx = dProx
+      }
+    }
+
     let roofLimit = crown + 2.5
     if (c.ground && c.ground.heights.length > 0 && cell > 0 && size > 0) {
       const hillRoof = groundBefore(c, cell, half, cx, cz)
@@ -153,7 +168,11 @@ export function cavernAcousticsAt(
       axialFactor = entryRamp < exitRamp ? entryRamp : exitRamp
     } else {
       const entryRamp = smoothstep(c.portal - 5, c.portal + 18, s)
-      const backEnd = Math.max(withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4, branchEnd + 4)
+      const backEnd = Math.max(
+        withChamber ? chamberCentreS(c) + c.chamberLong + 4 : c.length + 4,
+        branchEnd + 4,
+        descentBack + 4,
+      )
       const backClamp = smoothstep(backEnd + 4, backEnd - 2, s)
       axialFactor = entryRamp * backClamp
     }
@@ -161,14 +180,16 @@ export function cavernAcousticsAt(
     const enclosure = clampUnit(planFactor * roofFactor * axialFactor)
     if (enclosure <= out.enclosure) continue
 
+    const localClearance = Math.max(0, crown - floor)
+    const vaultHeightBoost = smoothstep(9, 20, localClearance)
     let scale: number
-    if (c.archetype === 'tight-tunnel' || !withChamber) {
-      const area = c.tunnelHalf * c.tunnelHeight
+    if ((c.archetype === 'tight-tunnel' || !withChamber) && !descent?.cathedral) {
+      const area = c.tunnelHalf * Math.max(c.tunnelHeight, localClearance)
       scale = Math.max(0.14, Math.min(0.32, 0.14 + (area - 24) / 220))
-    } else if (c.archetype === 'grand-cathedral' || c.chamberHeight >= 14) {
-      scale = 0.48 + 0.50 * chamberProx
+    } else if (c.archetype === 'grand-cathedral' || c.chamberHeight >= 14 || descent?.cathedral) {
+      scale = 0.48 + 0.44 * chamberProx + 0.08 * vaultHeightBoost
     } else {
-      scale = 0.34 + 0.36 * chamberProx
+      scale = 0.34 + 0.36 * chamberProx + 0.14 * vaultHeightBoost
     }
 
     out.enclosure = enclosure
@@ -319,18 +340,29 @@ export function seaCaveEnclosureAt(
   return clampUnit(best)
 }
 
+interface ActiveDrip {
+  osc: OscillatorNode
+  nodes: AudioNode[]
+}
+
+const MAX_ACTIVE_DRIPS = 2
+
 /**
- * 100% procedural stereo cavern reverb send + subterranean rock-air/crystal floor.
+ * 100% procedural stereo cavern reverb send + subterranean rock-air, water-drip, and crystal floor.
  *
  * Uses two fixed-delay stereo early-reflection/feedback loops (tight bore slapback at 29/41 ms
- * and cathedral vault at 79/113 ms) crossfaded by gain, avoiding any delay-time zipper noise.
- * Both wet reverb and subterranean ambience detach completely via `IdlePlug` when outdoors.
+ * and cathedral vault at 79/113 ms) crossfaded by gain, with feedback and lowpass damping scaled
+ * smoothly by chamber scale so tight bores snap dry while tall cathedrals bloom without pitch
+ * warble or self-oscillation. Both wet reverb and subterranean ambience detach completely via
+ * `IdlePlug` when outdoors.
  */
 export class CavernAcoustics {
   /** Send input bus for vehicle engines, tyres, impacts, and remote vehicles. */
   readonly input: GainNode
+  private readonly context: BaseAudioContext
   private readonly nodes: AudioNode[] = []
   private readonly sources: AudioScheduledSourceNode[] = []
+  private readonly activeDrips = new Set<ActiveDrip>()
   private readonly sendGate: GainNode
   private readonly preHighpass: BiquadFilterNode
   private readonly tightFeed: GainNode
@@ -339,6 +371,9 @@ export class CavernAcoustics {
   private readonly tightDampR: BiquadFilterNode
   private readonly cathDampL: BiquadFilterNode
   private readonly cathDampR: BiquadFilterNode
+  private readonly cathFbL: GainNode
+  private readonly cathFbR: GainNode
+  private readonly dripWetTap: GainNode
   private readonly wetOut: GainNode
   private readonly wetPlug: IdlePlug
   private readonly airFilter: BiquadFilterNode
@@ -351,11 +386,19 @@ export class CavernAcoustics {
   private lastScale = NaN
   private lastAir = NaN
   private lastCrystal = NaN
+  private dripState = 0x51a7c3d1
+  private nextDripAt = NaN
   /** Last applied wet reverb send level [0..1] for live diagnostics and tests. */
   reverbWet = 0
+  /** Last applied cathedral feedback gain [0.44..0.72] for live diagnostics and tests. */
+  cathFeedback = 0.56
+  /** Count of procedural subterranean water drips synthesized during this session. */
+  dripCount = 0
 
   constructor(context: BaseAudioContext, output: AudioNode, noise: AudioBuffer) {
+    this.context = context
     const own = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
+    const hz = (freq: number, min = 20): number => clampAudioHz(context, freq, min)
 
     this.input = own(context.createGain())
     this.input.gain.value = 1
@@ -366,7 +409,7 @@ export class CavernAcoustics {
     // High-pass prevents sub-bass engine rumble from muddying cave reflections.
     this.preHighpass = own(context.createBiquadFilter())
     this.preHighpass.type = 'highpass'
-    this.preHighpass.frequency.value = 125
+    this.preHighpass.frequency.value = hz(125)
     this.preHighpass.Q.value = 0.7
 
     this.input.connect(this.sendGate).connect(this.preHighpass)
@@ -401,8 +444,8 @@ export class CavernAcoustics {
     tightDelayR.delayTime.value = 0.041
     this.tightDampL = own(context.createBiquadFilter())
     this.tightDampR = own(context.createBiquadFilter())
-    this.tightDampL.type = 'lowpass'; this.tightDampL.frequency.value = 2200; this.tightDampL.Q.value = 0.5
-    this.tightDampR.type = 'lowpass'; this.tightDampR.frequency.value = 2050; this.tightDampR.Q.value = 0.5
+    this.tightDampL.type = 'lowpass'; this.tightDampL.frequency.value = hz(2200); this.tightDampL.Q.value = 0.5
+    this.tightDampR.type = 'lowpass'; this.tightDampR.frequency.value = hz(2050); this.tightDampR.Q.value = 0.5
     const tightFbL = own(context.createGain()); tightFbL.gain.value = 0.36
     const tightFbR = own(context.createGain()); tightFbR.gain.value = 0.36
     this.tightFeed.connect(tightDelayL).connect(this.tightDampL)
@@ -411,7 +454,7 @@ export class CavernAcoustics {
     this.tightDampR.connect(tightFbR).connect(tightDelayL)
     connectStereo(this.tightDampL, this.tightDampR)
 
-    // Branch B: Grand vaulted cathedral resonance (79 ms L / 113 ms R, cross-fed, lush tail).
+    // Branch B: Grand vaulted cathedral resonance (79 ms L / 113 ms R, cross-fed, height-scaled tail).
     this.cathFeed = own(context.createGain())
     this.cathFeed.gain.value = 0
     this.preHighpass.connect(this.cathFeed)
@@ -422,27 +465,33 @@ export class CavernAcoustics {
     cathDelayR.delayTime.value = 0.113
     this.cathDampL = own(context.createBiquadFilter())
     this.cathDampR = own(context.createBiquadFilter())
-    this.cathDampL.type = 'lowpass'; this.cathDampL.frequency.value = 3100; this.cathDampL.Q.value = 0.5
-    this.cathDampR.type = 'lowpass'; this.cathDampR.frequency.value = 2900; this.cathDampR.Q.value = 0.5
-    const cathFbL = own(context.createGain()); cathFbL.gain.value = 0.64
-    const cathFbR = own(context.createGain()); cathFbR.gain.value = 0.64
+    this.cathDampL.type = 'lowpass'; this.cathDampL.frequency.value = hz(3100); this.cathDampL.Q.value = 0.5
+    this.cathDampR.type = 'lowpass'; this.cathDampR.frequency.value = hz(2900); this.cathDampR.Q.value = 0.5
+    this.cathFbL = own(context.createGain()); this.cathFbL.gain.value = 0.56
+    this.cathFbR = own(context.createGain()); this.cathFbR.gain.value = 0.56
     this.cathFeed.connect(cathDelayL).connect(this.cathDampL)
     this.cathFeed.connect(cathDelayR).connect(this.cathDampR)
-    this.cathDampL.connect(cathFbL).connect(cathDelayR)
-    this.cathDampR.connect(cathFbR).connect(cathDelayL)
+    this.cathDampL.connect(this.cathFbL).connect(cathDelayR)
+    this.cathDampR.connect(this.cathFbR).connect(cathDelayL)
     connectStereo(this.cathDampL, this.cathDampR)
 
-    // Subterranean rock-air & crystal resonance floor (disconnected outdoors via floorPlug).
+    // Subterranean rock-air, water-drip, and crystal resonance floor (disconnected outdoors via floorPlug).
     this.floorOut = own(context.createGain())
     this.floorOut.gain.value = 1
     this.floorPlug = new IdlePlug(this.floorOut, output, 1.4)
+
+    // Gentle drip reverb send into the cathedral delay line so droplets echo down the vault.
+    this.dripWetTap = own(context.createGain())
+    this.dripWetTap.gain.value = 0.45
+    this.dripWetTap.connect(cathDelayL)
+    this.dripWetTap.connect(cathDelayR)
 
     const airSource = own(context.createBufferSource())
     airSource.buffer = noise
     airSource.loop = true
     this.airFilter = own(context.createBiquadFilter())
     this.airFilter.type = 'bandpass'
-    this.airFilter.frequency.value = 108
+    this.airFilter.frequency.value = hz(108)
     this.airFilter.Q.value = 2.4
     this.airGain = own(context.createGain())
     this.airGain.gain.value = 0
@@ -450,10 +499,10 @@ export class CavernAcoustics {
 
     const cryOscA = own(context.createOscillator())
     const cryOscB = own(context.createOscillator())
-    cryOscA.type = 'sine'; cryOscA.frequency.value = 432
-    cryOscB.type = 'sine'; cryOscB.frequency.value = 648
+    cryOscA.type = 'sine'; cryOscA.frequency.value = hz(432)
+    cryOscB.type = 'sine'; cryOscB.frequency.value = hz(648)
     const cryFilter = own(context.createBiquadFilter())
-    cryFilter.type = 'lowpass'; cryFilter.frequency.value = 1400; cryFilter.Q.value = 0.7
+    cryFilter.type = 'lowpass'; cryFilter.frequency.value = hz(1400); cryFilter.Q.value = 0.7
     this.crystalGain = own(context.createGain())
     this.crystalGain.gain.value = 0
     cryOscA.connect(cryFilter)
@@ -477,7 +526,65 @@ export class CavernAcoustics {
   }
 
   get nodeCount(): number {
-    return this.disposed ? 0 : this.nodes.length
+    if (this.disposed) return 0
+    let transient = 0
+    this.activeDrips.forEach((d) => { transient += d.nodes.length })
+    return this.nodes.length + transient
+  }
+
+  private nextRand(): number {
+    this.dripState = (Math.imul(this.dripState, 1664525) + 1013904223) >>> 0
+    return this.dripState / 4294967296
+  }
+
+  private spawnDrip(enc: number, sc: number, wv: number, now: number): void {
+    if (this.disposed || this.activeDrips.size >= MAX_ACTIVE_DRIPS) return
+    const dripNodes: AudioNode[] = []
+    const osc = this.context.createOscillator()
+    dripNodes.push(osc)
+    const env = this.context.createGain()
+    dripNodes.push(env)
+
+    // Minnaert droplet chirp: short resonant sine pitch rise (950..1850 Hz -> +48%) over 42..65 ms.
+    const rFreq = this.nextRand()
+    const rDur = this.nextRand()
+    const rPan = this.nextRand()
+    const baseHz = clampAudioHz(this.context, 950 + rFreq * 900 - sc * 180, 120)
+    const topHz = clampAudioHz(this.context, baseHz * 1.48, 120)
+    const dur = 0.042 + rDur * 0.023
+    const peak = Math.min(0.06, enc * wv * (0.016 + 0.014 * sc))
+
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(baseHz, now)
+    osc.frequency.exponentialRampToValueAtTime(Math.max(baseHz, topHz), now + dur)
+
+    env.gain.setValueAtTime(0.0001, now)
+    env.gain.linearRampToValueAtTime(Math.max(0.0002, peak), now + 0.003)
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur)
+
+    let tail: AudioNode = env
+    if (typeof this.context.createStereoPanner === 'function') {
+      const panner = this.context.createStereoPanner()
+      panner.pan.value = (rPan * 2 - 1) * 0.85
+      dripNodes.push(panner)
+      env.connect(panner)
+      tail = panner
+    }
+    osc.connect(env)
+    tail.connect(this.floorOut)
+    env.connect(this.dripWetTap)
+
+    const entry: ActiveDrip = { osc, nodes: dripNodes }
+    this.activeDrips.add(entry)
+    osc.onended = () => {
+      if (!this.activeDrips.delete(entry)) return
+      for (let i = 0; i < entry.nodes.length; i++) {
+        try { entry.nodes[i].disconnect() } catch { /* already disconnected */ }
+      }
+    }
+    osc.start(now)
+    osc.stop(now + dur + 0.008)
+    this.dripCount++
   }
 
   update(
@@ -489,6 +596,7 @@ export class CavernAcoustics {
     now: number,
   ): number {
     if (this.disposed) return 0
+    const safeNow = Number.isFinite(now) && now >= 0 ? now : 0
     const enc = enabled ? unit(enclosure) : 0
     const sc = clampUnit(scale)
     const cry = enabled ? clampUnit(hasCrystals) : 0
@@ -509,31 +617,52 @@ export class CavernAcoustics {
     const airChanged = !(dA <= 1e-5 && dA >= -1e-5)
     const cryChanged = !(dC <= 1e-5 && dC >= -1e-5)
 
-    this.wetPlug.step(wet, now)
-    this.floorPlug.step(airTarget + crystalTarget, now)
+    this.wetPlug.step(wet, safeNow)
+    this.floorPlug.step(airTarget + crystalTarget, safeNow)
+
+    // Schedule occasional procedural water drips strictly when sheltered inside a cavern.
+    if (enc > 0.25 && wv > 0.001) {
+      const interval = Math.max(1.8, 5.2 - sc * 2.2)
+      if (!Number.isFinite(this.nextDripAt) || this.nextDripAt < safeNow - 10) {
+        this.nextDripAt = safeNow + 1.4 + this.nextRand() * interval
+      } else if (safeNow >= this.nextDripAt) {
+        this.spawnDrip(enc, sc, wv, safeNow)
+        this.nextDripAt = safeNow + 1.8 + this.nextRand() * interval
+      }
+    } else {
+      this.nextDripAt = NaN
+    }
 
     if (!wetChanged && !scaleChanged && !airChanged && !cryChanged) return wet
 
     if (wetChanged) {
       this.lastWet = wet
-      this.sendGate.gain.setTargetAtTime(wet > 0 ? 1 : 0, now, 0.08)
-      this.wetOut.gain.setTargetAtTime(wet, now, 0.14)
+      this.sendGate.gain.setTargetAtTime(wet > 0 ? 1 : 0, safeNow, 0.08)
+      this.wetOut.gain.setTargetAtTime(wet, safeNow, 0.14)
     }
     if (scaleChanged || wetChanged) {
       this.lastScale = sc
       const tightMix = wet > 0 ? 1 - sc * 0.72 : 0
       const cathMix = wet > 0 ? 0.22 + sc * 0.78 : 0
-      this.tightFeed.gain.setTargetAtTime(tightMix, now, 0.16)
-      this.cathFeed.gain.setTargetAtTime(cathMix, now, 0.16)
-      this.airFilter.frequency.setTargetAtTime(126 - sc * 34, now, 0.25)
+      const cathFb = 0.44 + sc * 0.28
+      this.cathFeedback = cathFb
+      this.tightFeed.gain.setTargetAtTime(tightMix, safeNow, 0.16)
+      this.cathFeed.gain.setTargetAtTime(cathMix, safeNow, 0.16)
+      this.cathFbL.gain.setTargetAtTime(cathFb, safeNow, 0.22)
+      this.cathFbR.gain.setTargetAtTime(cathFb, safeNow, 0.22)
+      this.tightDampL.frequency.setTargetAtTime(clampAudioHz(this.context, 1950 + sc * 500, 120), safeNow, 0.22)
+      this.tightDampR.frequency.setTargetAtTime(clampAudioHz(this.context, 1820 + sc * 480, 120), safeNow, 0.22)
+      this.cathDampL.frequency.setTargetAtTime(clampAudioHz(this.context, 2400 + sc * 1100, 120), safeNow, 0.22)
+      this.cathDampR.frequency.setTargetAtTime(clampAudioHz(this.context, 2220 + sc * 1050, 120), safeNow, 0.22)
+      this.airFilter.frequency.setTargetAtTime(clampAudioHz(this.context, 126 - sc * 40, 20), safeNow, 0.25)
     }
     if (airChanged) {
       this.lastAir = airTarget
-      this.airGain.gain.setTargetAtTime(airTarget, now, 0.3)
+      this.airGain.gain.setTargetAtTime(airTarget, safeNow, 0.3)
     }
     if (cryChanged) {
       this.lastCrystal = crystalTarget
-      this.crystalGain.gain.setTargetAtTime(crystalTarget, now, 0.45)
+      this.crystalGain.gain.setTargetAtTime(crystalTarget, safeNow, 0.45)
     }
     return wet
   }
@@ -542,6 +671,15 @@ export class CavernAcoustics {
     if (this.disposed) return
     this.disposed = true
     this.reverbWet = 0
+    this.nextDripAt = NaN
+    this.activeDrips.forEach((entry) => {
+      entry.osc.onended = null
+      try { entry.osc.stop() } catch { /* already stopped */ }
+      for (let i = 0; i < entry.nodes.length; i++) {
+        try { entry.nodes[i].disconnect() } catch { /* already disconnected */ }
+      }
+    })
+    this.activeDrips.clear()
     for (let i = 0; i < this.sources.length; i++) {
       try { this.sources[i].stop() } catch { /* already stopped */ }
     }
