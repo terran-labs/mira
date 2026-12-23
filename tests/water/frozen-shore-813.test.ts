@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { Clipmap } from '../../src/world/water/clipmap'
+import { buildStillSurface } from '../../src/world/water/surface'
 import { bakeIceShore, SHORE_REACH } from '../../src/world/terrain/iceShore'
 import { createSeaIceMaterial } from '../../src/world/terrain/seaIce'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -29,6 +30,22 @@ describe('frozen shores', () => {
     expect(p.array).toEqual(original)
     expect(g.index!.array).toEqual(indices)
     g.dispose()
+  })
+
+  it('reaches past the narrow coastal band on broad lakes without burying the open centre', () => {
+    const sampler = ground((x, z) => Math.hypot(x, z) - 26)
+    const lake = buildStillSurface(sampler, 0, 0, 0, 30, 1)
+    try {
+      bakeIceShore(lake, sampler)
+      const a = lake.getAttribute('iceShore')
+      const p = lake.getAttribute('position')
+      const fringe = Array.from({ length: p.count }, (_, i) => i)
+        .find(i => p.getX(i) === 16 && p.getZ(i) === 0)!
+      expect(a.getX(0)).toBe(1)
+      expect(a.getX(fringe)).toBeGreaterThan(0)
+      expect(a.getX(fringe)).toBeLessThan(1)
+      expect(a.getX(p.count - 1)).toBeLessThan(0)
+    } finally { lake.dispose() }
   })
 
   it('keeps the frozen coast fixed across a sea grid snap and refreshes a changed sea level', () => {

@@ -220,9 +220,18 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       if (!mobile) If(near.greaterThan(0), () => {
         fleck.addAssign(fastNoise3(vec3(q.mul(5.3), 31.7)).mul(near).mul(0.38))
       })
-      const width = shore.y.mul(3.3).add(gust.mul(5.2)).add(fleck.mul(1.7)).add(1.3).clamp(0.25, 5.8).toVar()
-      const powder = float(1).sub(smoothstep(width.mul(0.23), width, d)).mul(shore.y.mul(0.7).add(0.3))
-      const frostWidth = gust.mul(2.3).add(fleck).add(1.45).clamp(0.32, 3.4)
+      // Long wind streaks survive the loss of near grain in the orbit view.
+      // Break the edge over tens of metres, independently of the bank slope.
+      const tongue = float(0).toVar()
+      If(isClipmap.lessThan(0.5), () => {
+        const drift = fastNoise3(vec3(u.mul(0.043), v.mul(0.118), 68.7))
+        tongue.assign(smoothstep(-0.32, 0.38, drift.add(shore.y.mul(0.26))))
+      })
+      const width = shore.y.mul(3.3).add(gust.mul(5.2)).add(fleck.mul(1.7)).add(1.3)
+        .add(tongue.mul(3)).clamp(0.25, 5.8).toVar()
+      const cover = shore.y.mul(0.7).add(0.3).max(tongue)
+      const powder = float(1).sub(smoothstep(width.mul(0.23), width, d)).mul(cover)
+      const frostWidth = gust.mul(2.3).add(fleck).add(1.45).add(tongue.mul(2.3)).clamp(0.32, 4.9)
       const frost = float(1).sub(smoothstep(0.08, frostWidth, d))
       const contact = float(1).sub(smoothstep(0.06, 0.62, d))
       out.assign(vec3(frost, powder.max(contact), fleck.mul(float(1).sub(contact))).mul(strength))
@@ -230,7 +239,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     return out
   })().toVar()
   const burial = margin.x.max(margin.y).toVar()
-  const cracks = cracksAndGrain.x.mul(float(1).sub(burial))
+  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2())
   const iceSurface = (Fn((_: unknown[], builder: THREE.NodeBuilder) => {
     if (useShaderF16(builder)) {
       enableF16(builder)

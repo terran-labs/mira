@@ -2951,7 +2951,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   material.colorNode = buildColour()
   // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
-  material.aoNode = skipInNormalsPrePass(bakedAo, float(1))
+  const groundAo = skipInNormalsPrePass(bakedAo, float(1))
+  material.aoNode = groundAo
   // Snow takes light a little past the terminator and glows where the sun skims it (issue 430).
   // Compile the custom subsurface lighting model ONLY on snow worlds (Alpine, Ice) on Desktop
   // or Mobile Cinematic/Ultra; snowless worlds and Mobile <= High keep standard PhysicalLightingModel
@@ -3526,7 +3527,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
-    material.aoNode = skipInNormalsPrePass(bakedAo, float(1))
+    // Restore the original graph only when leaving a glazed variant.
+    if (material.aoNode !== groundAo) material.aoNode = groundAo
     if (!banks || !biomeLava) {
       if ((biomeAlpine || biomeGlacial) && !biomeLava) {
         const snow = biomeGlacial ? float(1) : curZoneSnow ? max(base.snow, curZoneSnow.x) : base.snow
@@ -3537,11 +3539,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const delta = p.xz.sub(frozenBasin.xy).toVar()
             delta.subAssign(round(delta.mul(uInvWorldSize)).mul(uWorldSize))
             const outside = length(delta).sub(frozenBasin.z).max(0)
-            h.assign(min(h, p.y.sub(frozenBasin.w).abs().add(outside)))
+            const spread = smoothstep(16, 55, frozenBasin.z).mul(1.5).add(1)
+            h.assign(min(h, p.y.sub(frozenBasin.w).abs().div(spread).add(outside)))
           })
           const reach = float(0.12).add(length(surfaceNormal.xz).mul(1.12)).add(mid.mul(0.16)).max(0.08)
           return float(1).sub(smoothstep(0, reach, h)).mul(smoothstep(0.67, 0.92, surfaceNormal.y))
-            .mul(snow).mul(clear).mul(float(1).sub(smoothstep(160, 240, camDist))).toVar()
+            .mul(snow).mul(clear).mul(float(1).sub(smoothstep(240, 320, camDist))).toVar()
         })().toVar()
         material.colorNode = mix(vec3(material.colorNode as GroundNode), vec3(...SHORE_SNOW), glaze)
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(SHORE_ROUGHNESS), glaze)
