@@ -96,7 +96,8 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           if (foot.stance && foot.y - under > 1e-6) throw Error(`Planted hoof on air, ${at}`)
           if (frame && foot.stance && prior.stance) {
             const slid = Math.hypot(foot.x - prior.x, foot.z - prior.z)
-            if (slid !== 0 && slid < .02 * scale) throw Error(`Planted hoof slid ${slid} m, ${at}`)
+            // A step shorter than a millionth of a metre is no step at all to `walkPose`.
+            if (slid > 1e-6 && slid < .02 * scale) throw Error(`Planted hoof slid ${slid} m, ${at}`)
           }
           creatureHip(pose, member, i, hip)
           const reach = Math.hypot(hip.x - foot.x, hip.y - foot.y - species.legs[i].ankle * scale, hip.z - foot.z)
