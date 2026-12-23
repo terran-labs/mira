@@ -278,7 +278,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const pad = padKeepOut(frame)
   const plan = planCreatures({
     seed, ground: land, water: lakeWaterY,
-    clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
+    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, [homeIn(frame,SIERRA_DEER_FAMILY)])
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
@@ -330,7 +330,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const smallSpecs = smallGroupsIn(frame)
   const smallPlan = planCreatures({
     seed, ground: land, water: lakeWaterY, cover,
-    clear: (x,z,r) => Math.hypot(x-pad.x,z-pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
+    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
   }, smallSpecs)
   const small: Small[] = []
   for (const [g,planned] of smallPlan.groups.entries()) {
@@ -631,6 +631,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     shieldActor.radius = target.shieldRadius
     shieldActor.naturalEscape = naturalEscape
   }
+  let tileOffsetX = 0
+  let tileOffsetZ = 0
   const syncShield = (
     target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
     dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean,
@@ -644,7 +646,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (newPulse || target.shieldVisual) {
       if (newPulse) target.lastShieldPulseSeq = target.shieldState.pulseSeq
       const visual = target.shieldVisual ??= acquireCreatureShield()
-      visual.update(dt, seconds, target.shieldState, shieldActor.x, shieldActor.y, shieldActor.z,
+      visual.update(dt, seconds, target.shieldState, shieldActor.x + tileOffsetX, shieldActor.y, shieldActor.z + tileOffsetZ,
         target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
       if (!visual.mesh.visible) {
         releaseCreatureShield(visual)
@@ -694,6 +696,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let selfReady = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    const eye = camera.position
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     // Park any pooled shield staged on `scene` by `warmWildlifeMeshes()` once covered precompile ends.
     if (shieldWarmPending) {
       shieldWarmPending = false
@@ -709,17 +713,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const dt = frozen ? 0 : rawDt
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
-    const eye = camera.position
-    const gentle = !frozen && dt>0 && dt<.6 && eye.distanceToSquared(previous)<(1.4*dt)**2
+    const eyeMove2 = dist2W(eye.x, eye.z, previous.x, previous.z) + (eye.y - previous.y) ** 2
+    const gentle = !frozen && dt>0 && dt<.6 && eyeMove2<(1.4*dt)**2
     const gazeEye = frozen ? previous : eye
     if (!frozen) previous.copy(eye)
     // Every animal lives around the primary lake shore/water (`frame.origin` .. `frame.lake.centre`).
     const visRadius = frame.waterY !== undefined ? Math.max(150, Math.min(260, frame.lake.radius + 110)) : 150
     const visR2 = visRadius * visRadius
     const eyeDy = eye.y - lakeWaterY
-    const dOrig2 = (eye.x - frame.origin.x) ** 2 + eyeDy * eyeDy + (eye.z - frame.origin.z) ** 2
+    const dOrig2 = dist2W(eye.x, eye.z, frame.origin.x, frame.origin.z) + eyeDy * eyeDy
     const dLake2 = frame.waterY !== undefined
-      ? (eye.x - frame.lake.centre.x) ** 2 + eyeDy * eyeDy + (eye.z - frame.lake.centre.z) ** 2
+      ? dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
       : Infinity
     group.visible = dOrig2 < visR2 || dLake2 < visR2
     // The quality level scales how far off animals are drawn; at zero none are.
@@ -732,6 +736,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         for (const animal of small) hideShield(animal)
       }
       return
+    }
+    if (hasWrap) {
+      const nextTileX = nearestImage(frame.origin.x, eye.x, wrapSize) - frame.origin.x
+      const nextTileZ = nearestImage(frame.origin.z, eye.z, wrapSize) - frame.origin.z
+      if (nextTileX !== tileOffsetX || nextTileZ !== tileOffsetZ) {
+        tileOffsetX = nextTileX
+        tileOffsetZ = nextTileZ
+        group.position.set(tileOffsetX, 0, tileOffsetZ)
+        group.updateMatrix()
+        group.updateMatrixWorld(true)
+      }
     }
     const close = faunaDetail.value >= 1
     if (!frozen) {
@@ -832,7 +847,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         deer.visitor = undefined
         break
       }
-      const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
+      const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (deerRange*reach)**2
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
       root.userData.level = distance > (deerMid*reach)**2 ? 2 : distance > (deerNear*reach)**2 ? 1 : 0
@@ -900,7 +915,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const { member, root, pose, phase, range } = animal
       // A whole group stays inside its home range: skip the pose for one far out of sight.
       const home = smallSpecs[animal.group].home
-      if ((eye.x-home.x)**2+(eye.z-home.z)**2 > (range+home.radius)**2) {
+      if (dist2W(eye.x, eye.z, home.x, home.z) > (range+home.radius)**2) {
         root.visible = false
         if (!frozen) animal.quietSince = undefined
         hideShield(animal)
@@ -942,7 +957,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           }
         }
       }
-      const distance = (eye.x-pose.x)**2+(eye.y-pose.y)**2+(eye.z-pose.z)**2
+      const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { if (!frozen) animal.quietSince = undefined; hideShield(animal); continue }
@@ -987,7 +1002,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
-      const distance = eye.distanceToSquared(root.position)
+      const distance = dist2W(eye.x, eye.z, root.position.x, root.position.z) + (eye.y - root.position.y) ** 2
       const inRange = distance < (range*reach)**2
       // While frozen (paused / Ultra Shot), never pop an unposed culled actor into frame at a
       // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
@@ -1034,7 +1049,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           }
         }
       }
-      const direction = Math.atan2(root.position.z-gazeEye.z,gazeEye.x-root.position.x)-root.rotation.y
+      const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
       const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
       actor.posed = true

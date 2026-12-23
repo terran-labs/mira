@@ -497,7 +497,11 @@ export class Waterline {
       }
     }
     // Fast skip on dry-land frames far from any liquid surface when no lens droplets remain.
-    if (!dropsActive && !nearSea && !probe && (crossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
+    if (!Number.isFinite(camera.position.x + camera.position.y + camera.position.z)) {
+      this.mesh.visible = false
+      return
+    }
+    if (!dropsActive && !nearSea && !probe && (safeCrossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
       this.mesh.visible = false
       return
     }
@@ -516,9 +520,11 @@ export class Waterline {
     const e = camera.matrixWorld.elements
     this.rightAxis[0] = e[0]; this.rightAxis[1] = e[1]; this.rightAxis[2] = e[2]
     this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
-    waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
+    const safeSlopeX = Number.isFinite(slopeX) ? slopeX : 0
+    const safeSlopeZ = Number.isFinite(slopeZ) ? slopeZ : 0
+    waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, safeSlopeX, safeSlopeZ, this.plane.value)
     const p = this.plane.value
-    const active = (p.x * p.x < (p.y * p.y + p.z * p.z) * 1.44 && crossing > 0.01) || dropsActive || nearSea
+    const active = (p.x * p.x < (p.y * p.y + p.z * p.z) * 1.44 && safeCrossing > 0.01) || dropsActive || nearSea
     this.mesh.visible = active
     if (!active) return
     if (kind) {
