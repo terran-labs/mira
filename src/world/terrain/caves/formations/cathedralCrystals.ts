@@ -56,9 +56,10 @@ export function planCathedralCrystals(
   const sites: CathedralCrystalSite[] = []
 
   // 1. Monumental cathedral crystal spire clusters on wide chamber and branch alcove floors.
+  const totalBranches = (c.branches?.length ?? 0) + (c.subBranches?.length ?? 0)
   const spireQuota = isBurrow(c)
-    ? 1
-    : Math.min(4, Math.max(1, Math.min(alcoves.length, 1 + Math.floor((c.branches?.length ?? 0) * 0.75) + (c.archetype === 'grand-cathedral' ? 1 : 0))))
+    ? Math.min(2, Math.max(1, alcoves.length))
+    : Math.min(5, Math.max(1, Math.min(alcoves.length, 1 + Math.floor(totalBranches * 0.5) + (c.chambers?.length ?? 0) + (c.archetype === 'grand-cathedral' ? 1 : 0))))
   for (let i = 0; i < alcoves.length && sites.length < spireQuota; i++) {
     const a = alcoves[i]
     if (a.ceilingClearance < 3.6) continue
@@ -112,7 +113,7 @@ export function planCathedralCrystals(
     }
   }
 
-  for (let bi = 0; bi < (c.branches?.length ?? 0); bi++) {
+  for (let bi = 0; bi < buckets.branchWalls.length; bi++) {
     addGeodes(buckets.branchWalls[bi], 1)
   }
   addGeodes(buckets.walls, Math.max(0, geodeQuota - (sites.length - spireCount)))

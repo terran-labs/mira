@@ -129,9 +129,22 @@ describe('cavern interior wonders (#805 Track B)', () => {
         for (let k = 0; k < g0.positions.length; k++) {
           expect(Number.isFinite(g0.positions[k])).toBe(true)
         }
-        // Discrete LOD shedding reduces triangle count cleanly for Mobile/Low.
+        // Discrete LOD shedding reduces triangle count cleanly for Mobile/Low and keeps Phone L2 lean.
         expect(g1.triangles, `${w.planet} LOD1 < LOD0`).toBeLessThan(g0.triangles)
+        expect(g1.triangles, `${w.planet} Phone L2 LOD1 stays lean on multi-branch networks`).toBeLessThanOrEqual(15000)
         expect(g2.triangles, `${w.planet} LOD2 < LOD1`).toBeLessThan(g1.triangles)
+
+        // Overhead skylight chimneys stay clear of ceiling speleothems and hanging vines (#805 A+B+C).
+        for (const sk of c.skylights ?? []) {
+          const local = { s: 0, t: 0 }
+          for (let i = 0; i < g0.positions.length; i += 3) {
+            const wy = g0.positions[i + 1]
+            if (wy <= sk.floorY + CLEAR_LANE_TOP) continue
+            toLocal(c, g0.positions[i] + c.centreX, g0.positions[i + 2] + c.centreZ, local)
+            const dSk = Math.hypot(local.s - sk.s, local.t - sk.t)
+            expect(dSk, `${w.planet} skylight throat clear of hanging wonders`).toBeGreaterThan(sk.radius - 0.5)
+          }
+        }
 
         // Strict #705 clear-lane invariant on EVERY drawn vertex at full detail.
         assertClearOfLanes(c, g0.positions, `${w.planet}.${w.seed} cave (${c.x.toFixed(0)},${c.z.toFixed(0)})`)

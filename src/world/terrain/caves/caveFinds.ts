@@ -649,6 +649,8 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 0.8 && h < 2.6)) continue
       if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.5 && h < 2.2)) continue
       if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < (inCathedral ? 15 : 7)) || (ny < -0.55 && h > 3.2))) continue
+      // Never float a roof crystal cluster inside an open overhead skylight chimney (#805).
+      if (ny < -0.55 && c.skylights?.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 1.8)) continue
       if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
       const ci = (colourStart + k) % palette.length

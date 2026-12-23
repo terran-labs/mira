@@ -56,19 +56,19 @@ export function planBiolumFlora(
   if (!pal.hasBiolum) return []
   const rand = rng((c.seed ^ 0xb10104a) >>> 0)
   const sites: BiolumSite[] = []
-  const branches = c.branches ?? []
+  const allBranchCount = buckets.branchWalls.length
   const lengthScale = Math.min(10, Math.max(2, Math.round(c.length / 26)))
-  const chamberBonus = hasChamber(c) ? 3 : 0
+  const chamberBonus = (hasChamber(c) ? 3 : 0) + Math.min(4, (c.chambers?.length ?? 0) * 2)
 
   const maxMushrooms = isBurrow(c)
-    ? 3
-    : Math.min(12, lengthScale + chamberBonus + branches.length * 2)
+    ? Math.min(6, 3 + Math.floor(allBranchCount * 0.5))
+    : Math.min(14, lengthScale + chamberBonus + Math.min(6, allBranchCount))
   const maxVines = isBurrow(c)
-    ? 2
-    : Math.min(12, lengthScale + chamberBonus + branches.length * 2)
+    ? Math.min(6, 2 + Math.floor(allBranchCount * 0.5))
+    : Math.min(14, lengthScale + chamberBonus + Math.min(6, allBranchCount))
   const maxMoss = isBurrow(c)
-    ? 2
-    : Math.min(8, Math.round(lengthScale * 0.6) + branches.length)
+    ? 3
+    : Math.min(8, Math.round(lengthScale * 0.6) + Math.min(4, allBranchCount))
 
   const farEnough = (x: number, y: number, z: number, minD: number) =>
     !sites.some(s => Math.hypot(s.x - x, s.y - y, s.z - z) < minD)
@@ -98,9 +98,9 @@ export function planBiolumFlora(
   }
 
   let usedMush = 0
-  for (let bi = 0; bi < branches.length; bi++) {
+  for (let bi = 0; bi < buckets.branchWalls.length; bi++) {
     const before = sites.length
-    addMushrooms(buckets.branchWalls[bi], 2)
+    addMushrooms(buckets.branchWalls[bi], 1)
     usedMush += sites.length - before
   }
   addMushrooms(buckets.walls, Math.max(0, maxMushrooms - usedMush))
@@ -129,9 +129,9 @@ export function planBiolumFlora(
   }
 
   let usedVines = 0
-  for (let bi = 0; bi < branches.length; bi++) {
+  for (let bi = 0; bi < buckets.branchCeilings.length; bi++) {
     const before = sites.length
-    addVines(buckets.branchCeilings[bi], 2)
+    addVines(buckets.branchCeilings[bi], 1)
     usedVines += sites.length - before
   }
   addVines(buckets.ceilings, Math.max(0, maxVines - usedVines))

@@ -660,17 +660,18 @@ export function indexCavernRockSurface(c: CavernPlacement, volume: CavernVolume)
   const n = rock.skin.length
   const ceilings: RockAnchor[] = []
   const walls: RockAnchor[] = []
-  const branches = c.branches ?? []
-  const branchCeilings: RockAnchor[][] = branches.map(() => [])
-  const branchWalls: RockAnchor[][] = branches.map(() => [])
+  const allBranches: readonly CavernBranch[] = [...(c.branches ?? []), ...(c.subBranches ?? [])]
+  const branchCeilings: RockAnchor[][] = allBranches.map(() => [])
+  const branchWalls: RockAnchor[][] = allBranches.map(() => [])
+  const skylights = c.skylights ?? []
 
   const sMin = c.portal + 4.5
   const sMax = c.through && c.exitPortal !== undefined ? c.exitPortal - 4.5 : Infinity
   const endS = tunnelEndS(c)
   const mp = c.magmaPool
   const mpRSq = mp ? (mp.radius + 2.2) ** 2 : 0
-  // Stride keeps indexing under ~0.5 ms even on massive multi-branch Track A cathedral meshes.
-  const stride = n > 12000 ? 3 : n > 6000 ? 2 : 1
+  // Stride keeps indexing under ~0.8 ms even on massive multi-branch Track A cathedral meshes.
+  const stride = n > 24000 ? 4 : n > 12000 ? 3 : n > 6000 ? 2 : 1
   const local = { s: 0, t: 0 }
 
   for (let v = 0; v < n; v += stride) {
@@ -696,8 +697,8 @@ export function indexCavernRockSurface(c: CavernPlacement, volume: CavernVolume)
     if (h < 0.25) continue
 
     let branchIndex = -1
-    for (let bi = 0; bi < branches.length; bi++) {
-      if (branchPlanDistance(branches[bi], local.s, local.t) <= 2.4) {
+    for (let bi = 0; bi < allBranches.length; bi++) {
+      if (branchPlanDistance(allBranches[bi], local.s, local.t) <= 2.4) {
         branchIndex = bi
         break
       }
@@ -712,6 +713,8 @@ export function indexCavernRockSurface(c: CavernPlacement, volume: CavernVolume)
       light, branchIndex,
     }
     if (ny < -0.58 && h >= CLEAR_LANE_TOP + 1.15) {
+      // Never hang stalactites or ceiling vines inside an open overhead skylight throat (#805).
+      if (skylights.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 2.0)) continue
       ceilings.push(anchor)
       if (branchIndex >= 0) branchCeilings[branchIndex].push(anchor)
     } else if (Math.abs(ny) < 0.48 && h >= 0.45 && h <= 8.5) {
@@ -797,8 +800,33 @@ export function findChamberAlcoves(c: CavernPlacement, seedSalt: number): Alcove
     }
   }
 
-  // 2. Every side branch pocket (automatically scales with Track A multi-branch layouts).
-  const branches: readonly CavernBranch[] = c.branches ?? []
+  // 2. Extra vaulted cathedral / junction chambers carved by Track A (`c.chambers`, #805).
+  const extraChambers = c.chambers ?? []
+  for (let ci = 0; ci < extraChambers.length; ci++) {
+    const ch = extraChambers[ci]
+    const chLong = ch.radiusLong ?? ch.long ?? 12
+    const chWide = ch.radiusWide ?? ch.wide ?? 12
+    const sideOrder = ((c.seed + ci) & 1) === 0 ? [1, -1] : [-1, 1]
+    const angles = [0.25, -0.35, 0.78, -0.82]
+    for (const side of sideOrder) {
+      for (const a of angles) {
+        const ang = side * (Math.PI * 0.5 + a * 0.55)
+        for (const frac of [0.68, 0.76, 0.6]) {
+          const s = ch.s + Math.cos(ang) * chLong * frac
+          const t = ch.t + Math.sin(ang) * chWide * frac
+          if (ch.pillar && Math.hypot(s - ch.pillar.s, t - ch.pillar.t) < ch.pillar.radius + 2.5) continue
+          const es = (s - ch.s) / Math.max(1, chLong)
+          const et = (t - ch.t) / Math.max(1, chWide)
+          const ceil = ch.height * Math.sqrt(Math.max(0.18, 1 - Math.min(0.82, es * es + et * et)))
+          if (ceil < 3.4) continue
+          if (trySpot(s, t, ch.s, ch.t, CLEAR_LANE_HALF + 1.35, 1.7, ceil, 2.2, 100 + ci)) break
+        }
+      }
+    }
+  }
+
+  // 3. Every primary branch AND secondary sub-branch pocket (`c.branches` + `c.subBranches`, #805).
+  const branches: readonly CavernBranch[] = [...(c.branches ?? []), ...(c.subBranches ?? [])]
   for (let bi = 0; bi < branches.length; bi++) {
     const b = branches[bi]
     const pS = b.startS + b.dirS * b.length

@@ -59,16 +59,16 @@ export function planSpeleothems(
 ): SpeleothemSite[] {
   const rand = rng((c.seed ^ 0x51e107a) >>> 0)
   const sites: SpeleothemSite[] = []
-  const branches = c.branches ?? []
-  const branchBonus = branches.length * 4
+  const allBranches = [...(c.branches ?? []), ...(c.subBranches ?? [])]
+  const branchBonus = Math.min(18, allBranches.length * 3)
   const lengthBudget = Math.min(28, Math.max(5, Math.round(c.length / 14)))
-  const chamberBonus = hasChamber(c) ? (c.archetype === 'grand-cathedral' ? 10 : 6) : 0
+  const chamberBonus = (hasChamber(c) ? (c.archetype === 'grand-cathedral' ? 10 : 6) : 0) + Math.min(8, (c.chambers?.length ?? 0) * 4)
   const maxStalactites = isBurrow(c)
-    ? Math.min(10, lengthBudget)
-    : Math.min(36, lengthBudget + chamberBonus + branchBonus)
+    ? Math.min(16, lengthBudget + Math.floor(branchBonus * 0.5))
+    : Math.min(40, lengthBudget + chamberBonus + branchBonus)
   const maxStalagmites = isBurrow(c)
-    ? Math.min(5, Math.max(2, Math.round(lengthBudget * 0.45)))
-    : Math.min(18, Math.max(4, Math.round(lengthBudget * 0.55) + Math.floor(chamberBonus * 0.5) + branches.length * 2))
+    ? Math.min(8, Math.max(2, Math.round(lengthBudget * 0.45) + Math.floor(allBranches.length * 0.5)))
+    : Math.min(18, Math.max(4, Math.round(lengthBudget * 0.55) + Math.floor(chamberBonus * 0.5) + Math.min(8, allBranches.length * 2)))
 
   const minSpacing = 4.2
   const farEnough = (x: number, y: number, z: number, spacing: number) =>
@@ -110,10 +110,10 @@ export function planSpeleothems(
     }
   }
 
-  // Reserve guaranteed ceiling stalactite quota per side branch first so branches feel rich.
+  // Reserve guaranteed ceiling stalactite quota per primary and secondary branch first so branches feel rich.
   let usedStal = 0
-  for (let bi = 0; bi < branches.length; bi++) {
-    const q = Math.min(4, Math.max(2, Math.round(branches[bi].length / 18)))
+  for (let bi = 0; bi < allBranches.length; bi++) {
+    const q = Math.min(3, Math.max(2, Math.round(allBranches[bi].length / 18)))
     const before = sites.length
     addStalactiteFrom(buckets.branchCeilings[bi], q)
     usedStal += sites.length - before
@@ -150,8 +150,8 @@ export function planSpeleothems(
   }
 
   let usedMites = 0
-  for (let bi = 0; bi < branches.length; bi++) {
-    const q = Math.min(3, Math.max(1, Math.round(branches[bi].length / 26)))
+  for (let bi = 0; bi < allBranches.length; bi++) {
+    const q = Math.min(2, Math.max(1, Math.round(allBranches[bi].length / 26)))
     const before = sites.length
     addStalagmiteFrom(buckets.branchWalls[bi], q)
     usedMites += sites.length - before

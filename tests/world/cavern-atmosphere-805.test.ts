@@ -49,7 +49,7 @@ function makeShaderBuilder(Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.
   }
 }
 
-function makeSyntheticCavern(skylights?: CavernSkylight[]): CavernPlacement & { skylights?: CavernSkylight[] } {
+function makeSyntheticCavern(skylights?: CavernSkylight[]): CavernPlacement {
   const size = 256
   const cell = 4
   const n = size / cell + 1
@@ -63,7 +63,7 @@ function makeSyntheticCavern(skylights?: CavernSkylight[]): CavernPlacement & { 
       else if (wx < 18) heights[iz * n + ix] = 18 + ((wx - 8) / 10) * 34
     }
   }
-  const c: CavernPlacement & { skylights?: CavernSkylight[] } = {
+  const c: CavernPlacement = {
     x: 0,
     z: 0,
     y: 18,
@@ -98,7 +98,15 @@ function makeSyntheticCavern(skylights?: CavernSkylight[]): CavernPlacement & { 
       },
     ],
   }
-  if (skylights) c.skylights = skylights
+  if (skylights) {
+    c.skylights = skylights.map(sk => {
+      const s = sk.s ?? sk.x ?? 0
+      const t = sk.t ?? sk.z ?? 0
+      const wx = sk.x ?? s
+      const wz = sk.z ?? t
+      return { s, t, worldX: wx, worldZ: wz, x: sk.x, z: sk.z, radius: sk.radius, floorY: 18, rimY: 52 }
+    })
+  }
   return c
 }
 

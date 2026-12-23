@@ -196,7 +196,10 @@ export interface CavernSkylight {
 }
 
 /** Optional extra chambers or loop hubs on extended multi-branch caverns (#805). */
-interface ChamberExtent { s: number; t: number; long: number; wide: number }
+interface ChamberExtent { s: number; t: number; long?: number; wide?: number; radiusLong?: number; radiusWide?: number }
+
+/** Optional interconnecting loop corridors on extended multi-branch caverns (#805). */
+interface LoopExtent { points: readonly { s: number; t: number }[]; halfWidth: number }
 
 /** Read any valid overhead skylight openings attached to a cavern placement. */
 export function cavernSkylights(c: CavernPlacement): readonly CavernSkylight[] {
@@ -250,9 +253,27 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       tMin = Math.min(tMin, bt - r); tMax = Math.max(tMax, bt + r)
     }
   }
+  for (const b of (c as { subBranches?: readonly BranchExtent[] }).subBranches ?? []) {
+    const reach = b.length + (b.pocketRadius ?? 0)
+    const r = Math.max(b.halfWidth, b.pocketRadius ?? 0)
+    for (const along of [0, reach]) {
+      const bs = b.startS + b.dirS * along, bt = b.startT + b.dirT * along
+      sMin = Math.min(sMin, bs - r); sMax = Math.max(sMax, bs + r)
+      tMin = Math.min(tMin, bt - r); tMax = Math.max(tMax, bt + r)
+    }
+  }
+  for (const loop of (c as { loops?: readonly LoopExtent[] }).loops ?? []) {
+    const r = Math.max(4, loop.halfWidth ?? 5)
+    for (const pt of loop.points) {
+      sMin = Math.min(sMin, pt.s - r); sMax = Math.max(sMax, pt.s + r)
+      tMin = Math.min(tMin, pt.t - r); tMax = Math.max(tMax, pt.t + r)
+    }
+  }
   for (const ch of (c as { chambers?: readonly ChamberExtent[] }).chambers ?? []) {
-    sMin = Math.min(sMin, ch.s - ch.long); sMax = Math.max(sMax, ch.s + ch.long)
-    tMin = Math.min(tMin, ch.t - ch.wide); tMax = Math.max(tMax, ch.t + ch.wide)
+    const long = ch.long ?? ch.radiusLong ?? 12
+    const wide = ch.wide ?? ch.radiusWide ?? 12
+    sMin = Math.min(sMin, ch.s - long); sMax = Math.max(sMax, ch.s + long)
+    tMin = Math.min(tMin, ch.t - wide); tMax = Math.max(tMax, ch.t + wide)
   }
   for (const sk of cavernSkylights(c)) {
     if (Number.isFinite(sk.s) && Number.isFinite(sk.t) && Number.isFinite(sk.radius) && sk.radius > 0) {

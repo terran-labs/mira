@@ -53,7 +53,7 @@ function branchingCavern(): CavernPlacement & { skylights: CavernSkylight[] } {
         pocketHeight: 8.5,
       },
     ],
-    skylights: [{ s: 58, t: 6, radius: 5 }],
+    skylights: [{ s: 58, t: 6, worldX: 58, worldZ: 6, x: 58, z: 6, radius: 5, floorY: 18, rimY: 42 }],
   }
 }
 
