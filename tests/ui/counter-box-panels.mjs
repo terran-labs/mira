@@ -102,6 +102,11 @@ try {
       Object.assign(recorder, { blank: 123, partly: 123, testsAsked: 123, testsSeen: 123 })
     })
     await p.waitForTimeout(600)
+    // Wait for any transient startup toast to hide and for flashCounter's 250 ms place() tick to
+    // settle the box at its resting top before measuring `fit` and `before`.
+    await p.waitForFunction(() => !document.querySelector('.shell-toast:not([hidden])'), null, { timeout: 15000 })
+    await p.waitForTimeout(350)
+    await steady(p, () => { const box = document.querySelector('.flash-counter'); return !document.querySelector('.shell-toast:not([hidden])') && !!box && !box.hidden }, `${width}x${height} before the offer`)
     const fit = await p.evaluate(() => {
       const box = document.querySelector('.flash-counter'), b = box.getBoundingClientRect()
       const over = [...box.querySelectorAll('*')].filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > b.right + 0.5 || e.getBoundingClientRect().left < b.left - 0.5)
@@ -162,7 +167,9 @@ try {
     if (width === 390) assert.ok(offered.shownBox && JSON.stringify(offered.box.concat(offered.tests)) === JSON.stringify(before), `${width}x${height}: the box is unchanged with the offer (${JSON.stringify([before, offered.box, offered.tests])})`)
     // Dismissed by a real tap on the offer's first button (Keep): the box comes back whole.
     await p.locator('.bottom-stack > .performance-recommendation button:not([hidden])').first().tap()
-    await steady(p, () => { const o = document.querySelector('.bottom-stack > .performance-recommendation'); const box = document.querySelector('.flash-counter'); return o.hidden && !box.hidden && getComputedStyle(box.lastElementChild).display !== 'none' }, `${width}x${height} after dismissal`)
+    await p.waitForFunction(() => !document.querySelector('.shell-toast:not([hidden])'), null, { timeout: 15000 })
+    await p.waitForTimeout(350)
+    await steady(p, () => { const o = document.querySelector('.bottom-stack > .performance-recommendation'); const box = document.querySelector('.flash-counter'); return !document.querySelector('.shell-toast:not([hidden])') && o.hidden && !box.hidden && getComputedStyle(box.lastElementChild).display !== 'none' }, `${width}x${height} after dismissal`)
     const back = await p.evaluate(() => { const box = document.querySelector('.flash-counter'), b = box.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round).concat(getComputedStyle(box.lastElementChild).display) })
     if (out) await p.screenshot({ path: `${out}/${width}x${height}-dismissed.png` })
     assert.deepEqual(back, before, `${width}x${height}: the box is back whole where it was`)
