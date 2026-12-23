@@ -435,6 +435,14 @@ export const COVER_LEVELS: readonly CoverBudget[] = [
 const LOD_NEAR = 24
 /** The distance in use: the graphics level's `detailNear`. */
 let lodNear = LOD_NEAR
+const LOD_MARGIN = 3.4
+const LOD_MIN_FACTOR = 0.8
+// A far tuft may travel a full grass block before the next compaction. Finish fading
+// the extra blades inside the closest possible promotion, including hysteresis.
+export function grassDetailEnd(near: number): number {
+  return Math.max(0, near * LOD_MIN_FACTOR - LOD_MARGIN - BLOCK * SHADE_SPACING)
+}
+const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
 
 /**
  * The budget as this device's own settings (client scope, never shared), so the graphics
@@ -1499,11 +1507,12 @@ class Layer {
     // One compaction can move the eye 6.4 m. Avoid swapping hundreds
     // of plants twice when the camera turns back across the same strip.
     const lod = this.slotLod
-    const margin = lod ? 3.4 : 0
-    const nearMin = Math.max(0, lodNear * 0.8 - margin)
+    const margin = lod ? LOD_MARGIN : 0
+    const nearMin = Math.max(0, lodNear * LOD_MIN_FACTOR - margin)
     const nearMax = lodNear * 1.2 + margin
     const nearMin2 = nearMin * nearMin
-    const nearMax2 = nearMax * nearMax
+    // At short detail ranges only the shared blades are visible, even under the camera.
+    const nearMax2 = this.glacialGrass && detailEnd.value === 0 ? -1 : nearMax * nearMax
     if (batches.length === 1) {
       const { near, far: distant } = batches[0]
       const nO = near.originArr, nP = near.paramArr, nT = near.tintArr, nG = near.groundArr, nRoom = near.room
@@ -2156,7 +2165,7 @@ class Layer {
     const P = this.slotParam
     const yaw = unit(h, 5) * Math.PI * 2
     P[s * 4] = yaw
-    const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
+    const lodMul = LOD_MIN_FACTOR + 0.4 * ((yaw * 2.17) % 1)
     this.slotLodMul[s] = lodMul
     if (this.slotLod) this.slotLod[s] = 0
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
@@ -2354,6 +2363,11 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
         If(d.greaterThan(fadeStart), () => {
           sz.mulAssign(invHermite(d, fadeStart, invBandReach))
+        })
+        // All three vertices of a detail blade carry the same negative glow marker.
+        // Shrink them together at the plant origin using the current eye distance.
+        If(glow.lessThan(0), () => {
+          sz.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
         })
         out.assign(vec2(sz, d))
       })
@@ -2978,6 +2992,7 @@ export class GroundCover implements System {
     reachScale.value = reach || 1
     invReachScale.value = 1 / reachScale.value
     lodNear = detailNear
+    detailEnd.value = grassDetailEnd(detailNear)
     this.group.visible = density > 0
     if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
     if (replant) this.rebuild()
