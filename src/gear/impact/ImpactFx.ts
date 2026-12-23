@@ -102,10 +102,10 @@ export class ImpactFx {
     this.scorch.limit = this.level === 0 ? 0 : this.level === 1 ? 12 : SCORCH_CAPACITY
     if (this.sparks) this.sparks.resetCapacity(sparkCount)
     else {
-      this.sparks = new SparkBatch(sparkCount, 'gear impact sparks')
+      this.sparks = new SparkBatch(sparkCount, 'gear impact sparks', false, true)
       // Never thinner than about two and a half pixels: at the default (about one and a half) a
       // spark 20 m off was too faint to register from the chase camera.
-      this.sparks.minWidth.value = 0.0065
+      this.sparks.minWidth.value = 0.018
       this.game.scene.add(this.sparks.mesh)
     }
     const octaves = this.level === 0 ? 1 : 2
@@ -168,7 +168,7 @@ export class ImpactFx {
     const tangent = this.a.copy(Math.abs(n.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.b.set(1, 0, 0)).cross(n).normalize()
     const bitangent = this.b.crossVectors(n, tangent)
     const s = this.spec
-    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.03 : 0.02
+    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.13 : 0.085
     const speed = impactSparkSpeed.value * recipe.speed * (thunder ? 1.35 : 1)
     const twoPi = Math.PI * 2
     this.color.copy(color)
@@ -225,7 +225,7 @@ export class ImpactFx {
     const count = this.level <= 0 ? 3 : thunder ? 9 : 6
     const sizeFactor = Math.max(1, size / 0.9)
     const baseSpeed = (thunder ? 34 : 26) * sizeFactor
-    const baseWidth = (thunder ? 0.05 : 0.035) * sizeFactor
+    const baseWidth = (thunder ? 0.17 : 0.12) * sizeFactor
     const twoPi = Math.PI * 2
     s.width = baseWidth
     this.color.copy(color)

@@ -244,7 +244,11 @@ function plasmaMaterial(): THREE.MeshBasicNodeMaterial {
           const g = (octaves > 1 ? fastFractal3(p.mul(swell).add(churn), octaves, 2.2, 0.55) : fastNoise3(p.mul(swell).add(churn))).toVar()
           // Holes open from the outside in as it wears.
           const edge = wear.mul(1.25).sub(0.18)
-          return smoothstep(edge, edge.add(0.42), inside.mul(0.8).add(g.mul(wisps.mul(0.75).add(0.1)))).mul(inside.sqrt())
+          const gasAt = smoothstep(edge, edge.add(0.5), inside.mul(0.8).add(g.mul(wisps.mul(0.95).add(0.1)))).mul(inside)
+          // The bright threads run where a finer noise, dragged about by the first, crosses zero.
+          const fine = fastNoise3(p.mul(swell.mul(1.9)).sub(churn).add(g.mul(0.9)))
+          const vein = float(1).sub(fine.abs().mul(2.4)).clamp(0, 1).toVar()
+          return gasAt.mul(vein.mul(vein).mul(wisps.mul(2.6)).add(0.42))
         }
         const front = read(-0.62, 1).toVar(), middle = read(0, 2).toVar(), back = read(0.62, 1).toVar()
         const gasSum = front.mul(0.8).add(middle).add(back.mul(0.6)).mul(0.42).mul(half).toVar()

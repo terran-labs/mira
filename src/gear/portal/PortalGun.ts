@@ -92,7 +92,7 @@ interface OwnerPair {
 const TERRAIN_RAY_GROUPS = groups(GROUP_PROJECTILE, GROUP_TERRAIN)
 const PORTAL_SPARK_SPEC: SparkSpec = {
   life: 0.65,
-  width: 0.14,
+  width: 0.3,
   drag: 3.4,
   gravity: 0.12,
   streak: 0.04,
@@ -170,8 +170,8 @@ export class PortalGun implements System {
     registerAcrossWater(this.warmMeshB, 'auto')
     const plasma = plasmaFx(game)
     this.plasma = plasma.look; this.releasePlasma = plasma.release
-    this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks')
-    this.sparks.minWidth.value = 0.008
+    this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks', false, true)
+    this.sparks.minWidth.value = 0.018
     this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
     this.game.scene.add(this.root)
 

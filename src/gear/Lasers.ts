@@ -457,7 +457,7 @@ export class Lasers implements System {
     const size = p.ride ? 0.45 : 1
     this.plasma.burst({
       at, follow, color: red ? RED_PLASMA : TAG_PLASMA, seconds: red ? 0.42 : 0.2, strength: plasmaMuzzle.value * k * (red ? 1.3 : 1),
-      from: (red ? 0.45 : 0.14) * size, to: (red ? 1.9 : 0.62) * size, light: red ? 14 : 6, lightStrength: plasmaMuzzle.value * (p.ride ? 0.25 : 1) * (red ? 1.6 : 0.9),
+      from: (red ? 0.45 : 0.14) * size, to: (red ? 1.9 : 0.62) * size, light: red ? 14 : 6, lightStrength: plasmaMuzzle.value * (p.ride ? 0.4 * plasmaMuzzleRide.value : 1) * (red ? 1.1 : 0.7),
     })
     if (!p.ride) this.fx.muzzle(at, dir, red ? RED_IMPACT : TAG_IMPACT, red, body?.linvel())
   }
@@ -640,7 +640,10 @@ export class Lasers implements System {
     if (p.red && p.quench >= 0) radius *= Math.max(0.05, 1 - p.quench / QUENCH_LENGTH)
     const color = p.red ? RED_PLASMA : TAG_PLASMA
     this.plasma.bolt(p.tail, p.head, radius, color, strength, (p.id * 0.618) % 1, p.shown, NO_FLOOR)
-    this.plasma.lights.add(this.look.copy(p.head).addScaledVector(dir, -Math.min(len, 4)), p.head, p.red ? 15 : 7, color, (p.red ? 1.3 : 0.7) * (p.ride ? 0.6 : 1))
+    // Its light comes up as it leaves: a bolt that lit the ground beside you at full strength would
+    // be the same flash by another road. From your own seat it waits until the shot is well away.
+    const out = p.ride ? THREE.MathUtils.smoothstep(clear, 10, 34) : 0.3 + 0.7 * THREE.MathUtils.smoothstep(clear, 1, 10)
+    this.plasma.lights.add(this.look.copy(p.head).addScaledVector(dir, -Math.min(len, 4)), p.head, p.red ? 15 : 7, color, (p.red ? 1.1 : 0.7) * out)
   }
 
   /** Where the drawn beam starts and ends this frame, for checks. Null while it is hidden. */

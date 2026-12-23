@@ -89,7 +89,6 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
   s.params.set('sun.timeOfDay', hour)
   window.__placeAtStart(s, start)
   s.camera.snapBehind()
-  if (cam === 'orbit') { s.camera.yaw = s.camera.shownYaw += orbit.yaw; s.camera.pitch = s.camera.shownPitch = orbit.pitch }
   const ext = g.input.external, dt = 1000 / fps, trace = []
   ext.z = scene.throttle
   const cues = scene.cues.slice(), clicks = new Set(scene.stills.map((t) => Math.round(t * fps)))
@@ -115,7 +114,16 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
     const t = wall()
     while (((g.performance.pipelinesFresh ?? 0) > 0 || (s.terrain.preparing?.size ?? 0) > 0 || s.terrain.ready === false) && wall() - t < 10000) await new Promise((ok) => setTimeout(ok, 15))
   }
-  for (let i = 0; i < lead * fps; i++) { s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
+  // Orbit keeps its angle to the way the Buggy is going; the camera's own easing smooths the turn.
+  const hold = () => {
+    if (cam !== 'orbit') return
+    const v = s.player.body.linvel()
+    if (Math.hypot(v.x, v.z) < 1) return
+    const turn = Math.atan2(-v.x, -v.z) + orbit.yaw - s.camera.yaw
+    s.camera.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.05; s.camera.pitch = orbit.pitch
+  }
+  for (let i = 0; i < lead * fps; i++) {
+    hold(); s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
   const socket = new WebSocket(sink); socket.binaryType = 'arraybuffer'
   await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = () => fail(new Error('no sink')) })
   let ack = null; socket.onmessage = () => { const a = ack; ack = null; a?.() }
@@ -125,6 +133,7 @@ async function film({ scene, cam, orbit, start, fps, seconds, lead, epoch, hour,
     for (let i = 0; i < seconds * fps; i++) {
       while (cues.length && cues[0].at * fps <= i) run(cues.shift())
       const shoot = !still || clicks.has(i)
+      hold()
       if (!s.capture.step(dt, { grab: shoot })) throw new Error(`frame ${i} was not drawn`)
       built += g.performance.pipelinesFresh ?? 0
       const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), vy: +v.y.toFixed(2), throttle: ext.z }
@@ -175,22 +184,23 @@ try {
     const size = SIZES[sizeName]
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch })
     await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
-    const page = await context.newPage(), errors = []
-    page.on('pageerror', (e) => errors.push(e.message))
-    page.on('console', (m) => { if (m.type() === 'error' || /validation|device lost/i.test(m.text())) errors.push(m.text().slice(0, 300)) })
-    const room = `gear-${Date.now().toString(36)}-${sizeName}`
-    await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=alpine&seed=894493&vehicle=buggy&daydream=0&gfx=${size.level}&room=${room}`)
-    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet && window.mira.game.tick > 30, null, { timeout: 180000 })
-    const held = await page.evaluate(pageHoldLook, { look: {
-      'gfx.auto': false, 'gfx.quality': size.level, 'daydream.seconds': 0, 'bots.count': 0, 'weather.storminess': 0,
-      'sun.dayLength': 0, 'sun.spatialScale': 0, 'sun.timeOfDay': HOURS.day, 'terrain.alpineRevision': 2, 'camera.autoFollow': false, 'camera.distance': 8, ...JSON.parse(opt('params', '{}')) } })
-    await page.evaluate(`window.__placeAtStart = ${placeAtStart}; window.__portalLift = ${opt('portalLift', 2.6)}`)
-    console.log(`${sizeName}: room after ${held.waitedMs} ms, missing ${held.missing.join(',') || 'none'}, settled ${await page.evaluate(settle, { quiet: 15, max: 120000 })} ms`)
-    if (has('probe')) { console.log(JSON.stringify(await page.evaluate(probe), null, 1)); continue }
-    await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
     for (const time of list('times', 'day,dusk')) for (const cam of list('cams', 'orbit,ride')) for (const name of list('scenes', Object.keys(SCENES).join(','))) {
       const clip = `${tag}-${name}-${cam}-${time}-${sizeName}`, t0 = Date.now(), scene = SCENES[name], still = has('stills')
       const w = size.width * size.ratio, h = size.height * size.ratio
+      // A fresh page each time: Thunder's fireworks would otherwise burst in the next clip's sky.
+      const page = await context.newPage(), errors = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      page.on('console', (m) => { if (m.type() === 'error' || /validation|device lost/i.test(m.text())) errors.push(m.text().slice(0, 300)) })
+      const room = `gear-${Date.now().toString(36)}-${sizeName}`
+      await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=alpine&seed=894493&vehicle=buggy&daydream=0&gfx=${size.level}&room=${room}`)
+      await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet && window.mira.game.tick > 30, null, { timeout: 180000 })
+      const held = await page.evaluate(pageHoldLook, { look: {
+        'gfx.auto': false, 'gfx.quality': size.level, 'daydream.seconds': 0, 'bots.count': 0, 'weather.storminess': 0,
+        'sun.dayLength': 0, 'sun.spatialScale': 0, 'sun.timeOfDay': HOURS[time], 'terrain.alpineRevision': 2, 'camera.autoFollow': false, 'camera.distance': 8, ...JSON.parse(opt('params', '{}')) } })
+      await page.evaluate(`window.__placeAtStart = ${placeAtStart}; window.__portalLift = ${opt('portalLift', 2.6)}`)
+      console.log(`${sizeName}: room after ${held.waitedMs} ms, missing ${held.missing.join(',') || 'none'}, settled ${await page.evaluate(settle, { quiet: 15, max: 120000 })} ms`)
+      if (has('probe')) { console.log(JSON.stringify(await page.evaluate(probe), null, 1)); continue }
+      await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
       const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: w * h * 3 + 1024 })
       await new Promise((ok) => wss.once('listening', ok))
       const input = ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${h}`, '-r', String(FPS), '-i', '-']
@@ -212,7 +222,7 @@ try {
         console.log(JSON.stringify(report))
         await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, start: START, hour: HOURS[time], stills: scene.stills, trace: r.trace }))
       } catch (e) { failed++; ff.stdin.end(); console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }
-      wss.close()
+      wss.close(); await page.close()
     }
     await context.close()
   }

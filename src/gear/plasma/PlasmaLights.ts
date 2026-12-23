@@ -128,7 +128,7 @@ function lightMaterial(): THREE.MeshBasicNodeMaterial {
       // Nothing within reach of the driver's seat is lit: the cabin never jumps in brightness.
       const cabin = smoothstep(2.2, 4.5, far)
       // The world is dim at night and the eye is open: the same light counts for more there.
-      const night = float(1).div(max(hotExposureNode(), 0.08)).sub(0.2).mul(1.25).clamp(1, 7)
+      const night = float(1).div(max(hotExposureNode(), 0.08)).sub(0.2).mul(1.25).clamp(1, 3)
       out.assign(vTint.xyz.mul(vTint.w).mul(fall).mul(squarely).mul(cabin).mul(night))
     })
     return out
