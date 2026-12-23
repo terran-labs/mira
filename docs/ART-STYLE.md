@@ -216,6 +216,12 @@ as far as its disc is covered by something that looks solid: terrain, a vehicle,
 thin layers' cap. A low sun seen through a thin veil keeps its disc and glow, and the glare fades in
 smoothly as cover closes over the disc (#495, 10 December 2026; `src/fx/post/sunGlare.ts`).
 
+A mountain over a low sun never leaves a dark slab in the sky. The owner, on a peak at dusk (`#823`):
+"large dark bands that look terrible". The lost glare and the ridge's shade (`post.shaftShade`) read the
+same covered sun, so the stronger one counts and they never multiply. The mountain's own shadow through
+the air keeps most of the sky's light inside it (`sky.shaftSkyFloor`), so it reads as a soft graded wedge
+and the rest of the dusk sky stays lit.
+
 Contact shadows lie on the ground and move with it. Open ground, flat or gently rolling,
 never shadows itself, and no shadow or speckle stays fixed on the screen while the world
 moves under it (owner report, 9 December 2026, #488: "Where are all these dark pixels?

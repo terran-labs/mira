@@ -153,11 +153,11 @@ export const SHAFT_CLOUD_MOST = 0.45
 /**
  * The sky light scattered more than once that stays inside a shaft's shadow, a share of the step's sun
  * (#556, ported from pico/sky-fog-556 d6344b780): without it the day's blue sky behind bright cloud was
- * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556). The beta value of
- * sky.shaftSkyFloor, which the owner can raise live: at this value the grey is about 40 percent lifted.
- * Production keeps 0 (no floor, the shafts as shipped) until the owner signs off.
+ * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556), and a mountain over
+ * a low sun put the whole dusk sky in the dark (Alpine 894493 at 17.5 h; frames on #823). The default of
+ * sky.shaftSkyFloor, which the owner can move live.
  */
-export const SHAFT_SKY_FLOOR = 0.38
+export const SHAFT_SKY_FLOOR = 0.75
 /** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
 export const SHAFT_CLOUD_REACH = 2600
 

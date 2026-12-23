@@ -202,13 +202,13 @@ export const skyLimbShafts = defineParam<number>({
 })
 /**
  * sky.shaftSkyFloor: the sky light that stays inside a shaft's shadow, a share of the sun there (#556).
- * Without it the blue sky behind bright cloud at a low sun went grey; 0.38 is the value ported from the
- * unshipped fix and lifts about 40 percent of that grey. A beta preview (the verifier, #556: it changes the
- * look at every sun height): production 0 is the shafts exactly as shipped. A client setting: it is a look.
+ * Without it the blue sky behind bright cloud at a low sun went grey. At 0.38 a mountain over a low sun
+ * left the whole dusk sky at about a third of its light (#823); at 0.75 it keeps about two thirds, and
+ * the mountain's shadow still reads as a soft wedge. A client setting: it is a look.
  */
 export const skyShaftSkyFloor = defineParam<number>({
   id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
-  group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
+  group: 'Sky', scope: 'client', default: 0.75, min: 0, max: 1, step: 0.01,
 })
 /**
  * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7

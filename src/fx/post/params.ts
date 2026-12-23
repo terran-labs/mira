@@ -111,16 +111,22 @@ export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun
 export const postShaftStyle = defineParam({ id: 'post.shaftStyle', label: 'Sun shaft look: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama', group: g, scope: c, default: 1, min: 1, max: 3, step: 1 })
 export const postShaftBeams = defineParam({ id: 'post.shaftBeams', label: 'Sun shaft beam strength (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftCorona = defineParam({ id: 'post.shaftCorona', label: 'Sun shaft corona round the sun (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
-export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * How much of the look's shade a ridge or cloud over the sun lays on the sky round it. Where the sun's
+ * disc is covered too, the stronger of this and post.sunGlare counts, never both (#823). 0.5 keeps the
+ * rays past a ridge and leaves no dark smudge over a peak; it was 1.
+ */
+export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
 /**
  * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's
  * disc, so it goes when something covers the disc. The chain reads how much of the disc is seen
  * (a 1x1 pass over full-resolution depth and the cloud at the sun); a vehicle passing in front
  * dims the frame round the sun by up to this, and its struts and edges make it flicker. With the
- * sun in clear view nothing changes. 0 is the look before 3008.
+ * sun in clear view nothing changes. 0 is the look before 3008. 0.35 since #823: at 0.75 a peak over a
+ * low sun stood in a dark smudge.
  */
-export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.75, min: 0, max: 0.9, step: 0.05 })
+export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare lost when the sun is covered', group: g, scope: c, default: 0.35, min: 0, max: 0.9, step: 0.05 })
 /** How far the sun's glare reaches, in screen heights (it falls off exponentially). */
 export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })
