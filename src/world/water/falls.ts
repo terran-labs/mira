@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
@@ -619,7 +619,7 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
-  const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); return r.mul(r).mul(r) }
+  const rope = (n: THREE.Node<'float'>) => smoothstep(-0.18, 0.58, n)
   // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
   const vFall = Fn(() => {
     const d2 = positionView.dot(positionView).toVar()
@@ -632,8 +632,9 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   })().toVarying('vFall')
   const travel = vFall.x
   const drift = fastNoise3(vec3(p.x.mul(5), travel.mul(2.3), time.mul(0.36))).toVar()
-  const across = p.x.add(drift.mul(0.048))
-  const coarse = rope(fastNoise3(vec3(across.mul(9), travel.mul(3.3), time.mul(0.65))))
+  const air = smoothstep(0.06, 0.86, flight).toVar()
+  const across = p.x.add(drift.mul(0.045).mul(air))
+  const coarse = rope(fastNoise3(vec3(across.mul(9), travel.mul(1.5), time.mul(0.65))))
   const fine = Fn(() => {
     const out = float(0).toVar()
     If(vFall.y.greaterThan(0.001), () => {
@@ -644,8 +645,8 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const side = p.x.min(float(1).sub(p.x))
   const taper = smoothstep(0, 0.14, flight).mul(invHermite(flight, 0.81, 1 / 0.19))
   const edge = smoothstep(0.01, 0.3, side.mul(drift.mul(0.6).add(fine.mul(0.28)).add(1))).mul(taper)
-  const foam = coarse.mul(0.7).add(fine.mul(0.48)).add(0.14).min(1)
-  material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
+  const foam = coarse.mul(0.64).add(fine.mul(0.52)).add(air.mul(0.24)).mul(air).min(1)
+  material.colorNode = mix(materialColor.rgb.mul(vec3(.16, .45, .49)), vec3(.9, .97, 1), foam)
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material
 }

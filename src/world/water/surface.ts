@@ -50,7 +50,7 @@ import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from 
 import { refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
-import { bedLight, waterCaustics } from './caustics'
+import { bedLight, riverCaustics, riverCausticScale, waterCaustics } from './caustics'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -1993,6 +1993,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     return out
   })
   const causticGain = uniform(waterCaustics.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCaustics.value))
+  const streamGain = uniform(riverCaustics.value).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
+  const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, extinction, opticalGrazing),
     absorb: distance => absorbExtra(distance),
@@ -2004,8 +2006,25 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
       .mul(mix(float(1), smoothstep(0.015, 0.48, distance), waterModeU.y.mul(float(1).sub(settle)))),
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
-    bedLight: (point, bedDepth) => bedLight(point, bedDepth, seaNoiseTime, sunDir.y, liquidDaylightNode,
-      smoothstep(0.005, 0.06, slopeSq.sqrt()), causticGain),
+    bedLight: (point, bedDepth, receiver) => {
+      const ripple = smoothstep(0.005, 0.06, slopeSq.sqrt())
+      // A sloping bank seen through the ribbon can be above the water at
+      // the refracted pixel. Measure the receiver, not the spline centre.
+      const stream = waterModeU.y.mul(settle.oneMinus()).toVar()
+      const submerged = p.y.sub(point.y).min(bedDepth).max(0).toVar()
+      const fade = smoothstep(0.01, 0.42, submerged).mul(smoothstep(0.12, 0.78, foam.max(churn)).oneMinus())
+      // The opaque receiver already carries local shadows from trees and
+      // overhangs. Reuse that light alongside the cave, terrain and cloud terms.
+      const shade = smoothstep(0.012, 0.095, receiver.dot(vec3(0.2126, 0.7152, 0.0722)))
+      // Keep the sea and river on one pipeline, skipping the inland tests at sea.
+      const sun = float(1).toVar()
+      If(uIsRiver, () => {
+        sun.assign(smoothstep(0.18, 0.86, caveSkyAccess(p)).mul(landLit).mul(waterCloudLit).mul(shade))
+      })
+      const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
+      return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
+        ripple, gain, stream, mix(float(1), streamFrequency, stream))
+    },
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
@@ -2293,6 +2312,7 @@ export function buildRiverSurface(
   for (let i = 0; i < pathLen; i++) slopePrefix[i + 1] = slopePrefix[i] + path[i].slope
   const churns = new Float32Array(pathLen)
   const invChurnSpan = 1 / 0.3
+  let drop = 0
   for (let i = 0; i < pathLen; i++) {
     const a1 = i < pathLen ? i : pathLen
     const b1 = i + reach < pathLen ? i + reach : pathLen
@@ -2303,7 +2323,16 @@ export function buildRiverSurface(
     const n0 = b0 - a0
     const m0 = n0 > 0 ? (slopePrefix[b0] - slopePrefix[a0]) / n0 : 0
     const c = (Math.abs(m1 - m0) - 0.06) * invChurnSpan
-    churns[i] = c <= 0 ? 0 : c >= 1 ? 1 : c
+    if (banks) {
+      // Air builds up during the descent. At a convex lip the water is
+      // still clear. A concave change of slope hits the bed and froths.
+      const fall = i ? path[i - 1].y - path[i].y : 0
+      drop = i && path[i - 1].slope > 0.26 ? drop + Math.max(0, fall) : 0
+      const plunge = m0 > m1 ? Math.max(0, Math.min(1, c)) : 0
+      churns[i] = Math.max(plunge, Math.min(0.72, drop / 14))
+    } else {
+      churns[i] = c <= 0 ? 0 : c >= 1 ? 1 : c
+    }
   }
 
   const vertCount = pathLen * cols
@@ -2532,7 +2561,14 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
   geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
   const churn = new Float32Array(vertCount)
-  if (calm) churn.fill(-1)
+  if (calm) {
+    churn.fill(-1)
+    // A sheltered pool overlaps the stream. The outer ring can cross a
+    // sloping bed before contact, so carry its radial clearance to the shader.
+    for (let i = 0; i < vertCount; i++) {
+      edge[i] = Math.max(0, radius - Math.hypot(uvs[2 * i] - x, uvs[2 * i + 1] - z))
+    }
+  }
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setIndex(index)

@@ -18,6 +18,7 @@ import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometr
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
+import { setRiverBed } from '../water/riverBed'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
@@ -917,6 +918,7 @@ export class Volcanics implements System {
 
   private rebuildSurfaces(qualityOnly: boolean): void {
     this.clear()
+    setRiverBed(this.scene, [], 0, 0)
     const data: TerrainData = this.sampler.data
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
@@ -1177,6 +1179,7 @@ export class Volcanics implements System {
         }
         drawn.push({ ...pieces, width: r.width })
       }
+      setRiverBed(this.scene, drawn, data.size, waterRiverMaxSpeed.value)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
@@ -1714,6 +1717,7 @@ export class Volcanics implements System {
 
   dispose(): void {
     this.clear()
+    setRiverBed(this.scene, [], 0, 0)
     this.mist.clear()
     this.geyser.dispose()
     this.fallMaterial.dispose()

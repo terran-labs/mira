@@ -9,6 +9,7 @@
  */
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
+import { shadeRiverBed } from '../water/riverBed'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
@@ -2913,6 +2914,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(mix(out, glacial.iceColour, glacial.ice))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
+      if (!biomeLava) shadeRiverBed(p, camDist, surfaceNormal.y, out, withAlpine, isLeanMobile ? undefined : cells)
       return out
     })()
   }
