@@ -31,6 +31,7 @@ import {
 import type { HeightSampler } from './sampler'
 import { composeBands } from './alpineCliffs/bands'
 import { buildButtress } from './alpineCliffs/buttress'
+import { CliffView } from './alpineCliffs/lod'
 import { createGranite } from './alpineCliffs/granite'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
@@ -52,6 +53,8 @@ export interface TerrainOutcropping {
   footMinY: number
   footMaxY: number
   skirtBottomY: number
+  /** World height correction for the dip of an instanced granite shelf. */
+  dipCorrection?: number
   /** Highest world Y of the outcrop crown, used for conservative spherical horizon culling. */
   topY: number
 }
@@ -144,6 +147,7 @@ export class TerrainOutcroppings implements System {
   private readonly stopHeroReady: () => void
   private activeRecipe: OutcropRecipe | null = null
   private batches: ArchetypeBatch[] = []
+  private cliffView: CliffView | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -265,13 +269,14 @@ export class TerrainOutcroppings implements System {
     this.group.name = recipe.groupName
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
+    if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
     for (let i = 0; i < items.length; i++) {
       const it = items[i]
       buckets[it.archetype].push(it)
       if (it.solid) {
-        this.addSolidCollider(it, procedural ? geometries[it.archetype] : undefined)
+        this.addSolidCollider(it, procedural ? geometries[0] : undefined)
         const obsRadius = it.archetype <= 1
           ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
           : it.radius * 0.88 + 0.6
@@ -283,9 +288,11 @@ export class TerrainOutcroppings implements System {
     let totalTris = 0
     for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
       const list = buckets[arch]
-      if (!list.length) continue
+      if (!list.length && !procedural) continue
       const geo = geometries[arch]
-      const mesh = new THREE.InstancedMesh(geo, matBundle.material, list.length)
+      // Alpine retains the source buckets for diagnostics, but any visible
+      // site may be compacted into any of the four distance batches.
+      const mesh = new THREE.InstancedMesh(geo, matBundle.material, procedural ? items.length : list.length)
       mesh.name = `${recipe.meshPrefix}-${arch}`
       // The initial sphere is stale as soon as an instance crosses the tile seam.
       // The padded per-instance frustum below already owns visibility.
@@ -293,17 +300,17 @@ export class TerrainOutcroppings implements System {
       // Uniform shadow flags across all archetypes: strictly 1 WebGPU pipeline on mobile.
       mesh.receiveShadow = true
       mesh.castShadow = !mobile
-      for (let i = 0; i < list.length; i++) {
+      for (let i = 0; !procedural && i < list.length; i++) {
         const it = list[i]
         this.writeInstanceMatrix(mesh, i, it, it.x, it.z)
       }
-      mesh.count = list.length
+      mesh.count = procedural ? 0 : list.length
       mesh.instanceMatrix.needsUpdate = true
-      mesh.computeBoundingSphere()
+      if (!procedural) mesh.computeBoundingSphere()
       freezeMatrix(mesh)
       this.group.add(mesh)
       const triPerInst = Math.round((geo.index ? geo.index.count : geo.getAttribute('position').count) / 3)
-      totalTris += triPerInst * list.length
+      totalTris += (procedural ? geometries[0].index!.count / 3 : triPerInst) * list.length
       this.batches.push({ archetype: arch as OutcropArchetype, mesh, items: list, triPerInst })
     }
 
@@ -323,6 +330,7 @@ export class TerrainOutcroppings implements System {
     }
     this.cullDirty = true
     markStaticCurveTree(this.group)
+    if (procedural) this.refreshVisibility()
 
     // Other recipes can still opt into the legacy kit. A late decode must never
     // replace a procedural surface after its matching collider has been created.
@@ -342,6 +350,7 @@ export class TerrainOutcroppings implements System {
   applyHeroCliffKit(kit: LoadedHeroCliffKit): void {
     const recipe = this.activeRecipe
     if (!recipe || recipe.heroCliffKitId !== kit.id || !this.batches.length) return
+    this.cliffView = null
 
     let cached = this.heroMatCache.get(kit.id)
     if (!cached || cached.tex !== kit.mapsTexture) {
@@ -386,7 +395,7 @@ export class TerrainOutcroppings implements System {
     markStaticCurveTree(this.group)
   }
 
-  private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: TerrainOutcropping, wx: number, wz: number): void {
+  private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: TerrainOutcropping, wx: number, wz: number, morph = 0): void {
     this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
     this.quatScratch.setFromEuler(this.eulerScratch)
     this.matScratch.compose(
@@ -395,7 +404,16 @@ export class TerrainOutcroppings implements System {
       this.scaleScratch.set(it.sx, it.sy, it.sz),
     )
     mesh.setMatrixAt(i, this.matScratch)
-    mesh.geometry.getAttribute('cliffTile')?.setXY(i, wx - it.x, wz - it.z)
+    const tile = mesh.geometry.getAttribute('cliffTile')
+    if (tile) {
+      // The cliff shells are upright. Rotate and scale local morph offsets
+      // with the same yaw as the instance, independently of tile translation.
+      const m = this.matScratch.elements
+      tile.setXYZ(i, wx - it.x, wz - it.z, it.sy * morph)
+      const dip = it.dipCorrection ?? 0
+      mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
+      mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
+    }
   }
 
   private makeColliderDesc(s: SolidOutcropSpec, tx: number, tz: number): RAPIER.ColliderDesc {
@@ -427,8 +445,13 @@ export class TerrainOutcroppings implements System {
       this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
       this.matScratch.makeRotationFromEuler(this.eulerScratch).scale(this.scaleScratch.set(it.sx, it.sy, it.sz))
       const positions = geometry.getAttribute('position').clone().applyMatrix4(this.matScratch)
+      const dip = it.dipCorrection
+      if (dip) {
+        const data = geometry.getAttribute('cliffCavity')
+        for (let i = 0; i < positions.count; i++) positions.setY(i, positions.getY(i) + dip * data.getY(i))
+      }
       spec.y = it.y
-      spec.surface = { vertices: positions.array as Float32Array, indices: Uint32Array.from(geometry.index!.array) }
+      spec.surface = { vertices: positions.array as Float32Array, indices: geometry.index!.array as Uint32Array }
     }
     if (this.streamColliders) {
       this.solidSpecs.push(spec)
@@ -580,7 +603,9 @@ export class TerrainOutcroppings implements System {
     const horizonChanged = hs.invR !== this.lastInvR || Math.abs(hs.eyeAngleMargin - this.lastEyeAngle) > 0.004
     const projection = cam.projectionMatrix.elements
     const resized = projection[0] !== this.lastProjectionX || projection[5] !== this.lastProjectionY
-    if (!this.cullDirty && !resized && !horizonChanged && movedSq < CULL_MOVE_STEP * CULL_MOVE_STEP && turnDot >= CULL_TURN_DOT) {
+    const cliffs = this.cliffView
+    const step = cliffs ? 0.35 : CULL_MOVE_STEP
+    if (!this.cullDirty && !resized && !horizonChanged && movedSq < step * step && turnDot >= CULL_TURN_DOT) {
       return
     }
 
@@ -613,7 +638,9 @@ export class TerrainOutcroppings implements System {
     let totalVis = 0
     let totalVisTris = 0
     let activeDraws = 0
-    const visByArch: [number, number, number, number] = [0, 0, 0, 0]
+    const visByArch = this.stats.visibleByArchetype
+    visByArch.fill(0)
+    if (cliffs) cliffs.count = 0
 
     for (let b = 0; b < this.batches.length; b++) {
       const batch = this.batches[b]
@@ -624,7 +651,7 @@ export class TerrainOutcroppings implements System {
       let vis = 0
 
       for (let i = 0; i < items.length; i++) {
-        if (mobile && totalVisTris + (vis + 1) * triPerInst > MOBILE_VISIBLE_TRI_BUDGET) break
+        if (!cliffs && mobile && totalVisTris + (vis + 1) * triPerInst > MOBILE_VISIBLE_TRI_BUDGET) break
         const it = items[i]
         const wx = nearestImage(it.x, camX, size)
         const wz = nearestImage(it.z, camZ, size)
@@ -650,20 +677,38 @@ export class TerrainOutcroppings implements System {
           if (!this.frustum.intersectsBox(this.box)) continue
         }
 
-        this.writeInstanceMatrix(mesh, vis++, it, wx, wz)
+        if (cliffs) cliffs.add(it, wx, wz, d2, camY)
+        else this.writeInstanceMatrix(mesh, vis++, it, wx, wz)
+        visByArch[it.archetype]++
       }
 
       mesh.count = vis
-      mesh.visible = vis > 0
-      if (vis > 0) {
+      totalVisTris += vis * triPerInst
+    }
+
+    if (cliffs) {
+      const scale = mobile ? cliffs.scale(this.batches, MOBILE_VISIBLE_TRI_BUDGET) : 1
+      for (let i = 0; i < cliffs.count; i++) {
+        const lod = cliffs.lod(i, mobile, scale)
+        const { mesh, triPerInst } = this.batches[lod]
+        this.writeInstanceMatrix(mesh, mesh.count++, cliffs.sites[i], cliffs.x[i], cliffs.z[i],
+          cliffs.morph(i, lod, mobile, scale))
+        totalVisTris += triPerInst
+      }
+    }
+    for (const { mesh } of this.batches) {
+      mesh.visible = mesh.count > 0
+      if (mesh.visible) {
         mesh.instanceMatrix.needsUpdate = true
         const tile = mesh.geometry.getAttribute('cliffTile')
         if (tile) tile.needsUpdate = true
+        const morph = mesh.geometry.getAttribute('cliffMorph')
+        if (morph) morph.needsUpdate = true
+        const dip = mesh.geometry.getAttribute('cliffDip')
+        if (dip) dip.needsUpdate = true
         activeDraws++
       }
-      visByArch[batch.archetype] = vis
-      totalVis += vis
-      totalVisTris += vis * triPerInst
+      totalVis += mesh.count
     }
 
     this.stats.visible = totalVis
@@ -690,6 +735,7 @@ export class TerrainOutcroppings implements System {
   }
 
   private clear(): void {
+    this.cliffView = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)
