@@ -11,11 +11,13 @@
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
+import { applyRoomWorld } from '../../src/net/params'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment, shouldRenderSunShadows } from '../../src/world/Environment'
-import { applyPlanet, planetById } from '../../src/world/planets'
+import { applyPlanet, ORDINARY_BODY, PLANETS, planetById } from '../../src/world/planets'
 import * as orbit from '../../src/world/sky/ephemeris'
+import { celestialSystem, projectCelestials } from '../../src/world/sky/ephemeris'
 import {
   NIGHT_KEY_AZIMUTH_OFFSET_DEG, NIGHT_KEY_DRIFT_HALF_DEG, NIGHT_KEY_ELEVATION_DEG,
   NIGHT_SKY_DIR_Y, STARLIGHT_AMBIENT_TINT, STARLIGHT_KEY_SHARE, STARLIGHT_KEY_TINT,
@@ -235,6 +237,51 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
       expect(currentHour(now)).toBeCloseTo(before, 6)
     } finally {
       unbind()
+    }
+  })
+
+  it('keeps two room clients and the room server in exact solar-hour and ephemeris agreement across nightShare bounds', () => {
+    const system = celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
+    const shares = [sunNightShare.def.min!, sunNightShare.def.default, sunNightShare.def.max!]
+    const saved = params.snapshot('all')
+    try {
+      for (const share of shares) {
+        const anchorHour = 19.25
+        const anchorTime = 1_800_000_000
+        const dayLength = 720
+        const roomTime = anchorTime + 137.5
+        // Room server validates and stores world params (dayParams is imported directly by server/room.ts).
+        const roomSnapshot: Record<string, unknown> = {
+          [sunTimeOfDay.def.id]: anchorHour,
+          [sunDayEpoch.def.id]: anchorTime,
+          [sunDayLength.def.id]: dayLength,
+          [sunNightShare.def.id]: share,
+        }
+        // Client A starts from an unrelated local nightShare; Client B joins late from default.
+        params.set(sunNightShare.def.id, share === 0.5 ? 0.15 : 0.5, 'local')
+        applyRoomWorld(roomSnapshot)
+        const hourA = currentHour(roomTime)
+        const skyA = projectCelestials(system, 'alpine', roomTime, hourA, 30, 0)
+
+        params.set(sunNightShare.def.id, sunNightShare.def.default, 'local')
+        applyRoomWorld(roomSnapshot)
+        const hourB = currentHour(roomTime)
+        const skyB = projectCelestials(system, 'alpine', roomTime, hourB, 30, 0)
+
+        // Exact server-vs-client and client-vs-client agreement on both hour and celestial positions.
+        const serverHour = hourAt(anchorHour, anchorTime, dayLength, roomTime, share)
+        expect(hourA, `share=${share} A vs server`).toBeCloseTo(serverHour, 12)
+        expect(hourB, `share=${share} B vs server`).toBeCloseTo(serverHour, 12)
+        expect(skyA, `share=${share} celestials`).toEqual(skyB)
+      }
+
+      // Legacy room snapshot omitting sun.nightShare resets both clients to the registered default (0.24).
+      params.set(sunNightShare.def.id, 0.5, 'local')
+      applyRoomWorld({ [sunTimeOfDay.def.id]: 18, [sunDayEpoch.def.id]: 1_800_000_000, [sunDayLength.def.id]: 1000 })
+      expect(sunNightShare.value).toBe(sunNightShare.def.default)
+      expect(currentHour(1_800_000_240)).toBeCloseTo(6, 10)
+    } finally {
+      params.applySnapshot(saved)
     }
   })
 })
