@@ -3236,6 +3236,10 @@ export class PostChain {
                   ctx.ensureRay()
                   solid.assign(float(1).sub(seaShieldOpen(u.camPos.y, ctx.ray.y)))
                 })
+                // What a covered sun leaves of this pixel's light. The lost glare and the ridge's shade
+                // are two readings of the same covered sun, so the stronger one counts and they never
+                // multiply: together they stood a near black slab over a peak at dusk (#823).
+                const kept = float(1).toVar()
                 const reworkShafts = () => If(reworkInCone, () => {
                   // The reworked shafts: the cascade's light, smooth (no streak pattern, issue 470),
                   // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
@@ -3272,7 +3276,7 @@ export class PostChain {
                       })
                       const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
                       If(share.greaterThan(0.0005), () => {
-                        out.assign(godRayShade(out, blurred, share, cosSun, this.godRays))
+                        kept.assign(min(kept, godRayShade(vec3(1), blurred, share, cosSun, this.godRays).r))
                       })
                     })
                   })
@@ -3357,11 +3361,10 @@ export class PostChain {
                 const glareWeight = glareRaw.mul(float(1).sub(solid)).min(0.9).toVar()
                 If(glareWeight.greaterThan(0.0005), () => {
                   const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
-                  out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+                  kept.assign(float(1).sub(glareWeight.mul(glareAt)))
                 })
-                // Reworked: drawn after the glare, so the rays a covered sun throws past a ridge are
-                // not dimmed along with the lens's own glare from its disc.
                 if (shaftRework) reworkShafts()
+                out.mulAssign(kept)
               })
             })
           })
