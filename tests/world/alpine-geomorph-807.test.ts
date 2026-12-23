@@ -59,4 +59,14 @@ describe('Alpine geomorphology (#807)', () => {
       }
     }
   })
+
+  it.each([
+    [4, 2844475420],
+    [7, 181334164],
+    [373048, 825406717],
+  ] as const)('seed %i: bit-for-bit deterministic heightfield checksum matches #807 baseline', (seed, expected) => {
+    const settings = alpine(seed, 1)
+    const data = generateTerrain(seed, settings, { passes: [shapePass, alpineGeomorphPass] })
+    expect(terrainChecksum(data)).toBe(expected)
+  })
 })

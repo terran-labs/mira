@@ -102,76 +102,210 @@ export const GEOMORPH = {
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
 
+const SQRT2 = Math.SQRT2
+const INV_SQRT2 = 1 / Math.SQRT2
+
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x)
 const wrapIndex = (i: number, n: number) => ((i % n) + n) % n
+const isPow2 = (n: number) => n > 0 && (n & (n - 1)) === 0
 
 /** Separable periodic box filter (radius in cells), repeated `passes` times: a cheap Gaussian. */
-function blur(src: Float64Array, n: number, radius: number, passes: number): Float64Array {
-  const a = Float64Array.from(src), b = new Float64Array(n * n)
+function blur(src: Float64Array, n: number, radius: number, passes: number, scratch?: Float64Array): Float64Array {
+  const a = Float64Array.from(src)
+  const b = scratch && scratch.length >= n * n ? scratch : new Float64Array(n * n)
+  const colSum = new Float64Array(n)
   const w = 2 * radius + 1
+  const pow2 = isPow2(n)
+  const mask = n - 1
+  const innerEnd = n - radius - 1
+
   for (let p = 0; p < passes; p++) {
-    for (let j = 0; j < n; j++) {
-      const row = j * n
-      let sum = 0
-      for (let k = -radius; k <= radius; k++) sum += a[row + wrapIndex(k, n)]
-      for (let i = 0; i < n; i++) {
-        b[row + i] = sum / w
-        sum += a[row + wrapIndex(i + radius + 1, n)] - a[row + wrapIndex(i - radius, n)]
-      }
-    }
-    for (let i = 0; i < n; i++) {
-      let sum = 0
-      for (let k = -radius; k <= radius; k++) sum += b[wrapIndex(k, n) * n + i]
+    if (pow2 && radius < n) {
       for (let j = 0; j < n; j++) {
-        a[j * n + i] = sum / w
-        sum += b[wrapIndex(j + radius + 1, n) * n + i] - b[wrapIndex(j - radius, n) * n + i]
+        const row = j * n
+        let sum = 0
+        for (let k = -radius; k <= radius; k++) sum += a[row + (k & mask)]
+        let i = 0
+        for (; i < radius; i++) {
+          b[row + i] = sum / w
+          sum += a[row + ((i + radius + 1) & mask)] - a[row + ((i - radius) & mask)]
+        }
+        for (; i < innerEnd; i++) {
+          b[row + i] = sum / w
+          sum += a[row + i + radius + 1] - a[row + i - radius]
+        }
+        for (; i < n; i++) {
+          b[row + i] = sum / w
+          sum += a[row + ((i + radius + 1) & mask)] - a[row + ((i - radius) & mask)]
+        }
+      }
+      // Row-major vertical sweep using colSum preserves exact per-column IEEE-754 addition order
+      // while turning strided column accesses into contiguous cache-line streams.
+      colSum.fill(0)
+      for (let k = -radius; k <= radius; k++) {
+        const srcRow = (k & mask) * n
+        for (let i = 0; i < n; i++) colSum[i] += b[srcRow + i]
+      }
+      for (let j = 0; j < n; j++) {
+        const dstRow = j * n
+        const addRow = ((j + radius + 1) & mask) * n
+        const subRow = ((j - radius) & mask) * n
+        for (let i = 0; i < n; i++) {
+          const s = colSum[i]
+          a[dstRow + i] = s / w
+          colSum[i] = s + (b[addRow + i] - b[subRow + i])
+        }
+      }
+    } else {
+      for (let j = 0; j < n; j++) {
+        const row = j * n
+        let sum = 0
+        for (let k = -radius; k <= radius; k++) sum += a[row + wrapIndex(k, n)]
+        for (let i = 0; i < n; i++) {
+          b[row + i] = sum / w
+          sum += a[row + wrapIndex(i + radius + 1, n)] - a[row + wrapIndex(i - radius, n)]
+        }
+      }
+      colSum.fill(0)
+      for (let k = -radius; k <= radius; k++) {
+        const srcRow = wrapIndex(k, n) * n
+        for (let i = 0; i < n; i++) colSum[i] += b[srcRow + i]
+      }
+      for (let j = 0; j < n; j++) {
+        const dstRow = j * n
+        const addRow = wrapIndex(j + radius + 1, n) * n
+        const subRow = wrapIndex(j - radius, n) * n
+        for (let i = 0; i < n; i++) {
+          const s = colSum[i]
+          a[dstRow + i] = s / w
+          colSum[i] = s + (b[addRow + i] - b[subRow + i])
+        }
       }
     }
   }
   return a
 }
 
-/** Periodic running minimum over a window of 2 radius + 1 along one line (van Herk, Gil and Werman). */
-function minLine(read: (i: number) => number, write: (i: number, v: number) => void, n: number, radius: number,
-  line: Float64Array, prefix: Float64Array, suffix: Float64Array) {
-  const w = 2 * radius + 1, len = n + 2 * radius
-  for (let i = 0; i < len; i++) line[i] = read(wrapIndex(i - radius, n))
-  for (let i = 0; i < len; i++) prefix[i] = i % w === 0 ? line[i] : Math.min(prefix[i - 1], line[i])
-  for (let i = len - 1; i >= 0; i--) suffix[i] = i === len - 1 || (i + 1) % w === 0 ? line[i] : Math.min(suffix[i + 1], line[i])
-  for (let i = 0; i < n; i++) write(i, Math.min(suffix[i], prefix[i + w - 1]))
+/** Van Herk, Gil and Werman prefix/suffix running minimum over `line[0..len-1]`. */
+function vanHerkMin(line: Float64Array, prefix: Float64Array, suffix: Float64Array, len: number, w: number) {
+  let rem = 0
+  for (let i = 0; i < len; i++) {
+    if (rem === 0) {
+      prefix[i] = line[i]
+    } else {
+      const p = prefix[i - 1], v = line[i]
+      prefix[i] = p < v ? p : v
+    }
+    if (++rem === w) rem = 0
+  }
+  let sRem = len % w
+  for (let i = len - 1; i >= 0; i--) {
+    if (i === len - 1 || sRem === 0) {
+      suffix[i] = line[i]
+    } else {
+      const s = suffix[i + 1], v = line[i]
+      suffix[i] = s < v ? s : v
+    }
+    if (sRem === 0) sRem = w - 1
+    else sRem--
+  }
 }
 
 /** Separable periodic minimum filter, radius in cells (a square window). */
-function minFilter(src: Float64Array, n: number, radius: number): Float64Array {
-  const tmp = new Float64Array(n * n), out = new Float64Array(n * n)
-  const len = n + 2 * radius + 1
-  const line = new Float64Array(len), prefix = new Float64Array(len), suffix = new Float64Array(len)
-  for (let j = 0; j < n; j++) minLine(i => src[j * n + i], (i, v) => { tmp[j * n + i] = v }, n, radius, line, prefix, suffix)
-  for (let i = 0; i < n; i++) minLine(j => tmp[j * n + i], (j, v) => { out[j * n + i] = v }, n, radius, line, prefix, suffix)
+function minFilter(src: Float64Array, n: number, radius: number, scratch?: Float64Array): Float64Array {
+  const tmp = scratch && scratch.length >= n * n ? scratch : new Float64Array(n * n)
+  const out = new Float64Array(n * n)
+  const w = 2 * radius + 1
+  const len = n + 2 * radius
+  const line = new Float64Array(len + 1), prefix = new Float64Array(len + 1), suffix = new Float64Array(len + 1)
+  const pow2 = isPow2(n)
+  const mask = n - 1
+  const wm1 = w - 1
+
+  for (let j = 0; j < n; j++) {
+    const row = j * n
+    if (pow2) {
+      for (let i = 0; i < len; i++) line[i] = src[row + ((i - radius) & mask)]
+    } else {
+      for (let i = 0; i < len; i++) line[i] = src[row + wrapIndex(i - radius, n)]
+    }
+    vanHerkMin(line, prefix, suffix, len, w)
+    for (let i = 0; i < n; i++) {
+      const a = suffix[i], b = prefix[i + wm1]
+      tmp[row + i] = a < b ? a : b
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (pow2) {
+      for (let j = 0; j < len; j++) line[j] = tmp[((j - radius) & mask) * n + i]
+    } else {
+      for (let j = 0; j < len; j++) line[j] = tmp[wrapIndex(j - radius, n) * n + i]
+    }
+    vanHerkMin(line, prefix, suffix, len, w)
+    for (let j = 0; j < n; j++) {
+      const a = suffix[j], b = prefix[j + wm1]
+      out[j * n + i] = a < b ? a : b
+    }
+  }
   return out
 }
 
-/** The midpoint of b and c on the cubic through four evenly spaced samples. */
-const cubicMid = (a: number, b: number, c: number, d: number) => (9 * (b + c) - a - d) / 16
-
 /** Double a periodic lattice's resolution by cubic interpolation. */
-function upsample(src: Float64Array, n: number): Float64Array {
+function upsample(src: Float64Array, n: number, rowScratch?: Float64Array): Float64Array {
   const m = 2 * n
   // Rows first: each source row doubled along x, then the columns doubled along z.
-  const rows = new Float64Array(n * m), out = new Float64Array(m * m)
-  for (let j = 0; j < n; j++) {
-    const r = j * n, o = j * m
-    for (let i = 0; i < n; i++) {
-      rows[o + 2 * i] = src[r + i]
-      rows[o + 2 * i + 1] = cubicMid(src[r + wrapIndex(i - 1, n)], src[r + i], src[r + wrapIndex(i + 1, n)], src[r + wrapIndex(i + 2, n)])
+  const rows = rowScratch && rowScratch.length >= n * m ? rowScratch : new Float64Array(n * m)
+  const out = new Float64Array(m * m)
+  const pow2 = isPow2(n)
+  const mask = n - 1
+
+  if (pow2 && n >= 4) {
+    const end = n - 2
+    for (let j = 0; j < n; j++) {
+      const r = j * n, o = j * m
+      // i = 0
+      const s0 = src[r], s1 = src[r + 1]
+      rows[o] = s0
+      rows[o + 1] = (9 * (s0 + s1) - src[r + mask] - src[r + 2]) * 0.0625
+      // Interior i = 1 .. n - 3 (no wrapping)
+      for (let i = 1; i < end; i++) {
+        const b = src[r + i], c = src[r + i + 1]
+        const oi = o + (i << 1)
+        rows[oi] = b
+        rows[oi + 1] = (9 * (b + c) - src[r + i - 1] - src[r + i + 2]) * 0.0625
+      }
+      // i = n - 2 and n - 1
+      for (let i = end; i < n; i++) {
+        const b = src[r + i], c = src[r + ((i + 1) & mask)]
+        const oi = o + (i << 1)
+        rows[oi] = b
+        rows[oi + 1] = (9 * (b + c) - src[r + ((i - 1) & mask)] - src[r + ((i + 2) & mask)]) * 0.0625
+      }
     }
-  }
-  for (let j = 0; j < n; j++) {
-    const a = wrapIndex(j - 1, n) * m, b = j * m, c = wrapIndex(j + 1, n) * m, d = wrapIndex(j + 2, n) * m
-    const even = 2 * j * m, odd = even + m
-    for (let i = 0; i < m; i++) {
-      out[even + i] = rows[b + i]
-      out[odd + i] = cubicMid(rows[a + i], rows[b + i], rows[c + i], rows[d + i])
+    for (let j = 0; j < n; j++) {
+      const a = ((j - 1) & mask) * m, b = j * m, c = ((j + 1) & mask) * m, d = ((j + 2) & mask) * m
+      const even = (j << 1) * m, odd = even + m
+      for (let i = 0; i < m; i++) {
+        const rb = rows[b + i]
+        out[even + i] = rb
+        out[odd + i] = (9 * (rb + rows[c + i]) - rows[a + i] - rows[d + i]) * 0.0625
+      }
+    }
+  } else {
+    for (let j = 0; j < n; j++) {
+      const r = j * n, o = j * m
+      for (let i = 0; i < n; i++) {
+        rows[o + 2 * i] = src[r + i]
+        rows[o + 2 * i + 1] = (9 * (src[r + i] + src[r + wrapIndex(i + 1, n)]) - src[r + wrapIndex(i - 1, n)] - src[r + wrapIndex(i + 2, n)]) * 0.0625
+      }
+    }
+    for (let j = 0; j < n; j++) {
+      const a = wrapIndex(j - 1, n) * m, b = j * m, c = wrapIndex(j + 1, n) * m, d = wrapIndex(j + 2, n) * m
+      const even = 2 * j * m, odd = even + m
+      for (let i = 0; i < m; i++) {
+        out[even + i] = rows[b + i]
+        out[odd + i] = (9 * (rows[b + i] + rows[c + i]) - rows[a + i] - rows[d + i]) * 0.0625
+      }
     }
   }
   return out
@@ -180,26 +314,27 @@ function upsample(src: Float64Array, n: number): Float64Array {
 /** Downsample a periodic lattice by two, averaging each 2 x 2 block's corner-centred tent. */
 function downsample(src: Float64Array, n: number): Float64Array {
   const m = n >> 1, out = new Float64Array(m * m)
-  const at = (i: number, j: number) => src[wrapIndex(j, n) * n + wrapIndex(i, n)]
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-    const x = 2 * i, z = 2 * j
-    out[j * m + i] = (4 * at(x, z) + 2 * (at(x - 1, z) + at(x + 1, z) + at(x, z - 1) + at(x, z + 1))
-      + at(x - 1, z - 1) + at(x + 1, z - 1) + at(x - 1, z + 1) + at(x + 1, z + 1)) / 16
-  }
-  return out
-}
-
-const DI = [1, -1, 0, 0, 1, -1, 1, -1]
-const DJ = [0, 0, 1, -1, 1, 1, -1, -1]
-const DL = [1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2]
-const INV_DL = DL.map(d => 1 / d)
-
-/** For each cell of an n x n periodic lattice, its eight neighbours in DI/DJ order. */
-function neighbours(n: number): Int32Array {
-  const out = new Int32Array(n * n * 8)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const k = j * n + i
-    for (let d = 0; d < 8; d++) out[k * 8 + d] = wrapIndex(j + DJ[d], n) * n + wrapIndex(i + DI[d], n)
+  const pow2 = isPow2(n)
+  const mask = n - 1
+  if (pow2) {
+    for (let j = 0; j < m; j++) {
+      const z = j << 1
+      const r0 = z * n, rM = ((z - 1) & mask) * n, rP = ((z + 1) & mask) * n
+      const outRow = j * m
+      for (let i = 0; i < m; i++) {
+        const x = i << 1
+        const xm = (x - 1) & mask, xp = (x + 1) & mask
+        out[outRow + i] = (4 * src[r0 + x] + 2 * (src[r0 + xm] + src[r0 + xp] + src[rM + x] + src[rP + x])
+          + src[rM + xm] + src[rM + xp] + src[rP + xm] + src[rP + xp]) * 0.0625
+      }
+    }
+  } else {
+    const at = (i: number, j: number) => src[wrapIndex(j, n) * n + wrapIndex(i, n)]
+    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+      const x = 2 * i, z = 2 * j
+      out[j * m + i] = (4 * at(x, z) + 2 * (at(x - 1, z) + at(x + 1, z) + at(x, z - 1) + at(x, z + 1))
+        + at(x - 1, z - 1) + at(x + 1, z - 1) + at(x - 1, z + 1) + at(x + 1, z + 1)) * 0.0625
+    }
   }
   return out
 }
@@ -216,123 +351,446 @@ function jitter(k: number, d: number, step: number, seed: number): number {
  * term above the snowline, and talus relaxation, for `steps` steps. `h` is updated in place;
  * `floor` is the base it never cuts below; `fixed` marks base-level cells.
  */
+/** Step 1 of evolve: steepest-descent receivers for active cells (kept small for JIT optimization). */
+function evolveReceivers(
+  h: Float64Array, wobble: Float32Array,
+  active: Int32Array, activeI: Uint16Array, rowStart: Int32Array,
+  rec: Int32Array, recDiag: Uint8Array, donorCount: Int32Array,
+  n: number, step: number,
+) {
+  donorCount.fill(0)
+  const o0 = step & 7, o1 = (step + 1) & 7, o2 = (step + 2) & 7, o3 = (step + 3) & 7
+  const o4 = (step + 4) & 7, o5 = (step + 5) & 7, o6 = (step + 6) & 7, o7 = (step + 7) & 7
+  const nM1 = n - 1
+
+  for (let j = 0; j < n; j++) {
+    const a0 = rowStart[j], a1 = rowStart[j + 1]
+    if (a0 === a1) continue
+    const row = j * n
+    const up = (j === 0 ? nM1 : j - 1) * n
+    const dn = (j === nM1 ? 0 : j + 1) * n
+    for (let ai = a0; ai < a1; ai++) {
+      const k = active[ai]
+      const i = activeI[ai]
+      const l = i === 0 ? nM1 : i - 1
+      const r = i === nM1 ? 0 : i + 1
+      const y = h[k]
+      const wb = ai << 3
+
+      let best = 0, bestQ = k, diag = 0
+      // Checking drop > 0 before reading wobble skips ~50% of wobble memory loads & multiplies.
+      let q = row + r
+      let drop = y - h[q]
+      if (drop > 0) { const s = drop * wobble[wb + o0]; if (s > best) { best = s; bestQ = q } }
+      q = row + l
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * wobble[wb + o1]; if (s > best) { best = s; bestQ = q } }
+      q = dn + i
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * wobble[wb + o2]; if (s > best) { best = s; bestQ = q } }
+      q = up + i
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * wobble[wb + o3]; if (s > best) { best = s; bestQ = q } }
+      q = dn + r
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * INV_SQRT2 * wobble[wb + o4]; if (s > best) { best = s; bestQ = q; diag = 1 } }
+      q = dn + l
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * INV_SQRT2 * wobble[wb + o5]; if (s > best) { best = s; bestQ = q; diag = 1 } }
+      q = up + r
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * INV_SQRT2 * wobble[wb + o6]; if (s > best) { best = s; bestQ = q; diag = 1 } }
+      q = up + l
+      drop = y - h[q]
+      if (drop > 0) { const s = drop * INV_SQRT2 * wobble[wb + o7]; if (s > best) { best = s; bestQ = q; diag = 1 } }
+
+      rec[k] = bestQ
+      recDiag[k] = diag
+      if (bestQ !== k) donorCount[bestQ]++
+    }
+  }
+}
+
+/** Step 5 of evolve: two-ring glacial area spread above the snowline. */
+function evolveGlacial(
+  h: Float64Array, area: Float64Array, ring: Float64Array, spread: Float64Array,
+  active: Int32Array, activeI: Uint16Array, rowStart: Int32Array,
+  highCells: Int32Array, highI: Uint16Array, highJ: Uint16Array,
+  prevSpread: Int32Array, prevSpreadCount: number,
+  n: number, iceLo: number, iceNear: number,
+): number {
+  for (let p = 0; p < prevSpreadCount; p++) spread[prevSpread[p]] = 0
+  const nM1 = n - 1
+  let highCount = 0
+
+  for (let j = 0; j < n; j++) {
+    const a0 = rowStart[j], a1 = rowStart[j + 1]
+    if (a0 === a1) continue
+    const row = j * n
+    const up = (j === 0 ? nM1 : j - 1) * n
+    const dn = (j === nM1 ? 0 : j + 1) * n
+    for (let ai = a0; ai < a1; ai++) {
+      const k = active[ai]
+      const y = h[k]
+      if (y < iceNear) continue
+      const i = activeI[ai]
+      const l = i === 0 ? nM1 : i - 1
+      const r = i === nM1 ? 0 : i + 1
+      let m = area[k]
+      let a = area[row + r] * 0.8; if (a > m) m = a
+      a = area[row + l] * 0.8; if (a > m) m = a
+      a = area[dn + i] * 0.8; if (a > m) m = a
+      a = area[up + i] * 0.8; if (a > m) m = a
+      a = area[dn + r] * 0.8; if (a > m) m = a
+      a = area[dn + l] * 0.8; if (a > m) m = a
+      a = area[up + r] * 0.8; if (a > m) m = a
+      a = area[up + l] * 0.8; if (a > m) m = a
+      ring[k] = m
+      if (y >= iceLo) {
+        highCells[highCount] = k
+        highI[highCount] = i
+        highJ[highCount] = j
+        highCount++
+      }
+    }
+  }
+
+  for (let hi = 0; hi < highCount; hi++) {
+    const k = highCells[hi]
+    const i = highI[hi]
+    const j = highJ[hi]
+    const row = j * n
+    const up = (j === 0 ? nM1 : j - 1) * n
+    const dn = (j === nM1 ? 0 : j + 1) * n
+    const l = i === 0 ? nM1 : i - 1
+    const r = i === nM1 ? 0 : i + 1
+    let m = ring[k]
+    let q = row + r; let a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = row + l; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = dn + i; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = up + i; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = dn + r; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = dn + l; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = up + r; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    q = up + l; a = (h[q] < iceNear ? area[q] : ring[q]) * 0.8; if (a > m) m = a
+    spread[k] = m
+    prevSpread[hi] = k
+  }
+  return highCount
+}
+
+/** Step 7 of evolve: mass-conserving talus relaxation in exact ascending k order. */
+function evolveTalus(
+  h: Float64Array, talusLimit: Float64Array, fixed: Uint8Array,
+  active: Int32Array, activeI: Uint16Array, rowStart: Int32Array,
+  n: number,
+) {
+  const nM1 = n - 1
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < n; j++) {
+      const a0 = rowStart[j], a1 = rowStart[j + 1]
+      if (a0 === a1) continue
+      const row = j * n
+      const up = (j === 0 ? nM1 : j - 1) * n
+      const dn = (j === nM1 ? 0 : j + 1) * n
+      for (let ai = a0; ai < a1; ai++) {
+        const k = active[ai]
+        const y = h[k]
+        const limit = talusLimit[k]
+        const limitDiag = limit * SQRT2
+        const i = activeI[ai]
+        const l = i === 0 ? nM1 : i - 1
+        const r = i === nM1 ? 0 : i + 1
+        const q0 = row + r, q1 = row + l, q2 = dn + i, q3 = up + i
+        const q4 = dn + r, q5 = dn + l, q6 = up + r, q7 = up + l
+        const e0 = y - h[q0] - limit
+        const e1 = y - h[q1] - limit
+        const e2 = y - h[q2] - limit
+        const e3 = y - h[q3] - limit
+        const e4 = y - h[q4] - limitDiag
+        const e5 = y - h[q5] - limitDiag
+        const e6 = y - h[q6] - limitDiag
+        const e7 = y - h[q7] - limitDiag
+        let total = 0, most = 0
+        if (e0 > 0) { total += e0; if (e0 > most) most = e0 }
+        if (e1 > 0) { total += e1; if (e1 > most) most = e1 }
+        if (e2 > 0) { total += e2; if (e2 > most) most = e2 }
+        if (e3 > 0) { total += e3; if (e3 > most) most = e3 }
+        if (e4 > 0) { total += e4; if (e4 > most) most = e4 }
+        if (e5 > 0) { total += e5; if (e5 > most) most = e5 }
+        if (e6 > 0) { total += e6; if (e6 > most) most = e6 }
+        if (e7 > 0) { total += e7; if (e7 > most) most = e7 }
+        if (total <= 0) continue
+        const shed = 0.5 * most
+        const share = shed / total
+        h[k] = y - shed
+        if (e0 > 0 && !fixed[q0]) h[q0] += e0 * share
+        if (e1 > 0 && !fixed[q1]) h[q1] += e1 * share
+        if (e2 > 0 && !fixed[q2]) h[q2] += e2 * share
+        if (e3 > 0 && !fixed[q3]) h[q3] += e3 * share
+        if (e4 > 0 && !fixed[q4]) h[q4] += e4 * share
+        if (e5 > 0 && !fixed[q5]) h[q5] += e5 * share
+        if (e6 > 0 && !fixed[q6]) h[q6] += e6 * share
+        if (e7 > 0 && !fixed[q7]) h[q7] += e7 * share
+      }
+    }
+  }
+}
+
+/**
+ * One landscape on an n x n periodic lattice of spacing `cell`: uplift, stream power with a glacial
+ * term above the snowline, and talus relaxation, for `steps` steps. `h` is updated in place;
+ * `floor` is the base it never cuts below; `fixed` marks base-level cells.
+ */
 function evolve(
-  h: Float64Array, floor: Float64Array, uplift: Float64Array, talus: Float64Array, fixed: Uint8Array,
+  h: Float64Array, floor: Float64Array, uplift: Float64Array, talusLimit: Float64Array, fixed: Uint8Array,
   n: number, cell: number, steps: number, T: Tuning, snowY: number, seed: number,
 ) {
   const count = n * n
-  const nb = neighbours(n)
-  const rec = new Int32Array(count), dist = new Float64Array(count)
-  const donorCount = new Int32Array(count), donorStart = new Int32Array(count + 1), donors = new Int32Array(count)
-  const stack = new Int32Array(count), work = new Int32Array(count)
-  const area = new Float64Array(count), spread = new Float64Array(count), ring = new Float64Array(count)
-  const cellArea = cell * cell
-  const wobble = new Float32Array(count * 8)
-  for (let k = 0; k < wobble.length; k++) wobble[k] = 1 + 0.3 * jitter(k >> 3, k & 7, 0, seed)
-  const channelLo = 0.3 * T.channelArea, channelHi = 1.5 * T.channelArea
-  for (let step = 0; step < steps; step++) {
-    // Receivers: steepest descent among the eight neighbours, each slope jittered by up to a
-    // quarter so channels wander off the lattice's axes and diagonals instead of running in
-    // parallel ruled lines.
-    donorCount.fill(0)
-    for (let k = 0; k < count; k++) {
-      rec[k] = k; dist[k] = cell
-      if (fixed[k]) continue
-      let best = 0
-      const y = h[k], base = k * 8
-      for (let d = 0; d < 8; d++) {
-        const q = nb[base + d]
-        const drop = y - h[q]
-        if (drop <= 0) continue
-        const slope = drop * INV_DL[d] * wobble[base + ((d + step) & 7)]
-        if (slope > best) { best = slope; rec[k] = q; dist[k] = DL[d] * cell }
+
+  // Compact row-grouped list of non-fixed (active) cells in exact ascending k order so every
+  // per-step sweep skips base-level valley cells and hoists row/up/dn per row.
+  let activeCount = 0
+  for (let k = 0; k < count; k++) if (!fixed[k]) activeCount++
+  const active = new Int32Array(activeCount)
+  const activeI = new Uint16Array(activeCount)
+  const rowStart = new Int32Array(n + 1)
+  for (let j = 0, a = 0; j < n; j++) {
+    rowStart[j] = a
+    const row = j * n
+    for (let i = 0; i < n; i++) {
+      const k = row + i
+      if (!fixed[k]) {
+        active[a] = k
+        activeI[a] = i
+        a++
       }
-      if (rec[k] !== k) donorCount[rec[k]]++
     }
-    donorStart[0] = 0
-    for (let k = 0; k < count; k++) donorStart[k + 1] = donorStart[k] + donorCount[k]
-    for (let k = 0; k < count; k++) work[k] = donorStart[k]
-    for (let k = 0; k < count; k++) if (rec[k] !== k) donors[work[rec[k]]++] = k
-    // Stack: every drainage tree from its outlet up, receivers before donors.
-    let top = 0
+  }
+  rowStart[n] = activeCount
+
+  const rec = new Int32Array(count)
+  const recDiag = new Uint8Array(count)
+  const donorCount = new Int32Array(count), donorStart = new Int32Array(count + 1), donors = new Int32Array(count)
+  const stack = new Int32Array(count), work = new Int32Array(count), outlets = new Int32Array(count)
+  const area = new Float64Array(count), spread = new Float64Array(count), ring = new Float64Array(count)
+  const highCells = new Int32Array(activeCount), highI = new Uint16Array(activeCount), highJ = new Uint16Array(activeCount)
+  const prevSpread = new Int32Array(activeCount)
+  let prevSpreadCount = 0
+  const cellArea = cell * cell
+
+  // Only populate wobble for active (non-fixed) cells; fixed cells never query receivers.
+  const wobble = new Float32Array(activeCount * 8)
+  for (let ai = 0; ai < activeCount; ai++) {
+    const k = active[ai], wb = ai << 3
+    for (let d = 0; d < 8; d++) wobble[wb + d] = 1 + 0.3 * jitter(k, d, 0, seed)
+  }
+
+  const channelLo = 0.3 * T.channelArea, channelHi = 1.5 * T.channelArea
+  const invChannelSpan = 1 / (channelHi - channelLo)
+  const iceLo = snowY - 40
+  const iceNear = iceLo - 30
+  const invIceSpan = 1 / 100
+  const erodibility = T.erodibility
+  const glacial = T.glacial
+
+  // Initialize rec[k] = k and area[k] = cellArea once; fixed cells never change rec[k], and
+  // only cells in `stack` have their area[k] modified during a step.
+  for (let k = 0; k < count; k++) {
+    rec[k] = k
+    area[k] = cellArea
+  }
+
+  for (let step = 0; step < steps; step++) {
+    // 1. Receivers
+    evolveReceivers(h, wobble, active, activeI, rowStart, rec, recDiag, donorCount, n, step)
+
+    // 2. Build CSR donor lists and collect non-trivial drainage outlets in one scan.
+    let acc = 0, outletCount = 0
     for (let k = 0; k < count; k++) {
-      if (rec[k] !== k) continue
+      const dc = donorCount[k]
+      donorStart[k] = acc
+      work[k] = acc
+      acc += dc
+      if (rec[k] === k && (dc > 0 || !fixed[k])) outlets[outletCount++] = k
+    }
+    donorStart[count] = acc
+    for (let ai = 0; ai < activeCount; ai++) {
+      const k = active[ai]
+      const r = rec[k]
+      if (r !== k) donors[work[r]++] = k
+    }
+
+    // 3. Stack: every non-trivial drainage tree from its outlet up, receivers before donors.
+    let top = 0
+    for (let oi = 0; oi < outletCount; oi++) {
       let read = top
-      stack[top++] = k
+      stack[top++] = outlets[oi]
       while (read < top) {
         const c = stack[read++]
-        for (let q = donorStart[c]; q < donorStart[c + 1]; q++) stack[top++] = donors[q]
+        const dEnd = donorStart[c + 1]
+        for (let q = donorStart[c]; q < dEnd; q++) stack[top++] = donors[q]
       }
     }
-    // Drainage area, from the tips down.
-    area.fill(cellArea)
-    for (let s = count - 1; s >= 0; s--) {
+
+    // 4. Drainage area, from the tips down.
+    for (let s = top - 1; s >= 0; s--) {
       const k = stack[s]
-      if (rec[k] !== k) area[rec[k]] += area[k]
+      const r = rec[k]
+      if (r !== k) area[r] += area[k]
     }
-    // Ice fills the trough: above the snowline the erosion reads the largest area within two
-    // cells, so a glacier's bed widens across its valley into a U, and a cirque's floor into a bowl.
-    // Only ground near or above the snowline needs it.
-    const iceLo = snowY - 40, iceSpan = 100
-    for (let k = 0; k < count; k++) {
-      if (fixed[k] || h[k] < iceLo - 30) continue
-      let m = area[k]
-      const base = k * 8
-      for (let d = 0; d < 8; d++) { const a = area[nb[base + d]] * 0.8; if (a > m) m = a }
-      ring[k] = m
-    }
-    for (let k = 0; k < count; k++) {
-      if (fixed[k] || h[k] < iceLo) { spread[k] = 0; continue }
-      let m = ring[k]
-      const base = k * 8
-      for (let d = 0; d < 8; d++) { const q = nb[base + d]; const a = (h[q] < iceLo - 30 ? area[q] : ring[q]) * 0.8; if (a > m) m = a }
-      spread[k] = m
-    }
-    // Implicit stream power (n = 1, m = 1/2), outlets first.
-    for (let s = 0; s < count; s++) {
+
+    // 5. Glacial area spread above the snowline.
+    prevSpreadCount = evolveGlacial(
+      h, area, ring, spread, active, activeI, rowStart,
+      highCells, highI, highJ, prevSpread, prevSpreadCount,
+      n, iceLo, iceNear,
+    )
+
+    // 6. Implicit stream power (n = 1, m = 1/2), outlets first.
+    for (let s = 0; s < top; s++) {
       const k = stack[s]
+      const ak = area[k]
+      area[k] = cellArea
       if (fixed[k]) continue
       const y = h[k] + uplift[k]
       const r = rec[k]
-      if (r === k) { h[k] = y; continue }
-      // Below a channel head the face is a hillslope: the talus shapes it, not the stream.
-      let c = (area[k] - channelLo) / (channelHi - channelLo)
+      const sp = spread[k]
+      if (r === k || (ak <= channelLo && sp <= 0)) { h[k] = y; continue }
+      let c = (ak - channelLo) * invChannelSpan
       c = c <= 0 ? 0 : c >= 1 ? 1 : c * c * (3 - 2 * c)
       let glacier = 0
-      if (spread[k] > 0) {
-        let i = (h[k] - iceLo) / iceSpan
-        i = i <= 0 ? 0 : i >= 1 ? 1 : i * i * (3 - 2 * i)
-        let g = (spread[k] - channelLo) / (channelHi - channelLo)
+      if (sp > 0) {
+        let ii = (h[k] - iceLo) * invIceSpan
+        ii = ii <= 0 ? 0 : ii >= 1 ? 1 : ii * ii * (3 - 2 * ii)
+        let g = (sp - channelLo) * invChannelSpan
         g = g <= 0 ? 0 : g >= 1 ? 1 : g * g * (3 - 2 * g)
-        glacier = i * g
+        glacier = ii * g
       }
       if (c <= 0 && glacier <= 0) { h[k] = y; continue }
-      const f = (c * T.erodibility * Math.sqrt(area[k]) + (glacier > 0 ? glacier * T.glacial * Math.sqrt(spread[k]) : 0)) * cell / dist[k]
+      const rate = (c > 0 ? c * erodibility * Math.sqrt(ak) : 0) + (glacier > 0 ? glacier * glacial * Math.sqrt(sp) : 0)
+      const f = recDiag[k] ? rate * INV_SQRT2 : rate
       let next = (y + f * h[r]) / (1 + f)
-      if (next < floor[k]) next = floor[k]
+      const fl = floor[k]
+      if (next < fl) next = fl
       h[k] = next
     }
-    // Talus: a face steeper than its angle of repose sheds the excess to every neighbour it
-    // overhangs, in proportion, so aprons spread evenly instead of combing along the lattice.
-    if (step % 2 === 1 || step === steps - 1) {
-      for (let pass = 0; pass < 2; pass++) for (let k = 0; k < count; k++) {
-        if (fixed[k]) continue
-        const y = h[k], base = k * 8, limit = talus[k] * cell
-        let total = 0, most = 0
-        for (let d = 0; d < 8; d++) {
-          const e = y - h[nb[base + d]] - limit * DL[d]
-          if (e > 0) { total += e; if (e > most) most = e }
+
+    // 7. Talus relaxation.
+    if ((step & 1) === 1 || step === steps - 1) {
+      evolveTalus(h, talusLimit, fixed, active, activeI, rowStart, n)
+    }
+  }
+}
+
+/** Build padded (cells + 2) x (cells + 2) interleaved [px, pz] coordinates for an erosionFilter octave. */
+function buildErosionPads(cells: number, spacing: number, octaveSeed: number) {
+  const padStride = cells + 2
+  const pAbs = new Float64Array(padStride * padStride * 2)
+  const rawX = new Float64Array(cells * cells), rawZ = new Float64Array(cells * cells)
+  for (let qj = 0; qj < cells; qj++) {
+    const qRow = qj * cells
+    for (let qi = 0; qi < cells; qi++) {
+      rawX[qRow + qi] = (0.2 + 0.6 * jitter(qi, qj, 1, octaveSeed)) * spacing
+      rawZ[qRow + qi] = (0.2 + 0.6 * jitter(qj, qi, 2, octaveSeed)) * spacing
+    }
+  }
+  for (let dj = 0; dj < padStride; dj++) {
+    const qj = dj - 1
+    const wj = qj < 0 ? cells - 1 : qj >= cells ? 0 : qj
+    const dstRow = dj * padStride
+    const srcRow = wj * cells
+    const baseZ = qj * spacing
+    for (let di = 0; di < padStride; di++) {
+      const qi = di - 1
+      const wi = qi < 0 ? cells - 1 : qi >= cells ? 0 : qi
+      const o = (dstRow + di) << 1
+      pAbs[o] = qi * spacing + rawX[srcRow + wi]
+      pAbs[o + 1] = baseZ + rawZ[srcRow + wi]
+    }
+  }
+  return { padStride, pAbs }
+}
+
+/** Dilate a boolean cell mask along the +-2 gradient stencil read by the next erosionFilter octave. */
+function dilateGradientMask(src: Uint8Array, n: number): Uint8Array {
+  const out = new Uint8Array(n * n)
+  for (let j = 0; j < n; j++) {
+    const up = (j + 2 < n ? j + 2 : j + 2 - n) * n
+    const down = (j >= 2 ? j - 2 : j - 2 + n) * n
+    const row = j * n
+    for (let i = 0; i < n; i++) {
+      const right = i + 2 < n ? i + 2 : i + 2 - n
+      const left = i >= 2 ? i - 2 : i - 2 + n
+      out[row + i] = src[row + i] | src[row + right] | src[row + left] | src[up + i] | src[down + i]
+    }
+  }
+  return out
+}
+
+/** Single-octave 3 x 3 erosion kernel pass, kept small so JIT register allocation stays spill-free. */
+function erosionPass(
+  relief: Float64Array, gx: Float64Array, gz: Float64Array,
+  active: Uint8Array, rowHas: Uint8Array,
+  pAbs: Float64Array, padStride: number,
+  n: number, cell: number, spacing: number, gullyDepth: number,
+) {
+  const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
+  const depthScale = gullyDepth * spacing
+  const invSlopeSpan = 1 / 0.75, inv56 = 1 / 56
+  const perCell = Math.round(spacing / cell)
+  const pow2Cell = perCell * cell === spacing && isPow2(perCell)
+  const cellShift = pow2Cell ? Math.clz32(1) - Math.clz32(perCell) : 0
+  const stride2 = padStride << 1
+
+  for (let j = 0; j < n; j++) {
+    if (!rowHas[j]) continue
+    const row = j * n, z = j * cell
+    const cj = pow2Cell ? (j >>> cellShift) : Math.floor(z * inv)
+    const cjBase = cj * stride2
+    for (let i = 0; i < n; i++) {
+      const k = row + i
+      if (!active[k]) continue
+      const r = relief[k]
+      const dx = gx[k], dz = gz[k]
+      const slope = Math.sqrt(dx * dx + dz * dz)
+      const scale = inv / slope
+      const ax = -dz * scale, az = dx * scale
+      const x = i * cell
+      const ci = pow2Cell ? (i >>> cellShift) : Math.floor(x * inv)
+      let sum = 0, weights = 0
+      // (1 - d2/reach2)^2 = (reach2 - d2)^2 / reach2^2; the constant 1/reach2^2 cancels in sum/weights.
+      let q = cjBase + (ci << 1)
+      for (let dj = 0; dj < 3; dj++, q += stride2) {
+        let ox = x - pAbs[q], oz = z - pAbs[q + 1], d2 = ox * ox + oz * oz
+        if (d2 < reach2) {
+          const fall = reach2 - d2, w = fall * fall
+          const t = ox * ax + oz * az + 0.5
+          const tri = Math.abs(2 * (t - Math.floor(t)) - 1)
+          sum += w * (2 * tri * tri * (3 - 2 * tri) - 1); weights += w
         }
-        if (total <= 0) continue
-        // Shed half the largest excess, shared by each neighbour's share of the total.
-        const shed = 0.5 * most
-        h[k] = y - shed
-        for (let d = 0; d < 8; d++) {
-          const q = nb[base + d]
-          const e = y - h[q] - limit * DL[d]
-          if (e > 0 && !fixed[q]) h[q] += shed * e / total
+        ox = x - pAbs[q + 2]; oz = z - pAbs[q + 3]; d2 = ox * ox + oz * oz
+        if (d2 < reach2) {
+          const fall = reach2 - d2, w = fall * fall
+          const t = ox * ax + oz * az + 0.5
+          const tri = Math.abs(2 * (t - Math.floor(t)) - 1)
+          sum += w * (2 * tri * tri * (3 - 2 * tri) - 1); weights += w
+        }
+        ox = x - pAbs[q + 4]; oz = z - pAbs[q + 5]; d2 = ox * ox + oz * oz
+        if (d2 < reach2) {
+          const fall = reach2 - d2, w = fall * fall
+          const t = ox * ax + oz * az + 0.5
+          const tri = Math.abs(2 * (t - Math.floor(t)) - 1)
+          sum += w * (2 * tri * tri * (3 - 2 * tri) - 1); weights += w
         }
       }
+      if (!(weights > 0)) continue
+      const g = sum / weights
+      const shaped = g >= 0 ? 0.55 * g : g
+      let a = (slope - 0.15) * invSlopeSpan; a = a >= 1 ? 1 : a * a * (3 - 2 * a)
+      let b = (r - 4) * inv56; b = b >= 1 ? 1 : b * b * (3 - 2 * b)
+      const next = r + depthScale * a * b * shaped
+      relief[k] = next > 0 ? next : 0
     }
   }
 }
@@ -345,108 +803,127 @@ function evolve(
  * cut them. Octaves run coarse to fine, each reading the slope the last one left, so finer gullies
  * branch off the ribs of coarser ones. `relief` is updated in place; arithmetic only.
  */
-function erosionFilter(relief: Float64Array, n: number, cell: number, size: number, seed: number, T: Tuning, spacings: readonly number[]) {
-  const gx = new Float64Array(n * n), gz = new Float64Array(n * n)
+function erosionFilter(
+  relief: Float64Array, n: number, cell: number, size: number, seed: number,
+  T: Tuning, spacings: readonly number[], finalNeedMask?: Uint8Array | null,
+) {
+  const validSpacings: number[] = []
   for (const spacing of spacings) {
     const cells = Math.round(size / spacing)
-    if (cells * spacing !== size) continue
-    // The jittered grid points, one per cell, within the middle three fifths of their cell.
-    const octaveSeed = seed + spacing * 131
-    const pointX = new Float64Array(cells * cells), pointZ = new Float64Array(cells * cells)
-    for (let qj = 0; qj < cells; qj++) for (let qi = 0; qi < cells; qi++) {
-      pointX[qj * cells + qi] = (0.2 + 0.6 * jitter(qi, qj, 1, octaveSeed)) * spacing
-      pointZ[qj * cells + qi] = (0.2 + 0.6 * jitter(qj, qi, 2, octaveSeed)) * spacing
+    if (cells * spacing === size) validSpacings.push(spacing)
+  }
+  if (validSpacings.length === 0) return
+
+  // When a final output mask is supplied, build the exact per-octave dependency mask backwards
+  // along the +-2 gradient stencil so masked-out valley/pad/horn cells are skipped bit-identically.
+  let masks: (Uint8Array | null)[] | null = null
+  if (finalNeedMask) {
+    masks = new Array(validSpacings.length)
+    masks[validSpacings.length - 1] = finalNeedMask
+    for (let idx = validSpacings.length - 2; idx >= 0; idx--) {
+      masks[idx] = dilateGradientMask(masks[idx + 1]!, n)
     }
-    // The fall line, from differences two samples apart, where there is relief to carve.
-    const invStep = 1 / (4 * cell)
+  }
+
+  const count = n * n
+  const gx = new Float64Array(count), gz = new Float64Array(count)
+  const active = new Uint8Array(count)
+  const rowHas = new Uint8Array(n)
+  const invStep = 1 / (4 * cell)
+
+  for (let sIdx = 0; sIdx < validSpacings.length; sIdx++) {
+    const spacing = validSpacings[sIdx]
+    const cells = Math.round(size / spacing)
+    const { padStride, pAbs } = buildErosionPads(cells, spacing, seed + spacing * 131)
+    const need = masks ? masks[sIdx] : null
+
     for (let j = 0; j < n; j++) {
-      const up = (j + 2 < n ? j + 2 : j + 2 - n) * n, down = (j >= 2 ? j - 2 : j - 2 + n) * n, row = j * n
+      const up = (j + 2 < n ? j + 2 : j + 2 - n) * n
+      const down = (j >= 2 ? j - 2 : j - 2 + n) * n
+      const row = j * n
+      let any = 0
       for (let i = 0; i < n; i++) {
         const k = row + i
-        if (relief[k] < 2) continue
-        const right = i + 2 < n ? i + 2 : i + 2 - n, left = i >= 2 ? i - 2 : i - 2 + n
-        gx[k] = (relief[row + right] - relief[row + left]) * invStep
-        gz[k] = (relief[up + i] - relief[down + i]) * invStep
+        // smoothstep(4, 60, r) is identically 0 for r <= 4, so relief[k] cannot change.
+        if ((need && !need[k]) || relief[k] <= 4) { active[k] = 0; continue }
+        const right = i + 2 < n ? i + 2 : i + 2 - n
+        const left = i >= 2 ? i - 2 : i - 2 + n
+        const dx = (relief[row + right] - relief[row + left]) * invStep
+        const dz = (relief[up + i] - relief[down + i]) * invStep
+        // smoothstep(0.15, 0.9, slope) is identically 0 for slope <= 0.15 (s2 <= 0.0225).
+        if (dx * dx + dz * dz <= 0.0225) { active[k] = 0; continue }
+        gx[k] = dx
+        gz[k] = dz
+        active[k] = 1
+        any = 1
       }
+      rowHas[j] = any
     }
-    const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i
-      const r = relief[k]
-      if (r < 2) continue
-      const slope2 = gx[k] * gx[k] + gz[k] * gz[k]
-      if (slope2 < 0.0225) continue
-      const slope = Math.sqrt(slope2)
-      // Across the fall line.
-      const ax = -gz[k] / slope, az = gx[k] / slope
-      const x = i * cell, z = j * cell
-      const ci = Math.floor(x * inv), cj = Math.floor(z * inv)
-      let sum = 0, weights = 0
-      for (let dj = -1; dj <= 1; dj++) {
-        const qj = cj + dj, row = (qj < 0 ? qj + cells : qj >= cells ? qj - cells : qj) * cells
-        for (let di = -1; di <= 1; di++) {
-          const qi = ci + di, q = row + (qi < 0 ? qi + cells : qi >= cells ? qi - cells : qi)
-          const ox = x - qi * spacing - pointX[q], oz = z - qj * spacing - pointZ[q]
-          const d2 = ox * ox + oz * oz
-          if (d2 >= reach2) continue
-          const fall = 1 - d2 / reach2, w = fall * fall
-          // A smoothstep cosine: 1 on the rib through the grid point, -1 in the gullies either side.
-          const t = (ox * ax + oz * az) * inv + 0.5
-          const tri = Math.abs(2 * (t - Math.floor(t)) - 1)
-          sum += w * (2 * tri * tri * (3 - 2 * tri) - 1)
-          weights += w
-        }
-      }
-      if (!(weights > 0)) continue
-      const g = sum / weights
-      // Gullies cut as V notches; ribs stand rounder and lower.
-      const shaped = g >= 0 ? 0.55 * g : g
-      let a = (slope - 0.15) / 0.75, b = (r - 4) / 56
-      a = a >= 1 ? 1 : a * a * (3 - 2 * a)
-      b = b <= 0 ? 0 : b >= 1 ? 1 : b * b * (3 - 2 * b)
-      const amplitude = T.gullyDepth * spacing * a * b
-      relief[k] = Math.max(0, r + amplitude * shaped)
-    }
+
+    erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth)
   }
 }
 
 /**
  * Concave talus aprons on an n x n periodic lattice: the horizontal distance d from every cell to
  * the nearest wall (relief over T.apronWall), by a two-sweep chamfer transform repeated so it wraps,
- * and an apron of T.apronWall (1 - d / reach)^2 above the floor. The square makes it concave, steep
- * at the wall's foot and easing out flat, the way scree and decomposed granite lie. The reach
- * varies along the range with a periodic noise, so fans and short aprons alternate.
+ * and an apron of T.apronWall (1 - d / reach)^2 above the floor.
  */
-function apronField(relief: Float64Array, n: number, cell: number, size: number, seed: number, T: Tuning): Float64Array {
-  const far = 1e9, dist = new Float64Array(n * n)
-  for (let k = 0; k < dist.length; k++) dist[k] = relief[k] >= T.apronWall ? 0 : far
-  const straight = cell, diagonal = cell * Math.SQRT2
+function apronField(relief: Float64Array, n: number, cell: number, seed: number, T: Tuning, distScratch?: Float64Array): Float64Array {
+  const count = n * n
+  const far = 1e9
+  const dist = distScratch && distScratch.length >= count ? distScratch : new Float64Array(count)
+  const wall = T.apronWall
+  for (let k = 0; k < count; k++) dist[k] = relief[k] >= wall ? 0 : far
+  const straight = cell, diagonal = cell * SQRT2
+  const pow2 = isPow2(n), mask = n - 1
+
   for (let round = 0; round < 2; round++) {
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i, up = wrapIndex(j - 1, n) * n
-      let d = dist[k]
-      const l = dist[j * n + wrapIndex(i - 1, n)] + straight; if (l < d) d = l
-      const u = dist[up + i] + straight; if (u < d) d = u
-      const ul = dist[up + wrapIndex(i - 1, n)] + diagonal; if (ul < d) d = ul
-      const ur = dist[up + wrapIndex(i + 1, n)] + diagonal; if (ur < d) d = ur
-      dist[k] = d
+    for (let j = 0; j < n; j++) {
+      const row = j * n
+      const up = (pow2 ? ((j - 1) & mask) : wrapIndex(j - 1, n)) * n
+      for (let i = 0; i < n; i++) {
+        const k = row + i
+        const im1 = pow2 ? ((i - 1) & mask) : wrapIndex(i - 1, n)
+        const ip1 = pow2 ? ((i + 1) & mask) : wrapIndex(i + 1, n)
+        let d = dist[k]
+        const l = dist[row + im1] + straight; if (l < d) d = l
+        const u = dist[up + i] + straight; if (u < d) d = u
+        const ul = dist[up + im1] + diagonal; if (ul < d) d = ul
+        const ur = dist[up + ip1] + diagonal; if (ur < d) d = ur
+        dist[k] = d
+      }
     }
-    for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) {
-      const k = j * n + i, down = wrapIndex(j + 1, n) * n
-      let d = dist[k]
-      const r = dist[j * n + wrapIndex(i + 1, n)] + straight; if (r < d) d = r
-      const dn = dist[down + i] + straight; if (dn < d) d = dn
-      const dl = dist[down + wrapIndex(i - 1, n)] + diagonal; if (dl < d) d = dl
-      const dr = dist[down + wrapIndex(i + 1, n)] + diagonal; if (dr < d) d = dr
-      dist[k] = d
+    for (let j = n - 1; j >= 0; j--) {
+      const row = j * n
+      const down = (pow2 ? ((j + 1) & mask) : wrapIndex(j + 1, n)) * n
+      for (let i = n - 1; i >= 0; i--) {
+        const k = row + i
+        const im1 = pow2 ? ((i - 1) & mask) : wrapIndex(i - 1, n)
+        const ip1 = pow2 ? ((i + 1) & mask) : wrapIndex(i + 1, n)
+        let d = dist[k]
+        const r = dist[row + ip1] + straight; if (r < d) d = r
+        const dn = dist[down + i] + straight; if (dn < d) d = dn
+        const dl = dist[down + im1] + diagonal; if (dl < d) d = dl
+        const dr = dist[down + ip1] + diagonal; if (dr < d) d = dr
+        dist[k] = d
+      }
     }
   }
-  const out = new Float64Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const k = j * n + i
-    const reach = T.apronReach * (1 + 0.5 * pperlin(i / n * 12, j / n * 12, seed, 12, 12))
-    const t = 1 - dist[k] / reach
-    out[k] = t > 0 ? T.apronWall * t * t : 0
+  const out = new Float64Array(count)
+  // pperlin is bounded in [-1, 1], so reach <= 1.5 * T.apronReach; skip noise beyond 1.6x reach.
+  const maxReach = T.apronReach * 1.6
+  for (let j = 0; j < n; j++) {
+    const row = j * n
+    const py = j / n * 12
+    for (let i = 0; i < n; i++) {
+      const k = row + i
+      const dk = dist[k]
+      if (dk >= maxReach) continue
+      const reach = T.apronReach * (1 + 0.5 * pperlin(i / n * 12, py, seed, 12, 12))
+      const t = 1 - dk / reach
+      out[k] = t > 0 ? wall * t * t : 0
+    }
   }
   return out
 }
@@ -465,61 +942,81 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   // The 8 m, 16 m and 32 m lattices: the tile must divide evenly.
   if (span % 8 !== 0) return null
   const fineN = span / 2
+  const fineCount = fineN * fineN
   const fineCell = cell * 2
   const half = size / 2
 
+  // Reusable local scratch buffers (released as soon as alpineGeomorph returns).
+  const fineScratch = new Float64Array(fineCount)
+  const upsampleRows = new Float64Array(fineN * span)
+
   // The crag field on the 8 m lattice.
-  const source = new Float64Array(fineN * fineN)
-  for (let j = 0; j < fineN; j++) for (let i = 0; i < fineN; i++) source[j * fineN + i] = heights[2 * j * resolution + 2 * i]
+  const source = new Float64Array(fineCount)
+  for (let j = 0; j < fineN; j++) {
+    const srcRow = (j << 1) * resolution
+    const dstRow = j * fineN
+    for (let i = 0; i < fineN; i++) source[dstRow + i] = heights[srcRow + (i << 1)]
+  }
 
   // 1. Floor and uplift.
-  const floorRaw = minFilter(source, fineN, Math.round(T.floorRadius / fineCell))
-  const floor = blur(floorRaw, fineN, Math.round(T.floorRadius / fineCell / 2), 2)
-  for (let k = 0; k < floor.length; k++) if (floor[k] > source[k]) floor[k] = source[k]
-  const excess = new Float64Array(fineN * fineN)
-  for (let k = 0; k < excess.length; k++) excess[k] = Math.max(0, source[k] - floor[k])
-  const broad = blur(excess, fineN, Math.max(1, Math.round(T.upliftRadius / fineCell / 1.7)), 3)
+  const floorRaw = minFilter(source, fineN, Math.round(T.floorRadius / fineCell), fineScratch)
+  const floor = blur(floorRaw, fineN, Math.round(T.floorRadius / fineCell / 2), 2, fineScratch)
+  for (let k = 0; k < fineCount; k++) if (floor[k] > source[k]) floor[k] = source[k]
+  const excess = new Float64Array(fineCount)
+  for (let k = 0; k < fineCount; k++) {
+    const e = source[k] - floor[k]
+    excess[k] = e > 0 ? e : 0
+  }
+  const broad = blur(excess, fineN, Math.max(1, Math.round(T.upliftRadius / fineCell / 1.7)), 3, fineScratch)
   // Keep the tallest crags' height in the ranges they become: scale the blurred field so its high
   // end matches the original's.
   let topSource = 0, topBroad = 0
-  for (let k = 0; k < excess.length; k++) { if (excess[k] > topSource) topSource = excess[k]; if (broad[k] > topBroad) topBroad = broad[k] }
+  for (let k = 0; k < fineCount; k++) {
+    if (excess[k] > topSource) topSource = excess[k]
+    if (broad[k] > topBroad) topBroad = broad[k]
+  }
   if (!(topBroad > 1)) return null
   const gain = 0.82 * topSource / topBroad
-  const target = new Float64Array(fineN * fineN)
+  const target = new Float64Array(fineCount)
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
-  const inside = new Float64Array(fineN * fineN)
-  for (let k = 0; k < inside.length; k++) inside[k] = excess[k] > 8 ? 1 : 0
-  const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2)
-  for (let k = 0; k < target.length; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
+  const inside = new Float64Array(fineCount)
+  for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
+  const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
+  for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
   lap('uplift')
 
   // Rock hardness: banded with height, so hard strata stand as cliff bands between scree ledges,
-  // broken along the strike by a periodic noise.
+  // broken along the strike by a periodic noise. Computed only on non-fixed cells.
   const seed = subSeed(options.seed, 8071)
-  const hardnessAt = (x: number, z: number, y: number) => {
-    const warp = pperlin((x + half) / size * 6, (z + half) / size * 6, seed, 6, 6)
-    const band = y / T.bandHeight + 0.9 * warp
-    const f = band - Math.floor(band)
-    const massive = 0.5 + 0.5 * pperlin((x + half) / size * 4, (z + half) / size * 4, seed + 3, 4, 4)
-    return clamp(smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * 0.8 + 0.45 * massive - 0.15, 0, 1)
-  }
-  /** Angle of repose per cell (tangent): scree on soft rock, cliffs on the hard bands. */
-  const talus = (n: number, c: number, h: Float64Array) => {
+  const talusSpan = T.cliffTalus - T.screeTalus
+  const talus = (n: number, c: number, h: Float64Array, fixed: Uint8Array) => {
     const out = new Float64Array(n * n)
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      out[j * n + i] = T.screeTalus + (T.cliffTalus - T.screeTalus) * hardnessAt(i * c - half, j * c - half, h[j * n + i])
+    const invBand = 1 / T.bandHeight
+    for (let j = 0; j < n; j++) {
+      const row = j * n
+      const zNorm = (j * c) / size
+      const pz6 = zNorm * 6, pz4 = zNorm * 4
+      for (let i = 0; i < n; i++) {
+        const k = row + i
+        if (fixed[k]) continue
+        const xNorm = (i * c) / size
+        const warp = pperlin(xNorm * 6, pz6, seed, 6, 6)
+        const band = h[k] * invBand + 0.9 * warp
+        const f = band - Math.floor(band)
+        const massive = 0.5 + 0.5 * pperlin(xNorm * 4, pz4, seed + 3, 4, 4)
+        const hard = clamp(smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * 0.8 + 0.45 * massive - 0.15, 0, 1)
+        out[k] = (T.screeTalus + talusSpan * hard) * c
+      }
     }
     return out
   }
 
   let topTarget = 0
-  for (let k = 0; k < target.length; k++) if (target[k] > topTarget) topTarget = target[k]
+  for (let k = 0; k < fineCount; k++) if (target[k] > topTarget) topTarget = target[k]
   const snowRelative = T.snowline * topTarget
 
-  // 2 to 4, coarse to fine: 32 m, 16 m, then 8 m. Each level starts from the relief the level
-  // above left, upsampled, plus the floor; the first from a share of the target. The uplift adds
-  // the rest of the target over the run, and the erosion balances it into steady-state relief.
+  // 2 to 4, coarse to fine: 32 m, 16 m, then 8 m.
   const relSnow = (f: Float64Array) => {
     let lo = Infinity
     for (let k = 0; k < f.length; k++) if (f[k] < lo) lo = f[k]
@@ -528,7 +1025,6 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const totalSteps = T.steps32 + T.steps16 + T.steps8
   const perStep = T.upliftShare * T.upliftGain / totalSteps
   const levels = [{ factor: 4, steps: T.steps32 }, { factor: 2, steps: T.steps16 }, { factor: 1, steps: T.steps8 }]
-  // Floors and targets for each level, by repeated downsampling of the 8 m fields.
   const floors: Float64Array[] = [floor], targets: Float64Array[] = [target]
   for (let l = 1; l < levels.length; l++) {
     floors.push(downsample(floors[l - 1], fineN >> (l - 1)))
@@ -542,19 +1038,25 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const n = fineN / factor, c = fineCell * factor
     const lFloor = floors[depth], lTarget = targets[depth]
     const h = new Float64Array(n * n), fixed = new Uint8Array(n * n), uplift = new Float64Array(n * n)
-    const start = relief ? upsample(relief, n / 2) : null
+    const start = relief ? upsample(relief, n / 2, upsampleRows) : null
     for (let k = 0; k < h.length; k++) {
-      fixed[k] = lTarget[k] < T.baseLevel ? 1 : 0
-      uplift[k] = fixed[k] ? 0 : lTarget[k] * perStep
-      if (fixed[k]) h[k] = factor === 1 ? source[k] : lFloor[k]
-      else if (start) h[k] = lFloor[k] + Math.max(0, start[k])
-      else {
-        // A seeded wobble so the first drainage pattern does not follow the lattice.
-        const i = k % n, j = (k - i) / n
-        h[k] = lFloor[k] + lTarget[k] * (1 - T.upliftShare) + 2 * pperlin(i / n * 32, j / n * 32, seed + 7, 32, 32)
+      const isFixed = lTarget[k] < T.baseLevel ? 1 : 0
+      fixed[k] = isFixed
+      if (isFixed) {
+        uplift[k] = 0
+        h[k] = factor === 1 ? source[k] : lFloor[k]
+      } else {
+        uplift[k] = lTarget[k] * perStep
+        if (start) {
+          const sv = start[k]
+          h[k] = lFloor[k] + (sv > 0 ? sv : 0)
+        } else {
+          const i = k % n, j = (k - i) / n
+          h[k] = lFloor[k] + lTarget[k] * (1 - T.upliftShare) + 2 * pperlin(i / n * 32, j / n * 32, seed + 7, 32, 32)
+        }
       }
     }
-    evolve(h, lFloor, uplift, talus(n, c, h), fixed, n, c, steps, T, relSnow(lFloor), seed + level)
+    evolve(h, lFloor, uplift, talus(n, c, h, fixed), fixed, n, c, steps, T, relSnow(lFloor), seed + level)
     relief = new Float64Array(n * n)
     for (let k = 0; k < h.length; k++) relief[k] = h[k] - lFloor[k]
     fH = h
@@ -563,64 +1065,173 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
 
   // Match the summit heights to the crag field's: one gain on the relief over the floor.
   let topNew = 0
-  for (let k = 0; k < fH.length; k++) if (fH[k] - floor[k] > topNew) topNew = fH[k] - floor[k]
+  for (let k = 0; k < fineCount; k++) {
+    const d = fH[k] - floor[k]
+    if (d > topNew) topNew = d
+  }
   const restore = topNew > 1 ? Math.min(T.restoreCap, topSource * 0.97 / topNew) : 1
 
-  // 5. Back to the 4 m grid. The new relief is cubic between 8 m samples; the crag field's own
-  // relief finer than 8 m is kept, scaled, as texture.
-  const newRelief = new Float64Array(fineN * fineN)
-  for (let k = 0; k < fH.length; k++) newRelief[k] = (fH[k] - floor[k]) * restore
-  // Erosion at 8 m leaves crests a cell or two wide; sharpen the relief so arêtes read as knife
-  // edges and couloirs as cuts. Heavier on high, steep ground; none on the floor.
-  const smoothRelief = blur(newRelief, fineN, Math.max(1, Math.round(T.sharpenRadius / fineCell / 1.7)), 2)
-  for (let k = 0; k < newRelief.length; k++) {
+  // 5. Back to the 4 m grid.
+  const newRelief = new Float64Array(fineCount)
+  for (let k = 0; k < fineCount; k++) newRelief[k] = (fH[k] - floor[k]) * restore
+  const smoothRelief = blur(newRelief, fineN, Math.max(1, Math.round(T.sharpenRadius / fineCell / 1.7)), 2, fineScratch)
+  for (let k = 0; k < fineCount; k++) {
     const r = newRelief[k]
-    newRelief[k] = Math.max(0, r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r))
+    const v = r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r)
+    newRelief[k] = v > 0 ? v : 0
   }
-  // Aprons: walls do not drop straight onto the meadow. Rockfall and decomposed granite pile at
-  // their feet in concave fans that sweep the faces down into the valley.
-  const apron = apronField(newRelief, fineN, fineCell, size, seed + 211, T)
-  for (let k = 0; k < newRelief.length; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
+  const apron = apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
+  for (let k = 0; k < fineCount; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
   lap('apron')
-  // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the 4 m grid, where
-  // their V notches keep their edges.
+
+  // Compute footprint/apron blend masks and pad/keep exclusions before the fine 4 m erosion
+  // octaves so erosionFilter skips cells that compose leaves untouched (exact bit-for-bit parity).
+  const apronMask = fineScratch
+  for (let k = 0; k < fineCount; k++) apronMask[k] = smoothstep(0.5, 3, apron[k])
+  const apronUp = upsample(apronMask, fineN, upsampleRows)
+  const footprintUp = upsample(footprint, fineN, upsampleRows)
+
+  const padClear = options.padClear
+  const clear2 = padClear * padClear
+  const ease = padClear + 80
+  const ease2 = ease * ease
+  const invSize = 1 / size
+  const pads = options.pads
+  const padCount = pads.length
+  const keeps = options.keep ?? []
+  const keepCount = keeps.length
+  const padDz2 = new Float64Array(padCount)
+  const keepDz2 = new Float64Array(keepCount)
+  const keepR2 = new Float64Array(keepCount)
+  const keepOuter2 = new Float64Array(keepCount)
+  for (let m = 0; m < keepCount; m++) {
+    const r = keeps[m].radius
+    keepR2[m] = r * r
+    const ro = r + 80
+    keepOuter2[m] = ro * ro
+  }
+
+  const composeNeed = new Uint8Array(span * span)
+  for (let j = 0; j < span; j++) {
+    const z = j * cell - half
+    let rowNearClear = false
+    for (let m = 0; m < padCount; m++) {
+      let dz = z - pads[m].z
+      dz -= size * Math.round(dz * invSize)
+      const dz2 = dz * dz
+      padDz2[m] = dz2
+      if (dz2 < clear2) rowNearClear = true
+    }
+    for (let m = 0; m < keepCount; m++) {
+      let dz = z - keeps[m].z
+      dz -= size * Math.round(dz * invSize)
+      const dz2 = dz * dz
+      keepDz2[m] = dz2
+      if (dz2 <= keepR2[m]) rowNearClear = true
+    }
+    const uRow = j * span
+    if (!rowNearClear) {
+      for (let i = 0; i < span; i++) {
+        const u = uRow + i
+        if (footprintUp[u] > 0.02 || apronUp[u] > 0) composeNeed[u] = 1
+      }
+    } else {
+      for (let i = 0; i < span; i++) {
+        const u = uRow + i
+        if (!(footprintUp[u] > 0.02 || apronUp[u] > 0)) continue
+        const x = i * cell - half
+        let excluded = false
+        for (let m = 0; m < padCount; m++) {
+          const dz2 = padDz2[m]
+          if (dz2 >= clear2) continue
+          let dx = x - pads[m].x
+          dx -= size * Math.round(dx * invSize)
+          if (dx * dx + dz2 < clear2) { excluded = true; break }
+        }
+        if (excluded) continue
+        for (let m = 0; m < keepCount; m++) {
+          const dz2 = keepDz2[m]
+          if (dz2 > keepR2[m]) continue
+          let dx = x - keeps[m].x
+          dx -= size * Math.round(dx * invSize)
+          if (dx * dx + dz2 <= keepR2[m]) { excluded = true; break }
+        }
+        if (!excluded) composeNeed[u] = 1
+      }
+    }
+  }
+
+  // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the 4 m grid.
   erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1))
-  const reliefUp = upsample(newRelief, fineN)
-  erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1))
+  const reliefUp = upsample(newRelief, fineN, upsampleRows)
+  erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1), composeNeed)
   lap('erosionFilter')
-  const floorUp = upsample(floor, fineN), sourceUp = upsample(source, fineN)
-  // Where an apron reaches past the crag footprint it is allowed to stand: 1 on it, 0 off it.
-  const apronMask = new Float64Array(fineN * fineN)
-  for (let k = 0; k < apronMask.length; k++) apronMask[k] = smoothstep(0.5, 3, apron[k])
-  const apronUp = upsample(apronMask, fineN)
-  const excessUp = upsample(excess, fineN), footprintUp = upsample(footprint, fineN)
-  const clear2 = options.padClear * options.padClear
-  const ease = options.padClear + 80
-  for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
-    const k = j * resolution + i, u = j * span + i
-    const x = i * cell - half, z = j * cell - half
-    let pad = 1
-    for (const p of options.pads) {
-      let dx = x - p.x, dz = z - p.z
-      dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
-      const d2 = dx * dx + dz * dz
-      if (d2 < clear2) { pad = 0; break }
-      if (d2 < ease * ease) pad = Math.min(pad, smoothstep(options.padClear, ease, Math.sqrt(d2)))
+
+  const floorUp = upsample(floor, fineN, upsampleRows)
+  const sourceUp = upsample(source, fineN, upsampleRows)
+  const excessUp = upsample(excess, fineN, upsampleRows)
+
+  for (let j = 0; j < span; j++) {
+    const z = j * cell - half
+    for (let m = 0; m < padCount; m++) {
+      let dz = z - pads[m].z
+      dz -= size * Math.round(dz * invSize)
+      padDz2[m] = dz * dz
     }
-    if (pad <= 0) continue
-    for (const keep of options.keep ?? []) {
-      let dx = x - keep.x, dz = z - keep.z
-      dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
-      pad = Math.min(pad, smoothstep(keep.radius, keep.radius + 80, Math.sqrt(dx * dx + dz * dz)))
+    for (let m = 0; m < keepCount; m++) {
+      let dz = z - keeps[m].z
+      dz -= size * Math.round(dz * invSize)
+      keepDz2[m] = dz * dz
     }
-    if (pad <= 0) continue
-    const original = heights[k]
-    const fineRelief = original - sourceUp[u]
-    const carved = floorUp[u] + Math.max(0, reliefUp[u]) + T.detail * fineRelief * smoothstep(4, 40, reliefUp[u])
-    // Only mountain ground changes: where either the crags or the new ranges stand.
-    const weight = pad * smoothstep(1, 10, Math.max(excessUp[u], reliefUp[u])) * Math.max(smoothstep(0.02, 0.2, footprintUp[u]), apronUp[u])
-    if (weight <= 0) continue
-    heights[k] = Math.fround(original + (carved - original) * weight)
+    const hRow = j * resolution
+    const uRow = j * span
+    for (let i = 0; i < span; i++) {
+      const u = uRow + i
+      if (!composeNeed[u]) continue
+      const exU = excessUp[u], relU = reliefUp[u]
+      const peak = exU > relU ? exU : relU
+      if (peak <= 1) continue
+      const foot = smoothstep(0.02, 0.2, footprintUp[u])
+      const apr = apronUp[u]
+      const maskW = foot > apr ? foot : apr
+      if (maskW <= 0) continue
+
+      const x = i * cell - half
+      let pad = 1
+      for (let m = 0; m < padCount; m++) {
+        const dz2 = padDz2[m]
+        if (dz2 >= ease2) continue
+        let dx = x - pads[m].x
+        dx -= size * Math.round(dx * invSize)
+        const d2 = dx * dx + dz2
+        if (d2 < ease2) {
+          const p = smoothstep(padClear, ease, Math.sqrt(d2))
+          if (p < pad) pad = p
+        }
+      }
+      if (pad <= 0) continue
+      for (let m = 0; m < keepCount; m++) {
+        const dz2 = keepDz2[m]
+        if (dz2 >= keepOuter2[m]) continue
+        let dx = x - keeps[m].x
+        dx -= size * Math.round(dx * invSize)
+        const d2 = dx * dx + dz2
+        if (d2 < keepOuter2[m]) {
+          const r = keeps[m].radius
+          const p = smoothstep(r, r + 80, Math.sqrt(d2))
+          if (p < pad) pad = p
+        }
+      }
+      if (pad <= 0) continue
+      const k = hRow + i
+      const original = heights[k]
+      const fineRelief = original - sourceUp[u]
+      const posRel = relU > 0 ? relU : 0
+      const carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
+      const weight = pad * smoothstep(1, 10, peak) * maskW
+      if (weight <= 0) continue
+      heights[k] = Math.fround(original + (carved - original) * weight)
+    }
   }
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
