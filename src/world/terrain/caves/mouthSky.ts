@@ -20,3 +20,22 @@ export function recolourAmbient(ambient: readonly number[], mouth: readonly numb
   for (let i = 0; i < 3; i++) out[i] = ambient[i] + ((mouth[i] / ml) * l * g - ambient[i]) * w
   return out
 }
+
+/**
+ * Blend a cavern mouth's horizontal sky colour with overhead zenith/dusk/moon sky colour beneath
+ * a skylight shaft (#805), keeping luminance balanced and finite for any weight in [0..1].
+ */
+export function blendOpeningSky(
+  mouth: readonly number[],
+  overhead: readonly number[],
+  skylightWeight: number,
+  out: RGB = [0, 0, 0],
+): RGB {
+  const w = !Number.isFinite(skylightWeight) ? 0 : skylightWeight < 0 ? 0 : skylightWeight > 1 ? 1 : skylightWeight
+  for (let i = 0; i < 3; i++) {
+    const m = Number.isFinite(mouth[i]) ? mouth[i] : 0
+    const o = Number.isFinite(overhead[i]) ? overhead[i] : 0
+    out[i] = m + (o - m) * w
+  }
+  return out
+}

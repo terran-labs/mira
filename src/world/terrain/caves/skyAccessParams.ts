@@ -124,6 +124,17 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
   return f + (1 - f) * Math.exp(-d / L)
 }
 
+/**
+ * Smooth subterranean depth-cue factor [0..1] derived from sky access: 0 in open air or directly
+ * beneath a skylight shaft, rising smoothly toward 1 in deep side branches and rear chambers (#805).
+ */
+export function cavernDepthCue(access: number): number {
+  if (!Number.isFinite(access)) return 0
+  const a = access < 0 ? 0 : access > 1 ? 1 : access
+  const t = 1 - a
+  return t * t * (3 - 2 * t)
+}
+
 /** Grid cell size in metres. Sky access changes over metres, and the texture is filtered. */
 export const ACCESS_CELL = 1
 /** Rock kept round the carved plan, so walls with relief past the plan still read the passage's value. */
