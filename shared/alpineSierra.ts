@@ -33,12 +33,16 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'weather.cloudScale': 0.00017,
   // The atmospheric sky supplies both aerial extinction and the horizon veil.
   // Keep most of the visible moisture down on the lake instead.
-  // #762: the planet's air is scaled to a few hundred metre planet, so even a small share
-  // veiled walls 500 to 900 m away in pale sky colour. These keep their contrast.
-  'weather.aerialRayleigh': 0.03,
-  'weather.aerialMie': 0.02,
+  // #762: the planet's air is scaled to a few hundred metre planet, so the full share
+  // veiled walls 500 to 900 m away in pale sky colour.
+  // #815: 0.03 / 0.02 / 0.00015 went too far the other way: ridges at every distance
+  // read the same grey, with no aerial depth. These (the owner's choice, "Rich Blue Depth",
+  // 23 December 2026) turn far granite slate blue and step the ridges back, while lit
+  // granite near the lake keeps its warm grey.
+  'weather.aerialRayleigh': 0.15,
+  'weather.aerialMie': 0.045,
   'weather.fogDensity': 0.0001,
-  'weather.hazeDensity': 0.00015,
+  'weather.hazeDensity': 0.00042,
   'weather.hazeHeight': 13,
   'weather.fogBanks': 0.1,
   'weather.fogBankHeight': 9,

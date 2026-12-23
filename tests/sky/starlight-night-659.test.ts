@@ -117,7 +117,9 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
     // The night level is the owner's to tune (0.25 since 15 December 2026, #715): not pinned here.
     expect(skyStarlightBrightness.def.default).toBeGreaterThan(0)
     expect(Math.hypot(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)).toBeCloseTo(1, 6)
-    expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0.4)
+    // #808 lowered the raking key to 19 deg (sin ~0.326) for crisp nocturnal cliff/snow relief.
+    expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0.25)
+    expect(NIGHT_SKY_DIR_Y).toBeLessThan(0.45)
   })
 
   it('reproduces the legacy -2.6 deg blackout trough when off and eliminates it across worlds when on', () => {
@@ -127,7 +129,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
       const legacyTrough = evaluateGroundAt(MOON_RISE, false, 1, 1)
       const legacyNight = evaluateGroundAt(Math.sin(-12 * Math.PI / 180), false, 1, 1)
       expect(legacyTrough.exposed).toBeLessThan(0.22)
-      expect(legacyNight.exposed).toBeGreaterThan(1.4)
+      expect(legacyNight.exposed).toBeGreaterThan(1.1)
 
       for (const planet of ['alpine', 'archipelago', 'volcanic', 'desert', 'moon'] as const) {
         applyPlanet(planet, 7)

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { SWISH_CELL, SWISH_N, SwishField, type Footprint } from '../../src/world/terrain/swish'
+import { SWISH_CELL, SWISH_N, SwishField, coverSwishHold, type Footprint } from '../../src/world/terrain/swish'
 
 // A buggy-sized footprint heading +x (east).
 const buggy = (x: number, z: number, px = x, pz = z): Footprint => ({ x, z, px, pz, fx: 1, fz: 0, halfLength: 1.5, halfWidth: 1.05, w: 1 })
-const RISE = 3, HOLD = 0.5, DT = 1 / 60
+const RISE = 3, HOLD = coverSwishHold.value, DT = 1 / 60
 
 /** Drive a buggy east from x0 to x1 at 10 m/s along z = 0, the camera following. */
 function drive(field: SwishField, x0: number, x1: number): void {
@@ -34,7 +34,7 @@ describe('wheel tracks through the grass', () => {
   it('preserves the track direction across a recovered neighbour', () => {
     const field = new SwishField()
     drive(field, 0, 6)
-    field.update(RISE * 0.7, 6, 0, [], 0, RISE)
+    field.update(HOLD + RISE * 0.55, 6, 0, [], 0, RISE)
     const inside = field.pushAt(3, 0.25), outside = field.pushAt(3, 0.75)
     expect(Math.hypot(inside.x, inside.z)).toBeGreaterThan(0)
     expect(outside).toEqual({ x: 0, z: 0 })
