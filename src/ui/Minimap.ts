@@ -634,7 +634,8 @@ export class Minimap {
           : 5
         changed = true
       }
-      slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
+      const rawFade = entity.fade
+      slot.life = rawFade !== undefined && Number.isFinite(rawFade) ? Math.min(1, Math.max(0, rawFade)) : 1
     }
     if (n !== this.count) changed = true
     this.count = n

@@ -201,13 +201,18 @@ class GpuGrabber {
     encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, length)
     d.queue.submit([encoder.finish()])
     // mapAsync resolves only once every submitted command before it, the frame's included, is done.
+    const readable = this.readable
+    if (!readable) throw new Error('The capture readback buffer was disposed')
     const t0 = realNow()
-    await this.readable!.mapAsync(1 /* GPUMapMode.READ */)
+    await readable.mapAsync(1 /* GPUMapMode.READ */)
     const t1 = realNow()
     try {
-      const pixels = new Uint8Array(this.readable!.getMappedRange(0, length).slice(0))
+      if (this.readable !== readable) throw new Error('The capture readback buffer was disposed while mapping')
+      const pixels = new Uint8Array(readable.getMappedRange(0, length).slice(0))
       return { width, height, samples, format: rgb ? 'rgb' : 'rgba', pixels, timing: { mapMs: t1 - t0, copyMs: realNow() - t1 } }
-    } finally { this.readable!.unmap() }
+    } finally {
+      try { readable.unmap() } catch { /* Disposed or already unmapped. */ }
+    }
   }
 
   dispose(): void {

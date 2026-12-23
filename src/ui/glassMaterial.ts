@@ -77,6 +77,9 @@ if (typeof document !== 'undefined') {
   }, { capture: true, passive: true })
   const lift = (e: PointerEvent) => { ours.get(e.pointerId)?.classList.remove('held'); ours.delete(e.pointerId) }
   for (const type of ['pointerup', 'pointercancel'] as const) document.addEventListener(type, lift, { capture: true, passive: true })
+  const clearAllHeld = () => { for (const el of ours.values()) el.classList.remove('held'); ours.clear() }
+  if (typeof window !== 'undefined') window.addEventListener('blur', clearAllHeld)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllHeld() })
 }
 
 export function onPaintedTint(listener: () => void) {
@@ -90,7 +93,8 @@ const frostFill = [[0, 0], [.57, .265], [.58, .235], [.73, .13], [.975, .089]]
 const flatFill = [[0, 0], [.64, .237], [.65, .207], [.78, .124], [.98, .089]]
 /** Exact RGBA match to CSS --interface-tint and Flat's held / active color-mix states. */
 export function flatFillRgba(percent: number, held = false, active = false): [number, number, number, number] {
-  const t = Math.max(0, Math.min(100, percent)) / 25
+  const safe = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0
+  const t = safe / 25
   const i = Math.min(3, Math.floor(t))
   const fraction = t - i
   const [a0, g0] = flatFill[i], [a1, g1] = flatFill[i + 1]
@@ -104,7 +108,8 @@ export function flatFillRgba(percent: number, held = false, active = false): [nu
   return [cOut, cOut, cOut, aOut]
 }
 function fill(values: number[][], percent: number) {
-  const t = percent / 25, i = Math.min(3, Math.floor(t)), fraction = t - i
+  const safe = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0
+  const t = safe / 25, i = Math.min(3, Math.floor(t)), fraction = t - i
   const [a, grey] = values[i], [b, nextGrey] = values[i + 1]
   const opacity = a + (b - a) * fraction
   const channel = Math.round(255 * (grey + (nextGrey - grey) * fraction))

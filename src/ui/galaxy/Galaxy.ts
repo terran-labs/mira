@@ -3396,6 +3396,7 @@ export class Galaxy {
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
   home(fadeDive = false): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
     this.finishDivePresentation(false)
+    this.finishAscend()
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
@@ -3454,6 +3455,14 @@ export class Galaxy {
       if (!document.hidden) this.finishDivePresentation(this.active && this.live)
     })
   }
+  private ascendTimer: ReturnType<typeof setTimeout> | undefined
+  private ascendResolve: (() => void) | undefined
+  private finishAscend(): void {
+    if (this.ascendTimer !== undefined) { clearTimeout(this.ascendTimer); this.ascendTimer = undefined }
+    const resolve = this.ascendResolve
+    this.ascendResolve = undefined
+    resolve?.()
+  }
   /**
    * Leaving a world: the descent run backwards. The view starts in the world's air with the
    * dive's light full, as the descent ended, and holds there until `launch` (the shell fades
@@ -3462,6 +3471,7 @@ export class Galaxy {
    */
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
     this.finishDivePresentation(false)
+    this.finishAscend()
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
     this.departure = { ...surfaceObserver }
@@ -3476,10 +3486,12 @@ export class Galaxy {
     this.flightDone = false
     const flight = this.flight = { start: Infinity, duration: quick ? 1700 : 2400, from: [0, 0, 0] as Vec, reach: this.distance, yaw, pitch: REST.pitch, last: this.reach, at: this.present.now, reverse: true }
     const done = new Promise<void>(resolve => {
+      this.ascendResolve = resolve
       const wait = () => {
-        if (this.flight !== flight) resolve()
-        else if (!this.active || this.flightDone) { this.home(); resolve() }
-        else setTimeout(wait, 30)
+        this.ascendTimer = undefined
+        if (this.flight !== flight) { this.finishAscend(); return }
+        if (!this.active || this.flightDone) { this.home(); return }
+        this.ascendTimer = setTimeout(wait, 30)
       }
       wait()
     })
