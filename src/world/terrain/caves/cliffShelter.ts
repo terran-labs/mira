@@ -284,8 +284,14 @@ const DEPTH_PER_MOUTH = 1.2
 const ROOF_DEPTH_MIN = 7
 /** Longest the cut may run in to find its portal (m): a buttress's talus can put it 30 m or more in. */
 const PORTAL_SEARCH = 45
-/** How far the carve runs out in front of the mouth (m). */
+/** How far the carve runs out in front of the mouth (m) on basin-revision shelters. */
 const SHELTER_APRON = 8
+/**
+ * Multi-lake (rev >= 2) real-hole shelters omit the extra exterior apron so the floor cut
+ * terminates tightly at the granite cliff toe instead of projecting a sharp grey patio across
+ * the meadow.
+ */
+const MULTI_LAKE_SHELTER_APRON = 0
 
 /**
  * The shelter as a cavern placement: one short, chamberless cut under a stratified lintel (the
@@ -296,6 +302,8 @@ const SHELTER_APRON = 8
 export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPlacement | null {
   const s = new HeightSampler(data)
   const seed = subSeed(data.seed, 0x5e17)
+  const multiLake = alpineRevision(data.settings) >= 2
+  const apron = multiLake ? MULTI_LAKE_SHELTER_APRON : SHELTER_APRON
   const roofDepth = Math.max(ROOF_DEPTH_MIN, site.tall * DEPTH_PER_MOUTH)
   let length = PORTAL_SEARCH + roofDepth
   const half = site.wide / 2
@@ -305,9 +313,9 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
     length, bend: 0,
     tunnelHalf: half, tunnelHeight: site.tall,
     chamberLong: 0, chamberWide: 0, chamberHeight: 0,
-    apron: SHELTER_APRON, portal: 0,
+    apron, portal: 0,
     centreX: 0, centreZ: 0,
-    clearRadius: Math.ceil((length + SHELTER_APRON) / 2 + half + 4),
+    clearRadius: Math.ceil((length + apron) / 2 + half + 4),
     seed,
     archetype: 'cavern', kind: 'cavern', shelter: true,
     ...opening,
@@ -318,7 +326,6 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
   const w = { x: 0, z: 0 }
   // The portal sets the carved length. Preserve saved basin terrain exactly.
   // On multi-lake worlds both shoulders and the crown must be buried together.
-  const multiLake = alpineRevision(data.settings) >= 2
   const lanes = multiLake ? [-half, 0, half] : [0]
   const required = c.tunnelHeight + (multiLake ? 4 : 1.2)
   let portal = -1
@@ -333,8 +340,8 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
   length = portal + roofDepth
   c.length = length
   c.portal = portal
-  c.clearRadius = Math.ceil((length + SHELTER_APRON) / 2 + half + 4)
-  toWorld(c, (length - SHELTER_APRON) / 2, 0, w)
+  c.clearRadius = Math.ceil((length + apron) / 2 + half + 4)
+  toWorld(c, (length - apron) / 2, 0, w)
   c.centreX = w.x
   c.centreZ = w.z
   return c
@@ -435,9 +442,9 @@ export function findMultiLakeCliffShelter(
           const gSq = gx * gx + gz * gz
           if (gSq < minSlopeSq) continue
           const g = Math.sqrt(gSq)
-          const ix = gx / g, iz = gz / g
+          let ix = gx / g, iz = gz / g
           const dLake = Math.sqrt(dLakeSq)
-          const facingCos = (ix * dxLk + iz * dzLk) / dLake
+          let facingCos = (ix * dxLk + iz * dzLk) / dLake
           if (facingCos < 0.50) continue
 
           // Walk out of the sheer wall to its drivable foot (or lower slightly at the wall base).
@@ -450,6 +457,24 @@ export function findMultiLakeCliffShelter(
             if (sx * sx + sz * sz < 0.48 * 0.48) { fx = px; fz = pz; foundFoot = true; break }
           }
           if (fx < -half + edge || fx > half - edge || fz < -half + edge || fz > half - edge) continue
+          // Align the mouth normal to the broad granite wall face (+-12 m behind the toe) so
+          // oblique local facets never slice an asymmetric grey floor wedge across the meadow.
+          const wallCx = fx + ix * 10, wallCz = fz + iz * 10
+          let sumGx = 0, sumGz = 0
+          for (let oz = -12; oz <= 12; oz += 6) {
+            for (let ox = -12; ox <= 12; ox += 6) {
+              sumGx += (s.heightAt(wallCx + ox + 4, wallCz + oz) - s.heightAt(wallCx + ox - 4, wallCz + oz)) * 0.125
+              sumGz += (s.heightAt(wallCx + ox, wallCz + oz + 4) - s.heightAt(wallCx + ox, wallCz + oz - 4)) * 0.125
+            }
+          }
+          const broadLen = Math.hypot(sumGx, sumGz)
+          if (broadLen > 1e-3) {
+            const bix = sumGx / broadLen, biz = sumGz / broadLen
+            const broadFacing = (bix * dxLk + biz * dzLk) / dLake
+            if (bix * ix + biz * iz > 0.7 && broadFacing >= 0.42) {
+              ix = bix; iz = biz; facingCos = broadFacing
+            }
+          }
           // Hoist O(1) road, pad, and existing-cavern checks ahead of 36-sample reachableMouthFloor.
           if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR + 4) continue
           let nearPad = false
@@ -463,17 +488,34 @@ export function findMultiLakeCliffShelter(
           const ground = s.heightAt(fx, fz)
           const top = foundFoot ? ground : ground - 0.5
           if (top < lk.surface + FLOOR_ABOVE_LAKE) continue
-          const floor = foundFoot
+          let floor = foundFoot
             ? reachableMouthFloor(s, fx, fz, ix, iz, top)
             : reachableFloor(s, fx, fz, ix, iz, top, top - BUTTRESS_MAX_LOWER)
           if (floor === null || (!foundFoot && top - floor > BUTTRESS_MAX_LOWER)) continue
+          // Tuck the mouth foot up against the rocky granite toe rather than leaving it parked on
+          // flat green grass, keeping the approach drivable with <= 1.35 m cut depth at the sill.
+          if (foundFoot) {
+            const footX = fx, footZ = fz
+            for (let shift = 2; shift <= 10; shift += 2) {
+              const px = footX + ix * shift, pz = footZ + iz * shift
+              if (px < -half + edge || px > half - edge || pz < -half + edge || pz > half - edge) break
+              const sx = (s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz)) * 0.25
+              const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) * 0.25
+              if (sx * sx + sz * sz >= 0.96 * 0.96) break
+              const ph = s.heightAt(px, pz)
+              const reach = reachableMouthFloor(s, px, pz, ix, iz, ph)
+              if (reach === null || ph - reach > 1.35) break
+              if (roadAt(px, pz) < INSET_CARVE_ROAD_CLEAR + 4 || !clearOfExisting(px, pz)) break
+              fx = px; fz = pz; floor = reach
+            }
+          }
           if (floor < lk.surface + FLOOR_ABOVE_LAKE) continue
           if (!aboveAllLakes(fx, fz, floor)) continue
 
           const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
           if (rise < minRise) continue
-          const tall = Math.min(14, Math.max(9.5, rise / 3.4))
-          const wide = Math.min(34, tall * 2.4)
+          const tall = Math.min(12.5, Math.max(9.5, rise / 3.6))
+          const wide = Math.min(26, tall * 2.1)
           const distPad = pad0 ? Math.hypot(wrapDelta(fx, pad0.x, data.size), wrapDelta(fz, pad0.z, data.size)) : dLake
           const site: ShelterSite = {
             x: fx, z: fz, floor, dirX: ix, dirZ: iz,
