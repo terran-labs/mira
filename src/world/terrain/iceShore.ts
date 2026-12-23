@@ -17,6 +17,7 @@ type Segment = { x: number; z: number; dx: number; dz: number; inv: number; drif
  */
 export class IceShore {
   private readonly tiles = new Map<number, Segment[]>()
+  private readonly coast = new Map<number, Int16Array>()
 
   constructor(private readonly ground: HeightSampler, readonly level: number, private readonly reach = SHORE_REACH) {}
 
@@ -56,13 +57,17 @@ export class IceShore {
       }
     }
     // Bound memory even on a long flight around a wrapping sea.
-    if (this.tiles.size >= 512) this.tiles.clear()
+    if (this.tiles.size >= 512) this.tiles.delete(this.tiles.keys().next().value!)
     this.tiles.set(key, segments)
     return segments
   }
 
   write(out: BufferAttribute, i: number, x: number, z: number, y = this.level) {
     const segments = this.tile(Math.floor(x / (2 * this.reach)), Math.floor(z / (2 * this.reach)))
+    this.measure(out, i, segments, x, z, y)
+  }
+
+  private measure(out: BufferAttribute, i: number, segments: Segment[], x: number, z: number, y: number) {
     let best = this.reach * this.reach, drift = 0
     for (const s of segments) {
       const u = x - s.x, v = z - s.z
@@ -75,6 +80,42 @@ export class IceShore {
     // Seated lake lips can descend below the surveyed water plane.
     const distance = y < this.level ? Math.min(Math.sqrt(best), Math.abs(depth)) : Math.sqrt(best)
     out.setXY(i, (depth < 0 ? -distance : distance) / this.reach, drift)
+  }
+
+  // Moving sea grids revisit the same coast on every snap. Bake a metre
+  // lattice per tile once, including a shared border for the morphed vertices.
+  // Uniform tiles need only one pair. The cache holds at most 578 KiB of pairs.
+  writeSea(out: Int16Array, i: number, x: number, z: number) {
+    const size = 2 * SHORE_REACH, stride = size + 1
+    const tx = Math.floor(x / size), tz = Math.floor(z / size)
+    const key = tx * 65536 + tz
+    const x0 = tx * size, z0 = tz * size
+    let a = this.coast.get(key)
+    if (!a) {
+      const segments = this.tile(tx, tz)
+      this.tiles.delete(key) // Only the baked pairs need to survive a snap.
+      const field = iceShoreAttribute(segments.length ? stride * stride : 1)
+      if (segments.length) {
+        for (let j = 0; j <= size; j++) for (let k = 0; k <= size; k++) {
+          this.measure(field, j * stride + k, segments, x0 + k, z0 + j, this.level)
+        }
+      } else if (this.ground.heightAt(x0, z0) > this.level) field.setX(0, -1)
+      a = field.array as Int16Array
+      if (this.coast.size >= 512) this.coast.delete(this.coast.keys().next().value!)
+      this.coast.set(key, a)
+    }
+    if (a.length === 2) {
+      out[i * 2] = a[0]
+      out[i * 2 + 1] = 0
+      return
+    }
+    const u = x - x0, v = z - z0, ix = Math.floor(u), iz = Math.floor(v)
+    const fx = u - ix, fz = v - iz, lo = 2 * (iz * stride + ix), hi = lo + 2 * stride
+    for (let c = 0; c < 2; c++) {
+      const top = a[lo + c] * (1 - fx) + a[lo + c + 2] * fx
+      const bottom = a[hi + c] * (1 - fx) + a[hi + c + 2] * fx
+      out[i * 2 + c] = Math.round(top * (1 - fz) + bottom * fz)
+    }
   }
 }
 

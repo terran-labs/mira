@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { Clipmap } from '../../src/world/water/clipmap'
 import { buildStillSurface } from '../../src/world/water/surface'
-import { bakeIceShore, SHORE_REACH } from '../../src/world/terrain/iceShore'
+import { bakeIceShore, IceShore, SHORE_REACH } from '../../src/world/terrain/iceShore'
 import { createSeaIceMaterial } from '../../src/world/terrain/seaIce'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { TerrainData } from '../../src/world/terrain/generate'
@@ -65,6 +65,19 @@ describe('frozen shores', () => {
       clip.update(2, 0, 1)
       expect(a.getX(centre - 2) * SHORE_REACH).toBeCloseTo(2, 3)
     } finally { clip.dispose(); m.dispose() }
+  })
+
+  it('keeps fractional sea samples continuous across cached tile borders', () => {
+    const field = new IceShore(ground(x => x), 0)
+    const samples = new Int16Array(6)
+    for (const z of [-16.01, -16, -15.99, 0, 16, -16.01]) {
+      field.writeSea(samples, 0, -0.75, z)
+      field.writeSea(samples, 1, 0, z)
+      field.writeSea(samples, 2, 0.75, z)
+      expect(samples[0] * SHORE_REACH / 32767).toBeCloseTo(0.75, 3)
+      expect(samples[2]).toBe(0)
+      expect(samples[4] * SHORE_REACH / 32767).toBeCloseTo(-0.75, 3)
+    }
   })
 
   it.each([true, false])('adds no texture bindings to either ice stage (clipmap %s)', clipmap => {

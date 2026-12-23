@@ -226,7 +226,7 @@ export class Clipmap {
       // Match clipmapNodes, including the slide of negative odd grid indices.
       const t = Math.min(1, Math.max(0, (Math.max(Math.abs(x), Math.abs(z)) * invHalf - 0.75) / 0.22))
       const m = t * t * (3 - 2 * t)
-      this.shore.write(out, i, cx + (x - (x & 1) * m) * cell, cz + (z - (z & 1) * m) * cell)
+      this.shore.writeSea(out.array as Int16Array, i, cx + (x - (x & 1) * m) * cell, cz + (z - (z & 1) * m) * cell)
     }
     out.needsUpdate = true
   }
