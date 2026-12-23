@@ -20,7 +20,7 @@ import {
 import { fastFractal3 } from '../../vehicles/effects/fastFractal'
 import { fastNoise3 } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
-import { whiteHot } from '../plasma/PlasmaVolumes'
+import { whiteHot } from '../plasma/heat'
 import { PORTAL_RADIUS } from './portalMath'
 
 type N = any

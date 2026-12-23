@@ -28,6 +28,7 @@ import { applyFireBlend } from '../../vehicles/effects/sprites'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { warmGear } from '../warm'
+import { gasLight, redness, whiteHot } from './heat'
 import { plasmaBody, plasmaGlow, plasmaWisps } from './params'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -140,13 +141,6 @@ export class PlasmaVolumes {
     this.geometry.dispose()
     this.material.dispose()
   }
-}
-
-/** `tint` on its way to white heat by `k`. Red and amber get there through orange and yellow, as hot things do, not through pink. */
-export function whiteHot(tint: N, k: number): N {
-  const peak = max(max(tint.x, tint.y), tint.z).toVar()
-  const red = tint.x.sub(max(tint.y, tint.z)).div(max(peak, 1e-4)).clamp(0, 1)
-  return mix(tint, mix(vec3(1), vec3(1, 0.74, 0.36), red).mul(peak), k)
 }
 
 /**
@@ -273,8 +267,8 @@ function plasmaMaterial(): THREE.MeshBasicNodeMaterial {
       const tint = vTint.xyz.toVar()
       // Hot plasma is pale but never pure white: over half of it stays the gear's colour.
       const pale = whiteHot(tint, 0.42)
-      const light: N = pale.mul(hot).add(tint.mul(gas)).mul(strength).mul(seen).mul(hotExposureNode())
-      out.assign(vec4(light, cover.mul(body).mul(strength.min(1)).mul(seen).clamp(0, 0.92)))
+      const light: N = pale.mul(hot).add(gasLight(tint, gas)).mul(strength).mul(seen).mul(hotExposureNode())
+      out.assign(vec4(light, cover.mul(body).mul(redness(tint).mul(0.7).add(1)).mul(strength.min(1)).mul(seen).clamp(0, 0.92)))
     })
     return out
   })().toVar()

@@ -171,7 +171,8 @@ export class PortalGun implements System {
     const plasma = plasmaFx(game)
     this.plasma = plasma.look; this.releasePlasma = plasma.release
     this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks', false, true)
-    this.sparks.minWidth.value = 0.018
+    this.sparks.minWidth.value = 0.013
+    this.sparks.taper.value = 1
     this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
     this.game.scene.add(this.root)
 

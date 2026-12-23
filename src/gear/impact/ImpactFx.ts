@@ -103,9 +103,9 @@ export class ImpactFx {
     if (this.sparks) this.sparks.resetCapacity(sparkCount)
     else {
       this.sparks = new SparkBatch(sparkCount, 'gear impact sparks', false, true)
-      // Never thinner than about two and a half pixels: at the default (about one and a half) a
-      // spark 20 m off was too faint to register from the chase camera.
-      this.sparks.minWidth.value = 0.018
+      // Wide enough for its glow to register from the chase camera 20 m off; the hot core inside is a third of it.
+      this.sparks.minWidth.value = 0.013
+      this.sparks.taper.value = 1
       this.game.scene.add(this.sparks.mesh)
     }
     const octaves = this.level === 0 ? 1 : 2
@@ -168,7 +168,7 @@ export class ImpactFx {
     const tangent = this.a.copy(Math.abs(n.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.b.set(1, 0, 0)).cross(n).normalize()
     const bitangent = this.b.crossVectors(n, tangent)
     const s = this.spec
-    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.13 : 0.085
+    s.normal.x = n.x; s.normal.y = n.y; s.normal.z = n.z; s.bounce = recipe.bounce; s.width = thunder ? 0.1 : 0.065
     const speed = impactSparkSpeed.value * recipe.speed * (thunder ? 1.35 : 1)
     const twoPi = Math.PI * 2
     this.color.copy(color)
@@ -178,7 +178,7 @@ export class ImpactFx {
         .addScaledVector(tangent, Math.cos(a) * spread).addScaledVector(bitangent, Math.sin(a) * spread)
         .normalize().multiplyScalar(speed * (second ? 0.3 + this.noise() * 0.25 : 0.6 + this.noise() * 0.8))
       s.life = second ? 1.35 + this.noise() * 0.75 : 0.3 + this.noise() * 0.3
-      s.drag = second ? 1.2 : 4.5; s.gravity = second ? 1.2 : 0.6; s.streak = second ? 0.035 : 0.06
+      s.drag = second ? 1.2 : 4.5; s.gravity = second ? 1.2 : 0.6; s.streak = second ? 0.04 : 0.075
       this.sparks.emit(at, v, s, this.color)
     }
     this.stats.sparks += counts.sparks
@@ -219,22 +219,22 @@ export class ImpactFx {
     const size = Math.max(thunder ? 1.4 : 0.9, viewHeight(this.game.camera, distance) * 0.04)
     const s = this.spec
     s.normal.x = 0; s.normal.y = 1; s.normal.z = 0; s.bounce = -1
-    s.drag = 9; s.gravity = 0; s.streak = 0.05
+    s.drag = 9; s.gravity = 0
     const side = this.right.copy(Math.abs(dir.y) < 0.9 ? T.Object3D.DEFAULT_UP : this.up.set(1, 0, 0)).cross(dir).normalize()
     const up = this.up.crossVectors(dir, side)
     const count = this.level <= 0 ? 3 : thunder ? 9 : 6
     const sizeFactor = Math.max(1, size / 0.9)
     const baseSpeed = (thunder ? 34 : 26) * sizeFactor
-    const baseWidth = (thunder ? 0.17 : 0.12) * sizeFactor
+    const baseWidth = (thunder ? 0.11 : 0.075) * sizeFactor
     const twoPi = Math.PI * 2
     s.width = baseWidth
     this.color.copy(color)
     for (let i = 0; i < count; i++) {
-      const a = this.noise() * twoPi, spread = 0.12 + this.noise() * 0.22
+      const a = this.noise() * twoPi, spread = 0.08 + this.noise() * 0.42
       const v = this.v.copy(dir).addScaledVector(side, Math.cos(a) * spread).addScaledVector(up, Math.sin(a) * spread).normalize()
-        .multiplyScalar(baseSpeed * (0.6 + this.noise() * 0.6))
+        .multiplyScalar(baseSpeed * (0.25 + this.noise() * 0.95))
       if (velocity) { v.x += velocity.x; v.y += velocity.y; v.z += velocity.z }
-      s.life = 0.1 + this.noise() * 0.08
+      s.life = 0.1 + this.noise() * 0.14; s.streak = 0.025 + this.noise() * 0.03
       this.sparks.emit(at, v, s, this.color)
     }
   }
