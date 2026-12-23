@@ -255,8 +255,8 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     }
   })
 
-  it('streams near meshes + crystals lazily, updates frozen matrixWorld across toroidal seams, and gates mobile shadows (#151)', () => {
-    const { data, ground } = buildWorld('volcanic', 6, 1)
+  it('streams dripstone lazily, updates frozen matrixWorld across toroidal seams, and gates mobile shadows (#151)', () => {
+    const { data, ground } = buildWorld('desert', 1, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const singleSlice = { ...data, caverns: [grand] }
     const sliceSampler = new HeightSampler(singleSlice)
@@ -274,43 +274,43 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       const caverns = new Caverns(scene, physics, sliceSampler, cam, look, rock, true)
       expect(caverns.stats.count).toBe(1)
       expect(caverns.stats.near).toBe(0)
-      expect(caverns.crystalMeshes()).toHaveLength(0)
+      expect(caverns.wonderMeshes()).toHaveLength(0)
       expect(physics.colliders.len()).toBe(0)
 
-      // Approach grand cathedral tunnel: near meshes + instanced crystals + collider materialize lazily.
+      // Approach grand cathedral tunnel: near meshes + dripstone + collider materialize lazily.
       caverns.syncColliders(grand.centreX, grand.centreZ)
       cam.position.set(grand.centreX, grand.y + 8, grand.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(physics.colliders.len()).toBe(1)
-      const cryList = caverns.crystalMeshes()
-      expect(cryList).toHaveLength(1)
-      const cryMesh = cryList[0]
-      expect(cryMesh.visible).toBe(true)
-      expect(cryMesh.matrixWorld.elements[12]).toBeCloseTo(grand.centreX, 3)
-      expect(cryMesh.matrixWorld.elements[14]).toBeCloseTo(grand.centreZ, 3)
+      const formations = caverns.wonderMeshes()
+      expect(formations).toHaveLength(1)
+      const dripstone = formations[0]
+      expect(dripstone.visible).toBe(true)
+      expect(dripstone.matrixWorld.elements[12]).toBeCloseTo(grand.centreX, 3)
+      expect(dripstone.matrixWorld.elements[14]).toBeCloseTo(grand.centreZ, 3)
 
       // Wrap camera across toroidal tile seam (+size in X, -size in Z): frozen world matrices must update!
       const wrappedX = grand.centreX + data.size
       const wrappedZ = grand.centreZ - data.size
       cam.position.set(wrappedX, grand.y + 8, wrappedZ)
       caverns.update()
-      expect(cryMesh.matrixWorld.elements[12]).toBeCloseTo(wrappedX, 3)
-      expect(cryMesh.matrixWorld.elements[14]).toBeCloseTo(wrappedZ, 3)
+      expect(dripstone.matrixWorld.elements[12]).toBeCloseTo(wrappedX, 3)
+      expect(dripstone.matrixWorld.elements[14]).toBeCloseTo(wrappedZ, 3)
 
-      // Move outside LOD distance: crystals are strictly hidden (LOD-culled outside the cavern).
+      // Move outside LOD distance: formations are strictly hidden (LOD-culled outside the cavern).
       cam.position.set(farX, 40, farZ)
       caverns.update()
-      expect(cryMesh.visible).toBe(false)
+      expect(dripstone.visible).toBe(false)
 
-      // Mobile profile (gfx.profile = 1) disables receiveShadow on ground, rock, and crystal meshes (#151).
+      // Mobile profile (gfx.profile = 1) disables receiveShadow on ground, rock, and dripstone meshes (#151).
       params.set(qualityProfile.def.id, 1)
       caverns.rebuild()
       caverns.syncColliders(grand.centreX, grand.centreZ)
       cam.position.set(grand.centreX, grand.y + 8, grand.centreZ)
       caverns.update()
       for (const m of caverns.precompileMeshes()) expect(m.receiveShadow).toBe(false)
-      for (const o of caverns.crystalMeshes()) for (const m of o.levelMeshes) expect(m.receiveShadow).toBe(false)
+      for (const o of caverns.wonderMeshes()) for (const m of o.levelMeshes) expect(m.receiveShadow).toBe(false)
 
       caverns.dispose()
       expect(physics.colliders.len()).toBe(0)

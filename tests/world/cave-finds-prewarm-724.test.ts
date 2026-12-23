@@ -65,7 +65,7 @@ describe('cave finds are prewarmed with the other cave materials (#724)', () => 
     }
   }, 120000)
 
-  it('yields the indexed cavern-crystals InstancedMesh warm mesh when a sea-cave/grotto sanctum is planned (#726)', () => {
+  it('skips the retired crystal pipeline even in a world with a grotto', () => {
     applyPlanet('archipelago', 8526, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(8526, currentTerrainSettings()); sealSeam(data)
@@ -79,16 +79,7 @@ describe('cave finds are prewarmed with the other cave materials (#724)', () => 
     try {
       const caverns = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, true)
       const warm = [...caverns.precompileMeshes()].find(m => m.name === 'cave-crystals-warm')
-      expect(warm, 'cavern-crystals warm mesh yielded before a sea grotto loads').toBeDefined()
-      expect(warm).toBeInstanceOf(THREE.InstancedMesh)
-      expect((warm as THREE.InstancedMesh).instanceColor, 'warm mesh carries instanceColor').not.toBeNull()
-      expect(warm!.geometry.index, 'warm geometry indexed like grotto sanctums').not.toBeNull()
-      expect(warm!.geometry.getAttribute('crystalAttr')).toBeDefined()
-      expect((warm!.material as THREE.Material).name).toBe('cavern-crystals')
-      let root: THREE.Object3D = warm!
-      while (root.parent) root = root.parent
-      expect(root, 'warm mesh in the scene the covered draw renders').toBe(scene)
-      expect(warm!.visible, 'hidden outside the covered draw').toBe(false)
+      expect(warm).toBeUndefined()
       caverns.dispose()
     } finally {
       rock.dispose()
