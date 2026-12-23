@@ -1,14 +1,7 @@
 /**
- * Seed-driven mountain spring cave layout and recessed heightfield chamber pass (#132, #519).
- *
- * Places rocky cavern mouths over selected non-overflow mountain spring origins (`data.lava.rivers`)
- * and carves a full drive-in tunnel and vaulted secret interior chamber with a hidden glowing
- * spring pool into `data.heights` down to the stream bed so `HeightSampler.heightAt`, Rapier
- * HeightField physics, `Vehicle.localSafety()`, and `ChaseCamera` clearance all work natively
- * inside every entrance and chamber (with full clearance for Omega Leviathan).
- *
- * Pure TypeScript with zero Three.js or Rapier imports so generation matches identically across
- * Web Workers, headless tests, and the server.
+ * Follow each river upstream to a covered passage or an open seep.
+ * Only revision zero reproduces the old basin and approach cuts. Its
+ * placement records support pool queries and saved ground, never a roof.
  */
 import { defineParam } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
@@ -20,28 +13,16 @@ import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
-import { planCarvedSpringOutlet, routeCarvedSpringOutlet } from './caves/alpineOutletPilot'
+import { planCarvedSpringOutlet, routeCarvedSpringOutlet, shelfNear, surveySpringOutlet } from './caves/alpineOutletPilot'
 import { carveCavern } from './caves/cavernLayout'
-import type { CavernPlacement } from './caves/cavernShape'
-import { SPRING_MOUTH_STYLES, type SpringMouthStyle } from './caves/hoodVolume'
+import { type CavernPlacement, floorAt, FLOOR_LIFT, isSpringOutlet, planDistance, toLocal } from './caves/cavernShape'
 
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
-  label: 'Mountain spring caves',
+  label: 'Spring bank stones',
   group: 'World',
   scope: 'world',
   default: true as boolean,
-})
-
-export const worldSpringCaveGlow = defineParam({
-  id: 'world.springCaveGlow',
-  label: 'Spring cave inner glow',
-  group: 'World',
-  scope: 'world',
-  default: 1,
-  min: 0,
-  max: 2,
-  step: 0.1,
 })
 
 /** Minimum entrance clearance (m) so Omega Leviathan (~2.8 m wide, ~3.1 m tall, 6.3 m long) drives in easily. */
@@ -84,7 +65,7 @@ export interface SpringCavePlacement {
   chamberRadius: number
   /** Dome crown height of the secret interior chamber above `y` (m). */
   chamberHeight: number
-  /** Radius of the hidden interior glowing spring pool (m). */
+  /** Radius of the legacy spring pool (m). */
   poolRadius: number
   /**
    * Optional narrow recessed outlet stream half-width inside vaulted Pillar 2 caverns (#569).
@@ -102,8 +83,6 @@ export interface SpringCavePlacement {
   hot: boolean
   /** Deterministic sub-seed for craggy rock displacement. */
   seed: number
-  /** Seed-selected non-dome geological mouth style for hillside spring grottos (#705). */
-  mouthStyle?: SpringMouthStyle
   /** Pre-carve hillside height above `y` at the spring mouth `(x, z)` (#705). */
   preMouthHill?: number
   /** Pre-carve hillside height above `y` over the interior chamber center `(poolX, poolZ)` (#705). */
@@ -239,6 +218,58 @@ function connectSpring(data: TerrainData, river: LavaRiver, cave?: SpringCavePla
   })
 }
 
+/** A restored roof is ground for the hillside, but never the bed of its stream. */
+export function springBedHeight(data: TerrainData, x: number, z: number, height: number): number {
+  if (data.settings.springRevision !== 1 || !data.caverns) return height
+  for (const c of data.caverns) {
+    if (!c.realHole || !isSpringOutlet(c) || Math.abs(x - c.centreX) > c.clearRadius || Math.abs(z - c.centreZ) > c.clearRadius) continue
+    const local = toLocal(c, x, z, { s: 0, t: 0 })
+    if (planDistance(c, local.s, local.t) <= 0) return Math.min(height, floorAt(c, local.s) + FLOOR_LIFT)
+  }
+  return height
+}
+
+/** Update the existing water bed under covered springs only. Extend by one
+ * texel so linear filtering cannot mix the river floor with a high roof.
+ * The terrain height buffer and the ground above the cave stay untouched. */
+export function visitSpringBed(data: TerrainData, write: (index: number, height: number) => void): void {
+  if (data.settings.springRevision !== 1) return
+  const n = data.resolution - 1, half = data.size / 2
+  const p = { s: 0, t: 0 }
+  for (const c of data.caverns ?? []) {
+    if (!c.realHole || !isSpringOutlet(c)) continue
+    const radius = c.clearRadius + data.cell
+    const x0 = Math.max(0, Math.floor((c.centreX + half - radius) / data.cell))
+    const x1 = Math.min(n - 1, Math.ceil((c.centreX + half + radius) / data.cell))
+    const z0 = Math.max(0, Math.floor((c.centreZ + half - radius) / data.cell))
+    const z1 = Math.min(n - 1, Math.ceil((c.centreZ + half + radius) / data.cell))
+    for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
+      toLocal(c, i * data.cell - half, j * data.cell - half, p)
+      if (planDistance(c, p.s, p.t) > data.cell) continue
+      const floor = floorAt(c, p.s) + FLOOR_LIFT
+      if (floor < data.heights[j * data.resolution + i]) write(j * n + i, floor)
+    }
+  }
+}
+
+// Preserve the sampler identity used by the river drape cache.
+const beds = new WeakMap<HeightSampler, { heightAt(x: number, z: number): number }>()
+export function springBed(sampler: HeightSampler) {
+  if (sampler.data.settings.springRevision !== 1) return sampler
+  let bed = beds.get(sampler)
+  if (!bed) {
+    bed = { heightAt: (x, z) => springBedHeight(sampler.data, x, z, sampler.heightAt(x, z)) }
+    beds.set(sampler, bed)
+  }
+  return bed
+}
+
+export function isOpenSpring(data: TerrainData, river: LavaRiver): boolean {
+  const p = river.source
+  return !!p && !river.overflow && !data.caverns?.some(c =>
+    isSpringOutlet(c) && Math.hypot(p.x - c.centreX, p.z - c.centreZ) < c.clearRadius)
+}
+
 export const springCavesPass: TerrainPass = {
   name: 'springCaves',
   run(data: TerrainData): void {
@@ -246,6 +277,26 @@ export const springCavesPass: TerrainPass = {
       data.caves = []
       return
     }
+    if (data.settings.springRevision === 1) {
+      const outlets: CavernPlacement[] = data.caverns?.slice() ?? []
+      data.caves = []
+      for (const [ri, river] of data.lava.rivers.entries()) {
+        if (river.overflow || river.points.length < 2 || river.source) continue
+        const head = river.points[0]
+        if (shelfNear(data, head.x, head.z, Math.max(river.width, data.cell * 2) * 2 + data.cell * 2)) continue
+        const cut = river.points.length >= 4
+          ? surveySpringOutlet(data, river, outlets, subSeed(data.seed, 55 + ri * 7)) : undefined
+        if (cut) {
+          carveCavern(data, cut)
+          routeCarvedSpringOutlet(river, cut, Math.min(cut.chamberWide - 1.5, Math.max(5.2, river.width * 0.8)))
+          outlets.push(cut)
+        } else connectSpring(data, river)
+      }
+      data.caverns = outlets
+      return
+    }
+    // Revision zero is the original cut and pool layout. Its placements
+    // remain terrain inputs for existing saves, never roofs to render.
     const s = new HeightSampler(data)
     const half = data.size / 2
     const lake = data.lava.lake
@@ -256,7 +307,7 @@ export const springCavesPass: TerrainPass = {
     const caves: SpringCavePlacement[] = []
     const cavesByRiver = new Map<LavaRiver, SpringCavePlacement>()
     const carvedOutlets: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
-    const MAX_CARVED_SPRING_OUTLETS = 2
+    const LEGACY_OUTLET_LIMIT = 2
     let remainingEligible = 0
     for (let i = 0; i < data.lava.rivers.length; i++) {
       const r = data.lava.rivers[i]
@@ -289,7 +340,6 @@ export const springCavesPass: TerrainPass = {
       // Lean non-dome rock cover (#705) avoids bulbous exterior roof blisters while keeping solid structural thickness.
       const roofThick = v2 ? 2.6 + next() * 0.8 : 2.3 + next() * 0.7
       const outletHalfWidth = v2 ? 2.6 + next() * 0.6 : undefined
-      const mouthStyle = SPRING_MOUTH_STYLES[((caveSeed >>> 4) + ri) & 3]
 
       const floorY = p0.y - RIVER_LAVA_DEPTH
       const mouthGround = s.heightAt(p0.x, p0.z)
@@ -299,7 +349,7 @@ export const springCavesPass: TerrainPass = {
       // Cliff-carved spring outlets (#572, #705): carve directly into steep host cliffs with zero dome hood.
       // Alpine 373048's surveyed pilot is always attempted first; generalized cliff outlets on other worlds
       // are capped so gentle-slope hillside springs still populate `data.caves`.
-      const canCarveGeneral = carvedOutlets.length < MAX_CARVED_SPRING_OUTLETS && (caves.length > 0 || remainingEligible > 0)
+      const canCarveGeneral = carvedOutlets.length < LEGACY_OUTLET_LIMIT && (caves.length > 0 || remainingEligible > 0)
       if (carvedOutlets.length === 0 || canCarveGeneral) {
         const outletCandidate: SpringCavePlacement = {
           x: p0.x,
@@ -325,7 +375,6 @@ export const springCavesPass: TerrainPass = {
           clearRadius: Math.max(chamberRadius + wallThick + 4, poolCenterBack + chamberRadius + 4),
           hot,
           seed: caveSeed,
-          mouthStyle,
         }
         const carved = planCarvedSpringOutlet(data, outletCandidate, carvedOutlets, caves)
         if (carved && (carved.outletPilot || canCarveGeneral)) {
@@ -464,7 +513,6 @@ export const springCavesPass: TerrainPass = {
         clearRadius,
         hot,
         seed: caveSeed,
-        mouthStyle,
         preMouthHill,
         preBackHill,
         preSideSlope,

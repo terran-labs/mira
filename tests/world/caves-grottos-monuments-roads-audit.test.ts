@@ -156,10 +156,8 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     const caves = new SpringCaves(scene, world, sampler, cam)
     caves.syncColliders(0, 0)
     caves.syncColliders(NaN, 0)
-    caves.update(0.1)
-    caves.update(NaN)
-    caves.update(-1)
-    expect(Number.isFinite((caves as unknown as { clock: { value: number } }).clock.value)).toBe(true)
+    caves.update()
+    caves.group.traverse(mesh => expect(mesh.position.toArray().every(Number.isFinite)).toBe(true))
     caves.dispose()
 
     const archData = generateTerrain(1, { ...defaultTerrainSettings(), look: 3, dry: 0 })

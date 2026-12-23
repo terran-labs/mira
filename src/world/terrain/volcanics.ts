@@ -54,6 +54,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
+import { springBed, visitSpringBed } from './springCaveLayout'
 import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
@@ -713,6 +714,8 @@ export class Volcanics implements System {
         seaSettled() && Object.is(this.bed.reference, seaLevel())) return this.bed
 
     const bed = buildBedTexture(data, seaLevel())
+    const depths = bed.texture.image.data as Uint16Array
+    visitSpringBed(data, (index, floor) => { depths[index] = THREE.DataUtils.toHalfFloat(floor - bed.reference) })
     // Conservative cell minima let clipmap rings wholly buried under land skip draws.
     const nCells = this.minGroundCells
     const grid = this.minGroundGrid ?? (this.minGroundGrid = new Float32Array(nCells * nCells))
@@ -902,7 +905,8 @@ export class Volcanics implements System {
   private rebuildSurfaces(qualityOnly: boolean): void {
     this.clear()
     const data: TerrainData = this.sampler.data
-    const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
+    const bed = springBed(this.sampler)
+    const ground: Ground = { size: data.size, heightAt: (x, z) => bed.heightAt(x, z) }
 
     this.builtGravity = worldGravity.value
     this.builtRiverSpeed = waterRiverMaxSpeed.value
@@ -1105,7 +1109,7 @@ export class Volcanics implements System {
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       const pendingRivers: PendingWaterRiver[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
-      const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
+      const lines = drapedRivers(lava, bed, seaLevel, seated)
       const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
@@ -1235,7 +1239,7 @@ export class Volcanics implements System {
     // would leap off a lip. Its planned line stood metres above a steep flank, whose 4 m ground
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
-    const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
+    const lines = seated ? waterRiverLines(data, bed, this.builtSea) : undefined
     const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea, true)
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
@@ -1418,12 +1422,12 @@ export class Volcanics implements System {
     const data = this.sampler.data
     // Vents along a river were planned at its planned height. Seated, the river lies lower
     // wherever that line hung in the air, and its vents come down onto it with it.
-    const lines = data.settings.riverSeating ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
+    const lines = data.settings.riverSeating ? waterRiverLines(data, springBed(this.sampler), this.builtSea) : undefined
     for (const v of data.vents) {
       const x = nearestImage(v.x, camX, size)
       const z = nearestImage(v.z, camZ, size)
       this.placedVents.push({ x, z })
-      const bed = lines ? this.sampler.heightAt(v.x, v.z) : 0
+      const bed = lines ? springBed(this.sampler).heightAt(v.x, v.z) : 0
       const y = lines ? Math.min(v.y, Math.max(bed, lavaSurfaceAt(data.lava, v.x, v.z, -Infinity, lines, bed))) : v.y
       this.emitters.addVent(
         { x, y: y + 0.3, z },

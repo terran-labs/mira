@@ -11,7 +11,6 @@ import { terrainWaterwaysV2 } from '../../shared/previewParams'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
-import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { riverSpeed } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -187,7 +186,7 @@ describe('first-principles waterways redesign (#569)', () => {
     expect(oceanRivers).toBeGreaterThan(0)
   })
 
-  it('Pillar 2: carves larger vaulted spring caverns with calm central pools, dry drivable perimeter walkways, and welded hoods', () => {
+  it('Pillar 2: carves legacy spring pools with dry drivable perimeter walkways', () => {
     const worlds: readonly (readonly [string, number])[] = [
       ['alpine', 373048],
       ['archipelago', 8526],
@@ -197,7 +196,6 @@ describe('first-principles waterways redesign (#569)', () => {
     ]
 
     let checkedCaves = 0
-    let checkedColdCaves = 0
 
     for (const [planet, seed] of worlds) {
       applyPlanet(planet, seed)
@@ -249,22 +247,10 @@ describe('first-principles waterways redesign (#569)', () => {
         expect(churnAttr.count).toBeGreaterThan(0)
         expect(churnAttr.getX(0)).toBe(-1)
         stillGeom.dispose()
-
-        // Welded hood volume stays cleanly joined (joinGap <= 0) and preserves #660 natural cold-cave lighting (glow === 0).
-        const hood = buildSpringHood(data, sampler, c)
-        expect(hood.positions.length, `${label} hood verts`).toBeGreaterThan(0)
-        expect(hood.joinGap, `${label} hood joinGap`).toBeLessThanOrEqual(0)
-        if (!c.hot) {
-          checkedColdCaves++
-          let maxGlow = 0
-          for (let i = 0; i < hood.glow.length; i++) if (hood.glow[i] > maxGlow) maxGlow = hood.glow[i]
-          expect(maxGlow, `${label} cold cave glow`).toBe(0)
-        }
       }
     }
 
     expect(checkedCaves).toBeGreaterThan(0)
-    expect(checkedColdCaves).toBeGreaterThan(0)
   })
 
   it('compiles calm spring pool damping cleanly across Desktop and Mobile WGSL/GLSL with zero scope errors', () => {

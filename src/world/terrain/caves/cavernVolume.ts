@@ -28,7 +28,7 @@ import {
 } from './cavernShape'
 import { noise3 } from './field'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -571,7 +571,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                   // On real-hole caverns (#705), keep roofed interior floors cave rock while smoothly
                   // handing sunlit exterior apron floor right at the ground transition over to terrain
                   // shading (capped below 0.999 so floor triangles stay watertight).
-                  skin = real
+                  skin = real && !isOutlet
                     ? 0.95 * (1 - smoothstep(0.2, 0.85, Math.abs(y - original))) * smoothstep(1.5, -2.5, distIn)
                     : 0
                 }
@@ -626,6 +626,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)
           }
+          // A surveyed outlet ends at the actual terrain triangles. The field
+          // interpolates a smoother slope and can overshoot a sharp bank.
+          // Bound the common vertex before the visual and collider split.
+          if (isOutlet && real) y = Math.min(y, terrainSurfaceAt(data, vx, vz) - 0.001)
           vPos[v3] = vx - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = vz - c.centreZ
           vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
           const rawVol = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
@@ -829,7 +833,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               // Lock outer canonical loop vertices to exact 0.000 m terrain height; give interior skin
               // vertices a 2 cm visual lift to prevent coplanar depth fighting if a coarser clipmap ring
               // keeps outer-ring vertices unsunk at distance (collider keeps exact un-offset heights).
-              const lift = skin.boundaryVertices[i] ? 0 : 0.02
+              const lift = isOutlet || skin.boundaryVertices[i] ? 0 : 0.02
               skinPos[i3] = wx - c.centreX
               skinPos[i3 + 1] = wy + lift
               skinPos[i3 + 2] = wz - c.centreZ

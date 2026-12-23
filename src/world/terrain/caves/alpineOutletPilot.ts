@@ -51,12 +51,101 @@ function isClearForOutlet(
   return true
 }
 
+/** Optional approach mask supplied by the Alpine shelf pass. */
+export function shelfNear(data: TerrainData, x: number, z: number, radius: number): boolean {
+  const mask = (data as TerrainData & { graniteShelfClear?: Uint8Array }).graniteShelfClear
+  if (!mask) return false
+  const n = data.resolution, half = data.size / 2
+  const cx = Math.round((x + half) / data.cell), cz = Math.round((z + half) / data.cell)
+  const reach = Math.ceil(radius / data.cell)
+  for (let iz = Math.max(0, cz - reach); iz <= Math.min(n - 1, cz + reach); iz++) {
+    for (let ix = Math.max(0, cx - reach); ix <= Math.min(n - 1, cx + reach); ix++) {
+      if (mask[iz * n + ix]) return true
+    }
+  }
+  return false
+}
+
 function pointClearOfRoads(data: TerrainData, x: number, z: number, pad: number): boolean {
   for (let i = 0; i < data.roads.length; i++) {
     const r = data.roads[i]
     if (distanceToPolyline(r.points, r.closed, x, z) < pad) return false
   }
   return true
+}
+
+/**
+ * Follow the headwater uphill. Fit the cross section to the two banks and
+ * the rise behind the source. A failed survey leaves the river open to sky.
+ * There is no prescribed number of caves or reserved open springs.
+ */
+export function surveySpringOutlet(
+  data: TerrainData, river: LavaRiver, existing: readonly CavernPlacement[], seed: number,
+): CavernPlacement | undefined {
+  if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) return
+  const terrain = new HeightSampler(data)
+  const head = river.points[0], downstream = river.points[2]
+  const dx = head.x - downstream.x, dz = head.z - downstream.z
+  const span = Math.hypot(dx, dz)
+  if (span < 0.01) return
+  const floor = head.y - RIVER_LAVA_DEPTH + 0.16
+  const pad = ROAD_FLAT_HALF + ROAD_SHOULDER + 12
+  const w = { x: 0, z: 0 }
+  // Turn towards higher ground, allowing a cross-slope river to reach a
+  // buried source without reversing its direction at the mouth.
+  const bank = (terrain.heightAt(head.x - dz / span * 8, head.z + dx / span * 8)
+    - terrain.heightAt(head.x + dz / span * 8, head.z - dx / span * 8)) / 16
+  const turn = Math.atan(bank) * 0.55
+  for (let offset = 0; offset <= 18; offset += 1) {
+    const x = head.x + dx / span * offset, z = head.z + dz / span * offset
+    const face = terrain.heightAt(x, z)
+    if (face < floor - 2 || face > floor + 3 || !pointClearOfRoads(data, x, z, pad)) continue
+    for (let i = 0; i <= 4; i++) {
+      const angle = turn * (1 - i / 4)
+      const dirX = (dx * Math.cos(angle) - dz * Math.sin(angle)) / span
+      const dirZ = (dz * Math.cos(angle) + dx * Math.sin(angle)) / span
+      const hill = (s: number, t: number) => terrain.heightAt(x + dirX * s - dirZ * t, z + dirZ * s + dirX * t)
+      const rise = hill(14, 0) - face
+      if (hill(-7, 0) > floor - 0.5 || rise < 8) continue
+      const slope = Math.atan2(hill(9, 6) - hill(9, -6), 12)
+      const lean = Math.sin(slope)
+      const length = 18 + Math.min(8, rise * 0.26)
+      const tunnelHalf = 5.4 + Math.min(1.5, river.width * 0.09)
+      const tunnelHeight = 6 + Math.min(1.4, rise * 0.034)
+      const c: CavernPlacement = {
+        x, y: floor, z, seed, dirX, dirZ, length, bend: lean * 2.8,
+        tunnelHalf, tunnelHeight, apron: 5, portal: 0, kind: 'spring-outlet',
+        chamberLong: length * 0.38, chamberWide: tunnelHalf + 2.6, chamberHeight: tunnelHeight + 1.8,
+        asymmetry: lean, strataAngle: slope * 0.35, fractureRibs: 0.4 + Math.abs(lean) * 0.6,
+        centreX: 0, centreZ: 0, clearRadius: length * 0.5 + 20,
+        ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+      }
+      toWorld(c, length / 2, centreline(c, length / 2), w)
+      c.centreX = w.x
+      c.centreZ = w.z
+      if (!isClearForOutlet(data, existing, [], w.x, w.z, c.clearRadius) || shelfNear(data, w.x, w.z, c.clearRadius)) continue
+      // Sample each metre of roof and both shoulders. Require continuous
+      // cover from the last exposed section through the entire chamber.
+      let lastOpen = 0
+      for (let s = 0; s <= Math.ceil(length + c.chamberLong); s++) {
+        const centre = centreline(c, Math.min(length, s))
+        toWorld(c, s, centre, w)
+        if (!pointClearOfRoads(data, w.x, w.z, pad + c.chamberWide)) { lastOpen = Infinity; break }
+        const longitudinal = (s - length) / c.chamberLong
+        const chamber = 1 - longitudinal * longitudinal
+        const width = Math.max(s <= length ? tunnelHalf : 0, c.chamberWide * Math.sqrt(Math.max(0, chamber)))
+        for (let t = -width; t <= width + 0.5; t += 0.75) {
+          const tube = s <= length ? tunnelHeight * Math.sqrt(Math.max(0, 1 - (t / tunnelHalf) ** 2)) : 0
+          const vault = c.chamberHeight * Math.sqrt(Math.max(0, chamber - (t / c.chamberWide) ** 2))
+          if (hill(s, centre + t) < floorAt(c, s) + Math.max(tube, vault) + 4) { lastOpen = s; break }
+        }
+        if (lastOpen >= length - c.chamberLong) break
+      }
+      if (lastOpen >= length - c.chamberLong) continue
+      c.portal = lastOpen + 1
+      return c
+    }
+  }
 }
 
 /** One surveyed Alpine spring (#572). The selected rock face is upstream of its old freestanding arch. */
