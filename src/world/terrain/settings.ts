@@ -5,7 +5,8 @@
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, springRevisionParam, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  springRevisionParam,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
@@ -212,6 +213,7 @@ export interface TerrainSettings {
   archipelagoCascades?: number
   /** 1: bank-contained waterways, vaulted spring caverns, and watershed river routing (#569). */
   waterwaysV2?: number
+  /** Missing on older saves. Revision 1 surveys spring outlets and cuts open channels. */
   springRevision?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
   caves: number
