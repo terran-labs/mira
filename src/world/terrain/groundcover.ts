@@ -57,7 +57,7 @@ import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
-import { shaderNoise3, zoneSnowCover } from './snowCover'
+import { evalTerrainSnowCover, shaderNoise3, zoneSnowCover, type TerrainSnowQuery } from './snowCover'
 import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { cachedCavity, sampleCavity } from './cavity'
@@ -3435,6 +3435,28 @@ export class GroundCover implements System {
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
     const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound, this.snowF16(), (x, z, n) => this.sampler.heightAndNormalAt(x, z, n)) : null
     const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0, snowFree: 1 }
+    const stoneSnowHeight = terrainSnowHeight(data)
+    const stoneSnowCavity = stoneSnowHeight < 10000 && data.settings.look === 2 && ascent && ((data.settings.alpineRelief ?? 0) === 4 || (data.settings.alpineRelief ?? 0) === 3)
+      ? cachedCavity(data)
+      : null
+    const stoneSnowQuery: TerrainSnowQuery = {
+      x: 0, y: 0, z: 0, seamShiftX: 0, seamShiftZ: 0, nx: 0, ny: 1, nz: 0,
+      look: data.settings.look, snowHeight: stoneSnowHeight, summit: data.layout.summitHeight,
+      zoneTop: alpineRevision(data.settings) >= 1 ? zoneTop(data) : 0,
+      alpineAscent: ascent, alpineRelief: data.settings.alpineRelief ?? 0,
+      alpineRev: alpineRevision(data.settings), blendWidth: 1, cavity: 0, roadDist: 1e6,
+      useF16: this.snowF16(), zoneSnowOn: zoneSnowOn.value, zoneSnowLine: zoneSnowLine.value,
+      zoneSnowSoftness: zoneSnowSoftness.value, zoneSnowAspect: zoneSnowAspect.value,
+      zoneSnowHold: zoneSnowHold.value, zoneWindScour: zoneWindScour.value,
+    }
+    const stoneSnowFree = (sx: number, sy: number, sz: number, nx: number, ny: number, nz: number): number => {
+      if (!(stoneSnowHeight < 10000)) return 1
+      stoneSnowQuery.x = sx; stoneSnowQuery.y = sy; stoneSnowQuery.z = sz
+      stoneSnowQuery.nx = nx; stoneSnowQuery.ny = ny; stoneSnowQuery.nz = nz
+      stoneSnowQuery.cavity = stoneSnowCavity ? sampleCavity(stoneSnowCavity, data.size, data.cell, sx, sz) : 0
+      const snow = evalTerrainSnowCover(stoneSnowQuery)
+      return 1 - smoothstep(0.32, 0.5, snow)
+    }
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     // Undergrowth drifts (#762): runs some fifteen to thirty metres long with open gaps between,
     // so the banks keep ways down to the water for animals and vehicles.
@@ -3681,8 +3703,11 @@ export class GroundCover implements System {
             }
             if (spec.forestFloor === 'stone') {
               // Never plant bare dark cobbles on snow cover (#826); feather smoothly at the snow edge
-              // while keeping bare rocky shorelines and snow-free wind-scoured tundra unchanged.
-              if (zoneFloor && (zone.snowFree <= 0.05 || (zone.snowFree < 1 && unit(hash, 13) >= zone.snowFree))) return 0
+              // on both zoned Alpine (rev 1+) and shelf/classic-snow Alpine (rev 0 or zones.snow = 0).
+              const snowFree = zoneFloor && zoneSnowOn.value > 0.5
+                ? zone.snowFree
+                : stoneSnowFree(x, ground.y, z, UP.x, UP.y, UP.z)
+              if (snowFree <= 0.05 || (snowFree < 1 && unit(hash, 13) >= snowFree)) return 0
               const bed = shore.gravel
               if (zone.tundra > 0.05 && bed < 0.07 && !shore.open) {
                 // Small stones through the high turf, many more on scoured ground (#762).
@@ -3775,8 +3800,11 @@ export class GroundCover implements System {
             const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
             const low = spec.forestFloor === 'low'
             const stone = spec.forestFloor === 'stone'
-            // Keep legacy Alpine snow bands free of bare dark cobbles too (#826).
-            if (stone && ground.y >= terrainSnowHeight(data) - 4) return 0
+            // Keep non-freshwater Alpine snow bands free of bare dark cobbles too (#826).
+            if (stone) {
+              const snowFree = stoneSnowFree(ground.x, ground.y, ground.z, UP.x, UP.y, UP.z)
+              if (snowFree <= 0.05 || (snowFree < 1 && unit(hash, 13) >= snowFree)) return 0
+            }
             const bank = sierra && !stone ? sierraBankCover(ground.x, ground.y, ground.z, frame) : 0
             if (low || stone) {
               // Share patches across the two layer grids so rocks and low plants read
@@ -3828,14 +3856,20 @@ export class GroundCover implements System {
             return rootShade
           }
         : undefined
-      const plantedSpec: LayerSpec = growForestFloor || !valley || spec.motes ? spec : {
+      const stoneSnowGate = !growForestFloor && !spec.motes && spec.forestFloor === 'stone' && stoneSnowHeight < 10000
+      const plantedSpec: LayerSpec = growForestFloor || (!valley && !stoneSnowGate) || spec.motes ? spec : {
         ...spec,
         grow(ground, hash, plant) {
-          const underTrees = canopy?.overlaps(ground.x, ground.z, 3)
-          const groveCover = underTrees ? (shading ? 0.68 : 0.22) : 1
-          if (unit(hash, 11) <= alpineValleyCover(ground.x, ground.y, ground.z, !shading) * groveCover) {
-            spec.grow(ground, hash, plant)
+          if (stoneSnowGate) {
+            const snowFree = stoneSnowFree(ground.x, ground.y, ground.z, UP.x, UP.y, UP.z)
+            if (snowFree <= 0.05 || (snowFree < 1 && unit(hash, 13) >= snowFree)) return
           }
+          if (valley) {
+            const underTrees = canopy?.overlaps(ground.x, ground.z, 3)
+            const groveCover = underTrees ? (shading ? 0.68 : 0.22) : 1
+            if (unit(hash, 11) > alpineValleyCover(ground.x, ground.y, ground.z, !shading) * groveCover) return
+          }
+          spec.grow(ground, hash, plant)
         },
       }
       const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff)

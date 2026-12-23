@@ -83,4 +83,36 @@ describe('#826 Alpine snow cobbles and shared ground-cover night floor', () => {
       cover.dispose()
     }
   })
+
+  it('also keeps Alpine rev 0 shelf-snow slopes free of bare forest-floor cobbles', () => {
+    applyPlanet('alpine', 894493)
+    const data = sharedTerrain(894493, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(126.0, 255.6, -303.6)
+    const scene = new THREE.Scene()
+    const cover = new GroundCover(scene, sampler, camera, () => 1, null, undefined, false)
+    try {
+      cover.setLevel(4)
+      cover.sliceMs = Infinity
+      cover.update(0.016)
+      const layers = (cover as unknown as { layers: LayerView[] }).layers
+      const stoneLayer = layers.find((l) => l.spec.forestFloor === 'stone')
+      expect(stoneLayer).toBeDefined()
+      let nearSnowStones = 0
+      for (const b of stoneLayer!.allBatches) {
+        if (!b.shown) continue
+        for (let i = 0; i < b.drawn; i++) {
+          const sc = b.paramArr[i * 4 + 1]
+          if (!(sc > 0.001)) continue
+          const ox = b.originArr[i * 3]
+          const oz = b.originArr[i * 3 + 2]
+          if (Math.hypot(ox - 120.5, oz - (-307.9)) < 25) nearSnowStones++
+        }
+      }
+      expect(nearSnowStones).toBe(0)
+    } finally {
+      cover.dispose()
+    }
+  })
 })
