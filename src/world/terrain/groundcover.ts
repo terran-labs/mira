@@ -38,7 +38,7 @@ import type { TerrainData } from './generate'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, storage, texture, time, uint,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, sin, storage, texture, time, uint,
   uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -58,6 +58,8 @@ import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
 import { shaderNoise3, zoneSnowCover } from './snowCover'
+import { terrainSnowHeight } from './alpineIce'
+import { outdoorMinimum } from './alpineCliffs/surface'
 import { cachedCavity, sampleCavity } from './cavity'
 import { alpineRevision } from './settings'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
@@ -225,6 +227,8 @@ export interface ZoneFloor {
   scour: number
   /** 0..1 lee or sheltered: where cushions and heath gather. */
   lee: number
+  /** 0..1 how snow-free the ground is at this point (0 on snow cover, 1 on bare ground; #826). */
+  snowFree: number
 }
 
 /**
@@ -316,8 +320,9 @@ export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: numbe
     const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
     const blend = (k: number) => (a[k] + (b[k] - a[k]) * tx) + ((c[k] + (d[k] - c[k]) * tx) - (a[k] + (b[k] - a[k]) * tx)) * tz
     out.share = blend(0); out.tundra = blend(1); out.scour = blend(2); out.lee = blend(3)
+    const free = snowFree(x, z)
+    out.snowFree = free
     if (out.share > 0 || out.tundra > 0) {
-      const free = snowFree(x, z)
       out.share *= free; out.tundra *= free
     }
   }
@@ -326,7 +331,7 @@ export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: numbe
 /** zoneCoverShare over a world (zoneFloorField's share alone), for tests and reports. */
 export function zoneCoverField(data: TerrainData, heightAt: (x: number, z: number) => number): (x: number, z: number) => number {
   const field = zoneFloorField(data, heightAt)
-  const out: ZoneFloor = { share: 0, tundra: 0, scour: 0, lee: 0 }
+  const out: ZoneFloor = { share: 0, tundra: 0, scour: 0, lee: 0, snowFree: 1 }
   return (x, z) => { field(x, z, out); return out.share }
 }
 
@@ -2683,7 +2688,9 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return out
   })())
-  material.emissiveNode = vertEmissive
+  // Share the terrain's outdoor night floor (#715, #814, #826) with zero extra textures so
+  // ground-cover stones never read darker than the ground beneath them at night.
+  material.emissiveNode = vertEmissive.add(outdoorMinimum(normalView).floor)
   return material
 }
 
@@ -3427,7 +3434,7 @@ export class GroundCover implements System {
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
     const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound, this.snowF16(), (x, z, n) => this.sampler.heightAndNormalAt(x, z, n)) : null
-    const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0 }
+    const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0, snowFree: 1 }
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     // Undergrowth drifts (#762): runs some fifteen to thirty metres long with open gaps between,
     // so the banks keep ways down to the water for animals and vehicles.
@@ -3673,6 +3680,9 @@ export class GroundCover implements System {
               return 0
             }
             if (spec.forestFloor === 'stone') {
+              // Never plant bare dark cobbles on snow cover (#826); feather smoothly at the snow edge
+              // while keeping bare rocky shorelines and snow-free wind-scoured tundra unchanged.
+              if (zoneFloor && (zone.snowFree <= 0.05 || (zone.snowFree < 1 && unit(hash, 13) >= zone.snowFree))) return 0
               const bed = shore.gravel
               if (zone.tundra > 0.05 && bed < 0.07 && !shore.open) {
                 // Small stones through the high turf, many more on scoured ground (#762).
@@ -3765,6 +3775,8 @@ export class GroundCover implements System {
             const rootShade = shading ? 144 * floor.root * floor.soil * (1 - ground.flow) : 0
             const low = spec.forestFloor === 'low'
             const stone = spec.forestFloor === 'stone'
+            // Keep legacy Alpine snow bands free of bare dark cobbles too (#826).
+            if (stone && ground.y >= terrainSnowHeight(data) - 4) return 0
             const bank = sierra && !stone ? sierraBankCover(ground.x, ground.y, ground.z, frame) : 0
             if (low || stone) {
               // Share patches across the two layer grids so rocks and low plants read
