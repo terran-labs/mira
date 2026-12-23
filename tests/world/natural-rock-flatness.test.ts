@@ -6,7 +6,9 @@
  * measured as the game draws it, at every level of detail. Not here:
  *  - the Alpine boulders, erratics, talus and cobbles: tests/world/granite-boulders.test.ts;
  *  - ground-cover pebbles, lit without normals of their own: tests/world/stone-shape.test.ts;
- *  - cave rock, which is cut from a field for each world and has no fixed shape to measure.
+ *  - cave rock, which is cut from a field for each world and has no fixed shape to measure;
+ *  - the stone under a reef crystal cluster. Its crown is flat, but the quartz stands on it: over
+ *    80 worlds an average of 0.1 square metres showed, and at most 0.42.
  *
  * Shares are of the shell without its underside. A placed cliff also hides its lower skirt in the
  * hill: on 115 walls each of seeds 894493 and 373048 (23 December 2026) the stone above ground
@@ -45,18 +47,18 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
   for (const [lod, level] of (['near', 'mid', 'far'] as const).entries()) {
     yield { rock: 'cliff wall', what: `lod ${lod}`, level, flat: measured(buildButtress(lod), [33, 60, 22]) }
   }
-  // The reef draws one level. Each stone of a formation is measured on its own; of a crystal
-  // cluster only the first, the host rock, is natural stone.
+  // The reef draws one level. Each stone of a formation is measured on its own, above half a metre
+  // under the bed. The last three seeds held the flattest spires and boulders of 80 worlds.
   for (const [rock, kind, stones] of [
     ['reef spire', REEF_KIND.rockSpire, 4], ['reef boulders', REEF_KIND.boulderCluster, 4],
-    ['vent chimney', REEF_KIND.hydroChimney, 3], ['crystal host rock', REEF_KIND.crystalCluster, 1],
+    ['vent chimney', REEF_KIND.hydroChimney, 3],
   ] as const) {
-    for (const seed of [1, 4242, 373048]) {
+    for (const seed of [1, 4242, 373048, 150496, 249259, 253962]) {
       const s = buildReefShape(kind, seed)
       const position = new BufferAttribute(s.position, 3)
       for (let part = 0; part < stones; part++) {
         const indices = s.index.subarray(s.indexParts[part * 2], s.indexParts[part * 2 + 1])
-        yield { rock, what: `seed ${seed} stone ${part}`, level: 'near', flat: rockFlatness(position, indices) }
+        yield { rock, what: `seed ${seed} stone ${part}`, level: 'near', flat: rockFlatness(position, indices, [1, 1, 1], -0.5) }
       }
     }
   }
@@ -82,7 +84,7 @@ it('never draws a natural rock as a faceted solid', () => {
   const percent = (n: number) => +(n * 100).toFixed(1)
   const table: Record<string, unknown>[] = [], over: string[] = []
   for (const { rock, what, level, flat } of rocks()) {
-    table.push({ rock, what, triangles: flat.triangles, whole: percent(flat.whole), seen: percent(flat.seen), patch: +flat.patchArea.toFixed(2), limit: percent(LIMIT[level]) })
+    table.push({ rock, what, triangles: flat.triangles, whole: percent(flat.whole), seen: percent(flat.seen), above: percent(flat.above), patch: +flat.patchArea.toFixed(2), limit: percent(LIMIT[level]) })
     if (flat.seen > LIMIT[level] && !(rock in EXCEPTIONS)) over.push(`${rock}, ${what}: ${percent(flat.seen)} percent`)
   }
   console.table(table)
