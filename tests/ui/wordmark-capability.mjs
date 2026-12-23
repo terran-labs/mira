@@ -27,7 +27,7 @@ try {
   for (const [name, init] of [['slow-bake', SLOW_READBACK], ['8-bit', NO_FLOAT_TARGETS], ['float', null]]) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 }), page = await context.newPage()
     if (init) await page.addInitScript(init)
-    await page.goto(`${base}?room=cap-${name}-${Date.now()}`)
+    await page.goto(`${base}?room=cap-${name}-${Date.now()}${name === 'slow-bake' ? '&diag=1' : ''}`)
     // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
     await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => mira.params.set('gfx.level', 2), 400) })
