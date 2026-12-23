@@ -8,7 +8,7 @@
  *
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
-import { channelOffset, springCavity, springFloorRise, type SpringSurvey } from './springSection'
+import { channelOffset, springCut, springSectionAt, type SpringSurvey } from './springSection'
 import { smoothstep } from '../noise'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
@@ -884,9 +884,11 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const tubeTopBase = floor + FLOOR_LIFT
   const tubeH = c.tunnelHeight - FLOOR_LIFT
   const tubeScale = Math.min(half, c.tunnelHeight)
-  const tube = y >= tubeTopBase
-    ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
-    : across - half
+  const spring = c.springSurvey && c.realHole ? springSectionAt(c, s, dt) : null
+  const tube = spring ? springCut(c, spring, s, dt, y - floor)
+    : y >= tubeTopBase
+      ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
+      : across - half
 
   // Chamber: half an ellipsoid on the floor (present for single-mouth caverns and grand cathedrals;
   // omitted for tight exploratory through-bores).
@@ -990,7 +992,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   // where it can move the surface: it is most of the cost of a sample.
   // It fades out at the floor, which stays the level plane the wheels are on.
   const lift = smoothstep(0.2, 2.6, y - floor)
-  if (lift > 0 && cavity < 4.5 && cavity > -4.5) {
+  if (!spring && lift > 0 && cavity < 4.5 && cavity > -4.5) {
     const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
     const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
     const portalProx = entryProx > exitProx ? entryProx : exitProx
@@ -1064,9 +1066,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     body = smoothMax(hill, collar, 3)
   }
 
-  if (c.springSurvey && c.realHole) {
-    cavity = springCavity(c, s, dt, y - floor, cavity, FLOOR_LIFT + springFloorRise(c, s, dt))
-  }
+  if (spring) cavity = smoothMax(cavity, tubeTopBase + spring.floor - y, 0.24)
   out.value = smoothMin(body, cavity, 1.4)
   // Skin where neither the cavity nor the collar is near the surface.
   // (measured, for the collar, by how far the join still holds the rock off the hill).
@@ -1272,7 +1272,7 @@ export function rockFieldColumn(
   const s31 = s * 0.31, t31 = t * 0.31
   const s20 = s * 0.2, t20 = t * 0.2
 
-  const springBed = c.springSurvey && c.realHole ? FLOOR_LIFT + springFloorRise(c, s, dt) : 0
+  const spring = c.springSurvey && c.realHole ? springSectionAt(c, s, dt) : null
   const floorRelief = floor + 0.2
   let fi = start
   for (let j = 0; j < ny; j++, fi += stride) {
@@ -1282,11 +1282,9 @@ export function rockFieldColumn(
       for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
       break
     }
-    const tube = !nearMainTube
-      ? tubeBelow
-      : y >= tubeTopBase
-        ? profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
-        : tubeBelow
+    const tube = spring ? springCut(c, spring, s, dt, y - floor)
+      : !nearMainTube || y < tubeTopBase ? tubeBelow
+      : profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
     let cavity = tube
     if (nearMainChamber) {
       let chamber: number
@@ -1359,7 +1357,7 @@ export function rockFieldColumn(
     const under = tubeBase - y
     if (under > cavity) cavity = under
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
-    if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
+    if (!spring && y > floorRelief && cavity < 4.5 && cavity > -4.5) {
       const lift = smoothstep(0.2, 2.6, y - floor)
       cavity += lift * (
         1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
@@ -1397,7 +1395,7 @@ export function rockFieldColumn(
       const collar = -4 + (rawCollar + 4) * floorFade
       body = smoothMax(hill, collar, 3)
     }
-    if (springBed > 0) cavity = springCavity(c, s, dt, y - floor, cavity, springBed)
+    if (spring) cavity = smoothMax(cavity, tubeTopBase + spring.floor - y, 0.24)
     out[fi] = smoothMin(body, cavity, 1.4)
   }
 }

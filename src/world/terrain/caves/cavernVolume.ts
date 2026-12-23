@@ -29,13 +29,15 @@ import {
 import { noise3 } from './field'
 import { roundSpringRim } from './springRim'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
+import { type HoleSkin, realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
   normals: Float32Array
   volcanic: Float32Array
   road: Float32Array
+  /** Surface cover retained on the exposed bank of a surveyed spring. */
+  cover?: Float32Array
   /** Pre-carve baked terrain cavity AO (#428, AO_LEAST..1) so cavern-ground matches surrounding clipmap cliffs (#662). */
   ao: Float32Array
   indices: Uint32Array
@@ -360,6 +362,21 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   return { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit }
 }
 
+// Cache the detailed CPU mesh with the cut it came from. Rebuilding a
+// world replaces its HoleSkin, so even a reused placement cannot retain
+// stale terrain. The regular collider and GPU eviction limits still apply.
+const warmSprings = new WeakMap<HoleSkin, CavernVolume>()
+
+export function warmSpringVolume(data: TerrainData, c: CavernPlacement): CavernVolume | null {
+  const skin = c.springSurvey && realHoleSkinFor(data, c)
+  if (!skin) return null
+  const ready = warmSprings.get(skin)
+  if (ready) return ready
+  const volume = { ...buildCavernVolume(data, c, 1), ms: 0 }
+  warmSprings.set(skin, volume)
+  return volume
+}
+
 export interface CavernVolumeStepper {
   /** Advance volume construction up to `budgetMs` ms; returns the completed `CavernVolume` when done, else null. */
   step(budgetMs: number): CavernVolume | null
@@ -374,7 +391,12 @@ export interface CavernVolumeStepper {
  */
 export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolumeStepper {
   // The near skin and its collider resolve broken lips and bank debris together.
-  if (c.springSurvey && voxel === 1) voxel = 0.55
+  if (c.springSurvey && voxel === 1) {
+    const skin = realHoleSkinFor(data, c)
+    const ready = skin && warmSprings.get(skin)
+    if (ready) return { step: () => ready, finish: () => ready }
+    voxel = 0.55
+  }
   const cell = data.cell, half = data.size / 2
   const g = c.ground
   const world = { x: 0, z: 0 }
@@ -604,7 +626,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               // hillside. Only the outward face inherits meadow or snow.
               // A cut shelf can face up and still be below the lip. Use
               // distance into the bank as well as the surface normal.
-              const bank = smoothstep(-0.3, 1.1, s) * smoothstep(c.tunnelHeight, c.tunnelHeight * 0.66, y - floorY)
+              const bank = smoothstep(-4, -1, s) * smoothstep(6.1, 4.55, y - floorY)
               const exposed = smoothstep(0.35, 0.92, aligned) * smoothstep(1.05, 0.1, original - y) * (1 - bank)
               surfaceFade *= exposed
               if (hillSkin < 0.999) skin *= exposed
@@ -650,6 +672,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
           const rawVol = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
           vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
+          // Keep the host cliff colour across the fracture until the
+          // face turns under the overhang. Never transfer grass from a
+          // flat bank or bounce light off the unroofed cliff.
+          if (c.springSurvey && skin < 0.999) {
+            const crown = smoothstep(4.4, 5.9, y - floorY) * smoothstep(0.56, 0.15, nY)
+            const open = smoothstep(2.9, 0.18, original - y)
+            skin = Math.max(skin, 0.13 * crown * open)
+          }
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
           // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
@@ -688,6 +718,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const bank = Math.abs(t - centreline(c, s))
             const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(4.7, 2.1, bank)
             occ *= 1 - 0.25 * damp
+            vFill[v] *= smoothstep(0.8, 4, original - y)
           }
           vOcc[v] = occ
           vMouth[v] = mouthVal
@@ -847,6 +878,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const skinVol = new Float32Array(vCount)
           const skinAo = new Float32Array(vCount)
           const skinRoad = new Float32Array(vCount).fill(ROAD_DIST_CAP)
+          const cover = c.springSurvey ? new Float32Array(vCount).fill(1) : undefined
+          const bank = { s: 0, t: 0 }
           if (skin && vCount > 0) {
             for (let i = 0; i < vCount; i++) {
               const i3 = i * 3
@@ -863,6 +896,20 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               skinNor[i3 + 2] = skin.normals[i3 + 2]
               skinVol[i] = samplePatch(g, g.volcanic, cell, half, wx, wz, false)
               skinAo[i] = aoBefore(wx, wz)
+              if (cover && !skin.boundaryVertices[i]) {
+                toLocal(c, wx, wz, bank)
+                const { s, t } = bank
+                const height = wy - floorAt(c, s)
+                if (s > -6 && s < c.portal + 2 && height > -3 && height < 6.1) {
+                  // Measure distance to the cut, excluding the original
+                  // hillside from the field. Weather the scar back to
+                  // intact surface away from the lip and above the bank.
+                  const d = rockField(c, s, t, wy, wy + 8, sample).value
+                  const stripped = smoothstep(3.4, 1.35, d) * smoothstep(-3, -0.3, height)
+                    * smoothstep(6.1, 4.55, height) * smoothstep(-6, -2, s)
+                  cover[i] = 1 - stripped
+                }
+              }
             }
           }
           const realGround: CavernGroundMesh = {
@@ -870,6 +917,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             normals: skinNor,
             volcanic: skinVol,
             road: skinRoad,
+            cover,
             ao: skinAo,
             indices: skin ? skin.indices.slice() : new Uint32Array(0),
           }

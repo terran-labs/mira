@@ -28,6 +28,8 @@ import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
+import { exposeSpringBanks } from './springBanks'
+import { warmSpringVolume } from './cavernVolume'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
@@ -595,16 +597,19 @@ export class Caverns implements System {
     // texture, shadow and fog on every planet (#762). Without a clipmap the provider gives null and
     // the cave keeps its own rock material. A spring outlet's pilot keeps its own.
     const meshGround = !outletPilot ? this.groundMaterial() : null
-    const ground = meshGround
-      ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
+    const surfaces = meshGround
+      ? this.springSurfaces.get(volume) ?? this.insetSurfaces(volume, wx, wz, useCavityAO, submerged)
+      : null
+    if (!surfaces) volume = exposeSpringBanks(volume, OUTER_ROCK_ISO)
+    const ground = surfaces && meshGround
+      ? new THREE.Mesh(surfaces.groundGeo, meshGround)
       : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
     if (meshGround) ground.userData.clipmapInset = 1
     let rockGeo: THREE.BufferGeometry
     let outerGeo: THREE.BufferGeometry | null = null
-    if (meshGround) {
-      const split = buildSplitRockGeometries(volume, this.sampler, wx, wz, useCavityAO, submerged)
-      rockGeo = split.rockGeo
-      outerGeo = split.outerGeo
+    if (surfaces) {
+      rockGeo = surfaces.rockGeo
+      outerGeo = surfaces.outerGeo
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
@@ -1045,10 +1050,33 @@ export class Caverns implements System {
     }
     if (!this.lazyNear) {
       this.ensureNear(entry, c.centreX, c.centreZ, false)
+    } else if (c.springSurvey) {
+      const start = performance.now()
+      const volume = warmSpringVolume(data, c)
+      if (volume && this.groundMaterial()) {
+        const surfaces = this.insetSurfaces(volume, c.centreX, c.centreZ, terrainCavityAO.value > 0.5, isSubmergedCavern(c))
+        this.springSurfaces.set(volume, surfaces)
+      }
+      this.stats.ms += performance.now() - start
     }
     this.entries.push(entry)
     this.stats.count++
     return entry
+  }
+
+  // Prepare CPU buffers under the entry screen. A spring reuses these
+  // after eviction without keeping a GPU mesh or Rapier body resident.
+  private readonly springSurfaces = new WeakMap<CavernVolume, {
+    groundGeo: THREE.BufferGeometry
+    rockGeo: THREE.BufferGeometry
+    outerGeo: THREE.BufferGeometry | null
+  }>()
+
+  private insetSurfaces(source: CavernVolume, wx: number, wz: number, ao: boolean, submerged: boolean) {
+    const volume = exposeSpringBanks(source, OUTER_ROCK_ISO)
+    const g = volume.ground
+    const groundGeo = insetGeometry('cavern-ground', g.positions, g.normals, g.indices, this.sampler, wx, wz, g.ao)
+    return { groundGeo, ...buildSplitRockGeometries(volume, this.sampler, wx, wz, ao, submerged) }
   }
 
   private flushPendingFar(): void {

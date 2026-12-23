@@ -9,9 +9,12 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
-import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { centreline, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld } from '../../src/world/terrain/caves/cavernShape'
-import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { lavaSurfaceAt, RIVER_LAVA_DEPTH } from '../../src/world/terrain/lava'
+import { exposeSpringBanks } from '../../src/world/terrain/caves/springBanks'
+import {
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, centreline, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld,
+} from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume, warmSpringVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { springBed, springCavePoolSurfaceAt, visitSpringBed } from '../../src/world/terrain/springCaveLayout'
 
@@ -102,12 +105,12 @@ describe('a cave drawn as an object on the hill (#819)', () => {
         expect(c.realHole).toBe(true)
         // A lip cut with a different field from the lining leaves a daylight slit.
         // Check solid versus void across the banks, throat and crown.
-        const column = new Float32Array(25)
+        const column = new Float32Array(37)
         const sample = { value: 0, skin: 0 }
         let mismatches = 0
         for (let s = 0; s <= c.portal + 2; s += 0.75) {
           const y0 = floorAt(c, s) - 0.25
-          for (let offset = -c.tunnelHalf; offset <= c.tunnelHalf; offset += 0.75) {
+          for (let offset = -c.tunnelHalf - 4; offset <= c.tunnelHalf + 4; offset += 0.75) {
             const t = centreline(c, s) + offset
             const p = toWorld(c, s, t, { x: 0, z: 0 })
             const h = terrainSurfaceAt(data, p.x, p.z)
@@ -120,8 +123,19 @@ describe('a cave drawn as an object on the hill (#819)', () => {
         }
         expect(mismatches).toBe(0)
         for (const step of [1, 2]) {
-          const { rock, collider, ground } = buildCavernVolume(data, c, step)
+          const prepared = step === 1 ? warmSpringVolume(data, c) : null
+          const volume = buildCavernVolume(data, c, step)
+          if (step === 1) expect(volume).toBe(prepared)
+          const { rock, collider, ground } = volume
           expect(collider.vertices).toEqual(rock.positions)
+          expect(collider.indices).toEqual(rock.indices)
+          // Changing a bank's material must not duplicate a surface,
+          // delete a triangle or change the solid beneath the vehicle.
+          const drawn = exposeSpringBanks(volume, 0.14)
+          expect(drawn.collider).toBe(collider)
+          expect(drawn.rock.indices.subarray(0, rock.indices.length)).toEqual(collider.indices)
+          expect(drawn.rock.indices.length + drawn.ground.indices.length)
+            .toBe(rock.indices.length + ground.indices.length)
           let over = -Infinity
           for (const p of [rock.positions, ground.positions]) {
             for (let i = 0; i < p.length; i += 3) {
@@ -137,7 +151,18 @@ describe('a cave drawn as an object on the hill (#819)', () => {
             world.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices))
             world.createCollider(RAPIER.ColliderDesc.trimesh(ground.positions, ground.indices))
             world.step()
+            // Test the whole drive lane above the stream, including
+            // the raised surface which supports a vehicle on ice.
+            const yaw = Math.atan2(c.dirX, c.dirZ)
+            const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
+            const roof = RIVER_LAVA_DEPTH + CLEAR_LANE_TOP
+            const lane = new RAPIER.Cuboid(CLEAR_LANE_HALF, (roof - 0.45) / 2, 0.51)
             for (let s = 0; s <= c.length; s++) {
+              const centre = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })
+              const position = {
+                x: centre.x - c.centreX, y: floorAt(c, s) + (roof + 0.45) / 2, z: centre.z - c.centreZ,
+              }
+              expect(world.intersectionWithShape(position, rot, lane), `obstructed exit at ${s}`).toBeNull()
               for (const offset of [-2, 0, 2]) {
                 const p = toWorld(c, s, centreline(c, s) + offset, { x: 0, z: 0 })
                 const y = floorAt(c, s) + 0.35

@@ -9,7 +9,7 @@ import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import type { SpringCavePlacement } from '../springCaveLayout'
 import { measureSpring } from './springSection'
 import { CAVERN_LOOKS } from './cavernLayout'
-import { centreline, deriveOpeningParams, floorAt, toWorld, type CavernPlacement } from './cavernShape'
+import { centreline, deriveOpeningParams, floorAt, rockField, toWorld, type CavernPlacement } from './cavernShape'
 
 const REPORTED = { x: 205.5, z: -203.6 }
 const PILOT_SEED = 373048
@@ -128,18 +128,27 @@ export function surveySpringOutlet(
       if (!isClearForOutlet(data, existing, [], w.x, w.z, c.clearRadius) || shelfNear(data, w.x, w.z, c.clearRadius)) continue
       // Sample each metre of roof and both shoulders. Require continuous
       // cover from the last exposed section through the entire chamber.
+      // Probe the actual passage and chamber four metres below the
+      // hillside. The cut can lean outside the nominal channel width.
+      // Check above the bed even where the hillside falls below it.
+      const survey = { ...c, realHole: true }
+      const sample = { value: 0, skin: 0 }
       let lastOpen = 0
       for (let s = 0; s <= Math.ceil(length + c.chamberLong); s++) {
         const centre = centreline(c, Math.min(length, s))
         toWorld(c, s, centre, w)
         if (!pointClearOfRoads(data, w.x, w.z, pad + c.chamberWide)) { lastOpen = Infinity; break }
-        const longitudinal = (s - length) / c.chamberLong
-        const chamber = 1 - longitudinal * longitudinal
-        const width = Math.max(s <= length ? tunnelHalf : 0, c.chamberWide * Math.sqrt(Math.max(0, chamber)))
-        for (let t = -width; t <= width + 0.5; t += 0.75) {
-          const tube = s <= length ? tunnelHeight * Math.sqrt(Math.max(0, 1 - (t / tunnelHalf) ** 2)) : 0
-          const vault = c.chamberHeight * Math.sqrt(Math.max(0, chamber - (t / c.chamberWide) ** 2))
-          if (hill(s, centre + t) < floorAt(c, s) + Math.max(tube, vault) + 4) { lastOpen = s; break }
+        const floorY = floorAt(c, s)
+        for (let t = -10.5; t <= 10.5; t += 0.75) {
+          const h = hill(s, centre + t)
+          if (h > floorY + 20) continue
+          const probe = Math.max(floorY + 3.65, h - 4)
+          // Give the field a solid backing so air outside the hill
+          // cannot be mistaken for the void inside the cut.
+          if (rockField(survey, s, centre + t, probe, probe + 8, sample).value < 0) {
+            lastOpen = s
+            break
+          }
         }
         if (lastOpen >= length - c.chamberLong) break
       }

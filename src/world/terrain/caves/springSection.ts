@@ -12,6 +12,11 @@ export interface SpringSurvey {
   tilt: number[]
   cover: number[]
   width: number
+  /** Offset and drift of the joint across the channel, and how readily
+   * the rock parts vertically instead of along the beds. */
+  strike: number
+  skew: number
+  fracture: number
 }
 
 export function measureSpring(
@@ -27,7 +32,13 @@ export function measureSpring(
     tilt.push(Math.tanh((b - a) / (2 * c.tunnelHalf)))
     cover.push(smoothstep(0, 12, Math.min(a, b) - c.y - c.tunnelHeight))
   }
-  return { along, across, tilt, cover, width }
+  const gradient = (hill(6, 0) - hill(0, 0)) / 6
+  const crossfall = (tilt[1] + tilt[3]) / 2
+  const strike = noise3(c.x * 0.18, c.z * 0.18, gradient, c.seed + 57) * 2.3 - crossfall
+  const skew = 0.23 * noise3(c.x, c.z, along, c.seed + 91) - crossfall * 0.12
+  const fracture = Math.min(1, (granite ? 0.74 : 0.04) + 0.12 * Math.abs(crossfall)
+    + 0.14 * smoothstep(0.4, 4, gradient))
+  return { along, across, tilt, cover, width, strike, skew, fracture }
 }
 
 function section(samples: number[], s: number): number {
@@ -76,51 +87,62 @@ export function springFloorRise(c: CavernPlacement, s: number, dt: number): numb
   const block = noise3(s * 0.43, dt * 0.60, dip, c.seed + 77)
   const rubble = smoothstep(-0.38, 0.6, block) * (0.48 + broken * 0.86)
   const shelf = Math.max(0, 0.54 - 0.92 * scour + parting * 0.65 + rubble * (1.12 - scour * 0.72))
-  return step + (foot * (1.64 + 0.26 * wash) + bench * shelf) * smoothstep(-4, 0, s)
+  // Let the banks retreat to the edge of the source pool. Carrying
+  // the shelves straight across the pool blocks the turn back out.
+  const rim = Math.hypot((s - c.length) / c.chamberLong, dt / c.chamberWide)
+  const margin = smoothstep(-4, 0, s) * smoothstep(0.72, 1.05, rim)
+  return step + (foot * (1.64 + 0.26 * wash) + bench * shelf) * margin
 }
 
-/** Signed rock on the cavity side. Above the stream the thin outside
- * beds break away, while buried sections retain ribs and ledges. */
-export function springCavity(
-  c: CavernPlacement, s: number, dt: number, height: number, cavity: number, bedRise: number,
-): number {
-  if (cavity > 5 || height < -1 || height > c.chamberHeight + 4) return cavity
+/** Two wall planes and the broken underside of a bed at one sample
+ * along the stream. Compute the survey once for a whole vertical column. */
+export function springSectionAt(c: CavernPlacement, s: number, t: number) {
   const rock = c.springSurvey!
-  const wall = smoothstep(2.15, 4.35, Math.abs(dt))
-  const crown = smoothstep(3.75, 5.95, height)
-  const lift = smoothstep(0.25, 1.35, height) * Math.max(wall, crown)
-  if (lift > 0) {
-    const lean = section(rock.tilt, s)
-    const bed = height - rock.along * s - rock.across * dt
-    const along = s * c.dirX - dt * c.dirZ, across = s * c.dirZ + dt * c.dirX
-    const strike = along * 0.84 - across * 0.54 + bed * 0.18
-    const cross = along * 0.54 + across * 0.84 - bed * 0.1
-    const fault = noise3(strike * 0.27, cross * 0.24, bed * 0.15, c.seed + 89)
-    const crack = Math.abs(noise3(cross * 0.54, strike * 0.36, bed * 0.22, c.seed + 57))
-    const ledge = noise3(strike * 0.13, cross * 0.15, bed * 0.92, c.seed + 51)
-    // The exposed rim weathers back to broad shoulders. Only sheltered
-    // sections retain the thin, projecting edges between adjacent beds.
-    const shelter = smoothstep(c.portal - 2, c.portal + 3, s)
-    const step = smoothstep(-0.34, 0.32, ledge + 0.18 * fault)
-    const pinch = 0.61 + 1.08 * fault + Math.tanh(dt) * lean * 0.56
-    const intrusion = Math.max(0, pinch + shelter * (step * 0.82 - 0.76 * smoothstep(0, 0.32, crack)))
-    cavity += lift * intrusion
-    // Recess the bare hillside at the spring. Scour attacks the low
-    // shoulder first, then the unsupported roof breaks back to a joint.
-    // The cover survey applies from the portal upstream, so the alcove
-    // must end before that section, including on very steep slopes.
-    if (s < c.portal && s > -c.apron) {
-      const weak = 1 - section(rock.cover, s)
-      const reach = smoothstep(-c.apron, 0, s) * smoothstep(c.portal, c.portal * 0.29, s)
-      const wallLoss = smoothstep(0.3, 2.1, height) * (1 - smoothstep(3, 6, height))
-      const lowSide = -lean * dt / c.tunnelHalf
-      const roofLoss = smoothstep(2.75, 5.6, height)
-      const breakY = Math.abs(dt + 0.38 * c.tunnelHalf * lean + 1.7 * fault)
-      const joint = smoothstep(c.tunnelHalf * 1.24, 0.6, breakY)
-      const scour = wallLoss * (1.45 + 1.24 * lowSide + 1.1 * fault)
-      const collapse = roofLoss * (0.78 + 2.75 * joint + 0.65 * lowSide + 0.85 * fault)
-      cavity -= reach * (0.46 + 0.54 * weak) * Math.max(0, Math.min(4.2, scour + collapse))
-    }
+  const lean = section(rock.tilt, s)
+  const exposed = 1 - section(rock.cover, s)
+  const strike = rock.strike + s * rock.skew
+  const parting = noise3(s * 0.19, t * 0.22, rock.across, c.seed + 89)
+  const scallop = noise3(s * 0.54, t * 0.61, rock.along, c.seed + 51)
+  const breakAt = strike + 0.78 * parting - 0.96 * lean
+  // Intersect two dipping fracture planes. The short side breaks back
+  // faster where the bank opposite the stream has less overburden.
+  const left = (breakAt - t) * (1.12 + 0.45 * rock.skew - 0.28 * lean)
+  const right = (t - breakAt) * (0.87 - 0.42 * rock.skew + 0.24 * lean)
+  const joint = smoothMax(left, right, 1.28)
+  const dip = rock.across * t + rock.along * s
+  const bed = 4.74 + 0.46 * dip + 0.68 * parting + 0.21 * scallop
+  // Continuous competition between erosion along bedding and incision
+  // along the joint. Both are measured before the mouth has been cut.
+  const split = rock.fracture * (0.72 + 0.28 * exposed)
+  const relief = 1.4 + split * 4.2 + exposed * 0.9
+  const notch = smoothMax(0, relief - joint * (1.14 + 0.45 * split), 0.95)
+  // A frozen stream raises the driving surface to the water level.
+  // The weathered vault must clear the tallest drive lane there too.
+  const clearance = 4.36 + 0.84 * smoothstep(3.85, 2.35, Math.abs(t))
+  const roof = smoothMax(clearance + 0.18 * scallop, bed + notch, 0.89)
+  const retreat = exposed * (1.78 - 1.92 * split) - split * 1.35
+  const drift = 0.62 * strike - lean * (0.52 + exposed)
+  const side = smoothMax(t - drift, drift - t, 0.6)
+  const span = c.tunnelHalf + retreat + 0.81 * parting + 0.25 * scallop
+  const wall = smoothMax(side - span, Math.abs(t) - 10, 0.65)
+  const end = Math.max(-s - c.apron, s - c.length)
+  return { roof, wall, end, split, floor: springFloorRise(c, s, t) }
+}
+
+/** Distance to the air cut between those planes. The opening narrows
+ * toward the upper joint. Preserve a continuous driving line underneath. */
+export function springCut(
+  c: CavernPlacement, section: ReturnType<typeof springSectionAt>, s: number, t: number, height: number,
+): number {
+  const { roof, wall, end, split } = section
+  const rise = Math.max(0, height - 3.5)
+  const face = wall + rise * (0.24 + split * 0.31)
+  const flank = Math.min(face, Math.abs(t) - 3.34 + rise * 0.52)
+  let distance = smoothMax(smoothMax(flank, height - roof, 1.34), end, 1.6)
+  if (Math.abs(distance) < 1.6) {
+    const bed = height - s * c.springSurvey!.along - t * c.springSurvey!.across
+    const rib = noise3(s * 0.39, t * 0.46, bed * 0.78, c.seed + 127)
+    distance += 0.32 * rib * smoothstep(1.6, 0.5, Math.abs(distance))
   }
-  return smoothMax(cavity, bedRise - height, 0.24)
+  return distance
 }
