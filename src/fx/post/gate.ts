@@ -50,7 +50,7 @@ const INV_LOW_SUN_SPAN = 1 / (0.55 - 0.08)
  * the camera. Shafts still fan in from a sun just off screen, so the fade runs past the edge.
  */
 export function sunScreenFade(u: number, v: number, inFront: boolean): number {
-  if (!inFront) return 0
+  if (!inFront || !Number.isFinite(u) || !Number.isFinite(v)) return 0
   const du = u - 0.5, dv = v - 0.5
   const au = du < 0 ? -du : du, av = dv < 0 ? -dv : dv
   const edge = au > av ? au : av
@@ -65,7 +65,8 @@ export function sunScreenFade(u: number, v: number, inFront: boolean): number {
  * sun by `lowSun` (0 none) so golden hour gets the strongest rays.
  */
 export function sunHeightFactor(sunY: number, lowSun: number): number {
-  if (sunY <= -0.03) return 0
+  if (!Number.isFinite(sunY) || sunY <= -0.03) return 0
+  const boost = Number.isFinite(lowSun) ? Math.max(0, lowSun) : 0
   let up: number
   if (sunY >= 0.04) {
     up = 1
@@ -73,7 +74,7 @@ export function sunHeightFactor(sunY: number, lowSun: number): number {
     const t = (sunY + 0.03) * INV_HORIZON_SPAN
     up = t * t * (3 - 2 * t)
   }
-  return lowSun === 0 ? up : up * (1 + lowSun * lowSunAmount(sunY))
+  return boost === 0 ? up : up * (1 + boost * lowSunAmount(sunY))
 }
 
 /**
@@ -82,14 +83,16 @@ export function sunHeightFactor(sunY: number, lowSun: number): number {
  * Rays are light through air: 1 in air, 0 once the blend reaches `fadeBy`, smooth between.
  */
 export function rayDryness(underwater: number, fadeBy = 0.5): number {
-  if (underwater <= 0) return 1
-  if (underwater >= fadeBy) return 0
-  const t = underwater / fadeBy
+  if (!Number.isFinite(underwater) || underwater <= 0) return 1
+  const span = Number.isFinite(fadeBy) && fadeBy > 0 ? fadeBy : 0.5
+  if (underwater >= span) return 0
+  const t = underwater / span
   return 1 - t * t * (3 - 2 * t)
 }
 
 /** 1 for a sun near the horizon, 0 once it is high (sin of elevation above about 0.55). */
 export function lowSunAmount(sunY: number): number {
+  if (!Number.isFinite(sunY)) return 0
   if (sunY <= 0.08) return 1
   if (sunY >= 0.55) return 0
   const t = (sunY - 0.08) * INV_LOW_SUN_SPAN

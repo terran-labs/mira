@@ -1,3 +1,4 @@
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
@@ -1754,7 +1755,11 @@ export class PostChain {
       delete this.scope.scene.userData.froxelFog
     }
     graph.pipeline.dispose()
-    for (const node of graph.disposables) node.dispose?.()
+    for (const node of graph.disposables) {
+      if (typeof node.dispose !== 'function') continue
+      if (isSyncGpuNode(node)) deferTextureDispose(node as { dispose(): void })
+      else node.dispose()
+    }
   }
 
   /** Seed the next draw from the new scene even after a short background interval. */
@@ -3748,6 +3753,16 @@ function ownedTargets(nodes: Built['disposables'], managed?: readonly object[]):
 function isFixedSizeRtt(node: object): boolean {
   const candidate = node as { isRTTNode?: boolean; autoResize?: boolean }
   return candidate.isRTTNode === true && candidate.autoResize === false
+}
+
+const SYNC_GPU_NODE_TYPES = new Set(['PassNode', 'RTTNode', 'GTAONode', 'SSGINode', 'DenoiseNode'])
+
+/** Three.js built-in pass/effect nodes destroy GPU textures synchronously in dispose(); defer them on WebGPU. */
+function isSyncGpuNode(node: object): boolean {
+  const candidate = node as { isRTTNode?: boolean; constructor?: { type?: string } }
+  if (candidate.isRTTNode === true) return true
+  const type = candidate.constructor?.type
+  return typeof type === 'string' && SYNC_GPU_NODE_TYPES.has(type)
 }
 
 function postTierRank(tier: PostTier): number {

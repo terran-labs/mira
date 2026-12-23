@@ -8,7 +8,7 @@ type N = any
 export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'vec4'>, viewport: N, ratio: N,
   sample: (p: N) => N, filtered: (p: N, width: N) => N, blurred: (p: N) => N, pressLift?: Node<'float'>, strength?: Node<'float'>, tuning?: RegularUniforms, knownInvSize?: N) {
   return Fn(() => {
-    const size = viewport.xy as Node<'vec2'>
+    const size = (viewport.xy as Node<'vec2'>).max(vec2(1)).toVar()
     const uvCur = uv().toVar()
     const point = uvCur.mul(size).toVar()
     const dark = viewport.z

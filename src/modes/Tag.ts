@@ -48,7 +48,7 @@ export class TagMarker implements System {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.t += safeDt
     const v = this.target
-    const show = Boolean(v) && v !== this.local
+    const show = Boolean(v) && v !== this.local && !v!.detached
     if (!show) {
       if (this.marker.visible) this.marker.visible = false
       return
@@ -94,7 +94,9 @@ export class BoundsGuard implements System {
   }
 
   postPhysics(): void {
+    if (this.player.detached) return
     const b = this.player.body
+    if (!b || (typeof b.isValid === 'function' && !b.isValid())) return
     const p = b.translation()
     const nonFinitePos = !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)
     const maxCoord = this.maxCoord
