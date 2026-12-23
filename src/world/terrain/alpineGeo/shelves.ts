@@ -74,7 +74,7 @@ export const SHELVES = {
   approachWidth: 14,
   approachGrade: 0.16,
   /** Sharpest an approach turns per step: a 14 m bench needs gentler bends than a shelf's line. */
-  approachTurnCos: 0.94,
+  approachTurnCos: 0.9,
   /** The Buggy's tested climb (tan 14 degrees): ground at or under it counts as drivable. */
   climb: 0.249,
   /** Deepest dip in a shelf floor that is filled level (m); the world is fresh, nothing stands there. */
