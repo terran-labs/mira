@@ -14,7 +14,17 @@ export class ChoreoHandle {
 
   /** The choreographer, loading it the first time. */
   private load(): Promise<BotChoreographer> {
-    return this.loading ??= import('./choreo').then(({ BotChoreographer }) => this.impl = new BotChoreographer(this.host))
+    if (this.impl) return Promise.resolve(this.impl)
+    return this.loading ??= import('./choreo').then(
+      ({ BotChoreographer }) => {
+        this.impl = new BotChoreographer(this.host)
+        return this.impl
+      },
+      (err) => {
+        this.loading = null
+        throw err
+      },
+    )
   }
 
   /** Start a timeline (BotChoreographer.play), once the choreographer has loaded. */

@@ -104,6 +104,7 @@ export class HoverPodBreach {
   /** Once a frame, on the host. */
   update(): void {
     const now = this.hooks.now()
+    if (!Number.isFinite(now)) return
     if (!this.hooks.enabled() || !this.hooks.explore()) { this.end(false); return }
     if (this.pod) { this.tend(now); return }
     if (now < this.restUntil || now - this.lastCheck < CHECK_S) return
@@ -230,7 +231,8 @@ export class HoverPodBreach {
     if (!pod) return
     this.pod = null
     if (whole) this.completed++
-    this.restUntil = this.hooks.now() + (whole ? REST_S : REST_S * 0.3)
+    const now = this.hooks.now()
+    if (Number.isFinite(now)) this.restUntil = now + (whole ? REST_S : REST_S * 0.3)
     for (const m of pod.members) if (m.bot.brain.directive === m.directive) { m.bot.brain.directive = null; m.bot.brain.mind?.reset() }
   }
 }

@@ -166,11 +166,16 @@ export class ChatChannel {
   /** Mutes or settings changed: redraw. */
   onChange(listener: () => void): () => void { this.changed.add(listener); return () => this.changed.delete(listener) }
 
-  dispose(): void {
-    this.disposed = true
+  /** Cancel any pending echo warning when disconnecting or switching rooms. */
+  clearPendingEcho(): void {
     clearTimeout(this.echoTimer)
     this.echoTimer = undefined
     this.awaitingEcho = 0
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.clearPendingEcho()
     this.shown.clear(); this.heard.clear(); this.changed.clear()
   }
 

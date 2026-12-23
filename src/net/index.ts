@@ -117,7 +117,7 @@ import { PausedHeartbeat } from './PausedHeartbeat'
 import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, bodyAlive, hillHold, liveBots, liveBotsInto } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
-import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/wrap'
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
@@ -1005,6 +1005,7 @@ export class NetClient implements System {
    */
   switchRoom(nextRoom: string, beforeOpen?: () => void): void {
     this.closeRoom()
+    this.chat?.clearPendingEcho()
     this.ctx.proposeAlpineCreation = false
     this.outsideWorld = false
     this.leaveVoiceRoom()
@@ -1176,6 +1177,7 @@ export class NetClient implements System {
       return
     }
     this.lasers.reset()
+    this.clearThunderTimers()
     this.blast.reset()
     this.bungee.reset()
     this.yoink.reset()
@@ -1444,11 +1446,21 @@ export class NetClient implements System {
     if (materializing(this.ctx.player) || (kind === 'red' && !bigRedAllowed.value)) return
     const shot = this.lasers.aim(this.ctx.player.body, this.clock.now())
     if (kind) shot.k = kind
-    if (target) direction = [target.x - shot.o[0], target.y - shot.o[1], target.z - shot.o[2]]
+    if (target && Number.isFinite(target.x) && Number.isFinite(target.y) && Number.isFinite(target.z)) {
+      const size = this.wrapSize
+      direction = [
+        size > 0 ? wrapDelta(shot.o[0], target.x, size) : target.x - shot.o[0],
+        target.y - shot.o[1],
+        size > 0 ? wrapDelta(shot.o[2], target.z, size) : target.z - shot.o[2],
+      ]
+    }
     if (direction) {
       const dx = direction[0], dy = direction[1], dz = direction[2]
-      const invLen = 1 / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1)
-      shot.d = [dx * invLen, dy * invLen, dz * invLen]
+      const lenSq = dx * dx + dy * dy + dz * dz
+      if (Number.isFinite(lenSq) && lenSq > 1e-12) {
+        const invLen = 1 / Math.sqrt(lenSq)
+        shot.d = [dx * invLen, dy * invLen, dz * invLen]
+      }
     }
     this.lasers.spawn(this.id, shot)
     this.shotSound(shot.o, kind === 'red')
@@ -2007,23 +2019,43 @@ export class NetClient implements System {
   /** Flares on the map, newest last: where Plasma Thunder burst, in the shooter's colour, until `until` (game time). */
   private readonly flares: { x: number; z: number; color: string; from: number; until: number }[] = []
 
+  /** Pending Plasma Thunder burst and crackle audio timers, cancelled on room switch, disconnect, or dispose. */
+  private readonly thunderTimers = new Set<ReturnType<typeof setTimeout>>()
+
+  private clearThunderTimers(): void {
+    if (!this.thunderTimers) return
+    for (const timer of this.thunderTimers) clearTimeout(timer)
+    this.thunderTimers.clear()
+  }
+
   /**
    * A Plasma Thunder burst seen here: its sound (a whump, then a crackle), and a flare on the
    * map for thunder.mapPing seconds, so everyone can find where it went up.
    */
   private thunderBurst(shooter: number, at: THREE.Vector3, _cause: string, delay: number): void {
+    const safeDelay = Number.isFinite(delay) && delay > 0 ? delay : 0
     const now = this.ctx.game.time, ping = thunderMapPing.value
     const color = this.vehicleOf(shooter)?.colors.body ?? '#ff3a1a'
     if (ping > 0) {
-      this.flares.push({ x: at.x, z: at.z, color, from: now + delay, until: now + delay + ping })
+      this.flares.push({ x: at.x, z: at.z, color, from: now + safeDelay, until: now + safeDelay + ping })
       if (this.flares.length > 6) this.flares.shift()
     }
     const play = () => {
       if (this.disposed) return
       this.gearCue('thunderBurst', at)
-      setTimeout(() => { if (!this.disposed) this.gearCue('thunderCrackle', at) }, 900)
+      const crackleTimer = setTimeout(() => {
+        this.thunderTimers.delete(crackleTimer)
+        if (!this.disposed) this.gearCue('thunderCrackle', at)
+      }, 900)
+      this.thunderTimers.add(crackleTimer)
     }
-    if (delay > 0) setTimeout(play, delay * 1000); else play()
+    if (safeDelay > 0) {
+      const burstTimer = setTimeout(() => {
+        this.thunderTimers.delete(burstTimer)
+        play()
+      }, safeDelay * 1000)
+      this.thunderTimers.add(burstTimer)
+    } else play()
   }
 
   private ownsVehicle(id: number): boolean {
@@ -2163,7 +2195,7 @@ export class NetClient implements System {
     this.botMatchKey = key
     this.botMatchIt = it
     if (!on) bots.setMatch(null)
-    else if (koth) bots.setMatch({ mode: 'hill', zone: zone ? hillHold(zone, this.ctx.player.body.translation()) : null, ring: zone, holder })
+    else if (koth) bots.setMatch({ mode: 'hill', zone: zone ? hillHold(zone, this.ctx.player.body.translation(), this.wrapSize) : null, ring: zone, holder })
     else bots.setMatch({ mode: 'tag', it })
   }
 
@@ -2989,6 +3021,10 @@ export class NetClient implements System {
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
         this.removeRemote(msg.id, true)
+        if (this.pendingPadStack?.expected.delete(msg.id)) {
+          this.pendingPadStack.seen.delete(msg.id)
+          if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size) this.finishPadStack()
+        }
         break
       case 'param':
         longFrames.event('network.param')
@@ -2998,10 +3034,11 @@ export class NetClient implements System {
         break
       case 'fire':
         if (this.players.has(msg.from)) {
-          if (msg.shot.k === 'pester') this.pesters.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
-          else this.lasers.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
-          if (msg.shot.k === 'pester') { const [x, y, z] = msg.shot.o; this.ctx.audio?.play('laserShot', { x, y, z }) }
-          else this.shotSound(msg.shot.o, false)
+          const near = this.nearShot(msg.shot)
+          if (msg.shot.k === 'pester') this.pesters.spawn(msg.from, near, this.clock.now() - msg.shot.t)
+          else this.lasers.spawn(msg.from, near, this.clock.now() - msg.shot.t)
+          if (msg.shot.k === 'pester') { const [x, y, z] = near.o; this.ctx.audio?.play('laserShot', { x, y, z }) }
+          else this.shotSound(near.o, false)
           // The bolt is away: its charge is over, whether or not its "ended" has arrived yet.
           if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }
@@ -3050,8 +3087,9 @@ export class NetClient implements System {
         break
       }
       case 'detonated': {
-        const size = this.wrapSize, me = this.ctx.player.body.translation()
         const [x, y, z] = msg.at
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) break
+        const size = this.wrapSize, me = this.ctx.player.body.translation()
         const at = new THREE.Vector3(size > 0 ? nearestImage(x, me.x, size) : x, y, size > 0 ? nearestImage(z, me.z, size) : z)
         this.lasers.detonated(msg.shooter, msg.shot, at, msg.cause)
         break
@@ -3373,6 +3411,8 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
+    this.chat?.clearPendingEcho()
+    this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }

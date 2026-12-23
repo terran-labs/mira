@@ -102,6 +102,7 @@ export class TowRescue {
   private readonly anchorPt: NavPoint = { x: 0, z: 0 }
   private readonly candPt: NavPoint = { x: 0, z: 0 }
   private readonly bestPt: NavPoint = { x: 0, z: 0 }
+  private readonly routePt: NavPoint = { x: 0, z: 0 }
   private readonly torqueOut = { x: 0, y: 0, z: 0 }
   private freedFor = 0
   private checkAt = 0
@@ -293,11 +294,17 @@ export class TowRescue {
       }
       while (this.route.length - this.routeIdx > 1) {
         const pt = this.route[this.routeIdx]
-        const rx = pt.x - here.x, rz = pt.z - here.z
+        const rx = this.deltaX(here.x, pt.x), rz = this.deltaZ(here.z, pt.z)
         if (rx * rx + rz * rz >= 100) break
         this.routeIdx++
       }
-      if (this.route.length - this.routeIdx > 1) return this.route[this.routeIdx]
+      if (this.route.length - this.routeIdx > 1) {
+        const pt = this.route[this.routeIdx]
+        this.routePt.x = here.x + this.deltaX(here.x, pt.x)
+        this.routePt.z = here.z + this.deltaZ(here.z, pt.z)
+        this.routePt.y = pt.y
+        return this.routePt
+      }
     }
     if (this.clear(here, a)) return a
     const s = this.stuck.body.translation()
