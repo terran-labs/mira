@@ -150,7 +150,9 @@ describe('granite shelves (#820)', () => {
           if (Math.hypot(ox, oz) > r) continue
           const y = ground(x + ox, z + oz)
           dip = Math.max(dip, Math.abs(y - s.y))
-          worst = Math.max(worst, Math.abs(ground(x + ox + step, z + oz) - y) / step, Math.abs(ground(x + ox, z + oz + step) - y) / step)
+          // Only steps whose far end is on the floor too.
+          if (Math.hypot(ox + step, oz) <= r) worst = Math.max(worst, Math.abs(ground(x + ox + step, z + oz) - y) / step)
+          if (Math.hypot(ox, oz + step) <= r) worst = Math.max(worst, Math.abs(ground(x + ox, z + oz + step) - y) / step)
         }
       }
       if (worst > TESTED_CLIMB * 0.5) faults.push(`${label}: floor grade ${worst.toFixed(2)}`)
