@@ -170,7 +170,12 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   }
 
   // The ground a vehicle can already reach: every cell joined to an arrival pad by steps between
-  // neighbouring cells within the tested climb. An approach must end in it.
+  // neighbouring cells within the tested climb, over cells whose own slope (across 8 m) is within it
+  // too, so the fill cannot zig-zag up a hillside a vehicle could not hold. An approach must end in it.
+  const gentleCell = (i: number, j: number) => {
+    const gx = (at(i + 1, j) - at(i - 1, j)) / (2 * cell), gz = (at(i, j + 1) - at(i, j - 1)) / (2 * cell)
+    return gx * gx + gz * gz <= T.climb * T.climb
+  }
   const reach = new Uint8Array(n * n)
   {
     const queue = new Int32Array(span * span)
@@ -184,7 +189,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = (i + di + span) % span, jj = (j + dj + span) % span
-        if (reach[jj * n + ii] || Math.abs(heights[jj * n + ii] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) continue
+        if (reach[jj * n + ii] || Math.abs(heights[jj * n + ii] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1) || !gentleCell(ii, jj)) continue
         reach[jj * n + ii] = 1; queue[tail++] = jj * span + ii
       }
     }

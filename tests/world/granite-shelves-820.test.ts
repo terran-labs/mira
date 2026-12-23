@@ -46,7 +46,7 @@ function world(seed: number): TerrainData {
 
 /**
  * The ground joined to the arrival pad by steps between neighbouring 4 m cells within the tested
- * climb, both ways. The Omega's width on the carved approaches is held by the drive test
+ * climb, over cells whose own slope across 8 m is within it too (no zig-zagging up a hillside). The Omega's width on the carved approaches is held by the drive test
  * (tests/vehicles2/granite-shelf-drive-820), which drives one up and down.
  */
 function joined(d: TerrainData, startX: number, startZ: number): Uint8Array {
@@ -62,6 +62,9 @@ function joined(d: TerrainData, startX: number, startZ: number): Uint8Array {
       if (!di && !dj) continue
       const q = ((j + dj + m) % m) * m + (i + di + m) % m
       if (seen[q] || Math.abs(at(i + di, j + dj) - y) / (c * Math.hypot(di, dj)) > TESTED_CLIMB) continue
+      // The cell itself must be ground a vehicle can hold (its slope across 8 m within the climb).
+      const ii = i + di, jj = j + dj
+      if (Math.hypot(at(ii + 1, jj) - at(ii - 1, jj), at(ii, jj + 1) - at(ii, jj - 1)) / (2 * c) > TESTED_CLIMB) continue
       seen[q] = 1; queue[tail++] = q
     }
   }
