@@ -147,7 +147,7 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         ledge.assign(shelf.mul(legible).mul(smoothstep(0.05, 0.35, run)).mul(face).mul(band).mul(float(ledges))
           .mul(float(1).sub(scour.mul(0.7))).mul(smoothstep(-0.35, 0.25, float(mid))))
       })
-      // Runnels (#807): where gentle snow meets a steeper face, its edge followed the face's crease and read as a
+      // Runnels and cling (#807): where gentle snow meets a steeper face, its edge followed the face's crease and read as a
       // paper cut-out. Snow also lies in streaks down moderately steep ground below a snowy top (spindrift and
       // sloughs in shallow gullies), so the white spills across the crease. One noise tap stretched six times along
       // height, only on faces the cover cannot hold, inside the band, thinned by scour. Like the ledges it is not
@@ -158,6 +158,17 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         const n = mx_noise_float(vec3(float(p.x).mul(0.3), float(p.y).mul(0.014), float(p.z).mul(0.3)).add(vec3(1.7, 0.3, 4.1)))
         const streak = smoothstep(0.15, 0.5, n.add(float(fine).mul(0.2)).add(float(mid).mul(0.1)))
         runnel.assign(smoothstep(0.35, 0.55, streak.mul(steepish).mul(band).mul(float(1).sub(scour.mul(0.7)))))
+        // Cling (#807 pass 2): on coarse ground a facet just past the hold limit stayed bare, so the snow's edge was
+        // the facet's straight crease (the V-notches on the snow-line peaks). How much steeper than the hold limit
+        // snow clings is set per place by world-space noise at two scales, about 11 m drifts and 2.5 m crags, with a
+        // crisp edge: snow sticks in jagged, wind-cut patches across the facet and its edge leaves the crease.
+        const macro = mx_noise_float(vec3(p).mul(0.09).add(vec3(5.3, 1.1, 2.9)))
+        const crag = mx_noise_float(vec3(p).mul(0.4).add(vec3(0.7, 3.7, 8.1)))
+        const reach = macro.mul(0.65).add(crag.mul(0.35)).mul(0.5).add(0.5).clamp(0, 1)
+        const clingLimit = holdLimit.add(0.04).add(reach.mul(0.32))
+        const cling = float(1).sub(smoothstep(clingLimit.sub(0.02), clingLimit.add(0.01), slope))
+          .mul(smoothstep(0.35, 0.55, reach)).mul(band).mul(float(1).sub(scour.mul(0.75)))
+        runnel.assign(max(runnel, smoothstep(0.45, 0.6, cling)))
       })
       const cover = max(max(gentleCover, ledge), runnel).toVar()
       // Ice: high, shaded, concave ground under the snow's top: cirque floors and bowls (north faces and hollows

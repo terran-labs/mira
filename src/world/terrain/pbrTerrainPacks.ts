@@ -894,6 +894,11 @@ export function pbrOutcropSurface(
   roughness: GroundNode
 } {
   const packNode = runtimeFor('alpine').node
+  // #807 pass 2: the snow cover once per fragment, shared by colour and roughness (it was built in
+  // both, about nine noise taps twice). Both read it at the material's top level, never inside a
+  // branch, so the one declaration is in scope for both.
+  const snowShared = rockSnowCover(shadeAt(p), vec3(normal).normalize(), outcropAo, snowLine, zoneTopU,
+    cameraPosition.distance(p)).toVar('outcropSnowCover')
   const colour = Fn(() => {
     const pS = shadeAt(p)
     const up = vec3(normal).normalize()
@@ -934,7 +939,7 @@ export function pbrOutcropSurface(
     const grounded = mix(dryStone, color(0x3a382d), footSoil).mul(aoFactor)
 
     // Snow on benches, tops and in upward-facing crevices, its edges cutting across facets (#807).
-    const snowMask = rockSnowCover(pS, up, outcropAo, snowLine, zoneTopU, dist)
+    const snowMask = snowShared
     const snowTone = rockSnowColour(pS, outcropAo, dist).mul(float(0.94).add(smoothstep(0.12, 0.42, macroLuma).mul(0.06)))
     return mix(grounded, snowTone, snowMask)
   })()
@@ -949,7 +954,7 @@ export function pbrOutcropSurface(
 
     const nMacro = triNormalRoughFn(packNode, vec3(pS).mul(0.024), up, w, int(LAYER_CLIFF_NORM)).toVar()
     const nMed = triNormalRoughFn(packNode, vec3(pS).mul(0.095), up, w, int(LAYER_BOULDER_NORM)).toVar()
-    const snowMask = rockSnowCover(pS, up, outcropAo, snowLine, zoneTopU, dist).toVar()
+    const snowMask = snowShared
     // Snow fills the granite's cracks: its relief is a quarter of the rock's beneath it.
     const normalDelta = nMacro.xyz.mul(1.05).add(nMed.xyz.mul(float(0.65).add(closeFade.mul(0.35)))).mul(normalFade)
       .mul(float(1).sub(snowMask.mul(0.75)))

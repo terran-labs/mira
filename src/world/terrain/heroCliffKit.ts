@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  cameraViewMatrix, color, float, max, mix, normalMap, normalView, normalWorld,
+  cameraPosition, cameraViewMatrix, color, float, max, mix, normalMap, normalView, normalWorld,
   positionWorld, smoothstep as nodeSmoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -33,6 +33,7 @@ import {
   pbrOutcropSurface, pbrPackVersion, pbrRocksActive, type TerrainPbrPackId,
 } from './pbrTerrainPacks'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 
 /** Registered biome Hero Cliff Kit identifiers; append future biomes here. */
 export type HeroCliffKitId = 'alpine'
@@ -230,13 +231,10 @@ export function createHeroCliffMaterial(
   const lichen = nodeSmoothstep(0.42, 0.78, mid).mul(shelfUp).mul(belowSnow).mul(0.20)
   const warmCoolMix = nodeSmoothstep(0.32, 0.84, bakedAo)
 
-  const lee = nW.x.mul(0.49).sub(nW.z.mul(0.87))
-  const drift = p.y.sub(snowLine).div(max(float(120), zoneTopU))
-    .add(lee.mul(0.035))
-    .add(macro.sub(0.5).mul(0.12))
-    .add(mid.sub(0.5).mul(0.05))
-  const snowMask = nodeSmoothstep(-0.045, 0.045, drift).mul(nodeSmoothstep(0.60, 0.86, ny))
-  const snowTone = mix(color(0xc5cdd4), color(0xf5f3ea), macro)
+  // #807: the same rock snow as the KTX2 path (alpineRockSnow.ts), once per fragment.
+  const heroDist = cameraPosition.distance(p)
+  const snowMask = rockSnowCover(p, nW, bakedAo, snowLine, zoneTopU, heroDist).toVar('heroSnowCover')
+  const snowTone = rockSnowColour(p, bakedAo, heroDist).mul(float(0.94).add(macro.mul(0.06)))
 
   const procBase = mix(color(0x5b6472), color(0xbcb2a4), macro.mul(0.5).add(mid.mul(0.5)))
     .mul(mix(vec3(0.70, 0.77, 0.90), vec3(1.12, 1.08, 1.01), warmCoolMix))
