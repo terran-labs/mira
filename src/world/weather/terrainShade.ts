@@ -136,10 +136,20 @@ export function landSunlightAt(edge: number, clearance: number, ground: number, 
 // sea, the sun's shadow node and anything else can ask without being handed an Environment.
 const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
 blank.name = 'Terrain shade stand-in'
+// Match the real terrainShade map's filtering and wrapping so Three.js WebGPU compiles
+// textureSampleLevel() rather than unfiltered integer textureLoad() before publish() runs (#809).
+blank.wrapS = blank.wrapT = THREE.RepeatWrapping
+blank.magFilter = blank.minFilter = THREE.LinearFilter
+blank.generateMipmaps = false
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
 const landMap = texture(blank) as N
+
+/** Current published terrain shade texture (or its 1x1 stand-in before the first world publishes). */
+export function getLandShadowMap(): THREE.Texture {
+  return landMap.value as THREE.Texture
+}
 const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
 const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
 const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published.soft) as N
