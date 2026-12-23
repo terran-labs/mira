@@ -20,6 +20,7 @@ import {
 import { fastFractal3 } from '../../vehicles/effects/fastFractal'
 import { fastNoise3 } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { whiteHot } from '../plasma/PlasmaVolumes'
 import { PORTAL_RADIUS } from './portalMath'
 
 type N = any
@@ -201,15 +202,17 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
       const run = uTime.mul(0.85)
       const c = cos(run), q = sin(run)
       const w = vec2(ringward.x.mul(c).sub(ringward.y.mul(q)), ringward.x.mul(q).add(ringward.y.mul(c)))
-      const n = fastFractal3(vec3(w.mul(4.2), local.z.mul(1.7).add(local.xy.length().mul(1.5)).sub(uTime.mul(1.1))), 2, 2.3, 0.55).toVar()
+      // Far finer across the tube than along it, so it reads as strands streaming round and not as lumps.
+      const n = fastFractal3(vec3(w.mul(1.9), local.z.mul(2).add(local.xy.length().mul(2.6)).sub(uTime.mul(1.1))), 2, 2.3, 0.55).toVar()
       const strands = float(1).sub(n.abs().mul(2.1)).clamp(0, 1).toVar()
+      const vein = strands.mul(strands).toVar()
       // The noise moves the outline in and out, so what is torn is the edge and never the heart.
-      const body = facing.add(n.mul(0.42)).sub(0.12).clamp(0, 1).mul(facing).toVar()
-      const thread = body.mul(body).mul(body).mul(strands.mul(0.4).add(0.6)).toVar()
-      const wisps = smoothstep(0.02, 0.8, body.mul(strands.mul(0.5).add(0.75))).mul(smoothstep(0, 0.4, facing)).toVar()
-      const pale = mix(uColor, vec3(max(max(uColor.x, uColor.y), uColor.z)), 0.24)
-      const light = uColor.mul(wisps.mul(1.15)).add(pale.mul(thread.mul(2.4)))
-      out.assign(vec4(light, wisps.mul(0.86).add(thread.mul(0.5)).clamp(0, 0.98).mul(smoothstep(0.35, 0.95, spread))))
+      const body = facing.add(n.mul(0.9)).sub(0.2).clamp(0, 1).mul(facing).toVar()
+      const wisps = smoothstep(0.02, 0.7, body.mul(strands.mul(0.6).add(0.55))).mul(smoothstep(0, 0.4, facing)).toVar()
+      // Only the strands at its heart are white hot: heat everywhere is a lit ring of clay.
+      const heart = smoothstep(0.55, 1, body).mul(vein.mul(0.8).add(0.2)).toVar()
+      const light = uColor.mul(wisps.add(body.mul(vein).mul(1.8))).add(whiteHot(uColor, 0.5).mul(heart.mul(6)))
+      out.assign(vec4(light, wisps.mul(strands.mul(0.35).add(0.55)).add(heart.mul(0.5)).clamp(0, 0.97).mul(smoothstep(0.35, 0.95, spread))))
     })
     return vec4(out.xyz.mul(hotExposureNode()), out.w)
   })().toVar()

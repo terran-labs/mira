@@ -142,6 +142,13 @@ export class PlasmaVolumes {
   }
 }
 
+/** `tint` on its way to white heat by `k`. Red and amber get there through orange and yellow, as hot things do, not through pink. */
+export function whiteHot(tint: N, k: number): N {
+  const peak = max(max(tint.x, tint.y), tint.z).toVar()
+  const red = tint.x.sub(max(tint.y, tint.z)).div(max(peak, 1e-4)).clamp(0, 1)
+  return mix(tint, mix(vec3(1), vec3(1, 0.74, 0.36), red).mul(peak), k)
+}
+
 /**
  * A quad that bounds a segment with a radius from any side. Each end is a disc facing the camera;
  * the quad runs from the far edge of one to the far edge of the other, along the segment as it lies
@@ -264,9 +271,8 @@ function plasmaMaterial(): THREE.MeshBasicNodeMaterial {
       const lens = smoothstep(0.15, 0.9, t)
       const seen = depthSoft.mul(floorSoft).mul(lens).mul(waterHalfWeight(near, 'auto')).toVar()
       const tint = vTint.xyz.toVar()
-      const peak = max(max(tint.x, tint.y), tint.z)
-      // Hot plasma is pale but never pure white: a fifth of it stays the gear's colour.
-      const pale = mix(tint, vec3(peak), 0.42)
+      // Hot plasma is pale but never pure white: over half of it stays the gear's colour.
+      const pale = whiteHot(tint, 0.42)
       const light: N = pale.mul(hot).add(tint.mul(gas)).mul(strength).mul(seen).mul(hotExposureNode())
       out.assign(vec4(light, cover.mul(body).mul(strength.min(1)).mul(seen).clamp(0, 0.92)))
     })
