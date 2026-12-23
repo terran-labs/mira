@@ -9,12 +9,13 @@
  * 4. Coastal tide-grottos clipping ceilings (< 6.5 m dry air headroom), breaking minimap land roofs, or violating #521 rims.
  * 5. Kelp, corals, seabed flora, or thermal vents piercing excavated sea-cave roofs.
  * 6. Caverns.ts exceeding the 4-entry LRU VRAM/collider cap when exploring worlds with 5+ caverns.
- * 7. WGSL f16/f32 or GLSL ES 3.00 shader scope errors on shared cave-rock / cavern-crystals pipelines.
+ * 7. Shader scope errors on the live dripstone material.
  */
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
@@ -29,11 +30,8 @@ import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { Caverns, NEAR_LRU_CAP } from '../../src/world/terrain/caves/Caverns'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
-import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
-  GROTTO_EGG_MOTIFS,
-  buildGrottoEasterEggGeometry,
   grottoEasterEggPlacement,
 } from '../../src/world/terrain/caves/grottoEasterEggs'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -61,6 +59,7 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 beforeAll(initPhysics)
 
 afterEach(() => {
+  params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   params.set(terrainCaves.def.id, terrainCaves.def.default)
   params.set(worldSeaCaves.def.id, worldSeaCaves.def.default)
@@ -248,6 +247,7 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
   })
 
   it('enforces the 4-entry LRU cap on built near-meshes and Rapier colliders in lazy mode and compiles shared shaders cleanly', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     applyPlanet('archipelago', 7, { nameSeed: 1 })
     snapSeaLevel()
     const data = generateTerrain(7, currentTerrainSettings())
@@ -286,15 +286,38 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       caverns.update()
       expect(caverns.nearBuiltCount).toBeLessThanOrEqual(NEAR_LRU_CAP)
       expect(physics.colliders.len()).toBeLessThanOrEqual(NEAR_LRU_CAP)
-      // Approaching a chambered sea cave or coastal grotto materializes its procedural Easter egg on the shared material.
+      // An old discovery site must stay free of decorative glowing meshes.
       const eggCavern = cavernsList.find(c => grottoEasterEggPlacement(c) !== null)
-      expect(eggCavern, 'world has chambered sea cave or coastal grotto with Easter egg').toBeDefined()
+      expect(eggCavern, 'world has a mapped grotto').toBeDefined()
       cam.position.set(eggCavern!.centreX, eggCavern!.y + 4, eggCavern!.centreZ)
       caverns.syncColliders(eggCavern!.centreX, eggCavern!.centreZ)
       caverns.update()
-      const eggMeshes = caverns.easterEggMeshes()
-      expect(eggMeshes.length).toBeGreaterThanOrEqual(1)
-      expect((eggMeshes[0].material as THREE.Material).name).toBe('cavern-crystals')
+      scene.traverse(o => expect(o.userData.easterEggMotif).toBeUndefined())
+      const mesh = caverns.wonderMeshes().flatMap(group => group.levelMeshes)[0]
+      expect(mesh).toBeDefined()
+      const geo = mesh.geometry
+      const baseMat = new THREE.MeshStandardNodeMaterial()
+      const baseMesh = new THREE.Mesh(geo, baseMat)
+      try {
+        for (const f16 of [true, false]) {
+          shaderF16Enabled.value = f16
+          const baseWgsl = buildStages(baseMesh, THREE.WGSLNodeBuilder)
+          const baseTexCount = (baseWgsl.fragment.match(/@binding\(\d+\)[^;]*texture_/g) ?? []).length
+          const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
+          expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `wgsl f16=${f16}`).toEqual([])
+          // #772: zero extra sampled texture bindings beyond a bare MeshStandardNodeMaterial.
+          const texCount = (wgsl.fragment.match(/@binding\(\d+\)[^;]*texture_/g) ?? []).length
+          expect(texCount, `wgsl f16=${f16} extra sampled textures`).toBe(baseTexCount)
+          // #775: zero loops in dripstone shader.
+          expect(wgsl.fragment).not.toMatch(/\b(for|loop)\s*[({]/)
+          // Curved-planet deformation (`applyCurve(mat)`) wired into vertex stage.
+          expect(wgsl.vertex).toMatch(/nodeUniform|curve|invR/i)
+        }
+        const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
+        expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), 'glsl').toEqual([])
+      } finally {
+        baseMat.dispose()
+      }
     } finally {
       caverns.dispose()
       rock.dispose()
@@ -338,67 +361,6 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       clusterRock.dispose()
       clusterLook.dispose()
       clusterPhysics.free()
-    }
-
-    // All 4 procedural Easter-egg sanctum motifs build finite, non-empty, ceiling-safe geometry with zero extra pipelines.
-    const motifsSeen = new Set<string>()
-    for (const motif of GROTTO_EGG_MOTIFS) {
-      const geo = buildGrottoEasterEggGeometry({
-        motif,
-        x: 0,
-        y: -4.5,
-        z: 0,
-        localX: 0,
-        localY: -4.5,
-        localZ: 0,
-        s: 54,
-        t: 5.5,
-        yaw: 0.4,
-        plinthHeight: 4.5,
-        maxHeight: 8.6,
-        footprintRadius: 2.8,
-        glowColor: [0.3, 0.9, 0.85],
-        seed: 705 + motifsSeen.size * 31,
-      })
-      try {
-        const pos = geo.getAttribute('position') as THREE.BufferAttribute
-        const attr = geo.getAttribute('crystalAttr') as THREE.BufferAttribute
-        expect(pos.count, `${motif} vertex count`).toBeGreaterThan(100)
-        expect(attr.itemSize).toBe(4)
-        for (let i = 0; i < pos.array.length; i++) {
-          expect(Number.isFinite(pos.array[i]), `${motif} finite vertex`).toBe(true)
-        }
-        expect(geo.boundingBox!.max.y, `${motif} fits cleanly below chamber ceiling`).toBeLessThanOrEqual(9.0)
-        motifsSeen.add(motif)
-      } finally {
-        geo.dispose()
-      }
-    }
-    expect(motifsSeen.size).toBe(4)
-
-    // Shared cavern-crystals pipeline (with Glow-Worm Sky geometry) compiles cleanly across WGSL f16/f32 and GLSL ES 3.00.
-    const cryMat = createCavernCrystalMaterial()
-    const sampleGeo = buildGrottoEasterEggGeometry({
-      motif: 'glow-worm-sky',
-      x: 0, y: -4.5, z: 0, localX: 0, localY: -4.5, localZ: 0,
-      s: 54, t: 5.5, yaw: 0, plinthHeight: 4.5, maxHeight: 8.5, footprintRadius: 2.6,
-      glowColor: [0.25, 0.9, 0.78], seed: 705,
-    })
-    const sampleMesh = new THREE.InstancedMesh(sampleGeo, cryMat, 1)
-    sampleMesh.userData.isSeaCave = true
-    sampleMesh.setColorAt(0, new THREE.Color(0.3, 0.9, 0.85))
-    try {
-      for (const f16 of [true, false]) {
-        shaderF16Enabled.value = f16
-        const wgsl = buildStages(sampleMesh, THREE.WGSLNodeBuilder)
-        expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `cavern-crystals wgsl f16=${f16}`).toEqual([])
-      }
-      const glsl = buildStages(sampleMesh, THREE.GLSLNodeBuilder)
-      expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), 'cavern-crystals glsl').toEqual([])
-    } finally {
-      sampleMesh.dispose()
-      sampleGeo.dispose()
-      cryMat.dispose()
     }
   })
 })

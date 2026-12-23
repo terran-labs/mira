@@ -315,7 +315,20 @@ function assembleSkinForCells(
     }
     let t = (lo + hi) / 2
     t = t < 0.02 ? 0.02 : t > 0.98 ? 0.98 : t
-    return vertex(ax + (bx - ax) * t, az + (bz - az) * t)
+    const x = ax + (bx - ax) * t, z = az + (bz - az) * t
+    const v = vertex(x, z)
+    // Underlap only the bottom cut, never the outer clipmap loop or the
+    // brow. Both the ground collider and the rendered skin use this edge.
+    const h = terrainSurfaceAt(data, x, z)
+    for (const c of cutCaverns) {
+      toLocal(c, x, z, fieldLocal)
+      const grade = floorAt(c, fieldLocal.s) + FLOOR_LIFT
+      if (Math.abs(h - grade) < 0.08 && planDistance(c, fieldLocal.s, fieldLocal.t) < 0) {
+        pos[v * 3 + 1] = grade - 0.32
+        break
+      }
+    }
+    return v
   }
   /** Keep the part of triangle (a, b, d) where the rock is at the surface (field >= 0). */
   const clipped = (a: number, b: number, d: number) => {
