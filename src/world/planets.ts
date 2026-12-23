@@ -174,8 +174,15 @@ export function encodeWorld(): string {
   const rev = world['terrain.alpineRevision']
   const alpineSierra = recipe.id === 'alpine' && typeof rev === 'number' && rev >= 1 && rev <= ALPINE_SIERRA_REVISION
   const changed: string[] = []
-  // Versioned settings (#827) are compared with their fresh value, and the link names its version.
-  const versioned = new Map(linkRowsFor(recipe.id, alpineSierra).map(row => [row.id, row.value]))
+  // Versioned settings (#827): name the newest link version whose values this world has, so an older
+  // world shared now keeps a short marker (or none, at version 0) instead of naming each setting. When
+  // no version matches, the link names the current version and the settings that differ from it.
+  const rows = linkRowsFor(recipe.id, alpineSierra)
+  let version = currentLinkVersion()
+  for (let v = version; v >= 0; v--) {
+    if (rows.every(row => world[row.id] === (v >= row.version ? row.value : row.legacy))) { version = v; break }
+  }
+  const versioned = new Map(Object.entries(linkVersionValues(recipe.id, alpineSierra, version)))
   for (const id of Object.keys(world).sort()) {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
     if (id === worldSeed.def.id || id === 'sun.dayEpoch') continue
@@ -190,7 +197,7 @@ export function encodeWorld(): string {
         : (recipe.values[id] ?? def.default)
     if (world[id] !== baseline) changed.push(`${id}=${world[id]}`)
   }
-  if (linkRowsFor(recipe.id, true).length) changed.push(`${LINK_VERSION_KEY}=${currentLinkVersion()}`)
+  if (version > 0) changed.push(`${LINK_VERSION_KEY}=${version}`)
   const base = `${recipe.id}.${worldSeed.value}`
   return changed.length ? `${base}~${changed.join(',')}` : base
 }

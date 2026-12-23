@@ -294,6 +294,22 @@ describe('world link versions (#827)', () => {
     expect(parseLinkVersion('3')).toBe(3)
   })
 
+  it('writes the version a world matches, so an old world shared now keeps a short link', async () => {
+    const { LINK_VERSIONS } = await import('../../shared/worldLinkVersion')
+    const alpineRows = LINK_VERSIONS.filter(row => !row.recipes || row.recipes.includes('alpine'))
+    applyPlanet('alpine', 373048, { fresh: true, nameSeed: 0, source: 'preset' })
+    // Back to the values every row had before it: an old world. Its link carries no marker and names no row.
+    for (const row of alpineRows) params.set(row.id, row.legacy, 'preset')
+    const code = encodeWorld()
+    expect(code).not.toMatch(/(?:~|,)v=/)
+    for (const row of alpineRows) expect(code).not.toContain(`${row.id}=`)
+    const opened = params.snapshot('world')
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld(code)).toBe(true)
+    expect(params.snapshot('world')).toEqual(opened)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+
   it('reads a marker without treating it as a setting, and keeps an unknown version harmless', () => {
     applyPlanet('volcanic', 1, { source: 'preset' })
     expect(decodeWorld('desert.77~v=1')).toBe(true)
