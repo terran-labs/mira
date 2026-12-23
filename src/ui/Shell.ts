@@ -94,6 +94,7 @@ import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
+import { uiFrostState } from './hudFrost'
 import { Vector3 } from 'three/webgpu'
 import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
@@ -5877,6 +5878,8 @@ export class Shell implements System {
   private lastDocGfxNum = -1
   private lastQualityLevel = -1
   private lastGfxLevelVal: unknown = null
+  private lastFrostLevel = -1
+  private lastFrostPlaying = false
   private bootSettled = false
   private lastLobbySeed: number | null = null
   private lastLobbyTime = NaN
@@ -5990,11 +5993,15 @@ export class Shell implements System {
     }
     const qLevel = qualityLevel()
     const gfxVal = graphicsLevel.value
-    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal) {
+    const liveLevel = levelNumber(qualityParam.value)
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || this.playing !== this.lastFrostPlaying) {
       this.lastQualityLevel = qLevel
       this.lastGfxLevelVal = gfxVal
+      this.lastFrostLevel = liveLevel
+      this.lastFrostPlaying = this.playing
       const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
-      const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
+      // In play below High the glass drops its blur (#810, hudFrost.ts).
+      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, level: liveLevel, playing: this.playing })
       if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
       if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
     }
