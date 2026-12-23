@@ -10,6 +10,9 @@ import { rng, smoothstep } from '../noise'
  * - exfoliation shells: curved sheets peeled back from the crown, each a softened step,
  * - spalled hollows: shallow dished scars with broken rims,
  * - joint cracks and, on the twin and cleft forms, a deep split from the crown down.
+ * Talus (forms 6 and 7) is fresher: blocks that fell from a headwall along its joints. Each is a
+ * blockier body cut by two or three fracture faces. A face is rough and slightly bowed, never a
+ * plane, and meets the body in a rounded, worn edge, so a fan reads as broken rock, not pillows.
  * Nothing in it is flat: the owner, 23 December 2026, on a faceted boulder in Valneos Alpine:
  * "Why are we using poly art rock boulder styling here?"
  *
@@ -35,6 +38,8 @@ interface FormRange {
   spalls: number // spalled hollows
   split: [number, number] // depth of a crown-down split (0: a fine crack only)
   taper: [number, number] // a wedge narrowing along its length
+  cuts?: [number, number] // fracture faces (talus): how many, at least and at most
+  rough?: [number, number] // relief on a fracture face, as a share of the radius
 }
 const FORMS: Record<GraniteForm, FormRange> = {
   0: { round: [2.4, 3.0], height: [0.76, 0.86], long: [1.05, 1.3], lump: [0.07, 0.1], shells: 2, spalls: 2, split: [0, 0], taper: [0, 0.08] },
@@ -43,8 +48,8 @@ const FORMS: Record<GraniteForm, FormRange> = {
   3: { round: [2.5, 3.0], height: [0.88, 0.96], long: [1.15, 1.35], lump: [0.06, 0.09], shells: 1, spalls: 2, split: [0.34, 0.42], taper: [0, 0.05] },
   4: { round: [2.2, 2.6], height: [0.74, 0.82], long: [1.0, 1.2], lump: [0.08, 0.11], shells: 2, spalls: 2, split: [0, 0], taper: [0, 0.06] },
   5: { round: [2.3, 2.7], height: [0.88, 0.96], long: [1.05, 1.25], lump: [0.07, 0.1], shells: 1, spalls: 2, split: [0.28, 0.36], taper: [0, 0.06] },
-  6: { round: [2.6, 3.0], height: [0.68, 0.76], long: [1.1, 1.35], lump: [0.05, 0.08], shells: 1, spalls: 2, split: [0, 0], taper: [0.05, 0.15] },
-  7: { round: [2.6, 3.1], height: [0.78, 0.86], long: [1.15, 1.45], lump: [0.05, 0.08], shells: 0, spalls: 3, split: [0, 0], taper: [0.08, 0.16] },
+  6: { round: [2.6, 2.9], height: [0.62, 0.72], long: [1.15, 1.4], lump: [0.065, 0.085], shells: 0, spalls: 1, split: [0, 0], taper: [0.05, 0.15], cuts: [2, 3], rough: [0.05, 0.065] },
+  7: { round: [2.6, 2.9], height: [0.74, 0.84], long: [1.2, 1.5], lump: [0.06, 0.08], shells: 0, spalls: 1, split: [0, 0], taper: [0.1, 0.2], cuts: [3, 3], rough: [0.055, 0.07] },
 }
 
 export interface GraniteShape {
@@ -52,6 +57,9 @@ export interface GraniteShape {
   shells: { axis: Vector3; at: number; depth: number }[]
   spalls: { at: Vector3; size: number; depth: number }[]
   crack: { normal: Vector3; offset: number; depth: number; width: number }
+  /** Fracture faces: rough, bowed cuts where a talus block broke from its joint set. */
+  cuts: { normal: Vector3; offset: number }[]
+  rough: number
   seed: number
   // Joint frame for the shader's painted veins (surface.ts reads aStoneJoint.xy).
   dip: number; tilt: number; lean: number
@@ -79,6 +87,13 @@ export function graniteShape(form: GraniteForm, debris = false): GraniteShape {
   }
   const crackDir = new Vector3(1, (r() - 0.5) * 0.5, (r() - 0.5) * 0.8).normalize()
   const split = debris ? 0 : range(r, f.split)
+  const cuts: GraniteShape['cuts'] = []
+  const nCuts = debris || !f.cuts ? 0 : Math.round(range(r, f.cuts))
+  for (let i = 0; i < nCuts; i++) {
+    // Joint sets meet at wide angles: spread the faces round the block, some steep, one may cap it.
+    const az = (i / nCuts + r() * 0.2) * Math.PI * 2, el = i === 0 ? 0.9 + r() * 0.5 : (r() - 0.35) * 0.7
+    cuts.push({ normal: new Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).normalize(), offset: 0.55 + r() * 0.1 })
+  }
   return {
     round: debris ? 2.3 + r() * 0.4 : range(r, f.round),
     height: debris ? 0.7 + r() * 0.2 : range(r, f.height),
@@ -89,6 +104,7 @@ export function graniteShape(form: GraniteForm, debris = false): GraniteShape {
     crack: split > 0
       ? { normal: crackDir, offset: (r() - 0.5) * 0.2, depth: split, width: 0.26 }
       : { normal: crackDir, offset: (r() - 0.5) * 0.5, depth: debris ? 0 : 0.035, width: 0.09 },
+    cuts, rough: f.rough && !debris ? range(r, f.rough) : 0,
     seed,
     dip: (r() - 0.5) * 0.6, tilt: (r() - 0.5) * 0.4, lean: (r() - 0.5) * 0.5,
   }
@@ -131,7 +147,24 @@ function surfaceAt(shape: GraniteShape, noise: (x: number, y: number, z: number)
   const wz = d.z + 0.18 * noise(d.x * 1.3, d.y * 1.3, d.z * 1.3 + 7)
   let r = r0 * (1 + lump * noise(wx * 1.7, wy * 1.7, wz * 1.7) + lump * 0.45 * noise(wx * 3.6 + 3, wy * 3.6, wz * 3.6)
     + lump * 0.18 * noise(wx * 8.1, wy * 8.1 + 5, wz * 8.1))
+  // Fresh talus is rough all over, not only where it broke: a fine grain of relief on the whole body.
+  if (shape.rough > 0) r *= 1 + 0.6 * shape.rough * (noise(wx * 7.3 + 31, wy * 7.3, wz * 7.3) + 0.6 * noise(wx * 14.1, wy * 14.1 + 37, wz * 14.1))
   let shade = 1
+  // Fracture faces: the radius to a cut, bowed a little and roughened at two scales, joined to the
+  // body by a smooth minimum so the edge is worn round. Rough relief keeps a face from reading flat.
+  for (const c of shape.cuts) {
+    const facing = d.dot(c.normal)
+    if (facing <= 0.05) continue
+    const bow = 1 + 0.06 * (1 - facing * facing)
+    const relief = shape.rough * (0.5 * noise(d.x * 3.1 + 21, d.y * 3.1, d.z * 3.1) + 0.6 * noise(d.x * 6.2, d.y * 6.2 + 23, d.z * 6.2) + 0.55 * noise(d.x * 12.5 + 29, d.y * 12.5, d.z * 12.5))
+    // A fracture face steps: it breaks across a ragged riser into two offset sheets, as granite does.
+    const riser = 0.06 * smoothstep(-0.05, 0.05, noise(d.x * 2.3 + c.offset * 40, d.y * 2.3 + 41, d.z * 2.3))
+    const rc = (c.offset * bow) / facing + relief - riser
+    const k = 0.045
+    const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (rc - r) / k))
+    const cut = rc * (1 - h) + r * h - k * h * (1 - h)
+    if (cut < r) { shade -= 0.1 * Math.min(1, (r - cut) * 6); r = cut }
+  }
   // Exfoliation: past each sheet's edge the crown sits one sheet lower. A ragged, softened step.
   for (const s of shape.shells) {
     const along = d.dot(s.axis) + 0.07 * noise(d.x * 3.1 + 11, d.y * 3.1, d.z * 3.1)
