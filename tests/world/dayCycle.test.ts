@@ -83,8 +83,10 @@ describe('the hour', () => {
     expect(currentHour()).toBeCloseTo(before, 6)
     params.set(sunDayLength.def.id, ORBIT_DEFAULT, 'local')
     expect(currentHour()).toBeCloseTo(before, 6)
-    now += planetDayLength('archipelago') / 4
-    expect(currentHour()).toBeCloseTo((before + 6) % 24, 6)
+    const anchorNow = now
+    const archDay = planetDayLength('archipelago')
+    now += archDay / 4
+    expect(currentHour()).toBeCloseTo(hourAt(before, anchorNow, archDay, now), 6)
   })
 
   it('setting the hour sets it now', () => {
