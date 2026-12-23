@@ -7,7 +7,7 @@
  * an object-group uniform stayed frozen at its first upload in r187. With the gate off
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
-import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { stampSwappableTexture } from '../../core/textureLifecycle'
@@ -195,9 +195,18 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
 export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
+// Match the real terrainShade texture's filter and wrap state BEFORE texture() builds the
+// sky-dome WGSL: Three.js r187 treats a NearestFilter DataTexture as unfilterable and permanently
+// compiles integer textureLoad + ClampToEdge instead of hardware-filtered textureSampleLevel (#809).
+blankHalf.magFilter = blankHalf.minFilter = LinearFilter
+blankHalf.wrapS = blankHalf.wrapT = RepeatWrapping
+blankHalf.generateMipmaps = false
 stampSwappableTexture(blankHalf)
 const blankByte = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat)
 blankByte.name = 'Limb shaft weather stand-in'
+blankByte.magFilter = blankByte.minFilter = LinearFilter
+blankByte.wrapS = blankByte.wrapT = RepeatWrapping
+blankByte.generateMipmaps = false
 stampSwappableTexture(blankByte)
 const shadeNode: N = texture(blankHalf)
 const weatherNode: N = texture(blankByte)
@@ -388,12 +397,16 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const b2 = b.mul(2.0).toVar() as N
       // Hoist loop-invariant limb-shaft projection and threshold terms outside the 8-12 step march.
       const shaftOn = includeLimbShafts ? shadeU.x.greaterThan(0.001).toVar() as N : null
-      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N : null
+      // Along steep upward rays dh = ds * |mu| can exceed 2 * (ds * SHAFT_STEP_SOFT), slicing tall
+      // mountain shadows into discrete concentric shells across the 8-12 step march; widen the
+      // vertical fade with |mu| so adjacent steps overlap smoothly without adding temporal grain (#809).
+      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), ds.mul(max(float(SHAFT_STEP_SOFT), abs(mu).mul(0.75)))).toVar() as N : null
       const shaftLandLimit = includeLimbShafts ? shadeLandTopU.add(shaftSoft).toVar() as N : null
       const shaftCloudOn = includeLimbShafts ? shade2U.y.greaterThan(0.001).and(sunDir.y.greaterThan(0.03)).toVar() as N : null
+      const shaftCloudTop = includeLimbShafts ? shade2U.z.add(shaftSoft).toVar() as N : null
       const shaftInvSunY = includeLimbShafts ? float(1.0).div(max(sunDir.y, 0.03)).toVar() as N : null
       const shaftDirR = includeLimbShafts ? select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N : null
-      const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N : null
+      const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shaftCloudTop), shaftLandLimit).min(shade2U.x).toVar() as N : null
       const sunPathOn = (atmoU.sunPath.x as N).greaterThan(0.5)
       const sunPathPinU = atmoU.sunPath.y as N
       const sunPathAltScale = float(1.0).sub(sunPathPinU.mul(SUN_PATH_ALT_COMPRESS)).toVar() as N
@@ -467,10 +480,11 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
                 const ceiling = limbEasedHeight(terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5)), ang)
                 lit.assign(smoothstep(ceiling.sub(shaftSoft), ceiling.add(shaftSoft), h))
               })
-              If(beyondTile.lessThan(0.999).and(shaftCloudOn).and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
-                const reach = min(shade2U.z.sub(h).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
+              If(beyondTile.lessThan(0.999).and(shaftCloudOn).and(h.lessThan(shaftCloudTop)).and(lit.greaterThan(0.001)), () => {
+                const reach = min(max(shade2U.z.sub(h), float(0.0)).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
-                lit.mulAssign(float(1.0).sub(shade2U.y.mul(shadeCloudMostU).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+                const underDeck = float(1.0).sub(smoothstep(shade2U.z.sub(shaftSoft), shaftCloudTop, h))
+                lit.mulAssign(float(1.0).sub(shade2U.y.mul(shadeCloudMostU).mul(underDeck).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
               lit.assign(mix(lit, float(1.0), beyondTile))
               // The sky light scattered more than once stays inside the shadow (sky.shaftSkyFloor, #556).
