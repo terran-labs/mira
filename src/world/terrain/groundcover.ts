@@ -254,24 +254,52 @@ export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: numbe
       const gx = (heightAt(x + d, z) - heightAt(x - d, z)) / (2 * d), gz = (heightAt(x, z + d) - heightAt(x, z - d)) / (2 * d)
       const len = Math.sqrt(gx * gx + gz * gz + 1), nx = -gx / len, nz = -gz / len
       const facing = nx * ZONE_WIND[0] + nz * ZONE_WIND[1]
-      let snowFree = 1
-      if (snowOn && top > 1 && y / top > snowLine - snowAspect - 0.08 - snowSoft * 2) {
-        const cav = sampleCavity(cavityField, data.size, data.cell, x, z)
-        const snow = zoneSnowCover(x, y, z, nx, 1 / len, nz, top, cav,
-          shaderNoise3(x * 0.012, y * 0.012, z * 0.012, snowF16), shaderNoise3(x * 0.09, y * 0.09, z * 0.09, snowF16),
-          shaderNoise3(x * 0.7, y * 0.7, z * 0.7, snowF16), snowLine, snowSoft, snowAspect, snowHold, snowScour)
-        snowFree = 1 - smoothstep(0.2, 0.5, snow)
-      }
       let ring = 0
       for (let k = 0; k < 8; k++) ring += heightAt(x + Math.cos(k * Math.PI / 4) * 14, z + Math.sin(k * Math.PI / 4) * 14)
       const crest = smoothstep(0.6, 1.6, y - ring / 8)
       const exposed = 1 - smoothstep(0.05, 0.15, site.shelter)
       const scour = exposed * Math.max(smoothstep(0.03, 0.09, site.slope) * smoothstep(0.05, 0.3, -facing), crest)
-      v = new Float32Array([zoneCoverShare(site) * snowFree, zoneTundraShare(site) * snowFree, scour, Math.max(smoothstep(0.05, 0.3, facing), site.shelter)])
+      v = new Float32Array([zoneCoverShare(site), zoneTundraShare(site), scour, Math.max(smoothstep(0.05, 0.3, facing), site.shelter)])
       if (cache.size >= 16384) cache.clear()
       cache.set(key, v)
     }
     return v
+  }
+  // Snow, on its own 2 m lattice: drawn patches are ten metres across on broken ground, so the 8 m lattice and its
+  // 6 m normal missed most of them (#807 diagnosis: surfaceAt said snow where the share was still 0.5). Lazily
+  // computed and only above the lowest possible snow line.
+  const SNOW_STEP = 2
+  const snowCells = Math.max(1, Math.round(data.size / SNOW_STEP)), snowSpacing = data.size / snowCells
+  const snowCache = new Map<number, number>()
+  const lowestSnow = snowLine - snowAspect - 0.08 - snowSoft * 2
+  const snowFreeAt = (ix: number, iz: number): number => {
+    ix = ((ix % snowCells) + snowCells) % snowCells; iz = ((iz % snowCells) + snowCells) % snowCells
+    const key = iz * snowCells + ix
+    let v = snowCache.get(key)
+    if (v === undefined) {
+      v = 1
+      const x = ix * snowSpacing - half, z = iz * snowSpacing - half, y = heightAt(x, z)
+      if (y / top > lowestSnow) {
+        const d = 1
+        const gx = (heightAt(x + d, z) - heightAt(x - d, z)) / (2 * d), gz = (heightAt(x, z + d) - heightAt(x, z - d)) / (2 * d)
+        const len = Math.sqrt(gx * gx + gz * gz + 1)
+        const cav = sampleCavity(cavityField, data.size, data.cell, x, z)
+        const snow = zoneSnowCover(x, y, z, -gx / len, 1 / len, -gz / len, top, cav,
+          shaderNoise3(x * 0.012, y * 0.012, z * 0.012, snowF16), shaderNoise3(x * 0.09, y * 0.09, z * 0.09, snowF16),
+          shaderNoise3(x * 0.7, y * 0.7, z * 0.7, snowF16), snowLine, snowSoft, snowAspect, snowHold, snowScour)
+        v = 1 - smoothstep(0.2, 0.45, snow)
+      }
+      if (snowCache.size >= 65536) snowCache.clear()
+      snowCache.set(key, v)
+    }
+    return v
+  }
+  const snowFree = (x: number, z: number): number => {
+    if (!snowOn || !(top > 1)) return 1
+    const fx = (wrapCoord(x, data.size) + half) / snowSpacing, fz = (wrapCoord(z, data.size) + half) / snowSpacing
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+    const a = snowFreeAt(ix, iz), b = snowFreeAt(ix + 1, iz), c = snowFreeAt(ix, iz + 1), d = snowFreeAt(ix + 1, iz + 1)
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz
   }
   return (x: number, z: number, out: ZoneFloor): void => {
     const fx = (wrapCoord(x, data.size) + half) / spacing, fz = (wrapCoord(z, data.size) + half) / spacing
@@ -279,6 +307,10 @@ export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: numbe
     const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1)
     const blend = (k: number) => (a[k] + (b[k] - a[k]) * tx) + ((c[k] + (d[k] - c[k]) * tx) - (a[k] + (b[k] - a[k]) * tx)) * tz
     out.share = blend(0); out.tundra = blend(1); out.scour = blend(2); out.lee = blend(3)
+    if (out.share > 0 || out.tundra > 0) {
+      const free = snowFree(x, z)
+      out.share *= free; out.tundra *= free
+    }
   }
 }
 

@@ -49,9 +49,9 @@ export function rockSnowCover(p: GroundNode, up: GroundNode, ao: GroundNode, sno
   // On faceted meshes the normal jumps at each crease, so any rule on the normal alone cuts the
   // snow along the crease. Two position-driven terms break that line:
   //  - runnels: snow lying in streaks down steep faces (spindrift and sloughs in shallow gullies),
-  //    one noise tap stretched six times along height, so the white spills over each crease;
+  //    one noise tap stretched twenty times along height, so the white spills over each crease;
   //  - scour: wind strips windows of bare rock out of exposed tops, most on open ribs (high ao).
-  const runnelN = fastNoise3(vec3(pos.x.mul(0.22), pos.y.mul(0.036), pos.z.mul(0.22)).add(vec3(1.7, 0, 4.1)))
+  const runnelN = fastNoise3(vec3(pos.x.mul(0.3), pos.y.mul(0.014), pos.z.mul(0.3)).add(vec3(1.7, 0, 4.1)))
   const runnel = smoothstep(0.2, 0.55, runnelN.add(patch.mul(0.2))).mul(smoothstep(0.0, 0.3, n.y)).mul(0.85)
   const scour = smoothstep(0.35, 0.7, wander.mul(0.6).add(patch.mul(0.4))).mul(smoothstep(0.7, 0.95, float(ao))).mul(0.55)
   const cover = band.mul(max(max(hold.mul(float(1).sub(scour)), crevice), runnel))

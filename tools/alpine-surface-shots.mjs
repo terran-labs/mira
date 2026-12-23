@@ -88,7 +88,9 @@ const helpers = () => {
       let ex = lake.x, ez = lake.z
       for (let i = 0; i < 200 && h(ex, ez) < lake.surface + 0.3; i++) { ex -= dx * 1.5; ez -= dz * 1.5 }
       ex -= dx * 3; ez -= dz * 3
-      const eye = new V(ex, Math.max(h(ex, ez), lake.surface) + 3, ez)
+      // Hover over the water near the shore: no tree grows there to fill the lens.
+      ex += dx * 10; ez += dz * 10
+      const eye = new V(ex, lake.surface + 4, ez)
       // Pitch about 9 degrees up so the water fills the lower frame and the walls the upper.
       const far = Math.hypot(peak.x - ex, peak.z - ez)
       return { eye, look: new V(peak.x, eye.y + far * 0.16, peak.z), fov: 62, at: { lake, peak } }
@@ -176,6 +178,22 @@ try {
       await ticks(page, 300)
       const meta = await page.evaluate(() => ({ level: window.mira.game.quality.governor?.level, backend: window.mira.game.backend, info: window.summitInfo }))
       // What each part of the frame is: the mesh and material under a few screen points.
+      // Snow under the cover: CPU snow cover (surfaceAt's mirror) and the cover's zone share on a grid ahead.
+      if (probe) meta.snowDiag = await page.evaluate(async () => {
+        const gc = await import('/src/world/terrain/groundcover.ts')
+        const sc = await import('/src/world/terrain/snowCover.ts')
+        const t = window.mira.terrain, cam = window.mira.game.camera
+        const f16 = t.cover?.snowF16?.() ?? 'n/a'
+        const field = gc.zoneFloorField(t.data, (x, z) => t.heightAt(x, z), f16 === true)
+        const out = { f16, rows: [] }, zf = { share: 0, tundra: 0, scour: 0, lee: 0 }
+        const dir = new cam.position.constructor(); cam.getWorldDirection(dir)
+        for (const along of [8, 14, 20, 30]) for (const side of [-10, -5, 0, 5]) {
+          const x = cam.position.x + dir.x * along - dir.z * side, z = cam.position.z + dir.z * along + dir.x * side
+          field(x, z, zf)
+          out.rows.push([Math.round(x), Math.round(z), +t.heightAt(x, z).toFixed(0), t.surfaceAt(x, z), +zf.share.toFixed(2), +zf.tundra.toFixed(2)].join(' '))
+        }
+        return out
+      }).catch(e => String(e))
       if (probe) meta.probe = await page.evaluate(async () => {
         const T = await import('/node_modules/three/build/three.webgpu.js').catch(() => null)
         if (!T) return 'no three'

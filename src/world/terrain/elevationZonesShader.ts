@@ -155,7 +155,7 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const runnel = float(0).toVar()
       const steepish = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.06), slope).mul(float(1).sub(smoothstep(0.6, 0.82, slope))).toVar()
       If(steepish.mul(band).greaterThan(0.01), () => {
-        const n = mx_noise_float(vec3(float(p.x).mul(0.22), float(p.y).mul(0.036), float(p.z).mul(0.22)).add(vec3(1.7, 0.3, 4.1)))
+        const n = mx_noise_float(vec3(float(p.x).mul(0.3), float(p.y).mul(0.014), float(p.z).mul(0.3)).add(vec3(1.7, 0.3, 4.1)))
         const streak = smoothstep(0.15, 0.5, n.add(float(fine).mul(0.2)).add(float(mid).mul(0.1)))
         runnel.assign(smoothstep(0.35, 0.55, streak.mul(steepish).mul(band).mul(float(1).sub(scour.mul(0.7)))))
       })
