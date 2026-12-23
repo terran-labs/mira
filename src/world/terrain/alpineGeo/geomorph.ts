@@ -63,9 +63,12 @@ export const GEOMORPH = {
   /** Largest gain allowed when matching the summits back to the crag field's height. */
   restoreCap: 1.4,
   /** Steps at 32 m, 16 m and 8 m. Most of the drainage organises on the coarse lattices. */
-  steps32: 60,
-  steps16: 24,
-  steps8: 10,
+  steps32: 40,
+  steps16: 16,
+  steps8: 6,
+  /** 0 skips the stream-power landscape and carves the crag relief with the erosion filter alone
+   * (approach A on its own, for comparison in tools/alpine-geomorph-lab.ts). */
+  streamPower: 1,
   /** Drainage area (m^2) at which a channel head forms; smaller faces stay at their angle of repose. */
   channelArea: 2500,
   /** Glacial erodibility above the snowline, as a share of the mountains' tallest uplift. */
@@ -316,45 +319,56 @@ function evolve(
  * cut them. Octaves run coarse to fine, each reading the slope the last one left, so finer gullies
  * branch off the ribs of coarser ones. `relief` is updated in place; arithmetic only.
  */
-function erosionFilter(relief: Float64Array, n: number, cell: number, size: number, seed: number, T: Tuning) {
-  const half = size / 2
+function erosionFilter(relief: Float64Array, n: number, cell: number, size: number, seed: number, T: Tuning, spacings: readonly number[]) {
   const gx = new Float64Array(n * n), gz = new Float64Array(n * n)
-  for (const spacing of T.gullySpacings) {
+  for (const spacing of spacings) {
     const cells = Math.round(size / spacing)
     if (cells * spacing !== size) continue
-    // The fall line, from differences two samples apart.
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i
-      gx[k] = (relief[j * n + wrapIndex(i + 2, n)] - relief[j * n + wrapIndex(i - 2, n)]) / (4 * cell)
-      gz[k] = (relief[wrapIndex(j + 2, n) * n + i] - relief[wrapIndex(j - 2, n) * n + i]) / (4 * cell)
-    }
-    const reach = 1.5 * spacing, reach2 = reach * reach
+    // The jittered grid points, one per cell, within the middle three fifths of their cell.
     const octaveSeed = seed + spacing * 131
+    const pointX = new Float64Array(cells * cells), pointZ = new Float64Array(cells * cells)
+    for (let qj = 0; qj < cells; qj++) for (let qi = 0; qi < cells; qi++) {
+      pointX[qj * cells + qi] = (0.2 + 0.6 * jitter(qi, qj, 1, octaveSeed)) * spacing
+      pointZ[qj * cells + qi] = (0.2 + 0.6 * jitter(qj, qi, 2, octaveSeed)) * spacing
+    }
+    // The fall line, from differences two samples apart, where there is relief to carve.
+    const step = 2 * cell * 2
+    for (let j = 0; j < n; j++) {
+      const up = wrapIndex(j + 2, n) * n, down = wrapIndex(j - 2, n) * n, row = j * n
+      for (let i = 0; i < n; i++) {
+        const k = row + i
+        if (relief[k] < 2) continue
+        gx[k] = (relief[row + wrapIndex(i + 2, n)] - relief[row + wrapIndex(i - 2, n)]) / step
+        gz[k] = (relief[up + i] - relief[down + i]) / step
+      }
+    }
+    const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const k = j * n + i
       const r = relief[k]
       if (r < 2) continue
-      const slope = Math.sqrt(gx[k] * gx[k] + gz[k] * gz[k])
-      if (slope < 0.15) continue
+      const slope2 = gx[k] * gx[k] + gz[k] * gz[k]
+      if (slope2 < 0.0225) continue
+      const slope = Math.sqrt(slope2)
       // Across the fall line.
       const ax = -gz[k] / slope, az = gx[k] / slope
       const x = i * cell, z = j * cell
-      const ci = Math.floor(x / spacing), cj = Math.floor(z / spacing)
+      const ci = Math.floor(x * inv), cj = Math.floor(z * inv)
       let sum = 0, weights = 0
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const qi = ci + di, qj = cj + dj
-        const wi = wrapIndex(qi, cells), wj = wrapIndex(qj, cells)
-        const px = (qi + 0.2 + 0.6 * jitter(wi, wj, 1, octaveSeed)) * spacing
-        const pz = (qj + 0.2 + 0.6 * jitter(wj, wi, 2, octaveSeed)) * spacing
-        const ox = x - px, oz = z - pz
-        const d2 = ox * ox + oz * oz
-        if (d2 >= reach2) continue
-        const fall = 1 - d2 / reach2, w = fall * fall
-        // A smoothstep cosine: 1 on the rib through the grid point, -1 in the gullies either side.
-        const t = (ox * ax + oz * az) / spacing + 0.5
-        const tri = Math.abs(2 * (t - Math.floor(t)) - 1)
-        sum += w * (2 * tri * tri * (3 - 2 * tri) - 1)
-        weights += w
+      for (let dj = -1; dj <= 1; dj++) {
+        const qj = cj + dj, row = wrapIndex(qj, cells) * cells
+        for (let di = -1; di <= 1; di++) {
+          const qi = ci + di, q = row + wrapIndex(qi, cells)
+          const ox = x - qi * spacing - pointX[q], oz = z - qj * spacing - pointZ[q]
+          const d2 = ox * ox + oz * oz
+          if (d2 >= reach2) continue
+          const fall = 1 - d2 / reach2, w = fall * fall
+          // A smoothstep cosine: 1 on the rib through the grid point, -1 in the gullies either side.
+          const t = (ox * ax + oz * az) * inv + 0.5
+          const tri = Math.abs(2 * (t - Math.floor(t)) - 1)
+          sum += w * (2 * tri * tri * (3 - 2 * tri) - 1)
+          weights += w
+        }
       }
       if (!(weights > 0)) continue
       const g = sum / weights
@@ -451,7 +465,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   }
   let relief: Float64Array | null = null
   let fH: Float64Array = source
-  for (let level = 0; level < levels.length; level++) {
+  for (let level = 0; T.streamPower && level < levels.length; level++) {
     const { factor, steps } = levels[level]
     const depth = levels.length - 1 - level
     const n = fineN / factor, c = fineCell * factor
@@ -492,9 +506,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const r = newRelief[k]
     newRelief[k] = Math.max(0, r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r))
   }
+  // The erosion filter's broad octaves on the 8 m lattice, its finest on the 4 m grid.
+  const finest = T.gullySpacings[T.gullySpacings.length - 1]
+  erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, -1))
   const reliefUp = upsample(newRelief, fineN)
-  lap('upsample')
-  erosionFilter(reliefUp, span, cell, size, seed + 101, T)
+  erosionFilter(reliefUp, span, cell, size, seed + 101, T, [finest])
   lap('erosionFilter')
   const floorUp = upsample(floor, fineN), sourceUp = upsample(source, fineN)
   const excessUp = upsample(excess, fineN), footprintUp = upsample(footprint, fineN)

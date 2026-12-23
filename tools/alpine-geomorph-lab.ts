@@ -9,7 +9,8 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
-import { generateTerrain } from '../src/world/terrain/generate'
+import { defaultPasses, generateTerrain } from '../src/world/terrain/generate'
+import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
 import { applyPlanet } from '../src/world/planets'
 import { params } from '../shared/params'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -28,8 +29,19 @@ for (const [id, value] of Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'terrain.a
   try { params.set(id, value) } catch { /* not every value is registered in Node */ }
 }
 const settings = { ...currentTerrainSettings(), alpineGeomorph: geomorph }
+// --tune=key:value,... overrides the pass's tuning (GEOMORPH in alpineGeo/geomorph.ts), for
+// comparing approaches: streamPower:0 is the analytic erosion filter alone on the crag relief,
+// gullyDepth:0 the stream-power landscape alone.
+const tune = Object.fromEntries(flag('tune', '').split(',').filter(Boolean).map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
+const passes = defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
+  name: p.name,
+  run: (d: Parameters<typeof p.run>[0]) => {
+    const { volcano } = d.layout
+    alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, tune)
+  },
+})
 const t0 = performance.now()
-const data = generateTerrain(seed, settings)
+const data = generateTerrain(seed, settings, { passes })
 const total = performance.now() - t0
 const { heights, resolution: n, cell, size } = data
 const half = size / 2
