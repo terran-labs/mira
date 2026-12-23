@@ -7,6 +7,7 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import { HeightSampler } from '../sampler'
 import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import type { SpringCavePlacement } from '../springCaveLayout'
+import { measureSpring } from './springSection'
 import { CAVERN_LOOKS } from './cavernLayout'
 import { centreline, deriveOpeningParams, floorAt, toWorld, type CavernPlacement } from './cavernShape'
 
@@ -120,6 +121,7 @@ export function surveySpringOutlet(
         centreX: 0, centreZ: 0, clearRadius: length * 0.5 + 20,
         ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
       }
+      c.springSurvey = measureSpring(c, hill, river.width, data.settings.look === LOOK_ALPINE)
       toWorld(c, length / 2, centreline(c, length / 2), w)
       c.centreX = w.x
       c.centreZ = w.z
@@ -291,7 +293,7 @@ export function planCarvedSpringOutlet(
 /** Give the same curved tunnel and source to the liquid mesh and the gameplay query. */
 export function routeAlpineOutlet(river: LavaRiver, cave: CavernPlacement, radius: number): void {
   const tunnel = []
-  const sections = Math.ceil(cave.length / 2)
+  const sections = Math.ceil(cave.length / (cave.springSurvey ? 1 : 2))
   for (let i = 0; i <= sections; i++) {
     const s = cave.length * (1 - i / sections)
     tunnel.push({ ...toWorld(cave, s, centreline(cave, s), { x: 0, z: 0 }), y: floorAt(cave, s) + RIVER_LAVA_DEPTH })

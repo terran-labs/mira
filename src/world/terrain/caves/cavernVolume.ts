@@ -372,6 +372,8 @@ export interface CavernVolumeStepper {
  * main-thread work (#408).
  */
 export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolumeStepper {
+  // The near skin and its collider resolve broken lips and bank debris together.
+  if (c.springSurvey && voxel === 1) voxel = 0.55
   const cell = data.cell, half = data.size / 2
   const g = c.ground
   const world = { x: 0, z: 0 }
@@ -598,7 +600,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               : 0
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
-            skin = Math.max(skin, surfaceFade)
+            // A colour match is not proof the terrain covers this triangle.
+            // Stage 4 discards fully skinned faces. Let only the geometric
+            // hill test reach that threshold at a surveyed spring lip.
+            skin = Math.max(skin, c.springSurvey ? Math.min(0.99, surfaceFade) : surfaceFade)
             const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
             nX += (nbx - nX) * normalBlend; nY += (nby - nY) * normalBlend; nZ += (nbz - nZ) * normalBlend
             const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
@@ -667,6 +672,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               const skyMouth = skyGlow * (1 - smoothstep(0.15, 0.7, skin32))
               if (skyMouth > mouthVal) mouthVal = skyMouth
             }
+          }
+          if (c.springSurvey) {
+            const bank = Math.abs(t - centreline(c, s))
+            const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(4.7, 2.1, bank)
+            occ *= 1 - 0.25 * damp
           }
           vOcc[v] = occ
           vMouth[v] = mouthVal
