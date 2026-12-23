@@ -19,7 +19,7 @@ export const skyNocturnalEvents = defineParam({
 
 /**
  * Chance that a night brings a meteor shower, before each world's own leaning (nocturnalEvents.ts,
- * SHOWER_LEANING).
+ * showerLeaning).
  */
 export const skyNightMeteorChance = defineParam({
   id: 'sky.nightMeteorChance',
