@@ -251,8 +251,9 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     for (let travelled = 0; travelled <= maxLen; travelled += T.step) {
       // An approach has arrived where vehicles can already drive from a pad, roads included.
       if (grade > 0 && !first && reachable(x, z)) { pts.push(x, z, floor); return { pts, reached: true } }
-      // Keep off roads: a shelf ends short of one; an approach that meets one without arriving fails.
-      if (roadAt(x, z) < ROAD_FLAT_HALF + ROAD_SHOULDER + width / 2) return { pts, reached: false }
+      // Keep off roads. A shelf ends short of one, shoulder and all. An approach may cut into the
+      // shoulder to finish on the road; one that reaches the road's surface without arriving fails.
+      if (roadAt(x, z) < (grade > 0 ? ROAD_FLAT_HALF + 2 : ROAD_FLAT_HALF + ROAD_SHOULDER + width / 2)) return { pts, reached: false }
       const g = gradient(x, z)
       // Gentle ground not joined to a pad (a plateau): a level shelf has run off the hill, an approach is lost.
       if (g.s < (grade > 0 ? grade * 1.15 : T.traceMinSlope)) return { pts, reached: false }
@@ -284,29 +285,42 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     return { pts, reached: false }
   }
 
-  // Carving: one bench segment between consecutive centreline points.
-  const carveSegment = (ax: number, az: number, af: number, ah: number, bx: number, bz: number, bf: number, bh: number) => {
-    const reach = Math.max(ah, bh) + T.maxCut / T.wall + cell
-    const minX = Math.min(ax, bx) - reach, maxX = Math.max(ax, bx) + reach
-    const minZ = Math.min(az, bz) - reach, maxZ = Math.max(az, bz) + reach
-    const ex = bx - ax, ez = bz - az, len2 = ex * ex + ez * ez
-    for (let gj = Math.ceil((minZ + half) / cell); gj <= Math.floor((maxZ + half) / cell); gj++) {
-      for (let gi = Math.ceil((minX + half) / cell); gi <= Math.floor((maxX + half) / cell); gi++) {
-        const x = gi * cell - half, z = gj * cell - half
-        const qx = x - ax, qz = z - az
-        let t = len2 > 0 ? (qx * ex + qz * ez) / len2 : 0
-        t = t < 0 ? 0 : t > 1 ? 1 : t
-        const dx = qx - ex * t, dz = qz - ez * t
-        const d = Math.sqrt(dx * dx + dz * dz)
-        const halfW = ah + (bh - ah) * t, floor = af + (bf - af) * t
-        const target = d <= halfW ? floor : floor + (d - halfW) * T.wall
-        const ii = ((gi % span) + span) % span, jj = ((gj % span) + span) % span, k = jj * n + ii
-        // Never touch a road's surface.
-        if (options.roadDist && options.roadDist[k] < ROAD_FLAT_HALF + 2) continue
-        // Cut down to the floor, and fill shallow dips in it level.
-        if (target < heights[k] || (d <= halfW && target - heights[k] <= T.maxFill)) heights[k] = Math.fround(target)
-        if (d <= halfW + 3) clear[k] = 1
+  // Carving. Each cell takes the bench of its nearest point on the whole carved line: the floor
+  // height there, then the cut wall beyond the half width. Taking the lowest of every segment in
+  // reach instead turned a smooth ramp into steps, since a cell sits within reach of several
+  // segments whose floors differ along the grade.
+  const carvePath = (path: Float32Array) => {
+    const count = path.length / 4
+    const best = new Map<number, { d: number; target: number; floorBand: boolean }>()
+    for (let p = 1; p < count; p++) {
+      const ax = path[4 * p - 4], az = path[4 * p - 3], af = path[4 * p - 2], ah = path[4 * p - 1]
+      const bx = path[4 * p], bz = path[4 * p + 1], bf = path[4 * p + 2], bh = path[4 * p + 3]
+      const reach = Math.max(ah, bh) + T.maxCut / T.wall + cell
+      const minX = Math.min(ax, bx) - reach, maxX = Math.max(ax, bx) + reach
+      const minZ = Math.min(az, bz) - reach, maxZ = Math.max(az, bz) + reach
+      const ex = bx - ax, ez = bz - az, len2 = ex * ex + ez * ez
+      for (let gj = Math.ceil((minZ + half) / cell); gj <= Math.floor((maxZ + half) / cell); gj++) {
+        for (let gi = Math.ceil((minX + half) / cell); gi <= Math.floor((maxX + half) / cell); gi++) {
+          const x = gi * cell - half, z = gj * cell - half
+          const qx = x - ax, qz = z - az
+          let t = len2 > 0 ? (qx * ex + qz * ez) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          const dx = qx - ex * t, dz = qz - ez * t
+          const d = Math.sqrt(dx * dx + dz * dz)
+          const k = (((gj % span) + span) % span) * n + ((gi % span) + span) % span
+          const prev = best.get(k)
+          if (prev && prev.d <= d) continue
+          const halfW = ah + (bh - ah) * t, floor = af + (bf - af) * t
+          best.set(k, { d, target: d <= halfW ? floor : floor + (d - halfW) * T.wall, floorBand: d <= halfW })
+          if (d <= halfW + 3) clear[k] = 1
+        }
       }
+    }
+    for (const [k, b] of best) {
+      // Never touch a road's surface.
+      if (options.roadDist && options.roadDist[k] < ROAD_FLAT_HALF + 2) continue
+      // Cut down to the bench, and fill shallow dips in its floor level.
+      if (b.target < heights[k] || (b.floorBand && b.target - heights[k] <= T.maxFill)) heights[k] = Math.fround(b.target)
     }
   }
 
@@ -364,9 +378,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       path[4 * k + 3] = w / 2
       if (k < approachStart) { cx += path[4 * k]; cz += path[4 * k + 1] }
     }
-    for (let k = 1; k < count; k++) {
-      carveSegment(path[4 * k - 4], path[4 * k - 3], path[4 * k - 2], path[4 * k - 1], path[4 * k], path[4 * k + 1], path[4 * k + 2], path[4 * k + 3])
-    }
+    carvePath(path)
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
     shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: T.approachWidth, path, approachStart })
   }
