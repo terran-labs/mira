@@ -1613,11 +1613,10 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
             const n = fastFractal3(p.add(vZorbAux.mul(1.3)), 3, 2, 0.5).toVar()
             const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
-            const b2 = base.mul(base).toVar()
-            const ridge = b2.mul(b2).mul(base).toVar()
+            const ridge = base.pow(5).toVar()
             // Inside each ridge a hair of hotter light, and between them finer threads: the same noise
             // banded more tightly, so it costs a sine and no more noise (#825).
-            const marble = ridge.mul(0.62).add(ridge.pow(4).mul(0.7)).add(sin(n.mul(23)).abs().oneMinus().pow(6).mul(0.22)).add(n.mul(0.12).add(0.12))
+            const marble = ridge.mul(0.62).add(ridge.pow(4).mul(0.7)).add(cos(n.mul(23)).abs().pow(12).mul(0.22)).add(n.mul(0.12).add(0.12))
             // Where the ball meets the ground, a grapple tether, or a wildlife shield impact, the ridges brighten into an energy field.
             const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(1.0).add(0.65)))
             out.assign(vec3(tetherPatch.mul(0.35), marble.mul(ramp).add(rimGlow).add(totalPatch).mul(mask).mul(alpha), wHalf))
