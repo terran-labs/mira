@@ -401,6 +401,7 @@ export function pbrAlpineSurface(
   zoneTintSetting: GroundNode,
   zoneSnowCover: GroundNode | null,
   rich: boolean,
+  graniteWeight: GroundNode,
   /**
    * (how far inside an inland lake 0..1, height over its surface) (#762, material.ts inlandWaterAt).
    * The waterline collar and cobble bed below sit at y = 0, the glacial basin's lake; inside an inland
@@ -554,7 +555,7 @@ export function pbrAlpineSurface(
     })
 
     // 2. Layer 0 + Layer 1: Fractured vertical granite cliffs and weathered granite rock faces.
-    If(rockMask.greaterThan(0.002), () => {
+    If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
       const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
       const faceMacro = triAlbedoGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), w, int(LAYER_CLIFF_ALBEDO)).toVar()
@@ -683,7 +684,7 @@ export function pbrAlpineSurface(
       })
     }
 
-    If(rockMask.greaterThan(0.002), () => {
+    If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
       const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
       const nMacro = triNormalRoughGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), up, w, int(LAYER_CLIFF_NORM)).toVar()

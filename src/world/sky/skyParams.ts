@@ -85,7 +85,7 @@ export const sunStarlight = defineParam({ id: 'sun.starlight', label: 'Airless n
 export const cloudCoverage = defineParam({ id: 'weather.cloudCoverage', label: 'Cloud coverage', group: 'Weather', scope: w, default: 0.15, min: 0, max: 1, step: 0.01 })
 export const cloudDensity = defineParam({ id: 'weather.cloudDensity', label: 'Cloud density', group: 'Weather', scope: w, default: 0.4, min: 0, max: 1, step: 0.01 })
 export const cloudScale = defineParam({ id: 'weather.cloudScale', label: 'Cloud scale', group: 'Weather', scope: w, default: 0.0002, min: 0.00002, max: 0.001, step: 0.00001 })
-export const cloudSpeed = defineParam({ id: 'weather.cloudSpeed', label: 'Cloud speed', group: 'Weather', scope: w, default: 0.00002, min: 0, max: 0.0002, step: 0.000001 })
+export const cloudSpeed = defineParam({ id: 'weather.cloudSpeed', label: 'Cloud speed', group: 'Weather', scope: w, default: 0.000008, min: 0, max: 0.0002, step: 0.000001 })
 export const cloudElevation = defineParam({ id: 'weather.cloudElevation', label: 'Cloud elevation', group: 'Weather', scope: w, default: 0.5, min: 0, max: 1, step: 0.01 })
 export const fogDensity = defineParam({ id: 'weather.fogDensity', label: 'Fog density', group: 'Weather', scope: w, default: 0.0002, min: 0, max: 0.005, step: 0.00001 })
 

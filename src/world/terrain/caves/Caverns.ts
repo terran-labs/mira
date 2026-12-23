@@ -29,15 +29,13 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
-import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
+import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
-import { createCavernCrystalMaterial } from './cavernCrystals'
-import { type CaveFind, CaveFindsObject, createCaveFindMaterial, planCaveFinds } from './caveFinds'
-import { type CavernWondersPlan, CavernWondersObject, planCavernWonders } from './formations'
-import { createGrottoEasterEggMesh, grottoEasterEggPlacement } from './grottoEasterEggs'
+import { createCaveFindMaterial } from './caveFinds'
+import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
-import { type CaveRock, caveRockGeometry } from './rockMaterial'
+import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
@@ -78,9 +76,7 @@ const _colPos = { x: 0, y: 0, z: 0 }
 
 interface PreparedNearMeshes {
   near: CavernLevel
-  crystals: CaveFindsObject | null
   wonders: CavernWondersObject | null
-  easterEgg: THREE.InstancedMesh | null
   wx: number
   wz: number
 }
@@ -89,7 +85,6 @@ interface PendingNearBuild {
   entry: CavernEntry
   stepper: CavernVolumeStepper | null
   volume: CavernVolume | null
-  finds: CaveFind[] | null
   wondersPlan: CavernWondersPlan | null
   prepared: PreparedNearMeshes | null
   wx: number
@@ -111,15 +106,8 @@ interface CavernEntry {
   farCollider: { vertices: Float32Array; indices: Uint32Array } | null
   /** True when `collider` currently holds the temporary 2 m far trimesh pending 1 m completion. */
   colliderIsFar: boolean
-  /** Lazily built mineral finds (#724: a few clusters, geodes and quartz slabs), hidden outside the cavern. */
-  crystals: CaveFindsObject | null
-  unregisterCrystalsSkip: (() => void) | null
-  /** Lazily built procedural interior wonders (#805: speleothems, cathedral spires, biolum flora, rimstone pools, resonant rings). */
   wonders: CavernWondersObject | null
   unregisterWondersSkip: (() => void) | null
-  /** Lazily built procedural back-chamber sanctum Easter egg for coastal tide-grottos and sea caves (#705). */
-  easterEgg: THREE.InstancedMesh | null
-  unregisterEggSkip: (() => void) | null
   collider: RAPIER.Collider | null
   nearTris: number
   colliderTris: number
@@ -240,8 +228,27 @@ function insetGeometry(name: string, positions: Float32Array, normals: Float32Ar
   return g
 }
 
-/** Iso-contour threshold where exterior hill skin hands off to interior cave rock (#762). */
-export const OUTER_ROCK_ISO = 0.14
+/**
+ * Fade the material only after the clipmap split. Using this distance as
+ * the split score would turn the entire threshold into outdoor grass.
+ * Share cavernData.x with the collar and leave the collision mesh alone.
+ */
+function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
+  const pos = geo.getAttribute('position')
+  const attr = geo.getAttribute('cavernData')
+  const local = { s: 0, t: 0 }
+  for (let i = 0; i < pos.count; i++) {
+    toLocal(c, pos.getX(i) + c.centreX, pos.getZ(i) + c.centreZ, local)
+    // The measured portal is the first fully covered section. The
+    // driveable threshold begins out on the exposed apron at s = 0.
+    const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
+    if (distance >= 14) continue
+    const ground = 1 - Math.max(0, distance) / 14
+    attr.setX(i, Math.max(attr.getX(i), ground * OUTER_ROCK_ISO))
+  }
+}
+
+export { OUTER_ROCK_ISO }
 
 /**
  * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
@@ -410,8 +417,6 @@ export class Caverns implements System {
   private readonly entries: CavernEntry[] = []
   private pendingFar: CavernPlacement[] = []
   private warmRevision = 0
-  /** The Easter egg sanctums' crystal material (#705). */
-  private crystalMat: THREE.MeshStandardNodeMaterial | null = null
   /** The cave finds' material (#724). */
   private findMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
@@ -472,18 +477,9 @@ export class Caverns implements System {
     prepared.near.rock.geometry.dispose()
     prepared.near.rock.children.forEach(disposeChild)
     retire(prepared.near.ground, prepared.near.rock)
-    if (prepared.crystals) {
-      prepared.crystals.dispose()
-      retire(prepared.crystals)
-    }
     if (prepared.wonders) {
       prepared.wonders.dispose()
       retire(prepared.wonders)
-    }
-    if (prepared.easterEgg) {
-      prepared.easterEgg.geometry.dispose()
-      prepared.easterEgg.dispose()
-      retire(prepared.easterEgg)
     }
   }
 
@@ -504,14 +500,6 @@ export class Caverns implements System {
         entry.near.rock.children.forEach(disposeChild)
         retire(entry.near.ground, entry.near.rock)
       }
-      if (entry.crystals) {
-        entry.unregisterCrystalsSkip?.()
-        entry.unregisterCrystalsSkip = null
-        this.group.remove(entry.crystals)
-        entry.crystals.dispose()
-        retire(entry.crystals)
-        entry.crystals = null
-      }
       if (entry.wonders) {
         entry.unregisterWondersSkip?.()
         entry.unregisterWondersSkip = null
@@ -519,15 +507,6 @@ export class Caverns implements System {
         entry.wonders.dispose()
         retire(entry.wonders)
         entry.wonders = null
-      }
-      if (entry.easterEgg) {
-        entry.unregisterEggSkip?.()
-        entry.unregisterEggSkip = null
-        this.group.remove(entry.easterEgg)
-        entry.easterEgg.geometry.dispose()
-        entry.easterEgg.dispose()
-        retire(entry.easterEgg)
-        entry.easterEgg = null
       }
       this.group.remove(entry.far.ground, entry.far.rock)
       entry.far.ground.geometry.dispose()
@@ -537,20 +516,9 @@ export class Caverns implements System {
       if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
     if (this.findWarm?.parent === this.group) this.group.remove(this.findWarm)
-    if (this.crystalWarm?.parent === this.group) this.group.remove(this.crystalWarm)
     this.entries.length = 0
     this.hasVolcanoChamber = false
     this.placedInvR = NaN
-  }
-
-  /** Cave finds currently built for nearby caverns (diagnostics and tests). */
-  crystalMeshes(): readonly CaveFindsObject[] {
-    const out: CaveFindsObject[] = []
-    for (let i = 0; i < this.entries.length; i++) {
-      const m = this.entries[i].crystals
-      if (m) out.push(m)
-    }
-    return out
   }
 
   /** Procedural interior wonders currently built for nearby caverns (#805, diagnostics and tests). */
@@ -563,18 +531,9 @@ export class Caverns implements System {
     return out
   }
 
-  /** Procedural back-chamber Easter-egg meshes currently built for nearby sea caves and grottos (#705). */
-  easterEggMeshes(): readonly THREE.InstancedMesh[] {
-    const out: THREE.InstancedMesh[] = []
-    for (let i = 0; i < this.entries.length; i++) {
-      const m = this.entries[i].easterEgg
-      if (m) out.push(m)
-    }
-    return out
-  }
-
   private buildLevelMeshes(
     volume: CavernVolume,
+    placement: CavernPlacement,
     voxel: 1 | 2,
     wx: number,
     wz: number,
@@ -608,6 +567,7 @@ export class Caverns implements System {
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
+    if (placement.realHole && !submerged && !outletPilot) shadeEntrance(rockGeo, placement)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
@@ -649,14 +609,6 @@ export class Caverns implements System {
       retire(entry.near.ground, entry.near.rock)
       entry.near = null
     }
-    if (entry.crystals) {
-      entry.unregisterCrystalsSkip?.()
-      entry.unregisterCrystalsSkip = null
-      this.group.remove(entry.crystals)
-      entry.crystals.dispose()
-      retire(entry.crystals)
-      entry.crystals = null
-    }
     if (entry.wonders) {
       entry.unregisterWondersSkip?.()
       entry.unregisterWondersSkip = null
@@ -664,15 +616,6 @@ export class Caverns implements System {
       entry.wonders.dispose()
       retire(entry.wonders)
       entry.wonders = null
-    }
-    if (entry.easterEgg) {
-      entry.unregisterEggSkip?.()
-      entry.unregisterEggSkip = null
-      this.group.remove(entry.easterEgg)
-      entry.easterEgg.geometry.dispose()
-      entry.easterEgg.dispose()
-      retire(entry.easterEgg)
-      entry.easterEgg = null
     }
     if (entry.collider && entry.collider.isValid()) {
       this.world.removeCollider(entry.collider, true)
@@ -800,9 +743,8 @@ export class Caverns implements System {
       return
     }
     const volume = buildCavernVolume(this.sampler.data, entry.placement, 1)
-    const finds = entry.placement.hasCrystals ? planCaveFinds(this.sampler.data, entry.placement, volume) : null
     const wondersPlan = planCavernWonders(this.sampler.data, entry.placement, volume)
-    this.attachNear(entry, volume, finds, wondersPlan, wx, wz, markCurve, movers)
+    this.attachNear(entry, volume, wondersPlan, wx, wz, markCurve, movers)
   }
 
   private finishPendingBuild(
@@ -820,27 +762,23 @@ export class Caverns implements System {
       return
     }
     const volume = pending.volume ?? pending.stepper!.finish()
-    const finds = pending.finds !== null
-      ? pending.finds
-      : pending.entry.placement.hasCrystals ? planCaveFinds(this.sampler.data, pending.entry.placement, volume) : null
     const wondersPlan = pending.wondersPlan ?? planCavernWonders(this.sampler.data, pending.entry.placement, volume)
-    this.attachNear(pending.entry, volume, finds, wondersPlan, wx, wz, markCurve, movers, pending.prepared)
+    this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, pending.prepared)
   }
 
   /**
-   * Build the 1 m near visual meshes, cave finds, interior wonders, and Easter egg off-scene so
+   * Build the 1 m near visual meshes and dripstone off-scene so
    * mesh/split work runs on its own frame separate from Rapier trimesh BVH construction (#408).
    */
   private prepareNearMeshes(
     entry: CavernEntry,
     volume: CavernVolume,
-    finds: CaveFind[] | null,
     wondersPlan: CavernWondersPlan | null,
     wx: number,
     wz: number,
   ): PreparedNearMeshes {
     const submerged = isSubmergedCavern(entry.placement)
-    const near = this.buildLevelMeshes(volume, 1, wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
+    const near = this.buildLevelMeshes(volume, entry.placement, 1, wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -851,13 +789,8 @@ export class Caverns implements System {
       near.ground.userData.caveMouthSky = mouthSky
       near.rock.userData.caveMouthSky = mouthSky
     }
-    let crystals: CaveFindsObject | null = null
-    if (finds && finds.length > 0) {
-      if (!this.findMat) this.findMat = createCaveFindMaterial()
-      crystals = new CaveFindsObject(finds, this.findMat, wx, wz, !this.lazyNear)
-    }
     let wonders: CavernWondersObject | null = null
-    if (wondersPlan) {
+    if (wondersPlan?.speleothems.length) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
       const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear)
       if (builtWonders.triangles > 0) {
@@ -866,13 +799,7 @@ export class Caverns implements System {
         builtWonders.dispose()
       }
     }
-    let easterEgg: THREE.InstancedMesh | null = null
-    const eggSpec = grottoEasterEggPlacement(entry.placement)
-    if (eggSpec) {
-      if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
-      easterEgg = createGrottoEasterEggMesh(eggSpec, this.crystalMat, wx, wz, !this.lazyNear, volume.rock)
-    }
-    return { near, crystals, wonders, easterEgg, wx, wz }
+    return { near, wonders, wx, wz }
   }
 
   /**
@@ -921,7 +848,6 @@ export class Caverns implements System {
   private attachNear(
     entry: CavernEntry,
     volume: CavernVolume,
-    finds: CaveFind[] | null,
     wondersPlan: CavernWondersPlan | null,
     wx: number,
     wz: number,
@@ -934,53 +860,29 @@ export class Caverns implements System {
       entry.lastUsedTick = ++this.nearTouchSeq
       return
     }
-    const pack = prepared ?? this.prepareNearMeshes(entry, volume, finds, wondersPlan, wx, wz)
-    const { near, crystals, wonders, easterEgg } = pack
+    const pack = prepared ?? this.prepareNearMeshes(entry, volume, wondersPlan, wx, wz)
+    const { near, wonders } = pack
     if (pack.wx !== wx || pack.wz !== wz) {
       for (const mesh of [near.ground, near.rock]) {
         mesh.position.set(wx, 0, wz)
         mesh.updateMatrix()
         mesh.updateMatrixWorld(true)
       }
-      if (crystals) {
-        crystals.position.set(wx, 0, wz)
-        crystals.updateMatrix()
-        crystals.updateMatrixWorld(true)
-      }
       if (wonders) {
         wonders.position.set(wx, 0, wz)
         wonders.updateMatrix()
         wonders.updateMatrixWorld(true)
       }
-      if (easterEgg) {
-        easterEgg.position.set(wx, 0, wz)
-        easterEgg.updateMatrix()
-        easterEgg.updateMatrixWorld(true)
-      }
     }
     this.group.add(near.ground, near.rock)
     entry.near = near
     entry.lastUsedTick = ++this.nearTouchSeq
-    // Lazily materialize the cave's few mineral finds when near detail loads (#724).
-    if (crystals) {
-      this.group.add(crystals)
-      entry.crystals = crystals
-      const unregister = crystals.levelMeshes.map(m => registerPrePassSkip(this.scene, m))
-      entry.unregisterCrystalsSkip = () => { for (const u of unregister) u() }
-    }
     // Lazily materialize procedural interior wonders sharing the precompiled cave-finds pipeline (#805).
     if (wonders) {
       this.group.add(wonders)
       entry.wonders = wonders
       const unregister = wonders.levelMeshes.map(m => registerPrePassSkip(this.scene, m))
       entry.unregisterWondersSkip = () => { for (const u of unregister) u() }
-    }
-    // Lazily materialize procedural back-chamber sanctum Easter egg for coastal grottos and sea caves (#705),
-    // reusing the shared `cavern-crystals` material with zero extra shader pipelines and zero collision traps.
-    if (easterEgg) {
-      this.group.add(easterEgg)
-      entry.easterEgg = easterEgg
-      entry.unregisterEggSkip = registerPrePassSkip(this.scene, easterEgg)
     }
     entry.top = near.ground.geometry.boundingBox!.max.y
     entry.topAngleInvR = -1
@@ -1012,7 +914,7 @@ export class Caverns implements System {
     const data = this.sampler.data
     const farVol = buildCavernVolume(data, c, 2)
     this.stats.ms += farVol.ms
-    const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
+    const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     const top = far.ground.geometry.boundingBox!.max.y
     const lodD = LOD_DISTANCE + c.clearRadius
@@ -1023,12 +925,8 @@ export class Caverns implements System {
       far,
       farCollider: this.lazyNear ? farVol.collider : null,
       colliderIsFar: false,
-      crystals: null,
-      unregisterCrystalsSkip: null,
       wonders: null,
       unregisterWondersSkip: null,
-      easterEgg: null,
-      unregisterEggSkip: null,
       collider: null,
       nearTris: 0,
       colliderTris: 0,
@@ -1338,7 +1236,6 @@ export class Caverns implements System {
           entry: bestNonUrgent.entry,
           stepper: createCavernVolumeStepper(this.sampler.data, bestNonUrgent.entry.placement, 1),
           volume: null,
-          finds: null,
           wondersPlan: null,
           prepared: null,
           wx: bestNonUrgent.wx,
@@ -1359,15 +1256,13 @@ export class Caverns implements System {
             pending.volume = volume
             pending.stepper = null
           }
-        } else if (pending.finds === null && pending.entry.placement.hasCrystals) {
-          pending.finds = planCaveFinds(this.sampler.data, pending.entry.placement, pending.volume!)
         } else if (pending.wondersPlan === null) {
           pending.wondersPlan = planCavernWonders(this.sampler.data, pending.entry.placement, pending.volume!)
         } else if (pending.prepared === null) {
-          pending.prepared = this.prepareNearMeshes(pending.entry, pending.volume!, pending.finds, pending.wondersPlan, pending.wx, pending.wz)
+          pending.prepared = this.prepareNearMeshes(pending.entry, pending.volume!, pending.wondersPlan, pending.wx, pending.wz)
         } else {
           this.pendingBuild = null
-          this.attachNear(pending.entry, pending.volume!, pending.finds, pending.wondersPlan, pending.wx, pending.wz, true, movers, pending.prepared)
+          this.attachNear(pending.entry, pending.volume!, pending.wondersPlan, pending.wx, pending.wz, true, movers, pending.prepared)
           this.placedCamX = NaN
         }
       }
@@ -1429,9 +1324,7 @@ export class Caverns implements System {
           if (entry.near.ground.visible) entry.near.ground.visible = false
           if (entry.near.rock.visible) entry.near.rock.visible = false
         }
-        if (entry.crystals && entry.crystals.visible) entry.crystals.visible = false
         if (entry.wonders && entry.wonders.visible) entry.wonders.visible = false
-        if (entry.easterEgg && entry.easterEgg.visible) entry.easterEgg.visible = false
         if (entry.far.ground.visible) entry.far.ground.visible = false
         if (entry.far.rock.visible) entry.far.rock.visible = false
         continue
@@ -1457,14 +1350,6 @@ export class Caverns implements System {
         if (level.ground.visible !== useNear) level.ground.visible = useNear
         const rockOn = useNear && rockInRange
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
-        if (entry.crystals) {
-          if (rockOn && (entry.crystals.position.x !== wx || entry.crystals.position.z !== wz)) {
-            entry.crystals.position.set(wx, 0, wz)
-            entry.crystals.updateMatrix()
-            entry.crystals.updateMatrixWorld(true)
-          }
-          if (entry.crystals.visible !== rockOn) entry.crystals.visible = rockOn
-        }
         if (entry.wonders) {
           if (rockOn && (entry.wonders.position.x !== wx || entry.wonders.position.z !== wz)) {
             entry.wonders.position.set(wx, 0, wz)
@@ -1472,14 +1357,6 @@ export class Caverns implements System {
             entry.wonders.updateMatrixWorld(true)
           }
           if (entry.wonders.visible !== rockOn) entry.wonders.visible = rockOn
-        }
-        if (entry.easterEgg) {
-          if (rockOn && (entry.easterEgg.position.x !== wx || entry.easterEgg.position.z !== wz)) {
-            entry.easterEgg.position.set(wx, 0, wz)
-            entry.easterEgg.updateMatrix()
-            entry.easterEgg.updateMatrixWorld(true)
-          }
-          if (entry.easterEgg.visible !== rockOn) entry.easterEgg.visible = rockOn
         }
       }
       const farOn = !useNear
@@ -1508,19 +1385,11 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // The cave finds' one pipeline, compiled under cover before any cave's near detail builds (#724, #726).
-    // Judged from the world's planned caves, not the entries built so far: with far volumes
-    // deferred only the cave nearest spawn has an entry here, and when it held no crystals the
-    // finds' material was built in play at the first cave that did (#724, phone probe on v26.12.1510).
     const planned = this.sampler.data.caverns ?? []
-    if (planned.length > 0) yield this.findWarmMesh()
-    // Same covered prewarm for the shared `cavern-crystals` InstancedMesh pipeline used by
-    // coastal grotto / sea-cave sanctums (#726), only when the world plans one.
-    if (planned.some(c => grottoEasterEggPlacement(c) !== null)) yield this.crystalWarmMesh()
+    if (planned.length && caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0) yield this.findWarmMesh()
   }
 
   private findWarm: THREE.Mesh | null = null
-  private crystalWarm: THREE.InstancedMesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
     if (!this.findMat) this.findMat = createCaveFindMaterial()
@@ -1536,37 +1405,13 @@ export class Caverns implements System {
       this.findWarm.name = 'cave-finds-warm'
       // The covered warm-up draws the scene with each yielded mesh made visible: a mesh outside the
       // scene is never drawn and warms nothing (#724: the finds were built in view on phone wherever
-      // the first crystal cave loaded in play). Kept in the caves' group, hidden, never culled.
+      // the first cavern loaded in play). Kept in the caves' group, hidden, never culled.
       this.findWarm.visible = false
       this.findWarm.frustumCulled = false
     }
     if (this.findWarm.parent !== this.group) this.group.add(this.findWarm)
     this.findWarm.receiveShadow = resolvedQualityProfile() !== 'mobile'
     return this.findWarm
-  }
-
-  /** A one-triangle InstancedMesh carrying `cavern-crystals` + `crystalAttr` + `instanceColor` (#726). */
-  private crystalWarmMesh(): THREE.InstancedMesh {
-    if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
-    if (!this.crystalWarm) {
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3))
-      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3))
-      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9).fill(0.5), 3))
-      g.setAttribute('crystalAttr', new THREE.BufferAttribute(new Float32Array(12), 4))
-      g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
-      const mesh = new THREE.InstancedMesh(g, this.crystalMat, 1)
-      mesh.setMatrixAt(0, new THREE.Matrix4())
-      mesh.setColorAt(0, new THREE.Color(0.5, 0.5, 0.5))
-      mesh.name = 'cave-crystals-warm'
-      mesh.castShadow = false
-      mesh.visible = false
-      mesh.frustumCulled = false
-      this.crystalWarm = mesh
-    }
-    if (this.crystalWarm.parent !== this.group) this.group.add(this.crystalWarm)
-    this.crystalWarm.receiveShadow = resolvedQualityProfile() !== 'mobile'
-    return this.crystalWarm
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -1670,16 +1515,11 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
-    retire(this.findWarm, this.crystalWarm)
-    this.crystalMat?.dispose()
+    retire(this.findWarm)
     this.findMat?.dispose()
     this.findWarm?.geometry.dispose()
-    this.crystalWarm?.geometry.dispose()
-    this.crystalWarm?.dispose()
-    this.crystalMat = null
     this.findMat = null
     this.findWarm = null
-    this.crystalWarm = null
     this.scene.remove(this.group)
   }
 }

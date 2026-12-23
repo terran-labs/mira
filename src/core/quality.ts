@@ -669,6 +669,21 @@ export const RESOLUTION_LADDER = [2, 1.5, 1.25, 1, 0.85, 0.7, 0.6] as const
  * draws stays readable.
  */
 export const MOBILE_RESOLUTION_FLOOR = 0.8
+/**
+ * Render pixels a phone or tablet may draw at each level, in megapixels of the output buffer (#810).
+ * Pixel ratios alone do not bound the buffer: an unfolded Galaxy Fold's inner screen is about twice
+ * a phone's CSS area, so a Medium boost to 1.5 drew about 1.8 MP on a phone GPU. On a Pixel 11 Pro a
+ * 0.75 render scale saved 3.09 ms. On the mobile profile the governor's highest ratio for a level is
+ * lowered until the buffer fits, never below MOBILE_RESOLUTION_FLOOR. Ordinary phones sit under
+ * these at every rung; a render resolution chosen by hand is never capped.
+ */
+export const MOBILE_RENDER_MEGAPIXELS = [0.9, 0.9, 0.9, 1.4, 1.9, 2.4] as const
+/** The highest pixel ratio that keeps a viewport of `cssPixels` within its level's budget (Infinity: no cap). */
+export function pixelBudgetRatio(level: QualityLevel, cssPixels: number, profile: QualityProfile = resolvedQualityProfile()): number {
+  if (profile !== 'mobile' || !(cssPixels > 0) || !Number.isFinite(cssPixels)) return Infinity
+  const budget = MOBILE_RENDER_MEGAPIXELS[level] * 1e6
+  return Math.max(MOBILE_RESOLUTION_FLOOR, Math.floor(Math.sqrt(budget / cssPixels) * 100) / 100)
+}
 /** The lowest pixel ratio the governor sheds to for a profile. */
 export function resolutionFloor(profile: QualityProfile = resolvedQualityProfile()): number {
   return profile === 'mobile' ? MOBILE_RESOLUTION_FLOOR : RESOLUTION_LADDER.at(-1)!
@@ -912,6 +927,8 @@ export interface GovernorOptions {
   resolution?: number | null
   /** Frame-rate cap in force, Hz; 0 or absent for none. The target never asks for more than the cap. */
   frameCap?: number
+  /** The viewport's area in CSS pixels, for the mobile render pixel budget (#810); 0 or absent: unknown, no cap. */
+  viewportPixels?: number
   /** Highest automatic render scale (gfx.maxPixelRatio); absent reads the parameter. */
   maxRatio?: number
   /** Terrain shares the resolution ladder when enabled and free of a manual distance pin. */
@@ -1002,6 +1019,7 @@ export class QualityGovernor {
     this.resolution = renderResolution(options.resolution)
     this.frameCap = options.frameCap && options.frameCap > 0 ? options.frameCap : 0
     this.maxRatio = options.maxRatio ?? Number(maxPixelRatio.value)
+    this.viewportPixels = options.viewportPixels ?? 0
     this.terrainAuto = options.terrainAuto ?? false
     this.taauAuto = options.taauAuto ?? false
     this.ladder = this.ladderFor(this.level)
@@ -1201,7 +1219,23 @@ export class QualityGovernor {
   }
   /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
-  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.maxRatio, this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
+  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
+  /** The viewport's area in CSS pixels (#810). */
+  viewportPixels = 0
+  /** gfx.maxPixelRatio, lowered on a phone or tablet to the level's render pixel budget (#810). */
+  ratioCap(level: QualityLevel = this.level): number { return Math.min(this.maxRatio, pixelBudgetRatio(level, this.viewportPixels)) }
+  /** The viewport changed size (a foldable opened, a rotation). Rebuilds the ladder only when the cap moves. */
+  setViewport(cssWidth: number, cssHeight: number): GovernorChange | null {
+    const pixels = Number.isFinite(cssWidth) && Number.isFinite(cssHeight) ? Math.max(0, Math.round(cssWidth) * Math.round(cssHeight)) : 0
+    if (pixels === this.viewportPixels) return null
+    const before = this.ratioCap()
+    this.viewportPixels = pixels
+    if (this.ratioCap() === before) return null
+    const from = this.settings
+    this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
+    this.rung = this.mapRung({ ...from, pixelRatio: Math.min(from.pixelRatio, startRatio(this.level, this.devicePixelRatio, this.resolution, this.ratioCap())) })
+    return this.change('display')
+  }
   setTaauAuto(on: boolean, silent = false) {
     if (this.taauAuto === on) return
     const from = this.settings
@@ -1271,7 +1305,7 @@ export class QualityGovernor {
     const from = this.settings
     this.devicePixelRatio = dpr; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
     // The new display starts where the level starts; slow frames shed again within seconds, headroom climbs.
-    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, dpr, this.resolution, this.maxRatio) })
+    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, dpr, this.resolution, this.ratioCap()) })
     return this.change('display')
   }
   /**
@@ -1283,7 +1317,7 @@ export class QualityGovernor {
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
-    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.maxRatio) })
+    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.ratioCap()) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   /** Turning automation off returns to the level's full budget. Turning it on releases a hand-set level. */
@@ -1802,7 +1836,7 @@ export class QualityController implements QualitySource {
     this.store = null
     this.overrides = { ...overrides }
     this.governor = new QualityGovernor({ level: original.level, auto: false, levelPinned: false,
-      resolution: original.resolution, ceiling: 5, devicePixelRatio: original.devicePixelRatio, frameCap: original.frameCap, maxRatio: original.maxRatio })
+      resolution: original.resolution, ceiling: 5, devicePixelRatio: original.devicePixelRatio, frameCap: original.frameCap, maxRatio: original.maxRatio, viewportPixels: original.viewportPixels })
     this.governor.ladder = original.ladder.slice()
     this.governor.rung = original.rung
     this.governor.displayMs = original.displayMs
@@ -2047,7 +2081,7 @@ export class QualityController implements QualitySource {
     values[qualityLevel.def.id] = level
     values[graphicsLevel.def.id] = legacyTier(level)
     return { level, tier: this.tierFor(level, automatic), shed,
-      pixelRatio: startRatio(level, this.governor.devicePixelRatio, this.governor.resolution, this.governor.maxRatio),
+      pixelRatio: startRatio(level, this.governor.devicePixelRatio, this.governor.resolution, this.governor.ratioCap(level)),
       value: id => values[id] }
   }
 
@@ -2081,7 +2115,7 @@ export class QualityController implements QualitySource {
       auto: autoQuality.value, levelPinned: override !== undefined || saved?.pinned === true,
       resolution: renderResolution(storageRead(this.store, RESOLUTION_KEY)),
       // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
-      frameCap: effectiveFrameCapHz(), maxRatio: Number(maxPixelRatio.value),
+      frameCap: effectiveFrameCapHz(), maxRatio: Number(maxPixelRatio.value), viewportPixels: Math.round(window.innerWidth) * Math.round(window.innerHeight),
     })
     this.governor.setGameMode(androidGameMode())
     reportLoading('device', 0.05)
@@ -2427,7 +2461,7 @@ export class QualityController implements QualitySource {
     if (this.appliedIds.size < PRESET_IDS.length && this.writePreset()) this.publishQuality()
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
-      const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1)
+      const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
       let change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
       const covered = !change && !judge
       if (covered && !this.holdPendingClimb) change = this.governor.applyPendingClimb()

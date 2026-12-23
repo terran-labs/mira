@@ -25,6 +25,8 @@ import * as THREE from 'three/webgpu'
 import { clamp, float, fract, positionGeometry, uniform, vec2 } from 'three/tsl'
 import { retire } from '../../core/retire'
 import { resolvedQualityProfile } from '../../core/quality'
+import { IceShore, iceShoreAttribute } from '../terrain/iceShore'
+import type { HeightSampler } from '../terrain/sampler'
 
 /** Cells per side of every level. A multiple of 8 keeps the hole and the morph on even cells. */
 export interface ClipmapLayout { cells: number; base: number; levels: number }
@@ -191,6 +193,43 @@ export class Clipmap {
   private lastInZ = Number.NaN
   private lastInY = Number.NaN
   private readonly outerOut = { x: 0, z: 0, half: 0 }
+  private iceGround?: HeightSampler
+  private shore?: IceShore
+
+  /** Only frozen rings need shore data. All nine index variants of one level
+   * share its field. Different levels have different centres and cell sizes. */
+  setIceGround(ground?: HeightSampler) {
+    if (ground === this.iceGround) return
+    this.iceGround = ground
+    this.shore = undefined
+    if (!ground) return
+    let offshore: THREE.BufferAttribute | undefined
+    for (let l = 0; l < this.geometries.length; l++) {
+      const variants = this.geometries[l], p = variants[0].getAttribute('position')
+      if (!variants[0].hasAttribute('iceShore')) {
+        const a = this.layout.base * 2 ** l <= 4 ? iceShoreAttribute(p.count) : (offshore ??= iceShoreAttribute(p.count))
+        for (const g of variants) g.setAttribute('iceShore', a)
+      }
+      if (Number.isFinite(this.lastSnapY[l])) this.bakeIceRing(l, this.lastSnapX[l], this.lastSnapZ[l], this.lastSnapY[l])
+    }
+  }
+
+  private bakeIceRing(level: number, cx: number, cz: number, y: number) {
+    const cell = this.layout.base * 2 ** level
+    if (!this.iceGround || cell > 4) return
+    if (this.shore?.level !== y) this.shore = new IceShore(this.iceGround, y)
+    const g = this.geometries[level][0], p = g.getAttribute('position')
+    const out = g.getAttribute('iceShore') as THREE.BufferAttribute
+    const invHalf = 2 / this.layout.cells
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i)
+      // Match clipmapNodes, including the slide of negative odd grid indices.
+      const t = Math.min(1, Math.max(0, (Math.max(Math.abs(x), Math.abs(z)) * invHalf - 0.75) / 0.22))
+      const m = t * t * (3 - 2 * t)
+      this.shore.writeSea(out.array as Int16Array, i, cx + (x - (x & 1) * m) * cell, cz + (z - (z & 1) * m) * cell)
+    }
+    out.needsUpdate = true
+  }
 
   constructor(layout: ClipmapLayout, material: THREE.Material) {
     this.layout = layout
@@ -304,6 +343,7 @@ export class Clipmap {
         this.lastSnapX[l] = cx
         this.lastSnapZ[l] = cz
         this.lastSnapY[l] = y
+        if (this.iceGround) this.bakeIceRing(l, cx, cz, y)
       }
       if (l > 0 && (moved || prevMoved)) {
         // Where the finer level sits inside this one, in this level's cells.

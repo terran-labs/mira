@@ -31,6 +31,44 @@ export function trailWidthAt(width:number,y:number,invR:number):number{
   return invR>0?width/(1+Math.max(y,-0.9/invR)*invR):width
 }
 
+/**
+ * Anchor a wheel contact point for a rigidly bent vehicle on a round planet (`world.rigidCurve`),
+ * the tyre-mark counterpart to `trailAnchor` (#528, #812). Pulls the wheel's level offset from
+ * the vehicle pivot inward by `R / (R + y)` so the vertex-bent ribbon lands directly beneath the
+ * rigidly drawn tyre at every altitude (for example Alpine snowfields at 250..450 m where
+ * `(R + y) / R = 1.33..1.58`). Re-seats `point.y` onto the actual surface at the anchored `(x, z)`
+ * so sloped terrain and crests stay flush with the drawn ground, falling back to the contact plane
+ * on elevated bridges, decks, and cave floors.
+ */
+export function markAnchor(
+  pivot:T.Vector3,
+  point:T.Vector3,
+  normal:T.Vector3,
+  invR:number,
+  surfaceYAt?:(x:number,z:number)=>number,
+  origGroundY?:number,
+):T.Vector3{
+  if(!(invR>0))return point
+  const ox=point.x,oy=point.y,oz=point.z
+  trailAnchor(pivot,point,invR)
+  const dx=point.x-ox,dz=point.z-oz
+  if(dx===0&&dz===0)return point
+  if(surfaceYAt&&origGroundY!==undefined&&Math.abs(oy-origGroundY)<.25){
+    const sy=surfaceYAt(point.x,point.z)
+    if(Number.isFinite(sy)){point.y=sy;return point}
+  }
+  if(normal.y>.25)point.y=oy-(normal.x*dx+normal.z*dz)/normal.y
+  return point
+}
+
+/** Optional end-`a` weld attributes so consecutive tyre-mark quads share exact seam corners and blend smoothly across surfaces (#812). */
+export interface MarkJoin {
+  readonly sideA?:T.Vector3
+  readonly widthA?:number
+  readonly treadA?:number
+  readonly tintA?:number
+}
+
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
 /** A vertex's streamed floats, side by side: position, fxAge (born, life, alpha), fxColor (rgb, tread), fxRun (start, end, and for a tyre mark its tint), then fxSide for a facing trail. */
@@ -220,8 +258,12 @@ export class RibbonBatch {
             // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
             If(body.greaterThan(0.001),()=>{
               const u=uv().toVar()
-              // A mark that tints is crisp when fresh and softens as it ages (issue 511).
-              const soft=tintMode.greaterThan(0).select(tintMode.mix(this.softness,age.clamp(0,1).mix(this.softness.mul(.55),this.softness.mul(1.25).min(.5))),this.softness).toVar()
+              // A mark that tints is crisp when fresh and softens as it ages (issue 511), and every
+              // mark softens its outer shoulders toward 0.5 across its leading and trailing ends so
+              // wide snow ruts taper smoothly instead of starting or ending as a flat rectangle (#812).
+              const endTaper=smoothstep(float(0),float(endFade),r.x).mul(smoothstep(float(0),float(endFade),r.y))
+              const baseSoft=tintMode.greaterThan(0).select(tintMode.mix(this.softness,age.clamp(0,1).mix(this.softness.mul(.55),this.softness.mul(1.25).min(.5))),this.softness)
+              const soft=endTaper.mix(float(.5),baseSoft).toVar()
               const filtered=float(.7).toVar()
               const rim=float(0).toVar()
               const wall=float(0).toVar()
@@ -335,24 +377,34 @@ export class RibbonBatch {
    * frame. A quad since reused by the ring is not touched; a new one is taken instead.
    * Returns an id for `endAt` and `into`, or -1 if the quad was refused.
    */
-  mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1,tint=0):number{
-    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+side.x+side.y+side.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
+  mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1,tint=0,join?:MarkJoin):number{
+    const sA=join?.sideA??side
+    const widthA=join?.widthA??width
+    const treadA=join?.treadA??tread
+    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+side.x+side.y+side.z+sA.x+sA.y+sA.z+width+widthA+life+alphaA+alphaB+bornA+tread+treadA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
     const serial=this.takenSerial
-    const half=width*.5,now=this.clock.value
+    const halfA=widthA*.5,halfB=width*.5,now=this.clock.value
     const v=this.vertices.array as Float32Array,S=this.stride,q=i*4*S
-    const sxH=side.x*half,syH=side.y*half,szH=side.z*half
-    // Corners a+side, a-side, b+side, b-side; end a laid at bornA, end b now.
-    this.corner(v,q,a.x+sxH,a.y+syH,a.z+szH,bornA,life,alphaA,colorA,tread)
-    this.corner(v,q+S,a.x-sxH,a.y-syH,a.z-szH,bornA,life,alphaA,colorA,tread)
-    this.corner(v,q+2*S,b.x+sxH,b.y+syH,b.z+szH,now,life,alphaB,colorB,tread)
-    this.corner(v,q+3*S,b.x-sxH,b.y-syH,b.z-szH,now,life,alphaB,colorB,tread)
+    const axH=sA.x*halfA,ayH=sA.y*halfA,azH=sA.z*halfA
+    const bxH=side.x*halfB,byH=side.y*halfB,bzH=side.z*halfB
+    // Corners a+sideA, a-sideA, b+sideB, b-sideB; end a laid at bornA, end b now.
+    this.corner(v,q,a.x+axH,a.y+ayH,a.z+azH,bornA,life,alphaA,colorA,treadA)
+    this.corner(v,q+S,a.x-axH,a.y-ayH,a.z-azH,bornA,life,alphaA,colorA,treadA)
+    this.corner(v,q+2*S,b.x+bxH,b.y+byH,b.z+bzH,now,life,alphaB,colorB,tread)
+    this.corner(v,q+3*S,b.x-bxH,b.y-byH,b.z-bzH,now,life,alphaB,colorB,tread)
     v[q+RUN]=startA;v[q+RUN+1]=OPEN_END;v[q+S+RUN]=startA;v[q+S+RUN+1]=OPEN_END
     v[q+2*S+RUN]=startB;v[q+2*S+RUN+1]=OPEN_END;v[q+3*S+RUN]=startB;v[q+3*S+RUN+1]=OPEN_END
-    if(this.marked){const k=tint>0?Math.min(1,tint):0;v[q+TINT]=k;v[q+S+TINT]=k;v[q+2*S+TINT]=k;v[q+3*S+TINT]=k}
+    if(this.marked){
+      const kB=tint>0?Math.min(1,tint):0
+      const rawA=join?.tintA
+      const kA=rawA!==undefined?(rawA>0?Math.min(1,rawA):0):kB
+      v[q+TINT]=kA;v[q+S+TINT]=kA;v[q+2*S+TINT]=kB;v[q+3*S+TINT]=kB
+    }
     this.expiry[i]=now+life
-    this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
+    const maxHalf=halfA>halfB?halfA:halfB
+    this.heights.add(Math.min(a.y,b.y)-maxHalf,Math.max(a.y,b.y)+maxHalf,now+life,now)
     // Neighbouring quads share one range, so a frame's quads are one upload (fx/updateRanges.ts).
     markRange(this.vertices,q,4*S);this.vertices.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true

@@ -44,7 +44,7 @@ import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
-import {RibbonBatch,trailAnchor,trailWidthAt} from './RibbonBatch'
+import {OPEN_END,RibbonBatch,markAnchor,trailAnchor,trailWidthAt} from './RibbonBatch'
 import {dustSprite,fireBodyValue,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
@@ -134,12 +134,14 @@ const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
 const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false}
-const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),puffDust=new T.Color(),splashColor=new T.Color()
+const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),blendedMarkColor=new T.Color(),groundDust=new T.Color(),puffDust=new T.Color(),splashColor=new T.Color()
 const dustRgb:RGB=[0,0,0]
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
 const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
-/** Quads kept per wheel for fading a mark's end: enough to cover the end fade. */
-const RECENT=Math.ceil(MARK_END_FADE/.75)+1
+/** Quads kept per wheel for fading a mark's live leading/trailing end: enough to exceed MARK_END_FADE cleanly. */
+const RECENT=Math.ceil(MARK_END_FADE/.75)+2
+/** Characteristic distance (m) over which width, alpha, colour, tread, and snow-rut tint ease across surface transitions (~90% by MARK_END_FADE). */
+const SURFACE_BLEND_DIST=.55
 /** The most wheels one vehicle lays marks from: a six-wheeled truck (issue 450). */
 const MARK_WHEELS=6
 const temp=new T.Vector3(),normal=new T.Vector3(),side=new T.Vector3(),velocity=new T.Vector3()
@@ -147,7 +149,8 @@ const fireAt=new T.Vector3(),fireOut=new T.Vector3(),fireForward=new T.Vector3()
 // Scratch for the per frame path, so a frame with nine vehicles allocates nothing here. Each is
 // written and read within one statement or one loop pass; nothing keeps a reference to them.
 const coneOrigin=new T.Vector3(),coneAxis=new T.Vector3(),coneQuat=new T.Quaternion()
-const wp=new T.Vector3(),at=new T.Vector3(),tip=new T.Vector3(),rawVelocity=new T.Vector3(),toCamera=new T.Vector3(),inverse=new T.Quaternion(),trailColor=new T.Color()
+const wp=new T.Vector3(),markWp=new T.Vector3(),anchorPivot=new T.Vector3(),at=new T.Vector3(),tip=new T.Vector3(),rawVelocity=new T.Vector3(),toCamera=new T.Vector3(),inverse=new T.Quaternion(),trailColor=new T.Color()
+const markJoin:{sideA?:T.Vector3;widthA:number;treadA:number;tintA:number}={sideA:undefined,widthA:0,treadA:0,tintA:0}
 const DEFAULT_HIT_NORMAL=new T.Vector3(0,1,0)
 
 class EffectWorld implements System {
@@ -624,6 +627,11 @@ class VehicleEffects {
   private readonly lastBorn=Array.from({length:MARK_WHEELS},()=>0)
   private readonly head=Array.from({length:MARK_WHEELS},()=>-1)
   private readonly lastTint=Array.from({length:MARK_WHEELS},()=>new T.Color())
+  private readonly lastSide=Array.from({length:MARK_WHEELS},()=>new T.Vector3())
+  private readonly hasLastSide=Array.from({length:MARK_WHEELS},()=>false)
+  private readonly lastWidth=Array.from({length:MARK_WHEELS},()=>0)
+  private readonly lastTread=Array.from({length:MARK_WHEELS},()=>0)
+  private readonly lastTintMode=Array.from({length:MARK_WHEELS},()=>0)
   private readonly slide=Array.from({length:MARK_WHEELS},()=>0)
   private readonly recentId=new Float64Array(MARK_WHEELS*RECENT)
   private readonly recentStart=new Float32Array(MARK_WHEELS*RECENT*2)
@@ -962,10 +970,13 @@ class VehicleEffects {
     this.fireDue=this.emberDue=this.sparkDue=this.sootDue=0
     this.slide.fill(0)
   }
+  /** Sample the drawn terrain height at `(x, z)` once bound per vehicle, for zero-allocation curved-world mark anchoring. */
+  private readonly terrainSurfaceY=(x:number,z:number)=>this.terrain.renderHeightAt?this.terrain.renderHeightAt(x,z):this.terrain.heightAt(x,z)
   /** Wheel `i`'s mark ends here: its last metre fades out instead of stopping square. */
   private endMark(i:number){
     if(!this.hasMark[i])return
     this.hasMark[i]=false
+    this.hasLastSide[i]=false
     // The head quad, if one is drawn, is the mark's last stretch.
     if(this.head[i]>=0){this.remember(i,this.head[i],this.runLength[i],this.headEnd[i]);this.head[i]=-1}
     const end=this.headEnd[i]
@@ -975,12 +986,32 @@ class VehicleEffects {
     }
     this.recentCount[i]=0
   }
+  /** Keep the live leading end right under wheel `i` softly tapered over `MARK_END_FADE` even while moving slowly or pausing (#812). */
+  private syncLiveEnd(i:number,end:number){
+    if(this.head[i]>=0)this.world.marks.endAt(this.head[i],end-this.runLength[i],0)
+    for(let k=0;k<this.recentCount[i];k++){
+      const r=i*RECENT+k
+      this.world.marks.endAt(this.recentId[r],end-this.recentStart[r*2],end-this.recentStart[r*2+1])
+    }
+  }
+  /** Start a fresh track run for wheel `i` at anchored position `pos`. */
+  private seedMark(i:number,pos:T.Vector3,alpha:number,color:T.Color,width:number,tread:number,tintMode:number,born:number){
+    this.previousMarks[i].copy(pos);this.hasMark[i]=true;this.hasLastSide[i]=false
+    this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
+    this.lastAlpha[i]=alpha;this.lastTint[i].copy(color);this.lastBorn[i]=born
+    this.lastWidth[i]=width;this.lastTread[i]=tread;this.lastTintMode[i]=tintMode
+  }
   /** Where wheel `i`'s head quad reaches, metres from where its mark began. */
   private readonly headEnd=Array.from({length:MARK_WHEELS},()=>0)
   /** Keep quad `id` (metres `start` to `end` of wheel `i`'s mark) among its last few, newest last. */
   private remember(i:number,id:number,start:number,end:number){
     let n=this.recentCount[i]
-    if(n===RECENT){for(let k=1;k<RECENT;k++){const a=i*RECENT+k;this.recentId[a-1]=this.recentId[a];this.recentStart[(a-1)*2]=this.recentStart[a*2];this.recentStart[(a-1)*2+1]=this.recentStart[a*2+1]}n--}
+    if(n===RECENT){
+      // Any quad old enough to leave the live end-fade window belongs to the unfaded interior of the track.
+      this.world.marks.endAt(this.recentId[i*RECENT],OPEN_END,OPEN_END)
+      for(let k=1;k<RECENT;k++){const a=i*RECENT+k;this.recentId[a-1]=this.recentId[a];this.recentStart[(a-1)*2]=this.recentStart[a*2];this.recentStart[(a-1)*2+1]=this.recentStart[a*2+1]}
+      n--
+    }
     const r=i*RECENT+n;this.recentId[r]=id;this.recentStart[r*2]=start;this.recentStart[r*2+1]=end;this.recentCount[i]=n+1
   }
   /** Ground within a little of the water's surface: wet. Lava shores are scorched rock instead. */
@@ -1108,6 +1139,13 @@ class VehicleEffects {
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2.5
         const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
+        // Rigidly bent vehicles keep true 1.0x wheel track on curved worlds while ribbons bend
+        // vertex-by-vertex (#528, #812): anchor marks around the physics pivot so snow and surface
+        // tracks stay locked under every wheel at any altitude.
+        const markInvR=rigidCurve.value?curveFactor():0
+        const bodyPos=v.body.translation?.()
+        if(bodyPos&&Number.isFinite(bodyPos.x+bodyPos.y+bodyPos.z))anchorPivot.set(bodyPos.x,bodyPos.y,bodyPos.z)
+        else anchorPivot.copy(p)
         // The mass each tyre carries, for how wide a rut it sinks (treads.ts rutWidth): any wheel count.
         const tyreLoad=((v as unknown as {mass?:number}).mass??0)/Math.max(1,wheels)
         const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
@@ -1135,6 +1173,12 @@ class VehicleEffects {
             if(liquidTerrain.liquidKindAt?.(wp.x,wp.z)!=='water'){this.endMark(i);continue}
           }
           normal.copy(contact?.normal??this.terrain.normalAt(wp.x,wp.z,temp));if(!contact)wp.y=y
+          markWp.copy(wp)
+          if(markInvR>0){
+            const origGround=Math.abs(wp.y*markInvR)>.005?this.terrainSurfaceY(wp.x,wp.z):undefined
+            markAnchor(anchorPivot,markWp,normal,markInvR,this.terrainSurfaceY,origGround)
+          }
+          markWp.addScaledVector(normal,.04)
           wp.addScaledVector(normal,.04)
           const slip=Math.abs(contact?.slip??this.localVelocity.x)
           // Faint rolling, stronger sliding sideways under throttle, or braking; eased, so the
@@ -1145,7 +1189,7 @@ class VehicleEffects {
           this.slide[i]+=(target-this.slide[i])*slideBlend
           const prev=this.previousMarks[i]
           const hasMark=this.hasMark[i]
-          const stepSq=hasMark?prev.distanceToSquared(wp):0
+          const stepSq=hasMark?prev.distanceToSquared(markWp):0
           const needsMark=strength>0&&(!hasMark||stepSq>=.0025)
           if(strength<=0)this.endMark(i)
           if(!needsMark&&!dustDue)continue
@@ -1161,24 +1205,46 @@ class VehicleEffects {
             // Carry the surface's authored contrast into the tyre shader.
             const c=markRatio(look,kind,style,markVariant(style))
             markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
+            const rawWidth=.5*rutWidth(style,tank?TANK_MARK_WIDTH*2:contact?.width??1,tyreLoad)*(laid.width/style.width)
+            const targetWidth=trailWidthAt(rawWidth,markWp.y,markInvR)
             if(!hasMark||isEffectDiscontinuity(stepSq,speed,dt)){
               if(hasMark)this.endMark(i)
-              prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
-              this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
+              this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
             }else{
               const step=Math.sqrt(stepSq)
-              side.copy(wp).sub(prev).cross(normal).normalize()
-              const start=this.runLength[i],end=start+step
-              const id=w.marks.mark(prev,wp,side,.5*rutWidth(style,tank?TANK_MARK_WIDTH*2:contact?.width??1,tyreLoad)*(laid.width/style.width),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i],laid.tint)
-              if(id<0){
-                this.endMark(i)
-                prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
-                this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock
-              }else{
-                this.head[i]=id;this.headEnd[i]=end
-                if(step>=clamp(speed*.1,.75,2.5)){
-                  this.remember(i,id,start,end);this.head[i]=-1
-                  this.runLength[i]=end;this.lastAlpha[i]=alpha;this.lastTint[i].copy(markColor);this.lastBorn[i]=w.clock;prev.copy(wp)
+              side.copy(markWp).sub(prev).cross(normal)
+              if(side.lengthSq()>=1e-8){
+                side.normalize()
+                if(this.hasLastSide[i]&&side.dot(this.lastSide[i])<.2){
+                  // Reversing direction sharply starts a fresh softly tapered track instead of twisting the ribbon.
+                  this.endMark(i)
+                  this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+                }else{
+                  const mixT=1-Math.exp(-step/SURFACE_BLEND_DIST)
+                  const endAlpha=this.lastAlpha[i]+(alpha-this.lastAlpha[i])*mixT
+                  const endWidth=this.lastWidth[i]+(targetWidth-this.lastWidth[i])*mixT
+                  const endTread=this.lastTread[i]+(laid.tread-this.lastTread[i])*mixT
+                  const endTintMode=this.lastTintMode[i]+(laid.tint-this.lastTintMode[i])*mixT
+                  blendedMarkColor.copy(this.lastTint[i]).lerp(markColor,mixT)
+                  markJoin.sideA=this.hasLastSide[i]?this.lastSide[i]:side
+                  markJoin.widthA=this.lastWidth[i]
+                  markJoin.treadA=this.lastTread[i]
+                  markJoin.tintA=this.lastTintMode[i]
+                  const start=this.runLength[i],end=start+step
+                  const id=w.marks.mark(prev,markWp,side,endWidth,laid.life*lifeScale,this.lastAlpha[i],endAlpha,this.lastTint[i],blendedMarkColor,endTread,start,end,this.lastBorn[i],this.head[i],endTintMode,markJoin)
+                  if(id<0){
+                    this.endMark(i)
+                    this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+                  }else{
+                    this.head[i]=id;this.headEnd[i]=end
+                    this.syncLiveEnd(i,end)
+                    if(step>=clamp(speed*.1,.75,2.5)){
+                      this.remember(i,id,start,end);this.head[i]=-1
+                      this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.clock
+                      this.lastWidth[i]=endWidth;this.lastTread[i]=endTread;this.lastTintMode[i]=endTintMode
+                      this.lastSide[i].copy(side);this.hasLastSide[i]=true;prev.copy(markWp)
+                    }
+                  }
                 }
               }
             }

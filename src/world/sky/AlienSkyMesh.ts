@@ -36,7 +36,7 @@ import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -1061,7 +1061,7 @@ export class AlienSkyMesh extends Mesh {
   /** Comet coma and ion-tail brightness (weather.cometStrength). */
   readonly cometStrength = uniform(cometStrength.value).setGroup(renderGroup).onRenderUpdate(() => cometStrength.value)
   readonly cloudScale = uniform(0.0002)
-  readonly cloudSpeed = uniform(0.00002)
+  readonly cloudSpeed = uniform(cloudSpeed.def.default)
   /** Cloud pattern offset, advanced each frame downwind by src/world/weather/clouds.ts. */
   readonly cloudOffset = uniform(new Vector2(0, 0))
   readonly cloudCoverage = uniform(0.4)

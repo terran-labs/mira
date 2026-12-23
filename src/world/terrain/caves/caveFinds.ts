@@ -1,39 +1,11 @@
 /**
- * Cave finds: a few deliberate mineral formations per cave, in three families generated in code
- * (#724, replacing the even scatter of one shard fan from #662).
- *
- * The owner, 15 December 2026, in an Alpine volcano chamber: "you should have vastly fewer
- * crystals and they should be significantly more varied. Some should be more flat crystalline
- * structures, like the inside of a geode. Others should just look perhaps like slabs in the wall
- * made of quartz."
- *
- * Families, each with its own form, size and colour within the world's mineral palette:
- *  - cluster: seven to thirteen hexagonal quartz prisms packed with pyramidal terminations, of varied length,
- *    girth and lean, rising from a smooth weathered stone mound (art guide: crystal planes may be
- *    sharp, their bedrock stays smooth);
- *  - geode: a split nodule proud of the wall, a smooth banded rind round a concave cup lined with
- *    fine crystal points (druzy), deepest in colour at its heart;
- *  - slab: a thin tabular plate of milky quartz set flush into the wall, bevelled, with fine veins
- *    running out from it across the rock.
- *
- * Placement: FINDS_PER_CAVE per kind of cave (two to five), each a different family where it can be,
- * set on interior rock where a driver will see it (geodes and slabs at headlight height on walls,
- * clusters high on walls or hanging from the roof), at least FIND_SPACING apart, and never in a
- * clear lane or turning room (every drawn vertex is checked, as #705's rule asks).
- *
- * Light: the crystals are lit by the scene (sharp, low-roughness faces that catch a vehicle's lamps)
- * and hold a soft inner light of their own that is strongest deep in the stone and at grazing
- * angles, breathes slowly on its own seeded rhythm, and fades with distance. It is far below the
- * scene light, so a find reads as a find and never lights a chamber.
- *
- * Levels of detail are discrete, chosen by graphics level: LOD0 is the full form on desktop profiles;
- * LOD1 keeps each find's silhouette (the three largest prisms, the geode's cup without its points,
- * the slab without its veins) on the mobile profile. One material, one pipeline, one draw a cave.
+ * The old find planner and geometry helpers remain available for offline
+ * layout audits. Caverns draws only the rooted formations and shares their
+ * prewarmed material with the legacy vertex layout.
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, attribute, cameraPosition, cos, float, max, mix, normalView, positionViewDirection, positionWorld, pow, sin,
-  smoothstep, time, vec3,
+  attribute, float, mix, positionWorld, sin, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
@@ -42,6 +14,7 @@ import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../generate'
 import { rng } from '../noise'
+import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, branchPlanDistance, clearLaneDistance, floorAt, hasChamber, isBurrow, toLocal,
@@ -675,76 +648,26 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
   return finds
 }
 
-/**
- * The one material for every cave's finds: sharp low-roughness crystal faces lit by the scene, a
- * smooth matte stone base, and a soft inner light held in the stone (strongest deep inside and at
- * grazing angles, breathing slowly on each find's own rhythm, faded with distance).
- */
+/** Calcite laminae catch the headlights. The only fill is the host rock's night floor. */
 export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
-  // Double sided: veins, slab bevels and druzy points are thin and seen from both sides, and at a
-  // few hundred triangles a cave the cost is nothing.
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.2, metalness: 0, side: THREE.DoubleSide })
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0 })
   mat.name = 'cave-finds'
-  // Seams and veins lie within centimetres of the rock; pull the finds a little toward the camera
-  // in depth so a flush surface is not lost to the rock it is set in.
-  mat.polygonOffset = true
-  mat.polygonOffsetFactor = -1
-  mat.polygonOffsetUnits = -2
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.9)
   const col = attribute('color', 'vec3')
   const a = attribute('findAttr', 'vec4')
-  // findAttr.x encodes material mode: 0 stone/wet dripstone, 1 crystal, 2 bioluminescent flora,
-  // 3 luminous mineral rimstone pool water, 4 proximity-reactive resonant monolith crystal (#805).
-  const mode = a.x, inner = a.y, sparkle = a.z, phase = a.w
-  const isBiolum = smoothstep(1.5, 1.9, mode).mul(float(1).sub(smoothstep(2.1, 2.5, mode)))
-  const isPool = smoothstep(2.5, 2.9, mode).mul(float(1).sub(smoothstep(3.1, 3.5, mode)))
-  const isResonant = smoothstep(3.5, 3.9, mode)
-  const mode01 = mode.clamp(0, 1)
-  const isCrystal = mode01.mul(float(1).sub(isBiolum).sub(isPool).sub(isResonant).clamp(0, 1))
-  const ndotv = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
-  const grazing = pow(max(float(1).sub(ndotv), float(1e-5)), float(3))
-  mat.colorNode = skipInNormalsPrePass(col, vec3(0.5))
-  const stoneRough = mix(float(0.86), float(0.36), sparkle)
-  const crystalRough = mix(float(0.16), float(0.05), sparkle)
-  const baseRough = mix(stoneRough, crystalRough, mode01)
-  const finalRough = mix(
-    mix(
-      mix(baseRough, mix(float(0.46), float(0.24), sparkle), isBiolum),
-      float(0.04),
-      isPool,
-    ),
-    float(0.07),
-    isResonant,
-  )
-  mat.roughnessNode = skipInNormalsPrePass(finalRough, float(0.8))
-  mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
-    const d = positionWorld.sub(cameraPosition)
-    const d2 = d.dot(d)
-    const fade = float(1).sub(smoothstep(60 * 60, 120 * 120, d2))
-    const localFade = float(1).sub(smoothstep(45 * 45, 95 * 95, d2))
-    // Each find breathes on its own slow rhythm (art guide 4: a staggered symphony, never in step).
-    const breathe = sin(time.mul(0.35).add(phase.mul(6.2832))).mul(0.25).add(0.75)
-    const heldCrystal = inner.mul(0.05).add(0.012).mul(breathe).add(grazing.mul(0.05))
-    const crystalGlow = heldCrystal.mul(isCrystal).mul(fade)
-    // Bioluminescent cave flora: soft staggered organic pulse fading locally within chambers.
-    const bioPulse = sin(time.mul(0.75).add(phase.mul(6.2832))).mul(0.28).add(0.72)
-    const bioGlow = inner.mul(0.55).mul(bioPulse).add(grazing.mul(0.14)).mul(isBiolum).mul(localFade)
-    // Luminous mineral rimstone pool water: dual-wave procedural caustic ripple shimmer.
-    const causticA = sin(positionWorld.x.mul(2.4).add(time.mul(1.1)).add(phase.mul(6.2832)))
-      .mul(cos(positionWorld.z.mul(2.2).sub(time.mul(0.85))))
-    const causticB = sin(positionWorld.x.mul(4.7).sub(positionWorld.z.mul(4.1)).add(time.mul(1.6)))
-    const caustic = causticA.mul(0.22).add(causticB.mul(0.14)).add(0.76)
-    const poolGlow = inner.mul(0.46).mul(caustic).add(grazing.mul(0.16)).mul(isPool).mul(localFade)
-    // Resonant ancient monolith rings: quiet beckoning glow from afar that visibly brightens
-    // with a gentle harmonic standing-wave shimmer when the player drives within 18 m.
-    const prox = float(1).sub(smoothstep(4.5 * 4.5, 18 * 18, d2))
-    const harmonic = sin(time.mul(2.4).sub(positionWorld.y.mul(2.1)).add(phase.mul(6.2832))).mul(0.22).add(0.78)
-    const resLevel = mix(float(0.18), float(0.95), prox).mul(harmonic)
-    const resGlow = inner.mul(resLevel).add(grazing.mul(mix(float(0.08), float(0.26), prox))).mul(isResonant).mul(fade)
-    // Never fully black in the dark (#715): the same least light as the rock it is set in.
-    return col.mul(crystalGlow.add(bioGlow).add(poolGlow).add(resGlow)).add(caveSurfaceMinimumAt(positionWorld))
-  })(), vec3(0))
+  const p = positionWorld
+  const grain = stoneLook(p, { scale: 2.8, relief: 0.54, bedding: 0, silt: 0 })
+  const ripple = sin(p.x.mul(9).add(p.z.mul(5))).add(sin(p.z.mul(14).sub(p.x.mul(3))))
+  const layers = sin(p.y.mul(25).add(ripple).add(a.w)).mul(0.5).add(0.5)
+  const wet = a.z.mul(layers.mul(0.28).add(0.72))
+  mat.colorNode = skipInNormalsPrePass(col.mul(grain.gain).mul(layers.mul(0.12).add(0.93)).add(grain.anchor), vec3(0.5))
+  mat.normalNode = grain.normal()
+  mat.roughnessNode = skipInNormalsPrePass(mix(float(0.83), float(0.21), wet), float(1))
+  // Preserve the wall's ambient gradient across the pale ribs and dark roots.
+  const reflected = col.mul(layers.mul(1.3).add(3.3)).add(0.64)
+    .mul(grain.gain.sub(1).mul(1.65).add(1).clamp(0.5, 1.55))
+  mat.emissiveNode = skipInNormalsPrePass(caveSurfaceMinimumAt(positionWorld).mul(reflected), vec3(0))
   applyCurve(mat)
   return mat
 }
