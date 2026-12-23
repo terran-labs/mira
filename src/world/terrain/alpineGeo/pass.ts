@@ -1,6 +1,7 @@
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
+import { carveGraniteShelves } from './shelves'
 
 /** Clear ground round each arrival pad, metres: the pad and its flat. The shape pass already keeps crags 70 to 150 m off it. */
 const PAD_CLEAR = 60
@@ -15,5 +16,29 @@ export const alpineGeomorphPass: TerrainPass = {
     // The central horn is designed with its own climbing road and ring: leave it as it stands.
     const keep = [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }]
     alpineGeomorph(data, { seed: data.seed, pads: data.layout.spawns, padClear: PAD_CLEAR, keep, timings: data.timings })
+  },
+}
+
+/** Clear ground round each arrival pad for the shelves, metres: the pad's flat and its first approach. */
+const SHELF_PAD_CLEAR = 90
+
+/**
+ * Granite shelves (#820), straight after the geomorphology, so roads, lakes, caves and the forest
+ * are planned on the carved ground. Fresh Alpine worlds only (terrain.alpineShelves, stamped at
+ * creation), so a saved world keeps its ground.
+ */
+export const graniteShelvesPass: TerrainPass = {
+  name: 'graniteShelves',
+  run(data) {
+    const s = data.settings
+    if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2 || s.alpineShelves !== 1) return
+    const { volcano } = data.layout
+    const keep = [
+      { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
+      ...data.layout.spawns.map(p => ({ x: p.x, z: p.z, radius: SHELF_PAD_CLEAR })),
+    ]
+    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, timings: data.timings })
+    data.graniteShelves = shelves
+    data.graniteShelfClear = clear
   },
 }
