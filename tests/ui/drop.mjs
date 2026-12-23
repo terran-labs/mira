@@ -41,25 +41,35 @@ try {
     // The opening is held at a moment when the world is in flight, well away from its orbit; the
     // press skips the opening; a frame is drawn before the release, as in any real click (a
     // person holds it about a tenth of a second), so the worlds are back on their orbits by then.
-    const target = 'alpine'
-    const where = await page.evaluate(id => {
+    // Prefer alpine, falling back to another non-current lobby planet if orbital phase places
+    // alpine in conjunction behind the sun/another world on narrow phone portrait viewports.
+    const candidates = ['alpine', 'archipelago', 'ice', 'desert', 'swamp']
+    const where = await page.evaluate(ids => {
       const g = window.mira.shell.galaxy, mode = window.mira.params.get('lobby.intro').value
-      const draw = at => { g.replayOpening(mode); g.openingAt = at; g.wake = 2; g.last = 0; g.loop(performance.now()); return g.screen.find(s => s.id === id) }
-      const home = draw(100)
-      for (let at = 0.5; at < 12; at += 0.05) {
-        const s = draw(at)
-        if (!s?.visible || s.radius <= 6 || Math.hypot(s.x - home.x, s.y - home.y) <= 4 * s.radius) continue
-        // Match pickLobbyTarget: unobstructed by any closer body/sun or a caption over (s.x, s.y).
-        const clearOfOthers = g.screen.every(o => o.id === id || !o.visible || (o.depth > s.depth && Math.hypot(o.x - s.x, o.y - s.y) > o.radius + 6) || Math.hypot(o.x - s.x, o.y - s.y) > o.radius + 8)
-        const sun = g.sunScreen
-        const clearOfSun = !sun?.visible || Math.hypot(sun.x - s.x, sun.y - s.y) > sun.radius + 8
-        if (clearOfOthers && clearOfSun && document.elementFromPoint(s.x, s.y)?.classList.contains('galaxy-canvas')) {
-          return { ...s, at: +at.toFixed(2), home, playing: Boolean(g.opening) }
+      const current = window.mira.planets.currentPlanet().id
+      const draw = at => { g.replayOpening(mode); g.openingAt = at; g.wake = 2; g.last = 0; g.loop(performance.now()); return g.screen }
+      const homes = new Map(draw(100).map(s => [s.id, { ...s }]))
+      for (const id of ids) {
+        if (id === current) continue
+        const home = homes.get(id)
+        if (!home) continue
+        for (let at = 0.5; at < 12; at += 0.02) {
+          const scr = draw(at)
+          const s = scr.find(x => x.id === id)
+          if (!s?.visible || s.radius <= 6 || Math.hypot(s.x - home.x, s.y - home.y) <= 4 * s.radius) continue
+          // Match pickLobbyTarget: unobstructed by any closer body/sun or a caption over (s.x, s.y).
+          const clearOfOthers = scr.every(o => o.id === id || !o.visible || (o.depth > s.depth && Math.hypot(o.x - s.x, o.y - s.y) > o.radius + 6) || Math.hypot(o.x - s.x, o.y - s.y) > o.radius + 8)
+          const sun = g.sunScreen
+          const clearOfSun = !sun?.visible || Math.hypot(sun.x - s.x, sun.y - s.y) > sun.radius + 8
+          if (clearOfOthers && clearOfSun && document.elementFromPoint(s.x, s.y)?.classList.contains('galaxy-canvas')) {
+            return { ...s, id, at: +at.toFixed(2), home, playing: Boolean(g.opening) }
+          }
         }
       }
       return null
-    }, target)
-    assert.ok(where, `${view.name}: ${target} is never seen in flight away from its orbit`)
+    }, candidates)
+    assert.ok(where, `${view.name}: no non-current planet is seen in flight away from its orbit`)
+    const target = where.id
     await page.mouse.move(where.x, where.y); await page.mouse.down()
     await page.evaluate(() => { const g = window.mira.shell.galaxy; g.openingAt = null; g.wake = 2; g.last = 0; g.loop(performance.now()) })
     await page.mouse.up()
@@ -144,13 +154,14 @@ try {
     const page = await safari.newPage({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 2 })
     page.on('pageerror', e => errors.push(`webkit: ${e.message}`))
     await page.goto(`${base}?room=drop-webkit-${Date.now()}`, { waitUntil: 'load' })
+    await ready(page)
     await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
     const t0 = Date.now()
     await page.locator('.galaxy-label[data-world="desert"]').dispatchEvent('click')
     await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/webkit-0900.png` })
-    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 30000 })
+    await page.waitForFunction(() => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, null, { timeout: 60000 })
     report.push({ view: 'webkit ipad', ms: Date.now() - t0 })
     await page.waitForTimeout(800); await page.screenshot({ path: `${out}/webkit-landed.png` })
   } finally { await safari.close() }

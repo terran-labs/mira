@@ -67,9 +67,23 @@ try {
     const context = await browser.newContext(view), page = await context.newPage()
     page.on('pageerror', e => errors.push(`wings ${view.name}: ${e.message}`))
     await page.goto(`${base}?room=wings-hint-${view.name}-${Date.now()}&vehicle=buggy&autoplay=1`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.game?.tick > 40, null, { timeout: 120000 })
-    await page.waitForTimeout(6500)
-    await page.evaluate(() => { const s = window.mira, top = s.terrain.summit(); s.player.teleport(s.game.camera.position.clone().set(top.x, top.lake.surface + 1.5, top.z), 0) })
+    await page.waitForFunction(
+      () =>
+        window.mira?.game?.tick > 40 &&
+        window.mira.shell?.playing &&
+        !window.mira.shell.transitioning &&
+        !window.mira.player?.body?.isKinematic(),
+      null,
+      { timeout: 120000 },
+    )
+    await page.waitForTimeout(500)
+    // Disable the timed caldera magma geyser so an active eruption cannot catapult the Buggy
+    // 50 m into the air before it sinks into the lava lake to exercise the real Zorb escape hint.
+    await page.evaluate(() => {
+      const s = window.mira, top = s.terrain.summit()
+      s.params.set('world.geyserStrength', 0, 'local')
+      s.player.teleport(s.game.camera.position.clone().set(top.x, top.lake.surface + 0.5, top.z), 0)
+    })
     await page.waitForFunction(() => window.mira.player.canLiftOut, null, { timeout: 20000 })
     await page.waitForFunction(() => document.querySelector('.is-cued'), null, { timeout: 8000 })
     // And the contextual help says so in words, under the drum's column, with the cap to press.
