@@ -195,7 +195,7 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
     try {
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0, -0.5, 0); return [] })
       env.update!(1, 0)
-      const sky = scene.children.find(o => 'meteorStrength' in o) as {
+      const sky = scene.children.find(o => 'meteorStrength' in o) as unknown as {
         meteorStrength: { value: number }
         auroraStrength: { value: number }
         aurora: { gate: { value: number } }
