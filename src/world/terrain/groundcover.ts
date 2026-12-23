@@ -774,6 +774,7 @@ export class MergedCover {
   private readonly verts: Int32Array
   private readonly shapeAt: Int32Array
   private readonly reaches: Float64Array
+  private readonly nightFloor: Uint8Array
   /** Per batch: where its plants were sorted round (the camera then), and the farthest plant from there. */
   private readonly centre: Float64Array
   private readonly farR: Float64Array
@@ -794,12 +795,13 @@ export class MergedCover {
   private readonly counts = new Int32Array(KEYS)
   private readonly scratch: Float32Array
 
-  constructor(entries: readonly { batch: Batch; shape: THREE.BufferGeometry; reach: number }[], look: TerrainMaterial | null, coverMap: THREE.Texture | null, private readonly camera: THREE.Camera) {
+  constructor(entries: readonly { batch: Batch; shape: THREE.BufferGeometry; reach: number; nightFloor?: boolean }[], look: TerrainMaterial | null, coverMap: THREE.Texture | null, private readonly camera: THREE.Camera) {
     if (entries.length * 2 > MAX_COVER_ROWS) throw new Error(`a world's cover has ${entries.length} shapes; one draw holds ${MAX_COVER_ROWS >> 1}`)
     const n = entries.length
     this.batches = entries.map((e) => e.batch)
     this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
     this.reaches = Float64Array.from(entries, (e) => e.reach)
+    this.nightFloor = Uint8Array.from(entries, (e) => e.nightFloor ? 1 : 0)
     this.centre = new Float64Array(n * 2); this.farR = new Float64Array(n)
     this.keyStart = new Int32Array(n * (KEYS + 1))
     this.keyLow = new Float32Array(n * KEYS); this.keyHigh = new Float32Array(n * KEYS)
@@ -868,6 +870,7 @@ export class MergedCover {
       drawnReach: reachScale.mul(reachRow.x) as unknown as CoverF,
       invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
       invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
+      nightFloor: varying(reachRow.w) as unknown as CoverF,
     }
     this.material = coverMaterialFrom(inputs, look, coverMap)
     // Nothing is read per vertex from the geometry, but three's own position node declares the
@@ -998,7 +1001,7 @@ export class MergedCover {
       if (row + 1 > written) written = row + 1
       const reach = this.reaches[i]
       rows[row].set(first, this.plantAt[i] + from, this.verts[i], this.shapeAt[i])
-      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), 0)
+      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), this.nightFloor[i])
       first += (to - from) * this.verts[i]
       row++
     }
@@ -2316,10 +2319,12 @@ type CoverF = ReturnType<typeof reachTerm>
 interface CoverInputs {
   origin: CoverV3; param: CoverV4; plantTint: CoverV3; groundAttr: CoverV4; local: CoverV3; baseColor: CoverV3; shape: CoverV4
   drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
+  /** 1 on stone layers that share the terrain's outdoor night floor (#826), omitted/0 on plants. */
+  nightFloor?: CoverF
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
-function attributeInputs(reach: number): CoverInputs {
+function attributeInputs(reach: number, nightFloor = false): CoverInputs {
   return {
     origin: attribute<'vec3'>('aOrigin', 'vec3'),
     param: attribute<'vec4'>('aParam', 'vec4'),
@@ -2331,11 +2336,12 @@ function attributeInputs(reach: number): CoverInputs {
     drawnReach: reachScale.mul(reach),
     invBandReach: invReachScale.mul(5 / reach),
     invFarReach: invReachScale.mul(1 / (0.47 * reach)),
+    nightFloor: nightFloor ? float(1) as unknown as CoverF : undefined,
   }
 }
 
-function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
-  return coverMaterialFrom(attributeInputs(reach), look, coverMap)
+function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, nightFloor = false): THREE.MeshStandardNodeMaterial {
+  return coverMaterialFrom(attributeInputs(reach, nightFloor), look, coverMap)
 }
 
 function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
@@ -2646,7 +2652,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   let currentBlendOn = Boolean(vegBlend.value)
   let currentBiomeKey = look?.groundBiomeKey ?? ''
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${inputs.nightFloor ? ':nf' : ''}${look?.groundBiomeKey ?? ''}`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
     const nextBiomeKey = look?.groundBiomeKey ?? ''
@@ -2688,9 +2694,12 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return out
   })())
-  // Share the terrain's outdoor night floor (#715, #814, #826) with zero extra textures so
-  // ground-cover stones never read darker than the ground beneath them at night.
-  material.emissiveNode = vertEmissive.add(outdoorMinimum(normalView).floor)
+  // Share the terrain's outdoor night floor (#715, #814, #826) strictly on stone layers with zero
+  // extra textures so cobbles never read darker than the ground beneath them at night while grass,
+  // ferns, flowers, and bioluminescent cover keep their exact contrast and silhouette.
+  material.emissiveNode = inputs.nightFloor
+    ? vertEmissive.add(outdoorMinimum(normalView).floor.mul(inputs.nightFloor))
+    : vertEmissive
   return material
 }
 
@@ -3487,12 +3496,17 @@ export class GroundCover implements System {
     const boulderProx = (shoreField || multiLakeShoreAt) ? sierraShoreBoulderProximity(data) : null
     const boulderHit: ShoreBoulderProximity = { inside: false, rim: 0 }
     this.layers = specs.map((spec, i) => {
-      // Layers on the same grid share a material: it depends only on the treadmill's reach.
+      // Layers on the same grid share a material: it depends only on the treadmill's reach and
+      // whether the layer carries the stone outdoor night floor (#826).
       const reach = spec.n * spec.spacing * 0.5
-      let m: THREE.Material | undefined = spec.motes ? (this.flyLook ??= fireflyMaterial(reach, reachScale)) : this.material.find((x) => x.userData.reach === reach)
+      const isStone = spec.forestFloor === 'stone'
+      let m: THREE.Material | undefined = spec.motes
+        ? (this.flyLook ??= fireflyMaterial(reach, reachScale))
+        : this.material.find((x) => x.userData.reach === reach && Boolean(x.userData.nightFloor) === isStone)
       if (!m) {
-        const made = coverMaterial(reach, this.look, this.coverTex)
+        const made = coverMaterial(reach, this.look, this.coverTex, isStone)
         made.userData.reach = reach
+        made.userData.nightFloor = isStone
         this.material.push(made)
         m = made
       }
@@ -3880,11 +3894,11 @@ export class GroundCover implements System {
       return layer
     })
     if (this.mergeDraws) {
-      const entries: { batch: Batch; shape: THREE.BufferGeometry; reach: number }[] = []
+      const entries: { batch: Batch; shape: THREE.BufferGeometry; reach: number; nightFloor: boolean }[] = []
       this.layers.forEach((layer, i) => {
         if (layer.kind === 'motes') return
-        const spec = specs[i], reach = spec.n * spec.spacing * 0.5
-        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach })
+        const spec = specs[i], reach = spec.n * spec.spacing * 0.5, nightFloor = spec.forestFloor === 'stone'
+        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, nightFloor })
       })
       if (entries.length > 0) {
         this.merged = new MergedCover(entries, this.look, this.coverTex, this.camera)
