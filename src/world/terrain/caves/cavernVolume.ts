@@ -596,9 +596,16 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
-            const surfaceFade = isOutlet && !onFloor && !underFloor
+            let surfaceFade = isOutlet && !onFloor && !underFloor
               ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
               : 0
+            if (c.springSurvey) {
+              // The cover ends where the eroded lip curves under the
+              // hillside. Only the outward face inherits meadow or snow.
+              const exposed = smoothstep(0.35, 0.92, aligned) * smoothstep(1.05, 0.1, original - y)
+              surfaceFade *= exposed
+              if (hillSkin < 0.999) skin *= exposed
+            }
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
             // A colour match is not proof the terrain covers this triangle.

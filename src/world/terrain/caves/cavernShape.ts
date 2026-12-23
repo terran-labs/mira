@@ -817,7 +817,9 @@ function geologicalWallRelief(
   ribStrength: number,
   portalProx: number,
 ): number {
-  if (!c.profile && !c.fractureRibs && !c.strataAngle) return 0
+  // Surveyed streams have local beds in springCavity. A second sine
+  // wave on both walls would leave matching terraces across the stream.
+  if (c.springSurvey || (!c.profile && !c.fractureRibs && !c.strataAngle)) return 0
   // Tilted horizontal strata ledges (subtle stepped sedimentary/granite bands).
   const strataCoord = (y * strataCos + t * strataSin) * 0.42
   const strataWave = Math.sin(strataCoord * Math.PI * 2 + (c.seed & 63) * 0.1)

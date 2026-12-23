@@ -60,15 +60,19 @@ export function springFloorRise(c: CavernPlacement, s: number, dt: number): numb
   const step = 0.14 * smoothstep(-0.16, 0.19, parting + dip * 0.15)
   const edge = wetHalf(c, s) + parting * 0.4
   const side = Math.sign(dt)
+  // Alternating scour pools cut back the outside bank while debris piles
+  // up on the opposite bank. The driving line stays clear on either side.
+  const flow = noise3(s * 0.17, rock.along, c.z * 0.1, c.seed + 153)
   const wash = noise3(s * 0.28, side * 2.4, dip, c.seed + 127)
-  const toe = Math.max(2.27, edge - 0.24) + 0.58 * (wash + 0.62) ** 2
-  const bench = smoothstep(toe, toe + 1.28 + 0.54 * parting, dist)
+  const scour = smoothstep(-0.56, 0.58, side * (flow + section(rock.tilt, s) * 0.35) + 0.65 * wash)
+  const toe = Math.max(2.27, edge - 0.24) + 1.85 * scour
+  const bench = smoothstep(toe, toe + 0.95 + 0.65 * scour + 0.4 * parting, dist)
   const broken = 1 - section(rock.cover, s)
   // Broad spalls rest against a low shelf. Keep their summits wider
   // than the mesh spacing so one high vertex cannot form a spike.
   const block = noise3(s * 0.43, dt * 0.60, dip, c.seed + 77)
   const rubble = smoothstep(-0.38, 0.6, block) * (0.48 + broken * 0.86)
-  const shelf = 1.46 + parting * 0.52 + rubble + 0.62 * wash
+  const shelf = Math.max(0.1, 1.92 - 1.65 * scour + parting * 0.62 + rubble * (1.1 - scour * 0.68))
   return step + bench * shelf * smoothstep(-2, 2, s)
 }
 
@@ -92,9 +96,12 @@ export function springCavity(
     const fault = noise3(strike * 0.27, cross * 0.24, bed * 0.15, c.seed + 89)
     const crack = Math.abs(noise3(cross * 0.54, strike * 0.36, bed * 0.22, c.seed + 57))
     const ledge = noise3(strike * 0.13, cross * 0.15, bed * 0.92, c.seed + 51)
-    const step = smoothstep(-0.18, 0.16, ledge + 0.18 * fault)
-    const pinch = 0.54 + 1.18 * fault + step * 0.82 + Math.tanh(dt) * lean * 0.56
-    const intrusion = Math.max(0, pinch - 0.76 * smoothstep(0, 0.32, crack))
+    // The exposed rim weathers back to broad shoulders. Only sheltered
+    // sections retain the thin, projecting edges between adjacent beds.
+    const shelter = smoothstep(c.portal - 2, c.portal + 3, s)
+    const step = smoothstep(-0.34, 0.32, ledge + 0.18 * fault)
+    const pinch = 0.61 + 1.08 * fault + Math.tanh(dt) * lean * 0.56
+    const intrusion = Math.max(0, pinch + shelter * (step * 0.82 - 0.76 * smoothstep(0, 0.32, crack)))
     cavity += lift * intrusion
   }
   return smoothMax(cavity, bedRise - height, 0.24)
