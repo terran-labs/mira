@@ -8,8 +8,13 @@ import type { BufferAttribute, InterleavedBufferAttribute } from 'three/webgpu'
 export interface Flatness {
   /** Largest patch over the whole surface, 0..1: the figure the #830 audit used. */
   whole: number
-  /** The same with the buried underside left out of both patch and total: what a player can see. */
+  /**
+   * The largest patch a player can see, as a share of the stone without its underside: what the art
+   * guide's limits apply to. They were set on whole stones, buried flanks included (#821).
+   */
   seen: number
+  /** The same patch as a share of only what stands above the bed: harsher on a mostly buried stone. */
+  above: number
   /** Area of the largest seen patch, in square metres when `scale` gives the rock's real size. */
   patchArea: number
   triangles: number
@@ -22,8 +27,11 @@ const NEAR = Math.cos(4 * Math.PI / 180)
  * `indices` lists one closed rock's triangles. Vertices are welded by position first, because
  * lofted rocks repeat vertices along a seam and round a cap. An underside is any triangle that
  * faces almost straight down in the lowest tenth of the rock. The same rule serves every builder.
+ * `bed` is the height below which the ground hides the rock, where its builder has one.
  */
-export function rockFlatness(p: Points, indices: ArrayLike<number>, scale: readonly [number, number, number] = [1, 1, 1]): Flatness {
+export function rockFlatness(
+  p: Points, indices: ArrayLike<number>, scale: readonly [number, number, number] = [1, 1, 1], bed = -Infinity,
+): Flatness {
   const T = indices.length / 3
   const weld = new Map<string, number>(), id = new Map<number, number>()
   const at: number[][] = []
@@ -38,7 +46,7 @@ export function rockFlatness(p: Points, indices: ArrayLike<number>, scale: reado
     id.set(v, w)
     low = Math.min(low, q[1]); high = Math.max(high, q[1])
   }
-  const normal: number[][] = [], area: number[] = [], buried: boolean[] = []
+  const normal: number[][] = [], area: number[] = [], under: boolean[] = [], hidden: boolean[] = []
   const edges = new Map<string, number[]>()
   for (let t = 0; t < T; t++) {
     const ids = [0, 1, 2].map(j => id.get(indices[t * 3 + j])!)
@@ -48,7 +56,9 @@ export function rockFlatness(p: Points, indices: ArrayLike<number>, scale: reado
     const l = Math.hypot(n[0], n[1], n[2])
     area.push(l / 2)
     normal.push(l > 0 ? n.map(k => k / l) : [0, 0, 0])
-    buried.push(normal[t][1] < -0.9 && (a[1] + b[1] + c[1]) / 3 < low + (high - low) * 0.1)
+    const y = (a[1] + b[1] + c[1]) / 3
+    under.push(normal[t][1] < -0.9 && y < low + (high - low) * 0.1)
+    hidden.push(under[t] || y < bed)
     for (let j = 0; j < 3; j++) {
       const x = ids[j], y = ids[(j + 1) % 3]
       const key = x < y ? `${x}:${y}` : `${y}:${x}`
@@ -60,11 +70,11 @@ export function rockFlatness(p: Points, indices: ArrayLike<number>, scale: reado
   const beside: number[][] = Array.from({ length: T }, () => [])
   for (const list of edges.values()) for (const x of list) for (const y of list) if (x !== y) beside[x].push(y)
 
-  const largest = (skipBuried: boolean): { patch: number; total: number } => {
-    let patch = 0, total = 0
+  const areaOf = (skip?: boolean[]): number => area.reduce((sum, a, t) => (skip?.[t] ? sum : sum + a), 0)
+  const largest = (skip?: boolean[]): number => {
+    let patch = 0
     for (let s = 0; s < T; s++) {
-      if (skipBuried && buried[s]) continue
-      total += area[s]
+      if (skip?.[s]) continue
       const [nx, ny, nz] = normal[s]
       const taken = new Set([s]), stack = [s]
       let sum = 0
@@ -72,14 +82,16 @@ export function rockFlatness(p: Points, indices: ArrayLike<number>, scale: reado
         const t = stack.pop()!
         sum += area[t]
         for (const o of beside[t]) {
-          if (taken.has(o) || (skipBuried && buried[o])) continue
+          if (taken.has(o) || skip?.[o]) continue
           if (normal[o][0] * nx + normal[o][1] * ny + normal[o][2] * nz > NEAR) { taken.add(o); stack.push(o) }
         }
       }
       patch = Math.max(patch, sum)
     }
-    return { patch, total }
+    return patch
   }
-  const whole = largest(false), seen = largest(true)
-  return { whole: whole.patch / whole.total, seen: seen.patch / seen.total, patchArea: seen.patch, triangles: T }
+  const patchArea = largest(hidden)
+  return {
+    whole: largest() / areaOf(), seen: patchArea / areaOf(under), above: patchArea / areaOf(hidden), patchArea, triangles: T,
+  }
 }
