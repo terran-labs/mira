@@ -12,6 +12,7 @@ import { Lasers } from '../../src/gear/Lasers'
 import type { PlasmaFx } from '../../src/gear/plasma/PlasmaFx'
 import { PlasmaLights } from '../../src/gear/plasma/PlasmaLights'
 import { PLASMA_CAPACITY, PlasmaVolumes } from '../../src/gear/plasma/PlasmaVolumes'
+import { clearOfEye } from '../../src/vehicles/zorb'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
@@ -69,6 +70,18 @@ describe('gear plasma (#825)', () => {
       expect(lights.mesh).not.toBeNull()
       expect(validateShaderMesh(lights.mesh!)).toEqual([])
     } finally { volumes.dispose(); lights.dispose() }
+  })
+
+  it('hides the Zorb shell as it sweeps past the driver\'s eye, and only then', () => {
+    const shell = new THREE.Object3D(), camera = new THREE.PerspectiveCamera()
+    const seen = (radius: number, eye: number): number => {
+      shell.scale.setScalar(radius); shell.updateMatrixWorld()
+      camera.position.set(0, eye, 0); camera.updateMatrixWorld()
+      return clearOfEye(shell, camera)
+    }
+    expect(seen(0.8, 0.8)).toBe(0)
+    expect(seen(3, 0.8)).toBe(1)
+    expect(seen(3, 12)).toBe(1)
   })
 
   it('drops a volume with a bad number and never overruns its pool', () => {

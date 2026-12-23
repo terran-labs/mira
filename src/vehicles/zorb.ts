@@ -1361,6 +1361,8 @@ const MORPH_PETALS = 6
 const PETAL_LAG = 0.3
 /** Seconds the morph's light takes to fade to about a third once the shell is whole. */
 const MORPH_AFTERGLOW = 0.16
+/** Closing, the morph's light climbs at this rate, per second. */
+const MORPH_CLOSE_RISE = 12
 /** The plasma shield stays dark until the morph has unfolded this much, then comes up at MORPH_SHIELD_RISE per second. */
 const MORPH_SHIELD_HOLD = 0.6
 const MORPH_SHIELD_RISE = 8
@@ -1375,6 +1377,19 @@ const WOBBLE_DAMPING = 0.3
 const WOBBLE_STEP = 1 / 120
 /** Share of `zorb.lockFlash` the plasma shield flares by at the lock. */
 const LOCK_SHIELD_FLARE = 0.5
+
+const _eye = new THREE.Vector3(), _centre = new THREE.Vector3()
+/**
+ * The unfolding shell sweeps past the driver's own eye as the ball opens and closes. Share of its
+ * light to draw, 0 to 1: none as it passes the camera, all of it from 1.6 m off, so the cabin does
+ * not flash (#825). From any camera outside the vehicle this is 1.
+ */
+export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined): number {
+  if (!object || !camera) return 1
+  const radius = Math.hypot(object.matrixWorld.elements[0], object.matrixWorld.elements[1], object.matrixWorld.elements[2])
+  const gap = Math.abs(_eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_centre.setFromMatrixPosition(object.matrixWorld)) - radius)
+  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(gap, 0.1, 1.6) : 1
+}
 
 /**
  * Unified Zorb force-field and morph-shell material (#151, #226, #445): one shared pipeline covers
@@ -1405,7 +1420,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
-  const light = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.morphLight ?? 0)
+  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * clearOfEye(object, camera))
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // Shared per-vertex noise varying on the 64x32 unit sphere:
@@ -1924,7 +1939,8 @@ export class ZorbShield implements ShieldData {
       const s4 = this.morphS * this.morphS * this.morphS * this.morphS
       const flash = Math.max(0, zorbLockFlash.value)
       const target = this.springy && ball.morphDir > 0 ? LOCK_LIGHT_START + (1 - LOCK_LIGHT_START + flash) * s4 : 1
-      this.light += (target - this.light) * Math.min(1, dt * 40)
+      // Closing starts from a dark lattice all round the driver, so it comes up over several frames, not in one (#825).
+      this.light += (target - this.light) * Math.min(1, dt * (ball.morphDir > 0 ? 40 : MORPH_CLOSE_RISE))
       radius = ball.morphRadius(this.morphS)
     } else {
       // The springy field locks: the shield flares and the shell springs a little past its size
