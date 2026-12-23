@@ -131,7 +131,7 @@ export function surveySpringOutlet(
       // Probe the actual passage and chamber four metres below the
       // hillside. The cut can lean outside the nominal channel width.
       // Check above the bed even where the hillside falls below it.
-      const survey = { ...c, realHole: true }
+      const survey: CavernPlacement = { ...c, realHole: true }
       const sample = { value: 0, skin: 0 }
       let lastOpen = 0
       for (let s = 0; s <= Math.ceil(length + c.chamberLong); s++) {
