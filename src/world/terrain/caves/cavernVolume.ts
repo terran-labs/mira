@@ -602,7 +602,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             if (c.springSurvey) {
               // The cover ends where the eroded lip curves under the
               // hillside. Only the outward face inherits meadow or snow.
-              const exposed = smoothstep(0.35, 0.92, aligned) * smoothstep(1.05, 0.1, original - y)
+              // A cut shelf can face up and still be below the lip. Use
+              // distance into the bank as well as the surface normal.
+              const bank = smoothstep(-0.3, 1.1, s) * smoothstep(c.tunnelHeight, c.tunnelHeight * 0.66, y - floorY)
+              const exposed = smoothstep(0.35, 0.92, aligned) * smoothstep(1.05, 0.1, original - y) * (1 - bank)
               surfaceFade *= exposed
               if (hillSkin < 0.999) skin *= exposed
             }

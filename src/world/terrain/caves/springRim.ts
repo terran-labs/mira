@@ -17,8 +17,11 @@ export function roundSpringRim(
     if (s < -2 || s > c.portal + 5) continue
     const height = y0 + positions[i * 3 + 1] * pitch - floorAt(c, s)
     const t = Math.abs(t0 + positions[i * 3 + 2] * pitch)
-    weight[i] = smoothstep(0.8, 2, height) * smoothstep(c.tunnelHeight + 2, c.tunnelHeight, height)
-      * smoothstep(c.tunnelHalf + 2, c.tunnelHalf, t) * smoothstep(c.portal + 5, c.portal + 2, s)
+    const lip = smoothstep(c.portal, 0, s)
+    const crown = c.tunnelHeight + 3.6 * lip
+    const shoulder = c.tunnelHalf + 2.2 * lip
+    weight[i] = smoothstep(0.8, 2, height) * smoothstep(crown + 2, crown, height)
+      * smoothstep(shoulder + 2, shoulder, t) * smoothstep(c.portal + 5, c.portal + 2, s)
   }
   // Corner cutting on the shared net removes solitary spikes at saddles
   // without erasing the bedding steps further upstream.

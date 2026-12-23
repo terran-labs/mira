@@ -65,20 +65,22 @@ export function springFloorRise(c: CavernPlacement, s: number, dt: number): numb
   const flow = noise3(s * 0.17, rock.along, c.z * 0.1, c.seed + 153)
   const wash = noise3(s * 0.28, side * 2.4, dip, c.seed + 127)
   const scour = smoothstep(-0.56, 0.58, side * (flow + section(rock.tilt, s) * 0.35) + 0.65 * wash)
-  const toe = Math.max(2.27, edge - 0.24) + 1.85 * scour
-  const bench = smoothstep(toe, toe + 0.95 + 0.65 * scour + 0.4 * parting, dist)
+  // Keep the foot of the bank under the wetted width. The outer shelf
+  // can retreat independently without exposing the edge of the ice.
+  const toe = Math.max(2.27, edge - 0.48) + 0.42 * scour
+  const foot = smoothstep(toe, toe + 0.88 + parting * 0.26, dist)
+  const bench = smoothstep(toe + 0.25, toe + 1.16 + 1.52 * scour + 0.4 * parting, dist)
   const broken = 1 - section(rock.cover, s)
   // Broad spalls rest against a low shelf. Keep their summits wider
   // than the mesh spacing so one high vertex cannot form a spike.
   const block = noise3(s * 0.43, dt * 0.60, dip, c.seed + 77)
   const rubble = smoothstep(-0.38, 0.6, block) * (0.48 + broken * 0.86)
-  const shelf = Math.max(0.1, 1.92 - 1.65 * scour + parting * 0.62 + rubble * (1.1 - scour * 0.68))
-  return step + bench * shelf * smoothstep(-2, 2, s)
+  const shelf = Math.max(0, 0.54 - 0.92 * scour + parting * 0.65 + rubble * (1.12 - scour * 0.72))
+  return step + (foot * (1.64 + 0.26 * wash) + bench * shelf) * smoothstep(-4, 0, s)
 }
 
-/** Signed rock on the cavity side. The inherited tunnel is a maximum
- * excavation envelope. Joint ribs, overhanging beds and spalls intrude
- * from it, keeping the vehicle envelope open under the lowest ledges. */
+/** Signed rock on the cavity side. Above the stream the thin outside
+ * beds break away, while buried sections retain ribs and ledges. */
 export function springCavity(
   c: CavernPlacement, s: number, dt: number, height: number, cavity: number, bedRise: number,
 ): number {
@@ -103,6 +105,22 @@ export function springCavity(
     const pinch = 0.61 + 1.08 * fault + Math.tanh(dt) * lean * 0.56
     const intrusion = Math.max(0, pinch + shelter * (step * 0.82 - 0.76 * smoothstep(0, 0.32, crack)))
     cavity += lift * intrusion
+    // Recess the bare hillside at the spring. Scour attacks the low
+    // shoulder first, then the unsupported roof breaks back to a joint.
+    // The cover survey applies from the portal upstream, so the alcove
+    // must end before that section, including on very steep slopes.
+    if (s < c.portal && s > -c.apron) {
+      const weak = 1 - section(rock.cover, s)
+      const reach = smoothstep(-c.apron, 0, s) * smoothstep(c.portal, c.portal * 0.29, s)
+      const wallLoss = smoothstep(0.3, 2.1, height) * (1 - smoothstep(3, 6, height))
+      const lowSide = -lean * dt / c.tunnelHalf
+      const roofLoss = smoothstep(2.75, 5.6, height)
+      const breakY = Math.abs(dt + 0.38 * c.tunnelHalf * lean + 1.7 * fault)
+      const joint = smoothstep(c.tunnelHalf * 1.24, 0.6, breakY)
+      const scour = wallLoss * (1.45 + 1.24 * lowSide + 1.1 * fault)
+      const collapse = roofLoss * (0.78 + 2.75 * joint + 0.65 * lowSide + 0.85 * fault)
+      cavity -= reach * (0.46 + 0.54 * weak) * Math.max(0, Math.min(4.2, scour + collapse))
+    }
   }
   return smoothMax(cavity, bedRise - height, 0.24)
 }
