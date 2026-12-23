@@ -348,7 +348,13 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Light that came in through the mouth fades with depth like the rest of the sky's (#715), by
     // light.caveFillFollowsAccess: 0 keeps #602's fill at full depth.
     const access = caveSkyAccess(p).toVar()
-    const reach = mix(float(1), access, fillFollows).toVar()
+    // A driver adapts to the dark in close quarters. Seen across the
+    // valley, the same artificial fill made a flat bright wall visible
+    // through the mouth. Fade only the extra light, leaving direct sun,
+    // hemisphere light and the minimum visibility floor intact.
+    const toEye = cameraPosition.sub(p).toVar()
+    const adaptation = float(1).sub(smoothstep(12 * 12, 34 * 34, toEye.dot(toEye))).toVar()
+    const reach = mix(float(1), access, fillFollows).mul(mix(float(0.12), float(1), adaptation)).toVar()
     // Keep the passage visible under cover (#715). Faces looking towards the
     // eye receive the strongest fill. This term vanishes in open air.
     const within = caveInside(access).toVar()
@@ -360,7 +366,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const mineral = diffuseColor.rgb.div(light.max(0.25)).mul(vec3(1.15, 1, 0.9))
       const lift = mineral.mul(1.75).clamp(0, 1.4)
       const fillTint = mix(caveMinimumRadiance, vec3(caveMinimumRadiance.g).mul(vec3(1.02, 1, 0.98)), inside)
-      out.addAssign(fillTint.mul(form.mul(within)).mul(lift.mul(inside).add(1)))
+      out.addAssign(fillTint.mul(form.mul(within)).mul(lift.mul(inside).mul(adaptation).add(1)))
     })
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
