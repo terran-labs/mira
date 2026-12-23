@@ -22,6 +22,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../shared/params'
+import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
@@ -973,16 +974,21 @@ export class Rey extends Vehicle {
     }
 
     // (b) Speeding nearby vehicles in this same physics world (deflects both away gently before contact; zero violence!).
+    const wrapSize = this.terrain.wrapSize ?? 0
     for (const other of activeVehicles) {
       if (other === this || other.object.parent !== this.object.parent || !other.body.isValid()) continue
       const op = other.body.translation()
       const ov = other.body.linvel()
-      const rx = op.x - p.x, ry = op.y - p.y, rz = op.z - p.z
+      const rx = wrapSize > 0 ? wrapDelta(p.x, op.x, wrapSize) : op.x - p.x
+      const ry = op.y - p.y
+      const rz = wrapSize > 0 ? wrapDelta(p.z, op.z, wrapSize) : op.z - p.z
+      if (!Number.isFinite(rx + ry + rz) || !Number.isFinite(ov.x + ov.y + ov.z)) continue
       if (rx * rx + ry * ry + rz * rz > 160) continue
       const resp = evaluateShieldIntercept(rx, ry, rz, ov.x - v.x, ov.y - v.y, ov.z - v.z, 1.85, sp)
       if (!resp.active) continue
 
       const sep = resp.deflectSpeed * Math.min(1, dt * 10)
+      if (!Number.isFinite(sep)) continue
       // Push Rey softly away along -n (inertial mass stabilizer cancels local G-spike).
       this.tmpImpulse.x = -resp.nx * m * sep * 0.45
       this.tmpImpulse.y = Math.max(0, m * sep * 0.18)
@@ -991,11 +997,14 @@ export class Rey extends Vehicle {
 
       // Deflect the approaching vehicle cleanly outward if simulated locally.
       if (!other.body.isKinematic()) {
-        const om = other.body.mass() || 30
+        const rawMass = other.body.mass()
+        const om = Number.isFinite(rawMass) && rawMass > 0 ? rawMass : 30
         this.tmpImpulse.x = resp.nx * om * sep * 0.65
         this.tmpImpulse.y = Math.max(0, om * sep * 0.14)
         this.tmpImpulse.z = resp.nz * om * sep * 0.65
-        other.body.applyImpulse(this.tmpImpulse, true)
+        if (Number.isFinite(this.tmpImpulse.x + this.tmpImpulse.y + this.tmpImpulse.z)) {
+          other.body.applyImpulse(this.tmpImpulse, true)
+        }
       }
 
       this.shieldVisual.pulse(resp.nx, resp.ny, resp.nz, Math.max(0.6, resp.penetration), this.tmpQuat, false)

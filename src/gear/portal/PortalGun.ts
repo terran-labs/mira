@@ -275,7 +275,7 @@ export class PortalGun implements System {
     if (!portalAllowed.value) return false
     if (this.game.time - this.lastPlaceTime < 0.16) return false
     const vehicle = this.hooks.localVehicle()
-    if (!vehicle) return false
+    if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) return false
 
     const range = Math.max(20, Math.min(400, portalRange.value))
     const aim = aimFrom(this.game, vehicle.body, range)
@@ -390,19 +390,22 @@ export class PortalGun implements System {
 
     if (!portalAllowed.value || this.pairs.size === 0) {
       const v = this.hooks.localVehicle()
-      if (v) {
+      if (v && (typeof v.body.isValid !== 'function' || v.body.isValid())) {
         const t = v.body.translation()
-        this.prevVehiclePos.set(t.x, t.y, t.z)
-        this.hasPrevPos = true
-        this.lastVehicleBody = v.body.handle
+        if (Number.isFinite(t.x + t.y + t.z)) {
+          this.prevVehiclePos.set(t.x, t.y, t.z)
+          this.hasPrevPos = true
+          this.lastVehicleBody = v.body.handle
+        }
       }
       return
     }
 
     const vehicle = this.hooks.localVehicle()
-    if (!vehicle) return
+    if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) return
 
     const t = vehicle.body.translation()
+    if (!Number.isFinite(t.x + t.y + t.z)) return
     if (!this.hasPrevPos || this.lastVehicleBody !== vehicle.body.handle) {
       this.prevVehiclePos.set(t.x, t.y, t.z)
       this.hasPrevPos = true
@@ -412,7 +415,11 @@ export class PortalGun implements System {
 
     const currPos = _tmpPos.set(t.x, t.y, t.z)
     const lv = vehicle.body.linvel()
-    const vel = _tmpVel.set(lv.x, lv.y, lv.z)
+    const vel = _tmpVel.set(
+      Number.isFinite(lv.x) ? lv.x : 0,
+      Number.isFinite(lv.y) ? lv.y : 0,
+      Number.isFinite(lv.z) ? lv.z : 0,
+    )
 
     if (this.game.time >= this.cooldownUntil) {
       const size = this.hooks.wrapSize()
@@ -503,10 +510,12 @@ export class PortalGun implements System {
     entrySlot: 0 | 1,
     exitSlot: 0 | 1,
   ): void {
+    if (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid()) return
     const t = vehicle.body.translation()
     const r = vehicle.body.rotation()
     const lv = vehicle.body.linvel()
     const av = vehicle.body.angvel()
+    if (!Number.isFinite(t.x + t.y + t.z + r.x + r.y + r.z + r.w)) return
     const terrain = this.hooks.terrain()
     const size = this.hooks.wrapSize()
     const exitProbeY = exit.p[1] + 2.0
@@ -516,20 +525,43 @@ export class PortalGun implements System {
       exit,
       t,
       r,
-      lv,
-      av,
+      {
+        x: Number.isFinite(lv.x) ? lv.x : 0,
+        y: Number.isFinite(lv.y) ? lv.y : 0,
+        z: Number.isFinite(lv.z) ? lv.z : 0,
+      },
+      {
+        x: Number.isFinite(av.x) ? av.x : 0,
+        y: Number.isFinite(av.y) ? av.y : 0,
+        z: Number.isFinite(av.z) ? av.z : 0,
+      },
       vehicle.bottomOffset ?? 0.9,
       (x, z) => this.supportHeight(terrain, size > 0 ? wrapCoord(x, size) : x, exitProbeY, size > 0 ? wrapCoord(z, size) : z),
     )
+
+    if (
+      !Number.isFinite(result.pos.x + result.pos.y + result.pos.z)
+      || !Number.isFinite(result.rot.x + result.rot.y + result.rot.z + result.rot.w)
+    ) return
 
     // Wrap exit coordinates into canonical [-size/2, size/2) when crossing the toroidal seam so
     // the vehicle lands directly inside active terrain/cavern colliders with zero 1-tick jump.
     const outX = size > 0 ? wrapCoord(result.pos.x, size) : result.pos.x
     const outZ = size > 0 ? wrapCoord(result.pos.z, size) : result.pos.z
     _tmpPos.set(outX, result.pos.y, outZ)
-    _tmpQuat.set(result.rot.x, result.rot.y, result.rot.z, result.rot.w).normalize()
-    _tmpVel.set(result.vel.x, result.vel.y, result.vel.z)
-    _tmpAng.set(result.angvel.x, result.angvel.y, result.angvel.z)
+    _tmpQuat.set(result.rot.x, result.rot.y, result.rot.z, result.rot.w)
+    if (_tmpQuat.lengthSq() > 1e-8) _tmpQuat.normalize()
+    else _tmpQuat.set(0, 0, 0, 1)
+    _tmpVel.set(
+      Number.isFinite(result.vel.x) ? result.vel.x : 0,
+      Number.isFinite(result.vel.y) ? result.vel.y : 0,
+      Number.isFinite(result.vel.z) ? result.vel.z : 0,
+    )
+    _tmpAng.set(
+      Number.isFinite(result.angvel.x) ? result.angvel.x : 0,
+      Number.isFinite(result.angvel.y) ? result.angvel.y : 0,
+      Number.isFinite(result.angvel.z) ? result.angvel.z : 0,
+    )
 
     vehicle.teleportPose(_tmpPos, _tmpQuat, _tmpVel, _tmpAng)
     this.prevVehiclePos.copy(_tmpPos)
@@ -593,8 +625,9 @@ export class PortalGun implements System {
     this.syncWorldTransforms()
 
     const vehicle = this.hooks.localVehicle()
-    const refX = vehicle ? vehicle.body.translation().x : pose.p[0]
-    const refZ = vehicle ? vehicle.body.translation().z : pose.p[2]
+    const validVehicle = vehicle && (typeof vehicle.body.isValid !== 'function' || vehicle.body.isValid())
+    const refX = validVehicle ? vehicle.body.translation().x : pose.p[0]
+    const refZ = validVehicle ? vehicle.body.translation().z : pose.p[2]
     const imaged = this.imagedPose(pose, refX, refZ, this.hooks.wrapSize())
     this.burstSparks(imaged, slot, localEffect ? 20 : 12)
     emitDisturbance(imaged.p[0], imaged.p[1], imaged.p[2], 2.2, owner, DISTURBANCE_LASER)
@@ -647,8 +680,9 @@ export class PortalGun implements System {
 
   private syncWorldTransforms(): void {
     const vehicle = this.hooks.localVehicle()
-    const refX = vehicle ? vehicle.body.translation().x : this.game.camera.position.x
-    const refZ = vehicle ? vehicle.body.translation().z : this.game.camera.position.z
+    const validVehicle = vehicle && (typeof vehicle.body.isValid !== 'function' || vehicle.body.isValid())
+    const refX = validVehicle ? vehicle.body.translation().x : this.game.camera.position.x
+    const refZ = validVehicle ? vehicle.body.translation().z : this.game.camera.position.z
     const size = this.hooks.wrapSize()
 
     for (const pair of this.pairs.values()) {
