@@ -4,7 +4,8 @@
 # machine for heavy jobs throughout (tools/heavy.py), by phase:
 #   gate     from the gate wait until release.sh starts: no other heavy job starts at all,
 #            because extra load is what keeps a release waiting at its gate;
-#   running  written by release.sh itself: one other heavy job may share a slot beside it.
+#   running  written by release.sh itself: one other heavy job may share a slot beside it;
+#   quiet    also release.sh, from each deploy to the end of its checks: no other heavy job.
 # A job already running is never stopped. The hold names this script's PID, then release.sh's,
 # so it lifts when either ends, even if killed.
 #
