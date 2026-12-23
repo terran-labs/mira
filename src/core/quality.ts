@@ -159,6 +159,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
   'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
+  // Share of the light volumes gear plasma throws on the world (src/gear/plasma/PlasmaLights.ts, issue
+  // 825). Each reads the frame's depth, so none at Minimal and Low, where soft ground discs stand in.
+  'fx.plasma.lightDetail': [0, 0, 0.35, 0.6, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
   'water.spray': [false, true, true, true, true, true],

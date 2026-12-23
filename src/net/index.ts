@@ -63,6 +63,7 @@ import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../gear/BotGear'
 import { Lasers } from '../gear/Lasers'
+import { noseWorld } from '../gear/nose'
 import { Blast } from '../gear/blast'
 import { beamAimDirection } from '../gear/aim'
 import { laserInterval, lasersAllowed, laserSpeed } from '../gear/params'
@@ -601,6 +602,18 @@ export class NetClient implements System {
         const v = this.vehicleOf(id)
         if (!v) return false
         v.drawnCockpit(alpha, out)
+        return true
+      },
+      poseOf: (id, alpha, at, turn) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        v.drawnCentre(alpha, at); v.drawnQuaternion(alpha, turn)
+        return true
+      },
+      noseOf: (id, out) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        noseWorld(v, out)
         return true
       },
       judgedId: (h) => this.judgedId(h),

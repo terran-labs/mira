@@ -5,6 +5,7 @@ import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeom
 import { markRideInterior } from '../effects/rideVisibility'
 import { BUGGY_TYRE_SEGMENTS, buggyTreadExtent } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
+import { fastFractal3 } from '../effects/fastFractal'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
 import { DynamicMeshBatch } from './dynamicBatch'
@@ -437,6 +438,8 @@ function getSharedWingMaterial(
   }
   const field = forceField({ cell: WING_CELL, contact, perObject: true })
   const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
+  // Long along the flow, fine across it, and carried aft at the old band's pace (#825).
+  const vWingThread = vec3(p.x.mul(2.6), p.y.mul(.7).add(time.mul(.95)), time.mul(.22)).toVarying('vWingThread')
   // Single-pass wing evaluation: evaluates outlineRim, fresnel, flow, scanOpen, and waterHalfWeight
   // once, returning (eg, hotOut, energyA, tintA) for unified premultiplied-alpha compositing (#151, #445).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -450,10 +453,13 @@ function getSharedWingMaterial(
       const fresnel = fg.mul(fg).mul(fg.sqrt())
       const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
       const fb2 = fb.mul(fb).toVar()
-      const flow = fb2.mul(fb2).mul(fb2).toVar()
+      const thread = float(1).sub(fastFractal3(vWingThread, 2, 2.3, .5).abs().mul(2.6)).clamp(0, 1).toVar()
+      const strand = thread.mul(thread).mul(thread).toVar()
+      // The old band still passes; what it lights now is the threads, and a little of the sheet.
+      const flow = fb2.mul(fb2).mul(fb2).mul(strand.mul(1.5).add(.25)).add(strand.mul(.3)).toVar()
       const absb = field.absorb.toVar()
       const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
-      const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
+      const glow = edge.mul(strand.mul(.9).add(.75)).add(rim.mul(strand.mul(1.5).add(1.3))).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
       const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(absb.mul(.25)).add(.05), 0, .8)
       const cover = float(1).toVar()
       const hotOut = float(0).toVar()
