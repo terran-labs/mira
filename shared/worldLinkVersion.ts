@@ -59,6 +59,19 @@ export function linkVersionValues(recipe: string, sierra: boolean, version: numb
   return out
 }
 
+/**
+ * The link version to write for a world (#827): the newest version, among those where a row that
+ * applies to its biome changes (and 0), whose values the world has. So an old Ice world writes no
+ * marker even when Alpine has a newer row, and a fresh one writes its own row's version. Null when
+ * no version matches: the link then names the current version and the settings that differ.
+ */
+export function matchingLinkVersion(recipe: string, sierra: boolean, value: (id: string) => unknown, rows: readonly LinkVersionRow[] = LINK_VERSIONS): number | null {
+  const applicable = linkRowsFor(recipe, sierra, rows)
+  const candidates = [...new Set([0, ...applicable.map(row => row.version)])].sort((a, b) => b - a)
+  for (const v of candidates) if (applicable.every(row => value(row.id) === (v >= row.version ? row.value : row.legacy))) return v
+  return null
+}
+
 /** Read a link's version marker value; 0 when absent or malformed. */
 export function parseLinkVersion(raw: string): number {
   const n = Number(raw.trim())

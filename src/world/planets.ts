@@ -11,7 +11,7 @@
  */
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, parseLinkVersion } from '../../shared/worldLinkVersion'
+import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -177,11 +177,7 @@ export function encodeWorld(): string {
   // Versioned settings (#827): name the newest link version whose values this world has, so an older
   // world shared now keeps a short marker (or none, at version 0) instead of naming each setting. When
   // no version matches, the link names the current version and the settings that differ from it.
-  const rows = linkRowsFor(recipe.id, alpineSierra)
-  let version = currentLinkVersion()
-  for (let v = version; v >= 0; v--) {
-    if (rows.every(row => world[row.id] === (v >= row.version ? row.value : row.legacy))) { version = v; break }
-  }
+  const version = matchingLinkVersion(recipe.id, alpineSierra, id => world[id]) ?? currentLinkVersion()
   const versioned = new Map(Object.entries(linkVersionValues(recipe.id, alpineSierra, version)))
   for (const id of Object.keys(world).sort()) {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
