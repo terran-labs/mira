@@ -32,7 +32,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, attribute, cameraPosition, float, max, mix, normalView, positionViewDirection, positionWorld, pow, sin,
+  Fn, abs, attribute, cameraPosition, cos, float, max, mix, normalView, positionViewDirection, positionWorld, pow, sin,
   smoothstep, time, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -690,19 +690,56 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   useAdaptiveRoughEnvironment(mat, 0.9)
   const col = attribute('color', 'vec3')
   const a = attribute('findAttr', 'vec4')
-  const crystal = a.x, inner = a.y, sparkle = a.z, phase = a.w
+  // findAttr.x encodes material mode: 0 stone/wet dripstone, 1 crystal, 2 bioluminescent flora,
+  // 3 luminous mineral rimstone pool water, 4 proximity-reactive resonant monolith crystal (#805).
+  const mode = a.x, inner = a.y, sparkle = a.z, phase = a.w
+  const isBiolum = smoothstep(1.5, 1.9, mode).mul(float(1).sub(smoothstep(2.1, 2.5, mode)))
+  const isPool = smoothstep(2.5, 2.9, mode).mul(float(1).sub(smoothstep(3.1, 3.5, mode)))
+  const isResonant = smoothstep(3.5, 3.9, mode)
+  const mode01 = mode.clamp(0, 1)
+  const isCrystal = mode01.mul(float(1).sub(isBiolum).sub(isPool).sub(isResonant).clamp(0, 1))
   const ndotv = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
   const grazing = pow(max(float(1).sub(ndotv), float(1e-5)), float(3))
   mat.colorNode = skipInNormalsPrePass(col, vec3(0.5))
-  mat.roughnessNode = skipInNormalsPrePass(mix(float(0.86), mix(float(0.16), float(0.05), sparkle), crystal), float(0.8))
+  const stoneRough = mix(float(0.86), float(0.36), sparkle)
+  const crystalRough = mix(float(0.16), float(0.05), sparkle)
+  const baseRough = mix(stoneRough, crystalRough, mode01)
+  const finalRough = mix(
+    mix(
+      mix(baseRough, mix(float(0.46), float(0.24), sparkle), isBiolum),
+      float(0.04),
+      isPool,
+    ),
+    float(0.07),
+    isResonant,
+  )
+  mat.roughnessNode = skipInNormalsPrePass(finalRough, float(0.8))
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const d = positionWorld.sub(cameraPosition)
-    const fade = float(1).sub(smoothstep(60 * 60, 120 * 120, d.dot(d)))
+    const d2 = d.dot(d)
+    const fade = float(1).sub(smoothstep(60 * 60, 120 * 120, d2))
+    const localFade = float(1).sub(smoothstep(45 * 45, 95 * 95, d2))
     // Each find breathes on its own slow rhythm (art guide 4: a staggered symphony, never in step).
     const breathe = sin(time.mul(0.35).add(phase.mul(6.2832))).mul(0.25).add(0.75)
-    const held = inner.mul(0.05).add(0.012).mul(breathe).add(grazing.mul(0.05))
+    const heldCrystal = inner.mul(0.05).add(0.012).mul(breathe).add(grazing.mul(0.05))
+    const crystalGlow = heldCrystal.mul(isCrystal).mul(fade)
+    // Bioluminescent cave flora: soft staggered organic pulse fading locally within chambers.
+    const bioPulse = sin(time.mul(0.75).add(phase.mul(6.2832))).mul(0.28).add(0.72)
+    const bioGlow = inner.mul(0.55).mul(bioPulse).add(grazing.mul(0.14)).mul(isBiolum).mul(localFade)
+    // Luminous mineral rimstone pool water: dual-wave procedural caustic ripple shimmer.
+    const causticA = sin(positionWorld.x.mul(2.4).add(time.mul(1.1)).add(phase.mul(6.2832)))
+      .mul(cos(positionWorld.z.mul(2.2).sub(time.mul(0.85))))
+    const causticB = sin(positionWorld.x.mul(4.7).sub(positionWorld.z.mul(4.1)).add(time.mul(1.6)))
+    const caustic = causticA.mul(0.22).add(causticB.mul(0.14)).add(0.76)
+    const poolGlow = inner.mul(0.46).mul(caustic).add(grazing.mul(0.16)).mul(isPool).mul(localFade)
+    // Resonant ancient monolith rings: quiet beckoning glow from afar that visibly brightens
+    // with a gentle harmonic standing-wave shimmer when the player drives within 18 m.
+    const prox = float(1).sub(smoothstep(4.5 * 4.5, 18 * 18, d2))
+    const harmonic = sin(time.mul(2.4).sub(positionWorld.y.mul(2.1)).add(phase.mul(6.2832))).mul(0.22).add(0.78)
+    const resLevel = mix(float(0.18), float(0.95), prox).mul(harmonic)
+    const resGlow = inner.mul(resLevel).add(grazing.mul(mix(float(0.08), float(0.26), prox))).mul(isResonant).mul(fade)
     // Never fully black in the dark (#715): the same least light as the rock it is set in.
-    return col.mul(held).mul(crystal).mul(fade).add(caveSurfaceMinimumAt(positionWorld))
+    return col.mul(crystalGlow.add(bioGlow).add(poolGlow).add(resGlow)).add(caveSurfaceMinimumAt(positionWorld))
   })(), vec3(0))
   applyCurve(mat)
   return mat
