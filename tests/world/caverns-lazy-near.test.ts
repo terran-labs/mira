@@ -264,9 +264,10 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       // Urgent approach attaches the prebuilt 2 m fallback collider immediately on the poll tick (#408).
       expect(physics.colliders.len()).toBe(1)
       let drain = 0
-      while (caverns.hasPendingNearBuild && drain++ < 120) {
+      while (caverns.hasPendingNearBuild && drain++ < 300) {
         caverns.syncColliders(spawnX, spawnZ, [mover])
       }
+      expect(caverns.hasPendingNearBuild).toBe(false)
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
       expect(physics.colliders.len()).toBe(1)

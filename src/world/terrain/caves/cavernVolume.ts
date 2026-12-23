@@ -489,6 +489,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
 
       if (stage === 1) {
         const sliceStride = ny * nx
+        let kDone = 0
         for (; kCursor < nz; kCursor++) {
           const t = t0 + kCursor * voxel
           const kBase = kCursor * sliceStride
@@ -508,7 +509,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             }
             rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
           }
-          if (deadline !== Infinity && performance.now() >= deadline) {
+          kDone++
+          if (deadline !== Infinity && kDone >= 2 && performance.now() >= deadline) {
             kCursor++
             return null
           }
@@ -537,6 +539,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
 
       if (stage === 3) {
         const maxVaultH = maxCavityH + 2.5
+        let vDone = 0
         for (; vCursor < count; vCursor++) {
           const v = vCursor
           const v3 = v * 3
@@ -693,7 +696,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
             && coveredAt(world.x + 1.5, world.z - 1.5) && coveredAt(world.x - 1.5, world.z - 1.5)) under[v] = 1
 
-          if (deadline !== Infinity && (vCursor & 255) === 255 && performance.now() >= deadline) {
+          vDone++
+          if (deadline !== Infinity && vDone >= 1024 && (vCursor & 511) === 511 && performance.now() >= deadline) {
             vCursor++
             return null
           }

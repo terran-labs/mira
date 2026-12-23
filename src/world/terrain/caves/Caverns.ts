@@ -66,6 +66,12 @@ const MOVER_BUILD_MARGIN = 160
 export const URGENT_COLLIDER_MARGIN = 55
 /** Per-frame CPU budget (ms) for slicing non-urgent distant cavern volume construction (#408). */
 export const NON_URGENT_SLICE_BUDGET_MS = 3.5
+/**
+ * Per-frame CPU budget (ms) for upgrading an urgent-approach cavern already protected by its
+ * temporary 2 m fallback collider (`colliderIsFar === true`) so large #805 multi-branch networks
+ * finish upgrading to 1 m detail promptly without stalling a 60 fps frame (#408, #805).
+ */
+export const URGENT_UPGRADE_SLICE_BUDGET_MS = 8.0
 /** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
 const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
@@ -1345,7 +1351,8 @@ export class Caverns implements System {
         this.nonUrgentRanThisFrame = true
         if (!spanStart) spanStart = longFrames.start()
         if (pending.stepper) {
-          const volume = pending.stepper.step(NON_URGENT_SLICE_BUDGET_MS)
+          const sliceBudget = pending.entry.colliderIsFar ? URGENT_UPGRADE_SLICE_BUDGET_MS : NON_URGENT_SLICE_BUDGET_MS
+          const volume = pending.stepper.step(sliceBudget)
           if (volume) {
             pending.volume = volume
             pending.stepper = null

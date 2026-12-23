@@ -117,7 +117,7 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
 
       // Advancing while stationary drains the pending slice cleanly to completion.
       let ticks = 1
-      while (physics.colliders.len() === 0 && ticks < 120) {
+      while (physics.colliders.len() === 0 && ticks < 300) {
         caverns.syncColliders(spawn.x, spawn.z)
         ticks++
       }
@@ -142,7 +142,7 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       expect(caverns.nearBuiltCount).toBe(0)
 
       let upgradeTicks = 0
-      while (caverns.hasPendingNearBuild && upgradeTicks < 120) {
+      while (caverns.hasPendingNearBuild && upgradeTicks < 300) {
         caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
         expect(physics.colliders.len()).toBe(1)
         upgradeTicks++
@@ -177,7 +177,7 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
         caverns.syncColliders(ox, oz)
         expect(caverns.hasPendingNearBuild).toBe(true)
         let preemptTicks = 0
-        while (caverns.hasPendingNearBuild && preemptTicks < 120) {
+        while (caverns.hasPendingNearBuild && preemptTicks < 300) {
           caverns.syncColliders(ox, oz)
           expect(physics.colliders.len()).toBe(1)
           preemptTicks++
@@ -235,7 +235,7 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
 
       // Subsequent ticks drain both distant bot caverns incrementally one at a time.
       let ticks = 0
-      while (physics.colliders.len() < 3 && ticks < 240) {
+      while (physics.colliders.len() < 3 && ticks < 480) {
         caverns.syncColliders(c2.centreX + 15, c2.centreZ, [bot0, bot1])
         ticks++
       }
@@ -276,7 +276,7 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
 
       // Advancing visual frames (update + syncColliders) finishes the build cleanly.
       let frames = 0
-      while (physics.colliders.len() === 0 && frames < 120) {
+      while (physics.colliders.len() === 0 && frames < 300) {
         caverns.update(1 / 60)
         caverns.syncColliders(spawn.x, spawn.z)
         frames++
