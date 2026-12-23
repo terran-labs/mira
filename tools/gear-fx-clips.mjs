@@ -14,8 +14,8 @@
  * speed: it is set down `back` metres short of there and driven for `lead` seconds first. Each clip is
  * 8 s at 60 frames a second and starts from a fresh page, so nothing of one clip (Thunder's fireworks,
  * say) is left in the next. --cockpits takes stills from the driver's seat across one Plasma Tag shot,
- * for each vehicle in COCKPITS, at night, when a flash in the cabin is at its worst; all but the Buggy
- * are parked there.
+ * for each vehicle in COCKPITS, at night, when a flash in the cabin is at its worst: the Buggy driving,
+ * the others set down with no throttle at all (the Hovercraft still drifts a little on its cushion).
  *
  * Writes <tag>-<scene>-<cam>-<time>-<size>.mp4, or numbered .png stills at the seconds listed in
  * SCENES, and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on
@@ -100,10 +100,12 @@ function startOf(scene) {
 function firstSecond(trace) {
   const rows = trace.slice(0, FPS), span = (list) => [Math.min(...list), Math.max(...list)], [slow, fast] = span(rows.map((r) => r.speed))
   const hubs = rows[0].wheels.map((_, k) => rows.map((r) => r.wheels[k]))
+  // A craft without wheels says so: an empty list or a nought would read as no travel measured.
+  const none = hubs.length ? null : 'no wheels'
   return {
     speed: [slow, fast], speedChange: fast > 0.5 ? +((fast - slow) / fast).toFixed(4) : 0, vy: Math.max(...rows.map((r) => Math.abs(r.vy))), throttle: span(rows.map((r) => r.throttle)),
-    grounded: span(rows.map((r) => r.grounded)), travel: hubs.map((h) => { const [a, b] = span(h); return +(b - a).toFixed(4) }),
-    travelInAFrame: +Math.max(0, ...hubs.flatMap((h) => h.slice(1).map((y, i) => Math.abs(y - h[i])))).toFixed(4),
+    grounded: span(rows.map((r) => r.grounded)), travel: none ?? hubs.map((h) => { const [a, b] = span(h); return +(b - a).toFixed(4) }),
+    travelInAFrame: none ?? +Math.max(0, ...hubs.flatMap((h) => h.slice(1).map((y, i) => Math.abs(y - h[i])))).toFixed(4),
   }
 }
 
@@ -247,7 +249,8 @@ try {
     else if (cockpits) for (const time of list('times', 'night')) for (const vehicle of COCKPITS) takes.push({ time, cam: 'ride', name: 'cockpit', vehicle })
     else for (const time of list('times', 'day,dusk')) for (const cam of list('cams', 'orbit,ride')) for (const name of list('scenes', 'tag,thunder,portal,wings,zorb')) takes.push({ time, cam, name, vehicle: 'buggy' })
     for (const { time, cam, name, vehicle } of takes) {
-      const clip = `${tag}-${cockpits ? `${name}-${vehicle}` : name}-${cam}-${time}-${sizeName}`, t0 = Date.now(), scene = SCENES[name], still = cockpits || has('stills')
+      const clip = `${tag}-${cockpits ? `${name}-${vehicle}` : name}-${cam}-${time}-${sizeName}`, t0 = Date.now(), still = cockpits || has('stills')
+      const scene = cockpits && vehicle !== 'buggy' ? { ...SCENES[name], throttle: 0 } : SCENES[name]
       if (has('skip-done') && existsSync(join(out, `${clip}.json`))) continue
       const w = size.width * size.ratio, h = size.height * size.ratio
       // A fresh page each time: Thunder's fireworks would otherwise burst in the next clip's sky.
