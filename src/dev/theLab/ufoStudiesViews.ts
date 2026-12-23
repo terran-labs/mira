@@ -53,6 +53,7 @@ export class UfoViews {
   private turn = 0
   private disposed = false
   private envTarget?: THREE.RenderTarget
+  private groundMat?: THREE.MeshStandardNodeMaterial
   readonly ready: Promise<void>
   readonly sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMaterial())
   /** Draws per frame shared by views that are not live. */
@@ -106,14 +107,15 @@ export class UfoViews {
     scene.add(new THREE.HemisphereLight(0xb9c6d8, 0x3a3530, 1.1))
     const key = new THREE.DirectionalLight(0xffd6a8, 2.2)
     scene.add(key, key.target)
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), groundMaterial())
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), this.groundMaterial())
     scene.add(ground)
     scene.fog = new THREE.FogExp2(new THREE.Color(SKY_HORIZON).multiplyScalar(0.85), 0.001)
     const fit = (size: number) => {
-      sky.scale.setScalar(size * 400)
-      ground.scale.setScalar(size * 120)
-      key.position.set(-size * 3, size * 2.2, size * 1.4)
-      ;(scene.fog as THREE.FogExp2).density = 0.045 / size
+      const safe = Number.isFinite(size) && size > 0 ? size : 10
+      sky.scale.setScalar(safe * 400)
+      ground.scale.setScalar(safe * 120)
+      key.position.set(-safe * 3, safe * 2.2, safe * 1.4)
+      ;(scene.fog as THREE.FogExp2).density = 0.045 / safe
     }
     fit(10)
     return { scene, ground, key, fit }
@@ -231,6 +233,13 @@ export class UfoViews {
     this.frameMs = performance.now() - t0
   }
 
+  private groundMaterial(): THREE.MeshStandardNodeMaterial {
+    if (!this.groundMat) {
+      this.groundMat = new THREE.MeshStandardNodeMaterial({ color: 0x3e3b37, roughness: 0.96, metalness: 0 })
+    }
+    return this.groundMat
+  }
+
   dispose(): Promise<void> | undefined {
     if (this.disposed) return
     this.disposed = true
@@ -240,17 +249,12 @@ export class UfoViews {
     for (const target of this.opaqueDepth.values()) target.dispose()
     this.opaqueDepth.clear()
     this.envTarget?.dispose()
+    this.groundMat?.dispose()
+    this.groundMat = undefined
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
     return this.renderer.dispose()
   }
-}
-
-let ground: THREE.MeshStandardNodeMaterial | undefined
-function groundMaterial(): THREE.MeshStandardNodeMaterial {
-  if (ground) return ground
-  ground = new THREE.MeshStandardNodeMaterial({ color: 0x3e3b37, roughness: 0.96, metalness: 0 })
-  return ground
 }
 
 /**
@@ -283,6 +287,7 @@ export function leviathanSilhouette(): THREE.Group {
 export function heightBar(height: number): THREE.Group {
   const g = new THREE.Group()
   g.name = 'scale-bar'
+  if (!Number.isFinite(height) || height <= 0) return g
   const mat = new THREE.MeshBasicNodeMaterial({ color: 0xf3e6c9 })
   mat.colorNode = vec3(0.95, 0.9, 0.79)
   const w = height * 0.004
@@ -290,7 +295,8 @@ export function heightBar(height: number): THREE.Group {
   pole.position.y = height / 2
   g.add(pole)
   const step = 10 ** Math.floor(Math.log10(height))
-  for (let y = step; y <= height + 1e-6; y += step) {
+  if (!Number.isFinite(step) || step <= 0) return g
+  for (let y = step; y <= height * (1 + 1e-6); y += step) {
     const tick = new THREE.Mesh(new THREE.BoxGeometry(w * 6, w, w), mat)
     tick.position.y = y
     g.add(tick)

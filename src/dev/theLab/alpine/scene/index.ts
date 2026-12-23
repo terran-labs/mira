@@ -112,7 +112,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     }
     direction.sub(camera.position).normalize()
     const heading = Math.atan2(direction.x, -direction.z) + turn
-    const pitch = clamp(Math.asin(direction.y) + tilt, -.57, .73)
+    const pitch = clamp(Math.asin(clamp(direction.y, -1, 1)) + tilt, -.57, .73)
     direction.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), -Math.cos(heading) * Math.cos(pitch))
     camera.lookAt(direction.add(camera.position))
     eye.copy(camera.position)
@@ -160,7 +160,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     const mean = timings.reduce((sum, ms) => sum + ms, 0) / timings.length
     const render = renderer.info.render
     frameStats = {
-      fps: Math.round(1000 / mean),
+      fps: mean > 0 ? Math.round(1000 / mean) : 0,
       frameP50Ms: Number(quantile(.5).toFixed(1)),
       frameP90Ms: Number(quantile(.9).toFixed(1)),
       frameP95Ms: Number(quantile(.95).toFixed(1)),
@@ -186,7 +186,7 @@ export function mountScene(host: HTMLElement, onStats: (stats: Stats) => void) {
     raf = 0
     if (disposed || contextLost || document.hidden || !ready || !intersecting) return
     if (width > 1 && height > 1) {
-      if (previous) {
+      if (previous && now > previous) {
         const interval = now - previous
         sceneTime += Math.min(interval, 80) * .001
         if (timings.length === 180) timings.shift()

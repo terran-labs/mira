@@ -70,13 +70,14 @@ export function observatoryScenery() {
     base.scene.environmentIntensity = 1.05
     base.scene.add(dome, floor, rim, bounce)
     const fit = (radius: number) => {
-      base.fit(radius)
+      const safe = Number.isFinite(radius) && radius > 0 ? radius : 10
+      base.fit(safe)
       base.key.position.set(-2.8, 1.3, 1.15)
-      dome.scale.setScalar(radius * 240)
-      floor.scale.setScalar(radius * 11)
+      dome.scale.setScalar(safe * 240)
+      floor.scale.setScalar(safe * 11)
       const fog = base.scene.fog as THREE.FogExp2
       fog.color.setHex(0x31465a)
-      fog.density = 0.016 / radius
+      fog.density = 0.016 / safe
     }
     fit(10)
     return { scene: base.scene, floor, key: base.key, fit }

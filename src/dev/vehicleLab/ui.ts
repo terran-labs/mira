@@ -102,7 +102,7 @@ export function pick(label: string, options: readonly string[], index: number, o
 }
 
 /** Decimal places that show a slider's step exactly. */
-export const decimals = (step: number) => step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step) - 1e-9))
+export const decimals = (step: number) => !Number.isFinite(step) || step <= 0 ? 2 : step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step) - 1e-9))
 
 /**
  * A slider with a numeric readout and an optional reset button. Bounds may arrive reversed

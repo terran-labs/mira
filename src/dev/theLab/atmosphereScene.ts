@@ -8,6 +8,7 @@
 import * as T from 'three/webgpu'
 import { attribute, uniform } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
 import {
   aerialMie,
@@ -537,14 +538,17 @@ export async function createAtmosphereScene(
     wetGeom.setIndex(wet)
     wetGeom.computeVertexNormals()
 
-    terrain.geometry.dispose()
+    const previousTerrain = terrain.geometry
     terrain.geometry = geom
-    flow.geometry.dispose()
+    deferTextureDispose(previousTerrain)
+    const previousFlow = flow.geometry
     flow.geometry = wetGeom
+    deferTextureDispose(previousFlow)
 
     const nextOcean = new T.PlaneGeometry(size, size, 72, 72).rotateX(-Math.PI / 2)
-    ocean.geometry.dispose()
+    const previousOcean = ocean.geometry
     ocean.geometry = nextOcean
+    deferTextureDispose(previousOcean)
 
     sampler = new HeightSampler(data)
     const isLava = planet.values['world.seaKind'] === 0
