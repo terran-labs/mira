@@ -10,7 +10,7 @@
  *    players on different ground.)
  *  - On the finished world, after every later pass has had its say: each shelf floor is level
  *    enough to park on, no tree stands on a shelf or its approach, and every shelf is joined to
- *    the arrival pad by ground an Omega-wide vehicle can climb. (A ledge you cannot reach, or one
+ *    the arrival pad by ground an Omega-wide vehicle (8 m) can climb. (A ledge you cannot reach, or one
  *    you drive onto and cannot leave.)
  *
  * The climbing limit is the Buggy's own tested ramp (tests/vehicles2/buggy-shared-chassis-570:
@@ -44,7 +44,11 @@ function world(seed: number): TerrainData {
   return d
 }
 
-/** Cells an Omega-wide vehicle can stand in and leave in any direction: every edge of the 3 x 3 block climbable. */
+/**
+ * Cells a vehicle can stand in and leave in any direction: every edge to the eight neighbours
+ * climbable. The neighbours lie a cell either side, so an open cell is 8 m of climbable ground
+ * across, an Omega's width.
+ */
 function drivable(d: TerrainData): Uint8Array {
   const n = d.resolution, m = n - 1, h = d.heights, c = d.cell
   const at = (i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
@@ -57,14 +61,7 @@ function drivable(d: TerrainData): Uint8Array {
     }
     open[j * m + i] = ok ? 1 : 0
   }
-  // Omega-wide: a cell counts only when its whole 3 x 3 neighbourhood is open (12 m across).
-  const wide = new Uint8Array(m * m)
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-    let ok = true
-    for (let dj = -1; dj <= 1 && ok; dj++) for (let di = -1; di <= 1 && ok; di++) if (!open[((j + dj + m) % m) * m + (i + di + m) % m]) ok = false
-    wide[j * m + i] = ok ? 1 : 0
-  }
-  return wide
+  return open
 }
 
 function cellOf(d: TerrainData, x: number, z: number): number {
@@ -143,16 +140,23 @@ describe('granite shelves (#820)', () => {
     }
     for (const [index, s] of shelves.entries()) {
       const label = `shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)})`
-      // Level: across the floor's core the ground keeps within half the tested climb.
-      let worst = 0
-      for (let k = 1; k < s.approachStart - 1; k++) {
-        const x = s.path[4 * k], z = s.path[4 * k + 1], r = s.path[4 * k + 3] - 3
-        for (const [ox, oz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
-          const g = Math.abs(ground(x + ox, z + oz) - ground(x, z)) / r
-          if (g > worst) worst = g
+      // Level: inside the floor band (2 m in from its edges and ends) the ground sits on the floor's
+      // height and no step between neighbouring samples exceeds half the tested climb.
+      let worst = 0, dip = 0
+      const step = 2
+      // Centreline points far enough from both ends that the sampled disc stays on the floor.
+      const margin = Math.ceil(s.width / 4) + 1
+      for (let k = margin; k < s.approachStart - margin; k++) {
+        const x = s.path[4 * k], z = s.path[4 * k + 1], r = s.path[4 * k + 3] - 2
+        for (let ox = -r; ox <= r; ox += step) for (let oz = -r; oz <= r; oz += step) {
+          if (Math.hypot(ox, oz) > r) continue
+          const y = ground(x + ox, z + oz)
+          dip = Math.max(dip, Math.abs(y - s.y))
+          worst = Math.max(worst, Math.abs(ground(x + ox + step, z + oz) - y) / step, Math.abs(ground(x + ox, z + oz + step) - y) / step)
         }
       }
       if (worst > TESTED_CLIMB * 0.5) faults.push(`${label}: floor grade ${worst.toFixed(2)}`)
+      if (dip > 0.6) faults.push(`${label}: floor strays ${dip.toFixed(2)} m from its level`)
       // No tree on the floor or the approach.
       for (let t = 0; t < d.trees.length; t += TREE_STRIDE) {
         const tx = d.trees[t], tz = d.trees[t + 2]

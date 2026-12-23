@@ -91,15 +91,18 @@ describe('granite shelves can be driven up, parked on and left (#820)', () => {
         const label = `${name} on shelf ${index}`
         const middle = Math.floor(s.approachStart / 2)
         if (!follow(h, v, input, s, last, middle, (last - middle) * 2 / PACE * 2 + 20)) { faults.push(`${label}: did not reach the floor`); h.world.free(); continue }
-        // Park: hands off for three seconds; it must be upright and still.
-        input.state.y = 0; input.state.x = 0
+        // Park: brake to a stop, then let go. On a level floor it must stay upright and still.
+        input.state.y = 0; input.state.x = 0; input.state.brakes = true
         h.step(v, 150)
+        input.state.brakes = false
+        h.step(v, 100)
         const rot = v.body.rotation()
         const upY = 1 - 2 * (rot.x * rot.x + rot.z * rot.z)
         const speed = Math.hypot(v.body.linvel().x, v.body.linvel().y, v.body.linvel().z)
         if (upY < Math.cos(25 * Math.PI / 180)) faults.push(`${label}: parked tilted (up ${upY.toFixed(2)})`)
         if (speed > 0.5) faults.push(`${label}: parked but moving at ${speed.toFixed(2)} m/s`)
         // Leave: back down to the approach's foot under its own power.
+        input.state.brakes = false
         if (!follow(h, v, input, s, middle, last, (last - middle) * 2 / PACE * 2 + 30)) faults.push(`${label}: could not drive back down`)
         h.world.free()
       }

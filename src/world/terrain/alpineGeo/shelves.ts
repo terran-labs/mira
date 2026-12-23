@@ -11,19 +11,22 @@
  * into the hill gets too deep. Its length, line and end shapes are therefore the hill's.
  *
  * Every shelf is reached from below. From one end an approach traverse descends across the slope
- * at a fixed grade, steering by the local gradient, until it reaches gentle ground. A shelf whose
- * approach cannot reach gentle ground is not carved at all, so no ledge exists that a vehicle could
- * be stranded on ("nothing but physics moves a player", AGENTS.md).
+ * at a fixed grade, steering by the local gradient, until it reaches ground a vehicle can already
+ * drive to from an arrival pad (roads included). A shelf whose approach cannot get there is not
+ * carved at all, so no ledge exists that a vehicle could be stranded on ("nothing but physics
+ * moves a player", AGENTS.md).
  *
- * The carve only lowers ground (a bench cut into the hill with a steep inner wall), so it can never
- * bury anything, and the outer edge is the hill's natural slope below. Runs right after the
- * geomorphology pass, so roads, lakes, caves and the forest are planned on the carved ground.
+ * The carve is a bench cut into the hill with a steep inner wall; shallow dips in the floor are
+ * filled level. It runs on a fresh world after the roads are laid and before lakes, caves and the
+ * forest are planned, so nothing stands on the hillside yet; it never touches a road's surface or
+ * a pad, and the outer edge is the hill's natural slope below.
  *
  * Deterministic across engines: arithmetic, square roots, floor; no trig, no Math.pow. Periodic on
  * the tile. No renderer imports.
  */
 import { pperlin, subSeed } from '../noise'
 import { GEOMORPH } from './geomorph'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 
 /** One shelf: its level floor's centre, height and size, and the whole carved line (shelf and approach). */
 export interface GraniteShelf {
@@ -63,9 +66,17 @@ export const SHELVES = {
   /** Floor width into the hill: varies with the massiveness of the rock. */
   minWidth: 14,
   maxWidth: 22,
-  /** Approach traverse: width and grade. The Buggy's tested climb is 14 degrees (tan 0.249). */
-  approachWidth: 9,
+  /**
+   * Approach traverse: width and grade. On the 4 m heightfield a bench needs about three cells of
+   * level ground across before a vehicle's wheels all sit on it: 14 m. The grade stays under the
+   * Buggy's tested 14 degree climb (tests/vehicles2/buggy-shared-chassis-570).
+   */
+  approachWidth: 14,
   approachGrade: 0.2,
+  /** The Buggy's tested climb (tan 14 degrees): ground at or under it counts as drivable. */
+  climb: 0.249,
+  /** Deepest dip in a shelf floor that is filled level (m); the world is fresh, nothing stands there. */
+  maxFill: 2.5,
   /** Longest approach before the shelf is given up as unreachable. */
   maxApproach: 520,
   /** Deepest the cut may bite into the hill at the inner edge. */
@@ -91,6 +102,10 @@ export interface ShelfGrid {
 
 export interface ShelfOptions {
   seed: number
+  /** Per grid cell, distance to the nearest road (data.roadDist); shelves keep off roads. */
+  roadDist?: Float32Array
+  /** Where vehicles start: the drivable ground joined to them is what an approach must reach. */
+  pads?: readonly { x: number; z: number }[]
   /** Arrival pads and designed landforms left untouched, each with a radius. */
   keep: readonly { x: number; z: number; radius: number }[]
   timings?: Record<string, number>
@@ -152,6 +167,41 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     return false
   }
 
+  // The ground a vehicle can already reach: every cell joined to an arrival pad across cells whose
+  // edges to all eight neighbours are within the tested climb. An approach must end in it.
+  const reach = new Uint8Array(n * n)
+  {
+    const open = new Uint8Array(span * span)
+    for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
+      const y = at(i, j)
+      let ok = true
+      for (let dj = -1; dj <= 1 && ok; dj++) for (let di = -1; di <= 1 && ok; di++) {
+        if ((di || dj) && Math.abs(at(i + di, j + dj) - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) ok = false
+      }
+      open[j * span + i] = ok ? 1 : 0
+    }
+    const queue = new Int32Array(span * span)
+    let head = 0, tail = 0
+    for (const p of options.pads ?? []) {
+      const i = ((Math.round((p.x + half) / cell) % span) + span) % span, j = ((Math.round((p.z + half) / cell) % span) + span) % span
+      const k = j * span + i
+      if (!reach[j * n + i]) { reach[j * n + i] = 1; queue[tail++] = k }
+    }
+    while (head < tail) {
+      const k = queue[head++], i = k % span, j = (k - i) / span
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const ii = (i + di + span) % span, jj = (j + dj + span) % span, q = jj * span + ii
+        if (!reach[jj * n + ii] && open[q]) { reach[jj * n + ii] = 1; queue[tail++] = q }
+      }
+    }
+  }
+  const cellIndex = (x: number, z: number) => {
+    const i = ((Math.round((x + half) / cell) % span) + span) % span, j = ((Math.round((z + half) / cell) % span) + span) % span
+    return j * n + i
+  }
+  const reachable = (x: number, z: number) => reach[cellIndex(x, z)] === 1
+  const roadAt = (x: number, z: number) => options.roadDist ? options.roadDist[cellIndex(x, z)] : Infinity
+
   // 1. Seeds: on the ordinary flank, at the hard top of a bed, standing above their surroundings.
   type Seed = { x: number; z: number; score: number; order: number }
   const seeds: Seed[] = []
@@ -199,9 +249,13 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     const pts: number[] = []
     let x = x0, z = z0, floor = floor0, px = 0, pz = 0, first = true
     for (let travelled = 0; travelled <= maxLen; travelled += T.step) {
+      // An approach has arrived where vehicles can already drive from a pad, roads included.
+      if (grade > 0 && !first && reachable(x, z)) { pts.push(x, z, floor); return { pts, reached: true } }
+      // Keep off roads: a shelf ends short of one; an approach that meets one without arriving fails.
+      if (roadAt(x, z) < ROAD_FLAT_HALF + ROAD_SHOULDER + width / 2) return { pts, reached: false }
       const g = gradient(x, z)
-      // Gentle ground: an approach has arrived; a level shelf has run off the hill.
-      if (g.s < (grade > 0 ? grade * 1.15 : T.traceMinSlope)) return { pts, reached: grade > 0 }
+      // Gentle ground not joined to a pad (a plateau): a level shelf has run off the hill, an approach is lost.
+      if (g.s < (grade > 0 ? grade * 1.15 : T.traceMinSlope)) return { pts, reached: false }
       if (g.s > T.traceMaxSlope) return { pts, reached: false }
       const ux = g.x / g.s, uz = g.z / g.s
       // The cut must not bite too deep into the hill at the inner edge.
@@ -247,7 +301,10 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         const halfW = ah + (bh - ah) * t, floor = af + (bf - af) * t
         const target = d <= halfW ? floor : floor + (d - halfW) * T.wall
         const ii = ((gi % span) + span) % span, jj = ((gj % span) + span) % span, k = jj * n + ii
-        if (target < heights[k]) heights[k] = Math.fround(target)
+        // Never touch a road's surface.
+        if (options.roadDist && options.roadDist[k] < ROAD_FLAT_HALF + 2) continue
+        // Cut down to the floor, and fill shallow dips in it level.
+        if (target < heights[k] || (d <= halfW && target - heights[k] <= T.maxFill)) heights[k] = Math.fround(target)
         if (d <= halfW + 3) clear[k] = 1
       }
     }

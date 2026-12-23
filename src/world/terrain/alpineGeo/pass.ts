@@ -23,8 +23,8 @@ export const alpineGeomorphPass: TerrainPass = {
 const SHELF_PAD_CLEAR = 90
 
 /**
- * Granite shelves (#820), straight after the geomorphology, so roads, lakes, caves and the forest
- * are planned on the carved ground. Fresh Alpine worlds only (terrain.alpineShelves, stamped at
+ * Granite shelves (#820), after the roads are laid (shelves keep off them, approaches may end on
+ * them) and before lakes, caves and the forest, which are planned on the carved ground. Fresh Alpine worlds only (terrain.alpineShelves, stamped at
  * creation), so a saved world keeps its ground.
  */
 export const graniteShelvesPass: TerrainPass = {
@@ -37,7 +37,7 @@ export const graniteShelvesPass: TerrainPass = {
       { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
       ...data.layout.spawns.map(p => ({ x: p.x, z: p.z, radius: SHELF_PAD_CLEAR })),
     ]
-    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, timings: data.timings })
+    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, roadDist: data.roadDist, pads: data.layout.spawns, timings: data.timings })
     data.graniteShelves = shelves
     data.graniteShelfClear = clear
   },
