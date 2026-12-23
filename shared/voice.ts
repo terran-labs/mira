@@ -62,7 +62,7 @@ function boundedText(value: unknown, maxBytes: number): value is string {
 
 /** An SDP from a browser: bounded, and shaped like a session description. */
 export function cleanSdp(value: unknown): string | null {
-  return boundedText(value, MAX_VOICE_SDP_BYTES) && !value.includes('\0') && SDP_START.test(value) ? value : null
+  return boundedText(value, MAX_VOICE_SDP_BYTES) && !value.includes('\0') && !/\r(?!\n)/.test(value) && SDP_START.test(value) ? value : null
 }
 
 /**

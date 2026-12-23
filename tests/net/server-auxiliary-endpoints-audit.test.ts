@@ -53,7 +53,8 @@ describe('server auxiliary endpoints security and bounds audit', () => {
 
     const added = list.add({ name: 'NonFinite', until: Infinity, aid: 'a4' })
     expect(added).not.toBe('full')
-    if (added !== 'full') expect(added.until).toBeNull()
+    expect(added).not.toBeNull()
+    if (added && added !== 'full') expect(added.until).toBeNull()
   })
 
   it('guards voiceProvider against non-array tracks and stalled response body reads', async () => {
