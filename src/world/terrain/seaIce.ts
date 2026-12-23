@@ -159,6 +159,22 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     })
     return out
   })().toVar()
+  // River and pool vertices are in terrain coordinates, including when
+  // their mesh wraps. Only frozen spring meshes carry a sheltered reach.
+  // Reset both uniforms on every draw since the sea shares this material.
+  const none = new THREE.Vector4()
+  const outlet = uniform(none.clone()).onObjectUpdate(({ object }) => object?.userData.iceOutlet ?? none)
+  const bounds = uniform(none.clone()).onObjectUpdate(({ object }) => object?.userData.iceBounds ?? none)
+  const distance = Fn(() => {
+    const d = float(2).toVar()
+    If(bounds.z.greaterThan(0), () => {
+      const delta = positionLocal.xz.sub(outlet.xy)
+      const along = dot(delta, outlet.zw)
+      const across = abs(dot(delta, vec2(outlet.w.negate(), outlet.z)))
+      d.assign(bounds.x.sub(along).max(along.sub(bounds.y)).max(across.sub(bounds.z)))
+    })
+    return d
+  })().toVarying('vIceOutletDistance')
   // Pack all three crack scales and near grain into one Fn so saturated primary/secondary cracks
   // short-circuit finer crack scales that cannot win max().
   const cracksAndGrain = Fn(() => {
@@ -194,7 +210,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       })
       g.assign(at(0.9, 1.3).mul(0.035).mul(n))
     })
-    return vec2(c, g)
+    return vec2(c.mul(smoothstep(0, 2, distance)), g)
   })().toVar()
   const cracks = cracksAndGrain.x
   const grain = cracksAndGrain.y

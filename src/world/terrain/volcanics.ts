@@ -41,7 +41,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
-import { isSpringOutlet } from './caves/cavernShape'
+import { centreline, isSpringOutlet, toWorld, type CavernPlacement } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
@@ -761,7 +761,7 @@ export class Volcanics implements System {
     order: number,
     hot: boolean,
     collider?: RAPIER.Collider,
-  ): void {
+  ): THREE.Mesh {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.userData.spacing = spacing
     mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
@@ -787,6 +787,7 @@ export class Volcanics implements System {
     const c = bs.center
     this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv, collider })
     this.group.add(mesh)
+    return mesh
   }
 
   private buildPendingStill(p: PendingInland, body: PendingStillBody): void {
@@ -976,7 +977,7 @@ export class Volcanics implements System {
     // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
     // inlandIceHeightAt() is populated before the first physics step (#572).
     const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0, outlet?: CavernPlacement) => {
       if (!Number.isFinite(iceLine) || hot) {
         this.addMesh(geometry, material, worldUv, spacing, order, hot)
         return
@@ -997,7 +998,12 @@ export class Volcanics implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             .setFriction(SEA_ICE_FRICTION),
         )
-        this.addMesh(ice, this.seaIce, false, spacing, 0, hot, collider)
+        const mesh = this.addMesh(ice, this.seaIce, false, spacing, 0, hot, collider)
+        if (data.settings.springRevision === 1 && outlet?.springSurvey) {
+          mesh.userData.iceOutlet = new THREE.Vector4(outlet.x, outlet.z, outlet.dirX, outlet.dirZ)
+          mesh.userData.iceBounds = new THREE.Vector4(-outlet.apron, outlet.length + outlet.chamberLong,
+            outlet.chamberWide + Math.abs(outlet.bend), 0)
+        }
       }
       if (water) this.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()
@@ -1013,11 +1019,11 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean) => {
+      const queueStill = (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, outlet?: CavernPlacement) => {
         if (defer) {
           pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
         } else {
-          add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
+          add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true, stillSpacing, 0, outlet)
           this.hasStillMesh = true
         }
       }
@@ -1084,14 +1090,22 @@ export class Volcanics implements System {
           queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
         }
       }
+      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
+      // A neighbouring seep can lie inside the excavation clearance.
+      // Match the head written by routeAlpineOutlet on surveyed worlds.
+      const atHead = (p: { x: number; z: number }) => outlets.find(o => {
+        if (!o.springSurvey) return Math.hypot(p.x - o.centreX, p.z - o.centreZ) < o.clearRadius
+        const head = toWorld(o, o.length, centreline(o, o.length), { x: 0, z: 0 })
+        return Math.hypot(p.x - head.x, p.z - head.z) < 0.001
+      })
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
         if (calmLakes) {
-          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true, stillSpacing, 0, atHead(p))
           this.hasStillMesh = true
         } else {
-          queueStill(p.x, p.surface, p.z, p.radius, true, false)
+          queueStill(p.x, p.surface, p.z, p.radius, true, false, atHead(p))
         }
       }
       // On landlocked mountain-lake worlds (#212, #762), rivers feed calm-lake pools and must share
@@ -1110,7 +1124,6 @@ export class Volcanics implements System {
       const pendingRivers: PendingWaterRiver[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, bed, seaLevel, seated)
-      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
@@ -1132,7 +1145,8 @@ export class Volcanics implements System {
         if (riverLine.length < 2) continue
         // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
-        const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
+        const outlet = r.source ? atHead(r.source) : undefined
+        const carvedHead = !!outlet
         if (defer) {
           pendingRivers.push({ river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead })
         } else {
@@ -1157,7 +1171,7 @@ export class Volcanics implements System {
           // Seated, a river is drawn after the still water it runs onto, every frame from every
           // side (they were sorted by distance, and whichever came second covered the other where
           // the water composites what is behind it). Still below everything drawn over the water.
-          add(ribbon, riverMaterial, false, spacing, seated ? RIVER_OVER_STILL : 0)
+          add(ribbon, riverMaterial, false, spacing, seated ? RIVER_OVER_STILL : 0, outlet)
           this.hasRiverMesh = true
         }
         for (const sheet of pieces.sheets) {
