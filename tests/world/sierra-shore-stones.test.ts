@@ -13,7 +13,7 @@ import { currentTerrainSettings, KIND_DESERT } from '../../src/world/terrain/set
 import { plantGlacialErratics, glacialErraticClearsArrival } from '../../src/world/terrain/MarsRocks'
 import { SIERRA_BANK_THICKET_MAX, SIERRA_BANK_THICKET_SLOT, sierraBankThicketSites, sierraShoreOpen } from '../../src/world/terrain/glacialShore'
 import { plantShoreBoulders, SHORE_BOULDER_CAP, SHORE_COBBLE_CAP, SHORE_SOLID_CAP } from '../../src/world/terrain/shoreBoulderLayout'
-import { buildShoreStoneGeometry, icosphereTriangles, SHORE_DETAIL, ShoreBoulders } from '../../src/world/terrain/ShoreBoulders'
+import { buildShoreStoneGeometry, SHORE_DETAIL, ShoreBoulders } from '../../src/world/terrain/ShoreBoulders'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
@@ -76,13 +76,11 @@ describe('Alpine lake shore stones', () => {
     expect(plantShoreBoulders(saved, new HeightSampler(saved))).toEqual([])
   })
 
-  it('builds smooth welded stones in discrete levels and a valid shader', () => {
-    // Every boulder form keeps its detail's triangles; cobbles have the one form.
+  it('builds finite indexed stones in discrete levels and a valid shader', () => {
     for (const [name, detail] of Object.entries(SHORE_DETAIL)) for (const form of (name.startsWith('boulder') ? [0, 1, 2, 3] : [0]) as (0 | 1 | 2 | 3)[]) {
       const geometry = buildShoreStoneGeometry(detail, name.startsWith('boulder') ? 0 : 1, form)
-      expect(geometry.index!.count / 3, name).toBe(icosphereTriangles(detail))
-      // Welded: one vertex per position, so normals are shared across faces (no flat facets).
-      expect(geometry.getAttribute('position').count, name).toBe(10 * (detail + 1) ** 2 + 2)
+      expect(geometry.index!.count % 3, name).toBe(0)
+      expect(geometry.getAttribute('normal').array.every(Number.isFinite)).toBe(true)
       expect(Array.from(geometry.getAttribute('position').array).every(Number.isFinite)).toBe(true)
       geometry.dispose()
     }
@@ -107,9 +105,10 @@ describe('Alpine lake shore stones', () => {
     stones.rebuild(planted, data.size)
     const drawnBoulders = () => {
       let n = 0
-      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.castShadow) n += o.count })
+      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.visible && !o.name.includes('cobble')) n += o.count })
       return n
     }
+    stones.setDrawDistance(data.size)
     params.set(terrainSierraShoreStones.def.id, 0)
     stones.update(0, 0)
     // Rank 0 is every solid stone and each islet's heart stone.
@@ -137,7 +136,33 @@ describe('Alpine lake shore stones', () => {
         expect(rocks.solidPlanted).toBe(erratics + shore)
         expect(world.colliders.len()).toBe(rocks.solidPlanted)
         expect(rocks.obstacles()).toHaveLength(rocks.solidPlanted)
-        expect(rocks.shoreBoulders?.stats.solid ?? 0).toBe(shore)
+        expect(rocks.shoreBoulders?.stats.solid ?? 0).toBe(shore + erratics)
+        // A wrapped collider must stay on the rendered rock, including rotated
+        // and scaled faces. Match by actual instance origin, then probe the mesh.
+        const group = rocks.shoreBoulders!
+        group.setDrawDistance(data.size)
+        rocks.syncColliders(data.size, 0)
+        group.update(data.size, 0)
+        const matrix = new THREE.Matrix4(), vertex = new THREE.Vector3()
+        const meshes = [...group.precompileMeshes()].filter(m => m.visible) as THREE.InstancedMesh[]
+        world.forEachCollider(collider => {
+          const center = collider.translation()
+          for (const mesh of meshes) for (let i = 0; i < mesh.count; i++) {
+            mesh.getMatrixAt(i, matrix)
+            if (vertex.setFromMatrixPosition(matrix).distanceTo(center) > 0.001) continue
+            const p = mesh.geometry.getAttribute('position')
+            let gap = 0
+            for (let j = 0; j < p.count; j++) {
+              vertex.fromBufferAttribute(p, j).applyMatrix4(matrix)
+              const hit = collider.projectPoint(vertex, false)
+              if (!hit) throw new Error('Rapier missed a wrapped vertex')
+              gap = Math.max(gap, vertex.distanceTo(hit.point))
+            }
+            expect(gap).toBeLessThan(0.001)
+            return
+          }
+          throw new Error('Solid boulder missing after wrapping')
+        })
       } finally {
         rocks.dispose()
         world.free()

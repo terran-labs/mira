@@ -21,7 +21,7 @@ import { GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEX
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial, type GroundNode } from '../../src/world/terrain/material'
 import { pbrRocksActive, terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
-import { createGlacialErraticMaterial } from '../../src/world/terrain/MarsRocks'
+import { buildGlacialErraticGeometry, createGlacialErraticMaterial } from '../../src/world/terrain/MarsRocks'
 import { buildShoreStoneGeometry, createShoreBoulderMaterial, SHORE_DETAIL } from '../../src/world/terrain/ShoreBoulders'
 import { createEnvironment } from '../../src/world/Environment'
 import type { Game } from '../../src/core/Game'
@@ -121,14 +121,19 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
 
   it('compiles valid WGSL for shoreline boulders and glacial erratics in both PBR and procedural modes', () => {
     const shoreGeo = buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0, 0)
-    const errGeo = new T.IcosahedronGeometry(1, 1)
+    // ShoreBoulders attaches these per instance when it builds the batch.
+    shoreGeo.setAttribute('aStoneWaterY', new T.InstancedBufferAttribute(new Float32Array(1), 1))
+    shoreGeo.setAttribute('aStoneGround', new T.InstancedBufferAttribute(new Float32Array([0, 1, 0, 0]), 4))
+    const errGeo = buildGlacialErraticGeometry(0, 1)
     try {
       for (const mode of [1, 0] as const) {
         params.set(terrainPbrRocks.def.id, mode)
         flashSwitches.pbrRocks0 = false
         const shoreMat = createShoreBoulderMaterial()
         const errMat = createGlacialErraticMaterial()
-        expect(validateShaderMesh(new T.Mesh(shoreGeo, shoreMat)), `shore mode=${mode}`).toEqual([])
+        const shoreMesh = new T.InstancedMesh(shoreGeo, shoreMat, 1)
+        expect(validateShaderMesh(shoreMesh), `shore mode=${mode}`).toEqual([])
+        shoreMesh.dispose()
         expect(validateShaderMesh(new T.Mesh(errGeo, errMat)), `erratic mode=${mode}`).toEqual([])
         shoreMat.dispose()
         errMat.dispose()

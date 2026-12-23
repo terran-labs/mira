@@ -1,6 +1,26 @@
 import { Fn, If, cameraPosition, color, dot, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
+/** Millimetre mineral grains. Rotate the lattice so faces never show a ruled grid.
+ * Filter by the projected pixel footprint before the individual flecks alias. */
+export function graniteMinerals(p: GroundNode, pixel: GroundNode): GroundNode {
+  const strength = float(1).sub(smoothstep(0.002, 0.009, pixel))
+  return Fn(() => {
+    const out = vec3(0).toVar()
+    If(strength.greaterThan(0), () => {
+      // A thresholded continuous field avoids the square, regular cells of
+      // nearest-neighbour hashing at arm's length. Keep world coordinates f32.
+      const q = vec3(p).mul(115).toVar()
+      const field = q.add(q.yzx.mul(0.47)).sub(q.zxy.mul(0.36))
+      const grain = mx_noise_float(field).mul(0.94).add(0.5).toVar()
+      // Pale quartz, peach feldspar and dark mica.
+      out.assign(vec3(smoothstep(0.79, 0.97, grain), smoothstep(0.58, 0.79, grain),
+        float(1).sub(smoothstep(0.06, 0.23, grain))).mul(strength))
+    })
+    return out
+  })()
+}
+
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
 
 // Fixed projections keep the phase in world space. Use the native surface

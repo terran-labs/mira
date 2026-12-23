@@ -28,6 +28,9 @@ import {
   onHeroCliffKitReady, registerHeroCliffRenderer,
   type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
 } from './heroCliffKit'
+import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
+import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
+import { plantTalus } from './graniteBoulders/talus'
 import type { HeightSampler } from './sampler'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
@@ -108,12 +111,8 @@ interface SolidOutcropSpec {
   x: number
   y: number
   z: number
-  halfH: number
-  radius: number
-  halfX: number
-  halfZ: number
-  yaw: number
-  cuboid: boolean
+  shape: { surface: ReturnType<typeof graniteSurface>; rotation: THREE.Quaternion }
+    | { halfH: number; radius: number; halfX: number; halfZ: number; yaw: number; cuboid: boolean }
   collider: RAPIER.Collider | null
   wx: number
   wz: number
@@ -167,6 +166,7 @@ export class TerrainOutcroppings implements System {
   private readonly projScreen = new THREE.Matrix4()
   private readonly box = new THREE.Box3()
   private lastActive = false
+  private talus?: ShoreBoulders
   stats: OutcropStats = emptyStats()
 
   constructor(
@@ -265,6 +265,20 @@ export class TerrainOutcroppings implements System {
       }
     }
 
+    if (recipe.id === 'alpine-granite') {
+      const debris = plantTalus(data, this.sampler, items)
+      if (debris.length) {
+        this.talus ??= new ShoreBoulders(this.scene)
+        this.talus.group.name = 'granite-talus'
+        this.talus.rebuild(debris, data.size, this.sampler)
+        for (const stone of debris) {
+          if (!stone.solid) continue
+          this.addSolidCollider(stone, this.talus.colliderShape(stone.form))
+          this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius, topY: stone.y + stone.sy })
+        }
+      }
+    }
+
     const mobile = resolvedQualityProfile() === 'mobile'
     let totalTris = 0
     for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
@@ -282,7 +296,7 @@ export class TerrainOutcroppings implements System {
       }
       mesh.count = list.length
       mesh.instanceMatrix.needsUpdate = true
-      mesh.computeBoundingSphere()
+      mesh.frustumCulled = false // CPU compaction below already tests the curved frustum.
       freezeMatrix(mesh)
       this.group.add(mesh)
       const triPerInst = Math.round((geo.index ? geo.index.count : geo.getAttribute('position').count) / 3)
@@ -354,7 +368,7 @@ export class TerrainOutcroppings implements System {
         }
         nextMesh.count = batch.items.length
         nextMesh.instanceMatrix.needsUpdate = true
-        nextMesh.computeBoundingSphere()
+        nextMesh.frustumCulled = false
         freezeMatrix(nextMesh)
         this.group.remove(oldMesh)
         oldMesh.dispose()
@@ -382,22 +396,27 @@ export class TerrainOutcroppings implements System {
   }
 
   private makeColliderDesc(s: SolidOutcropSpec, tx: number, tz: number): RAPIER.ColliderDesc {
-    const desc = s.cuboid
-      ? RAPIER.ColliderDesc.cuboid(s.halfX, s.halfH, s.halfZ)
-        .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) })
-      : RAPIER.ColliderDesc.cylinder(s.halfH, s.radius)
+    const shape = s.shape
+    const desc = 'surface' in shape
+      ? graniteCollider(shape.surface).setRotation(shape.rotation)
+      : shape.cuboid
+        ? RAPIER.ColliderDesc.cuboid(shape.halfX, shape.halfH, shape.halfZ)
+          .setRotation({ x: 0, y: Math.sin(shape.yaw * 0.5), z: 0, w: Math.cos(shape.yaw * 0.5) })
+        : RAPIER.ColliderDesc.cylinder(shape.halfH, shape.radius)
     return desc.setTranslation(tx, s.y, tz).setFriction(0.85).setRestitution(0.12)
   }
 
-  private addSolidCollider(it: TerrainOutcropping): void {
-    const cuboid = it.archetype <= 1
-    const r = Math.max(1.5, Math.min(it.sx, it.sz) * 0.78)
-    const halfX = Math.max(2.0, it.sx * 0.84)
-    const halfZ = Math.max(2.0, it.sz * 0.34)
-    const halfH = Math.max(1.5, it.sy * 0.56)
-    const cy = it.y + it.sy * 0.24
+  private addSolidCollider(it: TerrainOutcropping | GraniteInstance, geometry?: THREE.BufferGeometry): void {
     const spec: SolidOutcropSpec = {
-      x: it.x, y: cy, z: it.z, halfH, radius: r, halfX, halfZ, yaw: it.yaw, cuboid,
+      x: it.x, y: geometry ? it.y : it.y + it.sy * 0.24, z: it.z,
+      shape: geometry ? {
+        surface: graniteSurface(geometry, it),
+        rotation: new THREE.Quaternion().setFromEuler(this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')),
+      } : {
+        halfH: Math.max(1.5, it.sy * 0.56), radius: Math.max(1.5, Math.min(it.sx, it.sz) * 0.78),
+        halfX: Math.max(2.0, it.sx * 0.84), halfZ: Math.max(2.0, it.sz * 0.34),
+        yaw: it.yaw, cuboid: 'archetype' in it && it.archetype <= 1,
+      },
       collider: null, wx: NaN, wz: NaN,
     }
     if (this.streamColliders) {
@@ -538,6 +557,7 @@ export class TerrainOutcroppings implements System {
     const camX = cam.position.x
     const camY = cam.position.y
     const camZ = cam.position.z
+    this.talus?.update(camX, camZ)
     const hs = horizonState()
 
     cam.getWorldDirection(this.fwdScratch)
@@ -637,6 +657,7 @@ export class TerrainOutcroppings implements System {
 
   /** One mesh per distinct material for covered shader precompile (1 procedural + optional 1 hero cliff). */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.talus) yield* this.talus.precompileMeshes()
     const seen = new Set<THREE.Material>()
     for (let i = 0; i < this.batches.length; i++) {
       const m = this.batches[i].mesh
@@ -653,6 +674,7 @@ export class TerrainOutcroppings implements System {
   }
 
   private clear(): void {
+    this.talus?.clear()
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)
@@ -676,6 +698,8 @@ export class TerrainOutcroppings implements System {
 
   dispose(): void {
     this.stopHeroReady()
+    this.talus?.dispose()
+    this.talus = undefined
     this.clear()
     for (const assets of this.recipeAssets.values()) {
       for (let i = 0; i < assets.geometries.length; i++) assets.geometries[i].dispose()
