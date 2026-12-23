@@ -115,10 +115,15 @@ try {
             const b = document.querySelector(s)
             if (b?.dataset.glassSurface !== 'shader') return true
             const controls = window.mira?.game?.postChain?.glass?.controls
-            const lift = controls?.presses?.get(b)?.face?.w ?? 0
-            return lift >= 0.75
-          }, sel, { timeout: 5000 })
-          await page.waitForTimeout(150)
+            const pressLift = controls?.presses?.get(b)?.face?.w ?? 0
+            const slot = controls?.drawn ? [...controls.drawn].indexOf(b) : -1
+            const renderedLift = slot >= 0 ? (controls.presentation.array[slot]?.w ?? 0) : 0
+            return pressLift >= 0.75 && renderedLift >= 0.75
+          }, sel, { timeout: 10000 })
+          // Wait two game ticks + paint frames so headless WebGPU presents the lit shader frame.
+          const tick0 = await page.evaluate(() => window.mira.game.tick)
+          await page.waitForFunction((t) => window.mira.game.tick >= t + 2, tick0, { timeout: 10000 })
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
           const onLuma = await meanLuma(page, sel)
           // whiteInkFace clamps face luminance over bright daytime backgrounds (landscape ~95 luma),
           // so require the switched-on shader lift (>= 0.75) and a positive painted pixel lift (> 1.0 luma).
