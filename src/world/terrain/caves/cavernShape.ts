@@ -1268,9 +1268,7 @@ export function rockFieldColumn(
   for (let j = 0; j < ny; j++, fi += stride) {
     const y = y0 + j * voxel
     const hill = ground - y
-    if (hill < -6 || (nSk === 0 && y > maxColTop)) {
-      // Above hill + 6 (air) or far above every local cavity ceiling with no skylight, no cavity
-      // or collar can touch the zero isosurface: the field is strictly the hill skin (ground - y).
+    if (hill < -6) {
       for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
       break
     }

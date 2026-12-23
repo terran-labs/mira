@@ -22,6 +22,7 @@ import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
 import { buildSeabedLifeLayout } from '../../terrain/SeabedLife'
 import { isSeaCavern } from '../../terrain/caves/seaCaveLayout'
+import { centreline, chamberCentreS, hasChamber, toWorld } from '../../terrain/caves/cavernShape'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { springCavePoolSurfaceAt } from '../../terrain/springCaveLayout'
 import { buildSunkenLayout, SUNKEN_KIND_HEIGHT } from '../../terrain/sunkenStructures'
@@ -137,13 +138,43 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
     const b = kbins.get(k)!
     if (b.n >= 12) sites.push({ x: b.x / b.n, z: b.z / b.n, y: b.top, kind: 'kelp' })
   }
-  // Sea caves and coastal grottos (#705): excavated caverns. A family visits the water off the
-  // mouth, never inside: the bore and chamber are an obstacle up to the surface, and the
-  // destination is a point out from the mouth that the planner snaps to open water.
+  // Sea caves and coastal grottos (#705, #805): excavated caverns. A family visits the water off the
+  // mouth, never inside: stamp the actual bore, chamber, branches, loops, and extra chambers as
+  // obstacles up to the surface without bulldozing open ocean channels with an oversized clearRadius.
+  const cw = { x: 0, z: 0 }
   for (const cav of data.caverns ?? []) {
     const bore = Math.max(cav.tunnelHalf, cav.chamberWide * 0.5) + 6
-    for (let s = 0; s <= cav.length; s += 8) obstacles.add(cav.x + cav.dirX * s, cav.z + cav.dirZ * s, bore, sea)
-    obstacles.add(cav.centreX, cav.centreZ, cav.clearRadius, sea)
+    for (let s = 0; s <= cav.length; s += 8) {
+      toWorld(cav, s, centreline(cav, s), cw)
+      obstacles.add(cw.x, cw.z, bore, sea)
+    }
+    if (hasChamber(cav)) {
+      const cs = chamberCentreS(cav)
+      toWorld(cav, cs, centreline(cav, cs), cw)
+      obstacles.add(cw.x, cw.z, Math.max(cav.chamberLong, cav.chamberWide) + 8, sea)
+    }
+    for (const b of [...(cav.branches ?? []), ...(cav.subBranches ?? [])]) {
+      for (let u = 0; u <= b.length; u += 8) {
+        toWorld(cav, b.startS + b.dirS * u, b.startT + b.dirT * u, cw)
+        obstacles.add(cw.x, cw.z, b.halfWidth + 6, sea)
+      }
+      toWorld(cav, b.startS + b.dirS * b.length, b.startT + b.dirT * b.length, cw)
+      obstacles.add(cw.x, cw.z, b.pocketRadius + 6, sea)
+    }
+    for (const lp of cav.loops ?? []) {
+      for (let i = 0; i + 1 < lp.points.length; i++) {
+        const a = lp.points[i], b = lp.points[i + 1]
+        const steps = Math.max(1, Math.ceil(Math.hypot(b.s - a.s, b.t - a.t) / 8))
+        for (let st = 0; st <= steps; st++) {
+          toWorld(cav, a.s + (b.s - a.s) * (st / steps), a.t + (b.t - a.t) * (st / steps), cw)
+          obstacles.add(cw.x, cw.z, lp.halfWidth + 6, sea)
+        }
+      }
+    }
+    for (const ch of cav.chambers ?? []) {
+      toWorld(cav, ch.s, ch.t, cw)
+      obstacles.add(cw.x, cw.z, Math.max(ch.radiusLong, ch.radiusWide) + 6, sea)
+    }
     if (!isSeaCavern(cav)) continue
     const out = 24 + cav.tunnelHalf
     sites.push({ x: cav.x - cav.dirX * out, z: cav.z - cav.dirZ * out, y: cav.y + cav.tunnelHeight, kind: 'cave' })

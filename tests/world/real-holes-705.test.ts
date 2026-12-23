@@ -527,8 +527,10 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
               const sup = supportBelowAt(data, pt.x, y, pt.z, h)
               expect(sup.kind, `${id}.${seed} open wall air (pd=${pd.toFixed(2)}, rf=${rf.toFixed(2)}) snapped to hill`).toBe('cave')
               expect(Math.abs(sup.y - floor)).toBeLessThan(0.05)
-              // Solid exterior roof directly overhead still resolves to the hill surface.
-              if (h >= floor + Math.max(c.tunnelHeight, c.chamberHeight) + 3) {
+              // Solid exterior roof directly overhead still resolves to the hill surface
+              // (excluding open #805 skylight chimneys where the roof is carved open to the sky).
+              const overSkylight = Boolean(c.skylights?.some(sk => Math.hypot(s - sk.s, t - sk.t) <= sk.radius * 1.5 + 4))
+              if (!overSkylight && h >= floor + Math.max(c.tunnelHeight, c.chamberHeight) + 3) {
                 const roof = supportBelowAt(data, pt.x, h + 1.2, pt.z, h)
                 expect(roof.kind).toBe('exterior')
                 expect(Math.abs(roof.y - h)).toBeLessThan(0.05)
