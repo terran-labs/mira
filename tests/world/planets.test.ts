@@ -213,7 +213,9 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
 
     // An old link opens its old ground (#827). A compact rev-1 share link from v26.12.2011 carries no
     // link version, so it opens the ground every unversioned link opened on v26.12.2307: these
-    // ground-shaping Sierra values, and every later-versioned setting at its legacy value.
+    // ground-shaping Sierra values, and every later-versioned setting at its legacy value. That
+    // ground has the eroded ranges (alpineGeomorph 1) even for links made before #807 shipped,
+    // which cannot be told apart: the owner, 23 December 2026, "Open the new eroded ranges".
     const { LINK_VERSIONS } = await import('../../shared/worldLinkVersion')
     const { TERRAIN_PARAM_IDS } = await import('../../src/world/terrain/settings')
     const V0_SIERRA_GROUND: Record<string, number> = {

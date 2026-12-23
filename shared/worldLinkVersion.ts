@@ -10,6 +10,11 @@
  * (`legacy`). A link with no marker is version 0: it opens exactly the ground it opened on
  * v26.12.2307. Settings a link names outright always win.
  *
+ * Version 0 includes the eroded Alpine ranges (terrain.alpineGeomorph 1, #807). A compact Alpine link
+ * written before #807 shipped cannot be told from one written after it, and the owner decided on
+ * 23 December 2026 (#827): "Open the new eroded ranges". So an unmarked Alpine link opens them, and
+ * alpineGeomorph has no row here. Saved worlds are a different case and keep their own ground.
+ *
  * Adding a feature: append one row with the next version number at the time the branch merges
  * (two branches that both took the same number must renumber the second to merge). Never edit or
  * remove a row once it has shipped: links in the wild carry its number.
