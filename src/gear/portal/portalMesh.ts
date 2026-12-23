@@ -189,7 +189,8 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
         const burn = smoothstep(lip.sub(0.42), lip, r)
         const lipLight = uColor.mul(burn.mul(burn).mul(float(1.1).add(float(1).sub(spread).mul(5))))
         const light = gas.add(beyond).add(lipLight).mul(mix(float(0.7), float(1), uLinked))
-        const cover = mix(float(0.62), float(0.88), uLinked).add(near.mul(0.12)).mul(inside)
+        // Mostly solid: against a bright sky a thin throat is only a tint on it.
+        const cover = mix(float(0.84), float(0.94), uLinked).add(near.mul(0.05)).mul(inside)
         out.assign(vec4(light, cover.clamp(0, 0.97)))
       })
     }).Else(() => {
@@ -206,9 +207,9 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
       const body = facing.add(n.mul(0.42)).sub(0.12).clamp(0, 1).mul(facing).toVar()
       const thread = body.mul(body).mul(body).mul(strands.mul(0.4).add(0.6)).toVar()
       const wisps = smoothstep(0.02, 0.8, body.mul(strands.mul(0.5).add(0.75))).mul(smoothstep(0, 0.4, facing)).toVar()
-      const pale = mix(uColor, vec3(max(max(uColor.x, uColor.y), uColor.z)), 0.45)
-      const light = uColor.mul(wisps.mul(1.3)).add(pale.mul(thread.mul(2.2)))
-      out.assign(vec4(light, wisps.mul(0.6).add(thread.mul(0.55)).clamp(0, 0.95).mul(smoothstep(0.35, 0.95, spread))))
+      const pale = mix(uColor, vec3(max(max(uColor.x, uColor.y), uColor.z)), 0.24)
+      const light = uColor.mul(wisps.mul(1.15)).add(pale.mul(thread.mul(2.4)))
+      out.assign(vec4(light, wisps.mul(0.86).add(thread.mul(0.5)).clamp(0, 0.98).mul(smoothstep(0.35, 0.95, spread))))
     })
     return vec4(out.xyz.mul(hotExposureNode()), out.w)
   })().toVar()

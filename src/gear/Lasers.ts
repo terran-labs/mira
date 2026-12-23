@@ -633,7 +633,7 @@ export class Lasers implements System {
       // From the seat it was fired in it is seen from straight behind, all its length in one spot:
       // it comes up out of nothing past the bonnet instead of lighting the glass.
       const away = THREE.MathUtils.smoothstep(clear, 1, 16)
-      radius *= 0.45 + 0.55 * away; strength *= 0.12 + 0.55 * away
+      radius *= 0.45 + 0.55 * away; strength *= 0.12 + 1.05 * away
     }
     radius = Math.max(radius, distance * THIN)
     // Quenched under water or lava, the bolt thins away over its last few metres.
