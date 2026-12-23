@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cameraPosition, exp, float, floor, mod, positionWorld, smoothstep, uniform, vec4 } from 'three/tsl'
 import { liquidDaylightNode } from '../world/water/daylight'
+import { deferTextureDispose } from './textureLifecycle'
 
 export type MatteKind = 'vehicle' | 'creature'
 
@@ -232,13 +233,15 @@ export class SubjectMatte {
   /** The last matte drawn: its bytes and every subject seen in it (creatures merged by name). */
   async read(): Promise<MatteFrame> {
     const p = this.pending
-    if (!p) throw new Error('No matte has been drawn to read')
+    const readable = this.readable
+    if (!p || !readable) throw new Error('No matte has been drawn to read')
     this.pending = null
-    await this.readable!.mapAsync(1 /* GPUMapMode.READ */)
+    await readable.mapAsync(1 /* GPUMapMode.READ */)
     try {
+      if (this.readable !== readable) throw new Error('The matte readback buffer was disposed while mapping')
       const n = p.width * p.height
-      const pixels = new Uint8Array(this.readable!.getMappedRange(0, n).slice(0))
-      const words = new Uint32Array(this.readable!.getMappedRange(n, BOX_WORDS * 4).slice(0))
+      const pixels = new Uint8Array(readable.getMappedRange(0, n).slice(0))
+      const words = new Uint32Array(readable.getMappedRange(n, BOX_WORDS * 4).slice(0))
       const byId = new Map<string, MatteBox & { x1: number; y1: number }>()
       p.subjects.forEach((s, i) => {
         const b = (i + 1) * 5, count = words[b + 4]
@@ -255,11 +258,13 @@ export class SubjectMatte {
       const split = boxes.flatMap((b) => b.kind !== 'creature' ? [b] : creatureBlobs(pixels, p.width, b.box, MATTE_LEVELS.creature)
         .map((c, n) => ({ id: `${b.id}#${n}`, kind: 'creature' as const, box: c.box, pixels: c.pixels })))
       return { width: p.width, height: p.height, pixels, boxes: split }
-    } finally { this.readable!.unmap() }
+    } finally {
+      try { readable.unmap() } catch { /* Disposed or already unmapped. */ }
+    }
   }
 
   private disposeTargets(): void {
-    this.target?.dispose(); this.bytes?.destroy(); this.boxes?.destroy(); this.readable?.destroy(); this.sizeUniform?.destroy()
+    deferTextureDispose(this.target); this.bytes?.destroy(); this.boxes?.destroy(); this.readable?.destroy(); this.sizeUniform?.destroy()
     this.target = null; this.bytes = this.boxes = this.readable = this.sizeUniform = null
   }
 

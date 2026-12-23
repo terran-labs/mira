@@ -2191,7 +2191,30 @@ export class Shell implements System {
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }
       const started = performance.now()
       // The vehicle starts to materialize while the camera is still on its way in (materialize.arrivalLead, issue 423).
-      await new Promise<void>((resolve, reject) => { const step = () => { try { const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length); (pose = this.descentPose())(t); if (!revealed && t < 1) { const lead = arrivalLeadDue(t, length, materializeArrivalLead.value); if (lead >= 0) { revealed = true; releaseAudio(); this.onWorldArrival?.(lead) } } if (t < 1) requestAnimationFrame(step); else resolve() } catch (error) { reject(error) } }; step() })
+      await new Promise<void>((resolve, reject) => {
+        let rafId = 0
+        const onAbort = () => { cancelAnimationFrame(rafId); resolve() }
+        if (this.abort.signal.aborted) { resolve(); return }
+        this.abort.signal.addEventListener('abort', onAbort, { once: true })
+        const finish = (err?: unknown) => {
+          this.abort.signal.removeEventListener('abort', onAbort)
+          if (err !== undefined) reject(err); else resolve()
+        }
+        const step = () => {
+          if (this.abort.signal.aborted) { finish(); return }
+          try {
+            const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length)
+            ;(pose = this.descentPose())(t)
+            if (!revealed && t < 1) {
+              const lead = arrivalLeadDue(t, length, materializeArrivalLead.value)
+              if (lead >= 0) { revealed = true; releaseAudio(); this.onWorldArrival?.(lead) }
+            }
+            if (t < 1) rafId = requestAnimationFrame(step); else finish()
+          } catch (error) { finish(error) }
+        }
+        step()
+      })
+      if (this.abort.signal.aborted) return
       // Hand over smoothly to the follow camera as soon as the aerial dive finishes (#151).
       if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.9)
       landed = true
@@ -2273,17 +2296,27 @@ export class Shell implements System {
       let faded = false
       const started = performance.now()
       await new Promise<void>((resolve, reject) => {
+        let rafId = 0
+        const onAbort = () => { cancelAnimationFrame(rafId); resolve() }
+        if (this.abort.signal.aborted) { resolve(); return }
+        this.abort.signal.addEventListener('abort', onAbort, { once: true })
+        const finish = (err?: unknown) => {
+          this.abort.signal.removeEventListener('abort', onAbort)
+          if (err !== undefined) reject(err); else resolve()
+        }
         const step = () => {
+          if (this.abort.signal.aborted) { finish(); return }
           try {
             const raw = Math.min(1, (performance.now() - started) / length)
             path(1 - raw)
             // The galaxy comes in over the last stretch of the climb, as the lobby left on the way down.
             if (!faded && raw >= 1 - 600 / length) { wake(); faded = true; this.overlay.style.transition = 'opacity .6s ease-in'; this.overlay.style.opacity = '1' }
-            if (raw < 1) requestAnimationFrame(step); else resolve()
-          } catch (error) { reject(error) }
+            if (raw < 1) rafId = requestAnimationFrame(step); else finish()
+          } catch (error) { finish(error) }
         }
         step()
       })
+      if (this.abort.signal.aborted) return
       wake()
       // Covered now: the game goes back to its few frames a second behind the galaxy.
       await frame()

@@ -254,10 +254,11 @@ export class Follower {
   }
   /** The smoothed point at `time` for a target now at `target`, into `out`. */
   step(time: number, target: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
-    if (!(this.smooth > 0)) return out.copy(target)
+    if (!Number.isFinite(target.x + target.y + target.z)) return out.copy(this.x)
+    if (!(this.smooth > 0) || !Number.isFinite(time)) return out.copy(target)
     if (time >= this.time) this.seamJump(target)
-    if (!(time >= this.time)) {
-      // First sample, or the clock went back (a new take): start settled on the target.
+    if (!(time >= this.time) || (time - this.time) > 10) {
+      // First sample, clock went back, or a huge clock jump: start settled on the target.
       this.x.copy(target); this.v.set(0, 0, 0); this.u.set(0, 0, 0); this.last.copy(target); this.time = time; this.primed = false
       return out.copy(target)
     }
@@ -273,17 +274,25 @@ export class Follower {
         // The target's velocity, smoothed exponentially over `smooth`.
         this.u.lerp(measured, 1 - Math.exp(-dt / this.smooth))
       }
+      // Cap sub-step size to <= 0.25 / w so semi-implicit Euler stays unconditionally stable
+      // even for very small smooth values (e.g. smooth = 0.001 where w * SMOOTH_DT > 2).
+      const maxH = Math.min(SMOOTH_DT, 0.25 / w)
+      // If extremely small smooth would require > 2400 sub-steps for this dt, the spring is
+      // already > 400 time constants past settled: snap directly to target with measured velocity.
+      if (dt / maxH > 2400) {
+        this.x.copy(target); this.v.copy(this.u); this.last.copy(target); this.time = time
+        return out.copy(this.x)
+      }
       // Between samples the target is taken to move in a straight line from where it was, so a
       // subject at constant speed is followed with no lag whatever the frame rate.
       this.from.copy(this.last)
       let done = 0
       while (dt - done > 1e-9) {
-        const h = Math.min(SMOOTH_DT, dt - done)
+        const h = Math.min(maxH, dt - done)
         // The target where this sub-step starts, which is where the point stands: compared at the
         // step's end instead, the point would settle one step ahead of a moving target.
         const goal = tmpD.copy(this.from).lerp(target, done / dt)
         done += h
-        // Semi-implicit Euler: stable for w h well below 2 (w <= 2/0.02 at h 1/240).
         tmpB.copy(goal).sub(this.x).multiplyScalar(w * w).addScaledVector(tmpC.copy(this.u).sub(this.v), 2 * w)
         this.v.addScaledVector(tmpB, h)
         this.x.addScaledVector(this.v, h)

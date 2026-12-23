@@ -132,6 +132,7 @@ export class PlayerPanel {
   private pinned = false
   private hoverTimer = 0
   private leaveTimer = 0
+  private readonly traitTouchTimers = new Map<HTMLElement, number>()
   /**
    * Hover opens only after the pointer has really moved since the panel last closed: closing
    * uncovers rows under a still cursor, and the browser's synthetic hover on them must not
@@ -613,8 +614,20 @@ export class PlayerPanel {
       row.append(label, out, reset.element, input, says)
       this.traitControls.set(trait.key, { input, out })
       // On touch, nothing hovers: the reset writes the default under its arrow while the row is touched.
-      row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') row.classList.add('is-selected') })
-      for (const type of ['pointerup', 'pointercancel'] as const) row.addEventListener(type, () => window.setTimeout(() => row.classList.remove('is-selected'), 1500))
+      row.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch') return
+        const prev = this.traitTouchTimers.get(row)
+        if (prev !== undefined) { clearTimeout(prev); this.traitTouchTimers.delete(row) }
+        row.classList.add('is-selected')
+      })
+      for (const type of ['pointerup', 'pointercancel'] as const) row.addEventListener(type, () => {
+        const prev = this.traitTouchTimers.get(row)
+        if (prev !== undefined) clearTimeout(prev)
+        this.traitTouchTimers.set(row, window.setTimeout(() => {
+          this.traitTouchTimers.delete(row)
+          row.classList.remove('is-selected')
+        }, 1500))
+      })
       section.append(row)
     }
     return section
@@ -678,6 +691,10 @@ export class PlayerPanel {
     this.close(false)
     clearTimeout(this.hoverTimer); clearTimeout(this.leaveTimer)
     this.hoverTimer = 0; this.leaveTimer = 0
+    if (this.traitTouchTimers) {
+      for (const timer of this.traitTouchTimers.values()) clearTimeout(timer)
+      this.traitTouchTimers.clear()
+    }
     this.abort.abort()
     this.dialog.dispose()
     this.resets.clear()

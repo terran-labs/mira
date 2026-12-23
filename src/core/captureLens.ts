@@ -68,13 +68,20 @@ export const MIN_FOCUS_M = 0.05
  * `height` are the drawing buffer's. The camera must have no rotated parent (the game's has none).
  */
 export function applyLens(camera: THREE.PerspectiveCamera, lens: CaptureLens, width: number, height: number): LensView {
-  const fPx = focalPixels(camera, height)
+  const safeW = Number.isFinite(width) && width > 0 ? width : 1
+  const safeH = Number.isFinite(height) && height > 0 ? height : 1
+  const rawFPx = focalPixels(camera, safeH)
+  const fPx = Number.isFinite(rawFPx) && rawFPx > 0 ? rawFPx : safeH
   // The long side's field of view sets the focal length on the sensor's long side.
-  const focalMm = lens.sensorMm * fPx / Math.max(width, height)
-  const pupilM = focalMm / Math.max(0.5, lens.fStop) / 1000
+  const sensorMm = Number.isFinite(lens.sensorMm) && lens.sensorMm > 0 ? lens.sensorMm : SENSORS_MM.super35
+  const fStop = Number.isFinite(lens.fStop) ? Math.max(0.5, lens.fStop) : 16
+  const focalMm = sensorMm * fPx / Math.max(safeW, safeH)
+  const pupilM = focalMm / fStop / 1000
   const raw = typeof lens.focus === 'function' ? lens.focus(camera) : lens.focus
   const focusM = Number.isFinite(raw) ? Math.max(MIN_FOCUS_M, raw) : 1e6
-  const ox = lens.sample[0] * pupilM / 2, oy = lens.sample[1] * pupilM / 2
+  const sx = Number.isFinite(lens.sample[0]) ? lens.sample[0] : 0
+  const sy = Number.isFinite(lens.sample[1]) ? lens.sample[1] : 0
+  const ox = sx * pupilM / 2, oy = sy * pupilM / 2
   const before = camera.position.clone()
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)

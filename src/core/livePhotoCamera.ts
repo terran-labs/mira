@@ -79,10 +79,12 @@ export class LivePhotoCamera {
 
   /** Seed detached pose directly from the live camera with zero visual jump. */
   enter(camera: THREE.PerspectiveCamera, terrain: LivePhotoTerrain, clearance: number): void {
-    this.position.copy(camera.position)
+    const p = camera.position
+    if (Number.isFinite(p.x + p.y + p.z)) this.position.copy(p)
+    else this.position.set(0, 0, 0)
     this.euler.setFromQuaternion(camera.quaternion, 'YXZ')
-    this.yaw = this.euler.y
-    this.pitch = clamp(this.euler.x, -MAX_PITCH, MAX_PITCH)
+    this.yaw = Number.isFinite(this.euler.y) ? this.euler.y : 0
+    this.pitch = Number.isFinite(this.euler.x) ? clamp(this.euler.x, -MAX_PITCH, MAX_PITCH) : 0
     this.fov = clamp(Number.isFinite(camera.fov) ? camera.fov : 80, 30, 100)
     this.axes.forward = 0; this.axes.right = 0; this.axes.up = 0; this.axes.boost = false
     this.clampAboveFloor(terrain, clearance)
@@ -95,21 +97,21 @@ export class LivePhotoCamera {
   }
 
   setAxes(axes: LivePhotoAxes): void {
-    this.axes.forward = clamp(axes.forward, -1, 1)
-    this.axes.right = clamp(axes.right, -1, 1)
-    this.axes.up = clamp(axes.up, -1, 1)
+    this.axes.forward = Number.isFinite(axes.forward) ? clamp(axes.forward, -1, 1) : 0
+    this.axes.right = Number.isFinite(axes.right) ? clamp(axes.right, -1, 1) : 0
+    this.axes.up = Number.isFinite(axes.up) ? clamp(axes.up, -1, 1) : 0
     this.axes.boost = Boolean(axes.boost)
   }
 
   shift(dx: number, dz: number): void {
-    if (!this.active) return
+    if (!this.active || !Number.isFinite(dx) || !Number.isFinite(dz)) return
     this.position.x += dx
     this.position.z += dz
   }
 
   /** Rotate view by CSS pointer travel. */
   look(dx: number, dy: number, sensitivity: number): boolean {
-    if (!this.active || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false
+    if (!this.active || !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(sensitivity) || (dx === 0 && dy === 0)) return false
     const rad = sensitivity * Math.PI / 180 * 0.12
     this.yaw -= dx * rad
     this.pitch = clamp(this.pitch - dy * rad, -MAX_PITCH, MAX_PITCH)
@@ -161,7 +163,7 @@ export class LivePhotoCamera {
     world?: RAPIER.World | null,
   ): void {
     if (!this.active) return
-    const safeDt = clamp(dt, 0, 0.25)
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
     const { forward, right, up, boost } = this.axes
     if (safeDt > 0 && (forward !== 0 || right !== 0 || up !== 0)) {
       this.syncBasis()
@@ -177,7 +179,7 @@ export class LivePhotoCamera {
       this.clampAboveFloor(terrain, clearance)
     }
     const size = terrain.wrapSize
-    if (wrapAnchor && size && size > 0) {
+    if (wrapAnchor && Number.isFinite(wrapAnchor.x + wrapAnchor.z) && size && Number.isFinite(size) && size > 0) {
       this.position.x = nearestImage(this.position.x, wrapAnchor.x, size)
       this.position.z = nearestImage(this.position.z, wrapAnchor.z, size)
     }
@@ -192,7 +194,8 @@ export class LivePhotoCamera {
     camera.quaternion.copy(this.quat)
     // Tight near plane (<= 0.18 m) keeps the 16:9 frustum corners strictly inside WALL_SKIN
     // so framing flush against a #705 cavern wall never grazes through rock into sky void.
-    const near = Math.min(0.18, Math.max(0.1, clearance * 0.25))
+    const safeClearance = Number.isFinite(clearance) ? clearance : MIN_CLEARANCE
+    const near = Math.min(0.18, Math.max(0.1, safeClearance * 0.25))
     if (camera.fov !== this.fov || camera.near !== near) {
       camera.fov = this.fov
       camera.near = near
@@ -293,7 +296,7 @@ export class LivePhotoCamera {
   }
 
   private clampAboveFloor(terrain: LivePhotoTerrain, clearance: number): void {
-    const margin = Math.max(MIN_CLEARANCE, clearance)
+    const margin = Number.isFinite(clearance) ? Math.max(MIN_CLEARANCE, clearance) : MIN_CLEARANCE
     const x = this.position.x, z = this.position.z, y = this.position.y
     const centerFloor = photoFloorHeight(terrain, x, z, y)
     let floor = centerFloor

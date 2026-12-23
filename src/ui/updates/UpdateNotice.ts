@@ -23,7 +23,7 @@ export class UpdateNotice {
   /** The newer version, '' for a dev rebuild with no version, null before anything is found. */
   version: string | null = null
   /** `place` positions the banner; it runs whenever the banner appears. */
-  constructor(signal: AbortSignal, private readonly place: () => void = () => {}, reload = () => location.reload()) {
+  constructor(private readonly signal: AbortSignal, private readonly place: () => void = () => {}, reload = () => location.reload()) {
     // The house card face and buttons (glass.css .liquid-glass), not the build pill's outline (the
     // owner, 26 November 2026: "Remove the border. Use normal card styling").
     this.banner.className = 'build-banner update-banner liquid-glass'
@@ -64,7 +64,7 @@ export class UpdateNotice {
     if (!version) return
     // The summary is a bonus: the notes for the newest release may not be in the feed yet.
     const release = await loadFeedInfo(true).then(feed => feed.releases.find(r => r.version === version), () => undefined)
-    if (release && this.version === version && !this.banner.hidden) {
+    if (!this.signal.aborted && release && this.version === version && !this.banner.hidden) {
       this.summaryEl.textContent = release.summary
       this.place()
     }
