@@ -4862,8 +4862,16 @@ export class Galaxy {
   private restClock = 0
   /** When the lobby last had any input: a pointer moving or pressed, a key, a wheel. */
   lastInput = performance.now()
+  private _clockHold = false
   /** For screenshots only: holds the orbits where they are and the view's slow drift. */
-  clockHold = false
+  get clockHold(): boolean { return Boolean(this._clockHold) }
+  set clockHold(hold: boolean) {
+    // Freeze at the drawn orbitClock so enabling clockHold holds planets in place instead of
+    // jumping them forward to wall-clock `clock` after sheets, hovers, or slow frames; callers
+    // that want a specific alignment set `galaxy.clock = ...` right after enabling clockHold.
+    if (hold && !this._clockHold && Number.isFinite(this.orbitClock)) this.clock = this.orbitClock
+    this._clockHold = Boolean(hold)
+  }
   private focusId: string | null = null
   private focusCaption(id: string | null): void { if (this.focusId !== id) { this.focusId = id; this.wake = 2 } }
   /** The presentation time (ms) when a world was chosen, while the name un-reveals; null in the lobby. */

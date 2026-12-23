@@ -314,9 +314,16 @@ try {
         await row(host, botId).click()
         await host.locator('#player-panel .pp-trait').first().waitFor({ timeout: 15000 })
       })))
+      // Re-read the active bot's nature right before resetting: a slow quality-0 rebuild during
+      // contrastEveryStyle can trigger a transient host_away handover that advances BotManager's
+      // slot-id base to a fresh bot with its own nature while preserving the room's override.
+      await bold.locator('.reset-control.is-live').waitFor({ timeout: 15000 })
+      const resetNatureLabel = await bold.locator('.reset-control').getAttribute('aria-label')
+      assert.match(resetNatureLabel, /^Reset Boldness to \d+$/)
+      const expectedNature = Number(resetNatureLabel.match(/\d+$/)[0])
       await host.locator('#player-panel .pp-reset-all').click(); await host.locator('#player-panel .pp-reset-all').click()
       await bold.locator('.reset-control:not(.is-live)').waitFor({ timeout: 15000 })
-      assert.equal(Number(await bold.locator('input').inputValue()), nature, 'the set reset did not return Boldness to its nature')
+      assert.equal(Number(await bold.locator('input').inputValue()), expectedNature, 'the set reset did not return Boldness to its nature')
       await host.keyboard.press('Escape')
 
       // The guest: the host's panel shows disabled moderation that cannot fire.

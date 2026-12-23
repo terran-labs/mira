@@ -60,16 +60,23 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     const budget = card.locator(`.wi-row[data-id="${BUDGET}"]`)
     assert.equal(await budget.count(), 1, 'a preset-owned property is a row in the card')
     assert.equal(await page.locator(`.wi-card:not([data-section=performance]) .wi-row[data-id="${BUDGET}"]`).count(), 0, 'and only there')
-    await budget.evaluate(row => { row.closest('details').open = true }); await budget.scrollIntoViewIfNeeded()
+    await budget.evaluate(row => { row.closest('details').open = true })
+    const paintedNum = async () => {
+      await budget.scrollIntoViewIfNeeded()
+      // .wi-row uses content-visibility: auto; WebKit un-skips offscreen rows on the next paint frame.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      return budget.locator('.wi-num').innerText()
+    }
+    assert.equal(await paintedNum(), mediumBudget)
     assert.ok((await budget.locator('.wi-label').boundingBox()).width >= 90, 'fine-tune labels retain readable width')
-    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget)
     assert.match(await card.locator('.wi-head .wi-sum').innerText(), /^Medium/)
 
     // ---- Step arrows. ----
     await down.scrollIntoViewIfNeeded(); await press(up); await levelIs(page, 3)
-    assert.equal(await select.inputValue(), '3'); assert.equal(await budget.locator('.wi-num').innerText(), highBudget, 'rows resync on a level change')
-    await press(down); await levelIs(page, 2)
-    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget)
+    assert.equal(await select.inputValue(), '3')
+    assert.equal(await paintedNum(), highBudget, 'rows resync on a level change')
+    await down.scrollIntoViewIfNeeded(); await press(down); await levelIs(page, 2)
+    assert.equal(await paintedNum(), mediumBudget)
 
     // ---- The ends disable their arrow. ----
     await select.selectOption('0'); await levelIs(page, 0)
@@ -116,7 +123,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.waitForFunction(() => Object.keys(mira.game.quality.getQualityState().overrides).length > 0)
     await resetAll.scrollIntoViewIfNeeded(); await press(resetAll)
     await page.waitForFunction(() => Object.keys(mira.game.quality.getQualityState().overrides).length === 0)
-    assert.equal(await budget.locator('.wi-num').innerText(), mediumBudget); assert.equal(await resetAll.isDisabled(), true)
+    assert.equal(await paintedNum(), mediumBudget); assert.equal(await resetAll.isDisabled(), true)
 
     // ---- A focused dropdown is typing: arrow keys and Space never drive. ----
     for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']) {
