@@ -17,7 +17,7 @@ import { creatureTrip, proposeCreatureTrip, resetCreatureEvents, setCreatureRoom
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH } from '../../src/world/creatures/pose'
 import { visitPose } from '../../src/world/creatures/visit'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
-import { GOAT_SPACING, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
@@ -45,6 +45,12 @@ afterEach(() => {
   goatBands.value = goatBands.def.default; goatsDrawn.value = goatsDrawn.def.default
 })
 
+// The underside of the barrel (mountainGoat.ts), as points carried by the trunk like a hip. The trunk
+// turns about the mean height of its hips, so each point has a twin as far above that as it is below.
+const PIVOT = MOUNTAIN_GOAT.legs.reduce((sum, leg) => sum + leg.hipY, 0) / MOUNTAIN_GOAT.legs.length
+const UNDER = [-.3, 0, .3].flatMap(hipX => [{ hipX, hipY: .485, hipZ: 0 }, { hipX, hipY: .56, hipZ: .14 }, { hipX, hipY: .56, hipZ: -.14 }])
+const BELLY = [...UNDER, ...UNDER.map(at => ({ ...at, hipY: 2 * PIVOT - at.hipY }))]
+
 describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
   it('live on steep ground, dry, off the roads, and as far apart as one is ever drawn', () => {
     const { data, sampler, clear } = worlds.get(seed)!
@@ -69,6 +75,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     const lakes = freshwaterLakesOf(data), hip = { x: 0, y: 0, z: 0 }, dt = 1 / 30, start = 1_800_000_000
     for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) {
       const { scale, species } = member.spec
+      const belly = { ...member, spec: { ...member.spec, species: { ...species, legs: BELLY.map(at => ({ ...species.legs[0], ...at })) } } }
       let pose = newCreaturePose(4), old = newCreaturePose(4), walked = 0
       // The most its kind moves mid-bound, with the same allowance the other animals' tests give.
       const fastest = species.fast.speed * scale * (1 + (species.fast.bound?.surge ?? 0))
@@ -94,8 +101,10 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           creatureHip(pose, member, i, hip)
           const reach = Math.hypot(hip.x - foot.x, hip.y - foot.y - species.legs[i].ankle * scale, hip.z - foot.z)
           if (reach > legReach(species.legs[i]) * scale * (REACH + .001)) throw Error(`Leg ${i} overstretched, ${at}`)
-          // Nor may the body lie on the ground: a hip stays above its own hoof.
-          if (foot.stance && hip.y - foot.y < .3 * species.legs[i].hipY * scale) throw Error(`Body on the ground (${((hip.y - foot.y) / scale).toFixed(2)}), ${at}`)
+        }
+        for (let i = 0; i < UNDER.length; i++) {
+          creatureHip(pose, belly, i, hip)
+          if (hip.y < ground(hip.x, hip.z)) throw Error(`Belly in the rock, ${at}`)
         }
         const swap = old; old = pose; pose = swap
       }
