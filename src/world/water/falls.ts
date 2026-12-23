@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
@@ -459,6 +459,19 @@ export function computeContainedHalfWidths(
       right: sR < rawRight[i] && validSkirt(1, sR) ? sR : rawRight[i],
     }
   }
+  if (cascadeBedSupport) {
+    // A pinch can take a bank from full width to one metre in one row.
+    // Limit lateral travel in both directions. Only ever narrow a row,
+    // so the fade cannot flare over an unsupported edge on either side.
+    const taper = (i: number, j: number) => {
+      const a = points[i], b = points[j]
+      const reach = 0.36 * Math.hypot(a.x - b.x, a.z - b.z)
+      out[i].left = Math.min(out[i].left, out[j].left + reach)
+      out[i].right = Math.min(out[i].right, out[j].right + reach)
+    }
+    for (let i = 1; i < n; i++) taper(i, i - 1)
+    for (let i = n - 2; i >= 0; i--) taper(i, i + 1)
+  }
   return out
 }
 
@@ -557,6 +570,7 @@ export function buildFallSheet(
   const segments = Math.min(96, Math.max(12, Math.ceil(Math.sqrt(run * run + drop * drop) * 2)))
   const positions = new Float32Array((segments + 1) * 6)
   const uvs = new Float32Array((segments + 1) * 4)
+  const flight = new Float32Array((segments + 1) * 2)
   const indices = new Uint16Array(segments * 6)
   const invSegments = 1 / segments
   const waist = tapered ? 0.25 : 0.2
@@ -573,6 +587,7 @@ export function buildFallSheet(
       const offset = half * (j * invIntervals - 1)
       if (ground.heightAt(x + sx * offset, z + sz * offset) > y - .05) return null
     }
+    flight[i * 2] = flight[i * 2 + 1] = t
     const yOut = y + .04, vCoord = t * duration
     const sxh = sx * half, szh = sz * half
     positions[pOff++] = x - sxh; positions[pOff++] = yOut; positions[pOff++] = z - szh
@@ -588,6 +603,7 @@ export function buildFallSheet(
   const geometry = new THREE.BufferGeometry()
   geometry.name = 'waterfall-sheet'
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('flight', new THREE.BufferAttribute(flight, 1))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
@@ -598,9 +614,7 @@ export function buildFallSheet(
 export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: .3 })
   material.userData.leanFog = 'fx'
-  // Falling water: white ropes running down the sheet between clearer strands, at a scale that
-  // still reads from across a valley (0.8 m strands averaged to a milky slab), carried down at
-  // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.
+  const flight = attribute<'float'>('flight', 'float').toVarying('vFlight')
   const p = uv()
   const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
@@ -617,34 +631,20 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
     return vec2(p.y.sub(time.mul(1.2)), f)
   })().toVarying('vFall')
   const travel = vFall.x
-  // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
-  // Merge edge, 3D Perlin noise octaves, and foam Hermite into one guarded block so border pixels skip all noise
-  // and middle 60% pixels skip edge Hermite.
-  const fallMask = Fn(() => {
-    const out = vec2(0, 0).toVar() // (edge, foam)
-    const side = p.x.min(float(1).sub(p.x)).toVar()
-    If(side.greaterThan(0.001), () => {
-      const e = float(1).toVar()
-      If(side.lessThan(0.2), () => { e.assign(hermite(side, 0, 5)) })
-      out.x.assign(e)
-      If(e.greaterThan(0.001), () => {
-        const baseCoarse = rope(fastNoise3(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
-        const coarse = float(baseCoarse).toVar()
-        const w = vFall.y.toVar()
-        // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
-        If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
-          coarse.assign(max(baseCoarse, rope(fastNoise3(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
-        })
-        If(coarse.greaterThan(0.3), () => {
-          If(coarse.lessThan(0.75), () => { out.y.assign(hermite(coarse, 0.3, 1 / 0.45)) })
-            .Else(() => { out.y.assign(1) })
-        })
-      })
+  const drift = fastNoise3(vec3(p.x.mul(5), travel.mul(2.3), time.mul(0.36))).toVar()
+  const across = p.x.add(drift.mul(0.048))
+  const coarse = rope(fastNoise3(vec3(across.mul(9), travel.mul(3.3), time.mul(0.65))))
+  const fine = Fn(() => {
+    const out = float(0).toVar()
+    If(vFall.y.greaterThan(0.001), () => {
+      out.assign(rope(fastNoise3(vec3(across.mul(34), p.y.sub(time).mul(9), time.mul(0.5)))).mul(vFall.y))
     })
     return out
   })().toVar()
-  const edge = fallMask.x
-  const foam = fallMask.y
+  const side = p.x.min(float(1).sub(p.x))
+  const taper = smoothstep(0, 0.14, flight).mul(invHermite(flight, 0.81, 1 / 0.19))
+  const edge = smoothstep(0.01, 0.3, side.mul(drift.mul(0.6).add(fine.mul(0.28)).add(1))).mul(taper)
+  const foam = coarse.mul(0.7).add(fine.mul(0.48)).add(0.14).min(1)
   material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material

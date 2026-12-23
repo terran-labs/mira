@@ -30,6 +30,7 @@ import {
 import { clipmapNodes } from './clipmap'
 import { bentGrazing } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
+import { aerationLight, riverFlow } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
 import { mediumHere, useLensSeaVertex, waterlineProbe } from './drawnSurface'
@@ -93,14 +94,13 @@ export interface MobileSeaHelpers {
   chopLostBase: THREE.Node<'vec2'>
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
-  riverSkirt: number
 }
 
 export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
-    chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt,
+    chopLostBase, configureWaterBlending, filteredRoughness,
   } = helpers
 
   const level = uniform(0).setGroup(renderGroup)
@@ -555,16 +555,18 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       })
     })
 
+    const riverRipple = float(0).toVar()
     // Flowing river ripples (skipped on sea/still pixels).
     If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
       If(float(1).sub(settle).mul(nearR).greaterThan(0.001), () => {
-        const q = vec3(riverUv.x.mul(0.6), riverUv.y.sub(time.mul(flowSpeed)).mul(0.35), time.mul(0.6)).toConst()
+        const q = vec3(riverUv.x.mul(0.6), riverUv.y.sub(time.mul(3.6)).mul(0.35), time.mul(0.6)).toConst()
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
       })
-      const sMag = float(0.18).add(steep.mul(0.6)).mul(float(1).sub(settle)).mul(nearR).toConst()
+      riverRipple.assign(rxR)
+      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).toConst()
       const wKeep = resolved(2.5).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
@@ -618,37 +620,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const path = sightPath(depth, grazingHere).toConst()
       const riverFade = float(1).toVar()
       If(uIsRiver, () => {
-        If(settle.lessThan(0.998).and(depth.greaterThan(0.05)), () => {
-          const froude = flowSpeed.mul(inverseSqrt(depth.mul(9.81)))
-          const breaking = max(
-            max(max(churn, float(0)), hermite(steep, 0.3, 1.25).mul(0.85)),
-            hermite(froude, 2, 0.5).mul(hermite(depth, 0.15, 1 / 0.45)).mul(0.3),
-          )
-          const brk = breaking.mul(float(1).sub(settle)).toConst()
-          If(brk.greaterThan(0.002), () => {
-            const along = riverUv.y.sub(time.mul(flowSpeed)).toConst()
-            const r1 = float(1).sub(abs(waterNoise3DFn(vec3(riverUv.x.mul(1.2), along.mul(0.08), time.mul(0.18))))).toConst()
-            const r1sq = r1.mul(r1).toConst()
-            const r2 = float(1).sub(abs(waterNoise3DFn(vec3(riverUv.x.mul(3.3), along.mul(0.2).sub(time.mul(0.3)), time.mul(0.3).add(9))))).toConst()
-            const r2sq = r2.mul(r2).toConst()
-            const lace = max(r1sq.mul(r1sq), r2sq.mul(r2sq).mul(0.85)).toConst()
-            const laceLo = float(0.62).sub(brk.mul(0.5)).toConst()
-            If(lace.greaterThan(laceLo), () => {
-              const dFade = select(depth.lessThan(0.3), hermite(depth, 0.05, 4), float(1))
-              foam.assign(max(foam, smoothstep(laceLo, float(0.85).sub(brk.mul(0.35)), lace).mul(brk.min(1)).mul(dFade)))
-            })
-          })
-        })
-        riverFade.assign(
-          mix(hermite(path, 0.02, 1 / 0.33), float(1), settle)
-            .mul(hermite(edge, 0, 1 / riverSkirt))
-            .mul(thin),
-        )
+        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, float(0)).toVar()
+        foam.assign(max(foam, flow.x))
+        riverFade.assign(flow.y.mul(thin))
       })
 
+      const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep)).toConst()
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
       if (glacialGravel) {
-        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(calmLakeOptics.foamKeep)) })
+        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(mix(float(calmLakeOptics.foamKeep), float(1), waterModeU.y.mul(float(1).sub(settle))))) })
       }
 
       // Water body lagoon-to-deep palette.
@@ -671,7 +651,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const filtered = filteredRoughness(baseR, lost)
       const lakeGust = calm ? calm.gustAt(p.xz).toVar() : float(0)
       // The Sierra lake's roughness stays within what its ripples have, by the gust bands (calmOptics.ts, #762).
-      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), filtered.min(calmLakeOptics.roughnessCeiling(lakeGust)), filtered) : filtered).toConst()
+      const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), mix(filtered.min(calmLakeOptics.roughnessCeiling(lakeGust)), filtered.max(0.22), current), filtered) : filtered).toConst()
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.
       const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
 
@@ -769,7 +749,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         const skyOpen = caveSkyAccess(p, 1).toConst()
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).mul(skyOpen)
+        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen)
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)

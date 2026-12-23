@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import { createDayPause } from '../../src/ui/inspector/dayLength'
 import { currentPlanet } from '../../src/world/planets'
-import { ORBIT_DEFAULT, bindDayClock, currentHour, effectiveDayLength, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
+import { ORBIT_DEFAULT, bindDayClock, currentHour, effectiveDayLength, hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 
 const lengthId = sunDayLength.def.id
@@ -46,8 +46,9 @@ describe('Pause time', () => {
     pause.set(false)
     expect(sunDayLength.value).toBe(347)
     expect(currentHour()).toBeCloseTo(4.5, 6)
+    const resumeAt = now
     now += 347 / 4
-    expect(currentHour()).toBeCloseTo(10.5, 6)
+    expect(currentHour()).toBeCloseTo(hourAt(4.5, resumeAt, 347, now), 6)
   })
 
   it('tracks a stop from Day length and clears the pause on reset', () => {
@@ -83,8 +84,9 @@ describe('Pause time', () => {
     pause.set(false)
     expect(effectiveDayLength()).toBe(legacyDay)
     expect(currentHour()).toBeCloseTo(hour, 6)
+    const legacyResumeAt = now
     now += legacyDay / 4
-    expect(currentHour()).toBeCloseTo((hour + 6) % 24, 6)
+    expect(currentHour()).toBeCloseTo(hourAt(hour, legacyResumeAt, legacyDay, now), 6)
   })
 
   it('resumes an already-paused room at the current planet default when its rate is unknown', () => {

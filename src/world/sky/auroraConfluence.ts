@@ -5,7 +5,7 @@ import { smoothstep } from './skyMath'
 const FIELDS = [
   [0.55, 0.52], [0.85, 0.40], [0.10, 1.00],
   [0.60, 0.48], [0.06, 1.16], [0.14, 1.05],
-  [0.88, 0.36], [0.94, 0.24], [0.52, 0.55],
+  [0.88, 0.36], [1.00, 0.00], [0.52, 0.55],
   // 9 Ares IV: thin air and no magnetic field to speak of: rare, and faint when it comes.
   [0.92, 0.26],
 ] as const
@@ -30,7 +30,7 @@ export function auroraConfluence(look: number, activity: number, latitude: numbe
   if (sunY >= -0.07 || cover >= 1) return 0
   const field = FIELDS[look] ?? FIELDS[2]
   const threshold = field[0]
-  if (activity <= threshold) return 0
+  if (!(field[1] > 0) || activity <= threshold) return 0
   const darkness = 1 - smoothstep(-0.24, -0.07, sunY)
   const clarity = 1 - smoothstep(0.23, 1, cover)
   const pole = latitude < 0 ? -latitude : latitude

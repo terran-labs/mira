@@ -12,6 +12,7 @@ import {
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { defineParam, params } from '../../../shared/params'
+import { retire } from '../../core/retire'
 import { applyCurve } from '../curve'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { paletteFor } from '../terrain/palettes'
@@ -30,6 +31,9 @@ export interface Fall {
   /** Horizontal unit flow direction at the drop. */
   dirX?: number
   dirZ?: number
+  /** Horizontal distance from launch to impact, in metres. */
+  run?: number
+  chute?: boolean
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,6 +139,8 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
 export class WaterfallMist {
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private falls: readonly Fall[] = []
+  private level = -1
+  private gravity = 0
   private readonly clock = uniform(0)
   private readonly wind = uniform(new THREE.Vector2())
   private readonly camera = uniform(new THREE.Vector2())
@@ -162,12 +168,10 @@ export class WaterfallMist {
   }
 
   /** Replace the falls. `tileSize` is the world's wrap width. */
-  set(falls: readonly Fall[], tileSize: number): void {
+  set(falls: readonly Fall[], tileSize: number, level = 3, gravity = 9.81): void {
     this.tile.value = tileSize
     this.invTile.value = tileSize > 0 ? 1 / tileSize : 0
-    // A quality change retessellates the river but usually leaves its plunge pools
-    // exactly where they were. Keep their submitted mesh and material on that path.
-    if (falls.length === this.falls.length && falls.every((fall, i) => {
+    if (this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
       const old = this.falls[i]
       return fall.x === old.x
         && fall.y === old.y
@@ -176,24 +180,39 @@ export class WaterfallMist {
         && fall.width === old.width
         && fall.dirX === old.dirX
         && fall.dirZ === old.dirZ
+        && fall.run === old.run && fall.chute === old.chute
     })) return
     this.clear()
-    this.falls = falls.map(fall => ({ ...fall }))
-    let totalCount = 0
-    for (let index = 0; index < falls.length; index++) {
-      const energy = Math.sqrt(Math.max(1, falls[index].height))
-      totalCount += Math.min(56, Math.round(14 + energy * 7))
-    }
+    this.level = level
+    this.gravity = gravity
+    const tier = Math.min(5, Math.max(0, Math.round(level)))
+    const detailed = tier >= 3
+    const cap = [48, 80, 144, 1600, 3200, 4800][tier]
+    const sources = detailed ? falls : falls.filter(f => !f.chute)
+    this.falls = sources.map(fall => ({ ...fall }))
+    // Divide the budget between sites before packing, so the last river
+    // still gets spray on worlds with many cascades.
+    const share = Math.max(1, Math.floor(cap / Math.max(1, sources.length)))
+    const batches = sources.map((f, index) => {
+      if (index >= cap) return { puffs: 0, veil: 0, count: 0 }
+      const plume = f.chute ? 2 : Math.round(10 + 4 * Math.sqrt(Math.max(1, f.height)))
+      const puffs = Math.min(share, [5, 9, 16, 28, 36, 44][tier], plume)
+      const veil = Math.min(share - puffs, f.chute ? 0 : [0, 0, 0, 4, 6, 8][tier])
+      const drops = Math.min(share - puffs - veil, [0, 0, 0, 28, 54, 84][tier])
+      return { puffs, veil, count: puffs + veil + drops }
+    })
+    const totalCount = batches.reduce((sum, b) => sum + b.count, 0)
     if (!totalCount) return
+    const motion = detailed ? new Float32Array(totalCount * 3) : null
     const origins = new Float32Array(totalCount * 3)
     const offsets = new Float32Array(totalCount * 3)
     const settings = new Float32Array(totalCount * 3)
     const seeds = new Float32Array(totalCount * 3)
     let cursor = 0
-    for (let index = 0; index < falls.length; index++) {
-      const f = falls[index]
+    for (let index = 0; index < sources.length; index++) {
+      const f = sources[index]
       const energy = Math.sqrt(Math.max(1, f.height))
-      const count = Math.min(56, Math.round(14 + energy * 7))
+      const { puffs, veil, count } = batches[index]
       const fallWidth = Math.max(2, f.width ?? (2.5 + energy * 0.6))
       const hasDir = Number.isFinite(f.dirX) && Number.isFinite(f.dirZ)
       const dx = hasDir ? f.dirX! : Math.cos(index * 1.7)
@@ -202,9 +221,9 @@ export class WaterfallMist {
       const sz = dx
       const latSpan = Math.max(3.5, fallWidth * 1.15)
       const fwdSpan = Math.max(2.5, fallWidth * 0.6)
-      const plumeRadius = 1.4 + energy * 0.75 + Math.min(2.2, fallWidth * 0.12)
-      const riseHeight = 2.6 + energy * 1.35
-      const puffOpacity = Math.min(0.45, 0.22 + energy * 0.055)
+      const plumeRadius = f.chute ? 1.45 : Math.min(5, 1.2 + energy * 0.48 + fallWidth * 0.09)
+      const riseHeight = f.chute ? 2.3 : Math.min(9, 2.4 + energy * 0.95)
+      const puffOpacity = f.chute ? 0.16 : Math.min(0.36, 0.17 + energy * 0.04)
       const baseSeed = index * 131
       for (let i = 0; i < count; i++) {
         const o = cursor
@@ -218,6 +237,28 @@ export class WaterfallMist {
         const fwd = (0.1 + 0.65 * r1) * fwdSpan
         offsets[o] = sx * lat + dx * fwd; offsets[o + 1] = r2 * 0.45; offsets[o + 2] = sz * lat + dz * fwd
         settings[o] = plumeRadius; settings[o + 1] = riseHeight; settings[o + 2] = puffOpacity
+        if (motion && i >= puffs + veil) {
+          // Ballistic travel. The horizontal drift separates fine droplets
+          // from the main curtain. Vertical travel is 0.5 * gravity * t².
+          const run = f.run ?? 0
+          const spread = (r1 - 0.5) * Math.min(5, fallWidth * 0.6)
+          offsets[o] = sx * spread - dx * run
+          offsets[o + 1] = f.height
+          offsets[o + 2] = sz * spread - dz * run
+          const travel = run + 0.25 + 1.5 * r2
+          motion[o] = dx * travel + sx * (r3 - 0.5)
+          motion[o + 1] = dz * travel + sz * (r3 - 0.5)
+          motion[o + 2] = Math.sqrt(Math.max(0.1, gravity) / (2 * Math.max(0.1, f.height)))
+          settings[o] = 0.022 + r2 * 0.045
+          settings[o + 1] = f.height
+          settings[o + 2] = 0.48 + r2 * 0.48
+        } else if (motion && i >= puffs) {
+          // Slow diffuse veil above the impact foam.
+          motion[o + 2] = -0.1
+          settings[o] *= 1.4
+          settings[o + 1] *= 2
+          settings[o + 2] *= 0.32
+        }
         seeds[o] = r0; seeds[o + 1] = r1 * Math.PI * 2; seeds[o + 2] = r3
       }
     }
@@ -230,6 +271,8 @@ export class WaterfallMist {
     geometry.setAttribute('mistSettings', new THREE.InstancedBufferAttribute(settings, 3))
     geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
+    if (motion) geometry.setAttribute('mistMotion', new THREE.InstancedBufferAttribute(motion, 3))
+    const trajectory = motion ? attribute('mistMotion', 'vec3') : null
     const origin = attribute('mistOrigin', 'vec3')
     const offset = attribute('mistOffset', 'vec3')
     const config = attribute('mistSettings', 'vec3')
@@ -237,16 +280,21 @@ export class WaterfallMist {
 
     // The image of the fall nearest the camera.
     const shift = this.camera.sub(origin.xz).mul(this.invTile).round().mul(this.tile).toVar()
-    const age = fract(this.clock.mul(1 / LIFETIME).add(random.x)).toVar()
+    const rate = trajectory ? select(trajectory.z.equal(0), float(1 / LIFETIME), trajectory.z.abs()) : float(1 / LIFETIME)
+    const age = fract(this.clock.mul(rate).add(random.x)).toVar()
     const angle = random.y
     const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45)).toVar()
     const drift = this.wind.mul(age).mul(LIFETIME * 0.45).toVar()
-    const centre = vec3(
+    const cloud = vec3(
       origin.x.add(shift.x).add(offset.x).add(angle.cos().mul(spread)).add(drift.x),
       origin.y.add(offset.y).add(age.mul(config.y)).add(0.35),
       origin.z.add(shift.y).add(offset.z).add(angle.sin().mul(spread)).add(drift.y),
     ).toVar()
 
+    const droplet = trajectory?.z.greaterThan(0)
+    const centre = trajectory && droplet ? select(droplet, origin.add(offset).add(vec3(
+      shift.x.add(trajectory.x.mul(age)), config.y.mul(age).mul(age).negate(), shift.y.add(trajectory.y.mul(age)),
+    )), cloud).toVar() : cloud
     const toCamera = cameraPosition.sub(centre).toVar()
     const distSq = max(toCamera.dot(toCamera), 1e-8).toVar()
     // Collapse both close-up (<= 2 m) and distant (>= 240 m) mist quads to zero area so they rasterize zero pixels.
@@ -303,7 +351,16 @@ export class WaterfallMist {
     const material = new THREE.MeshBasicNodeMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     })
-    material.positionNode = centre.add(right.mul(q.x.mul(halfSize))).add(up.mul(q.y.mul(halfSize)))
+    const quad = right.mul(q.x).add(up.mul(q.y)).mul(halfSize)
+    if (droplet && trajectory) {
+      // Stretch in the projected direction of travel, including the sideways
+      // component when a sheet is seen from above.
+      const velocity = vec3(trajectory.x, config.y.mul(age).mul(-2), trajectory.y).mul(trajectory.z)
+      const streak = velocity.sub(view.mul(velocity.dot(view))).mul(q.y.mul(0.008)).mul(activeQuad)
+      material.positionNode = centre.add(quad).sub(select(droplet, streak, vec3(0)))
+    } else {
+      material.positionNode = centre.add(quad)
+    }
 
     // Mist inside a cave is lit only by the sky light that reaches it (#715).
     const lit = createMistLighting(), access = caveSkyAccess(positionWorld)
@@ -402,7 +459,14 @@ export class WaterfallMist {
             minRange: 0.5,
             maxRange: 4.0,
           })
-          out.xyz.assign(mistTint.mul(ambient.add(direct)).mul(densityShade))
+          const illumination = ambient.add(direct).mul(densityShade).toVar()
+          if (trajectory) {
+            If(trajectory.z.greaterThan(0), () => {
+              const glint = smoothstep(0.68, 0.98, ndotl).mul(2.4)
+              illumination.addAssign(light.sunRad.mul(glint).add(light.skyRad.mul(0.55)))
+            })
+          }
+          out.xyz.assign(mistTint.mul(illumination))
           out.w.assign(sd.mul(mix(0.35, 1, wispMask)).mul(vMistFadeFwd.x).mul(soft))
         })
       })
@@ -459,6 +523,7 @@ export class WaterfallMist {
     this.parent.remove(this.mesh)
     this.mesh.geometry.dispose()
     ;(this.mesh.material as THREE.Material).dispose()
+    retire(this.mesh)
     this.mesh = null
   }
 }
@@ -486,10 +551,33 @@ export function fallsFromRivers(
         y: foot.y,
         z: foot.z,
         height: s.height,
+        run: len,
         width: r.width,
         ...(len > 1e-4 ? { dirX: dx / len, dirZ: dz / len } : {}),
       })
     }
   }
   return falls
+}
+
+/** Additional launch sites follow long rock chutes between the main plunge pools.
+ * Sample in world metres so quality changes never move a source. */
+export function cascadeSpraySources(
+  rivers: readonly { points: readonly { x: number; y: number; z: number }[]; width: number }[],
+  iceLine: number,
+): Fall[] {
+  const sources: Fall[] = []
+  for (const { points, width } of rivers) {
+    let lip = points[0]
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i], height = lip.y - p.y
+      const dx = p.x - lip.x, dz = p.z - lip.z, run = Math.hypot(dx, dz)
+      if (lip.y < iceLine && height < 6 && run < 10) continue
+      if (lip.y < iceLine && height >= 4 && run > 0.1 && height > run * 0.55) {
+        sources.push({ x: p.x, y: p.y, z: p.z, height, width, dirX: dx / run, dirZ: dz / run, run, chute: true })
+      }
+      lip = p
+    }
+  }
+  return sources
 }
