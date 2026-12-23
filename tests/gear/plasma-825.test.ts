@@ -74,14 +74,17 @@ describe('gear plasma (#825)', () => {
 
   it('hides the Zorb shell as it sweeps past the driver\'s eye, and only then', () => {
     const shell = new THREE.Object3D(), camera = new THREE.PerspectiveCamera()
-    const seen = (radius: number, eye: number): number => {
+    const seen = (radius: number, eye: number, inside?: number): number => {
       shell.scale.setScalar(radius); shell.updateMatrixWorld()
       camera.position.set(0, eye, 0); camera.updateMatrixWorld()
-      return clearOfEye(shell, camera)
+      return clearOfEye(shell, camera, inside)
     }
     expect(seen(0.8, 0.8)).toBe(0)
     expect(seen(3, 0.8)).toBe(1)
     expect(seen(3, 12)).toBe(1)
+    // A close is held down from inside, and unchanged for anyone watching from outside.
+    expect(seen(3, 0.8, 0.35)).toBeCloseTo(0.35, 6)
+    expect(seen(3, 12, 0.35)).toBe(1)
   })
 
   it('drops a volume with a bad number and never overruns its pool', () => {

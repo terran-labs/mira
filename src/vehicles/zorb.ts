@@ -143,6 +143,8 @@ export const zorbMorphDetail = defineParam({ id: 'zorb.morphDetail', label: 'Mor
  */
 export const zorbLockFlash = defineParam({ id: 'zorb.lockFlash', label: 'Springy Zorb lock flash', group: 'Zorb', scope: 'client', default: 0.8, min: 0, max: 3, step: 0.05 })
 export const zorbMeltTime = defineParam({ id: 'zorb.meltTime', label: 'Springy Zorb glow fade (s)', group: 'Zorb', scope: 'client', default: 0.3, min: 0.05, max: 1.5, step: 0.01 })
+/** Brightness of a closing Zorb's lattice from the driver's seat, as a share of what everyone outside sees (#825). */
+export const zorbCloseRide = defineParam({ id: 'zorb.closeRide', label: 'Zorb closing light from the cockpit', group: 'Zorb', scope: 'client', default: 0.35, min: 0, max: 1, step: 0.05 })
 export const zorbLockWobble = defineParam({ id: 'zorb.lockWobble', label: 'Springy Zorb lock wobble', group: 'Zorb', scope: 'client', default: 0.035, min: 0, max: 0.12, step: 0.005 })
 export { zorbLively, zorbOpenEase, zorbDeployBounce, zorbWaterPop, zorbCollapseTime }
 
@@ -1319,6 +1321,8 @@ export interface ShieldData {
   fold?: number
   /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
   morphLight?: number
+  /** Closing now: from inside, its light is held to `zorb.closeRide`. */
+  closing?: boolean
   /** Its look, a `zorb.morph` value 1 to 3, and `zorb.morphDetail`. */
   morphStyle?: number
   morphDetail?: number
@@ -1381,14 +1385,15 @@ const LOCK_SHIELD_FLARE = 0.5
 const _eye = new THREE.Vector3(), _centre = new THREE.Vector3()
 /**
  * The unfolding shell sweeps past the driver's own eye as the ball opens and closes. Share of its
- * light to draw, 0 to 1: none as it passes the camera, all of it from 1.6 m off, so the cabin does
- * not flash (#825). From any camera outside the vehicle this is 1.
+ * light to draw, 0 to 1: none as it passes the camera, all of it from 1.6 m off. A closing shell
+ * lights every cell round the driver at once, so from inside it is held to `inside` of that (#825).
+ * A camera well outside the ball always gets 1.
  */
-export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined): number {
+export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined, inside = 1): number {
   if (!object || !camera) return 1
   const radius = Math.hypot(object.matrixWorld.elements[0], object.matrixWorld.elements[1], object.matrixWorld.elements[2])
-  const gap = Math.abs(_eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_centre.setFromMatrixPosition(object.matrixWorld)) - radius)
-  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(gap, 0.1, 1.6) : 1
+  const gap = _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_centre.setFromMatrixPosition(object.matrixWorld)) - radius
+  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(Math.abs(gap), 0.1, 1.6) * (gap < 0 ? inside : 1) : 1
 }
 
 /**
@@ -1420,7 +1425,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
-  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * clearOfEye(object, camera))
+  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * clearOfEye(object, camera, shieldData(object)?.closing ? zorbCloseRide.value : 1))
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // Shared per-vertex noise varying on the 64x32 unit sphere:
@@ -1842,6 +1847,7 @@ export class ZorbShield implements ShieldData {
   private light = 0
   /** The fast morph being drawn, its time fraction at this frame, and the fold it started from. */
   private morphDir: -1 | 0 | 1 = 0
+  get closing(): boolean { return this.morphDir < 0 }
   private morphStartRadius = 0
   private morphS = 0
   private foldFrom = 0
