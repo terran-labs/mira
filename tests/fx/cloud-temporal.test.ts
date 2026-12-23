@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
-import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
+import {
+  CLOUD_FAR_SKY_SOFT_CLAMP, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
+  clipCloudHistory, cloudJitterPhase, cloudJitterTemporalOffset, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory,
+} from '../../src/fx/post/cloudTemporal'
+import { presetFor } from '../../src/core/quality'
 import { cloudMarchFraction, cloudMarchStride } from '../../src/fx/post/cloudStrata'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
@@ -174,4 +178,35 @@ it('adapts cloud march stride to clipped rays and gathers samples strictly insid
     }
     if (gather > 0) expect(frac(0.5, gather)).toBeLessThan(0.5)
   }
+})
+
+it('covers all 16 sub-step phases uniformly over 4 frames with no low-frequency beat (#824)', () => {
+  const offsets = [0, 1, 2, 3].map(cloudJitterTemporalOffset)
+  expect(offsets).toEqual([0, 0.125, 0.0625, 0.1875])
+  // Repeats with exact period 4 so no low-frequency travelling wave can form.
+  for (let f = 0; f < 32; f++) expect(cloudJitterTemporalOffset(f)).toBe(cloudJitterTemporalOffset(f + 4))
+  // Together with the 2x2 Bayer cell, 4 consecutive frames visit every 1/16 phase exactly once.
+  const allPhases: number[] = []
+  for (let f = 0; f < 4; f++) {
+    const dt = cloudJitterTemporalOffset(f)
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
+      const p = cloudJitterPhase(x, y) + dt
+      allPhases.push(p - Math.floor(p))
+    }
+  }
+  allPhases.sort((a, b) => a - b)
+  expect(allPhases).toHaveLength(16)
+  for (let i = 0; i < 16; i++) expect(allPhases[i]).toBeCloseTo(i / 16, 12)
+})
+
+it('uses damped far-sky retention and enables post.cloudFarSmooth on Desktop High (#824)', () => {
+  expect(CLOUD_FAR_SKY_SOFT_CLAMP).toBeGreaterThan(0)
+  expect(CLOUD_FAR_SKY_SOFT_CLAMP).toBeLessThan(0.8)
+  // At 0.88 blend, cleared sky decays below 2% within 8 frames (~0.13 s at 60 fps).
+  expect(Math.pow(0.88 * CLOUD_FAR_SKY_SOFT_CLAMP, 8)).toBeLessThan(0.02)
+  // Desktop High (level 3) runs the same 0.35/16 march as Mobile Ultra and enables farSmooth via PRESET_TABLE.
+  expect(presetFor(3, 'desktop')['post.cloudFarSmooth']).toBe(1)
+  expect(presetFor(4, 'desktop')['post.cloudFarSmooth']).toBe(0)
+  expect(presetFor(4, 'mobile')['post.cloudFarSmooth']).toBe(1)
+  expect(presetFor(5, 'mobile')['post.cloudFarSmooth']).toBe(1)
 })
