@@ -408,6 +408,17 @@ During play, caverns prepare their far meshes with the world and build their nea
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
 
+Surveyed spring outlets (#819) keep one full collision surface at every distance.
+During covered entry the distant draw reuses the detailed vertices and groups interior
+faces into a smaller index buffer. The bank and terrain edges stay fixed. Changing
+draw distance never replaces the rock beneath a parked vehicle.
+
+On 23 December 2026 the Apple M5 Max prototype built all four Ice 4 outlets in
+100 ms including 16 ms for Rapier (median of five warm builds). Deriving the four
+distant views took 2.6 ms total. Each outlet drew 13,732 to 15,269 triangles nearby
+and 5,445 to 6,804 at distance. These are CPU build measurements for the outlets
+alone. No phone was measured.
+
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`, warmed
 with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.

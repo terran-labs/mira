@@ -41,7 +41,13 @@ export function exposeSpringBanks(volume: CavernVolume, iso: number): CavernVolu
     return out
   }
   const skin = append(rock.skin, cover)
-  for (let i = offset; i < skin.length; i++) skin[i] *= iso
+  // Keep the uncut side well above the split threshold. Mapping intact
+  // terrain to exactly the threshold paints the whole triangle as a
+  // transition, including cliff faces many metres beyond the water.
+  for (let i = offset; i < skin.length; i++) {
+    const v = skin[i]
+    skin[i] = v * (iso + (1 - iso) * v * v)
+  }
   const joined = new Uint32Array(rock.indices.length + bank.length)
   joined.set(rock.indices)
   joined.set(bank, rock.indices.length)
@@ -61,4 +67,40 @@ export function exposeSpringBanks(volume: CavernVolume, iso: number): CavernVolu
       skin,
     },
   }
+}
+
+function distantSpringIndices(positions: Float32Array, skin: Float32Array, indices: Uint32Array): Uint32Array {
+  // Cluster only interior vertices. Keep the material split and the lip
+  // in place so the hill and the mouth still meet at a distance.
+  const bins = new Map<number, number>()
+  const remap = new Uint32Array(skin.length)
+  for (let i = 0; i < skin.length; i++) {
+    if (skin[i] > 0) { remap[i] = i; continue }
+    const x = Math.floor(positions[i * 3] / 2)
+    const y = Math.floor(positions[i * 3 + 1] / 2)
+    const z = Math.floor(positions[i * 3 + 2] / 2)
+    const key = (y * 256 + z) * 256 + x
+    let rep = bins.get(key)
+    if (rep === undefined) { rep = i; bins.set(key, i) }
+    remap[i] = rep
+  }
+  const out = new Uint32Array(indices.length)
+  let count = 0
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = remap[indices[i]], b = remap[indices[i + 1]], c = remap[indices[i + 2]]
+    if (a === b || a === c || b === c) continue
+    out[count++] = a
+    out[count++] = b
+    out[count++] = c
+  }
+  return out.slice(0, count)
+}
+
+/** A draw-only index list over the same rock surface. Never decimate
+ * the river's collider or the boundary shared with the heightfield. */
+export function distantSpring(source: CavernVolume): CavernVolume {
+  const start = performance.now()
+  const { rock } = source
+  const indices = distantSpringIndices(rock.positions, rock.skin, rock.indices)
+  return { ...source, rock: { ...rock, indices }, ms: performance.now() - start }
 }

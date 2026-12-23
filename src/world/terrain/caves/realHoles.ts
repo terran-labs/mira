@@ -350,16 +350,22 @@ function assembleSkinForCells(
         // The terrain's split of a cell (mesh.ts, sampler.ts): (a, d, b) and (b, d, e).
         clipped(a, d, b); clipped(b, d, e)
       }
-    } else if (globalRing1[ci]) {
-      // Inner ring cell: fan from its centre so it shares the same edge vertices with any changed
-      // neighbour and only the 4 m corners with outer ring cells (zero T-junctions).
+    } else if (globalRing1[ci] || (lattice === SPRING_LATTICE && (!globalOwned[ci - cells] || !globalOwned[ci + cells]
+      || !globalOwned[ci - 1] || !globalOwned[ci + 1]))) {
+      // Fan from the terrain diagonal. The inner ring shares the cut's
+      // fine lattice. On the outside, the near clipmap bends a steep
+      // edge at its intermediate vertices. A single chord spanning the
+      // cell can leave a slit even when both end heights match.
       const ring: number[] = []
       const edge = (fx0: number, fz0: number, fx1: number, fz1: number, nx: number, nz: number) => {
         const neighbourChanged = nx >= 0 && nz >= 0 && nx < cells && nz < cells && globalChanged[nz * cells + nx] === 1
-        const steps = neighbourChanged ? lattice : 1
+        const perimeter = lattice === SPRING_LATTICE && !globalOwned[nz * cells + nx]
+        const steps = neighbourChanged ? lattice : perimeter ? Math.max(1, Math.round(cell)) : 1
         for (let k = 0; k < steps; k++) {
           const t = k / steps
-          ring.push(vertex(x0 + (fx0 + (fx1 - fx0) * t) * cell, z0 + (fz0 + (fz1 - fz0) * t) * cell))
+          const v = vertex(x0 + (fx0 + (fx1 - fx0) * t) * cell, z0 + (fz0 + (fz1 - fz0) * t) * cell)
+          if (perimeter) bnd[v] = 1
+          ring.push(v)
         }
       }
       edge(0, 0, 1, 0, ix, iz - 1); edge(1, 0, 1, 1, ix + 1, iz); edge(1, 1, 0, 1, ix, iz + 1); edge(0, 1, 0, 0, ix - 1, iz)

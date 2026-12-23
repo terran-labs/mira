@@ -10,11 +10,12 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { lavaSurfaceAt, RIVER_LAVA_DEPTH } from '../../src/world/terrain/lava'
-import { exposeSpringBanks } from '../../src/world/terrain/caves/springBanks'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { distantSpring, exposeSpringBanks } from '../../src/world/terrain/caves/springBanks'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, centreline, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
-import { buildCavernVolume, warmSpringVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { springBed, springCavePoolSurfaceAt, visitSpringBed } from '../../src/world/terrain/springCaveLayout'
 
@@ -30,6 +31,48 @@ beforeAll(initPhysics)
 afterEach(() => params.applySnapshot(defaults, 'preset'))
 
 describe('a cave drawn as an object on the hill (#819)', () => {
+  it('keeps the same rock under a parked vehicle as the camera crosses the draw distance', () => {
+    applyPlanet('ice', 4, { fresh: true, nameSeed: 165886336, resetWorld: true })
+    const data = generateTerrain(4, currentTerrainSettings())
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const c = data.caverns!.find(isSpringOutlet)!
+    data.caverns = [c]
+    const world = createWorld(9.81)
+    const camera = new THREE.PerspectiveCamera()
+    const mat = new THREE.MeshStandardNodeMaterial()
+    const terrain = new Caverns(new THREE.Scene(), world, new HeightSampler(data), camera,
+      { material: mat } as ConstructorParameters<typeof Caverns>[4],
+      { material: mat } as ConstructorParameters<typeof Caverns>[5], true, false, () => mat)
+    try {
+      const s = c.portal + 1
+      const { x, z } = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })
+      const halfYaw = Math.atan2(c.dirX, c.dirZ) * 0.5
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, floorAt(c, s) + 1, z)
+        .lockRotations().setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) }))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(0.8, 0.5, 1.5).setFriction(1), body)
+      for (let i = 0; i < 180; i++) world.step()
+      const y = body.translation().y
+      expect(y).toBeGreaterThan(floorAt(c, s))
+      const ground = () => world.castRay(new RAPIER.Ray({ x, y: y + 1, z }, { x: 0, y: -1, z: 0 }),
+        4, true, undefined, undefined, undefined, body)?.collider.handle
+      const handle = ground()
+      expect(handle).toBeDefined()
+      for (const distance of [0, 400, 0, 400, 0]) {
+        camera.position.set(x + distance, y + 2, z)
+        terrain.syncColliders(x + distance, z, [body])
+        terrain.update()
+        world.step()
+        expect(ground()).toBe(handle)
+        expect(Math.abs(body.translation().y - y)).toBeLessThan(0.01)
+      }
+    } finally {
+      terrain.dispose()
+      mat.dispose()
+      world.free()
+    }
+  }, 60_000)
+
   for (const [planet, seed, hash] of worlds) {
     it(`${planet} ${seed} keeps saved ground byte for byte and draws no roof over an old pool`, () => {
       applyPlanet(planet, seed, { fresh: true, nameSeed: 165886336, resetWorld: true })
@@ -122,58 +165,57 @@ describe('a cave drawn as an object on the hill (#819)', () => {
           }
         }
         expect(mismatches).toBe(0)
-        for (const step of [1, 2]) {
-          const prepared = step === 1 ? warmSpringVolume(data, c) : null
-          const volume = buildCavernVolume(data, c, step)
-          if (step === 1) expect(volume).toBe(prepared)
-          const { rock, collider, ground } = volume
-          expect(collider.vertices).toEqual(rock.positions)
-          expect(collider.indices).toEqual(rock.indices)
-          // Changing a bank's material must not duplicate a surface,
-          // delete a triangle or change the solid beneath the vehicle.
-          const drawn = exposeSpringBanks(volume, 0.14)
-          expect(drawn.collider).toBe(collider)
-          expect(drawn.rock.indices.subarray(0, rock.indices.length)).toEqual(collider.indices)
-          expect(drawn.rock.indices.length + drawn.ground.indices.length)
-            .toBe(rock.indices.length + ground.indices.length)
-          let over = -Infinity
-          for (const p of [rock.positions, ground.positions]) {
-            for (let i = 0; i < p.length; i += 3) {
-              const h = terrainSurfaceAt(data, c.centreX + p[i], c.centreZ + p[i + 2])
-              over = Math.max(over, p[i + 1] - h)
+        const volume = buildCavernVolume(data, c)
+        const distant = distantSpring(volume)
+        expect(distant.collider).toBe(volume.collider)
+        expect(distant.rock.positions).toBe(volume.rock.positions)
+        expect(distant.ground).toBe(volume.ground)
+        const { rock, collider, ground } = volume
+        expect(collider.vertices).toEqual(rock.positions)
+        expect(collider.indices).toEqual(rock.indices)
+        // Changing a bank's material must not duplicate a surface,
+        // delete a triangle or change the solid beneath the vehicle.
+        const drawn = exposeSpringBanks(volume, 0.14)
+        expect(drawn.collider).toBe(collider)
+        expect(drawn.rock.indices.subarray(0, rock.indices.length)).toEqual(collider.indices)
+        expect(drawn.rock.indices.length + drawn.ground.indices.length)
+          .toBe(rock.indices.length + ground.indices.length)
+        let over = -Infinity
+        for (const p of [rock.positions, ground.positions]) {
+          for (let i = 0; i < p.length; i += 3) {
+            const h = terrainSurfaceAt(data, c.centreX + p[i], c.centreZ + p[i + 2])
+            over = Math.max(over, p[i + 1] - h)
+          }
+        }
+        // World and local vertex buffers each round to Float32.
+        expect(over).toBeLessThanOrEqual(0.001)
+        const world = createWorld(9.81)
+        try {
+          world.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices))
+          world.createCollider(RAPIER.ColliderDesc.trimesh(ground.positions, ground.indices))
+          world.step()
+          // Test the whole drive lane above the stream, including
+          // the raised surface which supports a vehicle on ice.
+          const yaw = Math.atan2(c.dirX, c.dirZ)
+          const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
+          const roof = RIVER_LAVA_DEPTH + CLEAR_LANE_TOP
+          const lane = new RAPIER.Cuboid(CLEAR_LANE_HALF, (roof - 0.45) / 2, 0.51)
+          for (let s = 0; s <= c.length; s++) {
+            const centre = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })
+            const position = {
+              x: centre.x - c.centreX, y: floorAt(c, s) + (roof + 0.45) / 2, z: centre.z - c.centreZ,
+            }
+            expect(world.intersectionWithShape(position, rot, lane), `obstructed exit at ${s}`).toBeNull()
+            for (const offset of [-2, 0, 2]) {
+              const p = toWorld(c, s, centreline(c, s) + offset, { x: 0, z: 0 })
+              const y = floorAt(c, s) + 0.35
+              const origin = { x: p.x - c.centreX, y, z: p.z - c.centreZ }
+              const hit = world.castRay(new RAPIER.Ray(origin, { x: 0, y: 1, z: 0 }), 3.25, true)
+              expect(hit, `blocked drive at ${s}, ${offset}`).toBeNull()
             }
           }
-          // World and local vertex buffers each round to Float32.
-          expect(over).toBeLessThanOrEqual(0.001)
-          if (step !== 1) continue
-          const world = createWorld(9.81)
-          try {
-            world.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices))
-            world.createCollider(RAPIER.ColliderDesc.trimesh(ground.positions, ground.indices))
-            world.step()
-            // Test the whole drive lane above the stream, including
-            // the raised surface which supports a vehicle on ice.
-            const yaw = Math.atan2(c.dirX, c.dirZ)
-            const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
-            const roof = RIVER_LAVA_DEPTH + CLEAR_LANE_TOP
-            const lane = new RAPIER.Cuboid(CLEAR_LANE_HALF, (roof - 0.45) / 2, 0.51)
-            for (let s = 0; s <= c.length; s++) {
-              const centre = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })
-              const position = {
-                x: centre.x - c.centreX, y: floorAt(c, s) + (roof + 0.45) / 2, z: centre.z - c.centreZ,
-              }
-              expect(world.intersectionWithShape(position, rot, lane), `obstructed exit at ${s}`).toBeNull()
-              for (const offset of [-2, 0, 2]) {
-                const p = toWorld(c, s, centreline(c, s) + offset, { x: 0, z: 0 })
-                const y = floorAt(c, s) + 0.35
-                const origin = { x: p.x - c.centreX, y, z: p.z - c.centreZ }
-                const hit = world.castRay(new RAPIER.Ray(origin, { x: 0, y: 1, z: 0 }), 3.25, true)
-                expect(hit, `blocked drive at ${s}, ${offset}`).toBeNull()
-              }
-            }
-          } finally {
-            world.free()
-          }
+        } finally {
+          world.free()
         }
         for (let s = c.portal; s <= c.length; s++) {
           const p = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })

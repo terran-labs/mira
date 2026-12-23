@@ -16,7 +16,7 @@ import { KIND_VOLCANIC } from './settings'
 import { planCarvedSpringOutlet, routeCarvedSpringOutlet, shelfNear, surveySpringOutlet } from './caves/alpineOutletPilot'
 import { carveCavern } from './caves/cavernLayout'
 import { springFloorRise } from './caves/springSection'
-import { centreline, type CavernPlacement, floorAt, FLOOR_LIFT, isSpringOutlet, planDistance, toLocal } from './caves/cavernShape'
+import { centreline, type CavernPlacement, floorAt, FLOOR_LIFT, isSpringOutlet, planDistance, toLocal, toWorld } from './caves/cavernShape'
 
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
@@ -274,6 +274,49 @@ export function isOpenSpring(data: TerrainData, river: LavaRiver): boolean {
     isSpringOutlet(c) && Math.hypot(p.x - c.centreX, p.z - c.centreZ) < c.clearRadius)
 }
 
+/** A headwater with banks but no roof. Cut the same wandering line
+ * into the heightfield used by tyres, liquid queries and bot navigation.
+ * Leave the outside shoulder alone where the hill is already lower. */
+function cutOpenChannel(data: TerrainData, river: LavaRiver, c: CavernPlacement, reach: number): void {
+  const mouth = river.points[0]
+  const path = []
+  for (let s = reach; s >= 0; s--) {
+    const p = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })
+    path.push({ ...p, y: floorAt(c, s) + RIVER_LAVA_DEPTH })
+  }
+  const head = path[0]
+  const half = Math.max(river.width * 0.5, data.cell + 1)
+  river.source = { x: head.x, z: head.z, radius: half, surface: head.y }
+  for (const p of path) {
+    river.bounds.minX = Math.min(river.bounds.minX, p.x)
+    river.bounds.maxX = Math.max(river.bounds.maxX, p.x)
+    river.bounds.minZ = Math.min(river.bounds.minZ, p.z)
+    river.bounds.maxZ = Math.max(river.bounds.maxZ, p.z)
+  }
+  river.points.unshift(...path)
+  river.drops = findDrops(river.points)
+  const { resolution, cell, size, heights } = data
+  const local = { s: 0, t: 0 }
+  const end = toLocal(c, mouth.x, mouth.z, { s: 0, t: 0 })
+  // One visit per lattice point, including the connector to the old
+  // channel. Repeatedly blending each segment would flatten the banks.
+  visitNearPolyline(data, [head, mouth], false, half + 4 * cell, i => {
+    const x = (i % resolution) * cell - size / 2
+    const z = Math.floor(i / resolution) * cell - size / 2
+    toLocal(c, x, z, local)
+    const s = Math.max(0, Math.min(reach, local.s))
+    const connector = end.s < 0 ? Math.min(1, Math.max(0, local.s / end.s)) : 0
+    const t = local.t - centreline(c, s) - connector * end.t
+    const dist = Math.hypot(t, Math.max(0, local.s - reach, end.s - local.s))
+    const rise = springFloorRise(c, s, t)
+    const toe = half + cell * 0.4
+    const shoulder = toe + cell * (1.8 + 0.58 * perlin(x / 7, z / 7, c.seed))
+    const weight = smoothstep(shoulder, toe, dist) * smoothstep(ROAD_SHOULDER_EDGE, ROAD_SHOULDER_EDGE + cell, data.roadDist[i])
+    const bed = floorAt(c, s) + rise * smoothstep(half, shoulder, dist)
+    heights[i] -= Math.max(0, heights[i] - bed) * weight
+  })
+}
+
 export const springCavesPass: TerrainPass = {
   name: 'springCaves',
   run(data: TerrainData): void {
@@ -290,7 +333,9 @@ export const springCavesPass: TerrainPass = {
         if (shelfNear(data, head.x, head.z, Math.max(river.width, data.cell * 2) * 2 + data.cell * 2)) continue
         const cut = river.points.length >= 4
           ? surveySpringOutlet(data, river, outlets, subSeed(data.seed, 55 + ri * 7)) : undefined
-        if (cut) {
+        if (cut && 'channel' in cut) {
+          cutOpenChannel(data, river, cut.channel, cut.reach)
+        } else if (cut) {
           carveCavern(data, cut)
           routeCarvedSpringOutlet(river, cut, Math.min(cut.chamberWide - 1.5, Math.max(5.2, river.width * 0.8)))
           outlets.push(cut)

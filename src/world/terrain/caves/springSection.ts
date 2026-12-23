@@ -1,6 +1,6 @@
 /** Continuous cross sections of a stream-cut passage. Dimensions in metres.
  * Both the terrain cut and the rock mesher evaluate this same field. */
-import { smoothstep } from '../noise'
+import { hash2, smoothstep } from '../noise'
 import { noise3, smoothMax } from './field'
 import type { CavernPlacement } from './cavernShape'
 
@@ -17,6 +17,10 @@ export interface SpringSurvey {
   strike: number
   skew: number
   fracture: number
+  /** Half span of the broken slab, bed tilt and depth of the fracture. */
+  slab: number
+  rake: number
+  depth: number
 }
 
 export function measureSpring(
@@ -34,11 +38,17 @@ export function measureSpring(
   }
   const gradient = (hill(6, 0) - hill(0, 0)) / 6
   const crossfall = (tilt[1] + tilt[3]) / 2
-  const strike = noise3(c.x * 0.18, c.z * 0.18, gradient, c.seed + 57) * 2.3 - crossfall
-  const skew = 0.23 * noise3(c.x, c.z, along, c.seed + 91) - crossfall * 0.12
-  const fracture = Math.min(1, (granite ? 0.74 : 0.04) + 0.12 * Math.abs(crossfall)
-    + 0.14 * smoothstep(0.4, 4, gradient))
-  return { along, across, tilt, cover, width, strike, skew, fracture }
+  // Keep the joint coherent along the stream. Using a second noise
+  // sample at each section pulled all three granite crowns to the centre.
+  const joint = (salt: number) => hash2(Math.floor(c.x / 9), Math.floor(c.z / 9), c.seed + salt) / 4294967296
+  const strike = (joint(1) - 0.5) * c.tunnelHalf - 1.2 * crossfall
+  const skew = (joint(0) - 0.5) * 0.38 - crossfall * 0.12
+  const rake = (joint(3) - 0.5) * 1.08 + 0.32 * crossfall
+  const slab = 0.85 + 2.6 * joint(2) + 0.45 * Math.abs(crossfall)
+  const depth = 0.62 + 0.38 * joint(4)
+  const fracture = Math.min(1, (granite ? 0.68 : 0.02) + 0.16 * Math.abs(crossfall)
+    + 0.16 * smoothstep(0.4, 4, gradient))
+  return { along, across, tilt, cover, width, strike, skew, fracture, slab, rake, depth }
 }
 
 function section(samples: number[], s: number): number {
@@ -76,9 +86,9 @@ export function springFloorRise(c: CavernPlacement, s: number, dt: number): numb
   const flow = noise3(s * 0.17, rock.along, c.z * 0.1, c.seed + 153)
   const wash = noise3(s * 0.28, side * 2.4, dip, c.seed + 127)
   const scour = smoothstep(-0.56, 0.58, side * (flow + section(rock.tilt, s) * 0.35) + 0.65 * wash)
-  // Keep the foot of the bank under the wetted width. The outer shelf
-  // can retreat independently without exposing the edge of the ice.
-  const toe = Math.max(2.27, edge - 0.48) + 0.42 * scour
+  // A tilted cell bridges toward the rising bank. Leave a full
+  // sample beyond the tyres so the triangles stay out of the lane.
+  const toe = Math.max(2.84, edge - 0.48) + 0.42 * scour
   const foot = smoothstep(toe, toe + 0.88 + parting * 0.26, dist)
   const bench = smoothstep(toe + 0.25, toe + 1.16 + 1.52 * scour + 0.4 * parting, dist)
   const broken = 1 - section(rock.cover, s)
@@ -104,24 +114,25 @@ export function springSectionAt(c: CavernPlacement, s: number, t: number) {
   const parting = noise3(s * 0.19, t * 0.22, rock.across, c.seed + 89)
   const scallop = noise3(s * 0.54, t * 0.61, rock.along, c.seed + 51)
   const breakAt = strike + 0.78 * parting - 0.96 * lean
-  // Intersect two dipping fracture planes. The short side breaks back
-  // faster where the bank opposite the stream has less overburden.
-  const left = (breakAt - t) * (1.12 + 0.45 * rock.skew - 0.28 * lean)
-  const right = (t - breakAt) * (0.87 - 0.42 * rock.skew + 0.24 * lean)
-  const joint = smoothMax(left, right, 1.28)
-  const dip = rock.across * t + rock.along * s
-  const bed = 4.74 + 0.46 * dip + 0.68 * parting + 0.21 * scallop
-  // Continuous competition between erosion along bedding and incision
-  // along the joint. Both are measured before the mouth has been cut.
+  // The bed spans the missing slab between two separate fracture
+  // planes. Their dips need not match. The remaining shelf dips too,
+  // so the highest point can be on either bank, away from the water.
   const split = rock.fracture * (0.72 + 0.28 * exposed)
-  const relief = 1.4 + split * 4.2 + exposed * 0.9
-  const notch = smoothMax(0, relief - joint * (1.14 + 0.45 * split), 0.95)
+  const offset = t - breakAt
+  const slab = rock.slab + parting * 0.54 + lean * 0.3
+  const left = (-offset - slab) * (1.85 + rock.rake - 0.35 * lean)
+  const right = (offset - slab) * (1.65 - rock.rake + 0.42 * lean)
+  const joint = smoothMax(0, smoothMax(left, right, 1), 1.45)
+  const dip = rock.across * t + rock.along * s
+  const bed = 5.13 + 0.57 * dip + 0.82 * parting + 0.32 * scallop
+  const relief = rock.depth * (1.18 + 4.35 * split + exposed * 0.64)
+  const notch = smoothMax(0, relief + rock.rake * offset - joint, 1.05)
   // A frozen stream raises the driving surface to the water level.
   // The weathered vault must clear the tallest drive lane there too.
   const clearance = 4.36 + 0.84 * smoothstep(3.85, 2.35, Math.abs(t))
   const roof = smoothMax(clearance + 0.18 * scallop, bed + notch, 0.89)
   const retreat = exposed * (1.78 - 1.92 * split) - split * 1.35
-  const drift = 0.62 * strike - lean * (0.52 + exposed)
+  const drift = 0.56 * breakAt - lean * (0.52 + exposed)
   const side = smoothMax(t - drift, drift - t, 0.6)
   const span = c.tunnelHalf + retreat + 0.81 * parting + 0.25 * scallop
   const wall = smoothMax(side - span, Math.abs(t) - 10, 0.65)
@@ -136,7 +147,9 @@ export function springCut(
 ): number {
   const { roof, wall, end, split } = section
   const rise = Math.max(0, height - 3.5)
-  const face = wall + rise * (0.24 + split * 0.31)
+  // Follow the joint higher up. Converging both sides towards the
+  // driving lane would erase the broken slab and leave a pointed roof.
+  const face = wall + rise * (0.13 + split * 0.04)
   const flank = Math.min(face, Math.abs(t) - 3.34 + rise * 0.52)
   let distance = smoothMax(smoothMax(flank, height - roof, 1.34), end, 1.6)
   if (Math.abs(distance) < 1.6) {

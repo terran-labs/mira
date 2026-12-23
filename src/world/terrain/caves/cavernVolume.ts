@@ -29,7 +29,7 @@ import {
 import { noise3 } from './field'
 import { roundSpringRim } from './springRim'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { type HoleSkin, realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
+import { realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -362,20 +362,6 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   return { endS, s0, s1, t0, t1, maxCavityH, y0, yTop, pv, ps, pt, cellsX, cellsZ, covered, limit }
 }
 
-// Cache the detailed CPU mesh with the cut it came from. Rebuilding a
-// world replaces its HoleSkin, so even a reused placement cannot retain
-// stale terrain. The regular collider and GPU eviction limits still apply.
-const warmSprings = new WeakMap<HoleSkin, CavernVolume>()
-
-export function warmSpringVolume(data: TerrainData, c: CavernPlacement): CavernVolume | null {
-  const skin = c.springSurvey && realHoleSkinFor(data, c)
-  if (!skin) return null
-  const ready = warmSprings.get(skin)
-  if (ready) return ready
-  const volume = { ...buildCavernVolume(data, c, 1), ms: 0 }
-  warmSprings.set(skin, volume)
-  return volume
-}
 
 export interface CavernVolumeStepper {
   /** Advance volume construction up to `budgetMs` ms; returns the completed `CavernVolume` when done, else null. */
@@ -390,12 +376,9 @@ export interface CavernVolumeStepper {
  * main-thread work (#408).
  */
 export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolumeStepper {
-  // The near skin and its collider resolve broken lips and bank debris together.
-  if (c.springSurvey && voxel === 1) {
-    const skin = realHoleSkinFor(data, c)
-    const ready = skin && warmSprings.get(skin)
-    if (ready) return { step: () => ready, finish: () => ready }
-    voxel = 0.55
+  // Springs use a single solid regardless of which draw level is requested.
+  if (c.springSurvey) {
+    voxel = 0.78
   }
   const cell = data.cell, half = data.size / 2
   const g = c.ground
@@ -503,6 +486,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         maxCavityH = plan.maxCavityH; y0 = plan.y0; yTop = plan.yTop
         pv = plan.pv; ps = plan.ps; pt = plan.pt; cellsX = plan.cellsX; cellsZ = plan.cellsZ
         covered = plan.covered; limit = plan.limit
+        if (c.springSurvey) {
+          // A surveyed spring has no shafts or upper chambers. The
+          // exterior cliff above the passage belongs to the heightfield.
+          yTop = Math.min(yTop, c.y + 19)
+        }
         nx = Math.ceil((s1 - s0) / voxel) + 1
         ny = Math.ceil((yTop - y0) / voxel) + 1
         nz = Math.ceil((t1 - t0) / voxel) + 1
@@ -528,7 +516,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               : before - Math.max(
                 boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
             // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
-            if (pd > fastSkipPlan) {
+            if (pd > fastSkipPlan || (c.springSurvey && pd > 7)) {
               for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
               continue
             }
@@ -571,6 +559,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
           const s = s0 + gx * voxel, t = t0 + gz * voxel
           let y = y0 + gy * voxel
+          if (c.springSurvey && (y > c.y + 17 || y < c.y - 4 || s < -c.apron - 4
+            || s > c.length + c.chamberLong + 4 || Math.abs(t) > 17)) {
+            under[v] = 2
+            continue
+          }
           toWorld(c, s, t, world)
           const original = heightBefore(world.x, world.z)
           const ground = fieldGround(s, t, original)
@@ -715,9 +708,13 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             }
           }
           if (c.springSurvey) {
-            const bank = Math.abs(t - centreline(c, s))
-            const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(4.7, 2.1, bank)
-            occ *= 1 - 0.25 * damp
+            // The damp band is zero above the bank. Avoid sampling
+            // the stream's wandering centreline again on every roof vertex.
+            if (y < floorY + 3.1) {
+              const bank = Math.abs(t - centreline(c, s))
+              const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(4.7, 2.1, bank)
+              occ *= 1 - 0.25 * damp
+            }
             vFill[v] *= smoothstep(0.8, 4, original - y)
           }
           vOcc[v] = occ
@@ -769,6 +766,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         const floorTris: number[] = []
         for (let i = 0; i < net.indices.length; i += 3) {
           const a = net.indices[i], b = net.indices[i + 1], d = net.indices[i + 2]
+          if (under[a] === 2 || under[b] === 2 || under[d] === 2) continue
           if (under[a] && under[b] && under[d]) continue
           if (vSkin[a] > 0.999 && vSkin[b] > 0.999 && vSkin[d] > 0.999) skinTris.push(a, b, d)
           else if (floorVertex[a] && floorVertex[b] && floorVertex[d]) floorTris.push(a, b, d)

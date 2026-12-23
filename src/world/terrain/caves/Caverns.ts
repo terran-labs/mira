@@ -11,7 +11,8 @@
  *
  * Two discrete levels of detail, switched per cavern by distance (docs/PERFORMANCE-STANDARDS.md,
  * section 4): the field meshed at 1 m, and at 2 m with a quarter of the triangles. Both use the
- * same two materials, so the switch builds nothing.
+ * same two materials, so the switch builds nothing. Surveyed springs
+ * derive the distant index buffer from their one permanent surface.
  *
  * The collider is one triangle mesh of roof, walls and collar at full detail. The floor is the
  * terrain's heightfield (cavernLayout.ts carved it), so wheels, the camera and the nets for
@@ -28,8 +29,7 @@ import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
-import { exposeSpringBanks } from './springBanks'
-import { warmSpringVolume } from './cavernVolume'
+import { distantSpring, exposeSpringBanks } from './springBanks'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
@@ -422,7 +422,7 @@ export class Caverns implements System {
   /** What the last rebuild made, for diagnostics and the capture tool. */
   stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
 
-  /** Number of caverns whose 1 m near-mesh and Rapier trimesh collider are currently resident. */
+  /** Resident near meshes, including springs with permanent collision. */
   get nearBuiltCount(): number {
     let n = 0
     for (let i = 0; i < this.entries.length; i++) {
@@ -598,7 +598,7 @@ export class Caverns implements System {
     // the cave keeps its own rock material. A spring outlet's pilot keeps its own.
     const meshGround = !outletPilot ? this.groundMaterial() : null
     const surfaces = meshGround
-      ? this.springSurfaces.get(volume) ?? this.insetSurfaces(volume, wx, wz, useCavityAO, submerged)
+      ? this.insetSurfaces(volume, wx, wz, useCavityAO, submerged)
       : null
     if (!surfaces) volume = exposeSpringBanks(volume, OUTER_ROCK_ISO)
     const ground = surfaces && meshGround
@@ -717,18 +717,26 @@ export class Caverns implements System {
    * the candidate is strictly closer than the furthest unoccupied built cavern (`0.85` hysteresis
    * prevents 5-cavern thrash when all sit inside `nearBuildD`).
    */
+  // Surveyed springs own a permanent collider. They cannot displace
+  // a nearby cave from the pool of streamed collision surfaces.
+  private get streamedCount(): number {
+    let n = 0
+    for (const entry of this.entries) if (entry.near && !entry.placement.springSurvey) n++
+    return n
+  }
+
   private canEvictFor(
     candDistSq: number,
     refX: number,
     refZ: number,
     movers?: readonly RAPIER.RigidBody[],
   ): boolean {
-    if (!this.lazyNear || this.nearBuiltCount < NEAR_LRU_CAP) return true
+    if (!this.lazyNear || this.streamedCount < NEAR_LRU_CAP) return true
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     let furthestEvictableDSq = -1
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i]
-      if (e.near === null) continue
+      if (e.near === null || e.placement.springSurvey) continue
       if (this.hasActiveMoverInside(e, movers)) continue
       const relX = e.placement.centreX - refX, relZ = e.placement.centreZ - refZ
       const wx = relX >= -half && relX < half ? e.placement.centreX : e.placement.centreX - size * Math.floor(relX * invSize + 0.5)
@@ -759,14 +767,14 @@ export class Caverns implements System {
     const kwx = kRelX >= -half && kRelX < half ? keep.placement.centreX : keep.placement.centreX - size * Math.floor(kRelX * invSize + 0.5)
     const kwz = kRelZ >= -half && kRelZ < half ? keep.placement.centreZ : keep.placement.centreZ - size * Math.floor(kRelZ * invSize + 0.5)
     const keepDistSq = (kwx - refX) * (kwx - refX) + (kwz - refZ) * (kwz - refZ)
-    while (this.nearBuiltCount > cap) {
+    while (this.streamedCount > cap) {
       let victim: CavernEntry | null = null
       let oldestTick = Infinity
       let fallbackVictim: CavernEntry | null = null
       let fallbackDistSq = keepDistSq
       for (let i = 0; i < this.entries.length; i++) {
         const e = this.entries[i]
-        if (e === keep || e.near === null) continue
+        if (e === keep || e.near === null || e.placement.springSurvey) continue
         if (this.hasActiveMoverInside(e, movers)) continue
         const relX = e.placement.centreX - refX, relZ = e.placement.centreZ - refZ
         const wx = relX >= -half && relX < half ? e.placement.centreX : e.placement.centreX - size * Math.floor(relX * invSize + 0.5)
@@ -904,10 +912,11 @@ export class Caverns implements System {
     }
     const fc = entry.farCollider
     if (!fc) return false
-    // Keep total active Rapier colliders strictly within NEAR_LRU_CAP before adding a fallback.
+    // Count streamed colliders only, as in enforceNearLru.
     let activeCols = 0
     for (let i = 0; i < this.entries.length; i++) {
-      if (this.entries[i].collider && this.entries[i].collider!.isValid()) activeCols++
+      const entry = this.entries[i]
+      if (!entry.placement.springSurvey && entry.collider?.isValid()) activeCols++
     }
     if (this.lazyNear && activeCols >= NEAR_LRU_CAP) {
       this.enforceNearLru(entry, refX, refZ, movers, NEAR_LRU_CAP - 1)
@@ -1015,7 +1024,8 @@ export class Caverns implements System {
 
   private buildFarEntry(c: CavernPlacement): CavernEntry {
     const data = this.sampler.data
-    const farVol = buildCavernVolume(data, c, 2)
+    const spring = c.springSurvey ? buildCavernVolume(data, c, 1) : null
+    const farVol = spring ? distantSpring(spring) : buildCavernVolume(data, c, 2)
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
@@ -1026,7 +1036,7 @@ export class Caverns implements System {
       placement: c,
       near: null,
       far,
-      farCollider: this.lazyNear ? farVol.collider : null,
+      farCollider: this.lazyNear && !spring ? farVol.collider : null,
       colliderIsFar: false,
       crystals: null,
       unregisterCrystalsSkip: null,
@@ -1048,29 +1058,18 @@ export class Caverns implements System {
       sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false },
       mouthSky: [0, 0, 0],
     }
-    if (!this.lazyNear) {
+    if (spring) {
+      // Only visibility changes with distance. Every vehicle sees the
+      // same bed, including on a reload or a direct flight to the pool.
+      this.attachNear(entry, spring, null, null, c.centreX, c.centreZ, false)
+    } else if (!this.lazyNear) {
       this.ensureNear(entry, c.centreX, c.centreZ, false)
-    } else if (c.springSurvey) {
-      const start = performance.now()
-      const volume = warmSpringVolume(data, c)
-      if (volume && this.groundMaterial()) {
-        const surfaces = this.insetSurfaces(volume, c.centreX, c.centreZ, terrainCavityAO.value > 0.5, isSubmergedCavern(c))
-        this.springSurfaces.set(volume, surfaces)
-      }
-      this.stats.ms += performance.now() - start
     }
     this.entries.push(entry)
     this.stats.count++
     return entry
   }
 
-  // Prepare CPU buffers under the entry screen. A spring reuses these
-  // after eviction without keeping a GPU mesh or Rapier body resident.
-  private readonly springSurfaces = new WeakMap<CavernVolume, {
-    groundGeo: THREE.BufferGeometry
-    rockGeo: THREE.BufferGeometry
-    outerGeo: THREE.BufferGeometry | null
-  }>()
 
   private insetSurfaces(source: CavernVolume, wx: number, wz: number, ao: boolean, submerged: boolean) {
     const volume = exposeSpringBanks(source, OUTER_ROCK_ISO)
