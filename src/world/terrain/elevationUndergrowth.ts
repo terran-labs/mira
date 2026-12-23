@@ -40,6 +40,8 @@ export function sierraFern(far = false): THREE.BufferGeometry {
       return [dx * reach * t, y, dz * reach * t]
     }
     const tipCol = sun
+    const middle = on(0.5)
+    b.blade(middle[0], middle[2])
     if (far) {
       // One broad tapered leaf per frond: two triangles, wide enough to hold lush fern mass past 40 m.
       const a = on(0), m = on(0.5), t = on(1)
@@ -91,6 +93,7 @@ export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
     const lean = (willow ? 0.12 : 0.22) + 0.18 * r01(s + 2, 31)
     const h = 0.35 + 0.14 * r01(s + 3, 37)
     const top = [ox * lean, h, oz * lean]
+    b.blade(top[0], top[2])
     if (!far) {
       const w = 0.012
       b.tri([-oz * w, -0.03, ox * w], [oz * w, -0.03, -ox * w], top, [bark, bark, bark], [0, 0, 0.6], 0.3)
@@ -189,6 +192,7 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
     const width = (detail ? 0.016 : 0.039) + (detail ? 0.008 : 0.014) * r01(k + 4, 29)
     const wx = -oz * width, wz = ox * width
     const cx = ox * seat, cz = oz * seat
+    b.blade(cx, cz)
     // Natural wild-meadow depth: shaded emerald inner blades, rich green mid blades, subtle sunlit olive tips.
     const shaded = r01(k + 6, 61) < 0.36
     const sunTip = !shaded && r01(k + 5, 43) < 0.14
@@ -231,6 +235,7 @@ export function sierraRush(far = false): THREE.BufferGeometry {
     const wx = -oz * w, wz = ox * w
     const seat = 0.04 + 0.20 * (1 - inner)
     const cx = ox * seat, cz = oz * seat
+    b.blade(cx, cz)
     const topCol = r01(k + 4, 47) < 0.32 ? body.clone().lerp(tip, 0.50) : tip
     const t = [cx + ox * h * arch * 1.18, h * (0.94 - 0.18 * (1 - inner)), cz + oz * h * arch * 1.18]
     const a0 = [cx - wx, -0.025, cz - wz], a1 = [cx + wx, -0.025, cz + wz]
@@ -266,6 +271,7 @@ export function sierraSward(far = false): THREE.BufferGeometry {
     const a = 2.39996 * k
     const r = 0.48 * Math.sqrt((k + 0.5) / SWARD.blades)
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r
+    b.blade(cx, cz)
     const h = 0.14 + 0.15 * r01(k + 1, 53) * (1 - 0.25 * r / 0.48)
     const lean = 0.32 + 0.40 * r01(k + 2, 31)
     const d = a + 1.1 * (r01(k + 3, 71) - 0.5)
@@ -292,6 +298,7 @@ export function sierraHeathMat(): THREE.BufferGeometry {
   for (let i = 0; i < 28; i++) {
     const a = 2.39996 * i, r = 0.4 * Math.sqrt((i + 0.5) / 28)
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r
+    b.blade(cx, cz)
     const d = a + 1.3 * (r01(i + 1, 37) - 0.5), ox = Math.cos(d), oz = Math.sin(d)
     // Taller toward the mat's heart, so neighbouring mats knit into one turf from standing height.
     const h = (0.1 + 0.09 * r01(i + 2, 53)) * (1 - 0.35 * r / 0.4), w = 0.0085
@@ -305,6 +312,7 @@ export function sierraHeathMat(): THREE.BufferGeometry {
     const a = (i / 12) * Math.PI * 2 + 0.7 * r01(i + 7, 43), ox = Math.cos(a), oz = Math.sin(a)
     const r0 = 0.05 + 0.12 * r01(i + 8, 31), len = 0.14 + 0.06 * r01(i + 9, 59), w = 0.016
     const bx = ox * r0, bz = oz * r0
+    b.blade(bx, bz)
     b.tri([bx - oz * w, 0.012, bz + ox * w], [bx + oz * w, 0.012, bz - ox * w], [bx + ox * len, 0.03 + 0.02 * r01(i, 23), bz + oz * len],
       [thatch, thatch, i % 3 ? thatch : thatchPale], [0.1, 0.1, 0.4], 1)
   }
@@ -312,6 +320,7 @@ export function sierraHeathMat(): THREE.BufferGeometry {
     // A heather sprig: a short dark stem of tiny leaves, sometimes a bell at its tip.
     const a = 2.39996 * (s * 3 + 1), r = 0.36 * Math.sqrt((s + 0.5) / 8)
     const sx = Math.cos(a) * r, sz = Math.sin(a) * r
+    b.blade(sx, sz)
     const lean = a + 0.8, lx = Math.cos(lean), lz = Math.sin(lean)
     for (let k = 0; k < 3; k++) {
       const y = 0.03 + 0.035 * k, px = sx + lx * 0.012 * k, pz = sz + lz * 0.012 * k

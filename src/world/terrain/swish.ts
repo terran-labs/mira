@@ -22,6 +22,7 @@
  * whole map whenever anything changed. Either way the GPU holds exactly these bytes.
  */
 import * as THREE from 'three/webgpu'
+import { floor, vec2 } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { defineParam } from '../../../shared/params'
 
@@ -39,6 +40,27 @@ export const coverSwishHold = defineParam({ id: 'cover.swishHold', label: 'Grass
 export const coverSwishRise = defineParam({ id: 'cover.swishRise', label: 'Grass rises back after wheels, seconds', group: 'Graphics', scope: 'client', default: 4, min: 0.5, max: 10, step: 0.1 })
 /** 1 lays plants in a track over by 80 degrees; the shader caps the lean just short of flat. */
 export const coverSwishBend = defineParam({ id: 'cover.swishBend', label: 'How far wheels lay the grass over', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1.1, step: 0.05 })
+
+/**
+ * Where one blade or frond reads the track map, metres from its plant's middle, packed in the one
+ * spare number of a shape's colour (issue 822). The whole blade reads the map at that single place, so
+ * it bends as one piece. 0 is the plant's middle, which is right for a plant narrower than a cell.
+ * Millimetres, each within 2 m, so a 32 bit float holds the pair exactly.
+ */
+const FOOT_MM = 1000, FOOT_ROW = 4096
+export function packTrackFoot(x: number, z: number): number {
+  const mm = (v: number) => Math.max(-2000, Math.min(2000, Math.round(v * FOOT_MM)))
+  return mm(x) * FOOT_ROW + mm(z)
+}
+export function unpackTrackFoot(packed: number): { x: number; z: number } {
+  const x = Math.floor(packed / FOOT_ROW + 0.5)
+  return { x: x / FOOT_MM, z: (packed - x * FOOT_ROW) / FOOT_MM }
+}
+/** `unpackTrackFoot` in a shader. */
+export const trackFootNode = (packed: THREE.Node<'float'>): THREE.Node<'vec2'> => {
+  const x = floor(packed.div(FOOT_ROW).add(0.5)).toVar()
+  return vec2(x, packed.sub(x.mul(FOOT_ROW))).div(FOOT_MM)
+}
 
 /** A vehicle touching the ground this frame: a capsule along its heading, and where it was last frame. */
 export interface Footprint {
