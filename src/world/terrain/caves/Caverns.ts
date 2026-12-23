@@ -569,6 +569,7 @@ export class Caverns implements System {
     }
     if (placement.realHole && !submerged && !outletPilot) shadeEntrance(rockGeo, placement)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
+    rock.userData.caveFloorY = placement.y
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
       child.name = `cavern-outer-rock-${voxel}m`
