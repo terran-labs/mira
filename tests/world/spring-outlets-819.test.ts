@@ -76,8 +76,12 @@ describe('a cave drawn as an object on the hill (#819)', () => {
   for (const [planet, seed, hash] of worlds) {
     it(`${planet} ${seed} keeps saved ground byte for byte and draws no roof over an old pool`, () => {
       applyPlanet(planet, seed, { fresh: true, nameSeed: 165886336, resetWorld: true })
-      const link = encodeWorld().replace(/([~,])terrain\.springRevision=1,?/, '$1').replace(/[~,]$/, '')
+      const fresh = encodeWorld()
+      expect(fresh).not.toContain('terrain.springRevision')
+      expect(applyWorldLink(fresh)?.['terrain.springRevision']).toBe(1)
+      const link = fresh.replace(/[~,]v=\d+$/, '')
       expect(applyWorldLink(link)).not.toBeNull()
+      expect(encodeWorld()).not.toMatch(/(?:~|,)(?:v|terrain\.springRevision)=/)
       const data = generateTerrain(seed, currentTerrainSettings())
       sealSeam(data)
       expect(data.settings.springRevision).toBe(0)

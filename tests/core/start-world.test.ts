@@ -25,10 +25,12 @@ describe('ordinary Alpine world version', () => {
   it('keeps a missing spring revision at zero after previewing a freshly created world', () => {
     const id = 'terrain.springRevision'
     applyPlanet('ice', 1, { fresh: true })
-    expect(encodeWorld()).toContain(id + '=1')
+    const ice = encodeWorld()
+    expect(ice).not.toContain(id)
+    expect(ice).toMatch(/(?:~|,)v=\d+/)
     applyStartWorld(new URLSearchParams('world=alpine.894493~terrain.alpineRevision=2'), none)
     expect(params.get(id)?.value).toBe(0)
-    applyStartWorld(new URLSearchParams('world=ice.1~terrain.springRevision=1'), none)
+    applyStartWorld(new URLSearchParams({ world: ice }), none)
     expect(params.get(id)?.value).toBe(1)
     expect(applyStartWorld(new URLSearchParams(), session(777)).source).toBe('resume')
     expect(params.get(id)?.value).toBe(0)
@@ -201,7 +203,9 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    expect(twin).toBe(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2,terrain.springRevision=1`)
+    expect(twin).toContain(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`)
+    expect(twin).not.toContain('terrain.springRevision')
+    expect(twin.match(/(?:~|,)v=\d+/g)).toHaveLength(1)
     const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
     applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)
