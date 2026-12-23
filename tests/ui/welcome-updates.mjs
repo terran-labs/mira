@@ -18,11 +18,14 @@ try {
   await page.goto(url + '#TOS')
   const welcome = page.locator('.lobby-sheet-about[open]')
   await welcome.locator('details[open] [data-welcome-anchor="TOS"]').waitFor()
-  assert.equal(await welcome.locator('.welcome-ring video').count(), 4)
-  assert.equal(await welcome.locator('.welcome-ring img').count(), 0)
+  assert.equal(await welcome.locator('.welcome-ring video').count(), 0)
+  assert.equal(await welcome.locator('.welcome-ring img').count(), 4)
   await frame('terms')
   await welcome.locator('.welcome-ring').scrollIntoViewIfNeeded()
-  await page.waitForFunction(() => document.querySelector('.lobby-sheet-about video')?.readyState >= 2)
+  await page.waitForFunction(() => {
+    const img = document.querySelector('.lobby-sheet-about .welcome-ring img')
+    return !!img?.complete && img.naturalWidth > 0
+  })
   await frame('desktop')
   const track = welcome.locator('.welcome-ring-track')
   for (const end of [40, 40, 160]) {
@@ -36,6 +39,10 @@ try {
   await welcome.locator('.welcome-modes').scrollIntoViewIfNeeded()
   await frame('portrait-modes')
   await welcome.locator('.lobby-sheet-close').click()
+  const lobbyOpener = page.locator('.lobby-menu-button, [data-lobby-version]').first()
+  await lobbyOpener.waitFor({ state: 'visible' })
+  const lobbyMenu = page.locator('.lobby-menu-button')
+  if (await lobbyMenu.isVisible()) await lobbyMenu.click()
   await page.locator('[data-lobby-version]').click()
   const updates = page.locator('.lobby-sheet-updates[open]')
   await updates.locator('.update-day').first().waitFor()
