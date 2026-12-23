@@ -549,6 +549,8 @@ class PhaseTests(unittest.TestCase):
 
     def test_quiet_waits_out_a_running_capture_and_starts_no_other_but_keeps_fast_jobs(self):
         # #832: a WebGPU capture shared the machine with the staging smoke test, which fell to 1.29 fps.
+        # Three slots, as on the Mac: with two, the shared slot is the release's own and proves nothing.
+        self.env['MIRA_HEAVY_SLOTS'] = '3'
         say = lambda text: f'echo {text} >> {self.log}'
         capture = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'{say("capture-start")}; sleep 4; {say("capture-end")}'], env=self.env)
         jobs = [capture]
@@ -558,6 +560,7 @@ class PhaseTests(unittest.TestCase):
             release = self.quiet_release(f'{say("smoke-start")}; sleep 4; {say("smoke-end")}'); jobs.append(release)
             deadline = time.time() + 5
             while 'quiet' not in ((self.slots / 'hold').read_text() if (self.slots / 'hold').exists() else '') and time.time() < deadline: time.sleep(.05)
+            self.assertEqual((self.slots / 'hold').read_text().split()[1:], ['quiet'])
             jobs.append(subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', say('builder-capture')], env=self.env))
             jobs.append(subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', say('typecheck')], env={**self.env, 'MIRA_HEAVY_LANE': 'fast'}))
             for job in jobs: self.assertEqual(job.wait(timeout=30), 0)
