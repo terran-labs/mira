@@ -105,12 +105,15 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     update(dt: number, eye: Vec3Like, player: Vec3Like | undefined, daylight: number) {
+      if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+      const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
       const hero = small ? 13 : 30, mid = small ? 43 : 90, far = small ? 105 : 220
-      if (dt > 0) {
-        surface.seconds.value += dt
-        surface.daylight.value = daylight
+      if (safeDt > 0) {
+        surface.seconds.value += safeDt
+        if (Number.isFinite(daylight)) surface.daylight.value = daylight
       }
+      const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
       for (const tier of tiers) {
         tier.count = 0
         tier.moved = tier.changed = false
@@ -118,10 +121,10 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       for (const p of sites) {
         const x = nearestImage(p.x, eye.x, size), z = nearestImage(p.z, eye.z, size)
         const d = Math.hypot(x - eye.x, p.y + 2 - eye.y, z - eye.z)
-        if (dt > 0) {
-          const distance = player ? Math.hypot(wrapDistance(player.x, player.z, p.x, p.z, size), player.y - p.y) : Infinity
+        if (safeDt > 0) {
+          const distance = validPlayer ? Math.hypot(wrapDistance(validPlayer.x, validPlayer.z, p.x, p.z, size), validPlayer.y - p.y) : Infinity
           const target = 1 - T.MathUtils.smoothstep(distance, 4, 17)
-          p.response = T.MathUtils.damp(p.response, target, 1.8, dt)
+          p.response = T.MathUtils.damp(p.response, target, 1.8, safeDt)
           if (Math.abs(p.response - target) < .0001) p.response = target
         }
         if (d > far) continue

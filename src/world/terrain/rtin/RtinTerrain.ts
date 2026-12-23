@@ -245,6 +245,7 @@ export class RtinTerrain implements System {
       return
     }
     const cam = this.camera.position
+    if (!Number.isFinite(cam.x + cam.y + cam.z)) return
     const size = this.sampler.data.size
     const cell = this.sampler.data.cell
     const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / CHUNK_CELLS))

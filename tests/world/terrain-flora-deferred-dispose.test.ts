@@ -39,6 +39,7 @@ describe('terrain, flora, and fauna deferred GPU texture disposal', () => {
         vi.spyOn(clipmap.atlas, 'dispose'),
         vi.spyOn(swish.texture, 'dispose'),
         vi.spyOn(wake.texture, 'dispose'),
+        vi.spyOn(wake.coverTexture, 'dispose'),
         vi.spyOn(puddle.texture, 'dispose'),
         vi.spyOn(fauna.fur.map!, 'dispose'),
       ]
@@ -49,16 +50,14 @@ describe('terrain, flora, and fauna deferred GPU texture disposal', () => {
       puddle.dispose()
       fauna.dispose()
 
-      // Immediately after dispose(): 0 GPU textures destroyed synchronously, 5 queued on rAF 1.
+      // All six textures must survive until the second animation frame.
       for (const spy of spies) expect(spy).toHaveBeenCalledTimes(0)
-      expect(pending()).toBe(5)
+      expect(pending()).toBe(6)
 
-      // After 1 rAF: still 0 destroyed, 5 queued on rAF 2.
       flushOne()
       for (const spy of spies) expect(spy).toHaveBeenCalledTimes(0)
-      expect(pending()).toBe(5)
+      expect(pending()).toBe(6)
 
-      // After 2 rAFs: every backing GPU texture is disposed cleanly once.
       flushOne()
       for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1)
       expect(pending()).toBe(0)

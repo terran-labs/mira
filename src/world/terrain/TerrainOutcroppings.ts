@@ -18,6 +18,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
@@ -408,6 +409,7 @@ export class TerrainOutcroppings implements System {
         freezeMatrix(nextMesh)
         this.group.remove(oldMesh)
         oldMesh.dispose()
+        retire(oldMesh)
         this.group.add(nextMesh)
         batch.mesh = nextMesh
         batch.triPerInst = nextTris
@@ -472,7 +474,7 @@ export class TerrainOutcroppings implements System {
   }
 
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
-    if (!this.solidSpecs.length) return
+    if (!this.solidSpecs.length || !Number.isFinite(px + pz)) return
     const size = this.size
     const pos = this.syncPos
 
@@ -789,6 +791,7 @@ export class TerrainOutcroppings implements System {
     for (let i = 0; i < this.batches.length; i++) {
       this.group.remove(this.batches[i].mesh)
       this.batches[i].mesh.dispose()
+      retire(this.batches[i].mesh)
     }
     this.batches = []
     this.candidates.length = 0

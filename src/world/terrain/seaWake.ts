@@ -200,6 +200,7 @@ export class SeaWake {
    * stand the frame it has gone, as they did before there was a wake.
    */
   update(dt: number, camX: number, camZ: number, movers: readonly WakeMover[], count: number, bend = 1, memory = true): void {
+    if (!Number.isFinite(camX + camZ)) return
     let dirty = this.follow(camX, camZ)
     if (!(dt > 0) || !Number.isFinite(dt)) { if (dirty) this.texture.needsUpdate = true; return }
     const step = Math.min(dt, 1 / 20)
@@ -375,7 +376,7 @@ export class SeaWake {
     })
   }
 
-  dispose(): void { deferTextureDispose(this.texture) }
+  dispose(): void { deferTextureDispose(this.texture); deferTextureDispose(this.coverTexture) }
 }
 
 /** The sea's one wake, shared by the seabed's plants and the reef's soft ones. */
