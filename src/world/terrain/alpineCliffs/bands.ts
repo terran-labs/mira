@@ -1,0 +1,149 @@
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
+import { nearCavern } from '../caves/cavernLayout'
+import { freshwaterLakesOf, isMultiLakeWorld } from '../forestLayout'
+import { hash2 } from '../noise'
+import { distanceToPolylineCapped } from '../raster'
+import { ROAD_SHOULDER } from '../roadConstants'
+import type { HeightSampler } from '../sampler'
+import type { TerrainOutcropping } from '../TerrainOutcroppings'
+
+interface Site {
+  x: number
+  z: number
+  nx: number
+  nz: number
+  score: number
+}
+
+/** Bound the entire planet before culling. No visible cliff can lose its slot to a distant one. */
+export const MAX_PIECES = 115
+
+export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
+  const data = sampler.data
+  const { size, resolution, heights, cell, seed } = data
+  const height = (x: number, z: number) => sampler.heightAt(x, z)
+  const distance = (x: number, z: number, p: { x: number; z: number }) =>
+    Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size))
+  const out: TerrainOutcropping[] = []
+
+  // The minimum over every grid vertex in the padded footprint also bounds every
+  // barycentric height inside it. Include the seam cell on both sides of a wrap.
+  function seat(it: TerrainOutcropping): void {
+    const pad = Math.ceil(it.radius / cell) + 1
+    const cx = Math.round((it.x + size / 2) / cell)
+    const cz = Math.round((it.z + size / 2) / cell)
+    let bottom = it.footMinY
+    for (let dz = -pad; dz <= pad; dz++) {
+      const row = ((cz + dz + resolution - 1) % (resolution - 1)) * resolution
+      for (let dx = -pad; dx <= pad; dx++) {
+        bottom = Math.min(bottom, heights[row + (cx + dx + resolution - 1) % (resolution - 1)])
+      }
+    }
+    const top = it.y + it.sy
+    const sy = Math.max(it.sy, (top - bottom + 5) / 1.75)
+    const y = top - sy
+    out.push({ ...it, y, sy, pitch: 0, roll: 0, solid: true, topY: top, skirtBottomY: y - 0.75 * sy })
+  }
+
+  // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
+  // lake anchors and let the actual steep terrain dictate the rest of the chain.
+  if (!isMultiLakeWorld(data)) {
+    for (const it of anchors.slice(0, MAX_PIECES)) seat(it)
+    return out
+  }
+  for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
+
+  const frame = multiLakeFaunaFrame(data, sampler)
+  const homes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(frame, g))
+  const lakes = freshwaterLakesOf(data)
+  const origin = frame.pad
+  function clear(x: number, z: number, r: number): boolean {
+    // Beyond the painted shoulder roadDist may already read its sentinel.
+    // Test the actual centreline, including its other image near a tile edge.
+    for (const road of data.roads) {
+      const margin = Math.max(ROAD_SHOULDER, road.width / 2) + r + 6
+      const xs = Math.abs(x) + margin > size / 2 ? [x, x - Math.sign(x) * size] : [x]
+      const zs = Math.abs(z) + margin > size / 2 ? [z, z - Math.sign(z) * size] : [z]
+      for (const px of xs) for (const pz of zs) {
+        if (distanceToPolylineCapped(road.points, road.closed, px, pz, margin) < margin) return false
+      }
+    }
+    if (data.layout.spawns.some(p => distance(x, z, p) < r + frame.pad.keepOut + 15)) return false
+    if (distance(x, z, frame.inlet) < r + 28 || nearCavern(data, x, z, r + 30)) return false
+    if (homes.some(h => distance(x, z, h.home) < h.home.radius + h.reach + r + 4)) return false
+    if (data.caves?.some(c => distance(x, z, c) < c.clearRadius + r + 8)) return false
+    if (data.arches?.some(a => distance(x, z, a) < a.halfSpan + a.pierRadius + r + 12)) return false
+    if (data.spaceBases?.some(b => distance(x, z, b) < Math.max(b.footprintRadius, b.gradeRadius ?? 0) + r + 12)) return false
+    if (data.monument && distance(x, z, data.monument) < data.monument.radius + r + 16) return false
+    return true
+  }
+
+  // Central differences across a buttress width suppress single-cell noise.
+  // A hollow between shoulders scores higher than an isolated spike.
+  function survey(x: number, z: number): Site | undefined {
+    const dx = height(x - 18, z) - height(x + 18, z)
+    const dz = height(x, z - 18) - height(x, z + 18)
+    const rise = Math.hypot(dx, dz)
+    if (rise < 38) return
+    const nx = dx / rise, nz = dz / rise
+    const shoulder = (height(x + nz * 30, z - nx * 30) + height(x - nz * 30, z + nx * 30)) / 2
+    const hollow = Math.max(-25, Math.min(25, shoulder - height(x, z)))
+    const reach = Math.max(0, 1 - distance(x, z, origin) / 480)
+    const shore = lakes.some(l => distance(x, z, l) < l.radius + 120)
+    return { x, z, nx, nz, score: Math.min(145, rise) + hollow * 0.45 + reach * 180 + (shore ? 74 : 0) }
+  }
+
+  const sites: Site[] = []
+  for (let z = -size / 2; z < size / 2; z += 16) {
+    for (let x = -size / 2; x < size / 2; x += 16) {
+      const site = survey(x, z)
+      if (site) sites.push(site)
+    }
+  }
+  sites.sort((a, b) => b.score - a.score)
+
+  function place(site: Site, step: number): boolean {
+    const { x, z, nx, nz } = site
+    const bits = hash2(x, z, seed)
+    const sx = 30 + (bits & 7) - step * 2
+    const sz = sx * 0.68
+    const radius = sx * 1.13
+    if (out.some(o => distance(x, z, o) < (o.radius + radius) * (step ? 0.38 : 0.88))) return false
+    if (!clear(x, z, radius)) return false
+    const footMinY = height(x + nx * sz, z + nz * sz)
+    const footMaxY = height(x - nx * sz, z - nz * sz)
+    if (footMinY < 3 || footMaxY < footMinY + 30) return false
+    if (lakes.some(l => distance(x, z, l) < l.radius + radius && footMinY < l.elevation + 2)) return false
+    const y = footMinY + (footMaxY - footMinY) * 0.18
+    const sy = footMaxY - y + 12 + ((bits >>> 4) & 15) - step * 5
+    seat({ x, y, z, sx, sy, sz, yaw: Math.atan2(nx, nz), pitch: 0, roll: 0,
+      archetype: step === 0 ? 0 : step === 1 ? 1 : 3, radius, solid: true,
+      footMinY, footMaxY, skirtBottomY: y - 0.75 * sy, topY: y + sy })
+    return true
+  }
+
+  for (const site of sites) {
+    if (out.length >= MAX_PIECES - 15) break
+    const start = out.length
+    if (!place(site, 0)) continue
+    for (const side of [-1, 1]) {
+      let last = site
+      for (let step = 1; step <= 2; step++) {
+        const x = wrapCoord(last.x + last.nz * side * 33, size)
+        const z = wrapCoord(last.z - last.nx * side * 33, size)
+        const next = survey(x, z)
+        if (!next || next.nx * last.nx + next.nz * last.nz < 0.52 || !place(next, step)) break
+        last = next
+      }
+    }
+    // A solitary extrusion reads as a pillar. Give a nearby contour the slot.
+    if (out.length === start + 1) out.pop()
+  }
+  for (const it of anchors) {
+    if (out.length >= MAX_PIECES) break
+    if (it.archetype >= 2 && !out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) seat(it)
+  }
+  return out
+}

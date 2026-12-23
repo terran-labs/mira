@@ -10,7 +10,7 @@
  *     frustum compaction (`mesh.count = visibleCount`), keeping strictly <= 4 draw calls,
  *     1 mobile WebGPU pipeline (`leanFog = 'fx'`, uniform shadow flags), and bounded
  *     triangles even with 150-180 planet-wide outcroppings.
- *   - Streamed Rapier cylinder colliders strictly for ground-level `solid` outcroppings
+ *   - Streamed Rapier triangle meshes for Alpine and primitive colliders for other solid outcroppings
  *     and bot/Daydream obstacle entries (`obstacles()` -> `SolidObstacleGrid`).
  */
 import * as THREE from 'three/webgpu'
@@ -29,6 +29,9 @@ import {
   type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
 } from './heroCliffKit'
 import type { HeightSampler } from './sampler'
+import { composeBands } from './alpineCliffs/bands'
+import { buildButtress } from './alpineCliffs/buttress'
+import { createGranite } from './alpineCliffs/granite'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
@@ -114,6 +117,7 @@ interface SolidOutcropSpec {
   halfZ: number
   yaw: number
   cuboid: boolean
+  surface?: { vertices: Float32Array; indices: Uint32Array }
   collider: RAPIER.Collider | null
   wx: number
   wz: number
@@ -130,6 +134,8 @@ interface ArchetypeBatch {
   items: TerrainOutcropping[]
   triPerInst: number
 }
+
+const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
 
 export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
@@ -150,6 +156,8 @@ export class TerrainOutcroppings implements System {
   private lastFwdZ = NaN
   private lastInvR = NaN
   private lastEyeAngle = NaN
+  private lastProjectionX = NaN
+  private lastProjectionY = NaN
   private cullDirty = true
   private syncX = NaN
   private syncZ = NaN
@@ -180,7 +188,7 @@ export class TerrainOutcroppings implements System {
   ) {
     if (renderer) registerHeroCliffRenderer(renderer)
     this.stopHeroReady = onHeroCliffKitReady((kitId, kit) => {
-      if (this.activeRecipe?.heroCliffKitId === kitId && this.batches.length > 0) {
+      if (this.activeRecipe?.heroCliffKitId === kitId && !usesButtresses(this.activeRecipe) && this.batches.length > 0) {
         this.applyHeroCliffKit(kit)
       }
     })
@@ -219,10 +227,14 @@ export class TerrainOutcroppings implements System {
   }
 
   private ensureRecipeAssets(recipe: OutcropRecipe): RecipeAssets {
-    let assets = this.recipeAssets.get(recipe.id)
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const key = usesButtresses(recipe) && mobile ? recipe.id + ':mobile' : recipe.id
+    let assets = this.recipeAssets.get(key)
     if (!assets) {
-      const mobile = resolvedQualityProfile() === 'mobile'
-      assets = {
+      assets = usesButtresses(recipe) ? {
+        geometries: [buildButtress(0), buildButtress(1), buildButtress(2), buildButtress(3)],
+        matBundle: createGranite(mobile),
+      } : {
         geometries: [
           recipe.buildGeometry(0, mobile),
           recipe.buildGeometry(1, mobile),
@@ -231,7 +243,7 @@ export class TerrainOutcroppings implements System {
         ],
         matBundle: recipe.createMaterial(),
       }
-      this.recipeAssets.set(recipe.id, assets)
+      this.recipeAssets.set(key, assets)
     }
     return assets
   }
@@ -244,7 +256,9 @@ export class TerrainOutcroppings implements System {
     this.activeRecipe = recipe
     if (!recipe) return
 
-    const items = recipe.plant(data, this.sampler)
+    const anchors = recipe.plant(data, this.sampler)
+    const procedural = usesButtresses(recipe)
+    const items = procedural ? composeBands(this.sampler, anchors) : anchors
     this.lastActive = items.length > 0
     if (!items.length) return
 
@@ -257,11 +271,11 @@ export class TerrainOutcroppings implements System {
       const it = items[i]
       buckets[it.archetype].push(it)
       if (it.solid) {
-        this.addSolidCollider(it)
+        this.addSolidCollider(it, procedural ? geometries[it.archetype] : undefined)
         const obsRadius = it.archetype <= 1
           ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
           : it.radius * 0.88 + 0.6
-        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: obsRadius, topY: it.y + it.sy * 0.92 })
+        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: obsRadius, topY: it.topY })
       }
     }
 
@@ -273,6 +287,9 @@ export class TerrainOutcroppings implements System {
       const geo = geometries[arch]
       const mesh = new THREE.InstancedMesh(geo, matBundle.material, list.length)
       mesh.name = `${recipe.meshPrefix}-${arch}`
+      // The initial sphere is stale as soon as an instance crosses the tile seam.
+      // The padded per-instance frustum below already owns visibility.
+      if (procedural) mesh.frustumCulled = false
       // Uniform shadow flags across all archetypes: strictly 1 WebGPU pipeline on mobile.
       mesh.receiveShadow = true
       mesh.castShadow = !mobile
@@ -307,10 +324,9 @@ export class TerrainOutcroppings implements System {
     this.cullDirty = true
     markStaticCurveTree(this.group)
 
-    // Lazily upgrade hero sheer-cliff archetypes (0 & 1) to the biome Hero Cliff Kit while
-    // keeping hillside outcrops (2 & 3) on Path A procedural geometry. Strictly never triggered
-    // in the lobby, on rev-0 saves, or on biomes without a hero cliff kit.
-    if (recipe.heroCliffKitId) {
+    // Other recipes can still opt into the legacy kit. A late decode must never
+    // replace a procedural surface after its matching collider has been created.
+    if (!procedural && recipe.heroCliffKitId) {
       const loaded = getLoadedHeroCliffKit(recipe.heroCliffKitId)
       if (loaded) this.applyHeroCliffKit(loaded)
       else void ensureHeroCliffKitLoaded(recipe.heroCliffKitId)
@@ -379,9 +395,14 @@ export class TerrainOutcroppings implements System {
       this.scaleScratch.set(it.sx, it.sy, it.sz),
     )
     mesh.setMatrixAt(i, this.matScratch)
+    mesh.geometry.getAttribute('cliffTile')?.setXY(i, wx - it.x, wz - it.z)
   }
 
   private makeColliderDesc(s: SolidOutcropSpec, tx: number, tz: number): RAPIER.ColliderDesc {
+    if (s.surface) {
+      return RAPIER.ColliderDesc.trimesh(s.surface.vertices, s.surface.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setTranslation(tx, s.y, tz).setFriction(0.85).setRestitution(0.12)
+    }
     const desc = s.cuboid
       ? RAPIER.ColliderDesc.cuboid(s.halfX, s.halfH, s.halfZ)
         .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) })
@@ -389,7 +410,7 @@ export class TerrainOutcroppings implements System {
     return desc.setTranslation(tx, s.y, tz).setFriction(0.85).setRestitution(0.12)
   }
 
-  private addSolidCollider(it: TerrainOutcropping): void {
+  private addSolidCollider(it: TerrainOutcropping, geometry?: THREE.BufferGeometry): void {
     const cuboid = it.archetype <= 1
     const r = Math.max(1.5, Math.min(it.sx, it.sz) * 0.78)
     const halfX = Math.max(2.0, it.sx * 0.84)
@@ -399,6 +420,15 @@ export class TerrainOutcroppings implements System {
     const spec: SolidOutcropSpec = {
       x: it.x, y: cy, z: it.z, halfH, radius: r, halfX, halfZ, yaw: it.yaw, cuboid,
       collider: null, wx: NaN, wz: NaN,
+    }
+    if (geometry) {
+      // Bake the same local matrix as the render instance. Only translation
+      // changes when streaming the collider to the nearest wrapped image.
+      this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
+      this.matScratch.makeRotationFromEuler(this.eulerScratch).scale(this.scaleScratch.set(it.sx, it.sy, it.sz))
+      const positions = geometry.getAttribute('position').clone().applyMatrix4(this.matScratch)
+      spec.y = it.y
+      spec.surface = { vertices: positions.array as Float32Array, indices: Uint32Array.from(geometry.index!.array) }
     }
     if (this.streamColliders) {
       this.solidSpecs.push(spec)
@@ -548,7 +578,9 @@ export class TerrainOutcroppings implements System {
     const movedSq = (camX - this.lastCamX) ** 2 + (camY - this.lastCamY) ** 2 + (camZ - this.lastCamZ) ** 2
     const turnDot = fx * this.lastFwdX + fy * this.lastFwdY + fz * this.lastFwdZ
     const horizonChanged = hs.invR !== this.lastInvR || Math.abs(hs.eyeAngleMargin - this.lastEyeAngle) > 0.004
-    if (!this.cullDirty && !horizonChanged && movedSq < CULL_MOVE_STEP * CULL_MOVE_STEP && turnDot >= CULL_TURN_DOT) {
+    const projection = cam.projectionMatrix.elements
+    const resized = projection[0] !== this.lastProjectionX || projection[5] !== this.lastProjectionY
+    if (!this.cullDirty && !resized && !horizonChanged && movedSq < CULL_MOVE_STEP * CULL_MOVE_STEP && turnDot >= CULL_TURN_DOT) {
       return
     }
 
@@ -561,6 +593,8 @@ export class TerrainOutcroppings implements System {
     this.lastFwdZ = fz
     this.lastInvR = hs.invR
     this.lastEyeAngle = hs.eyeAngleMargin
+    this.lastProjectionX = projection[0]
+    this.lastProjectionY = projection[5]
 
     // Build frustum when the camera has a real projection matrix (tests with bare cameras skip frustum safely).
     const useFrustum = cam.projectionMatrix.elements[0] !== 0
@@ -609,7 +643,8 @@ export class TerrainOutcroppings implements System {
           const hdz = wz - hs.z
           const farCorner = Math.hypot(hdx, hdz) + it.radius
           const drop = inv2R > 0 ? Math.min(hs.R, farCorner * farCorner * inv2R) : 0
-          const rPad = it.radius + pad
+          // The camera can turn by almost five degrees before the next compact.
+          const rPad = it.radius + pad + Math.sqrt(d2) * 0.09
           this.box.min.set(wx - rPad, it.skirtBottomY - drop - pad, wz - rPad)
           this.box.max.set(wx + rPad, it.topY + pad, wz + rPad)
           if (!this.frustum.intersectsBox(this.box)) continue
@@ -622,6 +657,8 @@ export class TerrainOutcroppings implements System {
       mesh.visible = vis > 0
       if (vis > 0) {
         mesh.instanceMatrix.needsUpdate = true
+        const tile = mesh.geometry.getAttribute('cliffTile')
+        if (tile) tile.needsUpdate = true
         activeDraws++
       }
       visByArch[batch.archetype] = vis
