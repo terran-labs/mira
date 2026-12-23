@@ -1214,7 +1214,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const SMALL_BUFFERS = [3.4, 3.4, 3.8] as const
   const DEER_BUFFER = 5.4
   // Goats live all over the world, not round the lake, so they are their own source.
-  const unregisterGoats = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
+  const unregisterGoats = goatCountry && registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
     if (!bands || !(faunaRange.value > 0)) return
     const bounded = refX != null && refZ != null && queryRadius != null
     const t = Number.isFinite(shown) && goatTop.visible ? shown : dayNow()
@@ -1322,7 +1322,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     shieldWarmPending = false
     unregisterMarks()
     unregisterWildlife()
-    unregisterGoats()
+    unregisterGoats?.()
     group.removeFromParent()
     goatTop.removeFromParent()
     if (warming) game.remove(warmUp)
