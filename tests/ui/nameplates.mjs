@@ -24,7 +24,7 @@ async function open(browser, view, room, name) {
   const page = await browser.newPage(views[view])
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.goto(`${url}?autoplay=1&daydream=0&room=${room}${name ? `&name=${name}` : ''}`)
-  await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 180000 })
+  await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   // Keep bots from being shed by the headless frame-rate pacer mid-check.
   await page.evaluate(() => { window.mira.params.set('bots.keepCount', true) })
