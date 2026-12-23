@@ -19,7 +19,7 @@
  *    outer boundary loop carries only the 4 m corners (zero T-junctions, zero LOD cracks).
  *
  * Flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos, magma-pool chambers, and
- * spring outlets) remain on their carved heightfield path so `liquidBodyAt`, water/lava buoyancy,
+ * legacy spring outlets) remain on their carved heightfield path so `liquidBodyAt`, water/lava buoyancy,
  * underwater fog, and `#572` spring outlets stay untouched. `setRealHoleTrial` remains available for
  * explicit cavern selection, stacked-crossing test fixtures, or opt-out in tests.
  */
@@ -42,12 +42,12 @@ export function realHoleTrial(): RealHoleTrial | null {
 
 /**
  * Whether a cavern placement is eligible for default-ON real cut terrain openings (#705).
- * Excludes spring outlets (carved river channel / `#572` pilot), sea/lake caves & coastal
+ * Excludes legacy spring outlets (carved river channel / `#572` pilot), sea/lake caves & coastal
  * tide-grottos (flooded floors where `liquidBodyAt` reads `data.heights`), and volcano chambers
  * containing interior magma pools.
  */
-export function isRealHoleEligible(c: CavernPlacement): boolean {
-  if (isSpringOutlet(c)) return false
+export function isRealHoleEligible(c: CavernPlacement, springRevision = 0): boolean {
+  if (isSpringOutlet(c)) return springRevision === 1
   if (isSeaCavern(c)) return false
   if (c.magmaPool) return false
   return true
@@ -158,7 +158,10 @@ export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z
   // away under the floor's height, the tunnel's profile is air over it, and cutting it would leave
   // nothing under a wheel (measured: Mire 944053 cavern 2, 2 to 6 m before its east mouth).
   if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
-  return v
+  // The smooth rock field approaches zero tangentially along the steep
+  // banks of an outlet. Retain the last half metre of terrain over the
+  // buried collar so the two independent triangulations overlap at grazing angles.
+  return isSpringOutlet(c) && c.realHole && dy === 0 ? v + 0.045 : v
 }
 
 /** Combined surface field across multiple trial caverns: negative wherever any cavern opens the surface. */
@@ -472,7 +475,7 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
   const t = realHoleTrial()
   const indices: number[] = t
     ? [...t.caverns]
-    : data.caverns.map((c, i) => (isRealHoleEligible(c) ? i : -1)).filter(i => i >= 0)
+    : data.caverns.map((c, i) => (isRealHoleEligible(c, data.settings.springRevision) ? i : -1)).filter(i => i >= 0)
   if (indices.length === 0) return null
 
   const n = data.resolution, cells = n - 1, cell = data.cell, half = data.size / 2

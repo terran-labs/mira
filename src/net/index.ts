@@ -818,7 +818,7 @@ export class NetClient implements System {
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, springRevision: 1, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,

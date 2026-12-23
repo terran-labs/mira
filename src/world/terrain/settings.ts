@@ -5,7 +5,7 @@
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  riverSeating, springRevisionParam, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
@@ -212,6 +212,7 @@ export interface TerrainSettings {
   archipelagoCascades?: number
   /** 1: bank-contained waterways, vaulted spring caverns, and watershed river routing (#569). */
   waterwaysV2?: number
+  springRevision?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
   caves: number
   /** 1: terrain-excavated underwater sea caves and coastal tide-grottos on ocean worlds (#705). */
@@ -275,6 +276,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
   waterwaysV2: terrainWaterwaysV2,
+  springRevision: springRevisionParam,
   caves: terrainCaves,
   seaCaves: worldSeaCaves,
   volcanoHeight: terrainVolcanoHeight,
@@ -354,6 +356,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
     waterwaysV2: terrainWaterwaysV2.def.default,
+    springRevision: springRevisionParam.def.default,
     caves: terrainCaves.def.default,
     seaCaves: worldSeaCaves.def.default,
     volcanoHeight: terrainVolcanoHeight.def.default,
@@ -400,6 +403,7 @@ export function currentTerrainSettings(): TerrainSettings {
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,
     waterwaysV2: terrainWaterwaysV2.value,
+    springRevision: springRevisionParam.value,
     caves: terrainCaves.value,
     seaCaves: worldSeaCaves.value,
     volcanoHeight: terrainVolcanoHeight.value,

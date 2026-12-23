@@ -44,7 +44,7 @@ import { SeabedLife } from './SeabedLife'
 import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
-import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
+import { isOpenSpring, springBed, springBedHeight, springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
@@ -580,7 +580,6 @@ export class ProceduralTerrain implements Terrain {
             else this.caveRock.skyLight.value.set(0, 0, 0)
             if (caveMouthSky.value > 0) {
               this.caverns?.setMouthSky()
-              this.caves?.setMouthSky()
             }
           }
         }
@@ -613,7 +612,7 @@ export class ProceduralTerrain implements Terrain {
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
-    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
+    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
@@ -1494,7 +1493,7 @@ export class ProceduralTerrain implements Terrain {
     return nearCavern(this.data, x, z, 0, y)
   }
 
-  /** See Terrain.isInsideEnclosureAt: caverns of every kind and spring hoods (#724). */
+  /** See Terrain.isInsideEnclosureAt: all enclosed caverns (#724). */
   isInsideEnclosureAt(x: number, y: number, z: number): boolean {
     return insideEnclosureAt(this.data, x, y, z)
   }
@@ -1769,7 +1768,7 @@ export class ProceduralTerrain implements Terrain {
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    const ground = this.sampleHeightWrapped(wx, wz)
+    const ground = springBedHeight(this.data, wx, wz, this.sampleHeightWrapped(wx, wz))
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
     let surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
       ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
@@ -1820,7 +1819,7 @@ export class ProceduralTerrain implements Terrain {
     const rivers = this.waterRivers(sea)
     // The map already sampled this cell. Keep normal cache hits and writes, including across slices.
     const sampled = wx === x && wz === z ? cellGround : undefined
-    const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
+    const ground = seated ? springBedHeight(this.data, wx, wz, this.sampleHeightWrapped(wx, wz, sampled)) : undefined
     let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     if (this.data.caverns?.length) surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
@@ -1842,7 +1841,7 @@ export class ProceduralTerrain implements Terrain {
     this.riversCacheSea = sea
     this.riversCacheVer = this.version
     this.riversCacheSeated = seated
-    return (this.riversCacheLines = waterRiverLines(this.data, this.sampler, sea))
+    return (this.riversCacheLines = waterRiverLines(this.data, springBed(this.sampler), sea))
   }
 
   /**
@@ -2070,8 +2069,11 @@ export class ProceduralTerrain implements Terrain {
         out.push({ x: c.x, z: c.z, kind: 'cavern', feature, passage: c, color })
       }
     }
-    if (cavesOn && this.data.caves) {
-      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', feature: 'spring-cave', passage: c, color: '#b494ff' })
+    if (cavesOn) {
+      for (const river of this.data.lava.rivers) {
+        const p = river.source
+        if (p && isOpenSpring(this.data, river)) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
+      }
     }
     // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
     for (const p of this.data.lava.pools) {
@@ -2117,16 +2119,6 @@ export class ProceduralTerrain implements Terrain {
     const obs: TerrainStaticObstacle[] = []
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
-    if (cavesOn && this.data.caves) {
-      for (const c of this.data.caves) {
-        // Leave the central cave mouth & secret chamber open for driving; mark side piers and air roof (#519).
-        const topY = c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick
-        const off = c.halfWidth + c.wallThick * 0.55
-        obs.push({ x: c.x + c.dirZ * off, z: c.z - c.dirX * off, radius: c.wallThick * 0.65, topY })
-        obs.push({ x: c.x - c.dirZ * off, z: c.z + c.dirX * off, radius: c.wallThick * 0.65, topY })
-        obs.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: topY + 2, airOnly: true })
-      }
-    }
     if (archesOn && this.data.arches) {
       for (const a of this.data.arches) {
         const topY = a.y + a.archHeight + a.crownThick
@@ -2164,6 +2156,7 @@ export class ProceduralTerrain implements Terrain {
         obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY: sb.y + 42 })
       }
     }
+    if (cavesOn) obs.push(...this.caves.obstacles())
     if (marsRocksOn) {
       const rocks = this.marsRocks.obstacles()
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])

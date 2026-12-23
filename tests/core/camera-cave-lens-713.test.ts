@@ -93,7 +93,7 @@ function buildWorld(planet: string, seed: number) {
   const look = createTerrainMaterial(), rock = createCaveRock(look)
   const scene = new THREE.Scene()
   const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-  const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
+  const springs = new SpringCaves(scene, physics, ground)
   createTerrainCollider(physics, data, 0, 0)
   physics.step()
   const free = () => { caverns.dispose(); springs.dispose(); rock.dispose(); look.dispose(); physics.free() }

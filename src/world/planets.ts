@@ -9,6 +9,7 @@
  *
  * The server consumes the recipe data separately from client slider registration.
  */
+import { springRevisionParam } from '../../shared/previewParams'
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
@@ -49,9 +50,10 @@ export function stampLinkVersion(code: string): string {
 }
 
 export function freshAlpineWorldCode(code: string): string {
-  if (!code.startsWith('alpine.')) return code
-  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
-  return `${code}${code.includes('~') ? ',' : '~'}terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
+  const add = (pair: string) => { code += (code.includes('~') ? ',' : '~') + pair }
+  if (code.startsWith('alpine.') && !/(?:~|,)terrain\.alpineRevision=/.test(code)) add(`terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`)
+  if (!/(?:~|,)terrain\.springRevision=/.test(code)) add('terrain.springRevision=1')
+  return code
 }
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
@@ -69,6 +71,7 @@ export function applyPlanet(
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
   const nameSeed = options.nameSeed ?? (seed === undefined ? randomNameSeed() : 0)
+  const rolled = seed === undefined
   const resolvedSeed = seed !== undefined && Number.isFinite(seed) ? Math.min(999999, Math.max(1, Math.round(seed))) : randomSeed()
   seed = resolvedSeed
   const recipe = planetById(id) ?? PLANETS[0]
@@ -98,6 +101,7 @@ export function applyPlanet(
     }
   }
   Object.assign(values, recipe.values)
+  values[springRevisionParam.def.id] = options.fresh || rolled ? 1 : 0
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)

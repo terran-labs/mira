@@ -22,6 +22,20 @@ describe('ordinary Alpine world version', () => {
   const defaults = params.snapshot('world')
   afterEach(() => params.applySnapshot(defaults, 'preset'))
 
+  it('keeps a missing spring revision at zero after previewing a freshly created world', () => {
+    const id = 'terrain.springRevision'
+    applyPlanet('ice', 1, { fresh: true })
+    expect(encodeWorld()).toContain(id + '=1')
+    applyStartWorld(new URLSearchParams('world=alpine.894493~terrain.alpineRevision=2'), none)
+    expect(params.get(id)?.value).toBe(0)
+    applyStartWorld(new URLSearchParams('world=ice.1~terrain.springRevision=1'), none)
+    expect(params.get(id)?.value).toBe(1)
+    expect(applyStartWorld(new URLSearchParams(), session(777)).source).toBe('resume')
+    expect(params.get(id)?.value).toBe(0)
+    applyStartWorld(new URLSearchParams(), session(777, { world: { 'world.seed': 777, [id]: 1 } }))
+    expect(params.get(id)?.value).toBe(1)
+  })
+
   it('opens bare Alpine on the canonical seed with standard planet curvature and a normal day', () => {
     applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
     params.set('sun.dayLength', 0, 'preset')
@@ -187,7 +201,7 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    expect(twin).toBe(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`)
+    expect(twin).toBe(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2,terrain.springRevision=1`)
     const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
     applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)

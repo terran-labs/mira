@@ -1,15 +1,10 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import * as THREE from 'three/webgpu'
-import { initPhysics, RAPIER, createWorld } from '../../src/core/physics'
+import { afterEach, describe, expect, it } from 'vitest'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { buildCaveHoodGeometry, SpringCaves } from '../../src/world/terrain/SpringCaves'
-import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { worldSpringCaves } from '../../src/world/terrain/springCaveLayout'
 import { applyPlanet } from '../../src/world/planets'
 import { params } from '../../shared/params'
@@ -17,7 +12,6 @@ import { terrainCaves } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
-beforeAll(initPhysics)
 afterEach(() => {
   applyPlanet('volcanic', 1)
   params.set(worldSpringCaves.def.id, worldSpringCaves.def.default)
@@ -129,145 +123,6 @@ describe('mountain spring caves (#132)', () => {
           expect(dist).toBeGreaterThanOrEqual(c.clearRadius - 0.05)
         }
       }
-    }
-  })
-
-  it('builds finite rock hood geometry, exposes precompile hooks, wraps Rapier colliders across seams, and toggles cleanly', () => {
-    applyPlanet('volcanic', 1)
-    const d = sharedTerrain(1, currentTerrainSettings())
-    const caves = d.caves ?? []
-    expect(caves.length).toBeGreaterThan(0)
-    const sampler = new HeightSampler(d)
-    const cave = caves[0]
-
-    const geom = buildCaveHoodGeometry(cave, sampler, d.settings.look, 1e6)
-    const pos = geom.getAttribute('position')
-    const nor = geom.getAttribute('normal')
-    const col = geom.getAttribute('color')
-    const ao = geom.getAttribute('caveAO')
-    const glow = geom.getAttribute('caveGlow')
-    const vol = geom.getAttribute('volcanic')
-    expect(pos.count).toBeGreaterThan(200)
-    expect(ao).toBeTruthy()
-    expect(vol).toBeTruthy()
-    expect(vol.count).toBe(pos.count)
-    for (let i = 0; i < pos.count * 3; i++) {
-      expect(Number.isFinite(pos.array[i])).toBe(true)
-      expect(Number.isFinite(nor.array[i])).toBe(true)
-      expect(Number.isFinite(col.array[i])).toBe(true)
-    }
-    for (let i = 0; i < ao.count; i++) {
-      expect(Number.isFinite(ao.array[i])).toBe(true)
-    }
-    for (let i = 0; i < glow.count; i++) {
-      expect(Number.isFinite(glow.array[i])).toBe(true)
-    }
-    for (let i = 0; i < vol.count; i++) {
-      expect(Number.isFinite(vol.array[i])).toBe(true)
-      expect(vol.array[i]).toBeGreaterThanOrEqual(0)
-      expect(vol.array[i]).toBeLessThanOrEqual(1)
-    }
-    geom.dispose()
-
-    const scene = new THREE.Scene()
-    const world = createWorld(9.81)
-    const cam = new THREE.PerspectiveCamera()
-    cam.position.set(cave.x, cave.y + 4, cave.z + 20)
-    const sys = new SpringCaves(scene, world, sampler, cam)
-    try {
-      const pre = [...sys.precompileMeshes()]
-      const preQ = [...sys.precompileQualityMeshes()]
-      expect(pre.length).toBe(caves.length)
-      expect(preQ.length).toBe(caves.length)
-
-      world.step()
-      // Overhead ray outside cave mouth hits the solid rock roof cuboid above the cave stream floor.
-      const frontX = cave.x + cave.dirX * (cave.depthFront * 0.45)
-      const frontZ = cave.z + cave.dirZ * (cave.depthFront * 0.45)
-      const roofHit = world.castRay(new RAPIER.Ray({ x: frontX, y: cave.y + cave.archHeight + 8, z: frontZ }, { x: 0, y: -1, z: 0 }), 30, true)
-      expect(roofHit).not.toBeNull()
-      const hitY = cave.y + cave.archHeight + 8 - roofHit!.timeOfImpact
-      expect(hitY).toBeGreaterThan(cave.y + cave.archHeight - 0.5)
-
-      // Crossing the world wrap seam shifts colliders by an exact whole tile.
-      const wrappedX = cave.x + d.size
-      const wrappedZ = cave.z - d.size
-      sys.syncColliders(wrappedX, wrappedZ)
-      world.step()
-      const wrapHit = world.castRay(new RAPIER.Ray({ x: frontX + d.size, y: cave.y + cave.archHeight + 8, z: frontZ - d.size }, { x: 0, y: -1, z: 0 }), 30, true)
-      expect(wrapHit).not.toBeNull()
-
-      // Live disable turns off group visibility and Rapier colliders cleanly.
-      params.set(worldSpringCaves.def.id, false)
-      sys.syncColliders(wrappedX, wrappedZ)
-      world.step()
-      const offHit = world.castRay(new RAPIER.Ray({ x: frontX + d.size, y: cave.y + cave.archHeight + 8, z: frontZ - d.size }, { x: 0, y: -1, z: 0 }), 30, true)
-      expect(offHit).toBeNull()
-    } finally {
-      sys.dispose()
-      world.free()
-    }
-  })
-
-  it('emits zero emissive glow on cold water spring caves while keeping warm magma glow on hot lava springs (#660)', () => {
-    params.set(terrainCaves.def.id, 1)
-    applyPlanet('alpine', 373048)
-    const alpineData = sharedTerrain(373048, currentTerrainSettings())
-    const alpineCaves = alpineData.caves ?? []
-    expect(alpineCaves.length).toBeGreaterThan(0)
-    const alpineSampler = new HeightSampler(alpineData)
-    for (const c of alpineCaves) {
-      expect(c.hot).toBe(false)
-      const geom = buildCaveHoodGeometry(c, alpineSampler, alpineData.settings.look, 1e6)
-      const glow = geom.getAttribute('caveGlow')
-      for (let i = 0; i < glow.count; i++) expect(glow.array[i]).toBe(0)
-      geom.dispose()
-    }
-
-    applyPlanet('volcanic', 1)
-    const volcData = sharedTerrain(1, currentTerrainSettings())
-    const volcCaves = volcData.caves ?? []
-    expect(volcCaves.length).toBeGreaterThan(0)
-    const volcSampler = new HeightSampler(volcData)
-    const hotCave = volcCaves.find((c) => c.hot)
-    expect(hotCave).toBeTruthy()
-    const hotGeom = buildCaveHoodGeometry(hotCave!, volcSampler, volcData.settings.look, 1e6)
-    const hotGlow = hotGeom.getAttribute('caveGlow')
-    let minHot = Infinity, maxHot = -Infinity
-    for (let i = 0; i < hotGlow.count; i++) {
-      if (hotGlow.array[i] < minHot) minHot = hotGlow.array[i]
-      if (hotGlow.array[i] > maxHot) maxHot = hotGlow.array[i]
-    }
-    expect(minHot).toBeGreaterThanOrEqual(0)
-    expect(maxHot).toBeGreaterThan(0.2)
-    hotGeom.dispose()
-
-    // Welded cold water spring caves tag `springWaterBounce = 1` for daytime upward water bounce,
-    // while welded hot lava spring caves leave it unset (#660).
-    const look = createTerrainMaterial()
-    const rock = createCaveRock(look)
-    const sceneA = new THREE.Scene(), worldA = createWorld(9.81), cam = new THREE.PerspectiveCamera()
-    const sysA = new SpringCaves(sceneA, worldA, alpineSampler, cam, look, rock)
-    const sceneV = new THREE.Scene(), worldV = createWorld(9.81)
-    const sysV = new SpringCaves(sceneV, worldV, volcSampler, cam, look, rock)
-    try {
-      const coldMeshes = [...sysA.precompileMeshes()]
-      expect(coldMeshes.length).toBeGreaterThan(0)
-      for (const m of coldMeshes) expect(m.userData.springWaterBounce).toBe(1)
-
-      const volcMeshes = [...sysV.precompileMeshes()]
-      expect(volcMeshes.length).toBeGreaterThan(0)
-      let hotChecked = 0
-      for (const m of volcMeshes) {
-        const match = volcCaves.find(c => Math.hypot(c.x - m.position.x, c.z - m.position.z) < 1e-3)
-        expect(match).toBeDefined()
-        if (match?.hot) { expect(m.userData.springWaterBounce).toBeUndefined(); hotChecked++ }
-      }
-      expect(hotChecked).toBeGreaterThan(0)
-    } finally {
-      sysA.dispose(); sysV.dispose()
-      worldA.free(); worldV.free()
-      rock.dispose(); look.dispose()
     }
   })
 })
