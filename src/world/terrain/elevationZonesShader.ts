@@ -164,7 +164,9 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         // crisp edge: snow sticks in jagged, wind-cut patches across the facet and its edge leaves the crease.
         const macro = mx_noise_float(vec3(p).mul(0.09).add(vec3(5.3, 1.1, 2.9)))
         const crag = mx_noise_float(vec3(p).mul(0.4).add(vec3(0.7, 3.7, 8.1)))
-        const reach = macro.mul(0.65).add(crag.mul(0.35)).mul(0.5).add(0.5).clamp(0, 1)
+        // Equal weight on the crag scale and a jitter from the shared ~1.4 m fine field: edges break into
+        // ragged lobes rather than rounded blobs.
+        const reach = macro.mul(0.5).add(crag.mul(0.5)).add(float(fine).mul(0.22)).mul(0.5).add(0.5).clamp(0, 1)
         const clingLimit = holdLimit.add(0.04).add(reach.mul(0.32))
         const cling = float(1).sub(smoothstep(clingLimit.sub(0.02), clingLimit.add(0.01), slope))
           .mul(smoothstep(0.35, 0.55, reach)).mul(band).mul(float(1).sub(scour.mul(0.75)))
