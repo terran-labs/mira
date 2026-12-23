@@ -85,7 +85,7 @@ export function coniferVariants(deep = true): Built[] {
     const box = base.boundingBox!.clone()
     if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
     const centerY = (box.min.y + box.max.y) / 2
-    const radius = Math.hypot(Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
+    const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
     return { base, detail, radius, centerY }
   })
   built.set(deep, made)
@@ -308,12 +308,14 @@ export class ConiferForest {
         let dx = d[o] - cam.x, dz = d[o + 2] - cam.z
         if (size > 0) { dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size) }
         const v = this.variants[d[o + 7]]
-        const cy = d[o + 1] + v.centerY * d[o + 5] - cam.y
-        const dist = Math.hypot(dx, cy, dz)
-        if (dist > reach + v.radius) continue
-        if (frustum) {
-          this.sphere.center.set(cam.x + dx, cam.y + cy, cam.z + dz)
-          this.sphere.radius = v.radius * Math.max(d[o + 4], d[o + 5])
+        // The material and billboard dissolve by distance to the trunk root.
+        // Only culling and shadows need the scaled crown's centre and radius.
+        const dist = Math.hypot(dx, d[o + 1] - cam.y, dz)
+        if (dist > reach) continue
+        const radius = v.radius * Math.max(d[o + 4], d[o + 5])
+        if (frustum && !(view.shadows && dist < radius + 12)) {
+          this.sphere.center.set(cam.x + dx, d[o + 1] + v.centerY * d[o + 5], cam.z + dz)
+          this.sphere.radius = radius
           if (!frustum.intersectsSphere(this.sphere)) continue
         }
         this.dist[i] = dist
@@ -357,7 +359,8 @@ export class ConiferForest {
       const variant = d[o + 7], dist = this.dist[i]
       // The shader fades shadows by fragment distance, so a tree whose centre is past the
       // reach still casts from its near side until all of it is past.
-      const shadow = view.shadows && dist - this.variants[variant].radius * Math.max(d[o + 4], d[o + 5]) < shadowReach
+      const v = this.variants[variant]
+      const shadow = view.shadows && dist - v.radius * Math.max(d[o + 4], d[o + 5]) - v.centerY * d[o + 5] < shadowReach
       const mesh = shadow ? this.midShadow[variant] : this.mid[variant]
       if (shadow) stats.midShadow++; else stats.mid++
       let list = this.wanted.get(mesh)

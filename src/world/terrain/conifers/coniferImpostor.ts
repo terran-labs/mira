@@ -268,7 +268,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     })
     const center = base.add(vec3(0, centerY.mul(height), 0))
     const toCam = cameraPosition.sub(center).toVar()
-    const dist = length(toCam)
+    const dist = length(cameraPosition.sub(base))
     // View direction in the tree's unit frame: undo its yaw and its stretch.
     const c = cos(yaw), s = sin(yaw)
     const local = vec3(c.mul(toCam.x).sub(s.mul(toCam.z)), toCam.y, s.mul(toCam.x).add(c.mul(toCam.z)))
@@ -308,14 +308,18 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       uvC!.assign(frameUV(cellC))
       weights.assign(vec3(wA, wB, wC))
     } else {
-      // Two views: drop the lightest of the three and share its weight out between the others.
+      // Fade out the runner-up where the two lesser views trade places.
+      // A hard swap there used to replace up to half the crown at once.
       const dropA = wA.lessThan(wB).and(wA.lessThan(wC)), dropB = wB.lessThanEqual(wA).and(wB.lessThan(wC))
       const first = dropA.select(cellB, cellA), second = dropA.or(dropB).select(cellC, cellB)
       const w1 = dropA.select(wB, wA), w2 = dropA.or(dropB).select(wC, wB)
-      const total = w1.add(w2).max(1e-4)
+      const dropped = dropA.select(wA, dropB.select(wB, wC))
+      const firstWeight = w1.sub(dropped).max(1e-5)
+      const secondWeight = w2.sub(dropped).max(1e-5)
+      const total = firstWeight.add(secondWeight)
       uvA.assign(frameUV(first))
       uvB.assign(frameUV(second))
-      weights.assign(vec2(w1.div(total), w2.div(total)))
+      weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
     }
     // Visible share: rises over the hand-over band from the mesh reach (the meshes fade out over the
     // same band) and falls over the far band before the draw distance, both through the screen-door

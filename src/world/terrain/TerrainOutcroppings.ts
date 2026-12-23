@@ -10,7 +10,7 @@
  *     frustum compaction (`mesh.count = visibleCount`), keeping strictly <= 4 draw calls,
  *     1 mobile WebGPU pipeline (`leanFog = 'fx'`, uniform shadow flags), and bounded
  *     triangles even with 150-180 planet-wide outcroppings.
- *   - Streamed Rapier cylinder colliders strictly for ground-level `solid` outcroppings
+ *   - Streamed Rapier triangle mesh colliders strictly for ground-level `solid` outcroppings
  *     and bot/Daydream obstacle entries (`obstacles()` -> `SolidObstacleGrid`).
  */
 import * as THREE from 'three/webgpu'
@@ -108,15 +108,27 @@ interface SolidOutcropSpec {
   x: number
   y: number
   z: number
-  halfH: number
-  radius: number
-  halfX: number
-  halfZ: number
-  yaw: number
-  cuboid: boolean
+  item: TerrainOutcropping
+  geometry: THREE.BufferGeometry
   collider: RAPIER.Collider | null
   wx: number
   wz: number
+}
+
+/** Scale the actual drawn triangles in local space. Rotation and wrap translation
+ * belong to the rigid transform, so crossing a world seam never rebuilds the mesh. */
+export function rockTrimesh(geometry: THREE.BufferGeometry, scale: { sx: number; sy: number; sz: number }): RAPIER.ColliderDesc {
+  const p = geometry.getAttribute('position')
+  const vertices = new Float32Array(p.count * 3)
+  for (let i = 0; i < p.count; i++) {
+    vertices[i * 3] = p.getX(i) * scale.sx
+    vertices[i * 3 + 1] = p.getY(i) * scale.sy
+    vertices[i * 3 + 2] = p.getZ(i) * scale.sz
+  }
+  const indices = geometry.index
+    ? new Uint32Array(geometry.index.array)
+    : Uint32Array.from({ length: p.count }, (_, i) => i)
+  return RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
 }
 
 interface RecipeAssets {
@@ -124,11 +136,19 @@ interface RecipeAssets {
   matBundle: OutcropMaterialBundle
 }
 
+interface MobilePick {
+  index: number
+  batch: ArchetypeBatch
+  distance: number
+  selected: boolean
+}
+
 interface ArchetypeBatch {
   archetype: OutcropArchetype
   mesh: THREE.InstancedMesh
   items: TerrainOutcropping[]
   triPerInst: number
+  picks: MobilePick[]
 }
 
 export class TerrainOutcroppings implements System {
@@ -138,6 +158,7 @@ export class TerrainOutcroppings implements System {
   private readonly stopHeroReady: () => void
   private activeRecipe: OutcropRecipe | null = null
   private batches: ArchetypeBatch[] = []
+  private readonly candidates: MobilePick[] = []
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -257,7 +278,7 @@ export class TerrainOutcroppings implements System {
       const it = items[i]
       buckets[it.archetype].push(it)
       if (it.solid) {
-        this.addSolidCollider(it)
+        this.addSolidCollider(it, geometries[it.archetype])
         const obsRadius = it.archetype <= 1
           ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
           : it.radius * 0.88 + 0.6
@@ -282,12 +303,18 @@ export class TerrainOutcroppings implements System {
       }
       mesh.count = list.length
       mesh.instanceMatrix.needsUpdate = true
-      mesh.computeBoundingSphere()
+      // Compaction moves instances across the planet seam. The original aggregate
+      // sphere is stale there. update() already culls each wrapped placement.
+      mesh.frustumCulled = false
       freezeMatrix(mesh)
       this.group.add(mesh)
       const triPerInst = Math.round((geo.index ? geo.index.count : geo.getAttribute('position').count) / 3)
       totalTris += triPerInst * list.length
-      this.batches.push({ archetype: arch as OutcropArchetype, mesh, items: list, triPerInst })
+      const batch: ArchetypeBatch = { archetype: arch as OutcropArchetype, mesh, items: list, triPerInst, picks: [] }
+      this.batches.push(batch)
+      for (let index = 0; index < list.length; index++) {
+        batch.picks.push({ index, batch, distance: 0, selected: false })
+      }
     }
 
     const byArchetype: [number, number, number, number] = [
@@ -354,13 +381,18 @@ export class TerrainOutcroppings implements System {
         }
         nextMesh.count = batch.items.length
         nextMesh.instanceMatrix.needsUpdate = true
-        nextMesh.computeBoundingSphere()
+        nextMesh.frustumCulled = false
         freezeMatrix(nextMesh)
         this.group.remove(oldMesh)
         oldMesh.dispose()
         this.group.add(nextMesh)
         batch.mesh = nextMesh
         batch.triPerInst = nextTris
+        for (const s of this.solidSpecs) {
+          if (s.item.archetype !== batch.archetype) continue
+          s.geometry = nextGeo
+          if (s.collider) s.collider.setShape(rockTrimesh(nextGeo, s.item).shape)
+        }
       }
       totalTris += batch.triPerInst * batch.items.length
     }
@@ -382,22 +414,16 @@ export class TerrainOutcroppings implements System {
   }
 
   private makeColliderDesc(s: SolidOutcropSpec, tx: number, tz: number): RAPIER.ColliderDesc {
-    const desc = s.cuboid
-      ? RAPIER.ColliderDesc.cuboid(s.halfX, s.halfH, s.halfZ)
-        .setRotation({ x: 0, y: Math.sin(s.yaw * 0.5), z: 0, w: Math.cos(s.yaw * 0.5) })
-      : RAPIER.ColliderDesc.cylinder(s.halfH, s.radius)
-    return desc.setTranslation(tx, s.y, tz).setFriction(0.85).setRestitution(0.12)
+    const it = s.item
+    this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
+    return rockTrimesh(s.geometry, it)
+      .setRotation(this.quatScratch.setFromEuler(this.eulerScratch))
+      .setTranslation(tx, it.y, tz).setFriction(0.85).setRestitution(0.12)
   }
 
-  private addSolidCollider(it: TerrainOutcropping): void {
-    const cuboid = it.archetype <= 1
-    const r = Math.max(1.5, Math.min(it.sx, it.sz) * 0.78)
-    const halfX = Math.max(2.0, it.sx * 0.84)
-    const halfZ = Math.max(2.0, it.sz * 0.34)
-    const halfH = Math.max(1.5, it.sy * 0.56)
-    const cy = it.y + it.sy * 0.24
+  private addSolidCollider(it: TerrainOutcropping, geometry: THREE.BufferGeometry): void {
     const spec: SolidOutcropSpec = {
-      x: it.x, y: cy, z: it.z, halfH, radius: r, halfX, halfZ, yaw: it.yaw, cuboid,
+      x: it.x, y: it.y, z: it.z, item: it, geometry,
       collider: null, wx: NaN, wz: NaN,
     }
     if (this.streamColliders) {
@@ -575,6 +601,7 @@ export class TerrainOutcroppings implements System {
     const mobile = resolvedQualityProfile() === 'mobile'
     const maxDist = mobile ? Math.min(this.drawDistance, 1120) : this.drawDistance
     const pad = 26
+    this.candidates.length = 0
 
     let totalVis = 0
     let totalVisTris = 0
@@ -586,11 +613,9 @@ export class TerrainOutcroppings implements System {
       const mesh = batch.mesh
       const items = batch.items
       const keepCloseShadows = mesh.castShadow
-      const triPerInst = batch.triPerInst
       let vis = 0
 
       for (let i = 0; i < items.length; i++) {
-        if (mobile && totalVisTris + (vis + 1) * triPerInst > MOBILE_VISIBLE_TRI_BUDGET) break
         const it = items[i]
         const wx = nearestImage(it.x, camX, size)
         const wz = nearestImage(it.z, camZ, size)
@@ -615,10 +640,40 @@ export class TerrainOutcroppings implements System {
           if (!this.frustum.intersectsBox(this.box)) continue
         }
 
-        this.writeInstanceMatrix(mesh, vis++, it, wx, wz)
+        if (mobile) {
+          // Spend the shared budget by distance to the rock, across all four
+          // archetypes. Give the last frame's picks a small lead in a tie.
+          const pick = batch.picks[i]
+          pick.distance = Math.sqrt(d2) - it.radius - (pick.selected ? CULL_MOVE_STEP : 0)
+          this.candidates.push(pick)
+        } else {
+          this.writeInstanceMatrix(mesh, vis++, it, wx, wz)
+        }
       }
-
       mesh.count = vis
+    }
+
+    if (mobile) {
+      let remaining = MOBILE_VISIBLE_TRI_BUDGET
+      this.candidates.sort((a, b) => a.distance - b.distance)
+      for (const batch of this.batches) for (const pick of batch.picks) pick.selected = false
+      for (const pick of this.candidates) {
+        const cost = pick.batch.triPerInst
+        if (cost > remaining) continue
+        pick.selected = true
+        remaining -= cost
+      }
+    }
+
+    for (const batch of this.batches) {
+      const mesh = batch.mesh
+      // Preserve planting order in the buffer as the distance ranking changes.
+      if (mobile) for (const pick of batch.picks) {
+        if (!pick.selected) continue
+        const it = batch.items[pick.index]
+        this.writeInstanceMatrix(mesh, mesh.count++, it, nearestImage(it.x, camX, size), nearestImage(it.z, camZ, size))
+      }
+      const vis = mesh.count
       mesh.visible = vis > 0
       if (vis > 0) {
         mesh.instanceMatrix.needsUpdate = true
@@ -626,7 +681,7 @@ export class TerrainOutcroppings implements System {
       }
       visByArch[batch.archetype] = vis
       totalVis += vis
-      totalVisTris += vis * triPerInst
+      totalVisTris += vis * batch.triPerInst
     }
 
     this.stats.visible = totalVis
@@ -668,6 +723,7 @@ export class TerrainOutcroppings implements System {
       this.batches[i].mesh.dispose()
     }
     this.batches = []
+    this.candidates.length = 0
     this.activeRecipe = null
     this.lastActive = false
     this.cullDirty = true

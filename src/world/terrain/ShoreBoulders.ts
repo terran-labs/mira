@@ -276,6 +276,7 @@ export function createShoreBoulderMaterial(): THREE.MeshStandardNodeMaterial {
 interface Lods { fine: THREE.InstancedMesh; coarse: THREE.InstancedMesh; ranks: Float32Array }
 
 interface Block {
+  solid: boolean
   group: THREE.Group
   /** One entry per boulder form present in the block (used for fine and coarse LODs). */
   boulders: Lods[]
@@ -326,9 +327,9 @@ export class ShoreBoulders {
     this.material = createShoreBoulderMaterial()
   }
 
-  /** A form's coarse boulder shape, for the convex colliders of solid stones. */
+  /** Use the same sculpted surface for wheel contact as the close view. */
   colliderShape(form: ShoreForm = 0): THREE.BufferGeometry {
-    return this.boulderGeometries[form].coarse
+    return this.boulderGeometries[form].fine
   }
 
   setDrawDistance(far: number): void {
@@ -355,7 +356,7 @@ export class ShoreBoulders {
       const cx = (bx + 0.5) * SHORE_BLOCK, cz = (bz + 0.5) * SHORE_BLOCK
       const group = new THREE.Group()
       group.position.set(cx, 0, cz)
-      const block: Block = { group, boulders: [], x: cx, z: cz, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+      const block: Block = { group, solid: boulders.some(list => list.some(s => s.solid)), boulders: [], x: cx, z: cz, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
       const build = (unsorted: ShoreBoulder[], fineGeometry: THREE.BufferGeometry, coarseGeometry: THREE.BufferGeometry, shadows: boolean): Lods => {
         // Ascending rank, so the stones a level draws are always the first `count` instances.
         const list = [...unsorted].sort((a, b) => a.rank - b.rank)
@@ -484,11 +485,17 @@ export class ShoreBoulders {
       const ex = Math.max(dx + b.minX, -dx - b.maxX, 0)
       const ez = Math.max(dz + b.minZ, -dz - b.maxZ, 0)
       const d2 = ex * ex + ez * ez
-      const boulderFine = d2 < near * near
-      const boulderCoarse = !boulderFine && d2 < Math.min(this.farSq, shoreBoulderMid(near) ** 2)
+      // A few centimetres of camera bob must not change a whole block's
+      // silhouette and shadow casters back and forth. Keep the existing far cap.
+      const lod = b.boulders[0]
+      // Keep solid stones on the collision surface even at the lowest preset.
+      const fineReach = Math.max(b.solid ? 12 : 0, near) + (!levelChanged && lod?.fine.visible ? 3 : 0)
+      const midReach = shoreBoulderMid(near) + (!levelChanged && lod?.coarse.visible ? 4 : 0)
+      const boulderFine = d2 < fineReach ** 2
+      const boulderCoarse = !boulderFine && d2 < Math.min(this.farSq, midReach ** 2)
       const boulderFar = !boulderFine && !boulderCoarse && d2 < this.farSq
-      const cobbleFine = d2 < SHORE_COBBLE_NEAR * SHORE_COBBLE_NEAR
-      const cobbleCoarse = !cobbleFine && d2 < SHORE_COBBLE_FAR * SHORE_COBBLE_FAR
+      const cobbleFine = d2 < (SHORE_COBBLE_NEAR + (b.cobbles?.fine.visible ? 2 : 0)) ** 2
+      const cobbleCoarse = !cobbleFine && d2 < (SHORE_COBBLE_FAR + (b.cobbles?.coarse.visible ? 3 : 0)) ** 2
       for (const l of b.boulders) {
         l.fine.visible = boulderFine
         l.coarse.visible = boulderCoarse

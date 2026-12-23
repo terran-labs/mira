@@ -20,6 +20,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
+import { rockTrimesh } from './TerrainOutcroppings'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -217,7 +218,8 @@ interface SolidRockSpec {
   qy: number
   qz: number
   qw: number
-  hull?: Float32Array
+  shape?: THREE.BufferGeometry
+  scale: MarsRock
   collider: RAPIER.Collider | null
   wx: number
   wz: number
@@ -544,7 +546,7 @@ export function createGlacialErraticMaterial(options: { shore?: boolean } = {}):
 export interface TerrainRockRecipe {
   readonly id: string
   readonly groupName: string
-  /** True when the recipe uses exact mesh bounding spheres & convex hull colliders. */
+  /** True when the recipe uses exact mesh bounding spheres & triangle mesh colliders. */
   readonly exactBounds: boolean
   readonly reactToMarsRealism: boolean
   matches(data: Pick<TerrainData, 'settings'>): boolean
@@ -789,7 +791,7 @@ export class MarsRocks implements System {
       else bucket.v1.push(r)
 
       if (r.solid) {
-        this.addSolidCollider(r, exactBounds ? coarseGeos[r.variant] : undefined)
+        this.addSolidCollider(r, exactBounds ? fineGeos[r.variant] : undefined)
         this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
         this.solidPlanted++
       }
@@ -863,39 +865,23 @@ export class MarsRocks implements System {
     const hy = Math.max(0.32, r.sy * 0.62)
     const hz = Math.max(0.35, r.sz * 0.68)
     const cy = shape ? r.y : r.y + hy * 0.72
-    let hull: Float32Array | undefined
-    if (shape) {
-      const points = shape.getAttribute('position')
-      hull = new Float32Array(points.count * 3)
-      for (let i = 0; i < points.count; i++) {
-        hull[i * 3] = points.getX(i) * r.sx
-        hull[i * 3 + 1] = points.getY(i) * r.sy
-        hull[i * 3 + 2] = points.getZ(i) * r.sz
-      }
-    }
     this.rotEuler.set(r.pitch, r.yaw, r.roll, 'YXZ')
     const q = this.rotQuat.setFromEuler(this.rotEuler)
+    const spec: SolidRockSpec = {
+      x: r.x, y: cy, z: r.z, hx, hy, hz,
+      qx: q.x, qy: q.y, qz: q.z, qw: q.w,
+      shape, scale: r, collider: null, wx: NaN, wz: NaN,
+    }
     if (this.streamColliders) {
-      this.solidSpecs.push({
-        x: r.x, y: cy, z: r.z,
-        hx, hy, hz,
-        qx: q.x, qy: q.y, qz: q.z, qw: q.w,
-        hull,
-        collider: null, wx: NaN, wz: NaN,
-      })
+      this.solidSpecs.push(spec)
       return
     }
-    const desc = ((hull && RAPIER.ColliderDesc.convexHull(hull)) ?? RAPIER.ColliderDesc.cuboid(hx, hy, hz))
-      .setTranslation(r.x, cy, r.z)
-      .setFriction(0.85)
-      .setRestitution(0.15)
-      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-    const collider = this.world.createCollider(desc)
+    const collider = this.createSpecCollider(spec, r.x, r.z)
     this.colliders.push({ collider, x: r.x, y: cy, z: r.z, wx: r.x, wz: r.z })
   }
 
   private createSpecCollider(s: SolidRockSpec, wx: number, wz: number): RAPIER.Collider {
-    const desc = ((s.hull && RAPIER.ColliderDesc.convexHull(s.hull)) ?? RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
+    const desc = (s.shape ? rockTrimesh(s.shape, s.scale) : RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
       .setTranslation(wx, s.y, wz)
       .setFriction(0.85)
       .setRestitution(0.15)
@@ -1108,7 +1094,8 @@ export class MarsRocks implements System {
         dz = Math.max(dz + bounds.minZ, -dz - bounds.maxZ, 0)
       }
       const d2 = dx * dx + dz * dz
-      const showFine = d2 < ROCK_NEAR_SQ
+      // Retain an Alpine block through small chase camera reversals at the boundary.
+      const showFine = d2 < (b.footprint && b.fine[0].visible ? (ROCK_NEAR + 4) ** 2 : ROCK_NEAR_SQ)
       const showCoarse = !showFine && d2 < farSq
       for (let k = 0; k < b.fine.length; k++) {
         if (b.fine[k].visible !== showFine) b.fine[k].visible = showFine
