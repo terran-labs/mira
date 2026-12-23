@@ -147,7 +147,19 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         ledge.assign(shelf.mul(legible).mul(smoothstep(0.05, 0.35, run)).mul(face).mul(band).mul(float(ledges))
           .mul(float(1).sub(scour.mul(0.7))).mul(smoothstep(-0.35, 0.25, float(mid))))
       })
-      const cover = max(gentleCover, ledge).toVar()
+      // Runnels (#807): where gentle snow meets a steeper face, its edge followed the face's crease and read as a
+      // paper cut-out. Snow also lies in streaks down moderately steep ground below a snowy top (spindrift and
+      // sloughs in shallow gullies), so the white spills across the crease. One noise tap stretched six times along
+      // height, only on faces the cover cannot hold, inside the band, thinned by scour. Like the ledges it is not
+      // driveable cover, so snowCover.ts (the gentle cover's CPU mirror) is unchanged.
+      const runnel = float(0).toVar()
+      const steepish = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.06), slope).mul(float(1).sub(smoothstep(0.6, 0.82, slope))).toVar()
+      If(steepish.mul(band).greaterThan(0.01), () => {
+        const n = mx_noise_float(vec3(float(p.x).mul(0.22), float(p.y).mul(0.036), float(p.z).mul(0.22)).add(vec3(1.7, 0.3, 4.1)))
+        const streak = smoothstep(0.15, 0.5, n.add(float(fine).mul(0.2)).add(float(mid).mul(0.1)))
+        runnel.assign(smoothstep(0.35, 0.55, streak.mul(steepish).mul(band).mul(float(1).sub(scour.mul(0.7)))))
+      })
+      const cover = max(max(gentleCover, ledge), runnel).toVar()
       // Ice: high, shaded, concave ground under the snow's top: cirque floors and bowls (north faces and hollows
       // reach it lower through `shifted`), nearly level, cupped by a positive cavity.
       const ice = smoothstep(float(iceLine).sub(0.04), float(iceLine).add(0.05), shifted)

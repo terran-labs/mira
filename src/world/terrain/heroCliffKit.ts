@@ -256,9 +256,11 @@ export function createHeroCliffMaterial(
         const macroMod = float(0.88).add(macro.mul(0.24))
         const lit = pbr.colour
           .mul(macroMod)
-          .mul(mix(vec3(0.72, 0.79, 0.92), vec3(1.13, 1.09, 1.02), warmCoolMix))
+          // #807: warm Sierra granite; the old (0.72, 0.79, 0.92) recess tint read teal.
+          .mul(mix(vec3(0.84, 0.86, 0.9), vec3(1.12, 1.08, 1.0), warmCoolMix))
           .mul(float(1).sub(drainage.mul(0.36)))
-        const surface = mix(lit, color(0x586644), lichen.mul(0.75))
+        // Dark crustose lichen with sparse chartreuse, not a green wash on every ledge.
+        const surface = mix(lit, mix(color(0x3a3d30), color(0x6f7440), mid), lichen.mul(0.6))
 
         const nNorm = normalWorld.normalize()
         const delta = pbr.normalDelta

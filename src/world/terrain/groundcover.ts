@@ -56,6 +56,9 @@ import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
+import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
+import { shaderNoise3, zoneSnowCover } from './snowCover'
+import { cachedCavity, sampleCavity } from './cavity'
 import { alpineRevision } from './settings'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { alpineCanopyLine } from './alpineCanopy'
@@ -229,8 +232,13 @@ export interface ZoneFloor {
  * every layer's cells share a few lattice samples instead of each sampling the slope ring. Wind
  * and scour follow elevationZones.ts (ZONE_WIND, sierraZoneSite) as the ground colour does.
  */
-export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: number) => number): (x: number, z: number, out: ZoneFloor) => void {
+export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: number) => number, snowF16 = false): (x: number, z: number, out: ZoneFloor) => void {
   const top = zoneTop(data)
+  const cavityField = cachedCavity(data)
+  // The zoned snow as the ground draws it (#807): the bands above are fixed, but the drawn line wanders down north
+  // faces, hollows and lee drifts, where grass and flowers stood on snow. Read once per lattice point.
+  const snowLine = zoneSnowLine.value, snowSoft = zoneSnowSoftness.value, snowAspect = zoneSnowAspect.value
+  const snowHold = zoneSnowHold.value, snowScour = zoneWindScour.value, snowOn = zoneSnowOn.value > 0.5
   const maskSeed = subSeed(data.seed, 71)
   const cells = Math.max(1, Math.round(data.size / 8))
   const spacing = data.size / cells, half = data.size * 0.5
@@ -246,12 +254,20 @@ export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: numbe
       const gx = (heightAt(x + d, z) - heightAt(x - d, z)) / (2 * d), gz = (heightAt(x, z + d) - heightAt(x, z - d)) / (2 * d)
       const len = Math.sqrt(gx * gx + gz * gz + 1), nx = -gx / len, nz = -gz / len
       const facing = nx * ZONE_WIND[0] + nz * ZONE_WIND[1]
+      let snowFree = 1
+      if (snowOn && top > 1 && y / top > snowLine - snowAspect - 0.08 - snowSoft * 2) {
+        const cav = sampleCavity(cavityField, data.size, data.cell, x, z)
+        const snow = zoneSnowCover(x, y, z, nx, 1 / len, nz, top, cav,
+          shaderNoise3(x * 0.012, y * 0.012, z * 0.012, snowF16), shaderNoise3(x * 0.09, y * 0.09, z * 0.09, snowF16),
+          shaderNoise3(x * 0.7, y * 0.7, z * 0.7, snowF16), snowLine, snowSoft, snowAspect, snowHold, snowScour)
+        snowFree = 1 - smoothstep(0.2, 0.5, snow)
+      }
       let ring = 0
       for (let k = 0; k < 8; k++) ring += heightAt(x + Math.cos(k * Math.PI / 4) * 14, z + Math.sin(k * Math.PI / 4) * 14)
       const crest = smoothstep(0.6, 1.6, y - ring / 8)
       const exposed = 1 - smoothstep(0.05, 0.15, site.shelter)
       const scour = exposed * Math.max(smoothstep(0.03, 0.09, site.slope) * smoothstep(0.05, 0.3, -facing), crest)
-      v = new Float32Array([zoneCoverShare(site), zoneTundraShare(site), scour, Math.max(smoothstep(0.05, 0.3, facing), site.shelter)])
+      v = new Float32Array([zoneCoverShare(site) * snowFree, zoneTundraShare(site) * snowFree, scour, Math.max(smoothstep(0.05, 0.3, facing), site.shelter)])
       if (cache.size >= 16384) cache.clear()
       cache.set(key, v)
     }
@@ -2686,6 +2702,11 @@ const shadeStrength = uniform(1).setGroup(renderGroup).onRenderUpdate(({ rendere
 // ---------------------------------------------------------------------------------------
 
 export class GroundCover implements System {
+  /**
+   * Whether the ground draws its snow with the f16 simplex noise (WebGPU with shader-f16) or MaterialX
+   * Perlin, so the cover's snow mask reads the same field the ground draws (#807). Set by ProceduralTerrain.
+   */
+  snowF16: () => boolean = () => false
   private readonly group = new THREE.Group()
   private layers: Layer[] = []
   private material: THREE.MeshStandardNodeMaterial[] = []
@@ -3338,7 +3359,7 @@ export class GroundCover implements System {
       : null
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
-    const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound) : null
+    const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound, this.snowF16()) : null
     const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0 }
     const sierraCover = { grass: 0, scrub: 0, sprigs: 0 }
     // Undergrowth drifts (#762): runs some fifteen to thirty metres long with open gaps between,

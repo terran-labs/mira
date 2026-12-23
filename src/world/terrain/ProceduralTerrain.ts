@@ -647,6 +647,11 @@ export class ProceduralTerrain implements Terrain {
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
     ), 'Ground cover')
+    // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
+    this.cover.snowF16 = () => {
+      const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
+      return shaderF16Enabled.value && r?.backend?.isWebGPUBackend !== false && typeof r?.hasFeature === 'function' && r.hasFeature('shader-f16') === true
+    }
     this.clip?.look.setCoverShade(this.look.coverShade)
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []

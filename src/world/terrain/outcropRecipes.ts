@@ -53,6 +53,7 @@ import {
   type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
@@ -509,13 +510,9 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
   const grounded = mix(dryRock, color(0x36362c), footSoil).mul(aoFactor)
     .mul(mix(vec3(1), vec3(0.82, 0.89, 1.04), chimneyShadow.mul(0.42)))
 
-  const lee = nW.x.mul(0.49).sub(nW.z.mul(0.87))
-  const drift = p.y.sub(snowLine).div(max(float(120), zoneTopU))
-    .add(lee.mul(0.035))
-    .add(macro.sub(0.5).mul(0.12))
-    .add(mid.sub(0.5).mul(0.05))
-  const snowMask = nodeSmoothstep(-0.045, 0.045, drift).mul(nodeSmoothstep(0.60, 0.86, ny))
-  const snowTone = mix(color(0xc5cdd4), color(0xf5f3ea), macro)
+  // Snow cutting across the facets, caught in upward crevices, granular close up (#807, alpineRockSnow.ts).
+  const snowMask = rockSnowCover(p, nW, outcropAo, snowLine, zoneTopU, distance).toVar()
+  const snowTone = rockSnowColour(p, outcropAo, distance).mul(float(0.94).add(macro.mul(0.06)))
   const surface = mix(grounded, snowTone, snowMask)
 
   const procColor = skipInNormalsPrePass(surface, vec3(0.5))
@@ -552,10 +549,12 @@ export function createOutcropMaterial(): OutcropMaterialBundle {
         const macroMod = float(0.86).add(macro.mul(0.28))
         const pbrEnhanced = pbr.colour
           .mul(macroMod)
-          .mul(mix(vec3(0.72, 0.79, 0.92), vec3(1.13, 1.09, 1.02), warmCoolMix))
+          // #807: the old (0.72, 0.79, 0.92) chimney tint stacked on toGranite's cool cast and read teal.
+          .mul(mix(vec3(0.84, 0.86, 0.9), vec3(1.12, 1.08, 1.0), warmCoolMix))
           .mul(float(1).sub(drainage.mul(0.38)))
           .add(vec3(0.075, 0.070, 0.060).mul(outcropEdge).mul(outcropAo))
-        const pbrShelf = mix(pbrEnhanced, color(0x586644), lichen.mul(0.75))
+        // Sierra crustose lichen is mostly dark olive-black with sparse chartreuse, not a green wash.
+        const pbrShelf = mix(pbrEnhanced, mix(color(0x3a3d30), color(0x6f7440), mid), lichen.mul(0.6))
 
         const nNorm = normalWorld.normalize()
         const delta = pbr.normalDelta
