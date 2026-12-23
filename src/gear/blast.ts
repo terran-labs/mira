@@ -102,8 +102,9 @@ export class Blast {
       const id = ids[i]
       if (!this.hooks.owns(id)) continue
       const body = this.hooks.bodyOf(id)
-      if (!body) continue
+      if (!body || (typeof body.isValid === 'function' && !body.isValid())) continue
       const p = body.translation()
+      if (!Number.isFinite(p.x + p.y + p.z)) continue
       const oy = p.y - at.y
       if (oy >= radius || oy <= -radius) continue
       let ox = p.x - at.x
@@ -117,6 +118,8 @@ export class Blast {
       const f = 1 - dSq * invRadiusSq
       const pushMag = Math.min(BLAST_MAX, pushMax * f * f)
       if (!(pushMag > 0)) continue
+      const rawMass = body.mass()
+      if (!Number.isFinite(rawMass) || !(rawMass > 0)) continue
       const k = this.allow(id, pushMag)
       if (!(k > 0)) continue
       let nx = 0, ny = 1, nz = 0
@@ -129,10 +132,12 @@ export class Blast {
         if (nSq > 1e-12) { const invN = 1 / Math.sqrt(nSq); nx *= invN; ny *= invN; nz *= invN } else { nx = 0; ny = 1; nz = 0 }
         arm = d > ARM ? ARM * invD : 1
       }
-      const m = body.mass() * k * pushMag
+      const m = rawMass * k * pushMag
+      if (!Number.isFinite(m)) continue
       // Applied a little toward the blast from the centre of mass, so the lift turns the body.
       _impulse.x = nx * m; _impulse.y = ny * m; _impulse.z = nz * m
       _point.x = p.x - ox * arm; _point.y = p.y - oy * arm; _point.z = p.z - oz * arm
+      if (!Number.isFinite(_impulse.x + _impulse.y + _impulse.z + _point.x + _point.y + _point.z)) continue
       body.applyImpulseAtPoint(_impulse, _point, true)
       // And a turn of its own, top away from the blast, so even a vehicle that holds itself
       // level (the hovercraft) tumbles, whatever the lift is set to.
@@ -144,8 +149,13 @@ export class Blast {
       }
       const turn = pushMag * k * SPIN
       const w = body.angvel()
-      _angvel.x = w.x + ax * turn; _angvel.y = w.y; _angvel.z = w.z + az * turn
-      body.setAngvel(_angvel, true)
+      const wx = Number.isFinite(w.x) ? w.x : 0
+      const wy = Number.isFinite(w.y) ? w.y : 0
+      const wz = Number.isFinite(w.z) ? w.z : 0
+      _angvel.x = wx + ax * turn; _angvel.y = wy; _angvel.z = wz + az * turn
+      if (Number.isFinite(_angvel.x + _angvel.y + _angvel.z)) {
+        body.setAngvel(_angvel, true)
+      }
       this.stats.pushed++
     }
   }

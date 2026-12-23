@@ -685,13 +685,23 @@ export abstract class Vehicle implements System {
   protected localSafety(): { t: { x: number; y: number; z: number }; r: { x: number; y: number; z: number; w: number }; v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
     const b = this.body
     let t = b.translation()
+    if (!Number.isFinite(t.x + t.y + t.z)) {
+      const s = this.terrain.spawnPoint(this.spawnSlot)
+      this.teleport(s.position, s.heading)
+      reportRescue('nonfinite')
+      return null
+    }
     if (t.y < -300) {
       const v = b.linvel()
-      const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1
+      const vx = Number.isFinite(v.x) ? v.x : 0
+      const vy = Number.isFinite(v.y) ? v.y : 0
+      const vz = Number.isFinite(v.z) ? v.z : 0
+      const lenSq = vx * vx + vy * vy + vz * vz
+      const len = Number.isFinite(lenSq) && lenSq > 1e-12 ? Math.sqrt(lenSq) : 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
       const fv = this.forceScratch
-      fv.x = v.x / len; fv.y = v.y / len; fv.z = v.z / len
+      fv.x = vx / len; fv.y = vy / len; fv.z = vz / len
       b.setLinvel(fv, true)
       reportRescue('fell')
       return null
@@ -717,7 +727,13 @@ export abstract class Vehicle implements System {
     }
     let v = b.linvel()
     let speedSq = v.x * v.x + v.y * v.y + v.z * v.z
-    if (speedSq > 250000) {
+    if (!Number.isFinite(speedSq)) {
+      const sv = this.safetyOut.v
+      sv.x = 0; sv.y = 0; sv.z = 0
+      b.setLinvel(sv, true)
+      v = sv
+      speedSq = 0
+    } else if (speedSq > 250000) {
       const sv = this.safetyOut.v
       sv.x = v.x * 0.5; sv.y = v.y * 0.5; sv.z = v.z * 0.5
       b.setLinvel(sv, true)
@@ -856,10 +872,12 @@ export abstract class Vehicle implements System {
     const g = Math.max(2.5, Math.min(25, rawG))
     const gScale = Math.sqrt(g / 9.81)
     const tiltShare = Math.max(0.25, Math.min(1, (1 - upY) * 0.5))
+    const safeVy = Number.isFinite(v.y) ? v.y : 0
+    const safeWy = Number.isFinite(w.y) ? w.y : 0
     const targetUpSpeed = (4.2 + 1.5 * tiltShare) * gScale
-    const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, v.y))
+    const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, safeVy))
     const mass = b.mass()
-    if (mass > 0 && Number.isFinite(mass)) {
+    if (mass > 0 && Number.isFinite(mass) && Number.isFinite(t.x + t.y + t.z)) {
       // Pop off the ground with a gentle upward physics impulse (blast.ts pattern, never teleporting).
       FLIP_IMPULSE.x = 0
       FLIP_IMPULSE.y = mass * deltaUp
@@ -878,9 +896,11 @@ export abstract class Vehicle implements System {
     const effTime = damp > 1e-3 ? (1 - Math.exp(-damp * spinWindow)) / damp : spinWindow
     const omega = Math.max(1.3, Math.min(4.2, (tilt * 0.88) / Math.max(0.25, effTime)))
     FLIP_ANGVEL.x = ax * omega
-    FLIP_ANGVEL.y = w.y * 0.35
+    FLIP_ANGVEL.y = safeWy * 0.35
     FLIP_ANGVEL.z = az * omega
-    b.setAngvel(FLIP_ANGVEL, true)
+    if (Number.isFinite(FLIP_ANGVEL.x + FLIP_ANGVEL.y + FLIP_ANGVEL.z)) {
+      b.setAngvel(FLIP_ANGVEL, true)
+    }
   }
 
   /** Slower than this, in metres per second, a vehicle may be flipped upright on request. */
@@ -979,6 +999,7 @@ export abstract class Vehicle implements System {
   private guardGround(to: { x: number; y: number; z: number }, kinematic: boolean): boolean {
     const b = this.body
     if (!Vehicle.groundGuard || kinematic) return false
+    if (!Number.isFinite(to.x + to.y + to.z)) return false
     const from = this.currPos, terrain = this.terrain
     // The ground is the one under where the step began (#705): in a tunnel, its floor; on a hill,
     // the hill. A step that sinks into the hill is caught whatever lies under it.

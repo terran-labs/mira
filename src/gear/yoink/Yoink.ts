@@ -565,8 +565,9 @@ export class Yoink implements System {
   /** Vector from `from` to vehicle `id`, the short way round the wrap. */
   private offset(from: THREE.Vector3, id: number, size = this.hooks.wrapSize()): THREE.Vector3 | null {
     const v = this.hooks.vehicleOf(id)
-    if (!v) return null
+    if (!v || (typeof v.body.isValid === 'function' && !v.body.isValid())) return null
     const p = v.body.translation()
+    if (!Number.isFinite(p.x + p.y + p.z)) return null
     return size > 0
       ? this.offsetScratch.set(wrapDelta(from.x, p.x, size), p.y - from.y, wrapDelta(from.z, p.z, size))
       : this.offsetScratch.set(p.x - from.x, p.y - from.y, p.z - from.z)
@@ -622,9 +623,13 @@ export class Yoink implements System {
       body.setLinvel(this.impulseScratch, true)
       return
     }
-    const m = body.mass() * k
+    const rawMass = body.mass()
+    if (!Number.isFinite(rawMass) || !(rawMass > 0)) return
+    const m = rawMass * k
     this.impulseScratch.x = v[0] * m; this.impulseScratch.y = v[1] * m; this.impulseScratch.z = v[2] * m
-    body.applyImpulse(this.impulseScratch, true)
+    if (Number.isFinite(this.impulseScratch.x + this.impulseScratch.y + this.impulseScratch.z)) {
+      body.applyImpulse(this.impulseScratch, true)
+    }
   }
 
   private grab(holder: number, to: number): void {
@@ -756,8 +761,10 @@ export class Yoink implements System {
       return
     }
     if (!this.hooks.owns(to)) return
+    if (typeof holder.body.isValid === 'function' && !holder.body.isValid()) return
     if (typeof load.body.isValid === 'function' && !load.body.isValid()) return
     if (typeof load.body.isKinematic === 'function' && load.body.isKinematic()) return
+    if (!Number.isFinite(dt) || !(dt > 0)) return
     // Our own clock, beside the room's: a carry made by someone else ends after the time
     // limit plus a second, at 30 s whatever the limit, and as soon as we stop hearing from
     // the holder.
@@ -773,6 +780,7 @@ export class Yoink implements System {
     const target = this.carryPos, tv = this.carryVel
     const lp = load.body.translation()
     const lv = load.body.linvel()
+    if (!Number.isFinite(lp.x + lp.y + lp.z + lv.x + lv.y + lv.z)) return
     // The carry point, brought to the load's image of the wrapping world.
     const size = this.hooks.wrapSize()
     if (size > 0) { target[0] = lp.x + wrapDelta(lp.x, target[0], size); target[2] = lp.z + wrapDelta(lp.z, target[2], size) }
@@ -781,12 +789,19 @@ export class Yoink implements System {
     this.holdOpts.maxAccel = yoinkGrip.value * EARTH_G
     this.holdOpts.gravity = Math.abs(this.game.world.gravity.y)
     const a = holdAccel(this.loadPos, this.loadVel, target, tv, this.holdOpts)
-    const mdt = load.body.mass() * dt
-    this.impulseScratch.x = a[0] * mdt; this.impulseScratch.y = a[1] * mdt; this.impulseScratch.z = a[2] * mdt
-    load.body.applyImpulse(this.impulseScratch, true)
+    const rawMass = load.body.mass()
+    if (Number.isFinite(rawMass) && rawMass > 0) {
+      const mdt = rawMass * dt
+      this.impulseScratch.x = a[0] * mdt; this.impulseScratch.y = a[1] * mdt; this.impulseScratch.z = a[2] * mdt
+      if (Number.isFinite(this.impulseScratch.x + this.impulseScratch.y + this.impulseScratch.z)) {
+        load.body.applyImpulse(this.impulseScratch, true)
+      }
+    }
     const w = load.body.angvel()
     const k = Math.max(0, 1 - SPIN_DAMP * dt)
-    this.angvelScratch.x = w.x * k; this.angvelScratch.y = w.y * k; this.angvelScratch.z = w.z * k
+    this.angvelScratch.x = (Number.isFinite(w.x) ? w.x : 0) * k
+    this.angvelScratch.y = (Number.isFinite(w.y) ? w.y : 0) * k
+    this.angvelScratch.z = (Number.isFinite(w.z) ? w.z : 0) * k
     load.body.setAngvel(this.angvelScratch, true)
   }
 

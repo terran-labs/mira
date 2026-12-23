@@ -1228,10 +1228,11 @@ export class Bungee implements System {
 
     const dir = this.pullDir.subVectors(e.b, e.a)
     const lengthSq = dir.lengthSq()
-    if (lengthSq < 1e-8) return
+    if (!Number.isFinite(lengthSq) || lengthSq < 1e-8) return
     const length = Math.sqrt(lengthSq)
     dir.multiplyScalar(1 / length)
     const rate = dir.x * (e.vb.x - e.va.x) + dir.y * (e.vb.y - e.va.y) + dir.z * (e.vb.z - e.va.z)
+    if (!Number.isFinite(rate)) return
     const mu = reducedMass(e.ma, e.mb)
     // A short cord (issue 530) is damped past critical and pulls more gently: no bounce against the anchor.
     const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, c.mover ? this.sharkTuning() : this.tuning(), this.shortScratch))
@@ -1247,22 +1248,31 @@ export class Bungee implements System {
     // Drawing only: the beads run the way the lighter end is dragged, toward the heavier
     // end. A ground anchor is the heaviest of all, so they run to it. Slack charging cords flow from target to owner.
     c.flow = this.keepSlack && c.to !== null ? -1 : (e.ma <= e.mb ? 1 : -1)
-    if (f <= 0) return
+    if (!Number.isFinite(f) || f <= 0 || !Number.isFinite(dt) || !(dt > 0)) return
     const j = f * dt
-    if (ownsA) {
+    if (!Number.isFinite(j) || j <= 0) return
+    if (ownsA && (typeof owner.body.isValid !== 'function' || owner.body.isValid())) {
       this.impulseScratch.x = dir.x * j; this.impulseScratch.y = dir.y * j; this.impulseScratch.z = dir.z * j
-      // A winch on the bumper (static/flora or vehicle ahead #657), rear hitch receiver (vehicle
-      // behind), or outer Zorb sphere surface (#515): on the Zorb shell, acting at e.a applies the
-      // physical pull at the outer shell (whose line of action through the ball centre also gives
-      // natural keel pendulum feel).
-      if (jetTow) owner.body.applyImpulse(this.impulseScratch, true)
-      else if (owner.zorbed) owner.body.applyImpulseAtPoint(this.impulseScratch, e.a, true)
-      else owner.body.applyImpulseAtPoint(this.impulseScratch, pullPoint(bodyCom(owner.body, this.pullCom), this.ownerEnd(owner, this.pullNose, c.to !== null, undefined, c.fromEnd), NOSE_LEVER, this.pullAt), true)
+      if (Number.isFinite(this.impulseScratch.x + this.impulseScratch.y + this.impulseScratch.z)) {
+        // A winch on the bumper (static/flora or vehicle ahead #657), rear hitch receiver (vehicle
+        // behind), or outer Zorb sphere surface (#515): on the Zorb shell, acting at e.a applies the
+        // physical pull at the outer shell (whose line of action through the ball centre also gives
+        // natural keel pendulum feel).
+        if (jetTow) owner.body.applyImpulse(this.impulseScratch, true)
+        else if (owner.zorbed) owner.body.applyImpulseAtPoint(this.impulseScratch, e.a, true)
+        else {
+          const pt = pullPoint(bodyCom(owner.body, this.pullCom), this.ownerEnd(owner, this.pullNose, c.to !== null, undefined, c.fromEnd), NOSE_LEVER, this.pullAt)
+          if (Number.isFinite(pt.x + pt.y + pt.z)) owner.body.applyImpulseAtPoint(this.impulseScratch, pt, true)
+        }
+      }
     }
-    if (ownsB && other) {
+    if (ownsB && other && (typeof other.body.isValid !== 'function' || other.body.isValid())) {
       this.impulseScratch.x = -dir.x * j; this.impulseScratch.y = -dir.y * j; this.impulseScratch.z = -dir.z * j
       // The spring solves in a shared wrap image. Rapier needs the point on the actual body.
-      other.body.applyImpulseAtPoint(this.impulseScratch, this.targetEnd(other, c.toEnd, this.pullNose), true)
+      const pt = this.targetEnd(other, c.toEnd, this.pullNose)
+      if (Number.isFinite(this.impulseScratch.x + this.impulseScratch.y + this.impulseScratch.z + pt.x + pt.y + pt.z)) {
+        other.body.applyImpulseAtPoint(this.impulseScratch, pt, true)
+      }
     } else if (c.to === null && c.floraHandle !== undefined) {
       // Continuously bend a grappled mushroom or shrub along the cord's tension vector.
       const floraPush = Math.min(4.5, (j / Math.max(10, e.ma)) * 2.4)
@@ -1285,6 +1295,7 @@ export class Bungee implements System {
     mt.maxBankRad = 22 * Math.PI / 180
     mt.groundScale = 0.22
     const w = body.angvel()
+    if (!Number.isFinite(w.x + w.y + w.z)) { state.valid = false; return }
     const contact = vehicle.zorb?.contact ?? 0
     const g = Math.max(0.5, worldGravity.value)
     if (!stepZorbMaglev(body.rotation(), body.linvel(), w, dt, g, contact, state, mt, this.maglevDelta)) return
@@ -1293,6 +1304,7 @@ export class Bungee implements System {
     let wz = w.z + this.maglevDelta.z
     const cap = 7
     const magSq = wx * wx + wy * wy + wz * wz
+    if (!Number.isFinite(magSq)) return
     if (magSq > cap * cap) {
       const s = cap / Math.sqrt(magSq)
       wx *= s; wy *= s; wz *= s
