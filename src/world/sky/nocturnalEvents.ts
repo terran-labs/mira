@@ -73,7 +73,8 @@ function biomeMeteorBias(lookIdx: number, baseShare: number): number {
     case 2: // alpine
     case 4: // ice
       return Math.max(0.05, Math.min(0.95, s * 0.72))
-    case 1: // desert
+    case 1: // desert (clear dry skies favor meteor showers)
+      return Math.max(0.05, Math.min(0.95, s + (1 - s) * 0.72))
     case 3: // archipelago (Tropic)
     case 8: // swamp (Mire)
     case 0: // volcanic
@@ -271,7 +272,7 @@ export function evaluateNocturnalStage(
 
   if (event === 'aurora' && allowAurora) {
     out.auroraBoost = 1 + (auroraSurge - 1) * out.act2
-    out.auroraActivityFloor = 0.72 * out.act2
+    out.auroraActivityFloor = 0.88 * out.act2
   } else {
     out.auroraBoost = 1
     out.auroraActivityFloor = 0
