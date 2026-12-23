@@ -1,0 +1,210 @@
+/**
+ * Alpine geomorphology lab (#807). Generates an Alpine Sierra world in Node and writes, for a
+ * quick look without a browser: a shaded relief map of the tile, a panorama from the arrival
+ * pad across the lake, a panorama from a high ridge, and a few shape measurements of the
+ * mountains (slope spread, crest sharpness, drainage). A tool for comparing landform
+ * algorithms, not a check.
+ *
+ *   npx tsx tools/alpine-geomorph-lab.ts /tmp/out --seed=4 [--geomorph=0|1] [--tag=before]
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import sharp from 'sharp'
+import { defaultPasses, generateTerrain } from '../src/world/terrain/generate'
+import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
+import { applyPlanet } from '../src/world/planets'
+import { params } from '../shared/params'
+import { currentTerrainSettings } from '../src/world/terrain/settings'
+import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
+
+const [out = '/tmp/mira-807-rd1/lab', ...flags] = process.argv.slice(2)
+const flag = (name: string, fallback: string) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
+const seed = Number(flag('seed', '4'))
+const geomorph = Number(flag('geomorph', '0'))
+const tag = flag('tag', geomorph ? 'after' : 'before')
+await mkdir(out, { recursive: true })
+
+// The Alpine planet recipe, then the values stamped on a fresh Alpine world at creation.
+applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+for (const [id, value] of Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'terrain.alpineGeomorph': geomorph })) {
+  try { params.set(id, value) } catch { /* not every value is registered in Node */ }
+}
+const settings = { ...currentTerrainSettings(), alpineGeomorph: geomorph }
+// --tune=key:value,... overrides the pass's tuning (GEOMORPH in alpineGeo/geomorph.ts), for
+// comparing approaches: streamPower:0 is the analytic erosion filter alone on the crag relief,
+// gullyDepth:0 the stream-power landscape alone.
+const tune = Object.fromEntries(flag('tune', '').split(',').filter(Boolean).map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
+const passes = defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
+  name: p.name,
+  run: (d: Parameters<typeof p.run>[0]) => {
+    const { volcano } = d.layout
+    alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, tune)
+  },
+})
+const t0 = performance.now()
+const data = generateTerrain(seed, settings, { passes })
+const total = performance.now() - t0
+const { heights, resolution: n, cell, size } = data
+const half = size / 2
+const m = n - 1
+let top = -Infinity
+for (const y of heights) if (y > top) top = y
+
+const at = (i: number, j: number) => heights[(((j % m) + m) % m) * n + (((i % m) + m) % m)]
+function height(x: number, z: number) {
+  const fx = (x + half) / cell, fz = (z + half) / cell
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+  return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
+}
+
+const SUN = (() => { const x = -0.55, y = 0.62, z = -0.56, l = Math.hypot(x, y, z); return [x / l, y / l, z / l] })()
+const SNOW = 0.64 * top
+
+function shade(x: number, z: number, y: number, dist: number): [number, number, number] {
+  const e = cell
+  const dx = (height(x + e, z) - height(x - e, z)) / (2 * e), dz = (height(x, z + e) - height(x, z - e)) / (2 * e)
+  const l = Math.hypot(dx, 1, dz), nx = -dx / l, ny = 1 / l, nz = -dz / l
+  const lambert = Math.max(0, nx * SUN[0] + ny * SUN[1] + nz * SUN[2])
+  const steep = 1 - ny
+  let base: [number, number, number]
+  if (y < 0.4) base = [40, 70, 90]
+  else if (y > SNOW + 40 * (steep - 0.3) && steep < 0.45) base = [235, 238, 242]
+  else if (steep > 0.35) base = [128, 124, 118]
+  else if (y < 140) base = [62, 92, 58]
+  else base = [118, 116, 100]
+  const light = 0.28 + 0.85 * lambert
+  const haze = 1 - Math.exp(-dist / 2600)
+  return base.map((c, k) => Math.round(c * light * (1 - haze) + [172, 190, 214][k] * haze)) as [number, number, number]
+}
+
+async function png(file: string, w: number, h: number, rgb: Uint8Array) {
+  await sharp(Buffer.from(rgb), { raw: { width: w, height: h, channels: 3 } }).png().toFile(`${out}/${file}`)
+}
+
+// Shaded relief of the tile.
+{
+  const rgb = new Uint8Array(m * m * 3)
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+    const x = i * cell - half, z = j * cell - half
+    const c = shade(x, z, at(i, j), 0)
+    rgb.set(c, (j * m + i) * 3)
+  }
+  await png(`relief-seed${seed}-${tag}.png`, m, m, rgb)
+}
+
+/** A raymarched panorama: horizontal field of view `fov` degrees, looking along dir. */
+async function panorama(file: string, eye: { x: number; y: number; z: number }, dirX: number, dirZ: number, pitch: number, fov = 80, w = 1280, h = 480) {
+  const rgb = new Uint8Array(w * h * 3)
+  const yaw = Math.atan2(dirX, dirZ), f = Math.tan((fov * Math.PI) / 360)
+  for (let px = 0; px < w; px++) {
+    const sx = ((px + 0.5) / w * 2 - 1) * f
+    for (let py = 0; py < h; py++) {
+      const sy = (1 - (py + 0.5) / h * 2) * f * h / w
+      // Camera basis: forward (yaw, pitch), right, up.
+      const cp = Math.cos(pitch), sp = Math.sin(pitch)
+      const fx = Math.sin(yaw) * cp, fy = sp, fz = Math.cos(yaw) * cp
+      const rx = Math.cos(yaw), rz = -Math.sin(yaw)
+      const ux = -Math.sin(yaw) * sp, uy = cp, uz = -Math.cos(yaw) * sp
+      let dx = fx + sx * rx + sy * ux, dy = fy + sy * uy, dz = fz + sx * rz + sy * uz
+      const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l
+      let t = 1, hit = false, colour: [number, number, number] = [0, 0, 0]
+      let prevT = 0
+      while (t < 3200) {
+        const x = eye.x + dx * t, y = eye.y + dy * t, z = eye.z + dz * t
+        const g = height(x, z)
+        if (y < g || y < 0) {
+          // Refine between the last two samples.
+          let a = prevT, b = t
+          for (let k = 0; k < 8; k++) {
+            const c = (a + b) / 2, yy = eye.y + dy * c
+            if (yy < Math.max(0, height(eye.x + dx * c, eye.z + dz * c))) b = c; else a = c
+          }
+          const hx = eye.x + dx * b, hz = eye.z + dz * b
+          const gy = height(hx, hz)
+          colour = gy < 0.2 ? [60, 92, 112] : shade(hx, hz, gy, b)
+          hit = true
+          break
+        }
+        prevT = t
+        t += Math.max(0.5, t * 0.004)
+      }
+      if (!hit) { const s = Math.max(0, dy); colour = [Math.round(150 - 70 * s), Math.round(180 - 60 * s), Math.round(225 - 30 * s)] }
+      rgb.set(colour, (py * w + px) * 3)
+    }
+  }
+  await png(file, w, h, rgb)
+}
+
+// The same poses as tools/alpine-geomorph-shots.mjs: the primary lake's far shore, facing the range
+// with the most mountain between 250 and 900 m (the central horn excluded), and 120 m over it.
+// Pass --plan=x,z,dx,dz to reuse a pose planned on another world.
+const volcano = data.layout.volcano
+const lake = (data.inlandLakes ?? []).find(l => l.primary) ?? data.inlandLakes?.[0] ?? { x: data.layout.spawns[0].x, z: data.layout.spawns[0].z, radius: 40, surface: 14 }
+let best = { score: -1, dx: 0, dz: 1 }
+for (let a = 0; a < 72; a++) {
+  const ang = a / 72 * Math.PI * 2, dx = Math.sin(ang), dz = Math.cos(ang)
+  let score = 0
+  for (let r = 250; r <= 900; r += 50) {
+    const x = lake.x + dx * r, z = lake.z + dz * r
+    if (Math.hypot(x - volcano.x, z - volcano.z) < volcano.radius * 1.2) continue
+    score += Math.max(0, height(x, z) - lake.surface)
+  }
+  if (score > best.score) best = { score, dx, dz }
+}
+const planned = flag('plan', '')
+const [px, pz, pdx, pdz] = planned ? planned.split(',').map(Number) : [lake.x - best.dx * (lake.radius + 18), lake.z - best.dz * (lake.radius + 18), best.dx, best.dz]
+console.log(`plan: --plan=${px.toFixed(1)},${pz.toFixed(1)},${pdx.toFixed(4)},${pdz.toFixed(4)}`)
+// Over the water near the shore, 9 m up, looking across the lake (as the capture tool does).
+const over = lake.radius * 0.8, toShore = lake.radius + 18 - over
+await panorama(`lake-seed${seed}-${tag}.png`, { x: px + pdx * toShore, z: pz + pdz * toShore, y: lake.surface + 9 }, pdx, pdz, 0.12, 62)
+await panorama(`valley-seed${seed}-${tag}.png`, { x: px, z: pz, y: lake.surface + 120 }, pdx, pdz, -0.02, 70)
+const pad = data.layout.spawns[0]
+
+// Shape measurements over mountain ground (above 120 m).
+let count = 0, steep35 = 0, steep50 = 0, crestCurv = 0, crestCells = 0, sumSlope = 0
+const grade = new Float32Array(m * m)
+for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+  const y = at(i, j)
+  const gx = (at(i + 1, j) - at(i - 1, j)) / (2 * cell), gz = (at(i, j + 1) - at(i, j - 1)) / (2 * cell)
+  const s = Math.hypot(gx, gz)
+  grade[j * m + i] = s
+  if (y < 120) continue
+  count++
+  sumSlope += s
+  if (s > Math.tan(35 * Math.PI / 180)) steep35++
+  if (s > Math.tan(50 * Math.PI / 180)) steep50++
+  // A crest: higher than both neighbours along some axis. Curvature across it, per metre.
+  const lap = [at(i - 1, j) + at(i + 1, j) - 2 * y, at(i, j - 1) + at(i, j + 1) - 2 * y,
+    (at(i - 1, j - 1) + at(i + 1, j + 1) - 2 * y) / 2, (at(i - 1, j + 1) + at(i + 1, j - 1) - 2 * y) / 2]
+  const min = Math.min(...lap)
+  if (min < 0 && (y > at(i - 1, j) && y > at(i + 1, j) || y > at(i, j - 1) && y > at(i, j + 1))) {
+    crestCurv += -min / (cell * cell)
+    crestCells++
+  }
+}
+// Drainage: D8 flow accumulation over the whole tile; count cells draining over 0.05 km^2.
+const order = Array.from({ length: m * m }, (_, k) => k).sort((a, b) => heights[Math.floor(b / m) * n + b % m] - heights[Math.floor(a / m) * n + a % m])
+const area = new Float32Array(m * m).fill(cell * cell)
+for (const k of order) {
+  const i = k % m, j = Math.floor(k / m), y = at(i, j)
+  let best = -1, drop = 0
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+    if (!di && !dj) continue
+    const d = (y - at(i + di, j + dj)) / Math.hypot(di, dj)
+    if (d > drop) { drop = d; best = (((j + dj) % m + m) % m) * m + ((i + di) % m + m) % m }
+  }
+  if (best >= 0) area[best] += area[k]
+}
+let channels = 0, mountainChannels = 0
+for (let k = 0; k < m * m; k++) if (area[k] > 50000) { channels++; if (heights[Math.floor(k / m) * n + k % m] > 120) mountainChannels++ }
+
+const stats = {
+  seed, geomorph, tag, generationMs: +total.toFixed(1), timings: Object.fromEntries(Object.entries(data.timings).map(([k, v]) => [k, +(+v).toFixed(2)])),
+  summit: +top.toFixed(1), mountainCells: count,
+  meanSlopeDeg: +(Math.atan(sumSlope / count) * 180 / Math.PI).toFixed(1),
+  steepOver35: +(steep35 / count).toFixed(3), steepOver50: +(steep50 / count).toFixed(3),
+  crestCurvaturePerM: +(crestCurv / crestCells).toFixed(4), crestShare: +(crestCells / count).toFixed(3),
+  channelCells: channels, mountainChannelCells: mountainChannels,
+  pad: { x: +pad.x.toFixed(1), z: +pad.z.toFixed(1), y: +height(pad.x, pad.z).toFixed(2) },
+}
+await writeFile(`${out}/stats-seed${seed}-${tag}.json`, JSON.stringify(stats, null, 1))
+console.log(JSON.stringify(stats))

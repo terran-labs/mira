@@ -18,6 +18,7 @@
  */
 import type { TerrainData, TerrainPass } from '../generate'
 import type { InlandLake } from '../inlandLakes'
+import { alpineRevision } from '../settings'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import { type SierraBasinFrame, seededBasin, sierraBasinFrame } from '../glacialBasinFrame'
@@ -315,11 +316,18 @@ export function shelterPlacement(data: TerrainData, site: ShelterSite): CavernPl
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) },
   }
   const w = { x: 0, z: 0 }
-  // The portal: the first point along the axis where the wall stands a metre over the crown.
+  // The portal sets the carved length. Preserve saved basin terrain exactly.
+  // On multi-lake worlds both shoulders and the crown must be buried together.
+  const multiLake = alpineRevision(data.settings) >= 2
+  const lanes = multiLake ? [-half, 0, half] : [0]
+  const required = c.tunnelHeight + (multiLake ? 4 : 1.2)
   let portal = -1
   for (let ls = 0.5; ls <= PORTAL_SEARCH; ls += 0.5) {
-    toWorld(c, ls, 0, w)
-    if (s.heightAt(w.x, w.z) - floorAt(c, ls) >= c.tunnelHeight + 1.2) { portal = ls; break }
+    const floor = floorAt(c, ls)
+    if (lanes.every(lane => {
+      toWorld(c, ls, lane, w)
+      return s.heightAt(w.x, w.z) - floor >= required
+    })) { portal = ls; break }
   }
   if (portal < 0) return null
   length = portal + roofDepth

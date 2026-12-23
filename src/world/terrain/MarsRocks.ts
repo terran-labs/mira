@@ -14,13 +14,12 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraViewMatrix, color, float, max, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
-import { rockTrimesh } from './TerrainOutcroppings'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -40,8 +39,11 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
-import { hash2, lerp, perlin, smoothstep, subSeed } from './noise'
-import { ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrBoulderSurface, pbrPackVersion, pbrRocksActive } from './pbrTerrainPacks'
+import { hash2, lerp, subSeed } from './noise'
+import { fracturedGranite } from './graniteBoulders/fracture'
+import { graniteMaterial } from './graniteBoulders/surface'
+import { graniteCollider, graniteSurface } from './graniteBoulders/collision'
+import { alpineRevision } from './settings'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
@@ -195,7 +197,6 @@ interface RockBlock {
   coarse: THREE.InstancedMesh[]
   x: number
   z: number
-  footprint?: { minX: number; maxX: number; minZ: number; maxZ: number }
 }
 
 interface PlacedRockCollider {
@@ -425,157 +426,51 @@ export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler):
   const moraine = [[-47, -18], [54, -28], [-64, 66], [62, 58], [-157, -112], [164, -103],
     [-198, -265], [192, -250], [-78, -382], [84, -388], [-210, 88], [210, 104]] as const
   for (const [i, [x, z]] of moraine.entries()) { const w = at(x, z); cluster(w.x, w.z, 50 + i, false) }
+  // The distributed-lake world has no single moraine. Look for isolated
+  // pasture seats beyond the arrival basin using the same exclusion tests.
+  if (alpineRevision(data.settings) >= 2) {
+    for (let i = 0; i < 128 && solids < GLACIAL_SOLID_ERRATIC_CAP; i++) {
+      const bits = hash2(i, 807, seed)
+      const x = size * (erraticUnit(bits, 0) - 0.5)
+      const z = size * (erraticUnit(bits, 11) - 0.5)
+      const y = sampler.heightAndNormalAt(x, z, normal)
+      if (normal.y < 0.94 || y < 6 || y > 95) continue
+      const sx = lerp(2.8, 4.7, erraticUnit(bits, 21))
+      tryRock(x, z, sx, sx * 0.79, sx * 0.71, bits | 2, false)
+    }
+  }
   recordSierraErraticContacts(data, out)
   return out
 }
 
-/** Two jointed glacial erratic forms with eased edges and a buried base body. */
-export function buildGlacialErraticGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
-  const raw = new THREE.IcosahedronGeometry(1, detail)
-  raw.deleteAttribute('uv')
-  raw.deleteAttribute('normal')
-  const geometry = mergeVertices(raw, 1e-4)
-  raw.dispose()
-  const p = geometry.getAttribute('position')
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
-    const prow = variant === 0 ? 0.15 : -0.23
-    const block = lerp(1, 1 / Math.max(Math.abs(x), Math.abs(y), Math.abs(z)), 0.56)
-    const chip = perlin(x * 3.2 + y, z * 3.8 - y, 897 + variant) * 0.065
-    const upper = y * block + x * prow - 0.12 * z
-    const capHeight = variant === 0 ? 0.80 + 0.12 * x : 0.82 - 0.22 * z
-    const cap = upper - 0.76 * smoothstep(0.41, 1.03, upper) * Math.max(0, upper - capHeight)
-    const ledge = y < 0 ? y * 0.80 + x * prow - 0.12 * z - 0.10 : cap - 0.10 * (1 - smoothstep(0, 0.48, y))
-    let px = x * (block + chip) + y * prow
-    let pz = z * (block + chip) - y * 0.10
-    const bevel = Math.max(0, (px * (variant === 0 ? 0.82 : -0.72) + pz * 0.62) - 0.73)
-    px -= (variant === 0 ? 0.68 : -0.62) * bevel
-    pz -= 0.52 * bevel
-    const reach = Math.hypot(px, pz)
-    if (reach > 1.03) { px *= 1.03 / reach; pz *= 1.03 / reach }
-    p.setXYZ(i, px, ledge, pz)
-  }
-  geometry.computeVertexNormals()
-  geometry.computeBoundingSphere()
-  return geometry
+export function buildGlacialErraticGeometry(variant: 0 | 1, detail: 0 | 1 | 3): THREE.BufferGeometry {
+  return fracturedGranite(variant === 0 ? 4 : 5, detail)
 }
 
-/** Weathered glacial granite erratic material (live-wired into the shared KTX2 PBR array with procedural fallback). */
-export function createGlacialErraticMaterial(options: { shore?: boolean } = {}): THREE.MeshStandardNodeMaterial {
-  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.89 })
-  material.name = 'Glacial granite erratics'
-  if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
-  useAdaptiveRoughEnvironment(material, 0.89)
-  const p = positionWorld, ny = normalWorld.y
-  const patches = fastNoise3(p.mul(1.35)).mul(0.5).add(0.5)
-  const distance = cameraPosition.distance(p).toVarying('vGlacialErraticDistance')
-  const near = float(1).sub(nodeSmoothstep(12, 55, distance))
-  const grain = Fn(() => {
-    const detail = float(0.5).toVar()
-    If(distance.lessThan(55), () => {
-      detail.assign(fastNoise3(p.mul(24)).mul(0.5).add(0.5))
-    })
-    return detail
-  })().toVar()
-  const quartz = nodeSmoothstep(0.57, 0.79, grain).mul(near)
-  const cleavage = nodeSmoothstep(0.71, 0.91, fastNoise3(p.mul(vec3(2.0, 6.3, 2.05))).mul(0.5).add(0.5))
-  const tone = options.shore
-    ? mix(color(0x76787a), color(0x8a8377), fastNoise3(p.mul(0.23)).mul(0.5).add(0.5))
-    : color(0x9b9a8e)
-  const dry = mix(options.shore ? color(0x4a4844) : color(0x55544d), tone, patches).mul(float(1).sub(cleavage.mul(0.39)))
-  const feldspar = mix(dry, color(0xd3cbb6), quartz.mul(options.shore ? 0.07 : 0.21))
-  const lichen = nodeSmoothstep(0.57, 0.76, patches.add(grain.sub(0.5).mul(0.16))).mul(nodeSmoothstep(-0.2, 0.64, ny)).mul(options.shore ? 0.12 : 0.56)
-  const wet = float(1).sub(nodeSmoothstep(0.11, 0.61, p.y.add(patches.sub(0.5).mul(0.24))))
-  const surface = mix(feldspar, color(0x77795d), lichen).mul(float(1).sub(wet.mul(0.36)))
-  const procColor = skipInNormalsPrePass(surface, vec3(0.5))
-  const procRoughness = skipInNormalsPrePass(max(0.56, float(0.91).sub(wet.mul(0.22)).sub(quartz.mul(0.05))), float(1))
-  const relief = grain.sub(0.5).mul(0.014).sub(cleavage.mul(0.032)).mul(near).toVar()
-  const hx = relief.dFdx().toVar(), hy = relief.dFdy().toVar()
-  const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
-  const n = normalView.toVar()
-  const procNormal = Fn(() => {
-    const normal = vec3(n).toVar()
-    const t = sy.cross(n).toVar(), b = n.cross(sx)
-    const det = sx.dot(t).toVar()
-    If(hx.abs().add(hy.abs()).greaterThan(1e-6).and(det.abs().greaterThan(1e-8)), () => {
-      const slope = t.mul(hx).add(b.mul(hy)).mul(det.sign())
-      normal.assign(n.mul(det.abs()).sub(slope).normalize())
-    })
-    return normal
-  })()
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let pbrNodes: { colorNode: any; roughnessNode: any; normalNode: any } | null = null
-  const applyMode = () => {
-    if (pbrRocksActive('alpine')) {
-      void ensureTerrainPbrPackLoaded('alpine')
-      if (!pbrNodes) {
-        const pbr = pbrBoulderSurface(p, normalWorld, !!options.shore)
-        const nW = normalWorld.normalize()
-        const delta = pbr.normalDelta
-        const tangent = delta.sub(nW.mul(nW.dot(delta)))
-        const viewDelta = cameraViewMatrix.mul(vec4(tangent, 0)).xyz
-        pbrNodes = {
-          colorNode: skipInNormalsPrePass(pbr.colour, vec3(0.5)),
-          roughnessNode: skipInNormalsPrePass(pbr.roughness, float(1)),
-          normalNode: normalView.add(viewDelta.mul(0.55)).normalize(),
-        }
-      }
-      material.colorNode = pbrNodes.colorNode
-      material.roughnessNode = pbrNodes.roughnessNode
-      material.normalNode = pbrNodes.normalNode
-    } else {
-      material.colorNode = procColor
-      material.roughnessNode = procRoughness
-      material.normalNode = procNormal
-    }
-    material.needsUpdate = true
-  }
-  material.customProgramCacheKey = () => pbrRocksActive('alpine') ? `glacial-erratic:pbr${pbrPackVersion('alpine')}` : 'glacial-erratic'
-  applyMode()
-  const stopPbrReady = onPbrRocksReady((packId) => {
-    if (packId === 'alpine' && pbrRocksActive('alpine')) material.needsUpdate = true
-  })
-  const stopPbrState = onTerrainPbrStateChange(() => { applyMode() })
-  material.addEventListener('dispose', () => { stopPbrState(); stopPbrReady() })
-  applyCurve(material)
-  return material
+export function createGlacialErraticMaterial(): THREE.MeshStandardNodeMaterial {
+  return graniteMaterial(false)
 }
 
 /** Biome recipe for scattered terrain rocks & erratics inside `MarsRocks`. */
 export interface TerrainRockRecipe {
   readonly id: string
   readonly groupName: string
-  /** True when the recipe uses exact mesh bounding spheres & triangle mesh colliders. */
-  readonly exactBounds: boolean
   readonly reactToMarsRealism: boolean
   matches(data: Pick<TerrainData, 'settings'>): boolean
   plant(data: TerrainData, sampler: HeightSampler): MarsRock[]
-  createAssets?(): {
-    fine: [THREE.BufferGeometry, THREE.BufferGeometry]
-    coarse: [THREE.BufferGeometry, THREE.BufferGeometry]
-    material: THREE.MeshStandardNodeMaterial
-  }
 }
 
 export const GLACIAL_ERRATIC_ROCK_RECIPE: TerrainRockRecipe = {
   id: 'glacial-erratics',
   groupName: 'glacial-erratics',
-  exactBounds: true,
   reactToMarsRealism: false,
   matches: (data) => hasGlacialBasin(data),
   plant: plantGlacialErratics,
-  createAssets: () => ({
-    fine: [buildGlacialErraticGeometry(0, 3), buildGlacialErraticGeometry(1, 3)],
-    coarse: [buildGlacialErraticGeometry(0, 1), buildGlacialErraticGeometry(1, 1)],
-    material: createGlacialErraticMaterial(),
-  }),
 }
 
 export const MARS_BASALT_ROCK_RECIPE: TerrainRockRecipe = {
   id: 'mars-basalt',
   groupName: 'mars-basalt-rocks',
-  exactBounds: false,
   reactToMarsRealism: true,
   matches: (data) => hasBasaltRegolith(data, terrainMarsRealism.value),
   plant: plantMarsRocks,
@@ -591,11 +486,6 @@ export class MarsRocks implements System {
   private readonly fineGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly coarseGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly material: THREE.MeshStandardNodeMaterial
-  private recipeAssets?: {
-    fine: [THREE.BufferGeometry, THREE.BufferGeometry]
-    coarse: [THREE.BufferGeometry, THREE.BufferGeometry]
-    material: THREE.MeshStandardNodeMaterial
-  }
   private blocks: RockBlock[] = []
   /** Wet-shoreline boulders & cobbles (driven by `DEFAULT_SHORE_BOULDER_RECIPES`, issue 762). */
   shoreBoulders?: ShoreBoulders
@@ -757,12 +647,22 @@ export class MarsRocks implements System {
     const stones = plantShoreBoulders(data, this.sampler, rocks)
     this.lastActive = Boolean(recipe || stones.length)
     this.group.name = recipe?.groupName ?? (stones.length ? 'shore-boulders' : 'mars-basalt-rocks')
-    if (stones.length) {
+    const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
+    if (stones.length || (granite && rocks.length)) {
       if (!this.shoreBoulders) {
         this.shoreBoulders = new ShoreBoulders(this.group)
         this.shoreBoulders.setDrawDistance(Math.sqrt(this.drawDistSq))
       }
-      this.shoreBoulders.rebuild(stones, data.size)
+      const erratics = granite ? rocks.map(r => ({
+        ...r, erratic: true, kind: 0 as const, form: r.variant === 0 ? 4 as const : 5 as const, rank: 0,
+      })) : []
+      this.shoreBoulders.rebuild([...stones, ...erratics], data.size, this.sampler)
+      for (const r of erratics) {
+        if (!r.solid) continue
+        this.addSolidCollider(r, this.shoreBoulders.colliderShape(r.form))
+        this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
+        this.solidPlanted++
+      }
       for (const stone of stones) {
         if (!stone.solid) continue
         this.addSolidCollider({ ...stone, variant: 0, footMinY: stone.y }, this.shoreBoulders.colliderShape(stone.form))
@@ -770,14 +670,8 @@ export class MarsRocks implements System {
         this.solidPlanted++
       }
     }
-    if (!recipe || !rocks.length) return
-    if (recipe.createAssets) {
-      this.recipeAssets = recipe.createAssets()
-    }
-    const fineGeos = this.recipeAssets?.fine ?? this.fineGeos
-    const coarseGeos = this.recipeAssets?.coarse ?? this.coarseGeos
-    const material = this.recipeAssets?.material ?? this.material
-    const exactBounds = recipe.exactBounds
+    if (!recipe || !rocks.length || granite) return
+    const { fineGeos, coarseGeos, material } = this
 
     const byBlock = new Map<number, { bx: number; bz: number; v0: MarsRock[]; v1: MarsRock[] }>()
     for (let i = 0; i < rocks.length; i++) {
@@ -791,7 +685,7 @@ export class MarsRocks implements System {
       else bucket.v1.push(r)
 
       if (r.solid) {
-        this.addSolidCollider(r, exactBounds ? fineGeos[r.variant] : undefined)
+        this.addSolidCollider(r)
         this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
         this.solidPlanted++
       }
@@ -810,7 +704,6 @@ export class MarsRocks implements System {
       group.position.set(cx, 0, cz)
       const fineList: THREE.InstancedMesh[] = []
       const coarseList: THREE.InstancedMesh[] = []
-      const footprint = exactBounds ? { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity } : undefined
 
       const variants: readonly [0 | 1, MarsRock[]][] = [[0, v0], [1, v1]]
       for (const [vi, list] of variants) {
@@ -824,12 +717,6 @@ export class MarsRocks implements System {
           q.setFromEuler(e)
           m.compose(v.set(r.x - cx, r.y, r.z - cz), q, sc.set(r.sx, r.sy, r.sz))
           fine.setMatrixAt(i, m)
-          if (footprint) {
-            footprint.minX = Math.min(footprint.minX, r.x - cx - r.radius)
-            footprint.maxX = Math.max(footprint.maxX, r.x - cx + r.radius)
-            footprint.minZ = Math.min(footprint.minZ, r.z - cz - r.radius)
-            footprint.maxZ = Math.max(footprint.maxZ, r.z - cz + r.radius)
-          }
           if (r.y < low) low = r.y
           if (r.y + r.sy > high) high = r.y + r.sy
         }
@@ -841,8 +728,7 @@ export class MarsRocks implements System {
         const halfH = (high - low) * 0.5 + 3
         const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), Math.hypot(halfR, halfH))
         for (const mesh of [fine, coarse]) {
-          if (exactBounds) mesh.computeBoundingSphere()
-          else mesh.boundingSphere = sphere
+          mesh.boundingSphere = sphere
           mesh.castShadow = mesh === fine
           mesh.receiveShadow = true
           mesh.visible = false
@@ -855,7 +741,7 @@ export class MarsRocks implements System {
 
       freezeMatrix(group)
       this.group.add(group)
-      this.blocks.push({ group, fine: fineList, coarse: coarseList, x: cx, z: cz, footprint })
+      this.blocks.push({ group, fine: fineList, coarse: coarseList, x: cx, z: cz })
     }
     markStaticCurveTree(this.group)
   }
@@ -881,7 +767,7 @@ export class MarsRocks implements System {
   }
 
   private createSpecCollider(s: SolidRockSpec, wx: number, wz: number): RAPIER.Collider {
-    const desc = (s.shape ? rockTrimesh(s.shape, s.scale) : RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
+    const desc = (s.shape ? graniteCollider(graniteSurface(s.shape, s.scale)) : RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
       .setTranslation(wx, s.y, wz)
       .setFriction(0.85)
       .setRestitution(0.15)
@@ -1087,15 +973,8 @@ export class MarsRocks implements System {
         dz -= Math.round(dz * invSize) * size
         z = camZ + dz
       }
-      if (b.footprint) {
-        // A shoreline rock at the near edge of its block should still cast a close shadow.
-        const bounds = b.footprint
-        dx = Math.max(dx + bounds.minX, -dx - bounds.maxX, 0)
-        dz = Math.max(dz + bounds.minZ, -dz - bounds.maxZ, 0)
-      }
       const d2 = dx * dx + dz * dz
-      // Retain an Alpine block through small chase camera reversals at the boundary.
-      const showFine = d2 < (b.footprint && b.fine[0].visible ? (ROCK_NEAR + 4) ** 2 : ROCK_NEAR_SQ)
+      const showFine = d2 < ROCK_NEAR_SQ
       const showCoarse = !showFine && d2 < farSq
       for (let k = 0; k < b.fine.length; k++) {
         if (b.fine[k].visible !== showFine) b.fine[k].visible = showFine
@@ -1133,12 +1012,6 @@ export class MarsRocks implements System {
     }
     this.blocks = []
     this.shoreBoulders?.clear()
-    if (this.recipeAssets) {
-      for (const geometry of this.recipeAssets.fine) geometry.dispose()
-      for (const geometry of this.recipeAssets.coarse) geometry.dispose()
-      this.recipeAssets.material.dispose()
-      this.recipeAssets = undefined
-    }
     this.planted = 0
     this.solidPlanted = 0
   }

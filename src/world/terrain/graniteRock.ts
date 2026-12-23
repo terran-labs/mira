@@ -1,6 +1,32 @@
 import { Fn, If, cameraPosition, color, dot, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
+/** Two crystal sizes in rock space. Band-limit each independently, so angled
+ * faces keep coarse flecks when fine grains fall below a pixel. */
+export function graniteMinerals(p: GroundNode, pixel: GroundNode): GroundNode {
+  return Fn(() => {
+    const out = vec3(0).toVar()
+    const fine = float(1).sub(smoothstep(0.004, 0.013, pixel))
+    const coarse = float(1).sub(smoothstep(0.012, 0.041, pixel))
+    If(coarse.greaterThan(0), () => {
+      // A rotated field cuts across the broader feldspar plates. Narrow
+      // transition bands leave angular bright quartz and dark mica edges.
+      const q = vec3(p).toVar()
+      const plates = mx_noise_float(q.mul(vec3(26, 37, 32))).toVar()
+      const chips = float(0).toVar()
+      If(fine.greaterThan(0), () => {
+        chips.assign(mx_noise_float(q.add(q.yzx.mul(0.38)).sub(q.zxy.mul(0.31)).mul(94)))
+      })
+      const inclusion = plates.mul(0.63).add(chips.mul(fine)).toVar()
+      const crystal = smoothstep(0.295, 0.42, inclusion)
+      const feldspar = smoothstep(0.07, 0.24, plates.sub(chips.mul(0.22)))
+      const mica = float(1).sub(smoothstep(-0.47, -0.33, inclusion))
+      out.assign(vec3(crystal, feldspar, mica).mul(coarse))
+    })
+    return out
+  })()
+}
+
 interface SierraJointInputs { side: GroundNode; rear: GroundNode; sideShare: GroundNode }
 
 // Fixed projections keep the phase in world space. Use the native surface

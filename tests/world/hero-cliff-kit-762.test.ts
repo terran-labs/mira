@@ -206,7 +206,12 @@ describe('Production Hybrid Hero Cliff Kit (#762)', () => {
         expect(m.receiveShadow).toBe(true)
         expect(m.castShadow).toBe(false)
       }
-      expect([...sys.precompileMeshes()].length).toBe(2)
+      const warm = [...sys.precompileMeshes()]
+      const cliffMaterials = new Set(meshes.map(mesh => mesh.material))
+      expect(cliffMaterials.size).toBe(2)
+      expect(warm.filter(mesh => cliffMaterials.has(mesh.material))).toHaveLength(2)
+      // All debris forms share a third material. Warm it just once.
+      expect(warm.filter(mesh => !cliffMaterials.has(mesh.material))).toHaveLength(1)
 
       // Full WGSL compilation check on Hero Cliff material in PBR & procedural fallback modes (f32 & f16).
       for (const pbr of [1, 0]) {

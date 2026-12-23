@@ -147,7 +147,39 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
         ledge.assign(shelf.mul(legible).mul(smoothstep(0.05, 0.35, run)).mul(face).mul(band).mul(float(ledges))
           .mul(float(1).sub(scour.mul(0.7))).mul(smoothstep(-0.35, 0.25, float(mid))))
       })
-      const cover = max(gentleCover, ledge).toVar()
+      // Runnels and cling (#807): where gentle snow meets a steeper face, its edge followed the face's crease and read as a
+      // paper cut-out. Snow also lies in streaks down moderately steep ground below a snowy top (spindrift and
+      // sloughs in shallow gullies), so the white spills across the crease. One noise tap stretched twenty times along
+      // height, only on faces the cover cannot hold, inside the band, thinned by scour. Like the ledges it is not
+      // driveable cover, so snowCover.ts (the gentle cover's CPU mirror) is unchanged.
+      const runnel = float(0).toVar()
+      const steepish = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.06), slope).mul(float(1).sub(smoothstep(0.6, 0.82, slope))).toVar()
+      If(steepish.mul(band).greaterThan(0.01), () => {
+        const n = mx_noise_float(vec3(float(p.x).mul(0.3), float(p.y).mul(0.014), float(p.z).mul(0.3)).add(vec3(1.7, 0.3, 4.1)))
+        const streak = smoothstep(0.15, 0.5, n.add(float(fine).mul(0.2)).add(float(mid).mul(0.1)))
+        runnel.assign(smoothstep(0.35, 0.55, streak.mul(steepish).mul(band).mul(float(1).sub(scour.mul(0.7)))))
+        // Dusting (#807 pass 2b): on coarse ground a facet just past the hold limit stayed bare, so the snow's edge
+        // was the facet's straight crease. Snow does cling there, as powder caught in the rock's grain, not as shapes:
+        // a partial cover, densest just past the hold limit and gone well before sheer rock, broken by grain at three
+        // scales (2.5 m crags, the shared 1.4 m fine field, 0.6 m micro-crevices). The ~11 m field only thins or
+        // thickens it, so no smooth-edged blob is ever cut out of a wall. The micro scale fades with the pixel's
+        // footprint before it can shimmer.
+        const macro = mx_noise_float(vec3(p).mul(0.09).add(vec3(5.3, 1.1, 2.9)))
+        const crag = mx_noise_float(vec3(p).mul(0.4).add(vec3(0.7, 3.7, 8.1)))
+        const microSeen = float(1).sub(smoothstep(0.12, 0.35, float(footprint))).toVar()
+        const micro = float(0).toVar()
+        If(microSeen.greaterThan(0.001), () => {
+          micro.assign(mx_noise_float(vec3(p).mul(1.7).add(vec3(2.3, 6.1, 0.4))).mul(microSeen))
+        })
+        const grain = crag.mul(0.35).add(float(fine).mul(0.3)).add(micro.mul(0.35))
+        // Tight to the transition: full just past the hold limit, none 0.22 steeper.
+        const near = float(1).sub(smoothstep(holdLimit, holdLimit.add(0.22), slope))
+        const density = near.mul(band).mul(float(1).sub(scour.mul(0.75))).mul(smoothstep(-0.6, 0.6, macro).mul(0.5).add(0.5))
+        // A soft, wide ramp on the grain: powder in the crevices, rock showing through between.
+        const dust = smoothstep(float(0.35).sub(density.mul(0.55)), float(0.75).sub(density.mul(0.45)), grain.mul(0.5).add(0.5))
+        runnel.assign(max(runnel, dust.mul(density).mul(0.85)))
+      })
+      const cover = max(max(gentleCover, ledge), runnel).toVar()
       // Ice: high, shaded, concave ground under the snow's top: cirque floors and bowls (north faces and hollows
       // reach it lower through `shifted`), nearly level, cupped by a positive cavity.
       const ice = smoothstep(float(iceLine).sub(0.04), float(iceLine).add(0.05), shifted)

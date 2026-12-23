@@ -9,6 +9,8 @@ import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
+import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
+import { fastNoise3 } from '../../core/shaderF16'
 
 /**
  * Biome KTX2 PBR terrain pack switch (#762).
@@ -361,7 +363,10 @@ const triNormalRoughFn = (packNode: GroundNode, pos: GroundNode, n: GroundNode, 
 const luma = (c: GroundNode) => dot(vec3(c), vec3(0.27, 0.54, 0.19))
 
 /** Calibrate rock texture into cool weathered high-Alpine granite. */
-const toGranite = (c: GroundNode) => mix(vec3(c), vec3(luma(c)), 0.70).mul(vec3(0.77, 0.81, 0.83))
+// #807: Sierra and San Juan granite is a pale warm grey (feldspar cream, quartz, flecks of
+// biotite), not blue-grey. The cast keeps the old luma (0.80) and moves its hue toward warm
+// neutral; the sky's fill still cools the shade.
+const toGranite = (c: GroundNode) => mix(vec3(c), vec3(luma(c)), 0.70).mul(vec3(0.83, 0.8, 0.765))
 
 export interface PbrAlpineSurfaceResult {
   colour: GroundNode
@@ -481,6 +486,27 @@ export function pbrAlpineSurface(
     const lushGround = mix(meadowGreen, deepMoss, mossMix.mul(0.62))
     const turfCol = mix(lushGround, coolHumus, humusPocket.mul(0.68))
       .mul(float(0.84).add(float(broad).mul(0.20)).add(float(mid).mul(0.14))).toVar()
+    // #807: Sierra and San Juan meadows are a mosaic, not a lawn. Sun-facing, convex, wind-dried
+    // ground cures to straw-gold sedge in drifts tens of metres across; hollows and shade stay green.
+    const dryness = smoothstep(0.3, 0.85, float(sunward).mul(0.55).add(float(broad).mul(0.4)).add(float(mid).mul(0.2))
+      .sub(hollow.mul(0.6)).sub(mossMix.mul(0.25))).mul(0.5).toVar()
+    const straw = mix(vec3(0.17, 0.15, 0.07), vec3(0.25, 0.21, 0.1), smoothstep(-0.4, 0.5, float(fine))).mul(turfVal.mul(0.5).add(0.5))
+    turfCol.assign(mix(turfCol, straw, dryness))
+    // #807: the KTX2 path skipped the zone band colours, so lawn-green turf ran up to the snow's
+    // edge. Above the tree limit (zones 0.37 of the top) turf thins to alpine tundra: olive sedge,
+    // straw, rust heath and grey-green lichen crust, a mosaic by the mid and fine fields, drier on
+    // sunny ground. Same bands as elevationZones.ts; no noise beyond the shared fields.
+    const tundraW = smoothstep(top.mul(0.3), top.mul(0.4), y.add(float(broad).mul(22)).add(hollow.mul(-12))).toVar()
+    If(tundraW.greaterThan(0.004), () => {
+      const m = smoothstep(-0.5, 0.5, float(mid))
+      const f2 = smoothstep(-0.6, 0.6, float(fine))
+      const sedge = mix(vec3(0.1, 0.12, 0.055), vec3(0.2, 0.18, 0.09), smoothstep(0.1, 0.9, m.mul(0.6).add(float(sunward).mul(0.4))))
+      const heath = mix(vec3(0.12, 0.08, 0.045), vec3(0.15, 0.1, 0.05), f2)
+      const crust = mix(vec3(0.12, 0.125, 0.1), vec3(0.19, 0.19, 0.16), f2)
+      const tundra = mix(mix(sedge, heath, smoothstep(0.6, 0.9, m.mul(0.5).add(f2.mul(0.5))).mul(0.5)), crust,
+        smoothstep(0.62, 0.95, f2.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.6)).mul(turfVal.mul(0.35).add(0.65))
+      turfCol.assign(mix(turfCol, tundra, tundraW.mul(0.85)))
+    })
 
     // Crisp cool-granite mineral pebble & gravel scatter in exposed soil pockets and banks (< 95 m on rich tiers).
     if (rich) {
@@ -515,6 +541,18 @@ export function pbrAlpineSurface(
       outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
     }
 
+    // #807: grus apron. Granite weathers to coarse pale sand (decomposed granite) that collects in
+    // a skirt round the foot of every face, so walls rise out of their own debris instead of out
+    // of lawn. Strongest where the skirt is dry and sunny, mossier in shaded hollows. Colour only,
+    // from the turf texture's own luma for grain.
+    const apron = smoothstep(0.0, 0.2, rockMask).mul(float(1).sub(smoothstep(0.55, 0.9, rockMask)))
+      .mul(float(0.55).add(float(sunward).mul(0.3)).sub(hollow.mul(0.4))).clamp(0, 0.75).toVar()
+    If(apron.greaterThan(0.004), () => {
+      const grit = smoothstep(0.03, 0.25, turfLuma)
+      const grus = mix(vec3(0.24, 0.22, 0.19), vec3(0.42, 0.39, 0.34), grit.mul(0.7).add(smoothstep(-0.4, 0.5, float(fine)).mul(0.3)))
+      outCol.assign(mix(outCol, grus, apron))
+    })
+
     // 2. Layer 0 + Layer 1: Fractured vertical granite cliffs and weathered granite rock faces.
     If(rockMask.greaterThan(0.002), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
@@ -531,8 +569,12 @@ export function pbrAlpineSurface(
       const graniteBase = toGranite(combinedRaw).mul(vec3(1.38, 1.32, 1.24)).toVar()
       const fracture = smoothstep(0.14, 0.42, macroLuma.mul(0.55).add(medLuma.mul(0.45))).toVar()
       const freshFace = smoothstep(0.32, 0.68, medLuma.mul(0.6).add(luma(boulderDetail).mul(0.4)))
+      // #807: the crack net at full contrast at every range read as crumpled paper on whole
+      // mountainsides. Near it keeps its bite; past ~300 m it eases to a third and the face
+      // reads by its broad tones (sheets, stains, streaks) instead.
+      const crackBite = detailFade.mul(0.65).add(0.35).toVar()
       const cliffTone = graniteBase
-        .mul(mix(vec3(0.42, 0.44, 0.48), vec3(1.58, 1.54, 1.48), fracture))
+        .mul(mix(mix(vec3(0.82, 0.82, 0.83), vec3(0.42, 0.44, 0.48), crackBite), mix(vec3(1.2, 1.18, 1.15), vec3(1.58, 1.54, 1.48), crackBite), fracture))
         .add(vec3(0.055, 0.050, 0.044).mul(freshFace)).toVar()
 
       if (rich) {
@@ -544,6 +586,17 @@ export function pbrAlpineSurface(
       const sunWarm = mix(vec3(1), vec3(1.12, 1.07, 0.99), float(sunward))
       const verticalRunoff = smoothstep(0.24, 0.70, float(broad).mul(0.6).add(float(mid).mul(0.5))).mul(smoothstep(0.22, 0.55, slope))
       const finalCliff = cliffTone.mul(zoneShift).mul(sunWarm).mul(mix(vec3(1), vec3(0.72, 0.71, 0.70), verticalRunoff.mul(0.42))).toVar()
+      // #807: iron-oxide staining, the ochre and rust weathering rind on Sierra granite (and the
+      // San Juans' altered volcanics), in broad patches on steep faces, from the shared fields.
+      // And desert-varnish water streaks: dark lanes hanging down steep faces, one noise tap
+      // stretched eight times along height (lanes ~10 m across, ~80 m long), only on rock.
+      const stain = smoothstep(0.18, 0.62, float(mid).mul(0.7).sub(float(broad).mul(0.45)).add(hollow.mul(0.2)))
+        .mul(smoothstep(0.2, 0.5, slope)).mul(0.55).toVar()
+      finalCliff.assign(mix(finalCliff, finalCliff.mul(vec3(1.13, 0.98, 0.8)), stain))
+      const streakN = fastNoise3(vec3(pN.x.mul(0.1), float(pN.y).mul(0.0125), pN.z.mul(0.1)).add(vec3(warp2.x, 0, warp2.y).mul(0.3)))
+      const lane = smoothstep(0.25, 0.65, streakN.add(float(fine).mul(0.15)))
+        .mul(smoothstep(0.3, 0.62, slope)).mul(float(1).sub(alpineBand.mul(0.5))).toVar()
+      finalCliff.assign(finalCliff.mul(float(1).sub(lane.mul(0.34))))
 
       // Mossy scree & lichen-flecked pockets right along the hillside rock-to-soil collar below snowline.
       const rockCollar = rockMask.mul(float(1).sub(rockMask)).mul(4).mul(float(1).sub(smoothstep(top.mul(0.40), top.mul(0.58), y)))
@@ -841,6 +894,11 @@ export function pbrOutcropSurface(
   roughness: GroundNode
 } {
   const packNode = runtimeFor('alpine').node
+  // #807 pass 2: the snow cover once per fragment, shared by colour and roughness (it was built in
+  // both, about nine noise taps twice). Both read it at the material's top level, never inside a
+  // branch, so the one declaration is in scope for both.
+  const snowShared = rockSnowCover(shadeAt(p), vec3(normal).normalize(), outcropAo, snowLine, zoneTopU,
+    cameraPosition.distance(p)).toVar('outcropSnowCover')
   const colour = Fn(() => {
     const pS = shadeAt(p)
     const up = vec3(normal).normalize()
@@ -880,13 +938,9 @@ export function pbrOutcropSurface(
     const footSoil = float(1).sub(smoothstep(0.02, 0.24, float(outcropAo))).mul(belowSnow).mul(0.36)
     const grounded = mix(dryStone, color(0x3a382d), footSoil).mul(aoFactor)
 
-    // Crisp alpine snow / frost resting on flat upward benches and tabular monolith tops above snowline.
-    const lee = up.x.mul(0.49).sub(up.z.mul(0.87))
-    const drift = float(p.y).sub(float(snowLine)).div(max(float(120), float(zoneTopU)))
-      .add(lee.mul(0.035))
-      .add(macroLuma.sub(0.26).mul(0.18))
-    const snowMask = smoothstep(-0.045, 0.045, drift).mul(smoothstep(0.54, 0.84, up.y))
-    const snowTone = mix(color(0xc5cdd4), color(0xf5f3ea), smoothstep(0.12, 0.42, macroLuma))
+    // Snow on benches, tops and in upward-facing crevices, its edges cutting across facets (#807).
+    const snowMask = snowShared
+    const snowTone = rockSnowColour(pS, outcropAo, dist).mul(float(0.94).add(smoothstep(0.12, 0.42, macroLuma).mul(0.06)))
     return mix(grounded, snowTone, snowMask)
   })()
 
@@ -900,10 +954,10 @@ export function pbrOutcropSurface(
 
     const nMacro = triNormalRoughFn(packNode, vec3(pS).mul(0.024), up, w, int(LAYER_CLIFF_NORM)).toVar()
     const nMed = triNormalRoughFn(packNode, vec3(pS).mul(0.095), up, w, int(LAYER_BOULDER_NORM)).toVar()
+    const snowMask = snowShared
+    // Snow fills the granite's cracks: its relief is a quarter of the rock's beneath it.
     const normalDelta = nMacro.xyz.mul(1.05).add(nMed.xyz.mul(float(0.65).add(closeFade.mul(0.35)))).mul(normalFade)
-
-    const drift = float(p.y).sub(float(snowLine)).div(max(float(120), float(zoneTopU)))
-    const snowMask = smoothstep(-0.045, 0.045, drift).mul(smoothstep(0.54, 0.84, up.y))
+      .mul(float(1).sub(snowMask.mul(0.75)))
     const baseRough = mix(nMacro.w, nMed.w, 0.48).clamp(0.74, 0.96)
     const roughness = max(float(0.56), baseRough.sub(snowMask.mul(0.14)))
     return vec4(normalDelta, roughness)

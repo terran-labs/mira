@@ -8,6 +8,9 @@ import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { MarsRocks, plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { ShoreBoulders, shoreNearNow } from '../../src/world/terrain/ShoreBoulders'
@@ -20,9 +23,10 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 // Read the actual draw buffer. Reconstructing the recipe's transform in this
 // test would miss a renderer that seats or tilts an instance differently.
-function instanceAt(group: THREE.Group, x: number, z: number) {
+function instanceAt(group: THREE.Object3D, x: number, z: number, contact = true) {
   group.updateMatrixWorld(true)
   const matrix = new THREE.Matrix4()
+  let dip = 0
   let geometry: THREE.BufferGeometry | undefined
   group.traverseVisible(mesh => {
     if (geometry || !(mesh instanceof THREE.InstancedMesh)) return
@@ -31,12 +35,15 @@ function instanceAt(group: THREE.Group, x: number, z: number) {
       matrix.premultiply(mesh.matrixWorld)
       if (Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z) < 0.001) {
         geometry = mesh.geometry
+        dip = mesh.geometry.getAttribute('cliffDip')?.getX(i) ?? 0
+        if (contact) expect(mesh.geometry.getAttribute('cliffTile')?.getZ(i) ?? 0).toBe(0)
+        expect(mesh.frustumCulled).toBe(false)
         return
       }
     }
   })
   if (!geometry) throw new Error(`No visible rock at ${x}, ${z}`)
-  return { geometry, matrix }
+  return { geometry, matrix, dip }
 }
 
 function surfaceError(collider: RAPIER.Collider, draw: ReturnType<typeof instanceAt>) {
@@ -53,6 +60,7 @@ function surfaceError(collider: RAPIER.Collider, draw: ReturnType<typeof instanc
     point.setScalar(0)
     for (let j = 0; j < 3; j++) {
       corner.fromBufferAttribute(pos, index.getX(i + j)).applyMatrix4(draw.matrix)
+      if (draw.dip) corner.y += draw.dip * draw.geometry.getAttribute('cliffCavity').getY(index.getX(i + j))
       point.addScaledVector(corner, 1 / 3)
       worst = Math.max(worst, corner.distanceTo(collider.projectPoint(corner, false)!.point))
     }
@@ -75,14 +83,20 @@ it.each([4, 373048])('matches the visible surface of every solid Alpine rock on 
   try {
     const erratics = plantGlacialErratics(data, sampler)
     const shore = plantShoreBoulders(data, sampler, erratics)
-    const outcrops = plantAlpineOutcroppings(data, sampler)
-    const check = (system: MarsRocks | TerrainOutcroppings, items: typeof erratics | typeof shore | typeof outcrops) => {
+    const outcrops = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
+    const talus = plantTalus(data, sampler, outcrops)
+    const check = (system: MarsRocks | TerrainOutcroppings, items: readonly { x: number; y: number; z: number; solid: boolean }[]) => {
       let worst = 0
       const solids = items.filter(it => it.solid)
       expect(solids.length).toBeGreaterThan(0)
-      for (const { x, z } of solids) {
-        camera.position.set(x, 0, z)
+      for (const { x, y, z } of solids) {
+        camera.position.set(x, y, z)
         if (system === rocks) rocks.update()
+        else {
+          camera.updateMatrixWorld()
+          updateCurve(camera.position, data.size)
+          cliffs.refreshVisibility()
+        }
         system.syncColliders(x, z)
         const matches: RAPIER.Collider[] = []
         world.forEachCollider(c => {
@@ -90,12 +104,12 @@ it.each([4, 373048])('matches the visible surface of every solid Alpine rock on 
           if (Math.hypot(at.x - x, at.z - z) < 0.001) matches.push(c)
         })
         expect(matches).toHaveLength(1)
-        worst = Math.max(worst, surfaceError(matches[0], instanceAt(system.group, x, z)))
+        worst = Math.max(worst, surfaceError(matches[0], instanceAt(scene, x, z)))
       }
-      expect(worst).toBeLessThan(0.001)
+      expect(worst).toBeLessThanOrEqual(0.0001)
       return { count: solids.length, worst }
     }
-    const result = { shore: check(rocks, shore), erratics: check(rocks, erratics), outcrops: check(cliffs, outcrops) }
+    const result = { shore: check(rocks, shore), erratics: check(rocks, erratics), outcrops: check(cliffs, outcrops), talus: check(cliffs, talus) }
     console.log('Contact error in metres', seed, JSON.stringify(result))
 
     // A later archetype must not disappear because distant cliff faces were
@@ -110,7 +124,8 @@ it.each([4, 373048])('matches the visible surface of every solid Alpine rock on 
         camera.updateMatrixWorld()
         updateCurve(camera.position, data.size)
         cliffs.refreshVisibility()
-        instanceAt(cliffs.group, it.x, it.z)
+        expect(cliffs.stats.visibleTriangles).toBeLessThanOrEqual(13_800)
+        instanceAt(cliffs.group, it.x, it.z, false)
       }
     }
   } finally {
@@ -118,6 +133,20 @@ it.each([4, 373048])('matches the visible surface of every solid Alpine rock on 
     cliffs.dispose()
     world.free()
     params.set(qualityProfile.def.id, previous)
+  }
+}, 60_000)
+
+it('keeps a closed cliff shell at every viewing distance', () => {
+  for (let lod = 0; lod < 4; lod++) {
+    const shell = buildButtress(lod)
+    const index = shell.index!
+    const open = new Set<string>()
+    for (let i = 0; i < index.count; i++) {
+      const a = index.getX(i), b = index.getX(i % 3 === 2 ? i - 2 : i + 1)
+      if (!open.delete(b + ':' + a)) open.add(a + ':' + b)
+    }
+    expect(open.size).toBe(0)
+    shell.dispose()
   }
 })
 
@@ -129,9 +158,10 @@ it('keeps a solid stone on the same mesh as the camera bobs across its detail bo
     shore.rebuild([{ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, radius,
       sx: 2, sy: 1, sz: 2, form: 0, kind: 0, rank: 0, solid: true }], 2048)
     const edge = radius + shoreNearNow()
-    shore.update(edge - 0.05, 0)
+    shore.update(edge - 0.6, 0)
     const near = instanceAt(parent, 0, 0).geometry
-    shore.update(edge + 0.05, 0)
+    // Move far enough to force compaction on both sides of the threshold.
+    shore.update(edge + 0.6, 0)
     expect(instanceAt(parent, 0, 0).geometry).toBe(near)
   } finally {
     shore.dispose()

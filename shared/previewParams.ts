@@ -488,6 +488,17 @@ export const alpineRevisionParam = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
 })
 
+/**
+ * Alpine geomorphology (#807). 1 reshapes a revision 2 Alpine world's mountains after the shape pass:
+ * the crag field is taken as uplift and carved by stream-power erosion into dendritic ridges, couloirs
+ * and arêtes, glaciated above the snowline into troughs and cirques, with scree aprons at the foot.
+ * Fresh Alpine worlds stamp this on. Missing values in old saves retain the original ground.
+ */
+export const alpineGeomorph = defineParam<number>({
+  id: 'terrain.alpineGeomorph', label: 'Alpine geomorphology (#807)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({
