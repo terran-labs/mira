@@ -108,8 +108,8 @@ export function realHoleState(data: TerrainData): RealHoleState | null { return 
 export function terrainSurfaceAt(data: TerrainData, x: number, z: number): number {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   let gx = (x + half) / cell, gz = (z + half) / cell
-  gx = gx < 0 ? 0 : gx > n - 1.0001 ? n - 1.0001 : gx
-  gz = gz < 0 ? 0 : gz > n - 1.0001 ? n - 1.0001 : gz
+  gx = !Number.isFinite(gx) || gx < 0 ? 0 : gx > n - 1.0001 ? n - 1.0001 : gx
+  gz = !Number.isFinite(gz) || gz < 0 ? 0 : gz > n - 1.0001 ? n - 1.0001 : gz
   const ix = Math.floor(gx), iz = Math.floor(gz), fx = gx - ix, fz = gz - iz
   const i = iz * n + ix, h = data.heights
   return fx + fz <= 1
@@ -130,15 +130,19 @@ function gridNormal(data: TerrainData, ix: number, iz: number, out: number[], o:
 /** The terrain's normal at (x, z): its vertex normals blended over the triangle, then normalised. */
 export function terrainNormalAt(data: TerrainData, x: number, z: number, out: number[] = [0, 0, 0], o = 0): number[] {
   const n = data.resolution, cell = data.cell, half = data.size / 2
-  const gx = (x + half) / cell, gz = (z + half) / cell
-  const ix = Math.min(n - 2, Math.max(0, Math.floor(gx))), iz = Math.min(n - 2, Math.max(0, Math.floor(gz)))
+  let gx = (x + half) / cell, gz = (z + half) / cell
+  gx = !Number.isFinite(gx) || gx < 0 ? 0 : gx > n - 1.0001 ? n - 1.0001 : gx
+  gz = !Number.isFinite(gz) || gz < 0 ? 0 : gz > n - 1.0001 ? n - 1.0001 : gz
+  const ix = Math.floor(gx), iz = Math.floor(gz)
   const fx = gx - ix, fz = gz - iz
   const a = [0, 0, 0], b = [0, 0, 0], d = [0, 0, 0]
   let wa: number, wb: number, wd: number
   if (fx + fz <= 1) { gridNormal(data, ix, iz, a, 0); gridNormal(data, ix + 1, iz, b, 0); gridNormal(data, ix, iz + 1, d, 0); wa = 1 - fx - fz; wb = fx; wd = fz }
   else { gridNormal(data, ix + 1, iz + 1, a, 0); gridNormal(data, ix, iz + 1, b, 0); gridNormal(data, ix + 1, iz, d, 0); wa = fx + fz - 1; wb = 1 - fx; wd = 1 - fz }
   const x0 = a[0] * wa + b[0] * wb + d[0] * wd, y0 = a[1] * wa + b[1] * wb + d[1] * wd, z0 = a[2] * wa + b[2] * wb + d[2] * wd
-  const inv = 1 / Math.hypot(x0, y0, z0)
+  const len = Math.hypot(x0, y0, z0)
+  if (!Number.isFinite(len) || len < 1e-12) { out[o] = 0; out[o + 1] = 1; out[o + 2] = 0; return out }
+  const inv = 1 / len
   out[o] = x0 * inv; out[o + 1] = y0 * inv; out[o + 2] = z0 * inv
   return out
 }

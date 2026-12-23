@@ -696,6 +696,7 @@ export class Caverns implements System {
       const body = movers[j]
       if (!body.isValid()) continue
       const t = body.translation()
+      if (!Number.isFinite(t.x + t.z)) continue
       const relX = c.centreX - t.x, relZ = c.centreZ - t.z
       const wx = relX >= -half && relX < half ? c.centreX : c.centreX - size * Math.floor(relX * invSize + 0.5)
       const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
@@ -1238,6 +1239,7 @@ export class Caverns implements System {
             const body = movers[j]
             if (!body.isValid()) continue
             const t = body.translation()
+            if (!Number.isFinite(t.x + t.z)) continue
             const mRelX = c.centreX - t.x, mRelZ = c.centreZ - t.z
             const mwx = mRelX >= -half && mRelX < half ? c.centreX : c.centreX - size * Math.floor(mRelX * invSize + 0.5)
             const mwz = mRelZ >= -half && mRelZ < half ? c.centreZ : c.centreZ - size * Math.floor(mRelZ * invSize + 0.5)
@@ -1377,6 +1379,7 @@ export class Caverns implements System {
   private place(): void {
     if (!this.entries.length || !this.camera) return
     const cam = this.camera.position
+    if (!Number.isFinite(cam.x + cam.y + cam.z)) return
     const size = this.sampler.data.size
     const hs = horizonState()
     const hsInvR = hs.invR
@@ -1596,8 +1599,11 @@ export class Caverns implements System {
    */
   setSun(dir: { x: number; y: number; z: number }): void {
     if (caveBounce.value <= 0 || !this.entries.length || !Number.isFinite(dir.x + dir.y + dir.z)) return
+    const dirLen = Math.hypot(dir.x, dir.y, dir.z)
+    if (!(dirLen > 1e-6)) return
+    const dxSun = dir.x / dirLen, dySun = dir.y / dirLen, dzSun = dir.z / dirLen
     const now = performance.now()
-    const dt = Number.isFinite(this.lastSunMs) ? Math.min(0.25, (now - this.lastSunMs) / 1000) : 0
+    const dt = Number.isFinite(this.lastSunMs) ? Math.max(0, Math.min(0.25, (now - this.lastSunMs) / 1000)) : 0
     this.lastSunMs = now
     const cam = this.camera?.position
     const camValid = Boolean(cam && Number.isFinite(cam.x + cam.z))
@@ -1613,9 +1619,9 @@ export class Caverns implements System {
         const dz = size > 0 ? wrapDelta(cam!.z, entry.placement.centreZ, size) : entry.placement.centreZ - cam!.z
         near = dx * dx + dz * dz < SUN_NEAR * SUN_NEAR
       }
-      if (!near || dir.x * sun.x + dir.y * sun.y + dir.z * sun.z > SUN_STEP_COS) continue
-      sun.x = dir.x; sun.y = dir.y; sun.z = dir.z
-      sun.target = cavernSunShare(this.sampler.data, entry.placement, dir)
+      if (!near || dxSun * sun.x + dySun * sun.y + dzSun * sun.z > SUN_STEP_COS) continue
+      sun.x = dxSun; sun.y = dySun; sun.z = dzSun
+      sun.target = cavernSunShare(this.sampler.data, entry.placement, sun)
       // A first measurement is shown at once; later ones ease in.
       if (!sun.measured) { sun.share = sun.target; sun.measured = true }
       this.sunCursor = (this.sunCursor + k + 1) % n
@@ -1664,6 +1670,7 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
+    retire(this.findWarm, this.crystalWarm)
     this.crystalMat?.dispose()
     this.findMat?.dispose()
     this.findWarm?.geometry.dispose()

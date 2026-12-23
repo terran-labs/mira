@@ -37,13 +37,14 @@ let lampsOffLastMs = NaN
 /** Advance the glow-worm sky's smooth headlight-dimming / lamps-off bloom envelope. */
 export function stepGlowWormLampsOff(dtSeconds?: number): number {
   const target = glowWormLampsTarget()
+  if (!Number.isFinite(lampsOffEased)) lampsOffEased = target
   const dt = dtSeconds !== undefined
-    ? Math.max(0, Math.min(0.25, dtSeconds))
+    ? (Number.isFinite(dtSeconds) ? Math.max(0, Math.min(0.25, dtSeconds)) : 0)
     : (() => {
         const now = typeof performance !== 'undefined' ? performance.now() : 0
         const raw = Number.isFinite(lampsOffLastMs) ? (now - lampsOffLastMs) * 0.001 : 1 / 60
         lampsOffLastMs = now
-        return Math.max(0, Math.min(0.1, raw))
+        return Number.isFinite(raw) ? Math.max(0, Math.min(0.1, raw)) : 0
       })()
   const k = 1 - Math.exp(-dt * 1.8)
   lampsOffEased += (target - lampsOffEased) * k
@@ -54,7 +55,8 @@ export function stepGlowWormLampsOff(dtSeconds?: number): number {
 
 /** Reset the glow-worm lamps-off envelope (used in tests for deterministic checks). */
 export function resetGlowWormLampsOff(value = glowWormLampsTarget()): void {
-  lampsOffEased = Math.max(0, Math.min(1, value))
+  const safe = Number.isFinite(value) ? value : glowWormLampsTarget()
+  lampsOffEased = Math.max(0, Math.min(1, safe))
   lampsOffLastMs = NaN
   glowWormLampsOffUniform.value = lampsOffEased
 }

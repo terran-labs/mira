@@ -209,7 +209,7 @@ export function cavernSkylights(c: CavernPlacement): readonly CavernSkylight[] {
 }
 
 /** True when plan column `(s, t)` / world `(wx, wz)` lies under a cavern's overhead skylight shaft (#805). */
-export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: number, wz: number): boolean {
+export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: number, wz: number, worldSize = 0): boolean {
   const list = cavernSkylights(c)
   for (let i = 0; i < list.length; i++) {
     const sk = list[i]
@@ -219,7 +219,8 @@ export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: numb
       const ds = s - sk.s!, dt = t - sk.t!
       if (ds * ds + dt * dt <= r2) return true
     } else if (Number.isFinite(sk.x) && Number.isFinite(sk.z)) {
-      const dx = wx - sk.x!, dz = wz - sk.z!
+      const dx = worldSize > 0 ? wrapDelta(sk.x!, wx, worldSize) : wx - sk.x!
+      const dz = worldSize > 0 ? wrapDelta(sk.z!, wz, worldSize) : wz - sk.z!
       if (dx * dx + dz * dz <= r2) return true
     }
   }
@@ -294,7 +295,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const inPlan = planDistance(c, s, t) < 0.5
       // An explicit overhead skylight shaft (#805) opens a passage column straight to the sky so
       // daylight, dusk amber, and moonlight flood smoothly out from the skylight pool into surrounding halls.
-      const skylight = covered && planDistance(c, s, t) < 1.5 && hasSkylightAt(c, s, t, wx, wz)
+      const skylight = covered && planDistance(c, s, t) < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
     },

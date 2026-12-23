@@ -175,7 +175,7 @@ export function fillSkyAccess(index: number, grid: AccessGrid, now = performance
     atlasData[dst + 3] = h(grid.terrain?.passage[src] ?? 1)
   }
   atlasTex.needsUpdate = true
-  p.readyAt = now
+  p.readyAt = Number.isFinite(now) ? now : 0
   p.grid = grid
 }
 
@@ -219,10 +219,11 @@ export function followSkyAccess(camX: number, camZ: number, now = performance.no
     order.push({ p, d: Math.hypot(dx, dz) - g.radius, ox: g.x + shiftX, oz: g.z + shiftZ })
   }
   order.sort((a, b) => a.d - b.d)
+  const safeNow = Number.isFinite(now) ? now : 0
   const n = Math.min(ACCESS_SLOTS, order.length)
   for (let i = 0; i < n; i++) {
     const { p, ox, oz } = order[i], g = p.frame
-    const t = Math.min(1, Math.max(0, (now - p.readyAt) / ACCESS_FADE_MS))
+    const t = Number.isFinite(p.readyAt) ? Math.min(1, Math.max(0, (safeNow - p.readyAt) / ACCESS_FADE_MS)) : 0
     slotA[i].set(ox, oz, g.dirX, g.dirZ)
     slotB[i].set(g.s0, g.t0, g.baseY, t * t * (3 - 2 * t))
     slotC[i].set(p.u0, p.v0, g.ns, g.nt)
@@ -237,6 +238,7 @@ export function followSkyAccess(camX: number, camZ: number, now = performance.no
  */
 export function skyAccessHere(x: number, y: number, z: number, now = performance.now()): number {
   if (!Number.isFinite(x + y + z)) return 1
+  const safeNow = Number.isFinite(now) ? now : 0
   let a = 1
   for (const p of placed) {
     const g = p.grid
@@ -246,7 +248,7 @@ export function skyAccessHere(x: number, y: number, z: number, now = performance
     if (dx * dx + dz * dz > g.radius * g.radius) continue
     // The image of the point nearest the grid, in the grid's own tile coordinates.
     const v = skyAccess(gridDistanceAt(g, g.centreX - dx, y, g.centreZ - dz), caveFalloff.value, Math.min(1, Math.max(0, caveFloor.value)))
-    const t = Math.min(1, Math.max(0, (now - p.readyAt) / ACCESS_FADE_MS))
+    const t = Number.isFinite(p.readyAt) ? Math.min(1, Math.max(0, (safeNow - p.readyAt) / ACCESS_FADE_MS)) : 0
     const w = t * t * (3 - 2 * t)
     a = Math.min(a, 1 + (v - 1) * w)
   }
@@ -338,11 +340,13 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
  */
 const minRadianceValue = new Vector3()
 export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderGroup).onRenderUpdate((frame) => {
-  const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
+  const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
+  const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
+  const minVal = Number.isFinite(caveMinimum.value) ? Math.max(0, caveMinimum.value) : 0
   // The radiance that shows as light.caveMinimum on screen for rock seen edge-on, through the tone map and
   // this world's grade (Volcanic's strong S curve keeps a fifth of a dark value), and through the
   // edge-on share of the facing term the shaders apply.
-  const k = exposedForShown(Math.max(0, caveMinimum.value), liveGrade) / (CAVE_MIN_EDGE * exposure)
+  const k = exposedForShown(minVal, liveGrade) / (CAVE_MIN_EDGE * exposure)
   return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 /**
@@ -351,9 +355,11 @@ export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderG
  */
 const openMinValue = new Vector3()
 export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
-  const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
+  const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
+  const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
   const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value)
-  const k = skyAccessLight.night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
+  const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
+  const k = night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 

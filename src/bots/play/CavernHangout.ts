@@ -126,17 +126,18 @@ export function cavernFormationPoint(
   const b = Math.max(6, c.chamberWide - 3.6)
   const ds = centre.s - c.length
   const dt = centre.t - c.bend
-  const cs = Math.cos(angle)
-  const ct = Math.sin(angle)
+  const safeAngle = Number.isFinite(angle) ? angle : 0
+  const cs = Math.cos(safeAngle)
+  const ct = Math.sin(safeAngle)
   const qa = (cs * cs) / (a * a) + (ct * ct) / (b * b)
   const qb = (ds * cs) / (a * a) + (dt * ct) / (b * b)
   const qc = (ds * ds) / (a * a) + (dt * dt) / (b * b) - 1
   const disc = Math.max(0, qb * qb - qa * qc)
   let rMax = qa > 1e-8 ? Math.max(5.5, (-qb + Math.sqrt(disc)) / qa) : 8
-  // Keep the whole ring HANGOUT_PILLAR_CLEAR from the pillar.
-  if (pillar) rMax = Math.min(rMax, Math.hypot(centre.s - pillar.s, centre.t - pillar.t) - HANGOUT_PILLAR_CLEAR)
+  // Keep the whole ring HANGOUT_PILLAR_CLEAR from the pillar without flipping negative.
+  if (pillar) rMax = Math.max(0.5, Math.min(rMax, Math.hypot(centre.s - pillar.s, centre.t - pillar.t) - HANGOUT_PILLAR_CLEAR))
   const rMin = Math.min(6.4, rMax * 0.88)
-  const lane = Math.max(-1, Math.min(1, laneOffset))
+  const lane = Number.isFinite(laneOffset) ? Math.max(-1, Math.min(1, laneOffset)) : 0
   const r = rMin + (rMax - rMin) * Math.max(0.15, Math.min(0.85, 0.5 + lane * 0.2))
   return toWorld(c, centre.s + cs * r, centre.t + ct * r, out)
 }
@@ -283,6 +284,7 @@ export class CavernHangout {
       }
       this.session = null
     }
+    this.people = []
     this.nextAt = INITIAL_DELAY_S
   }
 
@@ -295,6 +297,7 @@ export class CavernHangout {
     say: Tell,
   ): void {
     this.people = people
+    if (!Number.isFinite(now)) return
     if (!explore || !tuning.botsCavernHangout.value || brains.some(b => b.raceGoal)) {
       if (this.session) this.clear()
       return
@@ -484,7 +487,8 @@ export class CavernHangout {
       const control: Control = {
         kind: 'control',
         step: (dt, input) => {
-          elapsed += dt
+          const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+          elapsed += safeDt
           if (brain.remote || vehicle.isLocal || vehicle.zorb.active || brain.raceGoal || !tuning.botsCavernHangout.value) return false
           const pos = vehicle.body.translation()
           const wx = near(pos.x, cavern.x)
@@ -562,7 +566,7 @@ export class CavernHangout {
           }
 
           if (member.phase === 'exit') {
-            exitElapsed += dt
+            exitElapsed += safeDt
             if (exitElapsed > EXIT_TIMEOUT_S || loc.s < -cavern.apron - 5) return false
             if (member.branchStage !== 'none' && member.branchIndex >= 0) {
               // Return cleanly to the branch fork before heading out the main tunnel.
@@ -603,7 +607,7 @@ export class CavernHangout {
           }
           const tx = near(targetX, pos.x)
           const tz = near(targetZ, pos.z)
-          const status = pilot.drive({ x: tx, z: tz, speed }, input, dt)
+          const status = pilot.drive({ x: tx, z: tz, speed }, input, safeDt)
           return !status.flipped && status.stuckFor < tuning.recoveryTime.value * 1.5
         },
       }

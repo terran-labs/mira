@@ -12,6 +12,7 @@
  * numbers, no renderer: Caverns.ts calls it when the sun has moved, not every frame.
  */
 import type { TerrainData } from '../generate'
+import { wrapDelta } from '../../../../shared/wrap'
 import { type CavernPlacement, type RockSample, centreline, floorAt, rockField, toLocal, toWorld } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
 import { cavernSkylights, hasSkylightAt } from './skyAccess'
@@ -90,7 +91,7 @@ export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: 
       // Clear of the hill and its collar: nothing above can shade it.
       if (y > ground + 6) return true
       toLocal(c, x, z, _l)
-      if (hasSkylightAt(c, _l.s, _l.t, x, z)) continue
+      if (hasSkylightAt(c, _l.s, _l.t, x, z, data.size)) continue
       if (rockField(c, _l.s, _l.t, y, ground, _sample).value > 0) return false
     }
     return true
@@ -107,7 +108,11 @@ export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: 
     if (!Number.isFinite(sk.radius) || !(sk.radius > 0)) continue
     let skS: number, skT: number
     if (Number.isFinite(sk.s) && Number.isFinite(sk.t)) { skS = sk.s!; skT = sk.t! }
-    else if (Number.isFinite(sk.x) && Number.isFinite(sk.z)) { toLocal(c, sk.x!, sk.z!, _l); skS = _l.s; skT = _l.t }
+    else if (Number.isFinite(sk.x) && Number.isFinite(sk.z)) {
+      const sx = data.size > 0 ? c.x + wrapDelta(c.x, sk.x!, data.size) : sk.x!
+      const sz = data.size > 0 ? c.z + wrapDelta(c.z, sk.z!, data.size) : sk.z!
+      toLocal(c, sx, sz, _l); skS = _l.s; skT = _l.t
+    }
     else continue
     total++
     if (traceOpen(skS, skT)) lit++
