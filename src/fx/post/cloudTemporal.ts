@@ -3,7 +3,7 @@ import {
   QuadMesh, RendererUtils, RenderTarget, Vector2, Vector3, Vector4, WebGPUCoordinateSystem,
 } from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, clamp, dot, float, floor, fract, frameId, getScreenPositionFromClip, getViewPosition,
+  Fn, If, Loop, abs, clamp, dot, float, floor, fract, getScreenPositionFromClip, getViewPosition,
   inverseSqrt, max, min, mix, passTexture, screenCoordinate,
   select, smoothstep, texture, uniform, uv, vec2, vec4, wgslFn,
 } from 'three/tsl'
@@ -40,18 +40,36 @@ export function cloudJitterTemporalOffset(frame: number): number {
   return (f & 1) * 0.125 + ((f >> 1) & 1) * 0.0625
 }
 
+/**
+ * Counts the frames in which cloud was drawn. Three's frameId counts animation frames instead, and the
+ * frame cap skips draws between them: at 60 on a 120 Hz display it moves by two, so a four-step sequence
+ * read from it would use two steps, and at 30 only one, which leaves static march slices (#824).
+ */
+export class CloudJitterClock {
+  private frame = -1
+  private drawn = -1
+  /** The offset for this frame. Every cloud pass in one frame gets the same one. */
+  offset(frameId: number): number {
+    if (frameId !== this.frame) {
+      this.frame = frameId
+      this.drawn = (this.drawn + 1) & 3
+    }
+    return cloudJitterTemporalOffset(this.drawn)
+  }
+  /** Start the sequence again, so a capture repeats exactly. */
+  restart(): void { this.frame = -1; this.drawn = -1 }
+}
+const jitterClock = new CloudJitterClock()
+
 export function cloudMarchJitter(): N {
   // Exact 2x2 Bayer stratification ({0, 0.25, 0.5, 0.75}) with a 4-frame Van der Corput sub-step inside
   // [0, 0.25) (#556, #824). Every 3x3 [1,2,1]x[1,2,1] tent neighbourhood below weighs the four spatial
   // phases equally, and four frames cover all 16 sub-step phases uniformly without low-frequency beats.
   const cell = floor(screenCoordinate.xy)
-  const b0 = float(frameId.mod(2))
-  const b1 = floor(float(frameId.mod(4)).mul(0.5))
-  const turn = b0.mul(0.125).add(b1.mul(0.0625))
-  return fract(cell.x.mul(0.5).add(cell.y.mul(0.75)).add(turn.mul(jitterTurn)))
+  return fract(cell.x.mul(0.5).add(cell.y.mul(0.75)).add(jitterOffset))
 }
 /** post.cloudJitterTurn: 1 steps the march offset across the 4-frame sub-cell sequence, 0 holds it. */
-const jitterTurn = uniform(1).onRenderUpdate(() => postCloudJitterTurn.value)
+const jitterOffset = uniform(0).onRenderUpdate((frame: N) => jitterClock.offset(frame.frameId) * postCloudJitterTurn.value)
 
 // Store linear eye depth in the history depth attachment. Saturation denotes distant sky.
 const depthRange = 32000
@@ -215,7 +233,7 @@ export class CloudTemporal extends Node {
     this.material.depthFunc = AlwaysDepth
   }
 
-  resetHistory(): void { this.initialized = false }
+  resetHistory(): void { this.initialized = false; jitterClock.restart() }
 
   updateBefore(frame: N): undefined {
     if (!this.enabled) return
@@ -384,7 +402,9 @@ export class CloudTemporal extends Node {
             If(keep, () => {
               const histSample = channels(this.history.sample(prevUv).level(0)).toVar()
               const source = channels(spatial)
-              const softKeep = select(skyKept, float(1).sub(near).mul(CLOUD_FAR_SKY_SOFT_CLAMP), float(0)).toVar()
+              // Only where all nine taps are open sky (count 16). Beside a ridge or a vehicle the bilinear
+              // history read mixes in its cloudless texels, which only the hard clamp takes back out.
+              const softKeep = select(skyKept.and(count.greaterThan(15.5)), float(1).sub(near).mul(CLOUD_FAR_SKY_SOFT_CLAMP), float(0)).toVar()
               let blended: N
               if (useF16) {
                 blended = cloudTemporalResolveF16({

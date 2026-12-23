@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
 import {
-  CLOUD_FAR_SKY_SOFT_CLAMP, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
+  CloudJitterClock, CLOUD_FAR_SKY_SOFT_CLAMP, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
   clipCloudHistory, cloudJitterPhase, cloudJitterTemporalOffset, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory,
 } from '../../src/fx/post/cloudTemporal'
 import { presetFor } from '../../src/core/quality'
@@ -197,6 +197,19 @@ it('covers all 16 sub-step phases uniformly over 4 frames with no low-frequency 
   allPhases.sort((a, b) => a - b)
   expect(allPhases).toHaveLength(16)
   for (let i = 0; i < 16; i++) expect(allPhases[i]).toBeCloseTo(i / 16, 12)
+})
+
+it('steps the march once per drawn frame, whatever the frame cap skips (#824)', () => {
+  // Animation frames per drawn frame: 1 uncapped, 2 for 60 on 120 Hz, 3 for 30 on 90 Hz, 4 for 30 on 120 Hz.
+  for (const stride of [1, 2, 3, 4]) {
+    const clock = new CloudJitterClock()
+    const seen = [0, 1, 2, 3].map(i => {
+      const offset = clock.offset(100 + i * stride)
+      expect(clock.offset(100 + i * stride)).toBe(offset) // a second cloud pass in the same frame
+      return offset
+    })
+    expect(seen).toEqual([0, 0.125, 0.0625, 0.1875])
+  }
 })
 
 it('uses damped far-sky retention and enables post.cloudFarSmooth on Desktop High (#824)', () => {

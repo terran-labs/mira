@@ -140,7 +140,7 @@ export const postCloudBeforeTaau = defineParam({ id: 'post.cloudBeforeTaau', lab
 export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 /** Issue 709: how far cloud history may stray from this frame's neighbourhood, in standard deviations of it. */
 export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })
-/** Issue 709: how far the march's start offset turns each frame (1 the golden ratio, 0 held still). */
+/** Issue 709: whether the march's start offset steps through its four-frame sequence (1) or holds still (0). */
 export const postCloudJitterTurn = defineParam({ id: 'post.cloudJitterTurn', label: 'Cloud march offset turn per frame', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 /** Issue 709: open sky keeps its cloud history while the camera turns (0 as before: a fast turn threw it away and showed the raw march). */
 export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', label: 'Cloud history kept over open sky while turning', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
