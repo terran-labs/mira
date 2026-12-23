@@ -410,6 +410,8 @@ const ACTIVE_STATE_MS = 5000
 const JOIN_GRACE_MS = 10_000
 /** At most one malformed-message line per connection in this time, ms. */
 const MALFORMED_LOG_MS = 60_000
+/** At most one client-reported rescue error line per connection in this time, ms. */
+const RESCUED_LOG_MS = 10_000
 /** At most one hill capture line per room in this time, ms; later ones are counted into it. */
 const CAPTURE_LOG_MS = 30_000
 /** How often, at most, a busy room persists "still active" for the Durable Object. */
@@ -438,6 +440,8 @@ export class Room {
   readonly tag: string
   /** Server ms of the last malformed-message line, per connection. */
   private readonly malformedAt = new WeakMap<Peer, number>()
+  /** Server ms of the last client-reported rescue log line, per connection. */
+  private readonly rescuedAt = new WeakMap<Peer, { at: number; suppressed: number }>()
   /** Server ms of the last hill capture line, and captures since that were not logged. */
   private captureLoggedAt = -Infinity
   private capturesUnlogged = 0
@@ -885,10 +889,25 @@ export class Room {
         if (this.koth.out[player.info.id]) logEvent('lava_freed', { room: this.tag, player: player.info.id })
         delete this.koth.out[player.info.id]
         break
-      case 'rescued':
+      case 'rescued': {
         // Always a bug: a vehicle left the world or its position stopped being a number.
-        console.error(JSON.stringify({ event: 'rescued', room: this.tag, player: player.info.id, cause: ['fell', 'outside', 'nonfinite', 'underground'].includes(msg.cause) ? msg.cause : 'other' }))
+        const now = this.now()
+        const rec = this.rescuedAt.get(peer)
+        if (rec && now - rec.at < RESCUED_LOG_MS) {
+          rec.suppressed++
+          break
+        }
+        const suppressed = rec?.suppressed ?? 0
+        this.rescuedAt.set(peer, { at: now, suppressed: 0 })
+        console.error(JSON.stringify({
+          event: 'rescued',
+          room: this.tag,
+          player: player.info.id,
+          cause: ['fell', 'outside', 'nonfinite', 'underground'].includes(msg.cause) ? msg.cause : 'other',
+          ...(suppressed > 0 ? { suppressed } : {}),
+        }))
         break
+      }
       default:
         if ((msg as { type: string }).type !== 'hello') this.malformed(peer, 'type', data.length)
     }
@@ -1041,6 +1060,7 @@ export class Room {
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
     else this.withdrawRace(player.info.id)
     const wasActive = this.isActive(player, this.now())
+    this.dropCord(player)
     this.endCarry(player)
     this.clearPortals(player, true)
     this.players.delete(peer)
@@ -1052,6 +1072,7 @@ export class Room {
     }
     const id = player.info.id
     delete this.scores[id]
+    delete this.koth.out[id]
     this.holdFrac.delete(id)
     this.lastContact.delete(id)
     for (const other of this.players.values()) {
@@ -1062,6 +1083,7 @@ export class Room {
       this.roomMuted.clear()
       this.holdFrac.clear()
       this.lastContact.clear()
+      this.koth.out = {}
     }
     this.broadcast({ type: 'leave', id })
     const now = this.now()
@@ -1232,7 +1254,7 @@ export class Room {
     }
     // Older public rooms persisted the generic reset, sometimes with the default look omitted.
     // Preserve other saved worlds, including a host's deliberate edits.
-    if ((s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) {
+    if (s.params && typeof s.params === 'object' && (s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) {
       this.applyPublicPlanet()
       const storedGravity = s.params[worldGravity.def.id]
       // A generic reset used the registry default, even in a Moon room.
@@ -1244,9 +1266,19 @@ export class Room {
     if (s.modes !== 2 && this.values.get(gameMode.def.id) === MODE_TAG) this.values.set(gameMode.def.id, MODE_EXPLORE)
     // See RoomSnapshot.days: an old room's stopped clock was the default, not a choice.
     if (s.days !== 2 && this.values.get(sunDayLength.def.id) === 0) this.values.delete(sunDayLength.def.id)
-    this.it = s.it
-    this.scores = { ...s.scores }
-    this.nextId = Math.max(this.nextId, s.nextId)
+    this.it = typeof s.it === 'number' && Number.isInteger(s.it) && s.it >= 0 ? s.it : 0
+    this.scores = {}
+    if (s.scores && typeof s.scores === 'object') {
+      for (const [rawId, rawScore] of Object.entries(s.scores)) {
+        const scoreId = Number(rawId)
+        if (Number.isInteger(scoreId) && scoreId > 0 && typeof rawScore === 'number' && Number.isFinite(rawScore) && rawScore >= 0) {
+          this.scores[scoreId] = rawScore
+        }
+      }
+    }
+    if (typeof s.nextId === 'number' && Number.isInteger(s.nextId) && s.nextId >= 1 && s.nextId <= MAX_PLAYER_ID) {
+      this.nextId = Math.max(this.nextId, s.nextId)
+    }
     this.host = s.host ?? 0
     this.locked = Boolean(s.locked)
     this.mode = this.paramNumber(gameMode.def)
@@ -1287,7 +1319,7 @@ export class Room {
         // Its session carries on if it rejoins; if not, it ends as of when the room last saved it.
         player.session = cleanSession(entry.session)
         if (player.session) sessionPaused(player.session, entry.at, true)
-        this.nextId = Math.max(this.nextId, entry.info.id + 1)
+        this.advanceNextId(entry.info.id)
         this.hold({ send() {}, close() {} }, player, entry.at + REJOIN_GRACE * 1000)
         player.droppedAt = entry.at
       }
@@ -1358,7 +1390,7 @@ export class Room {
     // The session kept with the socket (a hibernation wake); none from an older attachment.
     player.session = cleanSession(session)
     this.players.set(peer, player)
-    this.nextId = Math.max(this.nextId, info.id + 1)
+    this.advanceNextId(info.id)
   }
 
   /** Player info for a peer, so a transport can store it alongside the socket. */
@@ -1373,6 +1405,7 @@ export class Room {
   private onHello(peer: Peer, msg: Extract<ClientMessage, { type: 'hello' }>, requireOccupied: boolean): void {
     if (msg.v !== PROTOCOL_VERSION) {
       this.sendTo(peer, { type: 'error', message: `protocol ${msg.v} not supported, server speaks ${PROTOCOL_VERSION}` })
+      this.pending.delete(peer)
       peer.close(4000, 'protocol')
       return
     }
@@ -1428,6 +1461,7 @@ export class Room {
     const ban = this.banished.find(aid, token)
     if (ban) {
       this.sendTo(peer, { type: 'ejected', by: 0, banish: ban.choice ?? (ban.until === null ? 'permanent' : '24h'), seconds: ban.until === null ? null : Math.ceil((ban.until - this.now()) / 1000) })
+      this.pending.delete(peer)
       peer.close(CLOSE_EJECTED, 'ejected')
       return
     }
@@ -1503,6 +1537,7 @@ export class Room {
       this.track('room_full', { ...commonOfHello(msg, this.geo.get(peer) ?? NO_GEO), recipe: this.presence().recipeId ?? '', roomKind: roomKind(this.name) })
       // An overflow public room ("lobby#2" or "public-alpine#2") names itself, for a client's one retry (full=).
       this.sendTo(peer, { type: 'error', message: 'room is full', ...(this.name.includes('#') ? { room: this.name } : {}) })
+      this.pending.delete(peer)
       peer.close(4001, 'full')
       return
     }
@@ -1550,8 +1585,7 @@ export class Room {
     const used = new Set([...this.players.values()].map((p) => p.info.slot))
     let slot = 0
     while (used.has(slot)) slot++
-    const id = this.nextId++
-    if (this.nextId > MAX_PLAYER_ID) this.nextId = 1
+    const id = this.allocatePlayerId()
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
@@ -1810,6 +1844,7 @@ export class Room {
     this.releaseCreatures(id)
     this.bots.delete(id)
     delete this.scores[id]
+    delete this.koth.out[id]
     this.holdFrac.delete(id)
     this.lastContact.delete(id)
     for (const other of this.players.values()) {
@@ -2583,7 +2618,7 @@ export class Room {
   private onRam(reporter: Player, otherId: unknown, push?: unknown): void {
     if (typeof otherId !== 'number') return
     const other = this.byId(otherId)
-    if (!other || other === reporter) return
+    if (!other || other === reporter || reporter.heldUntil || other.heldUntil) return
     const now = this.now()
     const a = reporter.lastState
     const b = other.lastState
@@ -2751,10 +2786,10 @@ export class Room {
     }
     const choice = isBanishChoice(banish) ? banish : 'none'
     const ms = BANISH_MS[choice]
-    if (ms > 0) {
+    if (ms > 0 && (target.aid || target.token)) {
       const added = this.banished.add({ ...(target.aid ? { aid: target.aid } : {}), ...(target.token ? { token: target.token } : {}), name: target.info.name, until: ms === Infinity ? null : this.now() + ms, choice })
       if (added === 'full') { this.sendTo(peer, { type: 'banish-refused', reason: 'full' }); return }
-      this.saveBanishes()
+      if (added) this.saveBanishes()
     }
     const targetPeer = this.peerOf(target)
     this.broadcastGame('eject', actor.info.id, target.info.id)
@@ -3436,6 +3471,30 @@ export class Room {
     return ++player.jsonCount <= MAX_JSON_PER_SECOND
   }
 
+  private advanceNextId(seenId: number): void {
+    if (!Number.isInteger(seenId) || seenId < 1 || seenId > MAX_PLAYER_ID) return
+    if (seenId >= MAX_PLAYER_ID) this.nextId = 1
+    else this.nextId = Math.max(this.nextId, seenId + 1)
+  }
+
+  /** Allocate a player id in 1..MAX_PLAYER_ID that is not in use by any connected or held player. */
+  private allocatePlayerId(): number {
+    let candidate = Number.isInteger(this.nextId) && this.nextId >= 1 && this.nextId <= MAX_PLAYER_ID ? this.nextId : 1
+    for (let tried = 0; tried < MAX_PLAYER_ID; tried++) {
+      let taken = false
+      for (const p of this.players.values()) {
+        if (p.info.id === candidate) { taken = true; break }
+      }
+      if (!taken) {
+        this.nextId = candidate >= MAX_PLAYER_ID ? 1 : candidate + 1
+        return candidate
+      }
+      candidate = candidate >= MAX_PLAYER_ID ? 1 : candidate + 1
+    }
+    this.nextId = candidate >= MAX_PLAYER_ID ? 1 : candidate + 1
+    return candidate
+  }
+
   private byId(id: number): Player | undefined {
     const bot = this.bots.get(id)
     if (bot) return bot
@@ -3612,6 +3671,9 @@ function cleanRaceUpdate(raw: unknown): RaceUpdate | null {
   if (!d || typeof d.label !== 'string' || d.label.length < 1 || d.label.length > 80
     || ![d.x, d.y, d.z].every((n) => Number.isFinite(n) && Math.abs(n) <= 100000)
     || !Number.isFinite(d.radius) || d.radius < 1 || d.radius > 50) return null
+  const rawLabel = cleanChatText(d.label)
+  if (!rawLabel || rawLabel.length > 80) return null
+  const label = filterChat(rawLabel).slice(0, 80)
   if (!Array.isArray(r.participants) || r.participants.length < 1 || r.participants.length > MAX_ROOM_PLAYERS + MAX_BOTS) return null
   const ids = new Set<number>()
   const participants: RaceUpdate['participants'] = []
@@ -3621,9 +3683,14 @@ function cleanRaceUpdate(raw: unknown): RaceUpdate | null {
     participants.push({ id: p.id, name: '', status: p.status })
   }
   if (r.reason !== undefined && (typeof r.reason !== 'string' || r.reason.length > 120)) return null
+  let reason: string | undefined
+  if (r.reason !== undefined) {
+    const cleaned = cleanChatText(r.reason)
+    if (cleaned) reason = filterChat(cleaned).slice(0, 120)
+  }
   return { id: r.id, revision: r.revision, phase: r.phase, remainingMs: r.remainingMs,
-    destination: { label: d.label, x: d.x, y: d.y, z: d.z, radius: d.radius }, participants,
-    winnerId: r.winnerId, ...(r.reason === undefined ? {} : { reason: r.reason }) }
+    destination: { label, x: d.x, y: d.y, z: d.z, radius: d.radius }, participants,
+    winnerId: r.winnerId, ...(reason === undefined ? {} : { reason }) }
 }
 
 function isShot(s: unknown): s is ShotInfo {
