@@ -19,8 +19,13 @@
  *     bowls with horns standing between them.
  *  4. Hillslopes: mass-conserving talus relaxation at an angle of repose that varies with rock
  *     hardness bands, so hard benches stand as cliffs and soft rock spills into scree aprons.
- *  5. The result is upsampled to the 4 m grid with the original crag field's fine relief added back
- *     for granite texture, and blended in only over mountain ground away from the arrival pads.
+ *  5. Aprons: walls shed concave talus and decomposed-granite fans onto the floor below, so faces
+ *     sweep down into the valley instead of standing straight out of the meadow.
+ *  6. An erosion filter (gradient-aligned stripes on jittered periodic grids, 64/32/16 m) cuts
+ *     couloirs and ribs down every face; crests are sharpened before it.
+ *  7. The result is upsampled to the 4 m grid with the original crag field's fine relief added back
+ *     for granite texture, and blended in only over mountain ground and its aprons, away from the
+ *     arrival pads and the central horn.
  *
  * Deterministic across engines: arithmetic, square roots and fixed iteration orders only, no
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
@@ -64,16 +69,20 @@ export const GEOMORPH = {
   restoreCap: 1.4,
   /** Steps at 32 m, 16 m and 8 m. Most of the drainage organises on the coarse lattices. */
   steps32: 40,
-  steps16: 16,
-  steps8: 6,
+  steps16: 14,
+  steps8: 8,
   /** 0 skips the stream-power landscape and carves the crag relief with the erosion filter alone
    * (approach A on its own, for comparison in tools/alpine-geomorph-lab.ts). */
   streamPower: 1,
   /** Drainage area (m^2) at which a channel head forms; smaller faces stay at their angle of repose. */
   channelArea: 2500,
   /** Glacial erodibility above the snowline, as a share of the mountains' tallest uplift. */
-  glacial: 0.0055,
-  snowline: 0.5,
+  glacial: 0.011,
+  snowline: 0.45,
+  /** Talus and decomposed-granite aprons: walls taller than apronWall metres shed a concave apron
+   * reaching apronReach metres (varied by up to half either way) onto the floor below. */
+  apronWall: 38,
+  apronReach: 120,
   /** Angle of repose (tangent) for scree and for the hardest bands. */
   screeTalus: 0.85,
   cliffTalus: 3.0,
@@ -216,7 +225,7 @@ function evolve(
   const rec = new Int32Array(count), dist = new Float64Array(count)
   const donorCount = new Int32Array(count), donorStart = new Int32Array(count + 1), donors = new Int32Array(count)
   const stack = new Int32Array(count), work = new Int32Array(count)
-  const area = new Float64Array(count), spread = new Float64Array(count)
+  const area = new Float64Array(count), spread = new Float64Array(count), ring = new Float64Array(count)
   const cellArea = cell * cell
   const wobble = new Float32Array(count * 8)
   for (let k = 0; k < wobble.length; k++) wobble[k] = 1 + 0.3 * jitter(k >> 3, k & 7, 0, seed)
@@ -261,12 +270,22 @@ function evolve(
       const k = stack[s]
       if (rec[k] !== k) area[rec[k]] += area[k]
     }
-    // Ice fills the trough: above the snowline the erosion reads the largest area within a cell,
-    // so a glacier's bed widens across its valley instead of cutting a V.
+    // Ice fills the trough: above the snowline the erosion reads the largest area within two
+    // cells, so a glacier's bed widens across its valley into a U, and a cirque's floor into a bowl.
+    // Only ground near or above the snowline needs it.
+    const iceLo = snowY - 40, iceSpan = 100
     for (let k = 0; k < count; k++) {
+      if (fixed[k] || h[k] < iceLo - 30) continue
       let m = area[k]
       const base = k * 8
-      for (let d = 0; d < 8; d++) { const a = area[nb[base + d]] * 0.7; if (a > m) m = a }
+      for (let d = 0; d < 8; d++) { const a = area[nb[base + d]] * 0.8; if (a > m) m = a }
+      ring[k] = m
+    }
+    for (let k = 0; k < count; k++) {
+      if (fixed[k] || h[k] < iceLo) { spread[k] = 0; continue }
+      let m = ring[k]
+      const base = k * 8
+      for (let d = 0; d < 8; d++) { const q = nb[base + d]; const a = (h[q] < iceLo - 30 ? area[q] : ring[q]) * 0.8; if (a > m) m = a }
       spread[k] = m
     }
     // Implicit stream power (n = 1, m = 1/2), outlets first.
@@ -276,12 +295,19 @@ function evolve(
       const y = h[k] + uplift[k]
       const r = rec[k]
       if (r === k) { h[k] = y; continue }
-      const ice = smoothstep(snowY - 40, snowY + 60, h[k])
       // Below a channel head the face is a hillslope: the talus shapes it, not the stream.
-      const channel = smoothstep(channelLo, channelHi, area[k])
-      const glacier = ice * smoothstep(channelLo, channelHi, spread[k])
-      if (channel <= 0 && glacier <= 0) { h[k] = y; continue }
-      const f = (channel * T.erodibility * Math.sqrt(area[k]) + glacier * T.glacial * Math.sqrt(spread[k])) * cell / dist[k]
+      let c = (area[k] - channelLo) / (channelHi - channelLo)
+      c = c <= 0 ? 0 : c >= 1 ? 1 : c * c * (3 - 2 * c)
+      let glacier = 0
+      if (spread[k] > 0) {
+        let i = (h[k] - iceLo) / iceSpan
+        i = i <= 0 ? 0 : i >= 1 ? 1 : i * i * (3 - 2 * i)
+        let g = (spread[k] - channelLo) / (channelHi - channelLo)
+        g = g <= 0 ? 0 : g >= 1 ? 1 : g * g * (3 - 2 * g)
+        glacier = i * g
+      }
+      if (c <= 0 && glacier <= 0) { h[k] = y; continue }
+      const f = (c * T.erodibility * Math.sqrt(area[k]) + (glacier > 0 ? glacier * T.glacial * Math.sqrt(spread[k]) : 0)) * cell / dist[k]
       let next = (y + f * h[r]) / (1 + f)
       if (next < floor[k]) next = floor[k]
       h[k] = next
@@ -332,14 +358,15 @@ function erosionFilter(relief: Float64Array, n: number, cell: number, size: numb
       pointZ[qj * cells + qi] = (0.2 + 0.6 * jitter(qj, qi, 2, octaveSeed)) * spacing
     }
     // The fall line, from differences two samples apart, where there is relief to carve.
-    const step = 2 * cell * 2
+    const invStep = 1 / (4 * cell)
     for (let j = 0; j < n; j++) {
-      const up = wrapIndex(j + 2, n) * n, down = wrapIndex(j - 2, n) * n, row = j * n
+      const up = (j + 2 < n ? j + 2 : j + 2 - n) * n, down = (j >= 2 ? j - 2 : j - 2 + n) * n, row = j * n
       for (let i = 0; i < n; i++) {
         const k = row + i
         if (relief[k] < 2) continue
-        gx[k] = (relief[row + wrapIndex(i + 2, n)] - relief[row + wrapIndex(i - 2, n)]) / step
-        gz[k] = (relief[up + i] - relief[down + i]) / step
+        const right = i + 2 < n ? i + 2 : i + 2 - n, left = i >= 2 ? i - 2 : i - 2 + n
+        gx[k] = (relief[row + right] - relief[row + left]) * invStep
+        gz[k] = (relief[up + i] - relief[down + i]) * invStep
       }
     }
     const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
@@ -356,9 +383,9 @@ function erosionFilter(relief: Float64Array, n: number, cell: number, size: numb
       const ci = Math.floor(x * inv), cj = Math.floor(z * inv)
       let sum = 0, weights = 0
       for (let dj = -1; dj <= 1; dj++) {
-        const qj = cj + dj, row = wrapIndex(qj, cells) * cells
+        const qj = cj + dj, row = (qj < 0 ? qj + cells : qj >= cells ? qj - cells : qj) * cells
         for (let di = -1; di <= 1; di++) {
-          const qi = ci + di, q = row + wrapIndex(qi, cells)
+          const qi = ci + di, q = row + (qi < 0 ? qi + cells : qi >= cells ? qi - cells : qi)
           const ox = x - qi * spacing - pointX[q], oz = z - qj * spacing - pointZ[q]
           const d2 = ox * ox + oz * oz
           if (d2 >= reach2) continue
@@ -374,10 +401,54 @@ function erosionFilter(relief: Float64Array, n: number, cell: number, size: numb
       const g = sum / weights
       // Gullies cut as V notches; ribs stand rounder and lower.
       const shaped = g >= 0 ? 0.55 * g : g
-      const amplitude = T.gullyDepth * spacing * smoothstep(0.15, 0.9, slope) * smoothstep(4, 60, r)
+      let a = (slope - 0.15) / 0.75, b = (r - 4) / 56
+      a = a >= 1 ? 1 : a * a * (3 - 2 * a)
+      b = b <= 0 ? 0 : b >= 1 ? 1 : b * b * (3 - 2 * b)
+      const amplitude = T.gullyDepth * spacing * a * b
       relief[k] = Math.max(0, r + amplitude * shaped)
     }
   }
+}
+
+/**
+ * Concave talus aprons on an n x n periodic lattice: the horizontal distance d from every cell to
+ * the nearest wall (relief over T.apronWall), by a two-sweep chamfer transform repeated so it wraps,
+ * and an apron of T.apronWall (1 - d / reach)^2 above the floor. The square makes it concave, steep
+ * at the wall's foot and easing out flat, the way scree and decomposed granite lie. The reach
+ * varies along the range with a periodic noise, so fans and short aprons alternate.
+ */
+function apronField(relief: Float64Array, n: number, cell: number, size: number, seed: number, T: Tuning): Float64Array {
+  const far = 1e9, dist = new Float64Array(n * n)
+  for (let k = 0; k < dist.length; k++) dist[k] = relief[k] >= T.apronWall ? 0 : far
+  const straight = cell, diagonal = cell * Math.SQRT2
+  for (let round = 0; round < 2; round++) {
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const k = j * n + i, up = wrapIndex(j - 1, n) * n
+      let d = dist[k]
+      const l = dist[j * n + wrapIndex(i - 1, n)] + straight; if (l < d) d = l
+      const u = dist[up + i] + straight; if (u < d) d = u
+      const ul = dist[up + wrapIndex(i - 1, n)] + diagonal; if (ul < d) d = ul
+      const ur = dist[up + wrapIndex(i + 1, n)] + diagonal; if (ur < d) d = ur
+      dist[k] = d
+    }
+    for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) {
+      const k = j * n + i, down = wrapIndex(j + 1, n) * n
+      let d = dist[k]
+      const r = dist[j * n + wrapIndex(i + 1, n)] + straight; if (r < d) d = r
+      const dn = dist[down + i] + straight; if (dn < d) d = dn
+      const dl = dist[down + wrapIndex(i - 1, n)] + diagonal; if (dl < d) d = dl
+      const dr = dist[down + wrapIndex(i + 1, n)] + diagonal; if (dr < d) d = dr
+      dist[k] = d
+    }
+  }
+  const out = new Float64Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i
+    const reach = T.apronReach * (1 + 0.5 * pperlin(i / n * 12, j / n * 12, seed, 12, 12))
+    const t = 1 - dist[k] / reach
+    out[k] = t > 0 ? T.apronWall * t * t : 0
+  }
+  return out
 }
 
 /** Reshape the mountains of `grid` in place. Returns the coarse lattice for tools. */
@@ -506,13 +577,22 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const r = newRelief[k]
     newRelief[k] = Math.max(0, r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r))
   }
-  // The erosion filter's broad octaves on the 8 m lattice, its finest on the 4 m grid.
-  const finest = T.gullySpacings[T.gullySpacings.length - 1]
-  erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, -1))
+  // Aprons: walls do not drop straight onto the meadow. Rockfall and decomposed granite pile at
+  // their feet in concave fans that sweep the faces down into the valley.
+  const apron = apronField(newRelief, fineN, fineCell, size, seed + 211, T)
+  for (let k = 0; k < newRelief.length; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
+  lap('apron')
+  // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the 4 m grid, where
+  // their V notches keep their edges.
+  erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1))
   const reliefUp = upsample(newRelief, fineN)
-  erosionFilter(reliefUp, span, cell, size, seed + 101, T, [finest])
+  erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1))
   lap('erosionFilter')
   const floorUp = upsample(floor, fineN), sourceUp = upsample(source, fineN)
+  // Where an apron reaches past the crag footprint it is allowed to stand: 1 on it, 0 off it.
+  const apronMask = new Float64Array(fineN * fineN)
+  for (let k = 0; k < apronMask.length; k++) apronMask[k] = smoothstep(0.5, 3, apron[k])
+  const apronUp = upsample(apronMask, fineN)
   const excessUp = upsample(excess, fineN), footprintUp = upsample(footprint, fineN)
   const clear2 = options.padClear * options.padClear
   const ease = options.padClear + 80
@@ -538,7 +618,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const fineRelief = original - sourceUp[u]
     const carved = floorUp[u] + Math.max(0, reliefUp[u]) + T.detail * fineRelief * smoothstep(4, 40, reliefUp[u])
     // Only mountain ground changes: where either the crags or the new ranges stand.
-    const weight = pad * smoothstep(1, 10, Math.max(excessUp[u], reliefUp[u])) * smoothstep(0.02, 0.2, footprintUp[u])
+    const weight = pad * smoothstep(1, 10, Math.max(excessUp[u], reliefUp[u])) * Math.max(smoothstep(0.02, 0.2, footprintUp[u]), apronUp[u])
     if (weight <= 0) continue
     heights[k] = Math.fround(original + (carved - original) * weight)
   }

@@ -153,7 +153,9 @@ for (let a = 0; a < 72; a++) {
 const planned = flag('plan', '')
 const [px, pz, pdx, pdz] = planned ? planned.split(',').map(Number) : [lake.x - best.dx * (lake.radius + 18), lake.z - best.dz * (lake.radius + 18), best.dx, best.dz]
 console.log(`plan: --plan=${px.toFixed(1)},${pz.toFixed(1)},${pdx.toFixed(4)},${pdz.toFixed(4)}`)
-await panorama(`lake-seed${seed}-${tag}.png`, { x: px, z: pz, y: Math.max(height(px, pz), lake.surface) + 3 }, pdx, pdz, 0.1, 62)
+// Over the water near the shore, 9 m up, looking across the lake (as the capture tool does).
+const over = lake.radius * 0.8, toShore = lake.radius + 18 - over
+await panorama(`lake-seed${seed}-${tag}.png`, { x: px + pdx * toShore, z: pz + pdz * toShore, y: lake.surface + 9 }, pdx, pdz, 0.12, 62)
 await panorama(`valley-seed${seed}-${tag}.png`, { x: px, z: pz, y: lake.surface + 120 }, pdx, pdz, -0.02, 70)
 const pad = data.layout.spawns[0]
 

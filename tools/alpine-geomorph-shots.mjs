@@ -6,10 +6,10 @@
  *     [--seeds=4,7] [--sizes=desktop,phone] [--modes=0,1] [--port=5231]
  *
  * Poses, each computed from the world's own layout so before and after match exactly:
- *  - arrival: 2.2 m over the pad, looking along the pad's heading.
- *  - lake: 2.2 m over the pad, looking at the primary lake's centre.
- *  - wall: 2.2 m over the pad, looking at the central horn's summit.
- *  - ridge: high on the central horn's flank (80 % of its summit height), looking back over the pad.
+ *  - arrival: the game's own chase camera on the pad.
+ *  - lake: 9 m over the primary lake near its shore, looking across it at the range with the most
+ *    mountain beyond it (the central horn excluded).
+ *  - valley: 120 m over the lake's far shore, looking at the same range.
  * Desktop 1280 x 720 at level 4, phone 390 x 844 at level 2, WebGPU. Serves this checkout and stops
  * the server when done; the whole job has a deadline.
  */
@@ -73,7 +73,9 @@ const helpers = () => {
     const shoreX = lake.x - best.dx * (lake.radius + 18), shoreZ = lake.z - best.dz * (lake.radius + 18)
     const ground = (x, z) => t.heightAt(x, z)
     return {
-      lake: { eye: [shoreX, Math.max(ground(shoreX, shoreZ), lake.surface) + 3, shoreZ], target: [lake.x + best.dx * 620, lake.surface + 150, lake.z + best.dz * 620], fov: 62 },
+      // Over the water just inside the near shore, clear of the shore's grass and trees, looking
+      // across the lake at the range.
+      lake: { eye: [lake.x - best.dx * lake.radius * 0.8, lake.surface + 9, lake.z - best.dz * lake.radius * 0.8], target: [lake.x + best.dx * 620, lake.surface + 110, lake.z + best.dz * 620], fov: 62 },
       valley: { eye: [shoreX, lake.surface + 120, shoreZ], target: [lake.x + best.dx * 700, lake.surface + 110, lake.z + best.dz * 700], fov: 70 },
       view: [best.dx, best.dz],
     }
