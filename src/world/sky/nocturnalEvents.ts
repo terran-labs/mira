@@ -3,10 +3,10 @@
  * (alpine, ice, archipelago, desert, swamp, volcanic, moon).
  *
  * Every solar night (18:00 to 06:00) unfolds across three C1-smooth overlapping acts:
- *   - Act 1 (18:00-21:00): Dusk Settle, twilight eases into crisp starlight.
+ *   - Act 1 (18:00-21:00): Dusk Settle. A quiet lead-in: it names the act and changes nothing drawn.
  *   - Act 2 (21:00-03:00): Deep Night Feature, deterministic per-night headline from
  *     (worldSeed, nightIndex) shared identically by every client in a room (calm, aurora bloom,
- *     or meteor shower).
+ *     or meteor shower). Hours are the camera's local hours, so the night is counted there too.
  *   - Act 3 (03:00-06:00): Pre-Dawn Mist, valley mist and low haze thicken smoothly before
  *     dissolving cleanly into sunrise.
  *
@@ -15,7 +15,7 @@
  * follow the general atmosphere rule safely for legacy bookmarks.
  */
 import { auroraNoise } from './auroraNoise'
-import { cyclePhaseFromSolarHour } from './dayCycle'
+import { cyclePhaseFromSolarHour, solarHourFromCyclePhase } from './dayCycle'
 import { sunNightShare } from './dayParams'
 import { smoothstep, wrapHour } from './skyMath'
 import {
@@ -43,7 +43,7 @@ export interface NocturnalActWeights {
 export interface NocturnalStage extends NocturnalActWeights {
   /** Selected headline event for this night (strictly 'calm' on airless Moon or when disabled). */
   event: NocturnalEventKind
-  /** Deterministic night counter shared across every client in a room (flips only at 06:00 sunrise). */
+  /** Deterministic night counter, the same for every client at the same place (flips only at local 06:00). */
   nightIndex: number
   /** Active dominant act: 0 daytime/off, 1 Dusk Settle, 2 Deep Night Feature, 3 Pre-Dawn Mist. */
   act: 0 | 1 | 2 | 3
@@ -51,7 +51,7 @@ export interface NocturnalStage extends NocturnalActWeights {
   auroraBoost: number
   /** Smooth floor on automatic space-weather activity [0..1] during an Act 2 aurora bloom. */
   auroraActivityFloor: number
-  /** Smooth meteor rate multiplier (>= 1; strictly 1 on Moon or non-meteor nights). */
+  /** Smooth multiplier on how often shooting stars appear (>= 1; strictly 1 on Moon or non-meteor nights). */
   meteorBoost: number
   /** Smooth pre-dawn mist/haze thickening boost (>= 0; strictly 0 on Moon or daytime). */
   mistBoost: number
@@ -108,28 +108,35 @@ function biomePredawnMistWeight(lookIdx: number): number {
 }
 
 /**
- * Deterministic night index shared by every client and the room server.
- * Because `cyclePhaseFromSolarHour` puts 06:00 sunrise at phase 0 and solar night (18:00..06:00)
- * in [1 - nightShare, 1), `Math.floor(baseCycles + anchorPhase + elapsedCycles)` stays strictly
- * constant across the entire night (zero midnight flip) and advances by +1 only at 06:00 sunrise
- * when every nocturnal act weight is 0.
+ * Which night it is where the camera stands, from shared settings and the room clock alone, so
+ * every client at that place agrees. It counts local sunrises: constant from one local 06:00 to
+ * the next, when every act weight is 0.
+ *
+ *  - `longitude` (radians, surfaceObserver) matters because the acts run on the camera's local
+ *    hour. Counted at the prime meridian, the night would change under a player far to the east or
+ *    west in the middle of their own night.
+ *  - The count up to the anchor runs at the recipe's own day, as the seasons' does (dayCycle.ts,
+ *    seasonOrbitTime), so moving the anchor without moving the hour (a pause, a reload, a host
+ *    handover) keeps tonight's event. With the clock stopped (`dayLength` 0) it holds.
  */
 export function nocturnalNightIndex(
   anchorHour: number,
   anchorTime: number,
   dayLength: number,
+  recipeDay: number,
   now: number,
+  longitude = 0,
   nightShare: number = sunNightShare.value,
 ): number {
-  if (!(dayLength > 0) || !Number.isFinite(dayLength) || !Number.isFinite(now) || !Number.isFinite(anchorTime)) {
-    return 0
-  }
-  const safeAnchor = Number.isFinite(anchorHour) ? anchorHour : 0
-  const baseCycles = Math.floor(anchorTime / dayLength)
-  const anchorPhase = cyclePhaseFromSolarHour(safeAnchor, nightShare)
-  const elapsedCycles = (now - anchorTime) / dayLength
-  const total = baseCycles + anchorPhase + elapsedCycles
-  return Number.isFinite(total) ? Math.floor(total) : 0
+  if (!Number.isFinite(anchorTime) || !(recipeDay > 0) || !Number.isFinite(recipeDay)) return 0
+  const anchorPhase = cyclePhaseFromSolarHour(Number.isFinite(anchorHour) ? anchorHour : 0, nightShare)
+  const running = dayLength > 0 && Number.isFinite(dayLength) && Number.isFinite(now)
+  const phase = anchorPhase + (running ? (now - anchorTime) / dayLength : 0)
+  const cycles = Math.floor(phase)
+  const sunrises = Math.round(anchorTime / recipeDay - anchorPhase) + cycles
+  const sinceSunrise = wrapHour(solarHourFromCyclePhase(phase - cycles, nightShare) - 6) / 24
+  const turns = Number.isFinite(longitude) ? longitude / (2 * Math.PI) : 0
+  return sunrises + Math.floor(sinceSunrise + turns - Math.floor(turns + 0.5))
 }
 
 /**
@@ -215,8 +222,9 @@ export function createNocturnalStage(): NocturnalStage {
 
 /**
  * Evaluate the live staged nocturnal state for this frame without allocations.
- * Respects `sky.nocturnalEvents`, vacuum/Moon gating (`airVis <= 0` or `look === 7`), and
- * `auroraFreq > 0` so turning aurora frequency off never forces an aurora bloom.
+ * Respects `sky.nocturnalEvents` and vacuum/Moon gating (`airVis <= 0` or `look === 7`). The
+ * caller passes `auroraAllowed` false when auroras are turned off (weather.auroraFrequency 0) or
+ * held by hand (sky.auroraActivity 0 or more): the stage then leaves the aurora alone.
  */
 export function evaluateNocturnalStage(
   lookIdx: number,
@@ -225,7 +233,7 @@ export function evaluateNocturnalStage(
   hour: number,
   airVis: number,
   out: NocturnalStage = createNocturnalStage(),
-  auroraFreq = 1,
+  auroraAllowed = true,
 ): NocturnalStage {
   const safeAir = Number.isFinite(airVis) ? Math.max(0, Math.min(1, airVis)) : 0
   const safeLook = Number.isFinite(lookIdx) ? Math.round(lookIdx) : 0
@@ -265,12 +273,11 @@ export function evaluateNocturnalStage(
       : out.act1 > 0.01 ? 1
         : 0
 
-  const allowAurora = Number.isFinite(auroraFreq) && auroraFreq > 0
   const auroraSurge = Math.max(1, Number.isFinite(skyNightAuroraSurge.value) ? skyNightAuroraSurge.value : 1)
   const meteorBurst = Math.max(1, Number.isFinite(skyNightMeteorBurst.value) ? skyNightMeteorBurst.value : 1)
   const predawnMist = Math.max(0, Number.isFinite(skyNightPredawnMist.value) ? skyNightPredawnMist.value : 0)
 
-  if (event === 'aurora' && allowAurora) {
+  if (event === 'aurora' && auroraAllowed) {
     out.auroraBoost = 1 + (auroraSurge - 1) * out.act2
     out.auroraActivityFloor = 0.88 * out.act2
   } else {
@@ -281,4 +288,27 @@ export function evaluateNocturnalStage(
   out.meteorBoost = event === 'meteors' ? 1 + (meteorBurst - 1) * out.act2 : 1
   out.mistBoost = predawnMist * out.act3 * safeAir * biomePredawnMistWeight(safeLook)
   return out
+}
+
+/** What the sky and fog are drawn with: the stage's four effects, eased. */
+export type NocturnalEffects = Pick<NocturnalStage, 'auroraBoost' | 'auroraActivityFloor' | 'meteorBoost' | 'mistBoost'>
+
+/** Seconds for a changed night to settle in. The acts themselves move far slower than this. */
+const EFFECT_SETTLE_SECONDS = 3
+
+export function createNocturnalEffects(): NocturnalEffects {
+  return { auroraBoost: Number.NaN, auroraActivityFloor: 0, meteorBoost: 1, mistBoost: 0 }
+}
+
+/**
+ * Ease the drawn effects toward the stage. The acts are smooth, but the night they belong to can
+ * change at once (a host moving the hour or the day's pace, or a player crossing the far meridian),
+ * and an aurora must not appear or vanish between two frames. The first sample is taken as it is.
+ */
+export function followNocturnalStage(shown: NocturnalEffects, stage: Readonly<NocturnalStage>, dt: number): void {
+  const k = Number.isFinite(shown.auroraBoost) ? (dt > 0 ? 1 - Math.exp(-dt / EFFECT_SETTLE_SECONDS) : 0) : 1
+  shown.auroraBoost = k === 1 ? stage.auroraBoost : shown.auroraBoost + (stage.auroraBoost - shown.auroraBoost) * k
+  shown.auroraActivityFloor += (stage.auroraActivityFloor - shown.auroraActivityFloor) * k
+  shown.meteorBoost += (stage.meteorBoost - shown.meteorBoost) * k
+  shown.mistBoost += (stage.mistBoost - shown.mistBoost) * k
 }

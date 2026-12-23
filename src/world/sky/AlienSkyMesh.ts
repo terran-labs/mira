@@ -59,7 +59,7 @@ import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
-import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
+import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, meteorSlotChance } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
@@ -1054,6 +1054,8 @@ export class AlienSkyMesh extends Mesh {
   readonly iono = createIonoUniforms()
   /** Periodic night shooting-star intensity (sky.meteors). */
   readonly meteorStrength = uniform(0)
+  /** How many times more often than usual shooting stars appear (#808). Read on the CPU only. */
+  meteorRate = 1
   /** Weather-controlled rare comet probability (weather.cometFrequency). */
   readonly cometFrequency = uniform(cometFrequency.value).setGroup(renderGroup).onRenderUpdate(() => cometFrequency.value)
   /** Comet coma and ion-tail brightness (weather.cometStrength). */
@@ -1274,7 +1276,7 @@ export class AlienSkyMesh extends Mesh {
         const frac = cycle - slot
         const hb = hash3Cpu(slot + 19.0, lane * 5.9 + 3.7, 11.1)
         const hBx = hb[0], hBy = hb[1], hBz = hb[2]
-        const chance = smoothstepCpu(0.81, 0.91, hBx)
+        const chance = meteorSlotChance(hBx, this.meteorRate)
         if (!(chance > 0.001)) continue
         const hc = hash3Cpu(slot + 43.0, lane * 8.3 + 2.9, 19.7)
         const hCx = hc[0], hCy = hc[1], hCz = hc[2]

@@ -39,11 +39,11 @@ import * as P from './sky/skyParams'
 import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/airlessFloorParams'
 import { VisualDayClock } from './sky/visualDayClock'
-import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
+import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { createNocturnalStage, evaluateNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
+import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
@@ -802,6 +802,7 @@ export function createEnvironment(
   const avgSky: RGB = [0, 0, 0]
   const auroraResult = { style: 0, drawn: true }
   const nocturnalStage = createNocturnalStage()
+  const nocturnal = createNocturnalEffects()
   let adapted = Number.NaN
   // A capture (core/clock.ts, issue 535) starts with the eye adapted to the scene as it is, and
   // with cloud drift, aurora curtain clock and reflection cadence reset to zero on the capture's
@@ -1270,9 +1271,12 @@ export function createEnvironment(
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const dayLength = effectiveDayLength()
     // Staged nocturnal acts & deterministic per-night events (#808 Phase 3): airless Moon stays calm.
-    const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, now)
-    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraFrequency.value)
-    updateFogLighting(night, nightLevelNow, nocturnalStage.mistBoost * nightVis)
+    const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, planetDayLength(currentPlanet().id), now, surfaceObserver.longitude)
+    const auroraStaged = auroraFrequency.value > 0 && skyAuroraActivity.value < 0
+    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged)
+    followNocturnalStage(nocturnal, nocturnalStage, dt)
+    // By the night's share, which reaches 0 with the sun on the horizon: the mist leaves with no step.
+    updateFogLighting(night, nightLevelNow, nocturnal.mistBoost * night)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     sky.starBrightness.value = night * P.skyStars.value
     const effectiveAir = planetary ? atmoLive.air : airVis
@@ -1304,7 +1308,7 @@ export function createEnvironment(
       daylightStarHold = daylightStarShare(zenithSkyShare(sun, atmoLive.altitude, atmo, sp, sunPow), skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value)
     } else daylightStarHold = 1
     sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
-    sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis * nocturnalStage.auroraBoost
+    sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
     const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
@@ -1374,13 +1378,13 @@ export function createEnvironment(
       sky.aurora.gate.value = 0
     } else if (confluence) {
       const activity = skyAuroraActivity.value < 0
-        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnalStage.auroraActivityFloor)
+        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor)
         : skyAuroraActivity.value
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
       // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
-      sky.auroraStrength.value = P.skyAurora.value * airVis * nocturnalStage.auroraBoost
+      sky.auroraStrength.value = P.skyAurora.value * airVis * nocturnal.auroraBoost
       auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
       sky.aurora.gate.value = aurora.style === 0 ? gate : auroraLit
       const ah = skyAuroraHeight.value
@@ -1396,7 +1400,7 @@ export function createEnvironment(
       const out = aurora.drawn && (stagedAurora || auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value)) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
-      auroraLit = night * P.skyAurora.value * nocturnalStage.auroraBoost * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
+      auroraLit = night * P.skyAurora.value * nocturnal.auroraBoost * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
         const ah = skyAuroraHeight.value
@@ -1429,7 +1433,9 @@ export function createEnvironment(
       writeIonoUniforms(sky.iono, iono, ionoOn)
     }
     // Meteors require an atmosphere to ablate; airless vacuum worlds show zero shooting stars (#808).
-    sky.meteorStrength.value = night * P.skyMeteors.value * nocturnalStage.meteorBoost * (P.skyStars.value > 0 ? 1 : 0) * smoothstep(0.08, 0.25, airVis)
+    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0) * smoothstep(0.08, 0.25, airVis)
+    // A shower is more shooting stars, not brighter ones (#199, #808).
+    sky.meteorRate = nocturnal.meteorBoost
     sky.syncShaderFeatures()
     sky.position.copy(game.camera.position)
 

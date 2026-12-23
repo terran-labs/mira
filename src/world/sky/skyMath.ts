@@ -139,6 +139,15 @@ export function sunE(sunY: number): number {
 const SUN_E_NOON = sunE(1)
 const INV_SUN_E_NOON = 1 / SUN_E_NOON
 
+/**
+ * How much of a shooting star a time slot gets, from its random `roll` in 0..1: most slots get none.
+ * `rate` widens the share that do (a meteor shower, #808); 1 is an ordinary night.
+ */
+export function meteorSlotChance(roll: number, rate = 1): number {
+  const r = Number.isFinite(rate) ? clamp(rate, 1, 5) : 1
+  return smoothstep(1 - 0.19 * r, 1 - 0.09 * r, roll)
+}
+
 /** 0 by day, 1 in full night. Twilight runs from the horizon to about 11 degrees below. */
 export function nightAmount(sunY: number): number {
   return 1 - smoothstep(-0.2, 0.0, sunY)

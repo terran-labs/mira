@@ -53,13 +53,16 @@ export const skyNightAuroraSurge = defineParam({
   step: 0.05,
 })
 
-/** Peak Act 2 meteor rate multiplier during a Meteor Shower night. */
+/**
+ * How many times more often shooting stars appear at the peak of a Meteor Shower night
+ * (skyMath.ts, meteorSlotChance). Each one keeps its ordinary faint, fading look (#199).
+ */
 export const skyNightMeteorBurst = defineParam({
   id: 'sky.nightMeteorBurst',
-  label: 'Meteor shower multiplier',
+  label: 'Meteor shower rate',
   group,
   scope: w,
-  default: 2.6,
+  default: 4,
   min: 1,
   max: 5,
   step: 0.1,

@@ -22,12 +22,14 @@ import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
 import * as orbit from '../../src/world/sky/ephemeris'
-import { currentHour, setDayClock } from '../../src/world/sky/dayCycle'
+import { currentHour, hourAt, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunNightShare } from '../../src/world/sky/dayParams'
 import { sunTimeOfDay } from '../../src/world/sky/skyParams'
 import {
+  createNocturnalEffects,
   createNocturnalStage,
   evaluateNocturnalStage,
+  followNocturnalStage,
   nocturnalActWeights,
   nocturnalNightIndex,
   pickNocturnalEvent,
@@ -41,6 +43,7 @@ import {
   skyNocturnalEvents,
 } from '../../src/world/sky/nocturnalParams'
 import { fogLighting } from '../../src/world/weather/fog'
+import { meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
 
 const ACTIVE_LOBBY_BIOMES = ['alpine', 'ice', 'archipelago', 'desert', 'swamp', 'volcanic', 'moon'] as const
 
@@ -127,12 +130,12 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
         // Sample across dusk (18:00), midnight (00:00), and pre-dawn (05:50): nightIndex stays identical.
         const samples = [0.02, 0.50, 0.96].map(frac => {
           const t = anchorTime + nightSpan * frac
-          return nocturnalNightIndex(anchorHour, anchorTime, dayLength, t, share)
+          return nocturnalNightIndex(anchorHour, anchorTime, dayLength, dayLength, t, 0, share)
         })
         expect(samples[1], `share=${share} midnight`).toBe(samples[0])
         expect(samples[2], `share=${share} pre-dawn`).toBe(samples[0])
         // Just past 06:00 sunrise (when all nocturnal acts are 0), nightIndex increments by +1.
-        const nextDayIdx = nocturnalNightIndex(anchorHour, anchorTime, dayLength, anchorTime + nightSpan + 1, share)
+        const nextDayIdx = nocturnalNightIndex(anchorHour, anchorTime, dayLength, dayLength, anchorTime + nightSpan + 1, 0, share)
         expect(nextDayIdx, `share=${share} next sunrise`).toBe(samples[0] + 1)
 
         // Two room clients synced via applyRoomWorld compute identical stage.
@@ -146,19 +149,92 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
         }
         applyRoomWorld(roomSnap)
         const hA = currentHour(roomTime)
-        const idxA = nocturnalNightIndex(sunTimeOfDay.value, sunDayEpoch.value, sunDayLength.value, roomTime, sunNightShare.value)
+        const idxA = nocturnalNightIndex(sunTimeOfDay.value, sunDayEpoch.value, sunDayLength.value, dayLength, roomTime, 0, sunNightShare.value)
         const stageA = evaluateNocturnalStage(2, 894493, idxA, hA, 1)
 
         // Client B starts from a different local nightShare before receiving room welcome.
         params.set(sunNightShare.def.id, share === 0.5 ? 0.15 : 0.5, 'local')
         applyRoomWorld(roomSnap)
         const hB = currentHour(roomTime)
-        const idxB = nocturnalNightIndex(sunTimeOfDay.value, sunDayEpoch.value, sunDayLength.value, roomTime, sunNightShare.value)
+        const idxB = nocturnalNightIndex(sunTimeOfDay.value, sunDayEpoch.value, sunDayLength.value, dayLength, roomTime, 0, sunNightShare.value)
         const stageB = evaluateNocturnalStage(2, 894493, idxB, hB, 1)
 
         expect(idxA).toBe(idxB)
         expect(stageA).toEqual(stageB)
       }
+    } finally {
+      params.applySnapshot(saved)
+    }
+  })
+
+  it('keeps one night, and so one event, from local dusk to local dawn wherever the player stands', () => {
+    const anchorTime = 1_800_000_123, day = 1000
+    for (const longitude of [-3.1, -1.7, -0.4, 0, 0.4, 1.7, 3.1]) {
+      let previous: { night: number; hour: number } | undefined
+      let changes = 0
+      for (let t = 0; t <= day * 3; t += 1) {
+        const now = anchorTime + t
+        const hour = wrapHour(hourAt(9, anchorTime, day, now) + longitude * 12 / Math.PI)
+        const night = nocturnalNightIndex(9, anchorTime, day, day, now, longitude)
+        if (previous && night !== previous.night) {
+          // It changes only as the local hour passes sunrise, when no act is showing.
+          expect(night, `longitude ${longitude}`).toBe(previous.night + 1)
+          expect(previous.hour, `longitude ${longitude}`).toBeGreaterThan(5.5)
+          expect(previous.hour, `longitude ${longitude}`).toBeLessThanOrEqual(6)
+          expect(hour, `longitude ${longitude}`).toBeLessThan(6.5)
+          changes++
+        }
+        previous = { night, hour }
+      }
+      expect(changes, `longitude ${longitude}`).toBe(3)
+    }
+  })
+
+  it('keeps tonight\'s event when the clock is paused or anchored again at the same hour', () => {
+    const day = 1000
+    for (const anchorTime of [1_800_000_000, 1_800_000_333, 1_800_000_777]) {
+      for (const elapsed of [120, 480, 770, 860, 940]) {
+        const now = anchorTime + elapsed
+        const hour = hourAt(9, anchorTime, day, now)
+        const tonight = nocturnalNightIndex(9, anchorTime, day, day, now)
+        expect(nocturnalNightIndex(hour, now, day, day, now), 'anchored again').toBe(tonight)
+        expect(nocturnalNightIndex(hour, now, 0, day, now + 5000), 'paused').toBe(tonight)
+      }
+    }
+  })
+
+  it('makes a meteor shower more shooting stars, and an ordinary night exactly the old odds', () => {
+    const share = (rate: number) => {
+      let sum = 0
+      for (let i = 0; i < 1000; i++) sum += meteorSlotChance((i + 0.5) / 1000, rate)
+      return sum / 1000
+    }
+    expect(meteorSlotChance(0.80, 1)).toBe(0)
+    expect(meteorSlotChance(0.92, 1)).toBe(1)
+    expect(share(skyNightMeteorBurst.def.default)).toBeGreaterThan(share(1))
+    expect(share(skyNightMeteorBurst.def.max!)).toBeLessThanOrEqual(1)
+  })
+
+  it('leaves an aurora held by hand alone, and never switches one on or off between two frames', () => {
+    const saved = params.snapshot('all')
+    try {
+      params.set(skyNightEventChance.def.id, 1)
+      params.set(skyNightMeteorShare.def.id, 0)
+      const held = evaluateNocturnalStage(2, 1, 0, 0, 1, createNocturnalStage(), false)
+      expect(held.auroraBoost).toBe(1)
+      expect(held.auroraActivityFloor).toBe(0)
+
+      const shown = createNocturnalEffects()
+      const calm = createNocturnalStage()
+      const aurora = evaluateNocturnalStage(2, 1, 0, 0, 1)
+      expect(aurora.auroraActivityFloor).toBeGreaterThan(0.5)
+      followNocturnalStage(shown, calm, 0)
+      expect(shown).toEqual({ auroraBoost: 1, auroraActivityFloor: 0, meteorBoost: 1, mistBoost: 0 })
+      followNocturnalStage(shown, aurora, 1 / 60)
+      expect(shown.auroraActivityFloor).toBeLessThan(aurora.auroraActivityFloor * 0.05)
+      for (let i = 0; i < 60 * 30; i++) followNocturnalStage(shown, aurora, 1 / 60)
+      expect(shown.auroraActivityFloor).toBeCloseTo(aurora.auroraActivityFloor, 3)
+      expect(shown.auroraBoost).toBeCloseTo(aurora.auroraBoost, 3)
     } finally {
       params.applySnapshot(saved)
     }
@@ -259,7 +335,7 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
 
       // Non-finite inputs never produce NaN/Infinity.
       params.set(skyNocturnalEvents.def.id, true)
-      expect(nocturnalNightIndex(Number.NaN, Number.POSITIVE_INFINITY, -5, Number.NaN)).toBe(0)
+      expect(nocturnalNightIndex(Number.NaN, Number.POSITIVE_INFINITY, -5, Number.NaN, Number.NaN, Number.NaN)).toBe(0)
       evaluateNocturnalStage(Number.NaN, Number.NaN, Number.NaN, Number.NaN, Number.NaN, out)
       expect(Number.isFinite(out.auroraBoost)).toBe(true)
       expect(Number.isFinite(out.meteorBoost)).toBe(true)
