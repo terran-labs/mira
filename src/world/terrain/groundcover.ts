@@ -1053,7 +1053,9 @@ class Layer {
   /** O(active) list of slots where something actually grows, so compact() skips empty slots. */
   private readonly activeSlots: Int32Array
   private readonly activePos: Int32Array
-  private readonly slotLodMulSq: Float32Array
+  private readonly slotLodMul: Float32Array
+  /** Alpine treadmill slots remember near (1) or far (2) until replanted. */
+  private readonly slotLod: Uint8Array | null
   private activeCount = 0
   /** Some slot was replanted since the instances were last written. */
   private dirty = false
@@ -1153,7 +1155,8 @@ class Layer {
     })
     this.hasFar = this.batches.some((b) => b.far)
     this.slotShape = new Uint8Array(count)
-    this.slotLodMulSq = new Float32Array(count)
+    this.slotLodMul = new Float32Array(count)
+    this.slotLod = glacial && this.hasFar ? new Uint8Array(count) : null
     this.cellX = new Int32Array(count)
     this.cellZ = new Int32Array(count)
     this.queue = new Int32Array(count)
@@ -1434,11 +1437,14 @@ class Layer {
     // on the levels that draw a shorter distance.
     const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
     const far2 = far * far
-    const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMulSq
+    const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
-    const lodNearSq = lodNear * lodNear
-    const nearMin = lodNear * 0.8
-    const nearMax = lodNear * 1.2
+    // One compaction can move the eye 6.4 m. Avoid swapping hundreds
+    // of plants twice when the camera turns back across the same strip.
+    const lod = this.slotLod
+    const margin = lod ? 3.4 : 0
+    const nearMin = Math.max(0, lodNear * 0.8 - margin)
+    const nearMax = lodNear * 1.2 + margin
     const nearMin2 = nearMin * nearMin
     const nearMax2 = nearMax * nearMax
     if (batches.length === 1) {
@@ -1457,8 +1463,10 @@ class Layer {
           const s4 = s * 4
           let isFar = d2 > nearMax2
           if (!isFar && d2 > nearMin2) {
-            isFar = d2 > lodNearSq * sLod[s]
+            const limit = lodNear * sLod[s] + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
+            isFar = limit <= 0 || d2 > limit * limit
           }
+          if (lod) lod[s] = isFar ? 2 : 1
           if (isFar) {
             if (fk >= fRoom) continue
             const k3 = fk * 3, k4 = fk * 4
@@ -1512,8 +1520,10 @@ class Layer {
       if (distant) {
         let isFar = d2 > nearMax2
         if (!isFar && d2 > nearMin2) {
-          isFar = d2 > lodNearSq * sLod[s]
+          const limit = lodNear * sLod[s] + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
+          isFar = limit <= 0 || d2 > limit * limit
         }
+        if (lod) lod[s] = isFar ? 2 : 1
         if (isFar) { distant.add(sO, sP, sT, sG, s); continue }
       }
       near.add(sO, sP, sT, sG, s)
@@ -2090,7 +2100,8 @@ class Layer {
     const yaw = unit(h, 5) * Math.PI * 2
     P[s * 4] = yaw
     const lodMul = 0.8 + 0.4 * ((yaw * 2.17) % 1)
-    this.slotLodMulSq[s] = lodMul * lodMul
+    this.slotLodMul[s] = lodMul
+    if (this.slotLod) this.slotLod[s] = 0
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
     // gradually, so a layer near the cap keeps its variety instead of all stopping at it.
     P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale * batch.invMaxScale)

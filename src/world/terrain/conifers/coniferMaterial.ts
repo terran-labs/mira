@@ -8,8 +8,9 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
+import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { ditherThreshold } from './coniferImpostor'
@@ -64,7 +65,11 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   const coverage = sprayOpacity(atlas)
   if (fade) {
     // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
-    const distance = length(positionWorld.sub(cameraPosition))
+    // Use the same wrapped trunk origin as the CPU and billboard. Measuring
+    // individual fragments left the near branches opaque at mesh removal.
+    const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
+      builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
+    const distance = length(root.sub(cameraPosition)).toVarying()
     const toImpostor = distance.sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
     // The detail layer dissolves out from detailNear - detailBand to detailNear.
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
