@@ -184,7 +184,7 @@ try {
         const sc = await import('/src/world/terrain/snowCover.ts')
         const t = window.mira.terrain, cam = window.mira.game.camera
         const f16 = t.cover?.snowF16?.() ?? 'n/a'
-        const field = gc.zoneFloorField(t.data, (x, z) => t.heightAt(x, z), f16 === true)
+        const field = gc.zoneFloorField(t.data, (x, z) => t.heightAt(x, z), f16 === true, (x, z, n) => t.sampler.heightAndNormalAt(x, z, n))
         const out = { f16, rows: [] }, zf = { share: 0, tundra: 0, scour: 0, lee: 0 }
         const dir = new cam.position.constructor(); cam.getWorldDirection(dir)
         for (const along of [8, 14, 20, 30]) for (const side of [-10, -5, 0, 5]) {
