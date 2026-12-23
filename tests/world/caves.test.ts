@@ -267,7 +267,8 @@ describe('the cavern volume', () => {
         }
       }
       // And a roof over the chamber: rock above the driven floor at its centre.
-      toWorld(c, c.length, c.bend, w)
+      const cs = chamberCentreS(c)
+      toWorld(c, cs, centreline(c, cs), w)
       expect(blocked(w.x - c.centreX, ground.heightAt(w.x, w.z) + 4, ground.heightAt(w.x, w.z) + 60, w.z - c.centreZ)).toBe(true)
 
       // The hill's surface: over the pit it stands above the carved ground, and at its rim it is under it.
