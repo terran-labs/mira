@@ -59,14 +59,16 @@ export function springFloorRise(c: CavernPlacement, s: number, dt: number): numb
   const parting = noise3(s * 0.26, dt * 0.34, dip, c.seed + 93)
   const step = 0.14 * smoothstep(-0.16, 0.19, parting + dip * 0.15)
   const edge = wetHalf(c, s) + parting * 0.4
-  const toe = Math.max(2.25, edge - 0.35)
-  const bench = smoothstep(toe, toe + 1.55, dist)
+  const side = Math.sign(dt)
+  const wash = noise3(s * 0.28, side * 2.4, dip, c.seed + 127)
+  const toe = Math.max(2.27, edge - 0.24) + 0.58 * (wash + 0.62) ** 2
+  const bench = smoothstep(toe, toe + 1.28 + 0.54 * parting, dist)
   const broken = 1 - section(rock.cover, s)
   // Broad spalls rest against a low shelf. Keep their summits wider
   // than the mesh spacing so one high vertex cannot form a spike.
   const block = noise3(s * 0.43, dt * 0.60, dip, c.seed + 77)
   const rubble = smoothstep(-0.38, 0.6, block) * (0.48 + broken * 0.86)
-  const shelf = 1.55 + parting * 0.35 + rubble
+  const shelf = 1.46 + parting * 0.52 + rubble + 0.62 * wash
   return step + bench * shelf * smoothstep(-2, 2, s)
 }
 

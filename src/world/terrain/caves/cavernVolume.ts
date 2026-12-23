@@ -27,6 +27,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
+import { roundSpringRim } from './springRim'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
 
@@ -526,7 +527,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         const remaining = deadline === Infinity ? Infinity : Math.max(0.25, deadline - performance.now())
         const done = netStepper!.step(remaining)
         if (!done) return null
-        net = done
+        net = c.springSurvey && voxel < 1 ? roundSpringRim(done, c, voxel, s0, y0, t0) : done
         netStepper = null
         count = net.positions.length / 3
         vPos = new Float32Array(count * 3); vNor = new Float32Array(count * 3)
