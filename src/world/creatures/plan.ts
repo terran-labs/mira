@@ -80,6 +80,14 @@ export interface SpeciesSpec {
   turnRadius: number
   /** Legs shorter than this many metres are travelled at the walk. */
   hurryOver: number
+  /**
+   * How far the trunk leans with the ground, radians: nose up or down, and to either side.
+   * 0.42 and 0.2 when absent, which suits a meadow animal. One that lives on a hillside keeps
+   * its back along the slope, so its legs stay under it.
+   */
+  tilt?: { pitch: number; roll: number }
+  /** The gait it makes way for a vehicle at. The walk when absent. */
+  aside?: GaitSpec
 }
 
 export interface MemberSpec {
@@ -119,6 +127,13 @@ export interface GroupSpec {
    * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
    */
   swim?: number
+  /** Share of long legs taken at the fast gait, 0 to 1. A quarter when absent. */
+  hurry?: number
+  /**
+   * How many metres on the level a metre of climb is worth going round for. A group with it
+   * works its way along the hill and up by easy lines, as goats do, instead of straight over.
+   */
+  contour?: number
 }
 
 export interface CreatureWorld {
@@ -131,7 +146,8 @@ export interface CreatureWorld {
   /**
    * How thick or tall the plant cover is, 0 bare to 1 dense. Read only by groups that ask for
    * `sparse` stops. It must depend on the world alone, never on a player's graphics settings,
-   * or two players would plan different rounds.
+   * or two players would plan different rounds. For an animal of the ledges it is how poor a
+   * perch the ground makes instead (worldFauna/goatHabitat.ts): 0 a ledge, 1 nothing to stand for.
    */
   cover?(x: number, z: number): number
 }
@@ -201,6 +217,9 @@ interface Grid {
   clearance: Float32Array
   /** Metres to the nearest cell under water. */
   shore: Float32Array
+  /** Ground height and the price of climbing it, only for a group that follows the contour. */
+  height?: Float32Array
+  contour?: number
 }
 
 function chamfer(field: Float32Array, n: number, cell: number): void {
@@ -269,7 +288,7 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   }
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
-  return { n, cell, x0, z0, clearance, shore }
+  return spec.contour ? { n, cell, x0, z0, clearance, shore, height, contour: spec.contour } : { n, cell, x0, z0, clearance, shore }
 }
 
 const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
@@ -324,7 +343,8 @@ function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Ar
       const k = z * g.n + x
       if (done[k] || g.clearance[k] < need) continue
       const crowd = Math.max(0, comfort - g.clearance[k]) / comfort
-      const next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
+      let next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
+      if (g.height && g.contour) next += g.contour * Math.abs(g.height[k] - g.height[top])
       if (next < cost[k]) {
         cost[k] = next; prev[k] = top
         let i = heap.push(k) - 1
@@ -349,13 +369,31 @@ function sight(g: Grid, ax: number, az: number, bx: number, bz: number, need: nu
   return true
 }
 
-/** The searched cells, pulled taut wherever a straight line keeps its clearance. */
+/** Metres of up and down along the straight line between two cells. */
+function climb(g: Grid, height: Float32Array, a: number, b: number): number {
+  const ax = cellX(g, a), az = cellZ(g, a), dx = cellX(g, b) - ax, dz = cellZ(g, b) - az
+  const steps = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / g.cell))
+  let total = 0, last = height[a]
+  for (let i = 1; i <= steps; i++) {
+    const h = height[cellAt(g, ax + dx * i / steps, az + dz * i / steps)]
+    total += Math.abs(h - last); last = h
+  }
+  return total
+}
+
+/**
+ * The searched cells, pulled taut wherever a straight line keeps its clearance and, for a group
+ * that follows the contour, climbs no more than the way round it found.
+ */
 function route(g: Grid, from: number, to: number, need: number, taut: boolean): number[] | undefined {
   const { prev, cost } = search(g, from, need, to)
   if (!(cost[to] < Infinity)) return
   const cells: number[] = []
   for (let k = to; k >= 0; k = prev[k]) cells.push(k)
   cells.reverse()
+  const { height } = g
+  const climbed = height ? [0] : undefined
+  if (height && climbed) for (let k = 1; k < cells.length; k++) climbed.push(climbed[k - 1] + Math.abs(height[cells[k]] - height[cells[k - 1]]))
   const points: number[] = []
   let i = 0
   while (i < cells.length) {
@@ -364,6 +402,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean): 
     let j = i + 1
     if (taut) {
       for (let k = cells.length - 1; k > i + 1; k--) {
+        if (height && climbed && climb(g, height, cells[i], cells[k]) > climbed[k] - climbed[i] + .5 * g.cell) continue
         if (sight(g, cellX(g, cells[i]), cellZ(g, cells[i]), cellX(g, cells[k]), cellZ(g, cells[k]), need + g.cell * .5)) { j = k; break }
       }
     }
@@ -864,7 +903,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           const lead = m ? built[0].legs[s] : undefined
           let gait = species.walk, speed = gait.speed * scale
           if (!lead) {
-            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < .25) gait = species.fast
+            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < (spec.hurry ?? .25)) gait = species.fast
             // Never faster than the slowest member can follow.
             speed = Math.min(gait.speed * scale, pace)
           } else {

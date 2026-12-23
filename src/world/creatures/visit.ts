@@ -10,7 +10,9 @@
  * carries on as if nothing had happened.
  *
  * It is curiosity, never alarm: the animal walks at its ordinary pace, stops well short of the
- * person and is in no hurry to leave. Nothing here can make an animal run.
+ * person and is in no hurry to leave. A step aside is made at the walk too, unless the species
+ * names the gait it does it at (`SpeciesSpec.aside`): a goat skips along its ledge because that
+ * is how a goat goes anywhere. It goes the same few paces, stands, and comes back.
  */
 import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg } from './plan'
 import {
@@ -75,8 +77,10 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
   const backPath = sideTrip(group, index, far.x, far.z, far.hx, far.hz, home.x, home.z)
   if (!backPath) return
   const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
-  const gait = spec.species.walk, pace = .9 * gait.speed * scale
-  const out = legOn(outPath, gait, scale, pace, 0), back = legOn(backPath, gait, scale, pace, 0)
+  const walk = spec.species.walk, pace = .9 * walk.speed * scale
+  const brisk = gaze ? undefined : spec.species.aside
+  const out = brisk ? legOn(outPath, brisk, scale, .9 * brisk.speed * scale, 0) : legOn(outPath, walk, scale, pace, 0)
+  const back = legOn(backPath, walk, scale, pace, 0)
   const face = turnOnSpot(spec, home.x, home.z, returned.hx, returned.hz, home.hx, home.hz, 0)
   const moving = span(out) + span(back) + (face ? span(face) : 0)
   const hold = Math.min(rest, spare - moving)
@@ -145,7 +149,7 @@ export function visitPlay(visit: CreatureVisit, t: number): number {
 
 /**
  * An unhurried step aside from a vehicle passing close and fast at (vx, vz): a few paces away
- * from it at the ordinary walk, a pause that pays the vehicle no attention, and back. This is
+ * from it at the walk (or `SpeciesSpec.aside`), a pause that pays the vehicle no attention, and back. This is
  * the most an animal ever does about a vehicle. It is making room, not taking fright.
  */
 export function planStepAside(group: CreatureGroup, index: number, home: CreatureSeat, start: number,

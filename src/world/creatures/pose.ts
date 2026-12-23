@@ -266,8 +266,9 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
   const right = ground(out.x + mid * out.hx - half * out.hz, out.z + mid * out.hz + half * out.hx)
   const left = ground(out.x + mid * out.hx + half * out.hz, out.z + mid * out.hz - half * out.hx)
   const spanX = foreX - hindX
-  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-.42, Math.min(.42, Math.atan2(fore - hind, spanX))) : 0) + rock
-  out.roll = Math.max(-.2, Math.min(.2, .6 * Math.atan2(left - right, 2 * half)))
+  const lean = species.tilt?.pitch ?? .42, bank = species.tilt?.roll ?? .2
+  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-lean, Math.min(lean, Math.atan2(fore - hind, spanX))) : 0) + rock
+  out.roll = Math.max(-bank, Math.min(bank, .6 * Math.atan2(left - right, 2 * half)))
   out.y = (fore + hind + left + right) * .25 + bob
 
   // No leg may be asked to reach further than its bones: lower the body until all can. Feet

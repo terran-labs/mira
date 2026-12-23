@@ -31,7 +31,7 @@ describe('creature record on the wire', () => {
     expect(decodeCreatureEvent(good)).not.toBeNull()
     const bad: unknown[] = [null, 'x', {}, good.slice(0, 8), [...good, 1]]
     const shape = CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer]
-    for (const [i, value] of [[0, 256], [0, 0], [0, 2], [1, shape.length], [2, shape[0]], [2, 255], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
+    for (const [i, value] of [[0, 256], [0, 0], [0, 9], [1, shape.length], [2, shape[0]], [2, 255], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
       [6, 8001], [7, 0.25], [8, 0], [8, 0x10000], [3, '1']] as const) {
       const copy: unknown[] = [...good]; copy[i] = value; bad.push(copy)
     }
@@ -155,7 +155,7 @@ describe('creature records in the room', () => {
     for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member }))
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
-    for (const over of [{ plan: 2 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
+    for (const over of [{ plan: 9 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
     expect(heard(b.peer)).toHaveLength(CREATURE_LIVE_PER_PERSON)
   })
 

@@ -29,7 +29,9 @@ export const CREATURE_VISIT = 1
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
-export const CREATURE_PLANS = { sierraDeer: 1 } as const
+export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2 } as const
+/** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
+export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
 /**
  * Each plan's animals: members per group, by plan key. A record for any other plan, group or
  * member is refused when it is read, by the room and by clients alike, so everything the room
@@ -39,6 +41,9 @@ export const CREATURE_PLANS = { sierraDeer: 1 } as const
 export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
   // The Sierra's mule deer: one family, a doe, her fawn and a buck.
   [CREATURE_PLANS.sierraDeer]: [3],
+  // Mountain goats (#820): as many bands as a world may ask for. One with fewer ignores a record
+  // for a band it does not have, as it does any trip it cannot build.
+  [CREATURE_PLANS.alpineGoats]: Array.from({ length: GOAT_BANDS_MAX }, () => GOATS_PER_BAND),
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
