@@ -4,9 +4,11 @@
  *
  * Every solar night (18:00 to 06:00) unfolds across three C1-smooth overlapping acts:
  *   - Act 1 (18:00-21:00): Dusk Settle. A quiet lead-in: it names the act and changes nothing drawn.
- *   - Act 2 (21:00-03:00): Deep Night Feature, deterministic per-night headline from
- *     (worldSeed, nightIndex) shared identically by every client in a room (calm, aurora bloom,
- *     or meteor shower). Hours are the camera's local hours, so the night is counted there too.
+ *   - Act 2 (21:00-03:00): Deep Night Feature. An aurora the world's own weather brings
+ *     (weather.auroraFrequency) grows brighter toward the middle of the night and settles again;
+ *     nothing here makes one more often, unless sky.nightAuroraChance is raised. Some nights bring
+ *     a meteor shower, chosen from (worldSeed, nightIndex) so every client in a room has the same.
+ *     Hours are the camera's local hours, so the night is counted there too.
  *   - Act 3 (03:00-06:00): Pre-Dawn Mist, valley mist and low haze thicken smoothly before
  *     dissolving cleanly into sunrise.
  *
@@ -19,10 +21,10 @@ import { cyclePhaseFromSolarHour, solarHourFromCyclePhase } from './dayCycle'
 import { sunNightShare } from './dayParams'
 import { smoothstep, wrapHour } from './skyMath'
 import {
+  skyNightAuroraChance,
   skyNightAuroraSurge,
-  skyNightEventChance,
   skyNightMeteorBurst,
-  skyNightMeteorShare,
+  skyNightMeteorChance,
   skyNightPredawnMist,
   skyNocturnalEvents,
 } from './nocturnalParams'
@@ -41,15 +43,15 @@ export interface NocturnalActWeights {
 }
 
 export interface NocturnalStage extends NocturnalActWeights {
-  /** Selected headline event for this night (strictly 'calm' on airless Moon or when disabled). */
+  /** What this night stages of its own; an aurora from the weather is not counted here. */
   event: NocturnalEventKind
   /** Deterministic night counter, the same for every client at the same place (flips only at local 06:00). */
   nightIndex: number
   /** Active dominant act: 0 daytime/off, 1 Dusk Settle, 2 Deep Night Feature, 3 Pre-Dawn Mist. */
   act: 0 | 1 | 2 | 3
-  /** Smooth aurora strength multiplier (>= 1; strictly 1 on Moon or non-aurora nights). */
+  /** Smooth multiplier on whatever aurora is out (>= 1; strictly 1 on the Moon and outside Act 2). */
   auroraBoost: number
-  /** Smooth floor on automatic space-weather activity [0..1] during an Act 2 aurora bloom. */
+  /** Smooth floor on automatic space-weather activity [0..1] on a night that stages its own aurora. */
   auroraActivityFloor: number
   /** Smooth multiplier on how often shooting stars appear (>= 1; strictly 1 on Moon or non-meteor nights). */
   meteorBoost: number
@@ -61,27 +63,11 @@ export interface NocturnalStage extends NocturnalActWeights {
 const LOOK_MOON = 7
 
 /**
- * Biome-specific meteor share offset for the 7 active Lobby biomes (terrain.look):
- *   2 Alpine & 4 Ice favor auroral curtains; 1 Desert, 3 Tropic, 8 Mire, 0 Volcanic lean toward
- *   clear shooting-star showers; 7 Moon is strictly vacuum (never reaches here).
- * Retired looks (5 Obsidian, 6 Badlands, 9 Ares) fall back to the registry default cleanly.
+ * How a world leans on sky.nightMeteorChance, by terrain.look: Desert's dry air shows more showers,
+ * and Mire's cloud and thick air hide most of theirs. Every other world takes the setting as it is.
  */
-function biomeMeteorBias(lookIdx: number, baseShare: number): number {
-  const s = Math.max(0, Math.min(1, baseShare))
-  if (s <= 0 || s >= 1) return s
-  switch (lookIdx) {
-    case 2: // alpine
-    case 4: // ice
-      return Math.max(0.05, Math.min(0.95, s * 0.72))
-    case 1: // desert (clear dry skies favor meteor showers)
-      return Math.max(0.05, Math.min(0.95, s + (1 - s) * 0.72))
-    case 3: // archipelago (Tropic)
-    case 8: // swamp (Mire)
-    case 0: // volcanic
-      return Math.max(0.05, Math.min(0.95, s + (1 - s) * 0.45))
-    default:
-      return s
-  }
+function showerLeaning(lookIdx: number): number {
+  return lookIdx === 1 ? 1.4 : lookIdx === 8 ? 0.6 : 1
 }
 
 /**
@@ -177,31 +163,28 @@ export function nocturnalActWeights(
 }
 
 /**
- * Deterministic headline event selection for a given world seed, night index, and biome.
- * Strictly returns `'calm'` on airless worlds (`airVis <= 0` or Moon `look === 7`) or when
- * `eventChance <= 0`.
+ * What a night stages of its own, for a world seed, night index and biome: a meteor shower, or an
+ * aurora only where sky.nightAuroraChance asks for extra ones. A chance of 1 is every night.
+ * Strictly `'calm'` on airless worlds (`airVis <= 0` or Moon `look === 7`).
  */
 export function pickNocturnalEvent(
   lookIdx: number,
   worldSeed: number,
   nightIndex: number,
   airVis: number,
-  eventChance: number = skyNightEventChance.value,
-  meteorShare: number = skyNightMeteorShare.value,
+  meteorChance: number = skyNightMeteorChance.value,
+  auroraChance: number = skyNightAuroraChance.value,
 ): NocturnalEventKind {
   const safeAir = Number.isFinite(airVis) ? airVis : 0
   const safeLook = Number.isFinite(lookIdx) ? Math.round(lookIdx) : 0
   if (safeAir <= 0.01 || safeLook === LOOK_MOON) return 'calm'
-  const chance = Number.isFinite(eventChance) ? Math.max(0, Math.min(1, eventChance)) : 0
-  if (!(chance > 0)) return 'calm'
   const seed = Number.isFinite(worldSeed) ? Math.round(worldSeed) : 0
   const night = Number.isFinite(nightIndex) ? Math.round(nightIndex) : 0
-  // Salted independent hashes so event selection never correlates with aurora.ts night roll.
-  const triggerRoll = auroraNoise(seed ^ 0x51a7, night * 3 + 11)
-  if (chance < 1 && triggerRoll >= chance) return 'calm'
-  const kindRoll = auroraNoise(seed ^ 0x3c91, night * 3 + 29)
-  const effectiveMeteorShare = biomeMeteorBias(safeLook, Number.isFinite(meteorShare) ? meteorShare : 0.35)
-  return kindRoll < effectiveMeteorShare ? 'meteors' : 'aurora'
+  // Two salts, so neither roll follows the other or the weather's own (auroraConfluence.ts).
+  const meteors = meteorChance >= 1 ? 1 : meteorChance * showerLeaning(safeLook)
+  if (meteors > 0 && auroraNoise(seed ^ 0x51a7, night * 3 + 11) < meteors) return 'meteors'
+  if (auroraChance > 0 && auroraNoise(seed ^ 0x3c91, night * 3 + 29) < auroraChance) return 'aurora'
+  return 'calm'
 }
 
 export function createNocturnalStage(): NocturnalStage {
@@ -277,13 +260,8 @@ export function evaluateNocturnalStage(
   const meteorBurst = Math.max(1, Number.isFinite(skyNightMeteorBurst.value) ? skyNightMeteorBurst.value : 1)
   const predawnMist = Math.max(0, Number.isFinite(skyNightPredawnMist.value) ? skyNightPredawnMist.value : 0)
 
-  if (event === 'aurora' && auroraAllowed) {
-    out.auroraBoost = 1 + (auroraSurge - 1) * out.act2
-    out.auroraActivityFloor = 0.88 * out.act2
-  } else {
-    out.auroraBoost = 1
-    out.auroraActivityFloor = 0
-  }
+  out.auroraBoost = auroraAllowed ? 1 + (auroraSurge - 1) * out.act2 : 1
+  out.auroraActivityFloor = event === 'aurora' && auroraAllowed ? 0.88 * out.act2 : 0
 
   out.meteorBoost = event === 'meteors' ? 1 + (meteorBurst - 1) * out.act2 : 1
   out.mistBoost = predawnMist * out.act3 * safeAir * biomePredawnMistWeight(safeLook)

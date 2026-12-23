@@ -36,9 +36,9 @@ import {
 } from '../../src/world/sky/nocturnalEvents'
 import {
   skyNightAuroraSurge,
-  skyNightEventChance,
+  skyNightMeteorChance,
   skyNightMeteorBurst,
-  skyNightMeteorShare,
+  skyNightAuroraChance,
   skyNightPredawnMist,
   skyNocturnalEvents,
 } from '../../src/world/sky/nocturnalParams'
@@ -49,8 +49,8 @@ const ACTIVE_LOBBY_BIOMES = ['alpine', 'ice', 'archipelago', 'desert', 'swamp', 
 
 const ALL_NOCTURNAL_PARAMS = [
   skyNocturnalEvents,
-  skyNightEventChance,
-  skyNightMeteorShare,
+  skyNightMeteorChance,
+  skyNightAuroraChance,
   skyNightAuroraSurge,
   skyNightMeteorBurst,
   skyNightPredawnMist,
@@ -145,7 +145,7 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
           [sunDayEpoch.def.id]: anchorTime,
           [sunDayLength.def.id]: dayLength,
           [sunNightShare.def.id]: share,
-          [skyNightEventChance.def.id]: 1,
+          [skyNightMeteorChance.def.id]: 1,
         }
         applyRoomWorld(roomSnap)
         const hA = currentHour(roomTime)
@@ -215,11 +215,22 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
     expect(share(skyNightMeteorBurst.def.max!)).toBeLessThanOrEqual(1)
   })
 
+  it('brings no aurora the weather did not, so a rare aurora stays rare (#317)', () => {
+    for (const look of [0, 1, 2, 3, 4, 8]) for (let night = 0; night < 200; night++) for (const hour of [19.5, 22, 0, 2, 4.5]) {
+      expect(evaluateNocturnalStage(look, 894493, night, hour, 1).auroraActivityFloor).toBe(0)
+    }
+    // One that is out is brightest in the middle of the night.
+    const boost = (hour: number) => evaluateNocturnalStage(2, 894493, 0, hour, 1).auroraBoost
+    expect(boost(0)).toBeGreaterThan(boost(21))
+    expect(boost(19)).toBe(1)
+    expect(boost(5)).toBe(1)
+  })
+
   it('leaves an aurora held by hand alone, and never switches one on or off between two frames', () => {
     const saved = params.snapshot('all')
     try {
-      params.set(skyNightEventChance.def.id, 1)
-      params.set(skyNightMeteorShare.def.id, 0)
+      params.set(skyNightMeteorChance.def.id, 0)
+      params.set(skyNightAuroraChance.def.id, 1)
       const held = evaluateNocturnalStage(2, 1, 0, 0, 1, createNocturnalStage(), false)
       expect(held.auroraBoost).toBe(1)
       expect(held.auroraActivityFloor).toBe(0)
@@ -244,8 +255,8 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
     const moon = planetById('moon')!
     const moonLook = Number(moon.values['terrain.look'])
     for (let night = 0; night < 40; night++) {
-      expect(pickNocturnalEvent(moonLook, 894493, night, 0, 1, 0.5)).toBe('calm')
-      expect(pickNocturnalEvent(moonLook, 894493, night, 1, 1, 0.5)).toBe('calm')
+      expect(pickNocturnalEvent(moonLook, 894493, night, 0, 1, 1)).toBe('calm')
+      expect(pickNocturnalEvent(moonLook, 894493, night, 1, 1, 1)).toBe('calm')
       for (const h of [19.5, 0, 4.5]) {
         const st = evaluateNocturnalStage(moonLook, 894493, night, h, 0)
         expect(st.event).toBe('calm')
@@ -260,7 +271,7 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
     const saved = params.snapshot('all')
     applyPlanet('moon', 894493, { timeOfDay: 4.5 })
     params.set('sun.dayLength', 0)
-    params.set(skyNightEventChance.def.id, 1)
+    params.set(skyNightMeteorChance.def.id, 1)
     params.set(skyNightPredawnMist.def.id, skyNightPredawnMist.def.max!)
     params.set('sky.aurora', 2)
     params.set('sky.meteors', 2)
@@ -319,9 +330,12 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
             evaluateNocturnalStage(look, 894493, 0, 4.5, air, out)
             expect(out.mistBoost, `${id} Act 3 mist`).toBeGreaterThan(0)
           }
-          // When eventChance = 1, every night stages an event; when 0, every night is calm.
-          expect(pickNocturnalEvent(look, 894493, 3, air, 0)).toBe('calm')
-          expect(pickNocturnalEvent(look, 894493, 3, air, 1)).not.toBe('calm')
+          // A chance of 1 is every night on every world; two of 0 leave every night calm.
+          for (let night = 0; night < 30; night++) {
+            expect(pickNocturnalEvent(look, 894493, night, air, 0, 0)).toBe('calm')
+            expect(pickNocturnalEvent(look, 894493, night, air, 1, 0)).toBe('meteors')
+            expect(pickNocturnalEvent(look, 894493, night, air, 0, 1)).toBe('aurora')
+          }
         }
       }
 

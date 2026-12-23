@@ -17,31 +17,37 @@ export const skyNocturnalEvents = defineParam({
   default: true,
 })
 
-/** Per-night probability [0..1] that an atmosphere-bearing world stages a headline event in Act 2. */
-export const skyNightEventChance = defineParam({
-  id: 'sky.nightEventChance',
-  label: 'Nocturnal event odds',
+/**
+ * Chance that a night brings a meteor shower, before each world's own leaning (nocturnalEvents.ts,
+ * SHOWER_LEANING).
+ */
+export const skyNightMeteorChance = defineParam({
+  id: 'sky.nightMeteorChance',
+  label: 'Meteor shower nights',
   group,
   scope: w,
-  default: 0.65,
+  default: 0.25,
   min: 0,
   max: 1,
   step: 0.05,
 })
 
-/** Base share [0..1] of event nights assigned to a meteor shower vs an aurora bloom. */
-export const skyNightMeteorShare = defineParam({
-  id: 'sky.nightMeteorShare',
-  label: 'Nocturnal meteor share',
+/**
+ * Chance that a night stages an aurora of its own, beyond those the world's weather brings
+ * (weather.auroraFrequency). 0: most dark nights pass without one (owner, 5 December 2026, #317).
+ */
+export const skyNightAuroraChance = defineParam({
+  id: 'sky.nightAuroraChance',
+  label: 'Extra aurora nights',
   group,
   scope: w,
-  default: 0.35,
+  default: 0,
   min: 0,
   max: 1,
   step: 0.05,
 })
 
-/** Peak Act 2 aurora brightness multiplier during an Aurora Surge night. */
+/** How much brighter an aurora already in the sky grows at the height of Act 2. */
 export const skyNightAuroraSurge = defineParam({
   id: 'sky.nightAuroraSurge',
   label: 'Aurora surge multiplier',
@@ -62,7 +68,7 @@ export const skyNightMeteorBurst = defineParam({
   label: 'Meteor shower rate',
   group,
   scope: w,
-  default: 4,
+  default: 3,
   min: 1,
   max: 5,
   step: 0.1,
