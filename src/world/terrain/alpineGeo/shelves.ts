@@ -245,6 +245,10 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
    * Returns the outer-edge points (x, z, floor) until the hill ends it, and why it stopped.
    */
   type Trace = { pts: number[]; reached: boolean }
+  // Why traces end and seeds are dropped, for tools/alpine-geomorph-lab.ts and tests (profiling only).
+  const why: Record<string, number> = {}
+  const tally = (key: string) => { why[key] = (why[key] ?? 0) + 1 }
+  const stop = (grade: number, reason: string, pts: number[]): Trace => { tally(`${grade > 0 ? 'approach' : 'shelf'}.${reason}`); return { pts, reached: false } }
   const trace = (x0: number, z0: number, floor0: number, side: number, grade: number, maxLen: number, width: number): Trace => {
     const pts: number[] = []
     let x = x0, z = z0, floor = floor0, px = 0, pz = 0, first = true
@@ -253,15 +257,15 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       if (grade > 0 && !first && reachable(x, z)) { pts.push(x, z, floor); return { pts, reached: true } }
       // Keep off roads. A shelf ends short of one, shoulder and all. An approach may cut into the
       // shoulder to finish on the road; one that reaches the road's surface without arriving fails.
-      if (roadAt(x, z) < (grade > 0 ? ROAD_FLAT_HALF + 2 : ROAD_FLAT_HALF + ROAD_SHOULDER + width / 2)) return { pts, reached: false }
+      if (roadAt(x, z) < (grade > 0 ? ROAD_FLAT_HALF + 2 : ROAD_FLAT_HALF + ROAD_SHOULDER + width / 2)) return stop(grade, 'road', pts)
       const g = gradient(x, z)
       // Gentle ground not joined to a pad (a plateau): a level shelf has run off the hill, an approach is lost.
-      if (g.s < (grade > 0 ? grade * 1.15 : T.traceMinSlope)) return { pts, reached: false }
-      if (g.s > T.traceMaxSlope) return { pts, reached: false }
+      if (g.s < (grade > 0 ? grade * 1.15 : T.traceMinSlope)) return stop(grade, 'gentle', pts)
+      if (g.s > T.traceMaxSlope) return stop(grade, 'steep', pts)
       const ux = g.x / g.s, uz = g.z / g.s
       // The cut must not bite too deep into the hill at the inner edge.
-      if (height(x + ux * width, z + uz * width) - floor > T.maxCut) return { pts, reached: false }
-      if (kept(x, z, width) || (!first && nearTaken(x, z, width * 0.5 + 6))) return { pts, reached: false }
+      if (height(x + ux * width, z + uz * width) - floor > T.maxCut) return stop(grade, 'deepCut', pts)
+      if (kept(x, z, width) || (!first && nearTaken(x, z, width * 0.5 + 6))) return stop(grade, 'keptOrTaken', pts)
       pts.push(x, z, floor)
       // Along the contour, then turned downhill just enough to descend at `grade`.
       let tx = -uz * side, tz = ux * side
@@ -270,7 +274,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       let dx = tx * cos - ux * sin, dz = tz * cos - uz * sin
       const dl = Math.sqrt(dx * dx + dz * dz) || 1
       dx /= dl; dz /= dl
-      if (!first && dx * px + dz * pz < T.maxTurnCos) return { pts, reached: false }
+      if (!first && dx * px + dz * pz < T.maxTurnCos) return stop(grade, 'turn', pts)
       px = dx; pz = dz; first = false
       x += dx * T.step; z += dz * T.step
       floor -= grade * T.step
@@ -282,7 +286,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         x -= g2.x / g2.s * pull; z -= g2.z / g2.s * pull
       }
     }
-    return { pts, reached: false }
+    return stop(grade, 'length', pts)
   }
 
   // Carving. Each cell takes the bench of its nearest point on the whole carved line: the floor
@@ -338,7 +342,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     for (let k = left.pts.length - 3; k >= 0; k -= 3) edge.push(left.pts[k], left.pts[k + 1], left.pts[k + 2])
     for (let k = 3; k < right.pts.length; k += 3) edge.push(right.pts[k], right.pts[k + 1], right.pts[k + 2])
     const length = (edge.length / 3 - 1) * T.step
-    if (length < T.minLength) continue
+    if (length < T.minLength) { tally('drop.short'); continue }
     // An approach from either end, descending away from the shelf.
     let approach: Trace | null = null, fromRight = true
     for (const [end, tail, sign] of [[edge.length - 3, edge.length - 6, 1], [0, 3, -1]] as const) {
@@ -351,7 +355,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       const t = trace(ex, ez, floor, side, T.approachGrade, T.maxApproach, T.approachWidth)
       if (t.reached && t.pts.length >= 6) { approach = t; fromRight = sign > 0; break }
     }
-    if (!approach) continue
+    if (!approach) { tally('drop.unreached'); continue }
     // Inward normals and the carved centreline: shelf from its far end, then the approach.
     const outer: number[] = []
     const widths: number[] = []
@@ -385,6 +389,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
   for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
   lap('carve')
+  if (options.timings) for (const [k, v] of Object.entries(why)) options.timings[`graniteShelves.why.${k}`] = v
+  if (options.timings) options.timings['graniteShelves.seeds'] = seeds.length
   return { shelves, clear }
 }
 
