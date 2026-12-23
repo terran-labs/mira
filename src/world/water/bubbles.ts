@@ -100,6 +100,7 @@ export class BubbleField {
   }
   step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false,knownSurface?:number,ambientCapacity=capacity){
     if(!enabled){if(this.particles.length)this.clear();return}
+    if(!Number.isFinite(eye.x+eye.y+eye.z))return
     let surface:number
     if(knownSurface!==undefined){
       if(!Number.isFinite(knownSurface)){if(this.particles.length)this.clear();return}
@@ -298,16 +299,16 @@ export class UnderwaterBubbles {
     if (!count) return
     this.ventCarry-=count
     this.ventPulse=(this.ventPulse+1)%4
-    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=1/size
+    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0&&Number.isFinite(size)?1/size:0
     const sites=this.terrain.thermalVentSites?.()
-    if(!sites||sites.length===0)return
+    if(!sites||sites.length===0||!Number.isFinite(eye.x+eye.y+eye.z))return
     const capacity=bubbleCapacity(graphicsLevel.value)
     const offset=this.ventPulse===1 ? -1.5 : this.ventPulse===3 ? 1.8 : 0
     for(let i=0;i<sites.length;i++) {
       const site=sites[i]
       const dsx=site.x-eye.x,dsz=site.z-eye.z
-      const x=dsx<halfSize&&dsx>=-halfSize?site.x:site.x-size*Math.floor(dsx*invSize+0.5)
-      const z=dsz<halfSize&&dsz>=-halfSize?site.z:site.z-size*Math.floor(dsz*invSize+0.5)
+      const x=!(invSize>0)||(dsx<halfSize&&dsx>=-halfSize)?site.x:site.x-size*Math.floor(dsx*invSize+0.5)
+      const z=!(invSize>0)||(dsz<halfSize&&dsz>=-halfSize)?site.z:site.z-size*Math.floor(dsz*invSize+0.5)
       const dx=eye.x-x,dz=eye.z-z,dy=eye.y-site.y-site.height
       if(dx*dx+dz*dz+dy*dy>3025) continue
       let px=x,pz=z,y=site.y+site.height

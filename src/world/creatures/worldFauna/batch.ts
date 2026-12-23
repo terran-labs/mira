@@ -299,6 +299,7 @@ export class FaunaBatch {
   /** Hidden meshes for the covered pipeline draw, placed just in front of the camera. */
   *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
     camera.getWorldDirection(this.ahead).multiplyScalar(4).add(camera.position)
+    if (this.warmBone.parent) this.warmBone.parent.worldToLocal(this.ahead)
     this.warmBone.position.copy(this.ahead)
     this.warmBone.scale.setScalar(.001)
     this.warmBone.updateMatrixWorld(true)

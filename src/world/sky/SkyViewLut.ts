@@ -302,6 +302,12 @@ export class SkyViewLut {
 
     const s = this.curState
     captureSkyViewState(s, this.inputs.sunDirection.value, this.inputs.mieDirectionalG.value, this.inputs.glowTint.value, this.inputs.duskTint.value)
+    for (let i = 0; i < SKY_VIEW_STATE_FLOATS; i++) {
+      if (!Number.isFinite(s[i])) {
+        this.stats.skips++
+        return
+      }
+    }
 
     if (this.valid && skyViewStateMatches(s, this.lastState)) {
       this.stats.skips++

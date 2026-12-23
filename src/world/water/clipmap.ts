@@ -280,6 +280,7 @@ export class Clipmap {
     y: number,
     minGround?: (cx: number, cz: number, halfExtent: number) => number,
   ): { x: number; z: number; half: number } {
+    if (!Number.isFinite(x + z + y)) return this.outerOut
     const groundChanged = minGround !== this.lastMinGround
     if (!groundChanged && x === this.lastInX && z === this.lastInZ && y === this.lastInY) return this.outerOut
     this.lastInX = x; this.lastInZ = z; this.lastInY = y

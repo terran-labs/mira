@@ -366,7 +366,7 @@ export class WhaleSharks {
     const families = Math.min(plan.families.length, Math.round(whaleSharkDrawn.value))
     for (const m of this.lods) m.geometry.instanceCount = 0
     this.bubbles.geometry.instanceCount = 0
-    if (!families || !Number.isFinite(t)) return
+    if (!families || !Number.isFinite(t) || !Number.isFinite(eye.x + eye.y + eye.z)) return
     const near = whaleSharkNear.value, mid = whaleSharkMid.value, far = whaleSharkFar.value
     // Nearest families first.
     const order = plan.families.map((fam, fi) => {
@@ -431,13 +431,15 @@ export class WhaleSharks {
     if (!bodies) return
     const plan = this.lastPlan
     bodies.begin()
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
     // Advance physics time by the step at the draw clock's rate; resync if it has drifted.
     if (!Number.isFinite(this.bodyT) || Math.abs(this.bodyT - this.clock.t) > 0.5) this.bodyT = this.clock.t
-    else this.bodyT += dt * this.clock.rate
+    else this.bodyT += safeDt * this.clock.rate
     // Bodies go where the shark will be at the end of this step.
-    const t = this.bodyT + dt * this.clock.rate
+    const t = this.bodyT + safeDt * this.clock.rate
     if (plan.families.length && Number.isFinite(t)) {
       const eye = this.hooks.eye(this.eyeAt)
+      if (!Number.isFinite(eye.x + eye.y + eye.z)) { bodies.end(); return }
       this.drawn.length = 0
       for (let fi = 0; fi < plan.families.length; fi++) {
         const fam = plan.families[fi]
@@ -489,7 +491,7 @@ export class WhaleSharks {
     if (!visit || !people.length) { this.curiousAt.delete(fi); return null }
     const id = curiousPick(plan, fi, t, people.map(p => p.id))
     const who = people.find(p => p.id === id)
-    if (!who) { this.curiousAt.delete(fi); return null }
+    if (!who || !Number.isFinite(who.x + who.y + who.z)) { this.curiousAt.delete(fi); return null }
     whaleSharkPose(plan, fi, visit.member, t, this.pose, null)
     const dx = wrapDelta(this.pose.x, who.x, plan.size), dz = wrapDelta(this.pose.z, who.z, plan.size)
     if (Math.hypot(dx, dz) > CURIOUS_SEEK || who.y > plan.sea + 2) { this.curiousAt.delete(fi); return null }
@@ -507,9 +509,10 @@ export class WhaleSharks {
       return Object.assign(this.interest, c)
     }
     // Follow at most 3 m/s.
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
     const ex = wrapDelta(cur.x, tx, plan.size), ey = who.y - cur.y, ez = wrapDelta(cur.z, tz, plan.size)
     const e = Math.hypot(ex, ey, ez)
-    const stepLen = Math.min(e, 3 * Math.max(0, dt))
+    const stepLen = Math.min(e, 3 * safeDt)
     if (e > 1e-6) { cur.x += ex / e * stepLen; cur.y += ey / e * stepLen; cur.z += ez / e * stepLen }
     return Object.assign(this.interest, cur)
   }

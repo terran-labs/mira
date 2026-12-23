@@ -578,7 +578,7 @@ export class AbyssalField {
 
   /** True when the 5x5 cell window round `eye` is already cached as completely empty. */
   isWindowKnownEmpty(eye: { x: number; z: number }, size = this.size): boolean {
-    if (size !== this.size || Number.isNaN(this.emptyI0)) return false
+    if (size !== this.size || Number.isNaN(this.emptyI0) || !Number.isFinite(eye.x + eye.z) || !Number.isFinite(size) || !(size > 0)) return false
     const half = size * 0.5, invCell = this.invCell
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell)
     const i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
@@ -589,7 +589,7 @@ export class AbyssalField {
 
   /** Advance internal animation time on frames where the visible cell window is already known empty. */
   advanceEmpty(dt: number): void {
-    this.time += Math.max(0, Math.min(0.1, dt))
+    if (Number.isFinite(dt) && dt > 0) this.time += Math.min(0.1, dt)
   }
 
   private resize(size: number): void {
@@ -618,11 +618,12 @@ export class AbyssalField {
    * `share` (0..1) is how much of the population is shown; stimuli are in the eye's image.
    */
   step(dt: number, eye: { x: number; y: number; z: number }, stimuli: readonly FaunaStimulus[], share: number, size = this.size): void {
+    if (!Number.isFinite(size) || !(size > 0)) return
     if (size !== this.size) this.resize(size)
-    dt = Math.max(0, Math.min(0.1, dt))
+    dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0
     this.time += dt
     this.jellyCount = 0; this.mantaCount = 0
-    if (!(share > 0)) return
+    if (!Number.isFinite(share) || !(share > 0) || !Number.isFinite(eye.x + eye.y + eye.z)) return
     const { cell, perSide, time: t } = this, half = size / 2
     const nStim = stimuli.length
     const hasStim = nStim > 0
@@ -663,6 +664,13 @@ export class AbyssalField {
       }
       for (let k = 0; k < nStim; k++) {
         const s = stimuli[k]
+        if (!Number.isFinite(s.x + s.y + s.z + s.vx + s.vy + s.vz + s.radius + s.beam + s.fx + s.fy + s.fz)) {
+          this.stimBaseReach[k] = -1
+          this.stimSpeed[k] = 0
+          this.stimWakeGain[k] = 0
+          this.stimInvW2[k] = 0
+          continue
+        }
         const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
         const sp = spSq > 0 ? Math.sqrt(spSq) : 0
         this.stimSpeed[k] = sp
@@ -822,11 +830,13 @@ export class AbyssalField {
       const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sInvW2 = this.stimInvW2, sWakeGain = this.stimWakeGain
       const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
       for (let i = 0; i < stimuli.length; i++) {
+        const baseReach = sBase[i]
+        if (!(baseReach >= 0)) continue
         const s = stimuli[i]
         const dx = x - s.x, dy = cy - s.y, dz = z - s.z
         const d2 = dx * dx + dy * dy + dz * dz
-        const maxReach = sBase[i] + radius
-        if (d2 >= maxReach * maxReach) continue
+        const maxReach = baseReach + radius
+        if (!(d2 < maxReach * maxReach)) continue
         const d = Math.sqrt(d2)
         const speed = sSpeed[i]
         let wake = 0
@@ -1389,8 +1399,8 @@ export class AbyssalFauna {
       }
       return
     }
-    if (!(dt > 0)) return
-    if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
+    if (!Number.isFinite(dt) || !(dt > 0)) return
+    if (this.sinceKey > 0) this.sinceKey -= dt
     // Minimal draws none; Low half. Above that the slider alone decides.
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
     const barrenSea = hasMarsOceans({ look: lookIdx, marsOceans: terrainMarsOceans.value })

@@ -445,7 +445,7 @@ export class WaterfallMist {
     this.mesh.visible = show
     if (!show) return
     this.strength.value = str
-    this.exposureDim.value = exposureDim
+    this.exposureDim.value = Number.isFinite(exposureDim) ? Math.max(0, exposureDim) : 1
     // The wind where the camera is: mist is only seen nearby, and one sample keeps it one draw.
     windDrift(cameraX, cameraY, cameraZ, this.drift)
     this.wind.value.set(this.drift.x, this.drift.z)

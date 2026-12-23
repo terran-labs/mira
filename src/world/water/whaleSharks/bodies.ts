@@ -90,6 +90,7 @@ export class WhaleSharkBodies {
    * pool is full (the caller places the nearest first).
    */
   place(ref: WhaleSharkRef, pose: WhaleSharkPose): boolean {
+    if (!Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch + pose.bank)) return false
     const key = `${ref.family}:${ref.member}`
     let slot = this.bySlotKey.get(key)
     if (slot && (slot.ref?.adult !== ref.adult || slot.ref?.length !== ref.length)) {
