@@ -121,12 +121,14 @@ export const STORM_THICKEN = 0.6
 export const STORM_LIFT = 0.3
 
 /** Shared by the scene fog, sky, clouds, headlight cones and volumetric fog. */
-export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
+export const fogLighting = { densityScale: 1, predawnMist: 0, scatter: new THREE.Vector3() }
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
-/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; 1 leaves it. */
-export function updateFogLighting(night: number, nightLevel = 1): void {
-  fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
+/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; `predawnMist` (#808) thickens Act 3 mist smoothly before sunrise. */
+export function updateFogLighting(night: number, nightLevel = 1, predawnMist = 0): void {
+  const mist = night > 0 && Number.isFinite(predawnMist) && predawnMist > 0 ? predawnMist : 0
+  fogLighting.predawnMist = mist
+  fogLighting.densityScale = (fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night) * (1 + mist)
   const rgb = fogLighting.scatter
   if (night <= 0) {
     if (rgb.x !== 0 || rgb.y !== 0 || rgb.z !== 0) rgb.set(0, 0, 0)
@@ -161,7 +163,7 @@ export const ALPINE_MIST_CLIFF_KEEP = 0.16
 /** Active Alpine valley mist strength: strictly 0 on non-Alpine worlds and revision 0 saves. */
 export function alpineValleyMistStrengthNow(): number {
   if (alpineRevisionParam.value < 1 || atmosphereValue() <= 0) return 0
-  return Math.max(0, weatherAlpineValleyMist.value)
+  return Math.max(0, weatherAlpineValleyMist.value) * (1 + fogLighting.predawnMist)
 }
 
 /** Pure CPU twin of the height-banded Alpine valley mist opacity factor in heightFog(). */

@@ -43,6 +43,7 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
+import { createNocturnalStage, evaluateNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
@@ -155,6 +156,8 @@ export interface Environment extends System {
   readonly horizonColor: THREE.Color
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
   readonly hour: number
+  /** Current staged nocturnal act and per-night event state (#808 Phase 3). */
+  readonly nocturnal: Readonly<NocturnalStage>
   resumeVisualClock(catchUp: boolean): void
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
@@ -798,6 +801,7 @@ export function createEnvironment(
   const tint: RGB = [0, 0, 0]
   const avgSky: RGB = [0, 0, 0]
   const auroraResult = { style: 0, drawn: true }
+  const nocturnalStage = createNocturnalStage()
   let adapted = Number.NaN
   // A capture (core/clock.ts, issue 535) starts with the eye adapted to the scene as it is, and
   // with cloud drift, aurora curtain clock and reflection cadence reset to zero on the capture's
@@ -1252,8 +1256,6 @@ export function createEnvironment(
     // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
-    updateFogLighting(night, nightLevelNow)
-    fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)
@@ -1263,6 +1265,15 @@ export function createEnvironment(
     sky.starSize.value = P.skyStarSize.value
     const air = Math.max(0, atmosphereValue())
     const airVis = air > 1 ? 1 : air
+    const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
+    if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
+    const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
+    const dayLength = effectiveDayLength()
+    // Staged nocturnal acts & deterministic per-night events (#808 Phase 3): airless Moon stays calm.
+    const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, now)
+    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraFrequency.value)
+    updateFogLighting(night, nightLevelNow, nocturnalStage.mistBoost * nightVis)
+    fogState.density = P.fogDensity.value * fogLighting.densityScale
     sky.starBrightness.value = night * P.skyStars.value
     const effectiveAir = planetary ? atmoLive.air : airVis
     const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
@@ -1293,11 +1304,7 @@ export function createEnvironment(
       daylightStarHold = daylightStarShare(zenithSkyShare(sun, atmoLive.altitude, atmo, sp, sunPow), skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value)
     } else daylightStarHold = 1
     sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
-    const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
-    sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
-    if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
-    const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
-    const dayLength = effectiveDayLength()
+    sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis * nocturnalStage.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
     const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
@@ -1367,12 +1374,13 @@ export function createEnvironment(
       sky.aurora.gate.value = 0
     } else if (confluence) {
       const activity = skyAuroraActivity.value < 0
-        ? spaceWeather(now, worldSeed.value, auroraFrequency.value) : skyAuroraActivity.value
+        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnalStage.auroraActivityFloor)
+        : skyAuroraActivity.value
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
       // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
-      sky.auroraStrength.value = P.skyAurora.value * airVis
+      sky.auroraStrength.value = P.skyAurora.value * airVis * nocturnalStage.auroraBoost
       auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
       sky.aurora.gate.value = aurora.style === 0 ? gate : auroraLit
       const ah = skyAuroraHeight.value
@@ -1384,10 +1392,11 @@ export function createEnvironment(
       sky.aurora.seed.value = auroraSeed(worldSeed.value)
       turnPole(dt)
     } else if (aurora.style > 0) {
-      const out = aurora.drawn && auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value) ? 1 : 0
+      const stagedAurora = nocturnalStage.event === 'aurora' && nocturnalStage.auroraActivityFloor > 0
+      const out = aurora.drawn && (stagedAurora || auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value)) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
-      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
+      auroraLit = night * P.skyAurora.value * nocturnalStage.auroraBoost * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
         const ah = skyAuroraHeight.value
@@ -1420,7 +1429,7 @@ export function createEnvironment(
       writeIonoUniforms(sky.iono, iono, ionoOn)
     }
     // Meteors require an atmosphere to ablate; airless vacuum worlds show zero shooting stars (#808).
-    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0) * smoothstep(0.08, 0.25, airVis)
+    sky.meteorStrength.value = night * P.skyMeteors.value * nocturnalStage.meteorBoost * (P.skyStars.value > 0 ? 1 : 0) * smoothstep(0.08, 0.25, airVis)
     sky.syncShaderFeatures()
     sky.position.copy(game.camera.position)
 
@@ -2070,6 +2079,7 @@ export function createEnvironment(
     },
     horizonColor,
     get hour() { return hour },
+    nocturnal: nocturnalStage,
     resumeVisualClock(catchUp) {
       visualClock.resume(catchUp)
       if (catchUp) return
@@ -2118,6 +2128,7 @@ export function createEnvironment(
       aerialLive.on = 0
       terminatorLive.on = 0
       sunOpticsLive.on = 0
+      fogLighting.predawnMist = 0
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel
