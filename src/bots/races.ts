@@ -50,10 +50,12 @@ export class BotRaces {
     }
     // A host must not adopt another host's simulation after transfer.
     if (!this.state || state.id !== this.state.id || (this.acknowledged && state.revision < this.state.revision)) return
-    this.state = { ...state, destination: { ...state.destination }, participants: state.participants.map(p => ({ ...p })) }
-    this.endsAt = state.updatedAt + state.remainingMs / 1000
+    const updatedAt = Number.isFinite(state.updatedAt) ? state.updatedAt : this.hooks.now()
+    const remainingMs = Number.isFinite(state.remainingMs) ? Math.max(0, state.remainingMs) : 0
+    this.state = { ...state, remainingMs, destination: { ...state.destination }, participants: state.participants.map(p => ({ ...p })) }
+    this.endsAt = updatedAt + remainingMs / 1000
     this.acknowledged = true
-    if (state.phase === 'finished' || state.phase === 'cancelled') this.nextAt = Math.max(this.nextAt, state.updatedAt + COOLDOWN)
+    if (state.phase === 'finished' || state.phase === 'cancelled') this.nextAt = Math.max(this.nextAt, updatedAt + COOLDOWN)
   }
   cancel(reason = 'world-changed') {
     if (this.state && this.state.phase !== 'finished' && this.state.phase !== 'cancelled') this.transition('cancelled', RESULT, null, reason)

@@ -336,7 +336,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     } else hoverControl(goal, input, dt, dist, height, groundHere)
 
     // Progress: seconds without getting a metre closer, reset when the goal moves or it arrives.
-    const gdx = goal.x - goalX, gdz = goal.z - goalZ
+    const gdx = Number.isFinite(goalX) ? (wrap ? wrapDelta(goalX, goal.x, wrap) : goal.x - goalX) : Infinity
+    const gdz = Number.isFinite(goalZ) ? (wrap ? wrapDelta(goalZ, goal.z, wrap) : goal.z - goalZ) : Infinity
     if (!Number.isFinite(goalX) || gdx * gdx + gdz * gdz > 25) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0 }
     const arrived = goal.stopWithin !== undefined && dist <= goal.stopWithin
     let clearAhead = false
@@ -480,7 +481,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     hoverRightingTorque(up, mass, righting)
     torque.applyQuaternion(inv)
     righting.applyQuaternion(inv)
-    const authority = mass * STEER_PER_MASS
+    const authority = Math.max(1e-6, mass * STEER_PER_MASS)
 
     // Heading: face the wanted direction of travel; hold the last heading when nearly still.
     const wantSpeedSq = vxWant * vxWant + vzWant * vzWant
@@ -512,7 +513,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // afterward, in the same body-local frame as the control torques.
     torque.y = (yawRate - localYawRate) * 6
     applyInertia(torque).sub(righting)
-    const yawAuthority = mass * jetHoverYaw.value
+    const yawAuthority = Math.max(1e-6, mass * jetHoverYaw.value)
     const x = clamp(-torque.z / authority, -1, 1)
     const sum = clamp(-torque.y / yawAuthority, -1, 1)
     input.x = x
@@ -640,9 +641,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // Single atmosphere read shared across lift, stall speed, and air density.
     const airRaw = atmosphereValue()
     const air = Math.max(0, airRaw)
-    const liftK = jetLift.value * 1.225 * Math.max(0.15, airRaw) * 15
+    const liftK = Math.max(1e-6, jetLift.value * 1.225 * Math.max(0.15, airRaw) * 15)
     // Angle of attack that carries the weight in this bank, plus the climb correction.
-    const need = Math.asin(Math.min(.3, mass * g / (Math.cos(bank) * liftK * speed * speed)))
+    const need = Math.asin(Math.min(.3, mass * g / Math.max(1e-6, Math.cos(bank) * liftK * speed * speed)))
     const alpha = clamp(need + gammaError * .8 + gammaIntegral, -.1, .3)
     // Wanted flight path, its unbanked up and right, then bank and angle of attack.
     const cosGamma = Math.cos(gammaWant), sinGamma = Math.sin(gammaWant), cosBank = Math.cos(bank), cosAlpha = Math.cos(alpha), sinAlpha = Math.sin(alpha)
@@ -659,7 +660,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const e = qWant.premultiply(inv)
     if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w }
     localSpin.copy(angvel).applyQuaternion(inv)
-    const effStall = air > 1 ? jetStall.value / Math.sqrt(air) : jetStall.value
+    const effStall = Math.max(1e-3, air > 1 ? jetStall.value / Math.sqrt(air) : jetStall.value)
     const rho = densityAt(pos.y, air)
     const airFactor = Math.max(0.25, rho / 1.225)
     const authority = clamp((speed / effStall) * .7, .05, 1) * airFactor
@@ -670,8 +671,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     if (stabilityTorqueFn) torque.sub(stabilityTorqueFn.call(vehicle, stability))
     // Thrust vectoring adds pitch torque in proportion to the throttle (Jet.vectorPitchTorque).
     const vectored = vectorPitchTorqueFn ? vectorPitchTorqueFn.call(vehicle) : 0
-    input.y = clamp(-torque.x / (flightPitchTorque() * authority + vectored), -1, 1)
-    input.x = clamp(-torque.z / (flightRollTorque() * authority), -1, 1)
+    input.y = clamp(-torque.x / Math.max(1e-6, flightPitchTorque() * authority + vectored), -1, 1)
+    input.x = clamp(-torque.z / Math.max(1e-6, flightRollTorque() * authority), -1, 1)
     // Yaw only through thrust vectoring: a little, to keep the nose on the flight path.
     input.w = clamp(-(2 * e.y - localSpin.y) * 2, -1, 1)
     const defaultCruise = keepWings ? Math.max(goal.speed, jetCruiseSpeed.value) : Math.max(goal.speed, tune.flightSpeed)
@@ -679,7 +680,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     if (goal.tow) cruise = Math.max(24, cruise * tune.towSpeed)
     // Feed forward the throttle that holds this speed against the jet's drag (Jet.ts: a velocity
     // change of -v * drag * density every step, against thrust of flightThrust * 2g * .99).
-    const hold = speed * jetDrag.value * rho / FIXED_DT / (jetFlightThrust.value * 2 * g * .99)
+    const hold = speed * jetDrag.value * rho / FIXED_DT / Math.max(1e-6, jetFlightThrust.value * 2 * g * .99)
     input.z = clamp(hold + (cruise - speed) * .08 + .5 * sinGamma, .02, 1)
   }
 

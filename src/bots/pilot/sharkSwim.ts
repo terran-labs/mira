@@ -1,4 +1,5 @@
 import { MathUtils } from 'three/webgpu'
+import { wrapDelta } from '../../../shared/wrap'
 import { hoverSubMode } from '../../../shared/previewParams'
 import * as sub from '../../../shared/hoverSubParams'
 import { GROUP_VEHICLE, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
@@ -71,19 +72,23 @@ export function createSharkSwimPilot(vehicle: Vehicle, terrain: Terrain, world?:
     modeWait = Math.max(0, modeWait - dt)
 
     const floor = terrain.heightAt(p.x, p.z)
-    const distance = Math.hypot(goal.x - p.x, goal.z - p.z)
+    const wrap = terrain.wrapSize
+    const goalDx = wrap ? wrapDelta(p.x, goal.x, wrap) : goal.x - p.x
+    const goalDz = wrap ? wrapDelta(p.z, goal.z, wrap) : goal.z - p.z
+    const distance = Math.hypot(goalDx, goalDz)
     const valid = Number.isFinite(distance) && Number.isFinite(goal.speed) &&
       (!target || Number.isFinite(target.animalX) && Number.isFinite(target.animalZ) &&
         Number.isFinite(target.clearance) && target.clearance > 0 && Number.isFinite(goal.subDepth ?? MIN_DEPTH))
-    let aheadX = valid && distance > .1 ? (goal.x - p.x) / distance : fx
-    let aheadZ = valid && distance > .1 ? (goal.z - p.z) / distance : fz
+    let aheadX = valid && distance > .1 ? goalDx / distance : fx
+    let aheadZ = valid && distance > .1 ? goalDz / distance : fz
     let speed = valid ? Math.min(SWIM_SPEED, Math.max(0, goal.speed), Math.max(0, distance - (goal.stopWithin ?? 0)) * .9) : 0
     let brake = !valid
     let clearOfAnimal = true
     const horizontalSpeed = Math.hypot(v.x, v.z)
 
     if (target && valid) {
-      const awayX = p.x - target.animalX, awayZ = p.z - target.animalZ
+      const awayX = wrap ? wrapDelta(target.animalX, p.x, wrap) : p.x - target.animalX
+      const awayZ = wrap ? wrapDelta(target.animalZ, p.z, wrap) : p.z - target.animalZ
       const gap = Math.hypot(awayX, awayZ)
       clearOfAnimal = gap >= target.clearance
       const nx = gap > .01 ? awayX / gap : -fx
@@ -153,7 +158,9 @@ export function createSharkSwimPilot(vehicle: Vehicle, terrain: Terrain, world?:
     input.x = valid ? clamp(err / .65, -1, 1) : 0
     input.brakes = brake || along > speed + .75 || (speed === 0 && horizontalSpeed > .35)
     const align = Math.max(0, Math.cos(err))
-    const commanded = clamp((speed - along) * 1.8 / sub.thrust.value + (speed / sub.topSpeed.value) ** 2, 0, 1)
+    const thrust = Math.max(1e-3, Number.isFinite(sub.thrust.value) ? sub.thrust.value : 0)
+    const topSpeed = Math.max(1e-3, Number.isFinite(sub.topSpeed.value) ? sub.topSpeed.value : 0)
+    const commanded = clamp((speed - along) * 1.8 / thrust + (speed / topSpeed) ** 2, 0, 1)
     throttle = input.brakes ? 0 : MathUtils.damp(throttle, commanded, 3, dt)
     trim = wantedTrim === 0 ? 0 : MathUtils.damp(trim, wantedTrim, 5, dt)
     input.y = speed > 0 ? throttle * align ** 2 : 0

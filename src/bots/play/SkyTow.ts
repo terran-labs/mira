@@ -325,7 +325,7 @@ export class SkyTowDirector {
     const tow = this.activeTow
     if (!tow) return
     this.activeTow = null
-    this.cooldownUntil = now + this.cooldownS
+    if (Number.isFinite(now)) this.cooldownUntil = now + this.cooldownS
     tow.phase = 'done'
     tow.gear.release(tow.target)
     const bots = this.hooks.bots()

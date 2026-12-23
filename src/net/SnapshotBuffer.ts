@@ -105,6 +105,8 @@ export class SnapshotBuffer {
       !Number.isFinite(s.t) || !Number.isFinite(now) ||
       !finite3(s.p) || !finite4(s.q) || !finite3(s.v) || !finite3(s.w)
     ) return false
+    const qLenSq = s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]
+    if (!(qLenSq >= 1e-8)) return false
     const head = this.states[0]
     if (head && s.t <= head.t) return false
     const rate = Number.isFinite(sendRate) && sendRate > 0 ? sendRate : 20
@@ -308,7 +310,11 @@ export function slerp(out: number[], a: readonly number[], b: readonly number[],
     out[0] = ox; out[1] = oy; out[2] = oz; out[3] = ow
     return
   }
-  const invLen = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 1
+  if (!(lenSq > 1e-12)) {
+    out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1
+    return
+  }
+  const invLen = 1 / Math.sqrt(lenSq)
   out[0] = ox * invLen
   out[1] = oy * invLen
   out[2] = oz * invLen
