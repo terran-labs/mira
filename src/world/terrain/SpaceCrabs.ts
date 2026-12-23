@@ -1114,7 +1114,8 @@ export class SpaceCrabs implements System {
 
     const level = levelNumber(qualityLevel.value)
     const cap = QUALITY_CAPS[level] ?? 0
-    this.ownTime += Math.max(0, Math.min(0.25, dt))
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0
+    this.ownTime += safeDt
     this.marks.limit = MARK_CAPS[level] ?? 0
     this.marks.update(this.ownTime)
     if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen()) {
@@ -1127,6 +1128,7 @@ export class SpaceCrabs implements System {
 
     const t = this.hooks.roomTime?.() ?? this.ownTime
     const cam = this.game.camera.position
+    if (!Number.isFinite(cam.x + cam.y + cam.z) || !Number.isFinite(t)) return
     const sea = seaLevel()
     const size = this.groundQuery.size
     const drawDistSq = CRAB_DRAW_DIST * CRAB_DRAW_DIST
@@ -1163,7 +1165,7 @@ export class SpaceCrabs implements System {
         a.y = this.groundQuery.heightAt(a.x, a.z)
       }
       a.live = true
-      stepSpaceCrabAgent(a, dt, sea, this.groundQuery, this.vehicleThreats, this.laserThreats, plan)
+      stepSpaceCrabAgent(a, safeDt, sea, this.groundQuery, this.vehicleThreats, this.laserThreats, plan)
 
       const drawX = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const drawZ = size > 0 ? nearestImage(a.z, cam.z, size) : a.z

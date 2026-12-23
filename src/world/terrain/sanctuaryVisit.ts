@@ -47,7 +47,7 @@ export class MushroomTrip {
       this.elapsed = this.strength = this.ramp = 0
       return false
     }
-    if (!(dt > 0)) return true
+    if (!(dt > 0 && Number.isFinite(dt))) return true
     this.elapsed += dt
     const rem = this.remaining - dt
     this.remaining = rem > 0 ? rem : 0

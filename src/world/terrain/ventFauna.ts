@@ -1053,6 +1053,7 @@ export class VentFauna {
   }
 
   update(sites: readonly ThermalVent[], eye: { x: number; y: number; z: number }, sampler: HeightSampler, sea: number, enabled: boolean): void {
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     const isMobile = resolvedQualityProfile() === 'mobile'
     const enterDist = isMobile ? VENT_ENTER_DIST_MOBILE : VENT_ENTER_DIST_DESKTOP
     this.fadeRange.value.set(enterDist - VENT_FADE_BAND, enterDist)
