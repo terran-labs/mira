@@ -17,6 +17,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { terrainCaves, terrainCavityAO, terrainClipmap } from '../../shared/previewParams'
 import { AO_LEAST } from '../../src/world/terrain/cavity'
@@ -47,6 +48,7 @@ import { SEA_LEVEL } from '../../src/world/terrain/generate'
 beforeAll(initPhysics)
 
 afterEach(() => {
+  params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   params.set(terrainCaves.def.id, terrainCaves.def.default)
   shaderF16Enabled.value = false
@@ -256,6 +258,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
   })
 
   it('streams dripstone lazily, updates frozen matrixWorld across toroidal seams, and gates mobile shadows (#151)', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     const { data, ground } = buildWorld('desert', 1, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const singleSlice = { ...data, caverns: [grand] }

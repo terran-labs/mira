@@ -33,7 +33,7 @@ import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
 import { createCaveFindMaterial } from './caveFinds'
-import { type CavernWondersPlan, CavernWondersObject, planCavernWonders } from './formations'
+import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
@@ -790,7 +790,7 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     let wonders: CavernWondersObject | null = null
-    if (wondersPlan) {
+    if (wondersPlan?.speleothems.length) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
       const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear)
       if (builtWonders.triangles > 0) {
@@ -1386,7 +1386,7 @@ export class Caverns implements System {
       yield* outerOf(entry.far.rock)
     }
     const planned = this.sampler.data.caverns ?? []
-    if (planned.length > 0) yield this.findWarmMesh()
+    if (planned.length && caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0) yield this.findWarmMesh()
   }
 
   private findWarm: THREE.Mesh | null = null

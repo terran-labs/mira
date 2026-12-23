@@ -14,8 +14,9 @@
  * carved rock is checked with the real collider and a Leviathan-sized box at every metre; placed
  * objects are checked as discs against the lane's plan footprint where they reach into its height.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
@@ -47,7 +48,11 @@ import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { terrainCaves } from '../../shared/previewParams'
 
 beforeAll(initPhysics)
-afterEach(() => { params.set(terrainCaves.def.id, terrainCaves.def.default) })
+beforeEach(() => { params.set(caveDripstoneDensity.def.id, 1) })
+afterEach(() => {
+  params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
+  params.set(terrainCaves.def.id, terrainCaves.def.default)
+})
 afterAll(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); snapSeaLevel() })
 
 /** Leviathan footprint from its drawn shape: half width over the widest belt, half length. */

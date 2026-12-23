@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
@@ -58,6 +59,7 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 beforeAll(initPhysics)
 
 afterEach(() => {
+  params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   params.set(terrainCaves.def.id, terrainCaves.def.default)
   params.set(worldSeaCaves.def.id, worldSeaCaves.def.default)
@@ -245,6 +247,7 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
   })
 
   it('enforces the 4-entry LRU cap on built near-meshes and Rapier colliders in lazy mode and compiles shared shaders cleanly', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     applyPlanet('archipelago', 7, { nameSeed: 1 })
     snapSeaLevel()
     const data = generateTerrain(7, currentTerrainSettings())

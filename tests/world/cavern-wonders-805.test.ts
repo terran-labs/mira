@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -33,6 +34,7 @@ import {
 
 beforeAll(initPhysics)
 afterEach(() => {
+  params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
   params.set(terrainCaves.def.id, terrainCaves.def.default)
   params.set(qualityLevel.def.id, qualityLevel.def.default)
   params.set(qualityProfile.def.id, qualityProfile.def.default)
@@ -73,6 +75,7 @@ function assertClearOfLanes(c: CavernPlacement, positions: Float32Array, label: 
 
 describe('cavern interior wonders (#805 Track B)', () => {
   it('populates biome-matched dripstone across Alpine, Mire, Ice and Moon with zero clear-lane faults', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     const worlds: readonly { planet: Parameters<typeof applyPlanet>[0]; seed: number; expectIcy: boolean }[] = [
       { planet: 'alpine', seed: 4, expectIcy: false },
       { planet: 'swamp', seed: 1, expectIcy: false },
@@ -97,6 +100,9 @@ describe('cavern interior wonders (#805 Track B)', () => {
         expect(pal.icySpeleothems, `${w.planet} icySpeleothems`).toBe(w.expectIcy)
 
         const volume = buildCavernVolume(data, c, 1)
+        params.set(caveDripstoneDensity.def.id, 0)
+        expect(planCavernWonders(data, c, volume).speleothems).toHaveLength(0)
+        params.set(caveDripstoneDensity.def.id, 1)
         const plan = planCavernWonders(data, c, volume)
         const g0 = buildCavernWondersGeometry(plan, 0)
         const g1 = buildCavernWondersGeometry(plan, 1)
@@ -135,6 +141,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
   }, 120000)
 
   it('leaves hot basalt vaults free of luminous dripstone', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     applyPlanet('volcanic', 4, { nameSeed: 1, fresh: true })
     const data = generateTerrain(4, currentTerrainSettings())
     expect(data.settings.look).toBe(0)
@@ -144,6 +151,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
   })
 
   it('keeps branching caverns free of luminous props', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     applyPlanet('alpine', 4, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(4, currentTerrainSettings())
@@ -193,6 +201,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
   }, 60000)
 
   it('selects discrete LOD tiers by quality level/profile and prewarms/disposes lazily in Caverns', () => {
+    params.set(caveDripstoneDensity.def.id, 1)
     params.set(qualityProfile.def.id, 2) // Desktop
     params.set(qualityLevel.def.id, 4)
     expect(wonderLodForCurrentQuality()).toBe(0)

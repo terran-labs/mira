@@ -10,6 +10,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
@@ -47,6 +48,8 @@ describe('cave finds are prewarmed with the other cave materials (#724)', () => 
     camera.position.set(spawn.x, 500, spawn.z)
     try {
       const caverns = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, true)
+      expect([...caverns.precompileMeshes()].some(m => m.name === 'cave-finds-warm')).toBe(false)
+      params.set(caveDripstoneDensity.def.id, 1)
       const warm = [...caverns.precompileMeshes()].find(m => m.name === 'cave-finds-warm')
       expect(warm, 'finds warm mesh yielded before the crystal cave is built').toBeDefined()
       expect(warm!.geometry.index, 'warm geometry indexed like the finds').not.toBeNull()
@@ -61,6 +64,7 @@ describe('cave finds are prewarmed with the other cave materials (#724)', () => 
       rock.dispose()
       look.dispose()
       physics.free()
+      params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
       params.set(terrainCaves.def.id, terrainCaves.def.default)
     }
   }, 120000)

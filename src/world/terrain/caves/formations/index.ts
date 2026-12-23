@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { defineParam } from '../../../../../shared/params'
 import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
 import { freezeMatrix } from '../../../staticMatrix'
 import type { TerrainData } from '../../generate'
@@ -21,6 +22,12 @@ export {
   type BiomeWonderPalette,
   type WonderLod,
 } from './types'
+
+/** Applied when a cavern's near mesh is built. Keep unfinished formations out of ordinary play. */
+export const caveDripstoneDensity = defineParam({
+  id: 'terrain.caveDripstoneDensity', label: 'Cave dripstone density', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 
 export interface CavernWondersCounts {
   speleothems: number
@@ -57,9 +64,11 @@ export function planCavernWonders(
   const palette = paletteForCavern(data.settings.look, c)
   // Calcite in the hot basalt passages reads as a luminous orange spike
   // under lava bounce. Leave those vaults as exposed host rock.
-  if (data.settings.look === 0) return { placement: c, palette, speleothems: [] }
+  const density = caveDripstoneDensity.value
+  if (density <= 0 || data.settings.look === 0) return { placement: c, palette, speleothems: [] }
   const buckets = indexCavernRockSurface(c, volume)
-  return { placement: c, palette, speleothems: planSpeleothems(c, buckets) }
+  const sites = planSpeleothems(c, buckets)
+  return { placement: c, palette, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
 }
 
 export function buildCavernWondersGeometry(
