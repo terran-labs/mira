@@ -13,8 +13,8 @@ import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -58,8 +58,8 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
-import { caveInside, caveMinimumRadiance, nightGroundLightU, openGroundMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
-import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
+import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
+import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
@@ -3029,14 +3029,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = caveInside(caveAccessAt(positionWorld)).toVar()
-    const form = normalView.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
-    // Open ground: a floor, not a lift. Only the shortfall between the minimum and what the night sky
-    // already shows this ground (its albedo times the sky's light) is added, so grass the night lights is
-    // left alone and black basalt or glass is filled up to the minimum (#715, "keep his night").
-    const open = openGroundMinimumRadiance.mul(form).toVar()
-    const already = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).mul(nightGroundLightU)
-    const openLum = dot(open, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
-    const openFloor = open.mul(float(1).sub(already.div(openLum)).clamp(0, 1))
+    const { form, floor: openFloor } = outdoorMinimum(normalView)
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
@@ -3620,11 +3613,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
+      const graniteWeight = smoothstep(0.24, 0.43, terrainSlope).mul(bareGround).mul(zOn).toVar()
       if (usePbrAlpine) {
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
         curPbrAlpine = pbrAlpineSurface(
           p, pN, pDx, pDy, surfaceNormal, summit, bakedCavity, big, mid, fine, bareGround, sunward,
-          clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, inlandP,
+          clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, graniteWeight, inlandP,
         )
         curAscentGranite = null
         curGraniteGrain = null
@@ -3674,6 +3668,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       shadedNormal = buildNormal(rich, effectiveGeo, biomeRouteLook, biomeSparkle, biomeSnow || biomeSparkle, biomeMars, biomeTrack, leanMobile)
       material.normalNode = shadedNormal
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo, biomeRouteLook, biomeSnow || biomeSparkle, biomeMars, biomeLava, biomeSnow, biomeTrack, biomeWetShore, geoTier2, biomeKalraith, biomeBadlands)
+      if (biomeGranitic) {
+        // At a steep contact both draws evaluate the same granite. Keep the
+        // zoned ground on gentler slopes and preserve roads and pads.
+        const amount = graniteWeight
+        const rock = graniteSurfaceNodes(shadeAt(p), surfaceNormal.y, clipmap?.viewNormal ?? normalView,
+          zTop, zLine, zSnowOn, resolvedQualityProfile() === 'mobile', amount, float(1))
+        material.colorNode = mix(vec3(material.colorNode as GroundNode), rock.colour, amount)
+        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
+        material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
+      }
       applyBank()
       surfaces.set(key, snapshot())
     }
@@ -4180,6 +4184,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
+      // A colour-only rebuild would drop the shared granite over the
+      // finished hillside while leaving its normals on the old graph.
+      if (biomeGranitic) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
