@@ -147,7 +147,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 1.85,
     isArch ? 1.3 : 0.86,
-    isArch ? 1 : 0.85,
+    isArch ? 1 : 0.16,
     isArch ? 0.35 : 0.15,
   )).setGroup(renderGroup)
   const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
@@ -220,27 +220,29 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       If(inside.greaterThan(0.001), () => {
         const weather = mx_noise_float(vec3(strike.mul(0.8), bedY.mul(0.55), cross.mul(0.8))).toVar()
         const chip = stoneGain.g.sub(0.92).toVar()
-        const strataCoord = bedY.add(weather.mul(0.25)).add(chip.mul(0.23)).toVar()
+        const strataCoord = bedY.add(weather.mul(0.74)).add(chip.mul(0.51)).toVar()
         const bandBroad = sin(strataCoord.mul(1.8)).mul(0.5).add(0.5)
         const bandFine = sin(strataCoord.mul(7.1).add(weather.mul(3))).mul(0.5).add(0.5)
         // Mineral partings break off at crossing joints and healed patches.
-        const joint = abs(fract(strike.mul(0.39).add(bedY.mul(0.062)).add(weather.mul(0.12)).add(chip.mul(0.08))).sub(0.5))
-        const split = abs(fract(cross.mul(0.58).sub(bedY.mul(0.09)).add(weather.mul(0.2))).sub(0.5))
-        const parting = abs(fract(strataCoord.mul(0.86)).sub(0.5))
-        const seams = float(1).sub(smoothstep(0.004, 0.048, joint.min(split).min(parting)))
-          .mul(smoothstep(-0.48, 0.23, weather.add(chip))).toVar()
+        const shear = mx_noise_float(vec3(strike.mul(0.44), cross.mul(0.51), bedY.mul(0.23))).toVar()
+        const fracture = shear.mul(0.63).add(weather.mul(0.21)).add(chip.mul(0.15))
+        const joint = abs(fract(strike.mul(0.28).add(bedY.mul(0.062)).add(fracture)).sub(0.5))
+        const split = abs(fract(cross.mul(0.32).sub(bedY.mul(0.09)).sub(fracture)).sub(0.5))
+        const parting = abs(fract(strataCoord.mul(0.47).add(shear.mul(0.33))).sub(0.5))
+        const seams = float(1).sub(smoothstep(0.002, 0.023, joint.min(split).min(parting)))
+          .mul(smoothstep(-0.16, 0.28, weather.add(chip))).toVar()
         const strength = max(biomeA.x, biomeA.y)
         const base = mix(vec3(0.32, 0.286, 0.24), vec3(0.39, 0.46, 0.51), biomeA.y)
         const grain = chip.mul(2.4).add(1).clamp(0.36, 1.55)
-        const value = bandBroad.mul(0.12).add(bandFine.mul(0.19)).add(0.78)
-          .add(weather.mul(0.26)).sub(seams.mul(0.5)).sub(lowWall.mul(biomeB.w).mul(0.25))
+        const value = bandBroad.mul(0.1).add(bandFine.mul(0.07)).add(0.88)
+          .add(weather.mul(0.54)).add(shear.mul(0.43)).sub(seams.mul(0.55)).sub(lowWall.mul(biomeB.w).mul(0.25))
         rockCol.assign(mix(rockCol, base.mul(grain), strength.mul(0.89)).mul(value))
         // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
         const canyonW = biomeA.w.mul(inside).toVar()
         If(canyonW.greaterThan(0.001), () => {
           const canyonTone = mix(biomeB.xyz.mul(0.72), biomeB.xyz.mul(1.22), bandBroad.mul(0.65).add(bandFine.mul(0.35)))
           const wallMask = float(1).sub(smoothstep(0.55, 0.92, ny)).mul(0.55).add(0.45)
-          rockCol.assign(mix(rockCol, rockCol.mul(0.55).add(canyonTone.mul(0.45)), canyonW.mul(wallMask).mul(0.42)))
+          rockCol.assign(mix(rockCol, rockCol.mul(0.55).add(canyonTone.mul(0.45)), canyonW.mul(wallMask).mul(0.42).mul(float(1).sub(strength))))
         })
         // Damp moss and mineral streaks on Alpine, Tropic, and Mire cave ledges and walls.
         const mossW = biomeA.x.mul(inside).toVar()
@@ -411,7 +413,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const w = w0.mul(mLum.greaterThan(1e-6).select(float(1), float(0)))
     const recolour = (x: N): N => {
       const l = x.x.mul(0.2126).add(x.y.mul(0.7152)).add(x.z.mul(0.0722))
-      return mix(x, mouthUnit.mul(l).mul(mouthGain), w)
+      // Under the roof, the ground hemisphere is stone. Retain the
+      // measured irradiance but lose the green cast from open grassland.
+      const bounced = mix(x, mouthUnit.mul(l).mul(mouthGain), w)
+      const neutral = mix(vec3(1), vec3(1.04, 1, 0.94), biomeA.x)
+      return mix(bounced, neutral.mul(l), inside.mul(biomeA.x).mul(0.9))
     }
     class CaveAmbientLighting extends THREE.PhysicalLightingModel {
       override indirect(builder: THREE.NodeBuilder): void {
