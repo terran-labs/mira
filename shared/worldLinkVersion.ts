@@ -38,6 +38,7 @@ export const LINK_VERSION_KEY = 'v'
 
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
+  { version: 2, id: 'terrain.springRevision', value: 1, legacy: 0 },
 ]
 
 /** The newest link version (0 while no row exists). */

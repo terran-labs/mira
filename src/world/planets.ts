@@ -38,7 +38,6 @@ export function hasAlpineWorldSettings(): boolean {
     && (currentPlanet().id === 'alpine' || params.get('terrain.alpineAscent')?.value === 1)
 }
 
-/** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 /**
  * Mark a world code written now with the current link version (#827), when a versioned setting can
  * apply to its biome, so it keeps opening this version's ground. Codes that already carry one are kept.
@@ -49,11 +48,12 @@ export function stampLinkVersion(code: string): string {
   return `${code}${code.includes('~') ? ',' : '~'}${LINK_VERSION_KEY}=${currentLinkVersion()}`
 }
 
+/** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 export function freshAlpineWorldCode(code: string): string {
-  const add = (pair: string) => { code += (code.includes('~') ? ',' : '~') + pair }
-  if (code.startsWith('alpine.') && !/(?:~|,)terrain\.alpineRevision=/.test(code)) add(`terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`)
-  if (!/(?:~|,)terrain\.springRevision=/.test(code)) add('terrain.springRevision=1')
-  return code
+  if (code.startsWith('alpine.') && !/(?:~|,)terrain\.alpineRevision=/.test(code)) {
+    code += (code.includes('~') ? ',' : '~') + `terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
+  }
+  return stampLinkVersion(code)
 }
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
