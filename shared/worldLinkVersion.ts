@@ -1,0 +1,66 @@
+/**
+ * World link versions (#827). A share link (`alpine.894493~terrain.alpineRevision=2`) names only the
+ * settings that differ from what a fresh world of its biome would have. So when a new world setting
+ * starts life switched on for fresh worlds (a stamp, like Alpine's ALPINE_SIERRA_SETTINGS), every
+ * link written before it would silently pick it up, and open on different ground.
+ *
+ * Each such setting is one row here, with the link version it arrived in. Links written now carry a
+ * one-character marker, `v=N` (N the newest version, below), and the reader gives a link every row up
+ * to its version at the row's fresh value and every later row at the value worlds had before it
+ * (`legacy`). A link with no marker is version 0: it opens exactly the ground it opened on
+ * v26.12.2307. Settings a link names outright always win.
+ *
+ * Adding a feature: append one row with the next version number at the time the branch merges
+ * (two branches that both took the same number must renumber the second to merge). Never edit or
+ * remove a row once it has shipped: links in the wild carry its number.
+ *
+ * Marker cost: `,v=1` is 4 bytes in the link and `%2Cv%3D1` 8 bytes in an invite URL. Written only
+ * when a row applies to the link's biome, so links are unchanged until a feature uses it.
+ */
+
+export interface LinkVersionRow {
+  /** The link version this setting arrived in (1 and up). */
+  version: number
+  /** The world setting's id. */
+  id: string
+  /** Its value on a fresh world from this version on. */
+  value: number
+  /** Its value on worlds made before (usually the registry default). */
+  legacy: number
+  /** Biomes (recipe ids) it applies to; absent for every biome. */
+  recipes?: readonly string[]
+  /** Only Alpine worlds opened through the compact Sierra preset (terrain.alpineRevision=1 or 2). */
+  sierra?: boolean
+}
+
+/** The link marker's key. Not a world setting, so readers before #827 skip it. */
+export const LINK_VERSION_KEY = 'v'
+
+/** Every versioned world setting, oldest first. */
+export const LINK_VERSIONS: readonly LinkVersionRow[] = [
+]
+
+/** The newest link version (0 while no row exists). */
+export function currentLinkVersion(rows: readonly LinkVersionRow[] = LINK_VERSIONS): number {
+  let v = 0
+  for (const row of rows) if (row.version > v) v = row.version
+  return v
+}
+
+/** Rows that apply to a link of `recipe`, given whether it opens through the Sierra preset. */
+export function linkRowsFor(recipe: string, sierra: boolean, rows: readonly LinkVersionRow[] = LINK_VERSIONS): LinkVersionRow[] {
+  return rows.filter(row => (!row.recipes || row.recipes.includes(recipe)) && (!row.sierra || sierra))
+}
+
+/** The versioned settings a link of `version` opens with: fresh values up to it, legacy values after. */
+export function linkVersionValues(recipe: string, sierra: boolean, version: number, rows: readonly LinkVersionRow[] = LINK_VERSIONS): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const row of linkRowsFor(recipe, sierra, rows)) out[row.id] = version >= row.version ? row.value : row.legacy
+  return out
+}
+
+/** Read a link's version marker value; 0 when absent or malformed. */
+export function parseLinkVersion(raw: string): number {
+  const n = Number(raw.trim())
+  return Number.isInteger(n) && n >= 0 && n <= 9999 ? n : 0
+}
