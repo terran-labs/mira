@@ -10,7 +10,7 @@
  *    players on different ground.)
  *  - On the finished world, after every later pass has had its say: each shelf floor is level
  *    enough to park on, no tree stands on a shelf or its approach, and every shelf is joined to
- *    the arrival pad by ground an Omega-wide vehicle (8 m) can climb. (A ledge you cannot reach, or one
+ *    the arrival pad by ground a vehicle can climb (the drive test holds an Omega's width). (A ledge you cannot reach, or one
  *    you drive onto and cannot leave.)
  *
  * The climbing limit is the Buggy's own tested ramp (tests/vehicles2/buggy-shared-chassis-570:
@@ -45,23 +45,27 @@ function world(seed: number): TerrainData {
 }
 
 /**
- * Cells a vehicle can stand in and leave in any direction: every edge to the eight neighbours
- * climbable. The neighbours lie a cell either side, so an open cell is 8 m of climbable ground
- * across, an Omega's width.
+ * The ground joined to the arrival pad by steps between neighbouring 4 m cells within the tested
+ * climb, both ways. The Omega's width on the carved approaches is held by the drive test
+ * (tests/vehicles2/granite-shelf-drive-820), which drives one up and down.
  */
-function drivable(d: TerrainData): Uint8Array {
+function joined(d: TerrainData, startX: number, startZ: number): Uint8Array {
   const n = d.resolution, m = n - 1, h = d.heights, c = d.cell
   const at = (i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
-  const open = new Uint8Array(m * m)
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-    let ok = true
-    for (let dj = -1; dj <= 1 && ok; dj++) for (let di = -1; di <= 1 && ok; di++) {
+  const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+  let head = 0, tail = 0
+  const start = cellOf(d, startX, startZ)
+  seen[start] = 1; queue[tail++] = start
+  while (head < tail) {
+    const k = queue[head++], i = k % m, j = (k - i) / m, y = at(i, j)
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue
-      if (Math.abs(at(i + di, j + dj) - at(i, j)) / (c * Math.hypot(di, dj)) > TESTED_CLIMB) ok = false
+      const q = ((j + dj + m) % m) * m + (i + di + m) % m
+      if (seen[q] || Math.abs(at(i + di, j + dj) - y) / (c * Math.hypot(di, dj)) > TESTED_CLIMB) continue
+      seen[q] = 1; queue[tail++] = q
     }
-    open[j * m + i] = ok ? 1 : 0
   }
-  return open
+  return seen
 }
 
 function cellOf(d: TerrainData, x: number, z: number): number {
@@ -124,20 +128,9 @@ describe('granite shelves (#820)', () => {
       const at = (a: number, b: number) => d.heights[((b % m) + m) % m * d.resolution + ((a % m) + m) % m]
       return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
     }
-    // Reachable from the pad over Omega-wide climbable ground (breadth-first on the grid).
-    const wide = drivable(d), m = d.resolution - 1
-    const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+    // Reachable from the pad over climbable ground.
     const pad = d.layout.spawns[0]
-    let head = 0, tail = 0
-    const start = cellOf(d, pad.x, pad.z)
-    seen[start] = 1; queue[tail++] = start
-    while (head < tail) {
-      const k = queue[head++], i = k % m, j = (k - i) / m
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const q = ((j + dj + m) % m) * m + (i + di + m) % m
-        if (!seen[q] && wide[q]) { seen[q] = 1; queue[tail++] = q }
-      }
-    }
+    const seen = joined(d, pad.x, pad.z)
     for (const [index, s] of shelves.entries()) {
       const label = `shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)})`
       // Level: inside the floor band (2 m in from its edges and ends) the ground sits on the floor's

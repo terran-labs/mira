@@ -72,7 +72,9 @@ export const SHELVES = {
    * Buggy's tested 14 degree climb (tests/vehicles2/buggy-shared-chassis-570).
    */
   approachWidth: 14,
-  approachGrade: 0.2,
+  approachGrade: 0.16,
+  /** Sharpest an approach turns per step: a 14 m bench needs gentler bends than a shelf's line. */
+  approachTurnCos: 0.94,
   /** The Buggy's tested climb (tan 14 degrees): ground at or under it counts as drivable. */
   climb: 0.249,
   /** Deepest dip in a shelf floor that is filled level (m); the world is fresh, nothing stands there. */
@@ -80,7 +82,7 @@ export const SHELVES = {
   /** Longest approach before the shelf is given up as unreachable. */
   maxApproach: 520,
   /** Deepest the cut may bite into the hill at the inner edge. */
-  maxCut: 20,
+  maxCut: 24,
   /** Gradient of the cut wall behind the floor (about 58 degrees: a granite riser). */
   wall: 1.6,
   /** Trace step, and the sharpest turn per step before the hill is judged to end the shelf. */
@@ -167,31 +169,23 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     return false
   }
 
-  // The ground a vehicle can already reach: every cell joined to an arrival pad across cells whose
-  // edges to all eight neighbours are within the tested climb. An approach must end in it.
+  // The ground a vehicle can already reach: every cell joined to an arrival pad by steps between
+  // neighbouring cells within the tested climb. An approach must end in it.
   const reach = new Uint8Array(n * n)
   {
-    const open = new Uint8Array(span * span)
-    for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
-      const y = at(i, j)
-      let ok = true
-      for (let dj = -1; dj <= 1 && ok; dj++) for (let di = -1; di <= 1 && ok; di++) {
-        if ((di || dj) && Math.abs(at(i + di, j + dj) - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) ok = false
-      }
-      open[j * span + i] = ok ? 1 : 0
-    }
     const queue = new Int32Array(span * span)
     let head = 0, tail = 0
     for (const p of options.pads ?? []) {
       const i = ((Math.round((p.x + half) / cell) % span) + span) % span, j = ((Math.round((p.z + half) / cell) % span) + span) % span
-      const k = j * span + i
-      if (!reach[j * n + i]) { reach[j * n + i] = 1; queue[tail++] = k }
+      if (!reach[j * n + i]) { reach[j * n + i] = 1; queue[tail++] = j * span + i }
     }
     while (head < tail) {
-      const k = queue[head++], i = k % span, j = (k - i) / span
+      const k = queue[head++], i = k % span, j = (k - i) / span, y = heights[j * n + i]
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const ii = (i + di + span) % span, jj = (j + dj + span) % span, q = jj * span + ii
-        if (!reach[jj * n + ii] && open[q]) { reach[jj * n + ii] = 1; queue[tail++] = q }
+        if (!di && !dj) continue
+        const ii = (i + di + span) % span, jj = (j + dj + span) % span
+        if (reach[jj * n + ii] || Math.abs(heights[jj * n + ii] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) continue
+        reach[jj * n + ii] = 1; queue[tail++] = jj * span + ii
       }
     }
   }
@@ -274,7 +268,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       let dx = tx * cos - ux * sin, dz = tz * cos - uz * sin
       const dl = Math.sqrt(dx * dx + dz * dz) || 1
       dx /= dl; dz /= dl
-      if (!first && dx * px + dz * pz < T.maxTurnCos) return stop(grade, 'turn', pts)
+      if (!first && dx * px + dz * pz < (grade > 0 ? T.approachTurnCos : T.maxTurnCos)) return stop(grade, 'turn', pts)
       px = dx; pz = dz; first = false
       x += dx * T.step; z += dz * T.step
       floor -= grade * T.step
@@ -333,7 +327,9 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     if (shelves.length >= T.maxShelves) break
     if (nearTaken(s.x, s.z, T.spacing)) continue
     const floor = height(s.x, s.z)
-    const width = T.minWidth + (T.maxWidth - T.minWidth) * massive(s.x, s.z)
+    // Massive rock carries a wider shelf; on steep ground it narrows so the cut stays within reach.
+    const slope = gradient(s.x, s.z).s
+    const width = Math.max(T.minWidth, Math.min(T.minWidth + (T.maxWidth - T.minWidth) * massive(s.x, s.z), 0.85 * T.maxCut / slope))
     const halfLen = T.maxLength / 2
     const left = trace(s.x, s.z, floor, -1, 0, halfLen, width)
     const right = trace(s.x, s.z, floor, 1, 0, halfLen, width)
