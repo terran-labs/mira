@@ -59,6 +59,8 @@ export interface TerrainOutcropping {
   skirtBottomY: number
   /** World height correction for the dip of an instanced granite shelf. */
   dipCorrection?: number
+  /** Contact table offset and the fallback ground plane for this site. */
+  ground?: THREE.Vector4
   /** Highest world Y of the outcrop crown, used for conservative spherical horizon culling. */
   topY: number
 }
@@ -67,6 +69,7 @@ export interface OutcropMaterialBundle {
   material: THREE.MeshStandardNodeMaterial
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
+  bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -278,6 +281,7 @@ export class TerrainOutcroppings implements System {
     this.group.name = recipe.groupName
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
+    matBundle.bakeContacts?.(this.sampler, items, geometries[0])
     if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
@@ -444,6 +448,8 @@ export class TerrainOutcroppings implements System {
       // with the same yaw as the instance, independently of tile translation.
       const m = this.matScratch.elements
       tile.setXYZ(i, wx - it.x, wz - it.z, it.sy * morph)
+      const ground = it.ground!
+      mesh.geometry.getAttribute('cliffGround').setXYZW(i, ground.x, ground.y, ground.z, ground.w)
       const dip = it.dipCorrection ?? 0
       mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
       mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
@@ -739,6 +745,8 @@ export class TerrainOutcroppings implements System {
         if (tile) tile.needsUpdate = true
         const morph = mesh.geometry.getAttribute('cliffMorph')
         if (morph) morph.needsUpdate = true
+        const ground = mesh.geometry.getAttribute('cliffGround')
+        if (ground) ground.needsUpdate = true
         const dip = mesh.geometry.getAttribute('cliffDip')
         if (dip) dip.needsUpdate = true
         activeDraws++
