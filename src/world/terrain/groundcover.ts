@@ -296,7 +296,7 @@ export function zoneFloorField(data: TerrainData, heightAt: (x: number, z: numbe
         const snow = zoneSnowCover(x, y, z, snowN.x, snowN.y, snowN.z, top, cav,
           shaderNoise3(x * 0.012, y * 0.012, z * 0.012, snowF16), shaderNoise3(x * 0.09, y * 0.09, z * 0.09, snowF16),
           shaderNoise3(x * 0.7, y * 0.7, z * 0.7, snowF16), snowLine, snowSoft, snowAspect, snowHold, snowScour)
-        v = 1 - smoothstep(0.2, 0.45, snow)
+        v = 1 - smoothstep(0.32, 0.5, snow)
       }
       if (snowCache.size >= 65536) snowCache.clear()
       snowCache.set(key, v)
