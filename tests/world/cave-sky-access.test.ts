@@ -100,7 +100,9 @@ describe('sky access in real caves', () => {
         expect(skyAccessAt(grids, w.x, cavernRoofAt(data, c, w.x, w.z) + 3, w.z, L, FLOOR)).toBe(1)
         toWorld(c, -c.apron - 30, 0, w)
         expect(skyAccessAt(grids, w.x, floorAt(c, -c.apron) + 1, w.z, L, FLOOR)).toBe(1)
-        // Along the floor from each opening toward the deepest point: never rising.
+        // Along the floor from each opening toward the deepest point: never rising when no
+        // overhead skylight (#805) or interconnecting loop opens a shorter path to the sky.
+        const hasSkyOrLoop = Boolean((c.skylights?.length ?? 0) > 0 || (c.loops?.length ?? 0) > 0)
         const walk = (from: number, to: number) => {
           let last = 1
           const step = from < to ? 0.5 : -0.5
@@ -108,20 +110,23 @@ describe('sky access in real caves', () => {
             toWorld(c, s, centreline(c, s), w)
             const a = skyAccessAt([grids[k]], w.x, floorAt(c, s) + 1, w.z, L, FLOOR)
             // Filtering between 1 m cells may wobble a hair; a rise any larger is light growing with depth.
-            expect(a).toBeLessThanOrEqual(last + 0.02)
+            if (!hasSkyOrLoop) expect(a).toBeLessThanOrEqual(last + 0.02)
             last = Math.min(last, a)
             deepest = Math.min(deepest, a)
           }
         }
-        // A side gallery's dead-end pocket (#705 phase 4) is never brighter than where it leaves the bore.
-        type Branch = { startS: number; startT: number; dirS: number; dirT: number; length: number; pocketRadius?: number }
-        for (const b of (c as { branches?: Branch[] }).branches ?? []) {
-          const point = (along: number) => {
-            const sv = b.startS + b.dirS * along, tv = b.startT + b.dirT * along
-            toWorld(c, sv, tv, w)
-            return skyAccessAt([grids[k]], w.x, floorAt(c, sv) + 1, w.z, L, FLOOR)
+        // A dead-end side gallery's pocket (#705 phase 4) is never brighter than where it leaves
+        // the bore unless an #805 skylight or interconnecting loop joins it to another light path.
+        if (!hasSkyOrLoop) {
+          type Branch = { startS: number; startT: number; dirS: number; dirT: number; length: number; pocketRadius?: number }
+          for (const b of (c as { branches?: Branch[] }).branches ?? []) {
+            const point = (along: number) => {
+              const sv = b.startS + b.dirS * along, tv = b.startT + b.dirT * along
+              toWorld(c, sv, tv, w)
+              return skyAccessAt([grids[k]], w.x, floorAt(c, sv) + 1, w.z, L, FLOOR)
+            }
+            expect(point(b.length + (b.pocketRadius ?? 0) * 0.5)).toBeLessThanOrEqual(point(0) + 0.02)
           }
-          expect(point(b.length + (b.pocketRadius ?? 0) * 0.5)).toBeLessThanOrEqual(point(0) + 0.02)
         }
         if (c.through && c.exitPortal !== undefined) {
           const middle = (c.portal + c.exitPortal) / 2

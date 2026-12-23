@@ -13,7 +13,7 @@ import { subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
 import { reachableMouthFloor } from './mouthApproach'
-import { KIND_VOLCANIC } from '../settings'
+import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
@@ -52,6 +52,20 @@ interface VolcanoChamberSpec {
   apron: number
   bendMag: number
   withMagmaPool: boolean
+}
+
+const VOLCANO_CHAMBER_DEEP: VolcanoChamberSpec = {
+  kind: 'volcano-chamber',
+  seedSalt: 70531,
+  length: 76,
+  tunnelHalf: 6.4,
+  tunnelHeight: 9.2,
+  chamberLong: 27,
+  chamberWide: 22,
+  chamberHeight: 20.5,
+  apron: 12,
+  bendMag: 13,
+  withMagmaPool: true,
 }
 
 const VOLCANO_CHAMBER_PRIMARY: VolcanoChamberSpec = {
@@ -93,6 +107,20 @@ const VOLCANO_CHAMBER_ISLAND: VolcanoChamberSpec = {
   chamberHeight: 9.8,
   apron: 10,
   bendMag: 6,
+  withMagmaPool: false,
+}
+
+const LAVA_TUBE_DEEP: VolcanoChamberSpec = {
+  kind: 'lava-tube',
+  seedSalt: 70533,
+  length: 88,
+  tunnelHalf: 5.8,
+  tunnelHeight: 8.4,
+  chamberLong: 20,
+  chamberWide: 17,
+  chamberHeight: 15.0,
+  apron: 12,
+  bendMag: 16,
   withMagmaPool: false,
 }
 
@@ -490,7 +518,12 @@ export function findVolcanoChambers(
   const all: CavernPlacement[] = [...existing]
   const usedAngles: number[] = []
 
-  const primary = findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
+  const preSierra = data.settings.kind === KIND_ALPINE
+    && data.settings.look === LOOK_ALPINE
+    && (data.settings.alpineAscent ?? 0) === 1
+    && (data.settings.alpineRelief ?? 0) < 4
+  const primary = (!preSierra ? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_DEEP, all, usedAngles) : null)
+    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
     ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_COMPACT, all, usedAngles)
     ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_ISLAND, all, usedAngles)
   if (primary) {
@@ -499,7 +532,8 @@ export function findVolcanoChambers(
     usedAngles.push(Math.atan2(primary.z - v.z, primary.x - v.x))
   }
 
-  const secondary = findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
+  const secondary = (!preSierra ? findSingleVolcanoChamber(data, s, LAVA_TUBE_DEEP, all, usedAngles) : null)
+    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
     ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_COMPACT, all, usedAngles)
   if (secondary) {
     placed.push(secondary)

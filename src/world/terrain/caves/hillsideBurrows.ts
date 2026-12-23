@@ -15,13 +15,13 @@ import { type TerrainData, rimRadius } from '../generate'
 import { rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
-import { KIND_ALPINE } from '../settings'
+import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
-  CAVERN_REACH, type CavernBranch, type CavernPlacement,
-  branchPlanDistance, centreline, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
-  planDistance, toLocal, toWorld, tunnelEndS,
+  CAVERN_REACH, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
+  branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
+  loopPlanDistance, planDistance, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
 // A burrow is refused, not lowered, where its approach fails the rule (#705, #720).
@@ -128,8 +128,8 @@ function clearOfWorldHazards(
   return true
 }
 
-/** Recompute tight `(centreX, centreZ, clearRadius)` enclosing parent tunnel, chamber, and all branches. */
-function recomputeCavernBounds(c: CavernPlacement): { centreX: number; centreZ: number; clearRadius: number } {
+/** Recompute tight `(centreX, centreZ, clearRadius)` enclosing parent tunnel, chamber, branches, loops, and skylights. */
+export function recomputeCavernBounds(c: CavernPlacement): { centreX: number; centreZ: number; clearRadius: number } {
   const endS = tunnelEndS(c)
   let minS = -c.apron - c.tunnelHalf * 1.25
   let maxS = Math.max(endS + c.tunnelHalf * 1.25, hasChamber(c) ? (c.chamberS ?? c.length) + c.chamberLong : endS)
@@ -137,13 +137,36 @@ function recomputeCavernBounds(c: CavernPlacement): { centreX: number; centreZ: 
   const tailT = centreline(c, endS)
   let minT = Math.min(0, c.bend, tailT) - reachT
   let maxT = Math.max(0, c.bend, tailT) + reachT
-  for (const b of c.branches ?? []) {
+  const includeBranch = (b: CavernBranch) => {
     const eS = b.startS + b.dirS * b.length
     const eT = b.startT + b.dirT * b.length
     minS = Math.min(minS, b.startS - b.halfWidth, eS - b.pocketRadius)
     maxS = Math.max(maxS, b.startS + b.halfWidth, eS + b.pocketRadius)
     minT = Math.min(minT, b.startT - b.halfWidth, eT - b.pocketRadius)
     maxT = Math.max(maxT, b.startT + b.halfWidth, eT + b.pocketRadius)
+  }
+  for (const b of c.branches ?? []) includeBranch(b)
+  for (const b of c.subBranches ?? []) includeBranch(b)
+  for (const loop of c.loops ?? []) {
+    for (const p of loop.points) {
+      minS = Math.min(minS, p.s - loop.halfWidth)
+      maxS = Math.max(maxS, p.s + loop.halfWidth)
+      minT = Math.min(minT, p.t - loop.halfWidth)
+      maxT = Math.max(maxT, p.t + loop.halfWidth)
+    }
+  }
+  for (const ch of c.chambers ?? []) {
+    minS = Math.min(minS, ch.s - ch.radiusLong)
+    maxS = Math.max(maxS, ch.s + ch.radiusLong)
+    minT = Math.min(minT, ch.t - ch.radiusWide)
+    maxT = Math.max(maxT, ch.t + ch.radiusWide)
+  }
+  for (const sk of c.skylights ?? []) {
+    const r = sk.radius * 1.5
+    minS = Math.min(minS, sk.s - r)
+    maxS = Math.max(maxS, sk.s + r)
+    minT = Math.min(minT, sk.t - r)
+    maxT = Math.max(maxT, sk.t + r)
   }
   const midS = (minS + maxS) * 0.5
   const midT = (minT + maxT) * 0.5
@@ -211,10 +234,18 @@ function verifyCarveCellsSafe(
 // ---------------------------------------------------------------------------------------
 
 /**
- * Attempt to attach 1 to 2 drivable branching side galleries and turnaround pockets (`CavernBranch`)
- * onto a hillside cavern (`cavern`) or volcano chamber (`volcano-chamber`) BEFORE `carveCavern()`
- * runs. Mutates `c.branches`, `c.centreX`, `c.centreZ`, and `c.clearRadius` only for branches that
- * pass every rock-overburden, road, caldera, liquid, and landmark safety check (#705 Phase 4).
+ * True only for saved pre-Sierra Alpine Ascent worlds (`alpineAscent === 1 && alpineRelief < 4`),
+ * whose exact heightfields must regenerate bit-for-bit identically (`tests/world/alpine-saved-versions.test.ts`).
+ */
+export function isPreSierraSavedAlpine(s: TerrainData['settings']): boolean {
+  return s.kind === KIND_ALPINE && s.look === LOOK_ALPINE && (s.alpineAscent ?? 0) === 1 && (s.alpineRelief ?? 0) < 4
+}
+
+/**
+ * Attempt to attach drivable primary branching subterranean galleries and vaulted turnaround
+ * chambers (`CavernBranch[]`) onto hillside caverns, through-tunnels, volcano chambers, and lava
+ * tubes BEFORE `carveCavern()` runs (#705 Phase 4, #805). Every branch is validated against rock
+ * overburden, road, caldera, liquid, pillar, magma-pool, and existing-cavern clearances.
  */
 export function attachCavernBranches(
   data: TerrainData,
@@ -222,40 +253,133 @@ export function attachCavernBranches(
   c: CavernPlacement,
   existing: readonly CavernPlacement[],
 ): void {
-  if (c.kind !== 'cavern' && c.kind !== 'volcano-chamber') return
+  const preSierra = isPreSierraSavedAlpine(data.settings)
+  const kind = c.kind
+  if (preSierra && kind !== 'cavern' && kind !== 'volcano-chamber') return
+  if (kind !== 'cavern' && kind !== 'volcano-chamber' && kind !== 'lava-tube' && kind !== 'through-tunnel') return
   const isVolcano = isVolcanoChamber(c)
+  const isThrough = Boolean(c.through)
   const dry = data.settings.dry > 0
   const minDryH = dry ? -40 : 4.0
   const minRoadPolyline = isVolcano ? VOLCANO_ROAD_CLEARANCE : BURROW_ROAD_CLEARANCE
   const half = data.size / 2
   const pillarSide = -Math.sign(c.bend || 1)
+  const minStartS = Math.max(c.portal + 15, -c.apron + 18)
+  const maxStartS = isThrough
+    ? Math.min((c.exitPortal ?? c.length) - 24, c.length - 26)
+    : Math.max(minStartS, c.length * (isVolcano ? 0.80 : 0.88))
 
-  // Two candidate fork origins on opposite flanks of the main gallery, staying cleanly forward of
-  // both the chamber rock pillar and any rear-chamber magmaPool so neither fork is ever obstructed.
-  const forkSpecs = [
-    {
-      startS: c.length * 0.52,
-      side: pillarSide,
-      dirS: 0.36,
-      lengths: [21, 15],
-      halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.3 : 0),
-      height: isVolcano ? 6.8 : 6.2,
-      pocketRadius: BRANCH_POCKET_RADIUS + (isVolcano ? 0.5 : 0),
-      pocketHeight: isVolcano ? 11.2 : 9.6,
-    },
-    {
-      startS: c.length * 0.78,
-      side: -pillarSide,
-      dirS: 0.30,
-      lengths: [20, 14],
-      halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.2 : 0),
-      height: isVolcano ? 6.4 : 6.0,
-      pocketRadius: BRANCH_POCKET_RADIUS + (isVolcano ? 0.3 : 0),
-      pocketHeight: isVolcano ? 10.4 : 9.2,
-    },
-  ]
+  interface ForkSpec {
+    startS: number
+    side: number
+    dirS: number
+    lengths: readonly number[]
+    halfWidth: number
+    height: number
+    pocketTiers: readonly { radius: number; height: number }[]
+  }
 
-  const accepted: CavernBranch[] = []
+  const forkSpecs: ForkSpec[] = []
+  const spanS = Math.max(0, maxStartS - minStartS)
+  if (preSierra) {
+    // Exact pre-Sierra two-fork schedule so saved Ascent rooms regenerate bit-for-bit identically.
+    forkSpecs.push(
+      {
+        startS: c.length * 0.52,
+        side: pillarSide,
+        dirS: 0.36,
+        lengths: [21, 15],
+        halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.3 : 0),
+        height: isVolcano ? 6.8 : 6.2,
+        pocketTiers: [{ radius: BRANCH_POCKET_RADIUS + (isVolcano ? 0.5 : 0), height: isVolcano ? 11.2 : 9.6 }],
+      },
+      {
+        startS: c.length * 0.78,
+        side: -pillarSide,
+        dirS: 0.30,
+        lengths: [20, 14],
+        halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.2 : 0),
+        height: isVolcano ? 6.4 : 6.0,
+        pocketTiers: [{ radius: BRANCH_POCKET_RADIUS + (isVolcano ? 0.3 : 0), height: isVolcano ? 10.4 : 9.2 }],
+      },
+    )
+  } else if (isThrough) {
+    // Stagger up to 5 forks across valley-to-valley through-tunnels (staying clear of both portals).
+    const stations = spanS >= 85
+      ? [
+        { frac: 0.08, side: pillarSide, dirS: 0.34 },
+        { frac: 0.28, side: -pillarSide, dirS: 0.32 },
+        { frac: 0.50, side: pillarSide, dirS: 0.30 },
+        { frac: 0.72, side: -pillarSide, dirS: 0.28 },
+        { frac: 0.92, side: pillarSide, dirS: 0.26 },
+      ]
+      : spanS >= 30
+        ? [
+          { frac: 0.15, side: pillarSide, dirS: 0.32 },
+          { frac: 0.50, side: -pillarSide, dirS: 0.30 },
+          { frac: 0.85, side: pillarSide, dirS: 0.28 },
+        ]
+        : [
+          { frac: 0.50, side: pillarSide, dirS: 0.30 },
+          { frac: 0.50, side: -pillarSide, dirS: 0.30 },
+        ]
+    const tallPocket = Math.max(10.8, Math.min(15.5, (c.chamberHeight || c.tunnelHeight * 1.4) * 0.88))
+    for (const st of stations) {
+      const startS = minStartS + spanS * st.frac
+      if (startS < minStartS || startS > maxStartS) continue
+      forkSpecs.push({
+        startS,
+        side: st.side,
+        dirS: st.dirS,
+        lengths: [44, 34, 24, 18],
+        halfWidth: Math.max(BRANCH_HALF_WIDTH + 0.3, Math.min(5.4, c.tunnelHalf)),
+        height: Math.max(6.2, Math.min(8.0, c.tunnelHeight * 0.88)),
+        pocketTiers: [
+          { radius: 13.0, height: tallPocket },
+          { radius: 10.6, height: 9.4 },
+        ],
+      })
+    }
+  } else {
+    // Up to 5 primary flank galleries on hillside caverns, volcano chambers, and lava tubes.
+    // Keep dirS gentle (<= 0.34 on caverns, <= 0.28 on narrower curved lava tubes) and generous
+    // gallery half-width so Leviathan turns cleanly both into and out of every branch toward the mouth.
+    const isTube = c.kind === 'lava-tube'
+    const stations = spanS >= 24
+      ? [
+        { frac: 0.05, side: pillarSide, dirS: isTube ? 0.26 : 0.34, lengths: [42, 32, 22, 16] },
+        { frac: 0.28, side: -pillarSide, dirS: isTube ? 0.24 : 0.32, lengths: [44, 34, 24, 16] },
+        { frac: 0.52, side: pillarSide, dirS: isTube ? 0.22 : 0.30, lengths: [40, 30, 22, 16] },
+        { frac: 0.76, side: -pillarSide, dirS: isTube ? 0.20 : 0.28, lengths: [38, 28, 20, 15] },
+        { frac: 0.96, side: pillarSide, dirS: isTube ? 0.18 : 0.26, lengths: [34, 26, 18, 14] },
+      ]
+      : [
+        { frac: 0.15, side: pillarSide, dirS: isTube ? 0.24 : 0.32, lengths: [40, 30, 22, 16] },
+        { frac: 0.25, side: -pillarSide, dirS: isTube ? 0.24 : 0.32, lengths: [40, 30, 22, 16] },
+        { frac: 0.85, side: pillarSide, dirS: isTube ? 0.20 : 0.28, lengths: [34, 24, 18, 14] },
+        { frac: 0.95, side: -pillarSide, dirS: isTube ? 0.20 : 0.28, lengths: [34, 24, 18, 14] },
+      ]
+    const tallR = BRANCH_POCKET_RADIUS + (isVolcano ? 2.5 : 2.0)
+    const tallH = isVolcano ? 12.8 : 11.4
+    for (const st of stations) {
+      const startS = minStartS + spanS * st.frac
+      if (startS < minStartS || startS > maxStartS) continue
+      forkSpecs.push({
+        startS,
+        side: st.side,
+        dirS: st.dirS,
+        lengths: st.lengths,
+        halfWidth: BRANCH_HALF_WIDTH + (isVolcano ? 0.65 : 0.30),
+        height: isVolcano ? 7.0 : 6.4,
+        pocketTiers: [
+          { radius: tallR, height: tallH },
+          { radius: 10.6, height: 9.4 },
+        ],
+      })
+    }
+  }
+
+  const accepted: CavernBranch[] = c.branches ? c.branches.slice() : []
   const w = { x: 0, z: 0 }
 
   for (let fi = 0; fi < forkSpecs.length; fi++) {
@@ -263,106 +387,146 @@ export function attachCavernBranches(
     const sc = Math.max(0, Math.min(c.length, spec.startS))
     const startT = centreline(c, sc)
     const dirT = spec.side * Math.sqrt(1 - spec.dirS * spec.dirS)
+    // Keep same-side forks separated along the bore so Leviathan turns cleanly at every junction.
+    if (accepted.some(a => Math.sign(a.dirT) === spec.side && Math.abs(a.startS - spec.startS) < 18)) continue
 
-    for (let li = 0; li < spec.lengths.length; li++) {
-      const len = spec.lengths[li]
-      const branch: CavernBranch = {
-        startS: spec.startS,
-        startT,
-        dirS: spec.dirS,
-        dirT,
-        length: len,
-        halfWidth: spec.halfWidth,
-        height: spec.height,
-        pocketRadius: spec.pocketRadius,
-        pocketHeight: spec.pocketHeight,
-      }
+    let placedFork = false
+    for (let ti = 0; ti < spec.pocketTiers.length && !placedFork; ti++) {
+      const tier = spec.pocketTiers[ti]
+      for (let li = 0; li < spec.lengths.length; li++) {
+        const len = spec.lengths[li]
+        const branch: CavernBranch = {
+          startS: spec.startS,
+          startT,
+          dirS: spec.dirS,
+          dirT,
+          length: len,
+          halfWidth: spec.halfWidth,
+          height: spec.height,
+          pocketRadius: tier.radius,
+          pocketHeight: tier.height,
+        }
 
-      // 1. Verify solid rock overburden along gallery and full back turnaround pocket (no unintended breakthrough).
-      let ok = true
-      const checkPts: { x: number; z: number }[] = []
-      const galleryPad = branch.halfWidth + 2.5
-      for (let u = 4; u <= branch.length && ok; u += 5) {
-        for (const vOff of [-galleryPad, 0, galleryPad]) {
-          const ls = branch.startS + u * branch.dirS - vOff * branch.dirT
-          const lt = branch.startT + u * branch.dirT + vOff * branch.dirS
+        // Avoid grazing or intersecting previously accepted branches before intentional loops are wired.
+        const bEndS = endSOf(branch), bEndT = endTOf(branch)
+        if (!preSierra) {
+          let overlapsSibling = false
+          for (let ai = 0; ai < accepted.length && !overlapsSibling; ai++) {
+            const prev = accepted[ai]
+            for (let u = 8; u <= branch.length; u += 4) {
+              const ps = branch.startS + u * branch.dirS, pt = branch.startT + u * branch.dirT
+              if (branchPlanDistance(prev, ps, pt) < branch.halfWidth + 5) { overlapsSibling = true; break }
+            }
+            if (!overlapsSibling && branchPlanDistance(prev, bEndS, bEndT) < branch.pocketRadius + 5) overlapsSibling = true
+          }
+          if (overlapsSibling) continue
+        }
+
+        // 1. Verify solid rock overburden along gallery and full back turnaround pocket (no unintended breakthrough).
+        let ok = true
+        let minPocketCover = Infinity
+        const checkPts: { x: number; z: number }[] = []
+        const galleryPad = branch.halfWidth + 2.5
+        const minGalleryCover = branch.height + (preSierra ? 4.2 : 4.4)
+        for (let u = 4; u <= branch.length && ok; u += 5) {
+          for (const vOff of [-galleryPad, 0, galleryPad]) {
+            const ls = branch.startS + u * branch.dirS - vOff * branch.dirT
+            const lt = branch.startT + u * branch.dirT + vOff * branch.dirS
+            const h = coverAt(s, c, ls, lt, w)
+            if (h < minGalleryCover || h > 260) { ok = false; break }
+            if (Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32) { ok = false; break }
+            if (s.heightAt(w.x, w.z) < minDryH) { ok = false; break }
+            if (vOff === 0) checkPts.push({ x: w.x, z: w.z })
+          }
+        }
+        if (!ok) continue
+
+        const pPad = branch.pocketRadius + 3.0
+        for (let k = 0; k < 9 && ok; k++) {
+          const ls = bEndS + RING8_COS[k] * pPad
+          const lt = bEndT + RING8_SIN[k] * pPad
           const h = coverAt(s, c, ls, lt, w)
-          if (h < branch.height + 4.2 || h > 260) { ok = false; break }
+          if (h < minPocketCover) minPocketCover = h
+          if (h < branch.pocketHeight + 4.8 || h > 270) { ok = false; break }
           if (Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32) { ok = false; break }
           if (s.heightAt(w.x, w.z) < minDryH) { ok = false; break }
-          if (vOff === 0) checkPts.push({ x: w.x, z: w.z })
+          if (!clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
+          checkPts.push({ x: w.x, z: w.z })
         }
-      }
-      if (!ok) continue
-
-      const endS = branch.startS + branch.length * branch.dirS
-      const endT = branch.startT + branch.length * branch.dirT
-      const pPad = branch.pocketRadius + 3.0
-      for (let k = 0; k < 9 && ok; k++) {
-        const ls = endS + RING8_COS[k] * pPad
-        const lt = endT + RING8_SIN[k] * pPad
-        const h = coverAt(s, c, ls, lt, w)
-        if (h < branch.pocketHeight + 4.8 || h > 270) { ok = false; break }
-        if (Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32) { ok = false; break }
-        if (s.heightAt(w.x, w.z) < minDryH) { ok = false; break }
-        if (!clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
-        checkPts.push({ x: w.x, z: w.z })
-      }
-      if (!ok) continue
-
-      // Keep the whole gallery and its pocket, with the pool's sloped dish, clear of a magma pool.
-      if (c.magmaPool) {
-        const mp = c.magmaPool
-        const dish = mp.radius + 2.6
-        for (let u = 0; u <= branch.length && ok; u += 2) {
-          toWorld(c, branch.startS + u * branch.dirS, branch.startT + u * branch.dirT, w)
-          if (Math.hypot(w.x - mp.x, w.z - mp.z) < dish + branch.halfWidth + 1) ok = false
-        }
-        toWorld(c, endSOf(branch), endTOf(branch), w)
-        if (Math.hypot(w.x - mp.x, w.z - mp.z) < dish + branch.pocketRadius + 1) ok = false
         if (!ok) continue
-      }
-      // And clear of the chamber's pillar, foot and all.
-      const pillar = chamberPillarLocal(c)
-      if (pillar) {
-        for (let u = 0; u <= branch.length && ok; u += 2) {
-          const ds = branch.startS + u * branch.dirS - pillar.s, dt = branch.startT + u * branch.dirT - pillar.t
-          if (Math.hypot(ds, dt) < PILLAR_CLEAR + branch.halfWidth) ok = false
+
+        // Keep the whole gallery and its pocket, with the pool's sloped dish, clear of a magma pool.
+        if (c.magmaPool) {
+          const mp = c.magmaPool
+          const dish = mp.radius + 2.6
+          for (let u = 0; u <= branch.length && ok; u += 2) {
+            toWorld(c, branch.startS + u * branch.dirS, branch.startT + u * branch.dirT, w)
+            if (Math.hypot(w.x - mp.x, w.z - mp.z) < dish + branch.halfWidth + 1) ok = false
+          }
+          toWorld(c, bEndS, bEndT, w)
+          if (Math.hypot(w.x - mp.x, w.z - mp.z) < dish + branch.pocketRadius + 1) ok = false
+          if (!ok) continue
         }
-        if (Math.hypot(endSOf(branch) - pillar.s, endTOf(branch) - pillar.t) < PILLAR_CLEAR + branch.pocketRadius) ok = false
-        if (!ok) continue
-      }
-
-      // 2. Test-attach branch, recompute parent bounding circle, and verify exact carve-cell + landmark safety.
-      const prevBranches = c.branches
-      const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
-      c.branches = [...accepted, branch]
-      const bounds = recomputeCavernBounds(c)
-      c.centreX = bounds.centreX
-      c.centreZ = bounds.centreZ
-      c.clearRadius = bounds.clearRadius
-
-      let safe = clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 36)
-      if (safe && data.monument) {
-        const dm = Math.hypot(wrapDelta(data.monument.x, c.centreX, data.size), wrapDelta(data.monument.z, c.centreZ, data.size))
-        if (dm <= c.clearRadius + data.monument.radius + 8) safe = false
-      }
-      if (safe) {
-        for (const a of data.architectures ?? []) {
-          const da = Math.hypot(wrapDelta(a.x, c.centreX, data.size), wrapDelta(a.z, c.centreZ, data.size))
-          if (da <= c.clearRadius + a.radius * a.scale + 8) { safe = false; break }
+        // And clear of any chamber pillar, foot and all.
+        const pillar = chamberPillarLocal(c)
+        if (pillar) {
+          for (let u = 0; u <= branch.length && ok; u += 2) {
+            const ds = branch.startS + u * branch.dirS - pillar.s, dt = branch.startT + u * branch.dirT - pillar.t
+            if (Math.hypot(ds, dt) < PILLAR_CLEAR + branch.halfWidth) ok = false
+          }
+          if (Math.hypot(bEndS - pillar.s, bEndT - pillar.t) < PILLAR_CLEAR + branch.pocketRadius) ok = false
+          if (!ok) continue
         }
-      }
-      if (safe) safe = verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts)
+        // On through-tunnels, stay strictly clear of both open mouth aprons and the second flank pillar.
+        if (isThrough && hasChamber(c) && c.chamberWide >= 14) {
+          const cs = chamberCentreS(c), ct = centreline(c, cs), sideSign = Math.sign(c.bend || 1)
+          const p2s = cs - c.chamberLong * 0.20
+          const p2t = ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58)
+          for (let u = 0; u <= branch.length && ok; u += 2) {
+            if (Math.hypot(branch.startS + u * branch.dirS - p2s, branch.startT + u * branch.dirT - p2t) < PILLAR_CLEAR + branch.halfWidth) ok = false
+          }
+          if (Math.hypot(bEndS - p2s, bEndT - p2t) < PILLAR_CLEAR + branch.pocketRadius) ok = false
+          if (!ok) continue
+        }
 
-      if (safe) {
-        accepted.push(branch)
-        break
+        // Upgrade deep-cover terminal chambers into soaring cathedral vaults (#805).
+        if (!preSierra && minPocketCover >= 25 && branch.length >= 24) {
+          branch.pocketHeight = Math.min(20.5, Math.floor((minPocketCover - 5.5) * 2) / 2)
+          branch.cathedral = true
+        }
+
+        // 2. Test-attach branch, recompute parent bounding circle, and verify exact carve-cell + landmark safety.
+        const prevBranches = c.branches
+        const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+        c.branches = [...accepted, branch]
+        const bounds = recomputeCavernBounds(c)
+        c.centreX = bounds.centreX
+        c.centreZ = bounds.centreZ
+        c.clearRadius = bounds.clearRadius
+
+        let safe = (preSierra || c.clearRadius <= 180) && clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 36)
+        if (safe && data.monument) {
+          const dm = Math.hypot(wrapDelta(data.monument.x, c.centreX, data.size), wrapDelta(data.monument.z, c.centreZ, data.size))
+          if (dm <= c.clearRadius + data.monument.radius + 8) safe = false
+        }
+        if (safe) {
+          for (const a of data.architectures ?? []) {
+            const da = Math.hypot(wrapDelta(a.x, c.centreX, data.size), wrapDelta(a.z, c.centreZ, data.size))
+            if (da <= c.clearRadius + a.radius * a.scale + 8) { safe = false; break }
+          }
+        }
+        if (safe) safe = verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts)
+
+        if (safe) {
+          accepted.push(branch)
+          placedFork = true
+          break
+        }
+        c.branches = prevBranches
+        c.centreX = prevCX
+        c.centreZ = prevCZ
+        c.clearRadius = prevR
       }
-      c.branches = prevBranches
-      c.centreX = prevCX
-      c.centreZ = prevCZ
-      c.clearRadius = prevR
     }
   }
 
@@ -370,9 +534,9 @@ export function attachCavernBranches(
 }
 
 /**
- * Add a winding rear descent and a deep turnaround pocket (or rare tall cathedral grotto when
- * deep mountain cover permits) to an already valid hillside cavern (#748). Keeps its original
- * chamber and accepted side gallery. A cave already using both branch slots keeps that layout.
+ * Add a winding rear descent and a deep turnaround pocket (or tall cathedral grotto when
+ * deep mountain cover permits) to an already valid hillside cavern (#748, #805). Keeps its
+ * original chamber and accepted primary galleries intact.
  */
 export function extendCavernDescent(
   data: TerrainData,
@@ -380,87 +544,630 @@ export function extendCavernDescent(
   original: CavernPlacement,
   existing: readonly CavernPlacement[],
 ): CavernPlacement {
-  // Preserve bit-identical terrain heightfields on saved pre-Sierra Alpine worlds (relief < 4).
-  if (data.settings.kind === KIND_ALPINE && (data.settings.alpineRelief ?? 0) < 4) return original
+  // Preserve bit-identical terrain heightfields on saved pre-Sierra Alpine Ascent worlds (relief < 4).
+  if (isPreSierraSavedAlpine(data.settings)) return original
   if (original.kind !== 'cavern' || original.through || original.descent
-    || (original.branches?.length ?? 0) > 2) return original
+    || (original.branches?.length ?? 0) > 6) return original
 
   const random = rng(subSeed(original.seed, 748))
   const firstSide = random() < 0.5 ? -1 : 1
   const originalEnd = original.length
   const branches = original.branches ?? []
-  const oldPocketEnds = branches.map(b => endSOf(b) + b.pocketRadius)
-  const startS = Math.max(originalEnd + original.chamberLong, ...oldPocketEnds) + 3
-  const longRun = 47 + 12 * random()
-  const bend = 6 + 3 * random()
+  // Only push startS behind branches whose pocket actually intrudes near the rear continuation axis.
+  const axisPocketEnds = branches
+    .filter(b => Math.abs(endTOf(b) - original.bend) < b.pocketRadius + original.tunnelHalf + 8)
+    .map(b => endSOf(b) + b.pocketRadius)
+  const startS = Math.max(originalEnd + original.chamberLong, ...axisPocketEnds) + 3
+  const longRun = 64 + 16 * random()
+  const baseBend = 7 + 4 * random()
   // Stay safely above sea level (y = 0) plus storm wave crest clearance so the deep chamber stays dry.
   const minimumFloor = WAVE_MAX_AMPLITUDE + 2.5
   const world = { x: 0, z: 0 }
 
-  for (const run of [longRun, longRun - 12, longRun - 24]) {
-    for (const side of [firstSide, -firstSide]) {
-      // smoothstep peaks at 1.5 times its average grade (0.22 * 1.5 = 0.33 < MAX_BURROW_ENTRY_GRADE).
-      // Reserve a level run through the final fork and its turnaround pocket.
-      const levelS = startS + run
-      const c: CavernPlacement = {
-        ...original,
-        chamberS: originalEnd,
-        length: levelS + 8,
-        descent: { startS, levelS, drop: run * 0.22, bend: side * bend },
-      }
-      if (floorAt(c, c.length) < minimumFloor) continue
+  const runs = [longRun, longRun - 16, longRun - 32, 34, 24]
+  const grades = [0.20, 0.14, 0.08, 0.04]
+  const bendScales = [1, 1.85]
+  const pocketTiers = [
+    { radius: 18.5, height: 13.5 },
+    { radius: 15.5, height: 11.2 },
+  ]
 
-      const pocket: CavernBranch = {
-        startS: levelS,
-        startT: centreline(c, levelS),
-        dirS: Math.sqrt(1 - 0.28 ** 2),
-        dirT: side * 0.28,
-        length: 18,
-        halfWidth: Math.min(original.tunnelHalf, 5.6),
-        height: 6.5,
-        pocketRadius: 17.5,
-        pocketHeight: 12,
-      }
-      c.branches = [...branches, pocket]
-      Object.assign(c, recomputeCavernBounds(c))
-      if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+  for (const run of runs) {
+    if (run < 20) continue
+    for (const grade of grades) {
+      for (const bendScale of bendScales) {
+        for (const side of [firstSide, -firstSide]) {
+          // smoothstep peaks at 1.5 times its average grade (0.20 * 1.5 = 0.30 <= tan(18 deg)).
+          // Reserve a level run through the final fork and its turnaround pocket.
+          const levelS = startS + run
+          const bend = baseBend * bendScale
+          const baseC: CavernPlacement = {
+            ...original,
+            chamberS: originalEnd,
+            length: levelS + 8,
+            descent: { startS, levelS, drop: run * grade, bend: side * bend },
+          }
+          if (floorAt(baseC, baseC.length) < minimumFloor) continue
 
-      // Audit the new void densely in its own frame. Use the full pocket crown
-      // within its outline and extra cover for smoothing, relief and mesher skin sinks.
-      const reachT = Math.abs(bend) + original.tunnelHalf + pocket.length + pocket.pocketRadius + 4
-      let covered = true
-      let minPocketCover = Infinity
-      for (let ls = originalEnd; ls <= endSOf(pocket) + pocket.pocketRadius + 4 && covered; ls += 2) {
-        for (let lt = original.bend - reachT; lt <= original.bend + reachT; lt += 2) {
-          const distance = planDistance(c, ls, lt)
-          if (distance > 3 || distance >= planDistance(original, ls, lt)) continue
-          toWorld(c, ls, lt, world)
-          const inPocket = branchPlanDistance(pocket, ls, lt) <= 3
-          const headroom = inPocket ? pocket.pocketHeight : c.tunnelHeight
-          const cover = sampler.heightAt(world.x, world.z) - floorAt(c, ls)
-          if (inPocket && cover < minPocketCover) minPocketCover = cover
-          if (cover < headroom + 6 || cover > 260
-            || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE)) {
-            covered = false
-            break
+          for (const pt of pocketTiers) {
+            const c: CavernPlacement = { ...baseC }
+            const pocket: CavernBranch = {
+              startS: levelS,
+              startT: centreline(c, levelS),
+              dirS: Math.sqrt(1 - 0.28 ** 2),
+              dirT: side * 0.28,
+              length: 22,
+              halfWidth: Math.min(original.tunnelHalf, 5.6),
+              height: 6.8,
+              pocketRadius: pt.radius,
+              pocketHeight: pt.height,
+            }
+            c.branches = [...branches, pocket]
+            Object.assign(c, recomputeCavernBounds(c))
+            if (c.clearRadius > 180) continue
+            if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+
+            // Audit the new void densely in its own frame. Use the full pocket crown
+            // within its outline and extra cover for smoothing, relief and mesher skin sinks.
+            const reachT = Math.abs(bend) + original.tunnelHalf + pocket.length + pocket.pocketRadius + 4
+            let covered = true
+            let minPocketCover = Infinity
+            for (let ls = originalEnd; ls <= endSOf(pocket) + pocket.pocketRadius + 4 && covered; ls += 2) {
+              for (let lt = original.bend - reachT; lt <= original.bend + reachT; lt += 2) {
+                const distance = planDistance(c, ls, lt)
+                if (distance > 3 || distance >= planDistance(original, ls, lt)) continue
+                toWorld(c, ls, lt, world)
+                const inPocket = branchPlanDistance(pocket, ls, lt) <= 3
+                const headroom = inPocket ? pocket.pocketHeight : c.tunnelHeight
+                const cover = sampler.heightAt(world.x, world.z) - floorAt(c, ls)
+                if (inPocket && cover < minPocketCover) minPocketCover = cover
+                if (cover < headroom + 6 || cover > 260
+                  || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE)) {
+                  covered = false
+                  break
+                }
+              }
+            }
+            if (covered && verifyCarveCellsSafe(data, c, BURROW_ROAD_CLEARANCE, [], original)) {
+              // Vaulted cathedral grotto (#748, #805): when deep mountain rock holds >= 25 m of cover
+              // over the pocket footprint, lift the deep chamber into a soaring 19..22 m crystal vault.
+              const cathedralRoll = rng(subSeed(original.seed, 7489))()
+              if (minPocketCover >= 25 && cathedralRoll < 0.72) {
+                const cathedralHeight = Math.min(22, Math.floor((minPocketCover - 6) * 2) / 2)
+                pocket.pocketHeight = Math.max(19, cathedralHeight)
+                pocket.cathedral = true
+                c.descent!.cathedral = true
+              }
+              return c
+            }
           }
         }
-      }
-      if (covered && verifyCarveCellsSafe(data, c, BURROW_ROAD_CLEARANCE, [], original)) {
-        // Rare cathedral grotto (#748): when deep mountain rock holds >= 28 m of cover over the
-        // entire pocket footprint and the cave's seed rolls cathedral (~40%), lift the deep
-        // chamber into a soaring 19..22 m crystal vault.
-        const cathedralRoll = rng(subSeed(original.seed, 7489))()
-        if (minPocketCover >= 28 && cathedralRoll < 0.45) {
-          const cathedralHeight = Math.min(22, Math.floor((minPocketCover - 6) * 2) / 2)
-          pocket.pocketHeight = cathedralHeight
-          c.descent!.cathedral = true
-        }
-        return c
       }
     }
   }
   return original
+}
+
+/**
+ * Expand a cavern into a true multi-branch subterranean network (#805):
+ *  1. Enlarge primary/cathedral chambers (up to 1.6x..2.0x) where overburden allows.
+ *  2. Attach mid-descent primary branches (kept before the terminal descent pocket so `branches.at(-1)` stays the deep pocket).
+ *  3. Fork secondary sub-branches (`c.subBranches`) off longer primary galleries.
+ *  4. Carve interconnecting loop / shortcut rings (`c.loops`) so players can drive circuits without dead ends.
+ *  5. Punch 1 to 2 natural skylight chimneys (`c.skylights`) through thin-to-moderate chamber roofs.
+ *
+ * Every mutation is strictly transactional and rolled back if any rock-cover, grade, road, caldera,
+ * pillar, magma-pool, or landmark clearance check fails.
+ */
+export function attachCavernNetworkEnhancements(
+  data: TerrainData,
+  s: HeightSampler,
+  c: CavernPlacement,
+  existing: readonly CavernPlacement[],
+): void {
+  if (isPreSierraSavedAlpine(data.settings)) return
+  if (c.realHole || c.shelter || c.kind === 'burrow' || c.kind === 'spring-outlet') return
+  const isVolcano = isVolcanoChamber(c)
+  const isThrough = Boolean(c.through)
+  const dry = data.settings.dry > 0
+  const minDryH = dry ? -40 : 4.0
+  const minRoadPolyline = isVolcano ? VOLCANO_ROAD_CLEARANCE : BURROW_ROAD_CLEARANCE
+  const half = data.size / 2
+  const w = { x: 0, z: 0 }
+
+  const checkPlacementValid = (checkPts: readonly { x: number; z: number }[]): boolean => {
+    const bounds = recomputeCavernBounds(c)
+    c.centreX = bounds.centreX
+    c.centreZ = bounds.centreZ
+    c.clearRadius = bounds.clearRadius
+    if (c.clearRadius > 180) return false
+    if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 36)) return false
+    if (data.monument) {
+      const dm = Math.hypot(wrapDelta(data.monument.x, c.centreX, data.size), wrapDelta(data.monument.z, c.centreZ, data.size))
+      if (dm <= c.clearRadius + data.monument.radius + 8) return false
+    }
+    for (const a of data.architectures ?? []) {
+      const da = Math.hypot(wrapDelta(a.x, c.centreX, data.size), wrapDelta(a.z, c.centreZ, data.size))
+      if (da <= c.clearRadius + a.radius * a.scale + 8) return false
+    }
+    return verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts)
+  }
+
+  // 1. Enlarge main chamber into a soaring vaulted cathedral dome where thick mountain cover allows.
+  if (hasChamber(c) && (c.kind === 'cavern' || c.kind === 'volcano-chamber' || c.archetype === 'grand-cathedral')) {
+    const origLong = c.chamberLong, origWide = c.chamberWide, origH = c.chamberHeight
+    const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+    const cs = chamberCentreS(c), ct = centreline(c, cs)
+    for (const scale of [1.55, 1.38, 1.22]) {
+      const nLong = Math.min(32, Math.round(origLong * scale * 2) / 2)
+      const nWide = Math.min(26, Math.round(origWide * scale * 2) / 2)
+      const nH = Math.min(25, Math.round(origH * (1 + (scale - 1) * 1.15) * 2) / 2)
+      // Do not expand a single-mouth main chamber into the start of a rear descent.
+      if (c.descent && cs + nLong > c.descent.startS - 2) continue
+      let ok = true
+      const checkPts: { x: number; z: number }[] = []
+      for (let k = 0; k < 9 && ok; k++) {
+        const ls = cs + RING8_COS[k] * (nLong + 3.5)
+        const lt = ct + RING8_SIN[k] * (nWide + 3.5)
+        const cov = coverAt(s, c, ls, lt, w)
+        if (cov < nH + 5.2 || cov > 270) { ok = false; break }
+        if (Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32) { ok = false; break }
+        if (s.heightAt(w.x, w.z) < minDryH || !clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
+        checkPts.push({ x: w.x, z: w.z })
+      }
+      if (!ok) continue
+      c.chamberLong = nLong; c.chamberWide = nWide; c.chamberHeight = nH
+      // Ensure any newly awakened chamber pillar (and through-tunnel second flank pillar) stays
+      // cleanly clear of all branches and magma pools.
+      const pil = chamberPillarLocal(c)
+      let pilSafe = true
+      if (pil) {
+        for (const br of c.branches ?? []) {
+          if (branchPlanDistance(br, pil.s, pil.t) < PILLAR_CLEAR) { pilSafe = false; break }
+        }
+        if (pilSafe && c.magmaPool) {
+          toWorld(c, pil.s, pil.t, w)
+          if (Math.hypot(w.x - c.magmaPool.x, w.z - c.magmaPool.z) < c.magmaPool.radius + PILLAR_CLEAR + 2) pilSafe = false
+        }
+      }
+      if (pilSafe && isThrough && c.chamberWide >= 14) {
+        const sideSign = Math.sign(c.bend || 1)
+        const p2s = cs - c.chamberLong * 0.20
+        const p2t = ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58)
+        for (const br of c.branches ?? []) {
+          if (branchPlanDistance(br, p2s, p2t) < PILLAR_CLEAR) { pilSafe = false; break }
+        }
+      }
+      if (pilSafe && checkPlacementValid(checkPts)) break
+      c.chamberLong = origLong; c.chamberWide = origWide; c.chamberHeight = origH
+      c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+    }
+  }
+
+  // 2. Attach up to 3 deep-level side branches along a rear descent (inserted before the terminal pocket).
+  if (c.descent && c.branches && c.branches.length > 0 && c.branches.length < 7) {
+    const descentSpan = c.descent.levelS - c.descent.startS
+    if (descentSpan >= 30) {
+      const deepSide = -Math.sign(c.descent.bend || 1)
+      const stations = [
+        { sPos: c.descent.startS + descentSpan * 0.30, side: deepSide },
+        { sPos: c.descent.startS + descentSpan * 0.56, side: -deepSide },
+        { sPos: c.descent.startS + descentSpan * 0.80, side: deepSide },
+      ]
+      const deepTiers = [
+        { r: 12.5, h: 11.6 },
+        { r: 10.6, h: 9.4 },
+      ]
+      for (const st of stations) {
+        const curBranches = c.branches
+        if (!curBranches || curBranches.length >= 7) break
+        const startT = centreline(c, st.sPos)
+        const dirS = 0.36
+        const dirT = st.side * Math.sqrt(1 - dirS * dirS)
+        let placedDeep = false
+        for (const tier of deepTiers) {
+          if (placedDeep) break
+          for (const len of [36, 26, 18]) {
+            const br: CavernBranch = {
+              startS: st.sPos,
+              startT,
+              dirS,
+              dirT,
+              length: len,
+              halfWidth: BRANCH_HALF_WIDTH + 0.25,
+              height: 6.5,
+              pocketRadius: tier.r,
+              pocketHeight: tier.h,
+            }
+            const bEndS = endSOf(br), bEndT = endTOf(br)
+            let ok = true
+            for (const prev of curBranches) {
+              if (branchPlanDistance(prev, bEndS, bEndT) < br.pocketRadius + 5) { ok = false; break }
+            }
+            const checkPts: { x: number; z: number }[] = []
+            for (let u = 4; u <= br.length && ok; u += 5) {
+              for (const vOff of [-(br.halfWidth + 2.5), 0, br.halfWidth + 2.5]) {
+                const ls = br.startS + u * br.dirS - vOff * br.dirT
+                const lt = br.startT + u * br.dirT + vOff * br.dirS
+                const cov = coverAt(s, c, ls, lt, w)
+                if (cov < br.height + 4.6 || cov > 260 || Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32 || s.heightAt(w.x, w.z) < minDryH) { ok = false; break }
+                if (vOff === 0) checkPts.push({ x: w.x, z: w.z })
+              }
+            }
+            for (let k = 0; k < 9 && ok; k++) {
+              const ls = bEndS + RING8_COS[k] * (br.pocketRadius + 3)
+              const lt = bEndT + RING8_SIN[k] * (br.pocketRadius + 3)
+              const cov = coverAt(s, c, ls, lt, w)
+              if (cov < br.pocketHeight + 4.8 || cov > 270 || Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32
+                || s.heightAt(w.x, w.z) < minDryH || !clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
+              checkPts.push({ x: w.x, z: w.z })
+            }
+            if (!ok) continue
+            const prevBranches: CavernBranch[] = curBranches
+            const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+            // Insert immediately before the terminal descent pocket so branches.at(-1) stays the deep pocket.
+            c.branches = [...prevBranches.slice(0, -1), br, prevBranches[prevBranches.length - 1]]
+            if (checkPlacementValid(checkPts)) { placedDeep = true; break }
+            c.branches = prevBranches
+            c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Secondary sub-branches (`c.subBranches`) forking off primary branch corridors or chambers.
+  const primaryBranches = c.branches ?? []
+  const subBranches: CavernBranch[] = []
+  const subTiers = [
+    { r: 11.8, h: 11.0 },
+    { r: 10.2, h: 9.2 },
+  ]
+  for (let bi = 0; bi < primaryBranches.length && subBranches.length < 3; bi++) {
+    const parent = primaryBranches[bi]
+    if (parent.length < 16) continue
+    const forkU = parent.length * 0.72
+    const originS = parent.startS + parent.dirS * forkU
+    const originT = parent.startT + parent.dirT * forkU
+    const baseAngle = Math.atan2(parent.dirT, parent.dirS)
+    const sideSign = Math.sign(parent.dirT || 1)
+    // Angle gently outward/forward from the parent branch so it explores deeper into the mountain.
+    for (const deltaAngle of [sideSign * 0.78, -sideSign * 0.78]) {
+      const ang = baseAngle + deltaAngle
+      const dirS = Math.cos(ang), dirT = Math.sin(ang)
+      if (dirS < -0.25) continue
+      let placedSub = false
+      for (const tier of subTiers) {
+        if (placedSub) break
+        for (const len of [34, 24, 18]) {
+          const sub: CavernBranch = {
+            startS: originS,
+            startT: originT,
+            dirS,
+            dirT,
+            length: len,
+            halfWidth: BRANCH_HALF_WIDTH,
+            height: Math.max(6.2, parent.height - 0.3),
+            pocketRadius: tier.r,
+            pocketHeight: tier.h,
+            parentBranchIndex: bi,
+          }
+          const sEndS = endSOf(sub), sEndT = endTOf(sub)
+          let ok = true
+          let minCov = Infinity
+          const checkPts: { x: number; z: number }[] = []
+          // Stay clear of main bore centreline and other branches.
+          for (let u = 8; u <= sub.length && ok; u += 4) {
+            const ls = sub.startS + u * sub.dirS, lt = sub.startT + u * sub.dirT
+            if (Math.abs(lt - centreline(c, Math.max(0, Math.min(c.length, ls)))) < c.tunnelHalf + sub.halfWidth + 5) { ok = false; break }
+            for (let oi = 0; oi < primaryBranches.length; oi++) {
+              if (oi === bi) continue
+              if (branchPlanDistance(primaryBranches[oi], ls, lt) < sub.halfWidth + 4) { ok = false; break }
+            }
+            for (const existingSub of subBranches) {
+              if (branchPlanDistance(existingSub, ls, lt) < sub.halfWidth + 5) { ok = false; break }
+            }
+          }
+          for (let u = 4; u <= sub.length && ok; u += 5) {
+            for (const vOff of [-(sub.halfWidth + 2.5), 0, sub.halfWidth + 2.5]) {
+              const ls = sub.startS + u * sub.dirS - vOff * sub.dirT
+              const lt = sub.startT + u * sub.dirT + vOff * sub.dirS
+              const cov = coverAt(s, c, ls, lt, w)
+              if (cov < sub.height + 4.6 || cov > 260 || Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32 || s.heightAt(w.x, w.z) < minDryH) { ok = false; break }
+              if (vOff === 0) checkPts.push({ x: w.x, z: w.z })
+            }
+          }
+          for (let k = 0; k < 9 && ok; k++) {
+            const ls = sEndS + RING8_COS[k] * (sub.pocketRadius + 3)
+            const lt = sEndT + RING8_SIN[k] * (sub.pocketRadius + 3)
+            const cov = coverAt(s, c, ls, lt, w)
+            if (cov < minCov) minCov = cov
+            if (cov < sub.pocketHeight + 4.8 || cov > 270 || Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32
+              || s.heightAt(w.x, w.z) < minDryH || !clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
+            checkPts.push({ x: w.x, z: w.z })
+          }
+          if (ok && c.magmaPool) {
+            toWorld(c, sEndS, sEndT, w)
+            if (Math.hypot(w.x - c.magmaPool.x, w.z - c.magmaPool.z) < c.magmaPool.radius + sub.pocketRadius + 4) ok = false
+          }
+          if (!ok) continue
+          if (minCov >= 24) {
+            sub.pocketHeight = Math.min(18.5, Math.floor((minCov - 5.5) * 2) / 2)
+            sub.cathedral = true
+          }
+          const prevSubs = c.subBranches
+          const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+          c.subBranches = [...subBranches, sub]
+          if (checkPlacementValid(checkPts)) {
+            subBranches.push(sub)
+            placedSub = true
+            break
+          }
+          c.subBranches = prevSubs
+          c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+        }
+      }
+      if (placedSub) break
+    }
+  }
+  if (subBranches.length > 0) c.subBranches = subBranches
+
+  // 4. Interconnecting loop / shortcut rings (`c.loops`) so drivers can traverse underground circuits.
+  const loops: CavernLoop[] = []
+  const tryAddLoop = (points: readonly { s: number; t: number }[], halfWidth: number, height: number): boolean => {
+    const loop: CavernLoop = { points, halfWidth, height }
+    const checkPts: { x: number; z: number }[] = []
+    let ok = true
+    const pillar = chamberPillarLocal(c)
+    for (let i = 0; i + 1 < points.length && ok; i++) {
+      const a = points[i], b = points[i + 1]
+      const segLen = Math.hypot(b.s - a.s, b.t - a.t)
+      if (segLen < 4) continue
+      const steps = Math.max(2, Math.ceil(segLen / 4))
+      const perpS = -(b.t - a.t) / segLen
+      const perpT = (b.s - a.s) / segLen
+      let prevFloor = floorAt(c, Math.max(-c.apron, Math.min(tunnelEndS(c), a.s)))
+      for (let st = 0; st <= steps && ok; st++) {
+        const frac = st / steps
+        const ls = a.s + (b.s - a.s) * frac
+        const lt = a.t + (b.t - a.t) * frac
+        const fl = floorAt(c, Math.max(-c.apron, Math.min(tunnelEndS(c), ls)))
+        if (st > 0 && Math.abs(fl - prevFloor) / (segLen / steps) > 0.30) { ok = false; break }
+        prevFloor = fl
+        if (pillar && Math.hypot(ls - pillar.s, lt - pillar.t) < PILLAR_CLEAR + halfWidth) { ok = false; break }
+        for (const off of [-(halfWidth + 2.5), 0, halfWidth + 2.5]) {
+          const ps = ls + perpS * off, pt = lt + perpT * off
+          const cov = coverAt(s, c, ps, pt, w)
+          if (cov < height + 4.6 || cov > 270 || Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32
+            || s.heightAt(w.x, w.z) < minDryH || !clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
+          if (c.magmaPool && Math.hypot(w.x - c.magmaPool.x, w.z - c.magmaPool.z) < c.magmaPool.radius + halfWidth + 3.5) { ok = false; break }
+          if (off === 0) checkPts.push({ x: w.x, z: w.z })
+        }
+      }
+    }
+    if (!ok) return false
+    const prevLoops = c.loops
+    const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+    c.loops = [...loops, loop]
+    if (checkPlacementValid(checkPts)) {
+      loops.push(loop)
+      return true
+    }
+    c.loops = prevLoops
+    c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+    return false
+  }
+
+  // 4a. Same-side branch-to-branch outer circuit ring.
+  for (let i = 0; i < primaryBranches.length && loops.length < 2; i++) {
+    const a = primaryBranches[i]
+    for (let j = i + 1; j < primaryBranches.length && loops.length < 2; j++) {
+      const b = primaryBranches[j]
+      if (Math.sign(a.dirT) !== Math.sign(b.dirT)) continue
+      const aEndS = endSOf(a), aEndT = endTOf(a)
+      const bEndS = endSOf(b), bEndT = endTOf(b)
+      const dist = Math.hypot(bEndS - aEndS, bEndT - aEndT)
+      if (dist < 18 || dist > 115) continue
+      const side = Math.sign(a.dirT || 1)
+      const midS = (aEndS + bEndS) * 0.5
+      const midT = (aEndT + bEndT) * 0.5 + side * 6
+      tryAddLoop(
+        [
+          { s: aEndS, t: aEndT },
+          { s: aEndS + (midS - aEndS) * 0.5, t: aEndT + (midT - aEndT) * 0.5 + side * 2 },
+          { s: midS, t: midT },
+          { s: midS + (bEndS - midS) * 0.5, t: midT + (bEndT - midT) * 0.5 + side * 2 },
+          { s: bEndS, t: bEndT },
+        ],
+        5.0,
+        Math.max(6.4, Math.min(a.height, b.height)),
+      )
+    }
+  }
+  // 4b. Opposite-side branch horseshoe ring curving behind the main chamber (cathedral bypass circuit).
+  if (loops.length === 0 && primaryBranches.length >= 2 && !isThrough && hasChamber(c) && !c.descent) {
+    const a = primaryBranches[0]
+    const b = primaryBranches.find(br => Math.sign(br.dirT) !== Math.sign(a.dirT))
+    if (b) {
+      const aEndS = endSOf(a), aEndT = endTOf(a)
+      const bEndS = endSOf(b), bEndT = endTOf(b)
+      const cs = chamberCentreS(c), ct = centreline(c, cs)
+      const apexS = cs + c.chamberLong + 16
+      tryAddLoop(
+        [
+          { s: aEndS, t: aEndT },
+          { s: Math.max(aEndS + 10, cs + c.chamberLong * 0.65), t: aEndT * 0.72 + ct * 0.28 },
+          { s: apexS, t: ct },
+          { s: Math.max(bEndS + 10, cs + c.chamberLong * 0.65), t: bEndT * 0.72 + ct * 0.28 },
+          { s: bEndS, t: bEndT },
+        ],
+        5.0,
+        Math.max(6.4, Math.min(a.height, b.height)),
+      )
+    }
+  }
+  // 4c. Branch-to-bore or branch-to-chamber return loop so even single-branch caverns form a drivable circuit.
+  for (let bi = 0; bi < primaryBranches.length && loops.length < 1; bi++) {
+    const br = primaryBranches[bi]
+    const fEndS = endSOf(br), fEndT = endTOf(br)
+    const maxTargetS = isThrough ? (c.exitPortal ?? c.length) - 18 : c.length
+    const targetCandidates = [
+      Math.min(maxTargetS, Math.max(fEndS + 12, br.startS + 26)),
+      hasChamber(c) && !isThrough ? chamberCentreS(c) : -1,
+    ]
+    for (const targetS of targetCandidates) {
+      if (targetS < br.startS + 18 || targetS > maxTargetS) continue
+      const targetT = centreline(c, targetS)
+      if (Math.hypot(targetS - fEndS, targetT - fEndT) < 16) continue
+      const side = Math.sign(br.dirT || 1)
+      const bowS = (fEndS + targetS) * 0.5 + 4
+      const bowT = (fEndT + targetT) * 0.5 + side * 7
+      if (tryAddLoop(
+        [
+          { s: fEndS, t: fEndT },
+          { s: bowS, t: bowT },
+          { s: targetS, t: targetT },
+        ],
+        5.0,
+        Math.max(6.4, br.height),
+      )) break
+    }
+  }
+  if (loops.length > 0) c.loops = loops
+
+  // 4d. Vaulted cathedral junction chamber (`c.chambers`) on a long outer loop midpoint with an off-lane rock pillar.
+  const extraChambers: CavernChamber[] = []
+  for (let li = 0; li < loops.length && extraChambers.length < 1; li++) {
+    const lp = loops[li]
+    if (lp.points.length < 3) continue
+    const midPt = lp.points[Math.floor(lp.points.length / 2)]
+    let loopLen = 0
+    for (let pi = 0; pi + 1 < lp.points.length; pi++) {
+      loopLen += Math.hypot(lp.points[pi + 1].s - lp.points[pi].s, lp.points[pi + 1].t - lp.points[pi].t)
+    }
+    if (loopLen < 38) continue
+    const ch: CavernChamber = {
+      s: midPt.s,
+      t: midPt.t,
+      radiusLong: 13.5,
+      radiusWide: 12.5,
+      long: 13.5,
+      wide: 12.5,
+      height: 15.5,
+    }
+    let ok = true
+    let minCov = Infinity
+    const checkPts: { x: number; z: number }[] = []
+    for (let k = 0; k < 9 && ok; k++) {
+      const ls = ch.s + RING8_COS[k] * (ch.radiusLong + 3)
+      const lt = ch.t + RING8_SIN[k] * (ch.radiusWide + 3)
+      const cov = coverAt(s, c, ls, lt, w)
+      if (cov < minCov) minCov = cov
+      if (cov < ch.height + 5.2 || cov > 270 || Math.abs(w.x) > half - 32 || Math.abs(w.z) > half - 32
+        || s.heightAt(w.x, w.z) < minDryH || !clearOfWorldHazards(data, w.x, w.z, isVolcano, minRoadPolyline)) { ok = false; break }
+      checkPts.push({ x: w.x, z: w.z })
+    }
+    if (!ok) continue
+    if (minCov >= 24) ch.height = Math.min(20.5, Math.floor((minCov - 5.5) * 2) / 2)
+    // Add an off-lane rock pillar on the outer wall away from the loop path.
+    const side = Math.sign(ch.t - centreline(c, Math.max(0, Math.min(c.length, ch.s))) || 1)
+    ch.pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const prevCh = c.chambers
+    const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+    c.chambers = [ch]
+    if (checkPlacementValid(checkPts)) {
+      extraChambers.push(ch)
+    } else {
+      c.chambers = prevCh
+      c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+    }
+  }
+
+  // 5. Natural skylight chimneys (`c.skylights`) over chambers with 11..38 m of dry rock cover.
+  // Always keep main chamber centre `(c.length, c.bend)`, primary branch pocket centres, and
+  // through-tunnel centrelines under solid vaulted rock roof.
+  const skylightCandidates: { s: number; t: number; maxR: number }[] = []
+  for (const ch of extraChambers) {
+    skylightCandidates.push({ s: ch.s, t: ch.t, maxR: 5.8 })
+  }
+  for (const sb of subBranches) {
+    skylightCandidates.push({ s: endSOf(sb), t: endTOf(sb), maxR: Math.min(5.8, sb.pocketRadius * 0.45) })
+  }
+  for (const lp of loops) {
+    const midPt = lp.points[Math.floor(lp.points.length / 2)]
+    skylightCandidates.push({ s: midPt.s, t: midPt.t, maxR: 4.8 })
+  }
+  if (hasChamber(c)) {
+    const cs = chamberCentreS(c), ct = centreline(c, cs)
+    const side = Math.sign(c.bend || 1)
+    // Offset cleanly off both `(c.length, c.bend)` and the through-tunnel centreline so overhead centre checks stay solid.
+    const offS = c.chamberLong * 0.44
+    const offT = Math.min(c.chamberWide * 0.48, Math.max(8.5, c.tunnelHalf + 4.5))
+    if (offT >= 8.0) {
+      skylightCandidates.push({ s: cs + offS, t: ct + side * offT, maxR: 5.0 })
+      skylightCandidates.push({ s: cs - offS, t: ct - side * offT, maxR: 4.8 })
+    }
+  }
+  for (const br of primaryBranches) {
+    const midU = br.length * 0.48
+    skylightCandidates.push({ s: br.startS + br.dirS * midU, t: br.startT + br.dirT * midU, maxR: 4.5 })
+  }
+
+  const skylights: CavernSkylight[] = []
+  const skyRng = rng(subSeed(c.seed, 8059))
+  const mainCs = chamberCentreS(c), mainCt = centreline(c, mainCs)
+  for (let ci = 0; ci < skylightCandidates.length && skylights.length < 2; ci++) {
+    const cand = skylightCandidates[ci]
+    if (cand.maxR < 4.2) continue
+    // Keep away from open portals and already-placed skylights.
+    if (Math.abs(cand.s - c.portal) < 16) continue
+    if (isThrough && c.exitPortal !== undefined && Math.abs(cand.s - c.exitPortal) < 16) continue
+    if (skylights.some(sk => Math.hypot(sk.s - cand.s, sk.t - cand.t) < 26)) continue
+    // Keep off-axis from through-tunnel centreline so overhead ridge checks stay solid.
+    if (isThrough && Math.abs(cand.t - centreline(c, Math.max(0, Math.min(c.length, cand.s)))) < 8.5) continue
+
+    const radius = Math.min(cand.maxR, 4.4 + skyRng() * 1.8)
+    // Always preserve solid rock roof directly over `(c.length, c.bend)`, `(mainCs, mainCt)`,
+    // and every primary branch turnaround pocket centre.
+    const centreKeepOut = radius * 1.45 + 6.0
+    if (Math.hypot(cand.s - c.length, cand.t - c.bend) < centreKeepOut) continue
+    if (hasChamber(c) && Math.hypot(cand.s - mainCs, cand.t - mainCt) < centreKeepOut) continue
+    let hitsPrimaryPocket = false
+    for (const br of primaryBranches) {
+      if (Math.hypot(cand.s - endSOf(br), cand.t - endTOf(br)) < radius * 1.45 + 4.5) {
+        hitsPrimaryPocket = true
+        break
+      }
+    }
+    if (hitsPrimaryPocket) continue
+
+    const sc = Math.max(-c.apron, Math.min(tunnelEndS(c), cand.s))
+    const floorY = floorAt(c, sc)
+    toWorld(c, cand.s, cand.t, w)
+    const worldX = w.x, worldZ = w.z
+    const rimY = s.heightAt(worldX, worldZ)
+    const cov = rimY - floorY
+    if (cov < 11 || cov > 48) continue
+    if (!dry && rimY < WAVE_MAX_AMPLITUDE + 5) continue
+
+    let ok = true
+    const ringR = radius * 1.45 + 3.5
+    for (let k = 0; k < 9 && ok; k++) {
+      const ls = cand.s + RING8_COS[k] * ringR
+      const lt = cand.t + RING8_SIN[k] * ringR
+      toWorld(c, ls, lt, w)
+      const gh = s.heightAt(w.x, w.z)
+      if ((!dry && gh < WAVE_MAX_AMPLITUDE + 4) || gh - floorY < 8 || gh - floorY > 54) { ok = false; break }
+      if (Math.abs(w.x) > half - 36 || Math.abs(w.z) > half - 36) { ok = false; break }
+      if (gridRoadDist(data, w.x, w.z) < 32 || !clearOfWorldHazards(data, w.x, w.z, isVolcano, 32)) { ok = false; break }
+    }
+    if (!ok) continue
+    skylights.push({ s: cand.s, t: cand.t, worldX, worldZ, x: worldX, z: worldZ, radius, floorY, rimY })
+  }
+  if (skylights.length > 0) {
+    c.skylights = skylights
+    Object.assign(c, recomputeCavernBounds(c))
+  }
 }
 
 // ---------------------------------------------------------------------------------------

@@ -186,6 +186,46 @@ export function buildEnclosureGrid(e: Enclosure): AccessGrid {
 /** The part of a phase 4 branch (#705, CavernBranch) the grid's extent needs. */
 interface BranchExtent { startS: number; startT: number; dirS: number; dirT: number; length: number; halfWidth: number; pocketRadius?: number }
 
+/** Overhead skylight opening in a cavern ceiling (#805), given in cavern-local (s, t) or world (x, z). */
+export interface CavernSkylight {
+  s?: number
+  t?: number
+  x?: number
+  z?: number
+  radius: number
+}
+
+/** Optional extra chambers or loop hubs on extended multi-branch caverns (#805). */
+interface ChamberExtent { s: number; t: number; long?: number; wide?: number; radiusLong?: number; radiusWide?: number }
+
+/** Optional interconnecting loop corridors on extended multi-branch caverns (#805). */
+interface LoopExtent { points: readonly { s: number; t: number }[]; halfWidth: number }
+
+/** Read any valid overhead skylight openings attached to a cavern placement. */
+export function cavernSkylights(c: CavernPlacement): readonly CavernSkylight[] {
+  const list = (c as { skylights?: readonly CavernSkylight[] }).skylights
+  if (!list || list.length === 0) return []
+  return list
+}
+
+/** True when plan column `(s, t)` / world `(wx, wz)` lies under a cavern's overhead skylight shaft (#805). */
+export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: number, wz: number): boolean {
+  const list = cavernSkylights(c)
+  for (let i = 0; i < list.length; i++) {
+    const sk = list[i]
+    if (!Number.isFinite(sk.radius) || !(sk.radius > 0)) continue
+    const r2 = sk.radius * sk.radius
+    if (Number.isFinite(sk.s) && Number.isFinite(sk.t)) {
+      const ds = s - sk.s!, dt = t - sk.t!
+      if (ds * ds + dt * dt <= r2) return true
+    } else if (Number.isFinite(sk.x) && Number.isFinite(sk.z)) {
+      const dx = wx - sk.x!, dz = wz - sk.z!
+      if (dx * dx + dz * dz <= r2) return true
+    }
+  }
+  return false
+}
+
 /** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
@@ -194,7 +234,13 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
   let tHalf = c.tunnelHalf * 1.25 + Math.max(Math.abs(c.bend), Math.abs(centreline(c, endS)))
   if (hasChamber(c)) tHalf = Math.max(tHalf, Math.abs(centreline(c, chamberCentreS(c))) + c.chamberWide)
   let sMin = -c.apron - 2, sMax = endS + capReach + ROCK_MARGIN, tMin = -tHalf, tMax = tHalf
-  // Side galleries and their dead-end pockets (#705 phase 4, c.branches): straight bores from
+  if (c.descent) {
+    const dEnd = c.descent.levelS + Math.max(c.chamberLong, c.tunnelHalf * 2)
+    const dSide = Math.abs(c.bend) + Math.abs(c.descent.bend) + Math.max(c.chamberWide, c.tunnelHalf * 1.5)
+    sMax = Math.max(sMax, dEnd + ROCK_MARGIN)
+    tMin = Math.min(tMin, -dSide); tMax = Math.max(tMax, dSide)
+  }
+  // Side galleries and their dead-end pockets (#705 phase 4, #805, c.branches): straight bores from
   // (startS, startT) along (dirS, dirT). planDistance already counts them as passage, so the flood
   // reaches a pocket only by walking the branch from the bore, and it ends up darker than the bore.
   // The grid only has to be wide enough to hold them.
@@ -207,6 +253,34 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       tMin = Math.min(tMin, bt - r); tMax = Math.max(tMax, bt + r)
     }
   }
+  for (const b of (c as { subBranches?: readonly BranchExtent[] }).subBranches ?? []) {
+    const reach = b.length + (b.pocketRadius ?? 0)
+    const r = Math.max(b.halfWidth, b.pocketRadius ?? 0)
+    for (const along of [0, reach]) {
+      const bs = b.startS + b.dirS * along, bt = b.startT + b.dirT * along
+      sMin = Math.min(sMin, bs - r); sMax = Math.max(sMax, bs + r)
+      tMin = Math.min(tMin, bt - r); tMax = Math.max(tMax, bt + r)
+    }
+  }
+  for (const loop of (c as { loops?: readonly LoopExtent[] }).loops ?? []) {
+    const r = Math.max(4, loop.halfWidth ?? 5)
+    for (const pt of loop.points) {
+      sMin = Math.min(sMin, pt.s - r); sMax = Math.max(sMax, pt.s + r)
+      tMin = Math.min(tMin, pt.t - r); tMax = Math.max(tMax, pt.t + r)
+    }
+  }
+  for (const ch of (c as { chambers?: readonly ChamberExtent[] }).chambers ?? []) {
+    const long = ch.long ?? ch.radiusLong ?? 12
+    const wide = ch.wide ?? ch.radiusWide ?? 12
+    sMin = Math.min(sMin, ch.s - long); sMax = Math.max(sMax, ch.s + long)
+    tMin = Math.min(tMin, ch.t - wide); tMax = Math.max(tMax, ch.t + wide)
+  }
+  for (const sk of cavernSkylights(c)) {
+    if (Number.isFinite(sk.s) && Number.isFinite(sk.t) && Number.isFinite(sk.radius) && sk.radius > 0) {
+      sMin = Math.min(sMin, sk.s! - sk.radius); sMax = Math.max(sMax, sk.s! + sk.radius)
+      tMin = Math.min(tMin, sk.t! - sk.radius); tMax = Math.max(tMax, sk.t! + sk.radius)
+    }
+  }
   tMin -= ROCK_MARGIN; tMax += ROCK_MARGIN
   return {
     x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y,
@@ -217,7 +291,11 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       // The hill covers a column when it stands a crown's height over the floor there: the same rule
       // that places the portal ("where the hill first covers the tunnel's crown").
       const covered = top - floorAt(c, sc) > c.tunnelHeight * 0.85
-      out.kind = !covered ? ColumnKind.Open : planDistance(c, s, t) < 0.5 ? ColumnKind.Passage : ColumnKind.Rock
+      const inPlan = planDistance(c, s, t) < 0.5
+      // An explicit overhead skylight shaft (#805) opens a passage column straight to the sky so
+      // daylight, dusk amber, and moonlight flood smoothly out from the skylight pool into surrounding halls.
+      const skylight = covered && planDistance(c, s, t) < 1.5 && hasSkylightAt(c, s, t, wx, wz)
+      out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
     },
   }
