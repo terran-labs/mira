@@ -35,8 +35,8 @@ const ROW_BYTES = SWISH_N * 4
 const ROW_GAP = 2
 
 
-/** Seconds a track stays fully bent before it starts to rise (issue 708: on the registry beside the rise). */
-export const coverSwishHold = defineParam({ id: 'cover.swishHold', label: 'Grass stays down after wheels, seconds', group: 'Graphics', scope: 'client', default: 0.5, min: 0, max: 5, step: 0.05 })
+/** Seconds a track stays fully bent before it starts to rise (issue 708: on the registry beside the rise). At 0.5 it was rising before a camera behind the vehicle could see it (issue 822). */
+export const coverSwishHold = defineParam({ id: 'cover.swishHold', label: 'Grass stays down after wheels, seconds', group: 'Graphics', scope: 'client', default: 2, min: 0, max: 5, step: 0.05 })
 export const coverSwishRise = defineParam({ id: 'cover.swishRise', label: 'Grass rises back after wheels, seconds', group: 'Graphics', scope: 'client', default: 4, min: 0.5, max: 10, step: 0.1 })
 /** 1 lays plants in a track over by 80 degrees; the shader caps the lean just short of flat. */
 export const coverSwishBend = defineParam({ id: 'cover.swishBend', label: 'How far wheels lay the grass over', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1.1, step: 0.05 })
@@ -241,7 +241,7 @@ export class SwishField {
     if (this.disposed || !Number.isFinite(camX + camZ)) return
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeRise = Number.isFinite(rise) ? rise : 4
-    const safeHold = Number.isFinite(hold) ? hold : 0.5
+    const safeHold = Number.isFinite(hold) ? hold : coverSwishHold.def.default
     this.follow(camX, camZ)
     this.frame = (this.frame + 1) >>> 0 || 1
     const invRise = 1 / Math.max(0.1, safeRise)
