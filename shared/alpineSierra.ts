@@ -8,6 +8,7 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   // The Alpine world revision (#762): new worlds run the unified core generator, landlocked,
   // with distributed lakes and tarns (revision 2); saved rev-0 and rev-1 worlds keep their revision.
   'terrain.alpineRevision': 2,
+  'terrain.alpineGeomorph': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,
   'world.grottos': 0,

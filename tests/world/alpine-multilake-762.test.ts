@@ -19,6 +19,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { inlandLakesPass } from '../../src/world/terrain/inlandLakes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { floorAt, groundBefore, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { waterBodiesOf } from '../../src/world/water/waterBody'
 import { wrapDelta } from '../../shared/wrap'
@@ -26,7 +27,8 @@ import { wrapDelta } from '../../shared/wrap'
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 // Revision 2 alone makes the world landlocked (settings.ts isLandlocked): no landlocked flag is set.
-const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0 })
+// alpineGeomorph (#807) reshapes the mountains before the lakes are planned: the lake rules hold either way.
+const sierra = (revision: number, alpineGeomorph = 0) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0, alpineGeomorph })
 
 /** Frozen rev-0 and rev-1 checksums so multi-lake rev-2 work never moves saved basin worlds. */
 const SAVED_BASIN_CHECKSUMS: ReadonlyArray<[revision: number, seed: number, checksum: number]> = [
@@ -81,10 +83,25 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     expect(terrainChecksum(data)).toBe(checksum)
   }, 60_000)
 
-  for (const seed of [373048, 1, 4, 4242, 680636]) {
-    it(`gives seed ${seed} lakes and no sea, drowning nothing`, () => {
+  it.each([4, 7])('buries both ends of the shelter lintel and its centre on seed %i', seed => {
+    applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+    const data = generateTerrain(seed, currentTerrainSettings())
+    const c = data.caverns?.find(cave => cave.shelter)
+    if (!c) throw new Error('Missing lakeside shelter')
+    const crown = floorAt(c, c.portal) + c.tunnelHeight
+    const cover = [-c.tunnelHalf, 0, c.tunnelHalf].map(lane => {
+      const { x, z } = toWorld(c, c.portal, lane, { x: 0, z: 0 })
+      return groundBefore(c, data.cell, data.size / 2, x, z) - crown
+    })
+    expect(Math.min(...cover)).toBeGreaterThanOrEqual(4)
+  })
+
+  for (const geomorph of [0, 1]) for (const seed of [373048, 1, 4, 4242, 680636]) {
+    it(`gives seed ${seed} lakes and no sea, drowning nothing${geomorph ? ' (geomorphology on)' : ''}`, () => {
       applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
-      const data = generateTerrain(seed, sierra(2))
+      const fresh = currentTerrainSettings()
+      expect(fresh).toMatchObject({ alpineRevision: 2, alpineGeomorph: 1 })
+      const data = generateTerrain(seed, geomorph ? fresh : sierra(2, 0))
       const size = data.size
       const bodies = waterBodiesOf(data, -80, 1)
       expect(bodies.some(b => b.kind === 'ocean' || !b.center), 'a sea').toBe(false)

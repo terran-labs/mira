@@ -27,11 +27,16 @@ import { alpineRevision, isLandlocked } from './settings'
 import { hasGlacialShoreBoulders, isFreshwaterWorld } from './worldTraits'
 import { waterBodiesOf } from '../water/waterBody'
 
-/** 0: a boulder (rounded granite, fine and coarse meshes); 1: a cobble (small, drawn nearer). */
+/** 0: a boulder (jointed granite, fine and coarse meshes); 1: a cobble (small, drawn nearer). */
 export type ShoreBoulderKind = 0 | 1
 export type ShoreStoneKind = ShoreBoulderKind
-/** A boulder's form (ShoreBoulders.ts): 0 loaf, 1 slab, 2 block, 3 split. Cobbles are 0. */
+/** A boulder's form (ShoreBoulders.ts): 0 ledge, 1 slab, 2 block, 3 split. Cobbles are 0. */
 export type ShoreForm = 0 | 1 | 2 | 3
+
+/** Save the deep split for stones big enough to read as a jointed pair. */
+function shoreForm(original: ShoreForm, scale: number): ShoreForm {
+  return original === 3 && scale < 1.15 ? 2 : original
+}
 
 export interface ShoreBoulder {
   x: number
@@ -183,7 +188,7 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
     const shape = FORM_SHAPE[form]
     const sx = s * lerp(shape.x[0], shape.x[1], unit(bits, 3))
     const sz = s * lerp(shape.z[0], shape.z[1], unit(bits, 13))
-    // Tall enough to stand proud: a weathered granite dome roughly two thirds as high as wide once seated.
+    // Tall enough to stand proud: a weathered granite block roughly two thirds as high as wide once seated.
     const sy = s * lerp(shape.y[0], shape.y[1], unit(bits, 23))
     const radius = SHORE_STONE_REACH * Math.max(sx, sz)
     if (!siteClear(x, z, radius)) return
@@ -200,11 +205,11 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
       low = Math.min(low, foot)
       high = Math.max(high, foot)
     }
-    // Heavily grounded seat: the welded mesh extends ~0.68 below its origin and ~0.90 above, so
+    // Heavily grounded seat: the cut block extends ~0.78 below its origin and ~0.90 above, so
     // seating the origin into the ground embeds the full skirt on sloping waterline banks.
     let y = Math.min(ground + sy * lerp(-0.10, 0.04, unit(bits, 7)), low + sy * 0.44)
     if (crown !== undefined) {
-      // Top of the welded mesh is about 0.86 of the vertical scale above its origin.
+      // Top of the fractured mesh is about 0.86 of the vertical scale above its origin.
       y = crown - sy * 0.86
       if (y - sy * 0.6 > low || y + sy * 0.86 < high + 0.06) return
     }
@@ -218,7 +223,7 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
     const solid = radius >= SOLID_RADIUS && exposed > 0.42
     if (solid && solids >= SHORE_SOLID_CAP) return
     const stone: ShoreBoulder = {
-      x, y, z, sx, sy, sz, radius, kind: 0, form, solid,
+      x, y, z, sx, sy, sz, radius, kind: 0, form: shoreForm(form, s), solid,
       yaw: unit(bits, 0) * TAU, pitch: (unit(bits, 9) - 0.5) * shape.tilt, roll: (unit(bits, 19) - 0.5) * shape.tilt * 0.85,
       rank: solid ? 0 : rank,
     }
@@ -630,7 +635,7 @@ export function plantMultiLakeShoreBoulders(
       const solid = radius >= SOLID_RADIUS && exposed > 0.42
       if (solid && (solids >= SHORE_SOLID_CAP || lakeSolids >= lakeSolidBudget)) return
       const stone: ShoreBoulder = {
-        x, y, z, sx, sy, sz, radius, kind: 0, form, solid,
+        x, y, z, sx, sy, sz, radius, kind: 0, form: shoreForm(form, s), solid,
         yaw: unit(bits, 0) * TAU,
         pitch: (unit(bits, 9) - 0.5) * shape.tilt,
         roll: (unit(bits, 19) - 0.5) * shape.tilt * 0.85,
