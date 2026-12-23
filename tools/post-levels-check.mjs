@@ -51,22 +51,53 @@ try {
   Object.assign(report, start)
   if (webgl) { assert.equal(report.backend, 'webgl'); assert.equal(report.ceiling, 2, 'WebGL automatic ceiling is Medium') }
   const read = () => page.evaluate(() => {
-    const s = window.mira, g = s.game, c = g.postChain, b = c.built
+    const s = window.mira, g = s.game, c = g.postChain, b = c.built, spec = c.liveSpec
     const v = id => s.params.get(id)?.value
-    const [, tier, motion, compose, glow, shafts, flare, ao, gi, clouds, temporal] = (b?.key ?? '').split('|')
-    const on = x => x === 'true'
+    const synced = !!b && spec?.key === b.key
+    const rawAA = Math.max(0, Math.min(3, Math.round(Number(v('post.aaMode')) || 0)))
+    const temporalWanted = rawAA === 1 || rawAA === 3 || (rawAA === 0 && (Boolean(v('post.temporal')) || Boolean(v('post.taauPreset'))))
     return {
-      level: g.quality.getQualityState().level, allowed: g.quality.postTier, tier: c.tier, builds: c.builds, keyTier: tier ?? null,
-      built: { motion: on(motion), compose: on(compose), glow: on(glow), shafts: on(shafts), flare: on(flare), ao: on(ao), gi: on(gi), clouds: on(clouds), temporal: on(temporal), contact: !!b?.sssNode },
-      wanted: { motion: v('post.motionBlur') > 0, compose: v('post.motionBlur') > 0 || v('post.heat') > 0, glow: v('post.bloom') > 0, shafts: v('post.shafts') > 0 || v('post.flare') > 0,
-        flare: v('post.flare') > 0, ao: v('post.ao') > 0, gi: v('post.gi') > 0, temporal: !!v('post.temporal'), contact: v('post.contact') > 0, cloudsStrength: v('post.clouds') > 0 },
+      level: g.quality.getQualityState().level, allowed: g.quality.postTier, tier: c.tier, builds: c.builds,
+      keyTier: b?.tier ?? null, specSynced: !b || synced,
+      built: {
+        motion: synced && Boolean(spec.motionOn),
+        compose: synced && Boolean(spec.composeOn),
+        glow: synced && Boolean(spec.glowOn),
+        shafts: synced && Boolean(spec.shaftsOn) && !!b?.raysTex,
+        flare: synced && Boolean(spec.flareOn),
+        ao: synced && Boolean(spec.aoOn) && (Boolean(spec.giOn) ? !!b?.giNode : !!b?.aoNode),
+        gi: synced && Boolean(spec.giOn) && !!b?.giNode,
+        clouds: synced && Boolean(spec.cloudsOn) && !!b?.clouds,
+        temporal: synced && Boolean(spec.temporalOn) && !!b?.temporalNode,
+        contact: !!b?.sssNode,
+      },
+      wanted: {
+        motion: v('post.motionBlur') > 0,
+        compose: v('post.motionBlur') > 0 || v('post.heat') > 0,
+        glow: v('post.bloom') > 0,
+        shafts: v('post.shafts') > 0,
+        flare: v('post.flare') > 0,
+        ao: v('post.ao') > 0,
+        gi: v('post.gi') > 0,
+        temporal: temporalWanted,
+        contact: v('post.contact') > 0,
+        cloudsStrength: v('post.clouds') > 0,
+      },
       on: v('post.on'),
     }
   })
   for (let level = 0; level <= 5; level++) {
     const before = await read()
     await page.evaluate(level => window.mira.game.quality.setLevel(level), level)
-    await page.waitForTimeout(2500)
+    await page.waitForFunction(
+      lvl => window.mira.game.quality.getQualityState().level === lvl
+        && !window.mira.game.isApplyingQuality
+        && !document.querySelector('.quality-change-veil'),
+      level,
+      { timeout: 60000 },
+    )
+    const tickAtLevel = await page.evaluate(() => window.mira.game.tick)
+    await page.waitForFunction(t => window.mira.game.tick >= t + 4, tickAtLevel, { timeout: 30000 })
     const settled = await read()
     await page.waitForTimeout(2500)
     const later = await read()
@@ -76,6 +107,7 @@ try {
     assert.equal(settled.level, level, `level ${level} applied`)
     assert.equal(settled.allowed, TIER[level], `level ${level} allows ${TIER[level]}`)
     assert.equal(settled.tier, TIER[level], `chain tier at level ${level}`)
+    assert.equal(settled.specSynced, true, `liveSpec matches built graph at level ${level}`)
     assert.ok(settled.builds - before.builds <= 1, `at most one rebuild entering level ${level} (${settled.builds - before.builds})`)
     assert.equal(later.builds, settled.builds, `no rebuild while level ${level} is steady`)
     if (TIER[level] === 'off') continue
