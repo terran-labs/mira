@@ -237,9 +237,10 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
   const pos = geo.getAttribute('position')
   const attr = geo.getAttribute('cavernData')
   const local = { s: 0, t: 0 }
-  // A spring cuts straight through the bank. Its short exposed lip ends
-  // before the first bend, well before the end of a meadow approach.
-  const reach = c.kind === 'spring-outlet' ? 1.1 : 14
+  // A spring exposes bare bank all the way down to the water.
+  // The meadow fade would paint grass across those cut faces.
+  if (c.kind === 'spring-outlet') return
+  const reach = 14
   for (let i = 0; i < pos.count; i++) {
     toLocal(c, pos.getX(i) + c.centreX, pos.getZ(i) + c.centreZ, local)
     // The measured portal is the first fully covered section. The
