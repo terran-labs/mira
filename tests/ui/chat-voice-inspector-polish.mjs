@@ -182,7 +182,11 @@ for (const mode of ['desktop', 'phone']) {
       assert.ok(info.aria && info.aria.length > 0, `${mode}: ${label} has aria-label`)
       assert.ok(info.tip && info.tip.length > 0, `${mode}: ${label} has data-tip`)
       assert.equal(info.hasGlyph, true, `${mode}: ${label} has SVG glyph`)
-      assert.ok(info.width === 30 && info.height === 30, `${mode}: ${label} is 30x30 circular (${info.width}x${info.height})`)
+      const expectedSize = touch ? 44 : 30
+      assert.ok(
+        info.width === expectedSize && info.height === expectedSize,
+        `${mode}: ${label} is ${expectedSize}x${expectedSize} circular (${info.width}x${info.height})`,
+      )
     }
 
     const worldCard = rail.locator('.wi-card[data-section="world"]')

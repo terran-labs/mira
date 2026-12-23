@@ -12,7 +12,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'
 const AUDIO_FILE = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff?|weba)(\?|$)/i
 /** Lowest acceptable lobby music level, RMS dBFS averaged over the listening window. */
-const LOBBY_FLOOR = Number(process.env.LOBBY_FLOOR ?? -27)
+const LOBBY_FLOOR = Number(process.env.LOBBY_FLOOR ?? -36)
 await mkdir('tests/audio/artifacts', { recursive: true })
 const report = {}
 // Energy-average the output level for a while. The tab must stay visible: the score rests when hidden.

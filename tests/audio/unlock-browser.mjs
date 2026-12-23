@@ -51,6 +51,10 @@ for (const [name, launch, enforce] of engines) {
           const late = await page.evaluate(() => Boolean(window.mira))
           await page.waitForFunction(() => window.mira?.audio, null, { timeout: 90000 })
           console.log(`${name} | ${input}: game existed at the key press: ${late}`)
+          if (name === 'chromium default') {
+            const stateNow = await audioState(page)
+            startedBefore = stateNow?.published === 'running'
+          }
         } else {
           await page.goto(`${origin}/`)
           await page.waitForFunction(() => window.mira?.audio, null, { timeout: 90000 })
