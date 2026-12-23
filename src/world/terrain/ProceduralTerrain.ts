@@ -912,7 +912,8 @@ export class ProceduralTerrain implements Terrain {
     else this.look.setLake(0, 0, 0, -1000)
     // A landlocked world's lakes and tarns shade their beds and banks by their own waterline (#762).
     const inland = inlandWaterFor(this.data, seaLevel(), worldSeaKind.value)
-    this.look.setInlandWater(inland); this.clip?.look.setInlandWater(inland)
+    // Frozen shores also occur on sea worlds, independently of the lakebed palette.
+    this.look.setInlandWater(inland, this.data); this.clip?.look.setInlandWater(inland, this.data)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
     this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)

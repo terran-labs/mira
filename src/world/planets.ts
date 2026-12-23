@@ -11,6 +11,7 @@
  */
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -37,6 +38,16 @@ export function hasAlpineWorldSettings(): boolean {
 }
 
 /** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
+/**
+ * Mark a world code written now with the current link version (#827), when a versioned setting can
+ * apply to its biome, so it keeps opening this version's ground. Codes that already carry one are kept.
+ */
+export function stampLinkVersion(code: string): string {
+  const recipe = /^([a-z0-9]+)\./.exec(code)?.[1]
+  if (!recipe || !linkRowsFor(recipe, true).length || new RegExp(`(?:~|,)${LINK_VERSION_KEY}=`).test(code)) return code
+  return `${code}${code.includes('~') ? ',' : '~'}${LINK_VERSION_KEY}=${currentLinkVersion()}`
+}
+
 export function freshAlpineWorldCode(code: string): string {
   if (!code.startsWith('alpine.')) return code
   if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
@@ -163,6 +174,11 @@ export function encodeWorld(): string {
   const rev = world['terrain.alpineRevision']
   const alpineSierra = recipe.id === 'alpine' && typeof rev === 'number' && rev >= 1 && rev <= ALPINE_SIERRA_REVISION
   const changed: string[] = []
+  // Versioned settings (#827): name the newest link version whose values this world has, so an older
+  // world shared now keeps a short marker (or none, at version 0) instead of naming each setting. When
+  // no version matches, the link names the current version and the settings that differ from it.
+  const version = matchingLinkVersion(recipe.id, alpineSierra, id => world[id]) ?? currentLinkVersion()
+  const versioned = new Map(Object.entries(linkVersionValues(recipe.id, alpineSierra, version)))
   for (const id of Object.keys(world).sort()) {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
     if (id === worldSeed.def.id || id === 'sun.dayEpoch') continue
@@ -171,16 +187,18 @@ export function encodeWorld(): string {
       continue
     }
     const def = params.get(id)!.def
-    const baseline = alpineSierra && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id)
-      ? ALPINE_SIERRA_SETTINGS[id]
-      : (recipe.values[id] ?? def.default)
+    const baseline = versioned.has(id) ? versioned.get(id)
+      : alpineSierra && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id)
+        ? ALPINE_SIERRA_SETTINGS[id]
+        : (recipe.values[id] ?? def.default)
     if (world[id] !== baseline) changed.push(`${id}=${world[id]}`)
   }
+  if (version > 0) changed.push(`${LINK_VERSION_KEY}=${version}`)
   const base = `${recipe.id}.${worldSeed.value}`
   return changed.length ? `${base}~${changed.join(',')}` : base
 }
 
-/** Apply a world link and return its explicit world values for use after session restore. */
+/** Apply a world link and return the world values it set (its own, the Sierra preset and its versioned settings) for use after session restore. */
 export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
   const m = WORLD_LINK_RE.exec(text.trim())
   if (!m) return null
@@ -189,12 +207,15 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
   applyPlanet(recipe.id, Number(m[2]), { source })
   const pairs: [string, ParamValue][] = []
   let alpineSierra = false
+  // A link with no version marker is version 0: the ground it opened on v26.12.2307 (#827).
+  let linkVersion = 0
   if (m[3]) {
     for (const pair of m[3].split(',')) {
       const i = pair.indexOf('=')
       if (i <= 0) continue
       const id = pair.slice(0, i)
       const raw = pair.slice(i + 1)
+      if (id === LINK_VERSION_KEY) { linkVersion = parseLinkVersion(raw); continue }
       // Only shared world sliders may come from a link.
       const param = params.get(id)
       if (param?.def.scope !== 'world') continue
@@ -227,6 +248,13 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
       params.set(id, value, source)
       linkedValues[id] = param.value
     }
+  }
+  // Versioned settings at the values this link's version had; settings it names outright win below.
+  for (const [id, value] of Object.entries(linkVersionValues(recipe.id, alpineSierra, linkVersion))) {
+    const param = params.get(id)
+    if (param?.def.scope !== 'world') continue
+    params.set(id, value, source)
+    linkedValues[id] = param.value
   }
   for (const [id, value] of pairs) {
     const param = params.get(id)!
