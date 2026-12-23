@@ -60,7 +60,11 @@ export function fracturedGranite(form: GraniteForm, detail: number, debris = fal
     if (!debris || detail > 0) planes.push(spall)
   }
   const pos: number[] = [], normals: number[] = [], ao: number[] = [], indices: number[] = []
-  const vertex = (p: Vector3, n: Vector3, shade: number) => {
+  // Two signed distances in the block's own joint frame, rim wear and
+  // exposure to daylight. These follow the instance through scale and tilt.
+  const joint: number[] = []
+  const vertex = (p: Vector3, n: Vector3, shade: number, rim = 0) => {
+    joint.push(p.x + lean * p.y + 0.07 * p.z, dip * p.x + p.y + tilt * p.z, rim, shade)
     pos.push(p.x, p.y, p.z)
     normals.push(n.x, n.y, n.z)
     return ao.push(shade * smoothstep(-0.29, 0.41, p.y)) - 1
@@ -68,6 +72,10 @@ export function fracturedGranite(form: GraniteForm, detail: number, debris = fal
   function piece(cuts: Plane[]) {
     const { points, faces } = corners(cuts)
     const beveled = !debris
+    const incident = points.map(() => [] as Vector3[])
+    faces.forEach((face, i) => {
+      for (const id of face) incident[id].push(cuts[i].n)
+    })
     const caps = points.map(() => [] as number[])
     const nextCap = new Map<number, number>()
     const edges = new Map<number, [number, number]>()
@@ -87,7 +95,11 @@ export function fracturedGranite(form: GraniteForm, detail: number, debris = fal
       const inset = beveled ? wear * (0.70 + random() * 0.68) : 0
       const ring = face.map(id => {
         const p = points[id].clone().lerp(center, inset)
-        const index = vertex(p, n, shade(p))
+        const bend = Math.max(...incident[id].map(other => 1 - n.dot(other)))
+        // Only the close mesh has a centre vertex on every face. A rim
+        // weight on a distant polygon would brighten the entire face.
+        const rim = detail > 1 && beveled ? smoothstep(0.08, 0.84, bend) : 0
+        const index = vertex(p, n, shade(p), rim)
         caps[id].push(index)
         return index
       })
@@ -146,6 +158,7 @@ export function fracturedGranite(form: GraniteForm, detail: number, debris = fal
   geometry.setAttribute('position', new Float32BufferAttribute(pos, 3))
   geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3))
   geometry.setAttribute('aStoneAo', new Float32BufferAttribute(ao, 1))
+  geometry.setAttribute('aStoneJoint', new Float32BufferAttribute(joint, 4))
   geometry.computeBoundingSphere()
   return geometry
 }

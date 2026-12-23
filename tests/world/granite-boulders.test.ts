@@ -48,7 +48,7 @@ describe('Fractured granite contacts', () => {
       }
       console.log('Rapier granite contacts', { samples, peakMetres: peak })
       // Allow the Float32 transform and projection to round at world scale.
-      expect(peak).toBeLessThan(0.0002)
+      expect(peak).toBeLessThanOrEqual(0.0001)
     } finally { world.free() }
   })
 })

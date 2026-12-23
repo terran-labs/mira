@@ -7,6 +7,10 @@ import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { fracturedGranite, type GraniteForm } from './graniteBoulders/fracture'
 import { graniteMaterial } from './graniteBoulders/surface'
+import { terrainSnowHeight } from './alpineIce'
+import { zoneTop } from './elevationZones'
+import { zoneSnowLine, zoneSnowOn } from './elevationZonesShader'
+import { alpineRevision } from './settings'
 import type { HeightSampler } from './sampler'
 import type { ShoreBoulder, ShoreForm } from './shoreBoulderLayout'
 
@@ -49,7 +53,10 @@ interface Batch {
 
 export class ShoreBoulders {
   readonly group = new THREE.Group()
-  private readonly material = createShoreBoulderMaterial()
+  private snowHeight = 1e6
+  private summit = 0
+  private readonly material = graniteMaterial(true, () =>
+    this.summit > 0 && zoneSnowOn.value > 0.5 ? this.summit * zoneSnowLine.value : this.snowHeight)
   private readonly batches = new Map<number, Batch>()
   private size = 0
   private lastCamX = NaN
@@ -78,6 +85,11 @@ export class ShoreBoulders {
   rebuild(stones: readonly GraniteInstance[], size: number, sampler?: HeightSampler): void {
     this.clear()
     this.size = size
+    // Same switch as the ground shader. Keep the no-snow sentinel even on
+    // a world with elevation zones, and preserve legacy shelf snow.
+    const data = sampler?.data
+    this.snowHeight = data ? terrainSnowHeight(data) : 1e6
+    this.summit = data && this.snowHeight < 1e4 && alpineRevision(data.settings) >= 1 ? zoneTop(data) : 0
     const e = new THREE.Euler(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3()
     for (const s of stones) {
       const key = s.kind === 1 ? 8 : s.form
