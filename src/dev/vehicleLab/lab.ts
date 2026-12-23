@@ -17,11 +17,11 @@ import * as THREE from 'three/webgpu'
 import { Engine, type MotionAudio } from '../../audio/Engine'
 import { SURFACES, synthImpact, type ImpactKind } from '../../audio/Impacts'
 import { classifyDevice, SHADING_CAP, vehicleShading } from '../../core/quality'
-import { freeRetired, type RetireRenderer } from '../../core/retire'
+import { clearRetired, freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { params as gameParams, type ParamDef } from '../../../shared/params'
-import { countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
+import { cloneStressCopy, countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
 import { exhibits, failures } from './registry'
 import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
@@ -223,7 +223,7 @@ async function main(): Promise<void> {
       out.gain.value = 2.5; out.connect(context.destination)
       sound = { context, out }
     }
-    void sound.context.resume()
+    void sound.context.resume().catch(() => {})
     return sound
   }
   /** The game vehicle whose voice and hull the exhibit on show uses. */
@@ -278,7 +278,7 @@ async function main(): Promise<void> {
         const dropped: THREE.Object3D[] = []
         model.object.traverse(o => { dropped.push(o) })
         model.dispose?.()
-        disposeDetached(dropped, false)
+        retire(...dropped)
         return model
       }
       e.model = model
@@ -296,15 +296,19 @@ async function main(): Promise<void> {
     return e.building
   }
 
-  function clearCopies() {
+  function clearCopies(immediate = false) {
     if (!copies.children.length) return
     const dropped = copies.children.slice()
     copies.clear()
-    disposeDetached(dropped, true)
+    if (immediate) disposeDetached(dropped, true)
+    else retire(...dropped)
   }
 
   function teardown(immediate = false) {
-    if (!session) return
+    if (!session) {
+      if (immediate) clearRetired()
+      return
+    }
     session.dead = true
     if (opticalBloom) {
       if (immediate) opticalBloom.dispose()
@@ -314,7 +318,7 @@ async function main(): Promise<void> {
     paired = false
     // An exhibit may have put the studio under water (LabContext.setUnderwater); the next one starts dry.
     studio.setWater(false)
-    clearCopies()
+    clearCopies(immediate)
     const dropped: THREE.Object3D[] = []
     for (const e of session.entries) {
       e.root.removeFromParent()
@@ -324,7 +328,11 @@ async function main(): Promise<void> {
         e.model.dispose?.()
       }
     }
-    if (dropped.length) disposeDetached(dropped, false)
+    if (dropped.length) {
+      if (immediate) disposeDetached(dropped, false)
+      else retire(...dropped)
+    }
+    if (immediate) clearRetired()
     session = null
     entries = []
   }
@@ -886,12 +894,10 @@ async function main(): Promise<void> {
       const slots = stressGrid(stress, e.size.x + 1.2, e.size.z + 1.2)
       e.root.position.set(slots[0][0], 0, slots[0][1])
       for (let i = 1; i < slots.length; i++) {
-        const copy = e.root.clone(true)
-        // Copies share geometry and materials with the original but carry no lights: forty
-        // pairs of beams would measure the light count, not the vehicle.
-        const lights: THREE.Object3D[] = []
-        copy.traverse(o => { if ((o as THREE.Light).isLight) lights.push(o) })
-        for (const l of lights) l.removeFromParent()
+        // Copies share geometry and materials with the original, skip custom Mesh subclass
+        // constructors (such as DynamicMeshBatch), and carry no lights.
+        const copy = cloneStressCopy(e.root)
+        if (!copy) continue
         copy.position.set(slots[i][0], 0, slots[i][1])
         copies.add(copy)
       }
@@ -1023,9 +1029,15 @@ async function main(): Promise<void> {
   releaseSession = () => {
     void renderer.setAnimationLoop(null)
     setMotor(false)
-    if (sound) { sound.out.disconnect(); void sound.context.close() }
+    if (sound) {
+      sound.out.disconnect()
+      void sound.context.close().catch(() => {})
+      sound = null
+    }
+    while (waiters.length) waiters.pop()!.resolve()
     unsubscribe()
     teardown(true)
+    delete (window as { vehicleLab?: unknown }).vehicleLab
   }
   await select(selectionFromSearch(location.search))
   if (signal.aborted) return
@@ -1080,7 +1092,9 @@ async function main(): Promise<void> {
   let last = performance.now(), statFrame = 0
   renderer.setAnimationLoop(() => {
     const now = performance.now()
-    frameTime.push(now - last); last = now
+    const elapsed = now - last
+    if (Number.isFinite(elapsed) && elapsed >= 0) frameTime.push(elapsed)
+    last = now
     timer.update()
     const rawDt = timer.getDelta()
     const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(rawDt, .05)) : 0

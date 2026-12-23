@@ -379,8 +379,12 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     await views.prepare(extras, benchView)
     if (v !== version || signal.aborted) { drop(next); disposeGroup(extras); return }
     drop(benchCraft)
-    disposeGroup(benchExtras)
+    const oldExtras = benchExtras.children.slice()
     benchExtras.clear()
+    for (const child of oldExtras) {
+      disposeGroup(child)
+      retire(child)
+    }
     benchExtras.add(...extras.children)
     benchCraft = next
     benchScene.scene.add(next.object)
@@ -502,7 +506,15 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   })
   mistView.paused = true
   const mistDepth = gpuTiming ? undefined : views.enableOpaqueDepth(mistView)
-  releases.push(() => mist.haze?.dispose())
+  releases.push(() => {
+    const oldExtras = benchExtras.children.slice()
+    benchExtras.clear()
+    for (const child of oldExtras) {
+      disposeGroup(child)
+      retire(child)
+    }
+    mist.haze?.dispose()
+  })
   async function rebuildMist(resetView = true) {
     const v = ++mist.version
     const choice = MIST_CHOICES.find(c => c.id === mistSelect.value)!
@@ -655,8 +667,13 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     const poll = async () => {
       while (!signal.aborted) {
         await new Promise(res => setTimeout(res, 250))
-        const ms = await r.resolveTimestampsAsync?.('render')
-        if (typeof ms === 'number') gpuMs = ms
+        if (signal.aborted) break
+        try {
+          const ms = await r.resolveTimestampsAsync?.('render')
+          if (!signal.aborted && typeof ms === 'number') gpuMs = ms
+        } catch {
+          break
+        }
       }
     }
     void poll()

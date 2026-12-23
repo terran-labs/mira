@@ -107,6 +107,7 @@ export const FLOOR_FADE = { clear: .2, solid: 1.4 }
  * so the camera can pass under the floor and look up at a vehicle's underside.
  */
 export function floorOpacity(cameraHeight: number): number {
+  if (!Number.isFinite(cameraHeight)) return 1
   const t = Math.min(1, Math.max(0, (cameraHeight - FLOOR_FADE.clear) / (FLOOR_FADE.solid - FLOOR_FADE.clear)))
   return t * t * (3 - 2 * t)
 }
@@ -198,8 +199,12 @@ export class RollingAverage {
   private next = 0
   private filled = 0
   private sum = 0
-  constructor(size = 60) { this.samples = new Float64Array(size) }
+  constructor(size = 60) {
+    const cap = Number.isFinite(size) ? Math.max(1, Math.floor(size)) : 60
+    this.samples = new Float64Array(cap)
+  }
   push(value: number): void {
+    if (!Number.isFinite(value)) return
     this.sum += value - this.samples[this.next]
     this.samples[this.next] = value
     this.next = (this.next + 1) % this.samples.length
@@ -211,14 +216,87 @@ export class RollingAverage {
 
 /** Grid slots for `count` stress copies, centred on the origin, row by row along X. */
 export function stressGrid(count: number, spacingX: number, spacingZ: number): [number, number][] {
-  const columns = Math.ceil(Math.sqrt(count))
-  const rows = Math.ceil(count / columns)
+  if (!Number.isFinite(count) || count <= 0) return []
+  const total = Math.floor(count)
+  if (total <= 0) return []
+  const columns = Math.ceil(Math.sqrt(total))
+  const rows = Math.ceil(total / columns)
   const slots: [number, number][] = []
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < total; i++) {
     const c = i % columns, r = Math.floor(i / columns)
     slots.push([(c - (columns - 1) / 2) * spacingX, (r - (rows - 1) / 2) * spacingZ])
   }
   return slots
+}
+
+function copyVisualObjectProps(target: THREE.Object3D, source: THREE.Object3D): void {
+  target.name = source.name
+  target.up.copy(source.up)
+  target.position.copy(source.position)
+  target.rotation.order = source.rotation.order
+  target.quaternion.copy(source.quaternion)
+  target.scale.copy(source.scale)
+  target.matrix.copy(source.matrix)
+  target.matrixWorld.copy(source.matrixWorld)
+  target.matrixAutoUpdate = source.matrixAutoUpdate
+  target.matrixWorldNeedsUpdate = source.matrixWorldNeedsUpdate
+  target.layers.mask = source.layers.mask
+  target.visible = source.visible
+  target.castShadow = source.castShadow
+  target.receiveShadow = source.receiveShadow
+  target.frustumCulled = source.frustumCulled
+  target.renderOrder = source.renderOrder
+}
+
+/**
+ * Clones a vehicle hierarchy for Vehicle Lab stress grids without invoking required-arg
+ * constructors on custom Mesh subclasses (such as DynamicMeshBatch), without copying lights,
+ * and without JSON-serializing non-serializable userData (such as THREE.Texture handles).
+ */
+export function cloneStressCopy(source: THREE.Object3D): THREE.Object3D | null {
+  if ((source as THREE.Light).isLight) return null
+  let copy: THREE.Object3D
+  if (source instanceof THREE.InstancedMesh) {
+    const inst = new THREE.InstancedMesh(source.geometry, source.material, source.count)
+    copyVisualObjectProps(inst, source)
+    inst.instanceMatrix.copy(source.instanceMatrix)
+    if (source.instanceColor) {
+      inst.instanceColor = new THREE.InstancedBufferAttribute(
+        new Float32Array(source.instanceColor.array),
+        source.instanceColor.itemSize,
+      )
+    }
+    copy = inst
+  } else if (source instanceof THREE.Mesh) {
+    const mesh = new THREE.Mesh(source.geometry, source.material)
+    copyVisualObjectProps(mesh, source)
+    if (source.morphTargetInfluences) mesh.morphTargetInfluences = source.morphTargetInfluences.slice()
+    if (source.morphTargetDictionary) mesh.morphTargetDictionary = { ...source.morphTargetDictionary }
+    copy = mesh
+  } else if (source instanceof THREE.LineSegments) {
+    copy = new THREE.LineSegments(source.geometry, source.material)
+    copyVisualObjectProps(copy, source)
+  } else if (source instanceof THREE.LineLoop) {
+    copy = new THREE.LineLoop(source.geometry, source.material)
+    copyVisualObjectProps(copy, source)
+  } else if (source instanceof THREE.Line) {
+    copy = new THREE.Line(source.geometry, source.material)
+    copyVisualObjectProps(copy, source)
+  } else if (source instanceof THREE.Points) {
+    copy = new THREE.Points(source.geometry, source.material)
+    copyVisualObjectProps(copy, source)
+  } else if (source instanceof THREE.Sprite) {
+    copy = new THREE.Sprite(source.material)
+    copyVisualObjectProps(copy, source)
+  } else {
+    copy = new THREE.Group()
+    copyVisualObjectProps(copy, source)
+  }
+  for (const child of source.children) {
+    const cloned = cloneStressCopy(child)
+    if (cloned) copy.add(cloned)
+  }
+  return copy
 }
 
 /** Bounds of the visible meshes only: hidden detail levels and idle effects do not count. */

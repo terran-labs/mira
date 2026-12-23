@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { waitForLabRelease } from './lifetime'
 import { manifestSpecimen } from './manifestation'
 import { attribute, normalWorld, positionWorld, mix, color } from 'three/tsl'
@@ -239,10 +240,12 @@ export async function createScene(
     }
     wetGeom.setIndex(wet)
     wetGeom.computeVertexNormals()
-    terrain.geometry.dispose()
+    const previousTerrain = terrain.geometry
     terrain.geometry = geom
-    flow.geometry.dispose()
+    deferTextureDispose(previousTerrain)
+    const previousFlow = flow.geometry
     flow.geometry = wetGeom
+    deferTextureDispose(previousFlow)
     sampler = new HeightSampler(data)
     const isLava = planet.values['world.seaKind'] === 0
     const pal = paletteFor(settings.look)

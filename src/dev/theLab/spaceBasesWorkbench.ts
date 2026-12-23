@@ -17,6 +17,7 @@ import { clipCameraAgainstWorld } from '../../core/ChaseCamera'
 import { Input, emptyInput } from '../../core/Input'
 import type { Game } from '../../core/Game'
 import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { createVehicle } from '../../vehicles'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
@@ -412,8 +413,9 @@ export async function mountSpaceBases(
     geometry.setAttribute('volcanic', new T.BufferAttribute(data.volcanic, 1))
     geometry.setAttribute('road', new T.BufferAttribute(data.roadDist, 1))
     geometry.computeVertexNormals()
-    groundMesh.geometry.dispose()
+    const previousGround = groundMesh.geometry
     groundMesh.geometry = geometry
+    deferTextureDispose(previousGround)
     groundMesh.position.set(-x, 0, -z)
 
     if (groundCollider) world.removeCollider(groundCollider, true)
