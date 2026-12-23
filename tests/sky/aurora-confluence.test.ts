@@ -24,9 +24,15 @@ it('gives late arrivals the same brief storms and leaves most of the sky quiet',
   expect(activity.some((v, i) => v !== spaceWeather(first + i, 414, 0.5))).toBe(true)
 })
 
-it('suppresses daylight and overcast, with symmetric bright ovals and weaker polar caps', () => {
+it('suppresses daylight, overcast, and airless Moon, with symmetric bright ovals and weaker polar caps', () => {
   for (let look = 0; look < 9; look++) {
     const light = (lat: number, sun = -1, cloud = 0) => auroraConfluence(look, 1, lat, sun, cloud)
+    if (look === 7) {
+      // Airless Moon has no atmosphere for auroral curtains (#808).
+      expect(light(0.85, -1, 0)).toBe(0)
+      expect(light(0.85, 0.5, 0)).toBe(0)
+      continue
+    }
     expect(light(0.85, 0.5)).toBe(0)
     expect(light(0.85, -1, 1)).toBe(0)
     expect(light(0.85, -1, 0.6)).toBeLessThan(light(0.85))
@@ -36,15 +42,16 @@ it('suppresses daylight and overcast, with symmetric bright ovals and weaker pol
   }
 })
 
-it('reserves each planet group for its storm strength', () => {
+it('reserves each planet group for its storm strength and keeps airless Moon aurora-free', () => {
   const light = (look: number, activity: number) => auroraConfluence(look, activity, 0.85, -1, 0)
   for (const look of [2, 4, 5]) expect(light(look, 0.45)).toBeGreaterThan(0)
   for (const look of [0, 3, 8]) {
     expect(light(look, 0.45)).toBe(0)
     expect(light(look, 0.8)).toBeGreaterThan(0)
   }
-  for (const look of [1, 6, 7]) {
+  for (const look of [1, 6]) {
     expect(light(look, 0.8)).toBe(0)
     expect(light(look, 1)).toBeGreaterThan(0)
   }
+  expect(light(7, 1)).toBe(0)
 })
