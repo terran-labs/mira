@@ -237,13 +237,16 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
   const pos = geo.getAttribute('position')
   const attr = geo.getAttribute('cavernData')
   const local = { s: 0, t: 0 }
+  // A spring cuts straight through the bank. Its short exposed lip ends
+  // before the first bend, well before the end of a meadow approach.
+  const reach = c.kind === 'spring-outlet' ? 1.1 : 14
   for (let i = 0; i < pos.count; i++) {
     toLocal(c, pos.getX(i) + c.centreX, pos.getZ(i) + c.centreZ, local)
     // The measured portal is the first fully covered section. The
     // driveable threshold begins out on the exposed apron at s = 0.
     const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
-    if (distance >= 14) continue
-    const ground = 1 - Math.max(0, distance) / 14
+    if (distance >= reach) continue
+    const ground = 1 - Math.max(0, distance) / reach
     attr.setX(i, Math.max(attr.getX(i), ground * OUTER_ROCK_ISO))
   }
 }
