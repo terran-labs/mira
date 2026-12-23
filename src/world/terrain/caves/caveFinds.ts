@@ -420,7 +420,7 @@ const SEAM_FORMS = [
 /** The sampled rock height (along the slab's normal) at (u, w) on its bedding axes. */
 function surfaceAt(f: CaveFind, u: number, w: number): number {
   const sf = f.surface
-  if (!sf) return 0
+  if (!sf || !(sf.ext > 0) || !Number.isFinite(u + w)) return 0
   const n = SURFACE_N, gx = (u / sf.ext + 1) * 0.5 * (n - 1), gz = (w / sf.ext + 1) * 0.5 * (n - 1)
   const x0 = Math.max(0, Math.min(n - 2, Math.floor(gx))), z0 = Math.max(0, Math.min(n - 2, Math.floor(gz)))
   const fx = Math.max(0, Math.min(1, gx - x0)), fz = Math.max(0, Math.min(1, gz - z0))
@@ -567,11 +567,13 @@ function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; 
       let hit = -Infinity
       for (const [a, b, c] of tris) {
         const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if (Math.abs(d) < 1e-12) continue
         const l1 = ((b[1] - c[1]) * (u - c[0]) + (c[0] - b[0]) * (w - c[1])) / d
         const l2 = ((c[1] - a[1]) * (u - c[0]) + (a[0] - c[0]) * (w - c[1])) / d
         const l3 = 1 - l1 - l2
-        if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
-        hit = Math.max(hit, l1 * a[2] + l2 * b[2] + l3 * c[2])
+        if (!(l1 >= -1e-6 && l2 >= -1e-6 && l3 >= -1e-6)) continue
+        const z = l1 * a[2] + l2 * b[2] + l3 * c[2]
+        if (Number.isFinite(z) && z > hit) hit = z
       }
       if (hit > -Infinity) { h[j * SURFACE_N + i] = hit; continue }
       const best: [number, number][] = []

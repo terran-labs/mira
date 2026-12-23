@@ -126,13 +126,14 @@ export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPla
   const floorY = floorAt(c, deepPocket ? eggS : Math.min(c.length, eggS))
 
   // Keep total height well under the chamber vault ceiling (`chamberHeight` at offset ~0.42 of ellipsoid).
+  if (deepPocket && !(deepPocket.pocketRadius > offset + EGG_FOOTPRINT)) return null
   const es = (eggS - cs) / Math.max(1, c.chamberLong)
   const et = (eggT - ct) / Math.max(1, c.chamberWide)
   const ceilingAboveFloor = c.chamberHeight * Math.sqrt(Math.max(0.25, 1 - Math.min(0.75, es * es + et * et)))
   const safeCeiling = deepPocket
-    ? deepPocket.pocketHeight * Math.sqrt(1 - ((offset + EGG_FOOTPRINT) / deepPocket.pocketRadius) ** 2) - 2.2
+    ? deepPocket.pocketHeight * Math.sqrt(Math.max(0, 1 - ((offset + EGG_FOOTPRINT) / deepPocket.pocketRadius) ** 2)) - 2.2
     : Math.max(4.5, ceilingAboveFloor - 2.2)
-  if (safeCeiling < 3.3) return null
+  if (!(safeCeiling >= 3.3)) return null
 
   // Coastal tide-grottos raise a stepped basalt plinth right through the calm waterline (`y = 0`)
   // so the crystalline sanctum shines both underwater and in the dry air dome above.

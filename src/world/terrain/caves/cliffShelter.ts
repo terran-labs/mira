@@ -391,7 +391,14 @@ export function findMultiLakeCliffShelter(
   const ordered = [...lakes].sort((a, b) => (a.primary === b.primary ? b.radius - a.radius : a.primary ? -1 : 1))
   const pad0 = pads[0]
 
-  const scan = (minSlope: number, minRise: number): CavernPlacement | null => {
+  const scan = (
+    minSlope: number,
+    minRise: number,
+    maxApproachClimb: number,
+    maxApproachBerm: number,
+    maxApproachStep: number,
+    requireFoot: boolean,
+  ): CavernPlacement | null => {
     let bestPlacement: CavernPlacement | null = null
     let bestScore = -Infinity
     const minSlopeSq = minSlope * minSlope
@@ -447,7 +454,7 @@ export function findMultiLakeCliffShelter(
           let facingCos = (ix * dxLk + iz * dzLk) / dLake
           if (facingCos < 0.50) continue
 
-          // Walk out of the sheer wall to its drivable foot (or lower slightly at the wall base).
+          // Walk out of the sheer wall to its drivable foot (never climb uphill onto a steep bank).
           let fx = x - ix * FACE_STANDOFF, fz = z - iz * FACE_STANDOFF
           let foundFoot = false
           for (let step = 1; step <= 14; step++) {
@@ -456,6 +463,7 @@ export function findMultiLakeCliffShelter(
             const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) * 0.25
             if (sx * sx + sz * sz < 0.48 * 0.48) { fx = px; fz = pz; foundFoot = true; break }
           }
+          if (requireFoot && !foundFoot) continue
           if (fx < -half + edge || fx > half - edge || fz < -half + edge || fz > half - edge) continue
           // Align the mouth normal to the broad granite wall face (+-12 m behind the toe) so
           // oblique local facets never slice an asymmetric grey floor wedge across the meadow.
@@ -475,7 +483,7 @@ export function findMultiLakeCliffShelter(
               ix = bix; iz = biz; facingCos = broadFacing
             }
           }
-          // Hoist O(1) road, pad, and existing-cavern checks ahead of 36-sample reachableMouthFloor.
+          // Hoist O(1) road, pad, and existing-cavern checks ahead of approach sampling.
           if (roadAt(fx, fz) < INSET_CARVE_ROAD_CLEAR + 4) continue
           let nearPad = false
           for (let pi = 0; pi < pads.length; pi++) {
@@ -488,29 +496,62 @@ export function findMultiLakeCliffShelter(
           const ground = s.heightAt(fx, fz)
           const top = foundFoot ? ground : ground - 0.5
           if (top < lk.surface + FLOOR_ABOVE_LAKE) continue
-          let floor = foundFoot
+          const floor = foundFoot
             ? reachableMouthFloor(s, fx, fz, ix, iz, top)
             : reachableFloor(s, fx, fz, ix, iz, top, top - BUTTRESS_MAX_LOWER)
           if (floor === null || (!foundFoot && top - floor > BUTTRESS_MAX_LOWER)) continue
-          // Tuck the mouth foot up against the rocky granite toe rather than leaving it parked on
-          // flat green grass, keeping the approach drivable with <= 1.35 m cut depth at the sill.
-          if (foundFoot) {
-            const footX = fx, footZ = fz
-            for (let shift = 2; shift <= 10; shift += 2) {
-              const px = footX + ix * shift, pz = footZ + iz * shift
-              if (px < -half + edge || px > half - edge || pz < -half + edge || pz > half - edge) break
-              const sx = (s.heightAt(px + 2, pz) - s.heightAt(px - 2, pz)) * 0.25
-              const sz = (s.heightAt(px, pz + 2) - s.heightAt(px, pz - 2)) * 0.25
-              if (sx * sx + sz * sz >= 0.96 * 0.96) break
-              const ph = s.heightAt(px, pz)
-              const reach = reachableMouthFloor(s, px, pz, ix, iz, ph)
-              if (reach === null || ph - reach > 1.35) break
-              if (roadAt(px, pz) < INSET_CARVE_ROAD_CLEAR + 4 || !clearOfExisting(px, pz)) break
-              fx = px; fz = pz; floor = reach
-            }
-          }
+          // Keep real-hole multi-lake shelter mouths flush with the meadow floor (no deep recessed
+          // bowl cut out in front of s = 0, and no uphill perch above a steep bank).
+          if (foundFoot && ground - floor > 0.65) continue
           if (floor < lk.surface + FLOOR_ABOVE_LAKE) continue
           if (!aboveAllLakes(fx, fz, floor)) continue
+
+          // Verify a genuinely drivable meadow approach across 0..18 m in front of the mouth
+          // (3-lane width: centre and +-2 m wheel tracks), rejecting cliff-bank perches and steep
+          // sill steps that stop a vehicle driving straight in from the meadow, and rejecting
+          // sunken swales where terrain rises above the floor in front of s = 0 (which would cut
+          // a wide grey rock patio across green meadow grass).
+          let approachOk = true
+          let maxClimb = 0
+          let maxStepSlope = 0
+          let frontCutPoints = 0
+          let frontExcess = 0
+          let prevL = s.heightAt(fx + iz * 2, fz - ix * 2)
+          let prevC = ground
+          let prevR = s.heightAt(fx - iz * 2, fz + ix * 2)
+          for (let a = 2; a <= 18; a += 2) {
+            const hL = s.heightAt(fx - ix * a + iz * 2, fz - iz * a - ix * 2)
+            const hC = s.heightAt(fx - ix * a, fz - iz * a)
+            const hR = s.heightAt(fx - ix * a - iz * 2, fz - iz * a + ix * 2)
+            const climb = Math.max(floor - hL, floor - hC, floor - hR)
+            const berm = Math.max(hL - floor, hC - floor, hR - floor)
+            const stepSlope = Math.max(
+              Math.abs(hL - prevL),
+              Math.abs(hC - prevC),
+              Math.abs(hR - prevR),
+            ) * 0.5
+            if (climb > maxApproachClimb || berm > maxApproachBerm || stepSlope > maxApproachStep) {
+              approachOk = false
+              break
+            }
+            if (climb > maxClimb) maxClimb = climb
+            if (stepSlope > maxStepSlope) maxStepSlope = stepSlope
+            // Count any meadow surface inside the mouth's front semicircle (a = 2..14 m) that
+            // rises above floor + 0.01 m, since realHoles cuts those patches to grey rock floor.
+            if (a <= 14) {
+              if (hL > floor + 0.01) { frontCutPoints++; frontExcess += hL - floor }
+              if (hC > floor + 0.01) { frontCutPoints++; frontExcess += hC - floor }
+              if (hR > floor + 0.01) { frontCutPoints++; frontExcess += hR - floor }
+              for (const lat of [-10, -6, 6, 10]) {
+                if (a * a + lat * lat > 15 * 15) continue
+                const hf = s.heightAt(fx - ix * a - iz * lat, fz - iz * a + ix * lat)
+                if (hf > floor + 0.01) { frontCutPoints++; frontExcess += (hf - floor) * 0.8 }
+              }
+            }
+            prevL = hL; prevC = hC; prevR = hR
+          }
+          if (!approachOk) continue
+          if (maxApproachBerm <= 0.02 && frontCutPoints > 2) continue
 
           const rise = s.heightAt(fx + ix * WALL_RUN, fz + iz * WALL_RUN) - floor
           if (rise < minRise) continue
@@ -523,13 +564,22 @@ export function findMultiLakeCliffShelter(
             facing: Math.acos(Math.max(-1, Math.min(1, facingCos))) * 180 / Math.PI,
             rise, wide, tall, offView: 0, inView: true,
           }
-          const score = (lk.primary ? 4000 : 0) + Math.min(100, rise) * 2.5 - dLake * 0.6 - (floor - lk.surface) * 1.4
-          if (score <= bestScore) continue
+          const baseScore = (lk.primary ? 4000 : 0)
+            + Math.min(100, rise) * 2.5
+            - dLake * 0.6
+            - (floor - lk.surface) * 1.4
+            - maxClimb * 25
+            - maxStepSlope * 80
+            - frontCutPoints * 20
+            - frontExcess * 35
+          if (baseScore <= bestScore) continue
           const cand = shelterPlacement(data, site)
           if (!cand) continue
           // Ensure back wall / pit stays clear of roads and existing caverns.
           if (roadAt(cand.centreX, cand.centreZ) < INSET_CARVE_ROAD_CLEAR + 2) continue
           if (!clearOfExisting(cand.centreX, cand.centreZ)) continue
+          const score = baseScore - cand.portal * 6
+          if (score <= bestScore) continue
           bestScore = score
           bestPlacement = cand
         }
@@ -539,7 +589,10 @@ export function findMultiLakeCliffShelter(
     return bestPlacement
   }
 
-  return scan(1.05, 34) ?? scan(0.82, 26)
+  return scan(1.05, 34, 2.2, 0.0, 0.36, true)
+    ?? scan(1.05, 34, 2.2, 0.25, 0.36, true)
+    ?? scan(0.82, 26, 2.6, 0.60, 0.44, true)
+    ?? scan(0.82, 26, 3.2, 1.50, 0.55, false)
 }
 
 /**

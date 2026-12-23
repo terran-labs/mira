@@ -59,7 +59,9 @@ export const nightGroundMinimum = defineParam({
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */
 export function openGroundTarget(open: number, cave: number): number {
-  return Math.max(Math.max(0, open), OPEN_OVER_CAVE * Math.max(0, cave))
+  const o = Number.isFinite(open) && open > 0 ? open : 0
+  const c = Number.isFinite(cave) && cave > 0 ? cave : 0
+  return Math.max(o, OPEN_OVER_CAVE * c)
 }
 
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
@@ -76,7 +78,8 @@ export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
 
 /** ACES filmic (three's fit, as PostChain and shaderF16 apply it) then the sRGB curve, for a grey radiance already times the exposure. */
 export function acesDisplay(exposed: number): number {
-  const m = Math.min(200, Math.max(0, exposed / 0.6))
+  if (!Number.isFinite(exposed) || exposed <= 0) return 0
+  const m = Math.min(200, exposed / 0.6)
   const r = (m * (m + 0.0245786) - 0.000090537) / (m * (0.983729 * m + 0.432951) + 0.238081)
   const lin = Math.min(1, Math.max(0, r))
   return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
@@ -84,7 +87,8 @@ export function acesDisplay(exposed: number): number {
 
 /** The post chain's display grade for a grey value (gain, shadow lift, S curve), as its shader does it. */
 export function gradeDisplay(v: number, g: { gain: number; lift: number; contrast: number }): number {
-  const c0 = Math.min(1, Math.max(0, v)) * g.gain
+  const safeV = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
+  const c0 = safeV * g.gain
   const inv = 1 - c0
   const c1 = c0 + g.lift * inv * inv
   const sCurve = c1 * c1 * (3 - 2 * c1)
@@ -118,9 +122,9 @@ export function caveMinimumShown(minimum: number, g: { gain: number; lift: numbe
 
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */
 export function skyAccess(d: number, falloff: number, floor: number): number {
-  const f = floor < 0 ? 0 : floor > 1 ? 1 : floor
+  const f = !Number.isFinite(floor) || floor < 0 ? 0 : floor > 1 ? 1 : floor
   if (!(d > 0)) return 1
-  const L = falloff > 1e-3 ? falloff : 1e-3
+  const L = Number.isFinite(falloff) && falloff > 1e-3 ? falloff : 1e-3
   return f + (1 - f) * Math.exp(-d / L)
 }
 
@@ -176,6 +180,7 @@ export interface AccessGrid {
 
 /** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
 export function sampleGrid(g: AccessGrid, layer: ArrayLike<number>, fi: number, fj: number): number {
+  if (!Number.isFinite(fi + fj) || g.ns <= 0 || g.nt <= 0) return 0
   fi = fi < 0 ? 0 : fi > g.ns - 1 ? g.ns - 1 : fi
   fj = fj < 0 ? 0 : fj > g.nt - 1 ? g.nt - 1 : fj
   const i0 = Math.min(Math.floor(fi), g.ns - 2 < 0 ? 0 : g.ns - 2), j0 = Math.min(Math.floor(fj), g.nt - 2 < 0 ? 0 : g.nt - 2)

@@ -939,8 +939,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const now = performance.now(); timings[`alpineGeomorph.${name}`] = now - mark; mark = now
   }
   const span = resolution - 1
-  // The 8 m, 16 m and 32 m lattices: the tile must divide evenly.
-  if (span % 8 !== 0) return null
+  // The 8 m, 16 m and 32 m lattices: the tile must divide evenly with positive spacing.
+  if (span <= 0 || span % 8 !== 0 || !(cell > 0) || !(size > 0)) return null
   const fineN = span / 2
   const fineCount = fineN * fineN
   const fineCell = cell * 2
