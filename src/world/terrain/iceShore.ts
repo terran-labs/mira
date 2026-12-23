@@ -1,0 +1,96 @@
+import { BufferAttribute, type BufferGeometry } from 'three/webgpu'
+import { ZONE_WIND } from './elevationZones'
+import type { HeightSampler } from './sampler'
+
+/** Signed horizontal metres. The other component measures exposure to drifting snow. */
+export const SHORE_REACH = 8
+/** Linear albedo and roughness at the common snow and ice contact. */
+export const SHORE_SNOW = [0.76, 0.83, 0.91] as const
+export const SHORE_ROUGHNESS = 0.51
+
+type Segment = { x: number; z: number; dx: number; dz: number; inv: number; drift: number }
+
+/**
+ * Local contour of the raw heightfield at the level of a still body. A shallow
+ * underwater shelf can be a long way from land, so depth alone is insufficient.
+ * Cache only tiles visited by the mesh, with an overlap for the nearest segment.
+ */
+export class IceShore {
+  private readonly tiles = new Map<number, Segment[]>()
+
+  constructor(private readonly ground: HeightSampler, readonly level: number) {}
+
+  private tile(tx: number, tz: number): Segment[] {
+    const key = tx * 65536 + tz
+    const hit = this.tiles.get(key)
+    if (hit) return hit
+    const segments: Segment[] = []
+    const cell = this.ground.data.cell
+    const edge = (x: number, z: number, step: number, a: number, b: number, c: number) => {
+      // Right triangle, with the right angle at (x,z). The second half of
+      // each heightfield cell has both axes reversed.
+      if ((a < 0) === (b < 0) && (a < 0) === (c < 0)) return
+      const start = (a < 0) !== (b < 0)
+      const end = (a < 0) !== (c < 0)
+      const bc = start && end ? 0 : b / (b - c)
+      const u = start ? a / (a - b) : 1 - bc, v = start ? 0 : bc
+      const dx = ((end ? 0 : 1 - bc) - u) * step
+      const dz = ((end ? a / (a - c) : bc) - v) * step
+      const len2 = dx * dx + dz * dz
+      if (len2 < 1e-10) return
+      const gx = (a - b) / step, gz = (a - c) / step
+      const up = 1 / Math.sqrt(1 + gx * gx + gz * gz)
+      const lee = (gx * ZONE_WIND[0] + gz * ZONE_WIND[1]) * up
+      const drift = Math.max(0, Math.min(1, (up - 0.55) * 1.4 + lee * 0.72))
+      segments.push({ x: x + u * step, z: z + v * step, dx, dz, inv: 1 / len2, drift })
+    }
+    const x0 = (tx * 2 - 1) * SHORE_REACH, z0 = (tz * 2 - 1) * SHORE_REACH
+    for (let z = Math.floor(z0 / cell) * cell; z < z0 + 4 * SHORE_REACH; z += cell) {
+      for (let x = Math.floor(x0 / cell) * cell; x < x0 + 4 * SHORE_REACH; x += cell) {
+        const a = this.ground.heightAt(x, z) - this.level
+        const b = this.ground.heightAt(x + cell, z) - this.level
+        const c = this.ground.heightAt(x, z + cell) - this.level
+        const d = this.ground.heightAt(x + cell, z + cell) - this.level
+        edge(x, z, cell, a, b, c)
+        edge(x + cell, z + cell, -cell, d, c, b)
+      }
+    }
+    // Bound memory even on a long flight around a wrapping sea.
+    if (this.tiles.size >= 512) this.tiles.clear()
+    this.tiles.set(key, segments)
+    return segments
+  }
+
+  write(out: BufferAttribute, i: number, x: number, z: number, y = this.level) {
+    const segments = this.tile(Math.floor(x / (2 * SHORE_REACH)), Math.floor(z / (2 * SHORE_REACH)))
+    let best = SHORE_REACH * SHORE_REACH, drift = 0
+    for (const s of segments) {
+      const u = x - s.x, v = z - s.z
+      const t = Math.max(0, Math.min(1, (u * s.dx + v * s.dz) * s.inv))
+      const dx = u - s.dx * t, dz = v - s.dz * t
+      const d2 = dx * dx + dz * dz
+      if (d2 < best) { best = d2; drift = s.drift }
+    }
+    const depth = y - this.ground.heightAt(x, z)
+    // Seated lake lips can descend below the surveyed water plane.
+    const distance = y < this.level ? Math.min(Math.sqrt(best), Math.abs(depth)) : Math.sqrt(best)
+    out.setXY(i, (depth < 0 ? -distance : distance) / SHORE_REACH, drift)
+  }
+}
+
+/** Four bytes per vertex. Neutral on the horizon apron and on non-basin ice. */
+export function iceShoreAttribute(count: number): BufferAttribute {
+  const a = new BufferAttribute(new Int16Array(count * 2), 2, true)
+  for (let i = 0; i < count; i++) a.setX(i, 1)
+  return a
+}
+
+export function bakeIceShore(geometry: BufferGeometry, ground?: HeightSampler) {
+  const p = geometry.getAttribute('position')
+  const shore = iceShoreAttribute(p.count)
+  if (ground && p.count) {
+    const field = new IceShore(ground, p.getY(0))
+    for (let i = 0; i < p.count; i++) field.write(shore, i, p.getX(i), p.getZ(i), p.getY(i))
+  }
+  geometry.setAttribute('iceShore', shore)
+}

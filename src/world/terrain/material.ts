@@ -30,6 +30,10 @@ import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from './r
 import type { Road } from './roads'
 import { LOOK_ALPINE, isLandlocked, terrainRoadStyle } from './settings'
 import { waterBodiesOf } from '../water/waterBody'
+import { alpineIceLine } from './alpineIce'
+import { SHORE_SNOW, SHORE_ROUGHNESS } from './iceShore'
+import type { TerrainData } from './generate'
+import { wrapDelta } from '../../../shared/wrap'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
@@ -603,7 +607,7 @@ export interface TerrainMaterial {
    * The world's inland lakes and tarns (#762), up to INLAND_WATER_MAX, each (x, z, radius, surface):
    * ground inside one colours by its own waterline (bed, wet collar, shore) instead of the sea's.
    */
-  setInlandWater(bodies: readonly { x: number; z: number; radius: number; surface: number }[]): void
+  setInlandWater(bodies: readonly { x: number; z: number; radius: number; surface: number }[], data?: TerrainData): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
   setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
   /** Update the rolling high-resolution RoadField around the active camera position. */
@@ -929,6 +933,26 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // collided by name between the terrain's materials and broke their WGSL: "nodeUniform0 not found").
   const inlandWater = (uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4') as GroundNode).setGroup(renderGroup)
   const inlandCount = uniform(0).setGroup(renderGroup)
+  // Keep the frozen bank independent of the eight lakebed colour slots.
+  // Only the nearest basin needs a close-up glaze. Select it on the CPU,
+  // including small summit tarns on worlds with a sea.
+  let basins: THREE.Vector4[] = []
+  let hasSea = false
+  const frozenSea = uniform(0).setGroup(renderGroup).onRenderUpdate(() => hasSea && waterSeaFrozen.value ? 1 : 0)
+  const frozenBasin = uniform(new THREE.Vector4()).setGroup(renderGroup)
+  frozenBasin.onRenderUpdate(frame => {
+    const eye = frame.camera?.position, v = frozenBasin.value
+    v.set(0, 0, 0, -10000)
+    if (!eye) return v
+    let best = Infinity
+    for (const b of basins) {
+      const dx = wrapDelta(eye.x, b.x, uWorldSize.value), dz = wrapDelta(eye.z, b.y, uWorldSize.value)
+      const distance = Math.max(0, Math.sqrt(dx * dx + dz * dz) - b.z)
+      const score = distance * distance + (eye.y - b.w) ** 2
+      if (score < best) { best = score; v.copy(b) }
+    }
+    return v
+  })
   /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
   // JS-unrolled across INLAND_WATER_MAX slots (zero TSL Loop node so mobile High stays at 0 WGSL loops, #445/#762)
   // and inlined at each call site (no Fn layout around renderGroup uniforms, keeping multi-material WGSL valid).
@@ -3502,7 +3526,33 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
+    material.aoNode = skipInNormalsPrePass(bakedAo, float(1))
     if (!banks || !biomeLava) {
+      if ((biomeAlpine || biomeGlacial) && !biomeLava) {
+        const snow = biomeGlacial ? float(1) : curZoneSnow ? max(base.snow, curZoneSnow.x) : base.snow
+        const clear = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+        const glaze = Fn(() => {
+          const h = select(frozenSea.greaterThan(0.5), p.y.sub(sea).abs(), float(10000)).toVar()
+          If(frozenBasin.z.greaterThan(0), () => {
+            const delta = p.xz.sub(frozenBasin.xy).toVar()
+            delta.subAssign(round(delta.mul(uInvWorldSize)).mul(uWorldSize))
+            const outside = length(delta).sub(frozenBasin.z).max(0)
+            h.assign(min(h, p.y.sub(frozenBasin.w).abs().add(outside)))
+          })
+          const reach = float(0.12).add(length(surfaceNormal.xz).mul(1.12)).add(mid.mul(0.16)).max(0.08)
+          return float(1).sub(smoothstep(0, reach, h)).mul(smoothstep(0.67, 0.92, surfaceNormal.y))
+            .mul(snow).mul(clear).mul(float(1).sub(smoothstep(160, 240, camDist))).toVar()
+        })().toVar()
+        material.colorNode = mix(vec3(material.colorNode as GroundNode), vec3(...SHORE_SNOW), glaze)
+        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(SHORE_ROUGHNESS), glaze)
+        // The heightfield bake sees the hollow under the lake. Packed snow
+        // at the level of the ice no longer sits at the bottom of that hollow.
+        material.aoNode = skipInNormalsPrePass(mix(bakedAo, float(1), glaze), float(1))
+        // The level ice and the last few centimetres of compressed snow
+        // reflect the same sky. Leave steep rock and the collision slope alone.
+        const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+        material.normalNode = mix(vec3(shadedNormal), up, glaze.mul(0.94)).normalize()
+      }
       material.emissiveNode = buildBaseEmissive()
       wrapPrePassOutputs()
       return
@@ -3550,7 +3600,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curKerbMarkerEmissive,
     curSpark,
     colorNode: material.colorNode,
+    aoNode: material.aoNode,
     normalNode: material.normalNode,
+    shadedNormal,
     roughnessNode: material.roughnessNode,
     emissiveNode: material.emissiveNode,
   })
@@ -3579,9 +3631,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
       material.colorNode = saved.colorNode
+      material.aoNode = saved.aoNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
-      shadedNormal = saved.normalNode
+      shadedNormal = saved.shadedNormal
       material.emissiveNode = saved.emissiveNode
     } else {
       const roadWeather = biomeAscent && biomeSnow
@@ -4196,7 +4249,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (!Number.isFinite(level)) return
       sea.value = level
     },
-    setInlandWater(bodies) {
+    setInlandWater(bodies, data) {
+      hasSea = !!data && !data.settings.dry && !isLandlocked(data.settings)
+      basins = []
+      if (data) {
+        const ice = Math.fround(alpineIceLine(data))
+        for (const b of [data.lava?.lake, ...(data.lava?.pools ?? [])]) {
+          if (b && Math.fround(b.surface) >= ice) basins.push(new THREE.Vector4(b.x, b.z, b.radius, b.surface))
+        }
+      }
       const n = Math.min(INLAND_WATER_MAX, bodies.length)
       for (let i = 0; i < INLAND_WATER_MAX; i++) {
         const b = bodies[i]
