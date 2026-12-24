@@ -21,11 +21,12 @@ cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
 C="$1" NAME="$2"; O="$HOME/mira-out/$NAME"; mkdir -p "$O"
 git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
 for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
-echo $$ >> "$HOME/started"; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
+echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
 SH
 for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
-G commit -q --allow-empty -m a; git clone -q "$N/mira" "$M/mira"; G commit -q --allow-empty -m b; C=$(G rev-parse HEAD); G update-ref refs/remotes/origin/feat/900 "$C"
+echo '{}' > "$N/mira/package-lock.json"; G add package-lock.json; G commit -q -m a; git clone -q "$N/mira" "$M/mira"; G commit -q --allow-empty -m b; C=$(G rev-parse HEAD); G update-ref refs/remotes/origin/feat/900 "$C"
+mkdir -p "$M/mira-nm/$(shasum -a 256 "$N/mira/package-lock.json" | cut -c1-16)"
 echo 'console.log("look 900")' > "$N/scripts/look.mjs"; echo 'open("/Volumes/x/y")' > "$N/scripts/far.mjs"
 Q() { HOME="$N" python3 -I "$NEW" "$@" 2>/dev/null | grep -v -i 'safe-chain\|npm install'; }
 Q add --here capture "$C" 901-stays -- 1 > /dev/null; Q add capture "$C" 902-cost -- 1 > /dev/null; Q add capture "$C" 903-far --with "$N/scripts/far.mjs" -- 1 > /dev/null; Q add run "$C" 904-run -- 1 > /dev/null
@@ -60,7 +61,7 @@ has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
 until_() { local n=0; until eval "$1" || [ $n -gt 100 ]; do sleep 0.3; n=$((n + 1)); done; }
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
 HOME="$N" python3 -I "$NEW" work --hours 0.05 --memory 40 > "$N/work.log" 2>&1 & W=$!
-HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
+HOME="$M" GITHUB_TOKEN=secret NEXUS_TOKEN=secret python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
 sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
 echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
 echo 41 > "$B/load"; echo 'AC Power' > "$B/power"; sleep 4; ls "$N/mira-queue/running" > "$N/running-load.txt"; Q list > "$N/list-load.txt"
@@ -73,6 +74,10 @@ echo 5 > "$B/cores"; until_ '[ "$(grep -c "cores are busy" "$N/work.log")" = 2 ]
 until_ '[ "$(has done "$T2")" = 1 ]'
 # A folder of that name is there already: the job has one of its own there, and that folder stays as it was.
 D=$(Q add capture "$C" 911-mine -- 1 | tail -1); until_ '[ "$(has done "$D")" = 1 ]'
+# A commit with a new lockfile: nothing is installed there, the job comes back. And a job that puts a link where its folder was.
+echo '{"new": 1}' > "$N/mira/package-lock.json"; G commit -q -a -m c; C2=$(G rev-parse HEAD); P=$(Q add --base capture "$C2" 913-packages -- 1 | tail -1); until_ 'grep -q "are not installed here" "$M/away.log"'
+Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, nothing sent" "$M/away.log"'
+echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")" = 11 ]'; echo 5 > "$B/cores"
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
@@ -85,10 +90,10 @@ L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost start
 until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
 Q drain; wait $W; Q wait "$A" > "$N/told.txt"; tar -tzf "$N/mira-queue/results/$A.tgz" > "$N/tgz.txt"
 echo "== the other Mac"; cat "$M/away.log"; echo "== the worker here"; cut -c1-150 "$N/work.log"; echo "== lists"; grep -hE '^(running|M5)' "$N"/list-*.txt; echo "== told"; cat "$N/told.txt"; echo "== checks"
-python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" "$K" "$S" <<'PY'
+python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" "$K" "$S" "$P" "$Y" <<'PY'
 import json, re, sys
 from pathlib import Path
-n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost, cut, late = sys.argv[3:]
+n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost, cut, late, packages, link = sys.argv[3:]
 read = lambda p: Path(p).read_text()
 done = {p.stem: json.loads(p.read_text()) for p in (n / 'mira-queue/done').glob('*.json')}
 name = {j['name']: j for j in done.values()}
@@ -114,8 +119,11 @@ checks = {
     'the lent job had its commit and its file': 'has the commit' in read(n / f'mira-queue/results/{a}.log') and read(n / 'mira-out/900-one/copy.txt').strip() == 'console.log("look 900")',
     'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/look.png' in read(n / 'tgz.txt'),
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
-    'nothing is left on the other Mac but the job it died in': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 1 for f in ('mira-lent', 'mira-out')),
+    'nothing is left on the other Mac but the job it died in and the one with the link': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 2 for f in ('mira-lent', 'mira-out')),
     'a result waits there while Nexus cannot be reached': read(n / 'cut.txt').strip() == '0' and done.get(cut, {}).get('host') == 'm5' and done[cut]['rc'] == 0,
+    'nothing is installed there: a commit with a new lockfile comes back': '913-packages' not in ''.join(re.findall(r'.* started, pid', away)) and 'host' not in done[packages] and done[packages]['rc'] == 0 and len(list((m / 'mira-nm').iterdir())) == 1,
+    'a job there sees no token of the account': 'PATH' in read(m / 'saw.txt') and 'NEXUS_QUEUE_JOB' in read(m / 'saw.txt') and 'TOKEN' not in read(m / 'saw.txt'),
+    'one that puts a link where its folder was comes back, and the place it points to is untouched': 'host' not in done[link] and done[link]['rc'] == 0 and read(m / 'keep/deep/file').strip() == 'safe',
     'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]
         and 'made here' in read(n / f'mira-queue/results/{late}.log') and 'has the commit' not in read(n / f'mira-queue/results/{late}.log') and read(n / 'mira-out/912-late/look.png') == 'a picture from here\n',
     'and leaves nothing behind': read(n / 'back.txt').strip() == '' and not list((n / 'mira-queue/back').glob('*')),

@@ -191,6 +191,10 @@ The M5 belongs to other work too:
 - A name is one plain folder: letters, digits, dots, dashes and underscores. `add` refuses anything else. On the M5
   the worker names a job's folders itself, by the time and a count, and those are all it ever deletes.
 - Whoever can add a job to this queue can run something on the owner's laptop. So only our own threads add to it.
+- A job there sees nine plain settings of the account, such as `PATH` and `HOME`, and no token. Its log goes to Nexus.
+- Nothing is installed there by a job. One whose commit has a new `package-lock.json` comes back and runs on Nexus until
+  somebody installs those packages on purpose, on the coordinator's word: on the M5,
+  `bash -c '. ~/mira-runner/nexus-lib.sh; make_tree <commit>; drop_tree'`.
 - Everything stays in the home folder. The M5 reaches Nexus by an SSH entry it already had.
 
 `list` says what the M5 is doing and how many of the waiting captures could go there. If it goes silent for ten
@@ -205,18 +209,19 @@ It says its PID in its first line. SIGTERM to that PID ends it and hands its job
 ten minutes, or hand the lost jobs back with `nexus-queue.py returned <id> again`, before you start it again. It is
 installed like the runner here, after a `git -C ~/mira fetch nexus:mira <commit>`. Held by `tests/away.sh`.
 
-**Which short runs go there.** One made only of typechecks, named tests and scripts in `tools/`, joined with `&&`, that
-asks for 900 s or less:
+**Which short runs go there.** One made only of typechecks and named tests under `tests/`, joined with `&&`, that asks
+for 900 s or less:
 
     add run <commit> <name> -- 'npx tsc --noEmit && npx vitest run tests/a.test.ts tests/ui/b.test.ts'
 
-Anything else stays on Nexus: `;`, `|`, `2>&1`, `$`, `*`, a variable in front, `--with`, `--here`, an absolute path, and
+Anything else stays on Nexus: a script in `tools/`, since some of them skip what is missing or read the remote's
+branches, which are old there, so a pass could mean nothing; `;`, `|`, `2>&1`, `$`, `*`, a variable in front, `--with`, `--here`, an absolute path, and
 a name or a command that speaks of time or cost. So write a check without a tail or a redirect. The log keeps
 everything, and `wait` prints its last 40 lines.
 
 A short run there has four test workers and the lowest priority, and macOS holds it to its own folders (the rules
-are in `nexus_short.py`): it cannot write anywhere else, read the rest of the home folder, reach another machine,
-signal somebody else's process or open a browser. After 300 s it is stopped. Only a pass counts: one that fails or
+are in `nexus_short.py`): it cannot write anywhere else, read the rest of the home folder, use the network or a server
+on that Mac, reach the keychain or the clipboard, signal somebody else's process or open a browser. After 300 s it is stopped. Only a pass counts: one that fails or
 takes too long there comes back to its place in the line and runs here. Its result says `made on the M5 and not on
 Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
 

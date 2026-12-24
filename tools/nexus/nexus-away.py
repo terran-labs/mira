@@ -22,7 +22,7 @@ here is in two folders named by this script and by nobody else (new_mark), and n
 script dies, Nexus takes its jobs back after ten minutes without a word. SIGTERM hands them back at once. `--most N`
 ends it after N jobs.
 """
-import fcntl, json, os, re, shlex, shutil, signal, subprocess, sys, time
+import fcntl, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
@@ -46,6 +46,8 @@ KINDS = {'runs': 'run', 'captures': 'capture'}
 LIMIT_S = {'capture': 2 * 3600, 'run': float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)}
 TIMING_S = 2 * 3600  # a timing run's mark that is older was forgotten
 PLACE, OUT = HOME / 'mira-lent', HOME / 'mira-out'
+# All that a job sees of this account's settings. A shell's environment can hold tokens, and a job's log goes to Nexus.
+PASSED_ON = ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'USER', 'LOGNAME', 'SHELL')
 PLAIN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._~-]{0,119}')
 MARK = re.compile(r'\d{4}-\d{6}-\d{1,6}')
 
@@ -84,12 +86,18 @@ def fits(take, live, seen):
     return [k for k in take if live < len(IDLE[KINDS[k]]) and seen >= IDLE[KINDS[k]][live]]
 
 
+mains = 0, False  # when it was last asked, and the answer
+
+
 def on_battery():
-    """False only when this Mac says that it runs on mains power."""
-    try:
-        return "'AC Power'" not in subprocess.run(['pmset', '-g', 'batt'], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return True
+    """False only when this Mac says that it runs on mains power. Asked every ten seconds at most."""
+    global mains
+    if time.time() - mains[0] > min(10, EMPTY_S):
+        try:
+            mains = time.time(), "'AC Power'" in subprocess.run(['pmset', '-g', 'batt'], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            mains = time.time(), False
+    return not mains[1]
 
 
 def load_now():
@@ -142,11 +150,15 @@ def prepare(job, mark):
             raise ValueError(f'{name!r} is not one plain name')
     parts = nexus_short.commands(job['args'][-1]) if job['type'] == 'run' else None
     if job['type'] == 'run' and (not parts or '--with' in job['args'] or '--server' in job['args']):
-        raise ValueError('it is not a typecheck, named tests or a tool of ours alone')
+        raise ValueError('it is not a typecheck or named tests alone')
     git = ['git', '-C', str(HOME / 'mira')]
     missing = [c for c in job['commits'] if subprocess.run([*git, 'cat-file', '-e', c + '^{commit}'], capture_output=True).returncode]
     if missing:
         subprocess.run([*git, 'fetch', '-q', f'{NEXUS}:mira', *missing], check=True, timeout=600, env={**os.environ, 'GIT_SSH_COMMAND': shlex.join(SSH)})
+    for c in job['commits']:  # the scripts here would install what is missing, unasked, with the network and outside any sandbox
+        lock = subprocess.run([*git, 'show', f'{c}:package-lock.json'], capture_output=True)
+        if lock.returncode or not (HOME / 'mira-nm' / hashlib.sha256(lock.stdout).hexdigest()[:16]).is_dir():
+            raise ValueError(f'the packages of {c[:9]} are not installed here')
     args = [job['args'][0], mark, *job['args'][2:]]
     if parts:
         args[-1] = nexus_short.held(parts, str(HOME.resolve()), str((folder / 'tmp').resolve()))
@@ -171,17 +183,17 @@ def clean(mark):
 
 
 def family(pid):
-    """This process and all below it now: {pid: (when it began, KiB, percent of one core)}. When it began tells it from a
-    later process that got the same number."""
+    """This process and all below it now: {pid: (when it began, KiB, percent of one core, its group)}. When it began
+    tells it from a later process that got the same number."""
     rows = {}
-    for line in subprocess.run(['ps', '-Ao', 'pid=,ppid=,rss=,pcpu=,lstart='], capture_output=True, text=True).stdout.splitlines():
-        p, parent, size, cpu, began = line.split(None, 4)
-        rows[int(p)] = int(parent), int(size), float(cpu.replace(',', '.')), began.strip()
+    for line in subprocess.run(['ps', '-Ao', 'pid=,ppid=,rss=,pcpu=,pgid=,lstart='], capture_output=True, text=True).stdout.splitlines():
+        p, parent, size, cpu, group, began = line.split(None, 5)
+        rows[int(p)] = int(parent), began.strip(), int(size), float(cpu.replace(',', '.')), int(group)
     found, new = {}, [pid]
     while new:
         p = new.pop()
         if p in rows and p not in found:
-            found[p] = rows[p][3], rows[p][1], rows[p][2]
+            found[p] = rows[p][1:]
             new += [c for c, r in rows.items() if r[0] == p]
     return found
 
@@ -191,12 +203,12 @@ class Job:
 
     def __init__(self, job, before):
         self.job, self.id, self.kind, self.mark = job, job['id'], job['type'], new_mark()
-        self.late, self.peak, self.used, self.low, self.seen, self.looked, self.wait, self.before = False, 0, 0, None, {}, 0, 0, before
+        self.late, self.peak, self.used, self.low, self.seen, self.groups, self.looked, self.wait, self.before = False, 0, 0, None, {}, {}, 0, 0, before
         try:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
             # The last one keeps playwright's install from deleting browsers in this account's shared cache: another project's may be there.
-            env = {**os.environ, 'NEXUS_QUEUE_JOB': self.id, **({'NEXUS_FAST': '1'} if self.kind == 'run' else {}), 'PLAYWRIGHT_SKIP_BROWSER_GC': '1'}
+            env = {**{k: os.environ[k] for k in PASSED_ON if k in os.environ}, 'NEXUS_QUEUE_JOB': self.id, **({'NEXUS_FAST': '1'} if self.kind == 'run' else {}), 'PLAYWRIGHT_SKIP_BROWSER_GC': '1'}
             low = ['nice', '-n', '10'] if self.kind == 'run' else []  # heavy.py adds ten more, and nineteen is the lowest there is
             with open(self.log, 'w') as out:
                 self.child = subprocess.Popen([*low, 'bash', str(HOME / f'mira-runner/nexus-{self.kind}.sh'), *args], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
@@ -215,30 +227,36 @@ class Job:
             return
         self.looked = time.time()
         now = family(self.child.pid)
-        self.seen.update({p: began for p, (began, _, _) in now.items()})
-        self.peak = max(self.peak, sum(size for _, size, _ in now.values()) // 1024)
-        self.used = max(self.used, sum(cpu for _, _, cpu in now.values()) / os.cpu_count())
+        self.seen.update({p: began for p, (began, *_) in now.items()})
+        self.groups.update({p: began for p, (began, _, _, group) in now.items() if p == group})
+        self.peak = max(self.peak, sum(size for _, size, _, _ in now.values()) // 1024)
+        self.used = max(self.used, sum(cpu for _, _, cpu, _ in now.values()) / os.cpu_count())
 
     def stop(self):
         """Ask it to end, by its own process group, and after 40 seconds make it."""
         self.looked = 0
         self.look()
-        try:
-            os.killpg(self.child.pid, signal.SIGTERM)
-            self.child.wait(timeout=40)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.child.pid, signal.SIGKILL)
-            self.child.wait()
-        except ProcessLookupError:
-            pass
+        for sign, patience in ((signal.SIGTERM, 40), (signal.SIGKILL, 10)):
+            try:
+                os.killpg(self.child.pid, sign)
+            except (ProcessLookupError, PermissionError):  # macOS says the second of a group that has ended and was not collected yet
+                pass
+            try:
+                self.child.wait(timeout=patience)
+                break
+            except subprocess.TimeoutExpired:
+                pass
         self.sweep()
 
     def sweep(self):
-        """End what the job left running. Only processes seen below it while it ran, by number and start time."""
-        table = subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,lstart='], capture_output=True, text=True).stdout.splitlines()
-        now = {int(p): began.strip() for p, began in (line.split(None, 1) for line in table)}
-        for p, began in self.seen.items():
-            if now.get(p) == began and p != self.child.pid:
+        """End what the job left running: the processes seen below it while it ran, by number and start time, and those
+        that nobody saw because they came and were left between two looks, by their group. A group is the job's when its
+        first process was, and nothing else on this Mac has that number since."""
+        table = subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,pgid=,lstart='], capture_output=True, text=True).stdout.splitlines()
+        now = {int(p): (int(group), began.strip()) for p, group, began in (line.split(None, 2) for line in table)}
+        for p, (group, began) in now.items():
+            first = self.groups.get(group)
+            if p != self.child.pid and (self.seen.get(p) == began or first and now.get(group, (0, first))[1] == first):
                 say(f'{self.id} left process {p} running: ended')
                 try:
                     os.kill(p, signal.SIGKILL)
@@ -264,7 +282,12 @@ class Job:
             return False
         self.wait = time.time() + RETRY_S
         if self.kind == 'capture' or self.word == '0':  # a run that did not pass runs again on Nexus, with a log from there
-            pictures, there = places(self.mark)[1], 'mira-queue/back/' + shlex.quote(f"{self.id}-{self.job['started']!r}")
+            try:
+                pictures = places(self.mark)[1]
+            except ValueError as e:  # the job put a link where its folder was: Nexus makes this one itself
+                say(f'{self.id} goes back, nothing sent: {e}')
+                return self.report('again')[0] in (0, NOT_YOURS)
+            there = 'mira-queue/back/' + shlex.quote(f"{self.id}-{self.job['started']!r}")
             tar = subprocess.run(['tar', '-C', str(pictures), '-cf', '-', '.'], capture_output=True)
             if on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0] or on_nexus(f'cat > {there}/log.txt', self.log.read_bytes(), 120)[0]:
                 return False
@@ -299,80 +322,85 @@ def main(host, take, hours, most):
     until = time.time() + hours * 3600
     say(f"{host} takes {' and '.join(take)} until {time.strftime('%H:%M', time.localtime(until))}{f', {most} at most' if most else ''}, pid {os.getpid()}")
     say(f"a capture from {IDLE['capture'][0]} percent idle, a run from {IDLE['run'][0]}, nothing above load {LOAD}, {REST_S:.0f} s of rest after a capture of more than {2 * USUAL_S:.0f} s")
-    while True:
-        for j in list(live):
-            j.look()
-            if j.child.poll() is None and time.time() - j.began > LIMIT_S[j.kind]:
-                j.late = True
-                j.stop()
-            if j.child.poll() is not None:
-                live.remove(j)
-                j.ended()
-                unsent.append(j)
-                if j.kind == 'capture' and j.took > 2 * USUAL_S:
-                    rest = time.time() + REST_S
-                    say(f"no capture before {time.strftime('%H:%M:%S', time.localtime(rest))}: the last one took more than twice the usual time")
-                if top is not None:  # it measured this job too, so the next one is decided on a fresh look
-                    top.kill()
-                    top.wait()
-                    top = None
-        unsent = [j for j in unsent if not j.send()]
-        ending = stopping or time.time() > until or most and count >= most or (PLACE / 'drain').exists()
-        if stopping:
-            for j in live:
+    try:
+        while True:
+            for j in list(live):
+                j.look()
+                if j.child.poll() is None and time.time() - j.began > LIMIT_S[j.kind]:
+                    j.late = True
+                    j.stop()
+                if j.child.poll() is not None:
+                    live.remove(j)
+                    j.ended()
+                    unsent.append(j)
+                    if j.kind == 'capture' and j.took > 2 * USUAL_S:
+                        rest = time.time() + REST_S
+                        say(f"no capture before {time.strftime('%H:%M:%S', time.localtime(rest))}: the last one took more than twice the usual time")
+                    if top is not None:  # it measured this job too, so the next one is decided on a fresh look
+                        top.kill()
+                        top.wait()
+                        top = None
+            unsent = [j for j in unsent if not j.send()]
+            ending = stopping or time.time() > until or most and count >= most or (PLACE / 'drain').exists()
+            if stopping:
+                break
+            if ending and not live and not unsent:
+                break
+            timing = (PLACE / 'timing').exists() and time.time() - (PLACE / 'timing').stat().st_mtime < TIMING_S
+            load = load_now()
+            why = ('it takes no more' if ending else 'nothing starts beside a timing run' if timing else 'nothing starts on battery power' if on_battery()
+                   else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else '')
+            able = [k for k in fits(take, len(live), 100) if k != 'captures' or time.time() > rest]
+            may = able and not why and time.time() > empty and not unsent
+            if why:
+                words = f'{len(live)} running, {why}'
+            elif not able and not live:
+                words = f"0 running, resting until {time.strftime('%H:%M', time.localtime(rest))} after a slow capture"
+            if top is None and (may or live):  # beside a running job too, to see what it leaves of this Mac
+                top, asked = look(), time.time()
+            elif top is not None and top.poll() is not None:
+                seen, top = idle(top), None
+                for j in live:
+                    if j.began <= asked:
+                        j.low = seen if j.low is None else min(j.low, seen)
+                if may:  # still, now that the look has ended
+                    fit = fits(able, len(live), seen)
+                    words = f'{len(live)} running, {seen:.0f} percent idle' + ('' if fit else f', the next one starts at {min(IDLE[KINDS[k]][len(live)] for k in able)}')
+                    if fit:
+                        for kind in fit:
+                            code, text = queue('lend', host, KINDS[kind])
+                            line = next((l for l in reversed(text.splitlines()) if l.startswith('{')), None)
+                            if line or code:
+                                break
+                        if line:
+                            job = json.loads(line)
+                            try:
+                                if job.get('type') != KINDS[kind]:
+                                    raise ValueError(f"a {job.get('type')} came instead of a {KINDS[kind]}")
+                                live.append(Job(job, f'{seen:.0f} percent idle and load {load:.0f}'))
+                                words, heard, count = f'{len(live)} running', '', count + 1
+                            except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
+                                say(f"{job['id']} goes back: {e}")
+                                queue('returned', job['id'], 'again', job['host'], repr(job['started']))
+                        else:
+                            empty = time.time() + EMPTY_S
+                            words += ', nothing to take' if not code else ''
+                            now = 'cannot reach Nexus' if code else 'nothing to take'
+                            if now != heard:  # said once, not every minute
+                                say(now)
+                            heard = now
+            time.sleep(min(2, EMPTY_S))
+            if words != sent or time.time() - told > 30:
+                queue('beat', host, words)
+                sent, told = words, time.time()  # also when it did not arrive: the next one is soon enough
+    finally:  # SIGTERM, or a fault in this script: no job stays here with nobody watching it
+        for j in live:
+            try:
                 j.stop()
                 j.report('again')
                 clean(j.mark)
-            break
-        if ending and not live and not unsent:
-            break
-        timing = (PLACE / 'timing').exists() and time.time() - (PLACE / 'timing').stat().st_mtime < TIMING_S
-        load = load_now()
-        why = ('it takes no more' if ending else 'nothing starts beside a timing run' if timing else 'nothing starts on battery power' if on_battery()
-               else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else '')
-        able = [k for k in fits(take, len(live), 100) if k != 'captures' or time.time() > rest]
-        may = able and not why and time.time() > empty and not unsent
-        if why:
-            words = f'{len(live)} running, {why}'
-        elif not able and not live:
-            words = f"0 running, resting until {time.strftime('%H:%M', time.localtime(rest))} after a slow capture"
-        if top is None and (may or live):  # beside a running job too, to see what it leaves of this Mac
-            top, asked = look(), time.time()
-        elif top is not None and top.poll() is not None:
-            seen, top = idle(top), None
-            for j in live:
-                if j.began <= asked:
-                    j.low = seen if j.low is None else min(j.low, seen)
-            if may:  # still, now that the look has ended
-                fit = fits(able, len(live), seen)
-                words = f'{len(live)} running, {seen:.0f} percent idle' + ('' if fit else f', the next one starts at {min(IDLE[KINDS[k]][len(live)] for k in able)}')
-                if fit:
-                    for kind in fit:
-                        code, text = queue('lend', host, KINDS[kind])
-                        line = next((l for l in reversed(text.splitlines()) if l.startswith('{')), None)
-                        if line or code:
-                            break
-                    if line:
-                        job = json.loads(line)
-                        try:
-                            if job.get('type') != KINDS[kind]:
-                                raise ValueError(f"a {job.get('type')} came instead of a {KINDS[kind]}")
-                            live.append(Job(job, f'{seen:.0f} percent idle and load {load:.0f}'))
-                            words, heard, count = f'{len(live)} running', '', count + 1
-                        except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
-                            say(f"{job['id']} goes back: {e}")
-                            queue('returned', job['id'], 'again', job['host'], repr(job['started']))
-                    else:
-                        empty = time.time() + EMPTY_S
-                        words += ', nothing to take' if not code else ''
-                        now = 'cannot reach Nexus' if code else 'nothing to take'
-                        if now != heard:  # said once, not every minute
-                            say(now)
-                        heard = now
-        time.sleep(min(2, EMPTY_S))
-        if words != sent or time.time() - told > 30:
-            queue('beat', host, words)
-            sent, told = words, time.time()  # also when it did not arrive: the next one is soon enough
+            except Exception as e:
+                say(f'{j.id}: {e!r}')
     (PLACE / 'drain').unlink(missing_ok=True)
     queue('beat', host, 'its worker has ended')
     say('ended')

@@ -13,7 +13,7 @@
         older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
         have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
         capture or a run on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here.
-        A run can go only when it is typechecks, named tests and scripts in tools/, joined with && and nothing else
+        A run can go only when it is typechecks and named tests, joined with && and nothing else
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
@@ -417,8 +417,8 @@ def texts_of(job):
 
 
 def may_be_lent(job, kind='capture'):
-    """Whether another Mac may do this job: a capture, or a short run made of typechecks, named tests and our own tools
-    alone, with nothing sent along that is in no commit (nexus_short.py). Nothing that measures time goes."""
+    """Whether another Mac may do this job: a capture, or a short run made of typechecks and named tests alone,
+    with nothing sent along that is in no commit (nexus_short.py). Nothing that measures time goes."""
     if job['type'] != kind or job.get('here') or not is_folder_name(job['args'][1]) or NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}"):
         return False
     if kind == 'run':
