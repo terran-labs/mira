@@ -244,11 +244,14 @@ describe('the room an animal is given', () => {
     showsIt(found.animal, spot)
   })
 
-  it('wants a bench under 12 degrees beside the animal, under 20 further out, and 25 only when there is no bench', () => {
+  it('wants a bench under 12 degrees beside the animal, then ground under 20 beside it, and 25 only when there is no bench', () => {
     const slope = (up: number): MeetGround => ({ ...open, upAt: () => up })
     const at = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
     expect(meetStartAt(at, slope(Math.cos(10 * Math.PI / 180)))!.by).toBe('near')
-    expect(meetStartAt(at, slope(Math.cos(16 * Math.PI / 180)))!.by).toBe('wide')
+    // Beside it still: a bank of 16 degrees is ground the wider search takes, and from 15 m off the animal is a speck.
+    const banked = meetStartAt(at, slope(Math.cos(16 * Math.PI / 180)))!
+    expect(banked.by).toBe('easy')
+    expect(banked.distance).toBeLessThanOrEqual(9)
     expect(meetStartAt(at, slope(Math.cos(23 * Math.PI / 180)))!.by).toBe('flattest')
     expect(meetStartAt(at, slope(Math.cos(30 * Math.PI / 180)))!.by).toBe('steepest')
     // A bank: the normal where the wheels stand may be level and the ground still fall away within the vehicle's length.
@@ -621,7 +624,7 @@ describe('in the worlds the table names', () => {
     expect(picture.at, say).toBeLessThanOrEqual(1 / 3)
     expect(picture.head, say).toBeLessThanOrEqual(.78 + 1e-6)
     expect(picture.foot, say).toBeGreaterThanOrEqual(.08 - 1e-6)
-    if (at.tall && spot.by === 'near') {
+    if (at.tall && (spot.by === 'near' || spot.by === 'easy')) {
       // A tenth, less the little further it may be put for a place to stand; or what its family's distance leaves of it.
       const [, to] = meetBand(at), least = at.tall / (2 * MEET_LENS * (MEET_CAMERA_BACK + to))
       expect(picture.share, say).toBeGreaterThanOrEqual(Math.min(MEET_SHARE / 1.4, least) - 1e-6)
@@ -640,9 +643,9 @@ describe('in the worlds the table names', () => {
     const [from, to] = meetBand(at)
     expect(d).toBeGreaterThanOrEqual(from - .01)
     expect(d).toBeLessThanOrEqual(MEET_FURTHEST + .01)
-    if (spot.by === 'near' || spot.by === 'wide') { expect(d).toBeLessThanOrEqual(60.01) }
-    if (spot.by === 'near') { expect(d).toBeLessThanOrEqual(to + .01) }
-    for (const other of at.herd ?? []) expect(wrapDistance(other.x, other.z, spot.x, spot.z, home.ground.size!), `${animal}: in among its herd`).toBeGreaterThanOrEqual(MEET_HERD - .01)
+    if (spot.by === 'near' || spot.by === 'easy' || spot.by === 'wide') { expect(d).toBeLessThanOrEqual(60.01) }
+    if (spot.by === 'near' || spot.by === 'easy') { expect(d).toBeLessThanOrEqual(to + .01) }
+    for (const other of at.herd ?? []) expect(wrapDistance(other.x, other.z, spot.x, spot.z, home.ground.size!), `${animal}: in among its herd`).toBeGreaterThanOrEqual(Math.min(MEET_HERD, from) - .01)
     const liquid = home.ground.liquidHeightAt(spot.x, spot.z), bed = home.ground.heightAt(spot.x, spot.z)
     // On the ground or on the water, never under either or inside anything.
     expect(spot.y).toBe(liquid > bed ? liquid : bed)
@@ -680,7 +683,8 @@ describe('in the worlds the table names', () => {
     expect(deer.length, 'Alpine worlds with deer').toBeGreaterThanOrEqual(1)
     console.info(`[meet test] deer planned on ${deer.length} Alpine worlds: ${deer.map(d => `${d.seed} (${d.homes.length} herds)`).join(', ')}`)
     const tell = (name: string, homes: Home[]) => {
-      const by: Record<string, number> = {}
+      const by: Record<string, number> = {}, why: Record<string, number> = {}
+      let least = Infinity
       for (const t of clocks) {
         // The first of its kind, then the next where the first lacks something: as the terrain asks (`meetRank`).
         let best: ReturnType<typeof sound> | undefined
@@ -695,8 +699,12 @@ describe('in the worlds the table names', () => {
         expect(best?.spot, `${name} at ${t}: no start`).toBeDefined()
         const key = meetRank(best!.spot) === 0 ? 'plain' : `${best!.spot!.by}${best!.spot!.seen ? '' : ', unseen'}${best!.spot!.open ? '' : ', a trunk before it'}`
         by[key] = (by[key] ?? 0) + 1
+        least = Math.min(least, best!.spot!.share ?? 0)
+        // What turned the nearer places down, where the start is not one of them.
+        const refused = meetRefused(best!.refused)
+        if (refused) why[refused.replace(/, \d+ of \d+ places/, '')] = (why[refused.replace(/, \d+ of \d+ places/, '')] ?? 0) + 1
       }
-      console.info(`[meet test] ${name}: first pictures ${JSON.stringify(by)} of ${clocks.length} moments`)
+      console.info(`[meet test] ${name}: first pictures ${JSON.stringify(by)} of ${clocks.length} moments; smallest ${(least * 100).toFixed(1)}% of the height; ${JSON.stringify(why)}`)
     }
     for (const { seed, homes } of deer) tell(`deer on Alpine ${seed}`, homes)
     for (const animal of ['polar-bear', 'yeti']) tell(animal, [found.get(animal)!])

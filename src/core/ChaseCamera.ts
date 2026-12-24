@@ -1105,9 +1105,15 @@ export class ChaseCamera implements System {
   /**
    * Snap the view to look along a heading (radians about +Y, 0 facing -Z, as a spawn heading),
    * whichever way the target has come to face: for a start chosen for what is in front of it (#1065).
+   * `tip` turns the view down by that many radians as well, which lifts the camera on its arm: for a
+   * start chosen to look down on something flat, such as an ice slab. It is the turn the pointer
+   * gives, no setting, and the view follows the vehicle again as soon as it is driven.
    */
-  snapAlong(heading: number): void {
-    if (Number.isFinite(heading)) this.snapBehind(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading))
+  snapAlong(heading: number, tip = 0): void {
+    if (!Number.isFinite(heading)) return
+    this.snapBehind(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading))
+    // Pitch is positive looking up: tipped down is negative.
+    if (Number.isFinite(tip) && tip > 0) this.pitch = this.shownPitch = this.lastAheadPitch = -Math.min(tip, Math.PI * 0.4)
   }
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */

@@ -167,8 +167,13 @@ export function swimWhereabouts(pose: { x: number; y: number; z: number; hx: num
   return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true, keep }
 }
 
-/** The three searches for a start, in the order they are tried. */
-export type MeetSearch = 'near' | 'wide' | 'flattest' | 'steepest'
+/**
+ * The searches for a start, in the order they are tried. `easy` is the places of `near` again, on
+ * the ground `wide` takes: a deer's bank has no bench under 12 degrees, and from the nearest one,
+ * 15 m off, the deer is a twentieth of the picture's height (the first run of the picture's test
+ * on real Alpine ground, 24 December 2026: every start on three worlds of four was a wide one).
+ */
+export type MeetSearch = 'near' | 'easy' | 'wide' | 'flattest' | 'steepest'
 
 /** A start beside an animal: a place, the height of the surface there, and a heading (radians about +Y, 0 faces -Z). */
 export interface MeetSpot {
@@ -542,12 +547,14 @@ export interface MeetFound {
  * than its family lets a vehicle come (`keep`). The nose is turned half way from the camera's line
  * toward the animal, 45 degrees at the most.
  *
- * Four searches, each wider than the last: those places on a bench, open ground no steeper than
- * 12 degrees with no lip beside it; then out to 60 m on one no steeper than 20; then, out to
+ * Five searches, each wider than the last: those places on a bench, open ground no steeper than
+ * 12 degrees with no lip beside it; the same places on ground no steeper than 20, so the animal
+ * is still beside the vehicle; then out to 60 m on such ground; then, out to
  * 130 m, the flattest ground under 25 degrees, lip or no lip, because a goat on a ridge has no bench
  * near it and the visit should still start on its mountain; and only when nothing within 130 m is
  * that gentle, the least steep footing a vehicle can be put on at all. Lava, water, the inside of
- * a rock or a tree and a place within 5 m of another of the herd are refused by all four. So is a
+ * a rock or a tree and a place within 5 m of another of the herd (or as near as the one asked for
+ * is met, where that is nearer) are refused by all five. So is a
  * place the whole animal cannot be seen from over the ground (`meetSees`), one that has it off the
  * top or the bottom of the picture, or one with no room behind it for the chase camera
  * (`meetCameraRoom`), unless no place of that slope has all three. A place with nothing solid
@@ -593,9 +600,11 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   const wide = WIDE.filter(radius => radius > to).flatMap(radius => ringsAt(radius, side)), far = FAR.flatMap(radius => ringsAt(radius, side))
   const all = [...near, ...wide, ...far]
   const look = (rings: readonly Ring[], by: MeetSearch, afloat: boolean, tally: MeetTally | undefined, inView = true) =>
-    search(at, from0, from, ground, rings, by, afloat, tally, side, aspect, by === 'near' ? want : undefined, inView)
+    search(at, from0, from, ground, rings, by, afloat, tally, side, aspect, by === 'near' || by === 'easy' ? want : undefined, inView)
   const spot = (onWater ? look(near, 'near', true, wanted) ?? look(wide, 'wide', true, wanted) : undefined)
     ?? look(near, 'near', false, onWater ? undefined : wanted)
+    // Beside it still, on the ground the wider search takes, before going further off for a bench.
+    ?? look(near, 'easy', false, onWater ? undefined : wanted)
     ?? look(wide, 'wide', false, onWater ? undefined : wanted)
     // Ground a vehicle holds on, in view of the animal or not, before any that it may roll from.
     ?? look(all, 'flattest', false, undefined)
@@ -611,7 +620,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
  */
 export function meetRank(spot: MeetSpot | undefined): number {
   if (!spot) return 99
-  return (spot.by === 'near' ? 0 : spot.by === 'wide' ? 4 : spot.by === 'flattest' ? 8 : 12) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1)
+  return (spot.by === 'near' ? 0 : spot.by === 'easy' ? 4 : spot.by === 'wide' ? 8 : spot.by === 'flattest' ? 12 : 16) + (spot.seen ? 0 : 2) + (spot.open ? 0 : 1)
 }
 
 /** The start alone: see `meetFind`. */
@@ -636,6 +645,8 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
   const footing = by === 'flattest' ? MEET_LEVEL : by === 'steepest' ? MEET_STAND : undefined, anyFooting = footing !== undefined
   const herd = animal.herd ?? [], first = rings[0], bench = by === 'near' ? MEET_BENCH : MEET_EASY
   const aside = Math.atan(side), across = .5 - side / (2 * MEET_LENS * aspect)
+  // As near to the others of its herd as to the one asked for, and no nearer than five metres where that one is met from further.
+  const crowd = Math.min(MEET_HERD, keep)
   // Where it comes from, from where it will be: the way it walks meanwhile.
   const wx = was ? (size ? wrapCoord(was.x - animal.x, size) : was.x - animal.x) : 0, wz = was ? (size ? wrapCoord(was.z - animal.z, size) : was.z - animal.z) : 0
   const walked = wx * wx + wz * wz
@@ -660,7 +671,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
       let crowded = false
       for (let i = 0; i < herd.length && !crowded; i++) {
         const dx = size ? wrapCoord(herd[i].x - x, size) : herd[i].x - x, dz = size ? wrapCoord(herd[i].z - z, size) : herd[i].z - z
-        crowded = dx * dx + dz * dz < MEET_HERD * MEET_HERD
+        crowded = dx * dx + dz * dz < crowd * crowd
       }
       if (crowded) { refuse(tally, 'another of its herd'); continue }
       // Not on its way either: it is not to walk through the vehicle, or up to its tail, before it is seen.

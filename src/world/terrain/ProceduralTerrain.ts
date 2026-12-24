@@ -2117,7 +2117,7 @@ export class ProceduralTerrain implements Terrain {
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
     const far = spot.by === 'near' ? undefined
-      : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
+      : `${spot.by === 'easy' ? 'no bench under 12 degrees beside it, so ground under 20' : spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
     const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
     const searched = far && sight ? `${far}; ${sight}` : far ?? sight

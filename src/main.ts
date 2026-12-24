@@ -120,7 +120,7 @@ async function main(): Promise<void> {
   // start was chosen for, with the animal left of the vehicle and large. The chase camera follows the way a
   // vehicle travels, so a buggy that slid a metre as it landed left the view side on and the deer
   // out of the picture. Once, within a few seconds, and never for a vehicle that is driven off.
-  let linkLook: { heading: number; waited: number; still: number } | undefined
+  let linkLook: { heading: number; tip: number; waited: number; still: number; seq: number; held: number } | undefined
   const arrivalStart = () => {
     const net = hostControls()
     const start = linkStart.take({
@@ -132,19 +132,26 @@ async function main(): Promise<void> {
       aspect: game.camera.aspect,
     })
     // The camera's line is the start's own when it has one: the nose is turned off it, toward the animal.
-    if (start) linkLook = { heading: start.look ?? start.heading, waited: 0, still: 0 }
+    if (start) linkLook = { heading: start.look ?? start.heading, tip: start.tip ?? 0, waited: 0, still: 0, seq: slot.current.teleportSeq, held: 0 }
     return start
   }
-  const LINK_LOOK_WITHIN = 8, LINK_LOOK_STILL = .4, LINK_LOOK_SPEED = .5
+  const LINK_LOOK_WITHIN = 8, LINK_LOOK_STILL = .4, LINK_LOOK_SPEED = .5, LINK_LOOK_HOLD = .3
   const turnLinkCamera = (dt: number) => {
     const look = linkLook
     if (!look || !Number.isFinite(dt)) return
     const v = slot.current.body.linvel()
     look.waited += dt
+    // From the moment the vehicle is put at the start, and for a third of a second: the camera's own
+    // snap at a placement goes behind the nose, and a link's start turns the nose off the camera's
+    // line. So the first picture is already the one the start was chosen for, and the snap at rest mends only a slide.
+    if (slot.current.teleportSeq !== look.seq && look.held < LINK_LOOK_HOLD) {
+      look.held += dt
+      camera.snapAlong(look.heading, look.tip)
+    }
     look.still = Math.hypot(v.x, v.y, v.z) < LINK_LOOK_SPEED ? look.still + dt : 0
     if (look.still >= LINK_LOOK_STILL) {
       linkLook = undefined
-      camera.snapAlong(look.heading)
+      camera.snapAlong(look.heading, look.tip)
       game.invalidatePostHistory()
     } else if (look.waited > LINK_LOOK_WITHIN) linkLook = undefined
   }
