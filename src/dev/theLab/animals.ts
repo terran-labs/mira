@@ -6,7 +6,10 @@
  * A new family gets its first entry in the change that adds it, or tests/labs/animals-1065.test.ts fails.
  */
 import type { CastMember } from '../../world/creatures/cast'
+import { MODE_FLAP, MODE_GLIDE, MODE_KITE, MODE_PERCH, MODE_ROLL, MODE_SOAR, MODE_STOOP, type FlightPath, type FlightPlan } from '../../world/creatures/flight/plan'
+import { flightPose, newFlightPose } from '../../world/creatures/flight/pose'
 import type { GlacialResidentsHandle } from '../../world/creatures/glacialFauna'
+import type { IceFaunaHandle } from '../../world/creatures/iceFauna'
 import type { CreaturePlan } from '../../world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../world/creatures/pose'
 import type { SeaFaunaHandle } from '../../world/creatures/seaFauna'
@@ -53,6 +56,37 @@ function swims(pod: PodPlan, sea: SwimSea, member: number): Life {
   }
 }
 
+/** The round of one bird: its circuit in a plan of `creatures/flight/plan.ts`. */
+function flies(path: FlightPath | undefined): Life {
+  if (!path) throw new Error('nobody flies here')
+  const pose = newFlightPose(), called: string[] = []
+  called[MODE_PERCH] = ''; called[MODE_FLAP] = 'Flying'; called[MODE_SOAR] = 'Circling'; called[MODE_GLIDE] = 'Gliding'
+  called[MODE_KITE] = 'Hanging on the wind'; called[MODE_STOOP] = 'Diving'; called[MODE_ROLL] = 'Rolling over'
+  return {
+    cycle: path.period,
+    at(t) {
+      flightPose(path, t, pose)
+      const afoot = pose.perched > .98
+      return { does: afoot ? 'Sitting' : pose.perched > 0 ? '' : called[path.knots[pose.knot].mode], x: pose.x, y: pose.y, z: pose.z, afoot }
+    },
+  }
+}
+
+type Wet = Record<string, 'under' | 'top'>
+/** Somebody the family itself can tell about: what it calls each thing they do, in the laboratory's words. `wet` is what is done in
+ * the water: `under` it, or at its `top`, where the stand keeps still and the animal comes up through it. */
+function told(family: IceFaunaHandle, run: (t: number) => void, who: string, cycle: number, names: Record<string, string>, wet: Wet = {}): Life {
+  return {
+    cycle,
+    at(t) {
+      run(t)
+      const one = family.animals().find(each => each.name === who)
+      if (!one) throw new Error(`nobody is called ${who}`)
+      return { does: names[one.act] ?? '', x: one.x, y: one.y, z: one.z, afoot: !wet[one.act], level: wet[one.act] === 'top' ? 0 : undefined }
+    },
+  }
+}
+
 const alpine = (cast: CastMember) => cast as WorldFaunaHandle
 const glacial = (cast: CastMember) => cast as GlacialResidentsHandle
 
@@ -84,6 +118,15 @@ const tropic = (id: string, name: string, body: string, pod: (cast: SeaFaunaHand
   life: cast => swims(pod(cast as SeaFaunaHandle), (cast as SeaFaunaHandle).plan().sea, member),
 })
 
+const bird = (id: string, name: string, body: string, circuit: number): Animal => ({
+  id, name, world: 'alpine', family: 'alpine-sky', body, lives: 'air',
+  life: cast => flies((cast as CastMember & { plan: FlightPlan }).plan.paths[circuit]),
+})
+const icy = (id: string, name: string, body: string, cycle: (family: IceFaunaHandle) => number, names: Record<string, string>, wet?: Wet, lives: Animal['lives'] = 'land'): Animal => ({
+  id, name, world: 'ice', family: 'glacial-ice', body, lives,
+  life: (cast, _ground, run) => told(cast as IceFaunaHandle, run, body, cycle(cast as IceFaunaHandle), names, wet),
+})
+
 export const ANIMALS: readonly Animal[] = [
   goat('goat-billy', 'Mountain goat, billy', 'Mountain goat billy', 3),
   goat('goat-nanny', 'Mountain goat, nanny', 'Mountain goat nanny', 0),
@@ -102,6 +145,16 @@ export const ANIMALS: readonly Animal[] = [
   bear('polar-bear-mother', 'Polar bear, mother', 'Polar bear mother', 0, 0),
   bear('polar-bear-cub', 'Polar bear, cub', 'Polar bear cub', 0, 1, { graze: 'Playing', look: 'Sitting' }),
   bear('polar-bear-small-cub', 'Polar bear, small cub', 'Small polar bear cub', 0, 2, { graze: 'Playing', look: 'Sitting' }),
+  icy('penguin', 'Penguin', 'Penguin 0.0', ice => ice.plan().files[0].period, { mill: 'Looking about', wait: 'Waiting', dither: 'Dithering', file: 'Walking', slide: 'Sliding' }),
+  icy('penguin-swimming', 'Penguin, crossing open water', 'Lead penguin 0.0', () => 450, { mill: 'Looking about', queue: 'Queueing', file: 'Walking', swim: 'Swimming', porpoise: 'Leaping' }, { swim: 'under', porpoise: 'top' }),
+  icy('weddell-seal', 'Weddell seal', 'Weddell seal 0', ice => ice.plan().seals[0].period, { lounge: 'Looking about', doze: 'Dozing', hitch: 'Hitching along', roll: 'Rolling over', scratch: 'Scratching', arch: 'Arching', yawn: 'Yawning' }),
+  icy('arctic-fox', 'Arctic fox', 'Arctic fox 0.0', ice => ice.plan().files[ice.plan().foxes[0].file].period, { rest: 'Resting', trail: 'Walking', trot: 'Trotting', listen: 'Listening', leap: 'Leaping', play: 'Playing', shake: 'Shaking' }),
+  icy('narwhal', 'Narwhal', 'Narwhal 0', () => 600, { travel: 'Swimming', breathe: 'Breathing', rest: 'Resting', tusk: 'Crossing tusks' }, { travel: 'under', breathe: 'top', rest: 'under', tusk: 'under' }, 'water'),
+  icy('narwhal-calf', 'Narwhal, calf', 'Narwhal 3', () => 600, { travel: 'Swimming', breathe: 'Breathing', rest: 'Resting', tusk: 'Crossing tusks' }, { travel: 'under', breathe: 'top', rest: 'under', tusk: 'under' }, 'water'),
+  bird('golden-eagle', 'Golden eagle', 'Golden eagle', 0),
+  bird('red-tailed-hawk', 'Red-tailed hawk', 'Red-tailed hawk', 2),
+  bird('peregrine', 'Peregrine', 'Peregrine', 3),
+  bird('raven', 'Raven', 'Raven', 4),
   tropic('spinner-dolphin', 'Spinner dolphin', 'Spinner dolphin 0', cast => cast.plan().dolphins, 0),
   tropic('green-turtle', 'Green sea turtle', 'Green sea turtle 0', cast => cast.plan().turtles[0], 0),
   small('cottontail', 'Cottontail', 'Cottontail', 0, 0),

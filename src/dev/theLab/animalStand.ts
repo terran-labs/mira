@@ -20,7 +20,10 @@ import { faunaShield } from '../../../shared/faunaParams'
 import { applyPlanet } from '../../world/planets'
 import { setDayClock } from '../../world/sky/dayCycle'
 import { generateTerrain, type TerrainData } from '../../world/terrain/generate'
+import { LeadKeeper } from '../../world/terrain/leadKeeper'
 import { HeightSampler } from '../../world/terrain/sampler'
+import { seaFrozen, setSeaLeads } from '../../world/terrain/seaIce'
+import { leadEdgeAt } from '../../world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../world/terrain/settings'
 import type { Choice, Model } from './types'
 
@@ -30,6 +33,8 @@ export interface Doing {
   x: number; y: number; z: number
   /** A height the stand keeps to, metres, for something that is about going up and down: a leap out of the sea. */
   level?: number
+  /** Whether its feet are on the ground, where that is not always so of what lives where it does: a bird on its perch, a penguin in the water. */
+  afoot?: boolean
 }
 /** An animal's round, read from the plan its family follows: how long until it repeats, and what it does when. */
 export interface Life { cycle: number; at(t: number): Doing }
@@ -45,11 +50,12 @@ export interface Animal {
   lives: 'land' | 'water' | 'air'
   /** Others that belong in the picture with it: whoever carries it. */
   beside?: readonly string[]
-  life(cast: CastMember, ground: Pick<HeightSampler, 'heightAt'>): Life
+  /** `run` brings the whole family to a moment of the room's clock, for one that says itself what its animals are doing. */
+  life(cast: CastMember, ground: Pick<HeightSampler, 'heightAt'>, run: (t: number) => void): Life
 }
 
 /** One thing it does, from when and for how long. */
-export interface Moment { name: string; at: number; lasts: number; level?: number }
+export interface Moment { name: string; at: number; lasts: number; level?: number; afoot?: boolean }
 
 export const SEED = 894493
 const EPOCH = 1_800_000_000
@@ -59,15 +65,19 @@ const SHOWN = 9, LEAD = 2
 const HEIGHTS = [1.2, 2.2, 4, 7, 11, 16, 24, 34, 48, 70, 100, 140, 190, 240, 320, 420]
 const LEVELS = ['near', 'middle', 'far'] as const
 
-const worlds = new Map<string, { data: TerrainData; sampler: HeightSampler }>()
+const worlds = new Map<string, { data: TerrainData; sampler: HeightSampler; leads: LeadKeeper }>()
 /** Make this planet the world in force, and its ground. The ground is kept: a second animal of the same world opens at once. */
 export function groundOf(world: string) {
   applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
   let ground = worlds.get(world)
   if (!ground) {
     const data = generateTerrain(SEED, currentTerrainSettings())
-    worlds.set(world, ground = { data, sampler: new HeightSampler(data) })
+    worlds.set(world, ground = { data, sampler: new HeightSampler(data), leads: new LeadKeeper() })
+    ground.leads.sync(data, 1, seaFrozen())
   }
+  // The cracks in a frozen sea, which some of its animals live in. ProceduralTerrain hands them over the same way.
+  const { plan, tops } = ground.leads
+  setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), null, plan)
   return ground
 }
 
@@ -86,7 +96,10 @@ export function mountFamily(id: string, world: string, phone: boolean) {
       data, sampler, game, liquidHeightAt: () => 0,
       grove: { waterAt: (x, z) => sampler.heightAt(x, z) < 0 ? 0 : NaN, grottos: [] },
     })
-    return { cast, scene, camera, sampler, data }
+    let clock = EPOCH, seconds = 0
+    /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
+    const run = (t: number, dt = 1) => { clock = t; seconds += dt; setDayClock(() => clock); cast.update(seconds) }
+    return { cast, scene, camera, sampler, data, run }
   } finally { profile.value = before }
 }
 
@@ -98,22 +111,23 @@ export function momentsOf(life: Life): Moment[] {
     if (run && (run.lasts = t - run.at) > (found.get(run.name)?.lasts ?? 1)) found.set(run.name, run)
   }
   for (let t = 0; t <= life.cycle; t += .5) {
-    const { does, level } = life.at(EPOCH + t)
+    const { does, level, afoot } = life.at(EPOCH + t)
     if (does === run?.name) continue
     close(t)
-    run = does ? { name: does, at: t, lasts: 0, level } : undefined
+    run = does ? { name: does, at: t, lasts: 0, level, afoot } : undefined
   }
   close(life.cycle)
   const first = [...found.values()].sort((a, b) => rank(a.name) - rank(b.name) || a.at - b.at)
   return first.map(each => ({ ...each, lasts: Math.min(SHOWN, each.lasts) }))
 }
-const ORDER = ['Looking about', 'Sitting', 'Walking', 'Swimming', 'Flying']
+const ORDER = ['Flying', 'Looking about', 'Sitting', 'Walking', 'Swimming']
 /** A thing it does, as an address spells it. */
 const slug = (name: string) => name.toLowerCase().replace(/ /g, '-')
 const rank = (name: string) => { const i = ORDER.indexOf(name); return i < 0 ? ORDER.length : i }
 
 interface Live {
   cast: CastMember
+  run(t: number, dt?: number): void
   scene: THREE.Group
   camera: THREE.PerspectiveCamera
   sampler: HeightSampler
@@ -134,7 +148,7 @@ function called(scene: THREE.Object3D, name: string): THREE.Object3D | undefined
 }
 
 function mount(animal: Animal, phone: boolean): Live {
-  const { cast, scene, camera, sampler } = mountFamily(animal.family, animal.world, phone)
+  const { cast, scene, camera, sampler, run } = mountFamily(animal.family, animal.world, phone)
   const bodies = [animal.body, ...animal.beside ?? []].map(name => {
     const node = called(scene, name)
     if (!node) { cast.dispose(); throw new Error(`${animal.family} has nobody called ${name}`) }
@@ -147,8 +161,8 @@ function mount(animal: Animal, phone: boolean): Live {
     const skin = node as THREE.SkinnedMesh
     drawn.push({ node, ours: node.name !== 'Wildlife warm-up' && within(skin.isSkinnedMesh ? skin.skeleton.bones[0] : node) })
   })
-  const life = animal.life(cast, sampler)
-  return { cast, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments: momentsOf(life) }
+  const life = animal.life(cast, sampler, run)
+  return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments: momentsOf(life) }
 }
 
 const place = new THREE.Vector3(), turn = new THREE.Quaternion(), facing = new THREE.Vector3(), corner = new THREE.Vector3()
@@ -202,17 +216,16 @@ export function standAnimal(animal: Animal): Model {
   const object = new THREE.Group(), spin = new THREE.Group(), shift = new THREE.Group()
   object.name = animal.name
   object.add(spin); spin.add(shift)
-  let live: Live, now = 0, seconds = 0, left = 0, height = HEIGHTS[0], fade = 0, bob = 0
+  let live: Live, now = 0, left = 0, height = HEIGHTS[0], fade = 0, bob = 0
   let level = 0, phone = false, night = false, chosen = '', showing = 0
   const land = animal.lives === 'land'
   let patch: Patch | undefined
-  setDayClock(() => EPOCH + now)
 
   const step = (dt: number) => {
-    now += dt; seconds += dt
+    now += dt
     // An animal looks for the ground under its mouth where it is in its own world, and the stand has moved that.
     live.scene.removeFromParent()
-    live.cast.update(seconds)
+    live.run(EPOCH + now, dt)
     shift.add(live.scene)
   }
   /**
@@ -241,8 +254,7 @@ export function standAnimal(animal: Animal): Model {
     const { x, y, z } = live.life.at(EPOCH + now)
     live.camera.position.set(x, y + HEIGHTS[0], z)
     live.camera.updateMatrixWorld()
-    // A step longer than play ever takes makes a family drop what it was doing and read the clock afresh.
-    step(1); watch(.05)
+    step(0); live.run(EPOCH + now); watch(.05)
     while (now < moment.at) { step(.05); watch(.05) }
     settleLevel()
     fade = 1
@@ -252,12 +264,13 @@ export function standAnimal(animal: Animal): Model {
     for (const { node, ours } of live.drawn) if (!ours) node.visible = false
     placeOf(live.root, live.scene, place, turn)
     facing.set(1, 0, 0).applyQuaternion(turn)
-    const ground = live.sampler.heightAt(place.x, place.z), moment = live.moments[showing]
-    const y = land ? Math.max(ground, floor(animal)) : moment.level ?? place.y
+    const moment = live.moments[showing], afoot = moment.afoot ?? land
+    const y = afoot ? Math.max(live.sampler.heightAt(place.x, place.z), floor(animal)) : moment.level ?? place.y
     // Facing whoever opens the page, a little to one side.
     spin.rotation.y = Math.PI + Math.atan2(facing.z, facing.x)
     shift.position.set(-place.x, -y, -place.z)
-    patch?.lay(place.x, y, place.z)
+    if (patch) patch.mesh.visible = afoot
+    if (afoot) patch?.lay(place.x, y, place.z)
   }
   const build = () => {
     live = mount(animal, phone)
@@ -281,7 +294,7 @@ export function standAnimal(animal: Animal): Model {
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3().setFromMatrixPosition(into), new THREE.Vector3(1, 1, 1))
   const radius = box.getSize(corner).length() * .5
   object.position.copy(box.getCenter(corner)).negate()
-  if (land) { patch = new Patch(1.5 * radius, (x, z) => Math.max(live.sampler.heightAt(x, z), floor(animal))); shift.add(patch.mesh); pose() }
+  if (live!.moments.some(moment => moment.afoot ?? land)) { patch = new Patch(1.5 * radius, (x, z) => Math.max(live.sampler.heightAt(x, z), floor(animal))); shift.add(patch.mesh); pose() }
 
   const choices = (): Choice[] => [
     { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...live.moments.map(({ name }) => ({ value: slug(name), label: name }))],

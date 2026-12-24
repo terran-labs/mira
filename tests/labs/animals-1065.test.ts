@@ -11,7 +11,7 @@ import { CAST } from '../../src/world/creatures/cast'
 
 /** The families still to come (#1065). It only gets shorter: a family added to the game goes in the list, not here. */
 const TO_COME = [
-  'alpine-sky', 'desert-sea', 'mire-sea', 'badlands-sea', 'glacial-ice', 'volcanic-cast', 'obsidian-cast', 'drylands-cast', 'mire-cast', 'alpine-big', 'ares-cast',
+  'desert-sea', 'mire-sea', 'badlands-sea', 'volcanic-cast', 'obsidian-cast', 'drylands-cast', 'mire-cast', 'alpine-big', 'ares-cast',
 ]
 
 it('has an entry for every family the game can mount', () => {
