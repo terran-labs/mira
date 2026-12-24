@@ -3,7 +3,8 @@ import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { prints } from './prints'
-import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, trimSockets, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, V, whiskers } from './skeleton'
+import { coatDetail } from './coat'
 import type { DrylandBuilder, FennecPose } from './types'
 
 export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
@@ -50,20 +51,23 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
     const line = smooth(p.x,18.5,20)*(1-smooth(p.x,21.3,22.7))*smooth(Math.abs(f),.64,.98)
     const stripe = .32*smooth(h,.81,.99)*(1-cheek)
     const tuft = mix(mix(dune,russet,stripe),milk,cream)
-    return mix(mix(tuft,russet,.68*line),dark,smooth(-p.x,35.5,40.6))
-  },{ sockets, fixedUp:[0,1,0], rings:11, nearRings:16, steps:2, grain,
-    shag:1.16,shagWidth:.57,shagDensity:.098 })
+    const spot = (1-smooth(Math.abs(p.x+18.4),.36,2.82))*smooth(h,.25,.93)
+    return mix(mix(tuft,russet,.68*line),dark,smooth(-p.x,35.5,40.6)+.74*spot)
+  },{ sockets, fixedUp:[0,1,0], rings:11, nearRings:15, steps:2, grain })
   legs.forEach((l,i) => paw(fur,back,l,sockets[i],l.fore ? 2.49 : 3.19,3.45,dune,milk,true))
   fur.over(fixed(frame,head))
   for (const s of sides) {
-    fur.loft([[17.8,17.1,s*3.33,.46],[16.2,17.6,s*4.84,1.18,.78],
-      [14.3,17.8,s*5.4,.93,.76],[12.3,17.3,s*5.99,.08]],milk,
-    { rings:7, steps:2, near:'only', grain,shag:1.36,shagDensity:.43,shagWidth:.5,direction:1 })
     fur.loft([[18.2,20.84,s*4.18,.13],[19,21.29,s*3.26,.32],
       [19.69,21.24,s*2.29,.08]],milk,{ rings:6, steps:2, near:'only', grain })
   }
   whiskers(fur,21.4,17.43,2,4.9)
-  fur.finish(false,trimSockets)
+  fur.finish(false,coatDetail(ctx,950,p => {
+    if (p.x < -38) return 2.8
+    if (p.x < -14) return 1.87
+    if (p.y<4 || p.x>17.98 || p.y>20.2) return 0
+    if (p.x>11 && Math.abs(p.z)>3.3) return 2.31
+    return p.y<7 ? .58 : p.y<16 ? 1.67 : .7
+  }))
   const muzzle = new Sculpt(ctx,head,'nose leather',true,fixed(frame,head))
   muzzle.loft([[8.1,-1.36,0,.53,.8],[8.9,-1.21,0,.92,1.37],[9.65,-1.28,0,.61,1.02],
     [9.85,-1.43,0,.17,.54]],dark,{ rings:9, steps:2, near:true })
@@ -94,16 +98,17 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
   return {
     nose, length:.68,
     pose(p) {
-      const c = p.curl, up = 1-c, sit = p.sit*up, dig = p.dig*up, jump = p.spring ?? 0
+      const c = smooth(p.curl,.28,1), rest = smooth(p.curl,0,.68), up = 1-c
+      const sit = p.sit*up, dig = p.dig*up, jump = p.spring ?? 0
       const pace = p.trot*up*(1-jump), beat = Math.sin(p.stride)
       const gather = p.gather ?? 0, push = p.push ?? 0, land = p.land ?? 0
       const tuck = jump*(1-push)*(1-land)
       const lift = .48*pace*beat*beat - 4.04*gather - 1.16*land
-      pelvis.position.set(-9.5-c+2.1*gather,14.4+lift-5.65*sit-6.94*c+.54*dig,0)
+      pelvis.position.set(-9.5-rest+2.1*gather,14.4+lift-5.65*sit-7.92*rest+.54*dig,0)
       pelvis.rotation.set(.025*pace*beat,0,.31*sit-.11*dig+.2*gather+.24*push-.21*land+.12*tuck)
-      chest.rotation.set(0,-.11*p.yaw*up-.13*c,.08*sit-.16*dig+.026*pace*beat-.36*tuck-.21*gather+.14*land)
-      look(-p.yaw*up-2.86*c,p.pitch*up-.49*dig+.07*c,-.45*p.yaw*up-1.44*c,
-        -.65*dig-.41*sit-.36*c+.03*beat*pace,.045*(p.earRight-p.earLeft)*up)
+      chest.rotation.set(0,-.11*p.yaw*up-.13*c,.08*sit-.21*dig+.026*pace*beat-.36*tuck-.21*gather+.14*land)
+      look(-p.yaw*up-2.86*c,p.pitch*up-.57*dig+.07*c,-.45*p.yaw*up-1.44*c,
+        -.8*dig-.41*sit-.36*c+.03*beat*pace,.045*(p.earRight-p.earLeft)*up)
       blink(p.blink)
       ears.forEach((ear,i) => {
         const s = sides[i], sound = i ? p.earRight : p.earLeft
@@ -115,11 +120,11 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
         const walk = p.strides ? 1 : pace
         const stroke = l.fore ? dig : 0
         const scoop = Math.max(0,l.side*Math.cos(p.stride))
-        l.plant(l.foot.x+walk*(ft.x-l.foot.x)+stroke*(3.65+4.7*l.side*beat)
-          +(l.fore ? 1.8 : 3.8)*sit+(l.fore ? -1.7 : 3.8)*c
+        l.plant(l.foot.x+walk*(ft.x-l.foot.x)+stroke*(4.45+6.24*l.side*beat)
+          +(l.fore ? 1.8 : 3.8)*sit+(l.fore ? 2.39 : -2.15)*rest
           +(l.fore ? 8*push-5*tuck+5*land : -8*push+4*tuck+7*land),
-          walk*ft.y+stroke*3.64*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
-          l.foot.z+walk*(ft.z-l.foot.z),-.32*stroke*scoop-(l.fore ? .92 : .54)*tuck-.32*push,ft.yaw)
+          walk*ft.y+stroke*5.19*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
+          l.foot.z+walk*(ft.z-l.foot.z)-l.side*1.46*rest,-.55*stroke*scoop-(l.fore ? .92 : .54)*tuck-.32*push,ft.yaw)
       }
       // In a curl, the last length turns towards the actual nose, so
       // settling the shoulders cannot leave daylight under the chin.

@@ -23,7 +23,7 @@ export function newFrame() {
     look: {
       yaw: 0, pitch: 0, blink: 0, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0,
       hop: 0, phase: 0, steer: 0, upright: 0, groom: 0, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
-      walk: 0, stand: 0, yip: 0, greet: 0,
+      walk: 0, stand: 0, yip: 0, greet: 0, tilt: 0,
       travel: 0, strides: 0, distance: 0, arc: 0, turn: 0, spring: 0, slopeX: 0, slopeZ: 0,
       gather: 0, push: 0, land: 0, flick: 0,
     } satisfies FennecPose & JerboaPose & OwlPose & PrairieDogPose,
@@ -91,10 +91,10 @@ function fox(site: DrylandPlan, t: number, awake: number, out: Frame) {
   if (awake && t>=21 && t<26) route(out,18,home,410*awake)
   if (awake && t>=28 && t<30) route(out,6,ease((t-28)/2),0,0,PI*awake)
   p.trot = awake*(interval(t,3,7,.46)+interval(t,21,26,.7))
-  p.dig = awake*interval(t,9,13,.7)
+  p.dig = awake*(interval(t,9,10.81,.32)+interval(t,11.46,13,.32))
   p.sit = awake*(interval(t,.1,2.9,.7)+interval(t,13.5,18,.9))
   p.curl = 1-awake
-  p.stride = TAU*(12*run+spring+18*home+9*ease((t-9)/4))
+  p.stride = TAU*(12*run+spring+18*home+6*ease((t-9)/1.81)+5*ease((t-11.46)/1.54))
   p.pitch = awake*(.18*p.sit + .29*Math.sin(TAU*spring) - .08*p.dig)
 }
 
@@ -138,6 +138,7 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
   p.stride = 7*TAU*together
   p.greet = interval(t,9.25,13.75,.75)
   p.pitch = -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
+  p.tilt = d*.18*interval(t,9.61,13.39,.57)
   const start = d<0 ? 23.28 : 24.07
   p.yip = interval(t,start,start+.88,.44)
 }

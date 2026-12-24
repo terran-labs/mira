@@ -80,12 +80,12 @@ export function limbSkin(back: Hold, l: Leg, width: number) {
 }
 
 export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: number,
-  reach: number, coat: T.Color, pad: T.Color, fine = false) {
+  reach: number, coat: T.Color, pad: T.Color, fine = false, thickness = 1) {
   const { pivot, knee, foot, ankle, side } = l
   const z = foot.z, x = foot.x, y = foot.y, h = ankle*.48
   const first = pivot.clone().lerp(knee,.57)
   const wrist = knee.clone().lerp(V(x,y+ankle,z),fine ? .47 : .68)
-  const wristRadius = h*(fine ? .72 : 1)
+  const wristRadius = h*(fine ? .72 : thickness)
   // Each foot ends in a single flattened pad. Its centre moves forwards
   // as the section broadens, leaving the heel behind the wrist.
   body.over(limbSkin(back,l,width)).limb(hole,[
@@ -99,8 +99,7 @@ export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: numbe
     [x+reach*.34,y+h*.16,z,reach*.57,h*1.23],
     [x+reach*.34,y,z,reach*.4,h*.88],
   ], (p,_,f) => mix(coat,pad,smooth(knee.y-p.y,-width,width*1.1)+.26*smooth(-f*side,0,1)),
-  { rings:9, nearRings:fine ? 10 : 12, steps:2, fixedUp:[1,0,0], grain,
-    shag:fine ? .57 : 0, shagWidth:.52, shagDensity:.045 })
+  { rings:9, nearRings:fine ? 10 : 12, steps:2, fixedUp:[1,0,0], grain })
 }
 
 /** Hold the face in the animal frame even while the back and neck bend. */
@@ -127,7 +126,7 @@ export function eyes(ctx: Coat, frame: T.Group, head: T.Group, x: number, y: num
     const face = owl ? 1 : .61, flank = owl ? 0 : .792
     glass.loft(profile.map(([d,r]) => [d*radius*face,0,s*(z+d*radius*flank),r*radius]),
       (_,h,__,u) => mix(dark,iris,smooth(u,.19,.41)*(1-smooth(u,.67,.82))*(.87-.12*h)),
-      { rings:10, nearRings:14, steps:2, fixedUp:[0,1,0] })
+      { rings:10, nearRings:12, steps:2, fixedUp:[0,1,0] })
     glass.oval([radius*(.37*face+.19*flank),.31*radius,s*(z+radius*(.37*flank-.19*face))],
       [radius*.12,radius*.138,radius*.13],0xfff7e5,0,6,'only')
   }

@@ -1,7 +1,9 @@
+import * as T from 'three/webgpu'
+import { coatDetail } from './coat'
 import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
-import { dark, eyes, grain, leg, limbSkin, milk, neckMotion, skeleton, socket, trimSockets, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, limbSkin, milk, neckMotion, skeleton, socket, V, whiskers } from './skeleton'
 import type { DrylandBuilder, JerboaPose } from './types'
 
 export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
@@ -30,7 +32,7 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
     [1.98,8.06,0,2.98,2.46],[2.61,8.98,0,2.58,2.65],[3.52,9.22,0,2.48,2.73],
     [4.45,9.16,0,2.15,2.32],[5.32,8.91,0,1.61,1.91],[6.09,8.73,0,1.07,1.29],[6.72,8.76,0,.34,.49]],
   (p,h) => mix(buff,milk,smooth(-h+.14*smooth(p.x,1,4),-.13,.36)),
-  { sockets,rings:11,nearRings:20,steps:2,fixedUp:[0,1,0],grain:.053 })
+  { sockets,rings:11,nearRings:17,steps:2,fixedUp:[0,1,0],grain:.053 })
   for (const [i,l] of heels.entries()) {
     const { knee:k,foot,side:s } = l
     const x = foot.x, z = foot.z
@@ -39,13 +41,16 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
     coat.over(limbSkin(back,l,1.41)).limb(sockets[i],[
       [.28,4.04,z,1.46,1.17],[k.x,k.y+.39,z,1.23,.96],[k.x,k.y,z,.88,.68],
       [k.x*.37+x*.63,k.y*.37+.67,z,.48,.4],[x,1.08,z,.38,.33],
-      [x+1.34,.66,z,1.84,.32],[x+2.85,.49,z,3.26,.51],[x+3.49,.21,z,2.8,.53],
-      [x+4.56,.03,z,1.76,.44]],
+      [x+1.34,.66,z,1.84,.32],[x+3.27,.49,z,3.73,.51],[x+4.1,.21,z,3.17,.58],
+      [x+5.09,.03,z,2.01,.49]],
     (p,_,f) => mix(buff,milk,smooth(4-p.y,.26,2.1)+.38*smooth(-s*f,.3,.98)),
     { rings:9,nearRings:12,steps:2,grain:.053,fixedUp:[1,0,0] })
     coat.over(fixed(frame,l.paw))
-    for (const j of [-1,0,1]) coat.loft([[x+4.94,.35,z+.24*j,.22],[x+5.96,.26,z+.46*j,.21],
-      [x+6.68-.28*Math.abs(j),.19,z+.56*j,.1]],pink,{ rings:6,steps:2,near:'only',grain })
+    for (const j of [-1,0,1]) coat.loft([[x+5.43,.35,z+.24*j,.22],[x+6.63,.26,z+.46*j,.21],
+      [x+7.35-.28*Math.abs(j),.19,z+.56*j,.1]],pink,{ rings:6,steps:1,near:'only',grain })
+    // The stiff pale fringe spreads the landing over loose sand.
+    for (let j=-3;j<=3;j++) coat.loft([[x+5.86,.21,z+.13*j,.116],
+      [x+7.12-.043*j*j,.025,z+.23*j,.051]],milk,{ rings:4,steps:1,near:'only',grain })
   }
   for (const [i,l] of hands.entries()) {
     const { knee:k,foot,side:s } = l
@@ -70,7 +75,7 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
       [5.02,10.45,s*1.27,.1]],milk,{ rings:7,steps:2,near:'only',grain })
   }
   coat.oval([6.57,8.78,0],[.39,.32,.47],0x79443c,0,8,true)
-  coat.finish(false,trimSockets)
+  coat.finish(false,coatDetail(ctx,408,p => p.y<3.3 || p.x>3.63 ? 0 : p.x < -.6 ? .61 : .36))
   const blink = eyes(ctx,frame,head,1.37,.43,1.94,.97,color(0x503434))
   const ears = sides.map(s => {
     const ear = joint(head,'ear',-.9,1.36,s*1.21)
@@ -102,7 +107,7 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
   p => mix(mix(buff,milk,smooth(-p.x,5,15)),dark,smooth(-p.x,16.58,17.76)*(1-smooth(-p.x,19.65,20.48))),
   { rings:9,nearRings:12,steps:2,grain:.053,direction:1 })
   brush.finish()
-  const cheek = V()
+  const cheek = V(), rub = V(), face = new T.Quaternion()
   return {
     nose,length:.29,
     pose(p) {
@@ -120,11 +125,16 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
       for (const l of heels) {
         l.plant(l.foot.x+2.6*air-1.34*kick,9.1*air+1.35*kick*kick,l.foot.z,-.29*air-.15*kick)
       }
+      placeOf(head,frame,cheek,face)
       for (const l of hands) {
-        const wave = wash*Math.sin(p.phase+l.side*.56)
-        placeOf(head,frame,cheek)
-        l.plant(cheek.x+1.24+.53*wash-.72*air,cheek.y-4.15+2.86*wash+.56*wave+.82*air,
-          cheek.z+l.side*(1.36+.51*wash),.38*wash+.2*wave,0,.18*wash,.7*wash)
+        const phase = p.phase+l.side*.76
+        // Trace an oval from under the chin to the outside of the
+        // whisker pad. The paws follow the turned face, one after the other.
+        rub.set(1.91+.75*Math.cos(phase),-1.89+1.3*Math.sin(phase),
+          l.side*(1.64+.43*Math.sin(phase))).applyQuaternion(face)
+        const x = 1.24-.72*air, y = -4.15+.82*air
+        l.plant(cheek.x+x+(rub.x-x)*wash,cheek.y+y+(rub.y-y)*wash,
+          cheek.z+l.side*1.36+(rub.z-l.side*1.36)*wash,.57*wash+.4*wash*Math.sin(phase),0,.36*wash,.86*wash)
       }
       // Counter the rotation of the pelvis. The flag arrives after the
       // feet have changed course, even on a pose sampled out of order.

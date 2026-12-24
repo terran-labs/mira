@@ -18,14 +18,14 @@ export interface Route {
   turn?: number
   slopeX?: number
   slopeZ?: number
+}
+
+export interface FennecPose extends Gaze, Route {
   spring?: number
   gather?: number
   push?: number
   land?: number
   flick?: number
-}
-
-export interface FennecPose extends Gaze, Route {
   stride: number
   trot: number
   sit: number
@@ -57,6 +57,7 @@ export interface PrairieDogPose extends Gaze, Route {
   stand: number
   yip: number
   greet: number
+  tilt?: number
 }
 
 export interface DrylandModel<P> {
