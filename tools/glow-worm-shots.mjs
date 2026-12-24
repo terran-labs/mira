@@ -107,7 +107,10 @@ try {
         s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
         s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('weather.storminess', 0)
         s.params.set('sun.timeOfDay', HOUR)
-        s.params.set('light.headlights', false)
+        // Lamps go out by their brightness. Never by light.headlights: the level owns that, and
+        // turning it on where the level has it off rebuilds every lit material (issue 1068).
+        window.__lamps = s.params.get('light.headlightBrightness').value
+        s.params.set('light.headlightBrightness', 0)
         const canvas = document.querySelector('canvas')
         for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
       }, HOUR)
@@ -158,7 +161,7 @@ try {
         const wanted = look === 0 ? [names[0], names[3]] : names
         if (wanted.every((p) => existsSync(p))) continue
         await stage(page, `look ${look}`)
-        await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlights', false) }, look)
+        await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlightBrightness', 0) }, look)
         await pose(page, errors, eye, aim ?? stand(site, site.mid, site.height * 0.62), null, heading)
         let colony = null
         if (look > 0) {
@@ -204,11 +207,11 @@ try {
         if (look > 0 && !existsSync(names[2])) {
           // Lamps: the buggy in the door with its headlamps on, and time for the roof to answer.
           await stage(page, `look ${look} lamps`)
-          await page.evaluate(() => window.mira.params.set('light.headlights', true))
+          await page.evaluate(() => window.mira.params.set('light.headlightBrightness', window.__lamps))
           await pose(page, errors, eye, aim, stand(site, site.door, 0), heading)
           await ticks(page, 720)
           await page.screenshot({ path: names[2] }); row.shots.push(names[2])
-          await page.evaluate(() => window.mira.params.set('light.headlights', false))
+          await page.evaluate(() => window.mira.params.set('light.headlightBrightness', 0))
           await pose(page, errors, eye, aim, site.park, heading)
           await ticks(page, 600)
         }

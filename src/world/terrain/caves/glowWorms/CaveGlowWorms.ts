@@ -22,6 +22,7 @@ import { defineParam } from '../../../../../shared/params'
 import { wrapDelta } from '../../../../../shared/wrap'
 import { retire } from '../../../../core/retire'
 import type { System } from '../../../../core/Game'
+import { headlightCones } from '../../../../vehicles/effects/cones'
 import { headlightBrightness, headlightsEnabled } from '../../../../vehicles/effects/headlights'
 import { markStaticCurveTree } from '../../../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
@@ -410,7 +411,8 @@ export class CaveGlowWorms implements System {
     const moved = Number.isFinite(this.lastCam.x) && step > 0 ? this.lastCam.distanceTo(cam) / step : 0
     this.lastCam.copy(cam)
     // Deep in a cave the lamps are on at any hour (art guide, #715), unless the player has none.
-    const lamps = headlightsEnabled.value && headlightBrightness.value > 0 ? 1 : 0
+    // Below a phone's Cinematic they are beams with no spot lights (headlights.ts), and still lamps.
+    const lamps = (headlightsEnabled.value || headlightCones.value > 0) && headlightBrightness.value > 0 ? 1 : 0
     // A jump (a teleport, a camera cut) is not an engine.
     const noise = moved > 120 ? 0 : Math.min(1, moved / 14)
     const rate = noise > this.level ? 1 / DIM_SECONDS : 1 / RETURN_SECONDS
