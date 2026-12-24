@@ -219,7 +219,11 @@ export interface Terrain {
    * once the new heights and collider exist. Use it to re-seat vehicles. Returns unsubscribe.
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
-  onRegenerate?(listener: () => void): () => void
+  /**
+   * `picture`: the listener only draws a picture of the ground (a fog or weather map). A stroke of a
+   * build brush tells it a few frames later than the rest, on a frame of its own (#542).
+   */
+  onRegenerate?(listener: () => void, picture?: boolean): () => void
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
   setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void

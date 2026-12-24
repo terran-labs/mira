@@ -61,7 +61,7 @@ const SYSTEMS: Record<string, Make> = {
   bases: (s, w, g) => new SpaceBaseSystem(s, w, g, camera),
   cliffs: (s, w, g) => new TerrainOutcroppings(s, w, g, camera, DEFAULT_OUTCROP_RECIPES),
   rocks: (s, w, g) => new MarsRocks(s, w, g, camera),
-  'lake floor': (s, w, g) => new LakeFloorScenery(s, w, g, camera),
+  'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => floor.rebuild(undefined, changed), dispose: () => floor.dispose() } },
   water: (s, w, g) => new Volcanics(s, g, () => 1, () => 1, camera, undefined, w),
 }
 

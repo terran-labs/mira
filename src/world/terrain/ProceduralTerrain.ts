@@ -271,6 +271,8 @@ export class ProceduralTerrain implements Terrain {
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
+  /** Told after a reshape has settled, one a frame: see Terrain.onRegenerate. */
+  private readonly pictures = new Set<() => void>()
   private readonly unsubscribe: () => void
   private pending = false
   private readonly lodSystem: System
@@ -1351,6 +1353,7 @@ export class ProceduralTerrain implements Terrain {
     const listenersStart = longFrames.start()
     try {
       for (const l of this.listeners) l()
+      if (!reshaping) for (const l of this.pictures) l()
     } finally {
       this.before = null
       longFrames.end('terrain.rebuild.listeners', listenersStart)
@@ -1484,6 +1487,7 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora = undefined; yield
     this.refreshFauna(changed); yield
     this.marsPebbles.rebuild()
+    if (this.byReshape) for (const l of this.pictures) { yield; l() }
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {
@@ -2558,9 +2562,10 @@ export class ProceduralTerrain implements Terrain {
   setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
   moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }
 
-  onRegenerate(listener: () => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+  onRegenerate(listener: () => void, picture = false): () => void {
+    const told = picture ? this.pictures : this.listeners
+    told.add(listener)
+    return () => told.delete(listener)
   }
 
   dispose(): void {
@@ -2602,6 +2607,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()
+    this.pictures.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
     this.clip?.look.dispose()
