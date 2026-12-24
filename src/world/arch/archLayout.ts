@@ -33,6 +33,7 @@
  * it is used, so a last-bit difference in `sin` cannot change which candidate wins.
  */
 import { wrapCoord } from '../../../shared/wrap'
+import type { ArchPrimitive } from '../architecture/grammar'
 import { districtFootprintClear } from '../architecture/siteFootprint'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData } from '../terrain/generate'
@@ -96,8 +97,13 @@ const TURNS: readonly (readonly [number, number])[] = [[1, 0], [0.96, 0.28], [0.
  * behind a new arrival costs, half of it at a right angle.
  */
 const UNSEEN_COST = 30, BEHIND_COST = 12
-/** How much of the ring is counted on to show over the ground, metres of about 28 from deck to crown, and how much of that is plain sight. */
-const CROWN = 28, CROWN_PLAIN = 15
+/** How much of the ring is counted on to show over the ground, metres of about 28 from deck to crown, and how much of that is plain sight: enough that the
+ * middle of the opening shows, not the crown alone. */
+const CROWN = 28, CROWN_PLAIN = 20
+/** Where across the ring, metres from its centre line, the sight lines from the landing end. */
+const SIGHT_ACROSS = [-9, 0, 9]
+/** A building's railing over its deck, metres. */
+const RAILING = 1
 /** What a turn costs a site, in points for each unit of its sine: square on unless the view gains. */
 const TURN_COST = 12
 /**
@@ -158,6 +164,8 @@ export interface ArchGround {
   liquidAt(x: number, z: number): number
   /** Metres from (x, z) to the nearest edge of anything built or carved within the search's reach; negative inside one. */
   structureClearance(x: number, z: number): number
+  /** The top of the building at (x, z), world metres, or -Infinity where none stands that hides what is behind it. */
+  buildingTopAt(x: number, z: number): number
   /** Metres from (x, z) to the nearest road centreline (may be capped). */
   roadDistance(x: number, z: number): number
   /** Trees and other standing things near the landing as x, z pairs, for scoring only. */
@@ -184,7 +192,8 @@ export interface ArchSiteSearch {
   readonly site: ArchSite
   /** 0 strict dry site, 1 dry with a shorter or rougher approach, 2 in the shallows, 3 the least bad place. */
   readonly pass: 0 | 1 | 2 | 3
-  /** Metres of the monolith in sight from the landing over the ground between and the planet's curve, of the CROWN counted on. Buildings and trees are not counted. */
+  /** Metres of the monolith in sight from the landing over the ground between and the planet's curve, and over the space base's
+   * buildings, of the CROWN counted on: the mean of three sight lines across the ring. Trees are not counted. */
   readonly shows: number
   /** The radius the site keeps clear round its plinth, terraces included, metres. */
   readonly footprintRadius: number
@@ -224,21 +233,55 @@ const BASE_CELL = 8, BASE_REACH = 96
 const CLEARANCE_SLACK = BASE_CELL * Math.SQRT2 + 0.5
 
 /**
- * Metres from a place to the nearest thing a base really has there: its streets, decks, rooms and
- * towers. A large district is mostly open land; as one disc it covered 335 m round Desert's centre.
- * Never more than the truth: a cell's whole diagonal is taken off.
+ * How high a part of a base stands over its footprint, in the plan's own heights: its surface's own
+ * height where that is given (`NaN`), or `null` for what lies flat or is seen through.
  */
-function baseClearance(base: SpaceBasePlacement, plan: NonNullable<SpaceBasePlacement['plan']>, size: number): (x: number, z: number) => number {
+function partTop(p: ArchPrimitive): number | null {
+  switch (p.kind) {
+    case 'avenue': case 'oasis-pool': case 'arch': case 'ogee-arch': return null
+    case 'ramp': case 'overpass': case 'skybridge': case 'deck': return NaN
+    case 'plinth': return p.y
+    case 'dome': return p.y + p.radius
+    case 'onion-dome': return p.y + p.drumHeight + p.domeHeight
+    case 'room': return p.y + p.ceilingHeight + p.wallThickness
+    case 'spire': case 'minaret': return p.y + p.height
+    case 'girih-rosette': return p.orientation === 'vertical' ? p.y + p.radius : null
+  }
+}
+
+/** What a base has built, near a place. */
+interface BaseGround {
+  /**
+   * Metres from a place to the nearest thing the base really has there: its streets, decks, rooms and
+   * towers. A large district is mostly open land; as one disc it covered 335 m round Desert's centre.
+   * Never more than the truth: a cell's whole diagonal is taken off.
+   */
+  clearance(x: number, z: number): number
+  /** The top of what stands there, world metres, or -Infinity. */
+  topAt(x: number, z: number): number
+}
+
+function baseGround(base: SpaceBasePlacement, plan: NonNullable<SpaceBasePlacement['plan']>, size: number): BaseGround {
   const half = Math.ceil((base.footprintRadius + BASE_REACH) / BASE_CELL), side = half * 2 + 1
   const reach = BASE_REACH / BASE_CELL
-  const near = new Float32Array(side * side).fill(BASE_REACH)
+  const near = new Float32Array(side * side).fill(BASE_REACH), tops = new Float32Array(side * side).fill(-Infinity)
   const taken: number[] = []
   // Everything here is in the plan's own coordinates.
-  districtFootprintClear(plan, 0, (x, z) => {
-    const ix = half + Math.round(x / BASE_CELL), iz = half + Math.round(z / BASE_CELL)
-    if (ix >= 0 && iz >= 0 && ix < side && iz < side && near[iz * side + ix] !== 0) { near[iz * side + ix] = 0; taken.push(ix, iz) }
-    return true
-  })
+  for (const part of plan.primitives) {
+    const partHeight = partTop(part)
+    districtFootprintClear({ ...plan, primitives: [part] }, 0, (x, z, y) => {
+      const ix = half + Math.round(x / BASE_CELL), iz = half + Math.round(z / BASE_CELL)
+      if (!(ix >= 0 && iz >= 0 && ix < side && iz < side)) return true
+      const at = iz * side + ix
+      if (near[at] !== 0) { near[at] = 0; taken.push(ix, iz) }
+      if (partHeight !== null) {
+        // To a sixteenth of a metre, so the last bits of an engine's sines decide nothing.
+        const top = Math.round((base.y + (Number.isNaN(partHeight) ? (y ?? 0) + RAILING : partHeight)) * 16) / 16
+        if (top > tops[at]) tops[at] = top
+      }
+      return true
+    })
+  }
   for (let i = 0; i < taken.length; i += 2) {
     const tx = taken[i], tz = taken[i + 1]
     for (let iz = Math.max(0, tz - reach); iz <= Math.min(side - 1, tz + reach); iz++) {
@@ -249,10 +292,15 @@ function baseClearance(base: SpaceBasePlacement, plan: NonNullable<SpaceBasePlac
     }
   }
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
-  return (x, z) => {
+  /** The cell a place falls in, or -1 past the grid. */
+  const cellAt = (x: number, z: number): number => {
     const dx = wrapCoord(x - base.x, size), dz = wrapCoord(z - base.z, size)
     const ix = half + Math.round((dx * c - dz * s) / BASE_CELL), iz = half + Math.round((dx * s + dz * c) / BASE_CELL)
-    return (ix >= 0 && iz >= 0 && ix < side && iz < side ? near[iz * side + ix] : BASE_REACH) - BASE_CELL * Math.SQRT2
+    return ix >= 0 && iz >= 0 && ix < side && iz < side ? iz * side + ix : -1
+  }
+  return {
+    clearance(x, z) { const at = cellAt(x, z); return (at < 0 ? BASE_REACH : near[at]) - BASE_CELL * Math.SQRT2 },
+    topAt(x, z) { const at = cellAt(x, z); return at < 0 ? -Infinity : tops[at] },
   }
 }
 
@@ -291,7 +339,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   // What stands there, not the graded apron round it nor the open land between a district's
   // streets: that is smooth ground, the best there is.
   const bases = (data.spaceBases ?? []).flatMap(b => {
-    if (b.plan) return [baseClearance(b, b.plan, size)]
+    if (b.plan) return [baseGround(b, b.plan, size)]
     disc(b.x, b.z, Math.max(b.footprintRadius, b.plinthRadius) + 12)
     return []
   })
@@ -337,8 +385,13 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
         const d = Math.sqrt(dx * dx + dz * dz) - discs[i + 2]
         if (d < best) best = d
       }
-      for (const clearance of bases) best = Math.min(best, clearance(x, z))
+      for (const base of bases) best = Math.min(best, base.clearance(x, z))
       return best
+    },
+    buildingTopAt(x, z) {
+      let top = -Infinity
+      for (const base of bases) top = Math.max(top, base.topAt(x, z))
+      return top
     },
     roadDistance(x, z) {
       const ix = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(x, size) + half) * invCell)))
@@ -564,8 +617,10 @@ function consider(
   }
   if (pass === 0 && wade > 0) return out_('wetApproach')
 
-  // The way from the landing: on the same land (no water to cross), and how much of the stone
-  // stands over it. The steepest ground on the way sets the lowest height in sight at the arch.
+  // The way from the landing: on the same land (no water to cross), and how much of the ring
+  // stands over it. The steepest thing on the way sets the lowest height in sight at the arch: the
+  // ground, and the base's buildings. A new arrival faces the base's own ramp, and the first Alpine
+  // frames had it standing square in front of the doorway (24 December 2026).
   let crossings = 0, steepest = -Infinity
   const fall = planetFall(size), eye = g.heightAt(g.landing.x, g.landing.z) + APPROACH_EYE
   for (let d = LATTICE; d < dist - ARCH_FOOTPRINT_RADIUS; d += LATTICE) {
@@ -576,7 +631,16 @@ function consider(
     if (rise > steepest) steepest = rise
   }
   if (pass === 0 && crossings > 0) return out_('waterBetween')
-  const shows = Math.max(0, Math.min(CROWN, sill + CROWN - (eye + steepest * dist + dist * dist * fall)))
+  let shows = 0
+  for (const across of SIGHT_ACROSS) {
+    let blocked = steepest
+    for (let d = LATTICE; d < dist - ARCH_FOOTPRINT_RADIUS; d += LATTICE) {
+      const off = across * d / dist
+      const top = g.buildingTopAt(x + lx * (dist - d) + rx * off, z + lz * (dist - d) + rz * off)
+      if (top > -Infinity) blocked = Math.max(blocked, (top - eye - d * d * fall) / d)
+    }
+    shows += Math.max(0, Math.min(CROWN, sill + CROWN - (eye + blocked * dist + dist * dist * fall))) / SIGHT_ACROSS.length
+  }
 
   const walked = known + penalty
     + (1 - Math.min(1, shows / CROWN_PLAIN)) * UNSEEN_COST
