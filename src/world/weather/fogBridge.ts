@@ -21,7 +21,8 @@
 import { postCloudFogBridge } from '../../fx/post/params'
 import { atmosphereValue } from './params'
 import { type FogMap, sampleFogMap } from './fogMap'
-import { SLICE_ROWS, type WeatherFeeder, type WeatherMapData, runSteps, sampleWeatherMap } from './weatherMap'
+import { SLICE_ROWS, runSteps } from './steps'
+import { type WeatherFeeder, type WeatherMapData, sampleWeatherMap } from './weatherMap'
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
 
@@ -139,13 +140,16 @@ export interface BridgeWeather {
   /** The last step of a build done over several frames, and whether the bytes came with it done (weatherMap.ts). */
   feeder?: WeatherFeeder | null
   readonly fed?: boolean
+  /** A build asked for in play is not in place yet. */
+  readonly building?: boolean
 }
 
 /**
  * Keeps the two maps in step. Call `update()` once a frame: it does nothing until a map was
  * rebuilt or the preview changed, then it re-couples them (a few milliseconds, at world build or
  * on the settings change, never in steady play). A map built over several frames in play comes with its
- * share of the fog already in it, and only the mist worked out beside it is copied here.
+ * share of the fog already in it, and only the mist worked out beside it is copied here; until it is in
+ * place the maps stay as they are, whatever changed, so a change never costs a frame the whole coupling.
  */
 export function createFogCloudBridge(fog: BridgeFog, weather: BridgeWeather): { update(): void; readonly on: boolean } {
   let seenFog: FogMap | null = null, seenVersion = -1, seenOn = false, seenAir = NaN
@@ -167,6 +171,7 @@ export function createFogCloudBridge(fog: BridgeFog, weather: BridgeWeather): { 
       const on = postCloudFogBridge.value > 0, air = Math.max(0, atmosphereValue())
       const map = fog.map
       if (map === seenFog && weather.version === seenVersion && on === seenOn && (air > 0) === (seenAir > 0)) return
+      if (weather.building && seenFog && map) return
       const ready = staged && weather.fed && staged.fog === map && on && air > 0 ? staged : null
       staged = null
       // Weather that was fed must be the ground's own again before it is read or fed a second time.

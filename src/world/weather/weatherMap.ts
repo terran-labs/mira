@@ -26,6 +26,10 @@ import { weatherSynoptic } from '../../../shared/previewParams'
 import { weatherOrographic, weatherShared, weatherWindTerrain } from './params'
 import { placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading } from './wind'
+import { SLICE_ROWS, runSteps, workFor } from './steps'
+import type { WeatherMapData } from './weatherSample'
+
+export { type WeatherMapData, type WeatherSample, sampleWeatherMap } from './weatherSample'
 
 /** Cells per side of the map. */
 export const WEATHER_MAP_CELLS = 256
@@ -51,14 +55,6 @@ export interface WeatherGround {
   heightAt(x: number, z: number): number
 }
 
-export interface WeatherMapData {
-  /** coverage, kind, moisture, lift; one byte each per cell, row major (z rows). */
-  data: Uint8Array
-  cells: number
-  /** World tile side (m), centred on the origin; the map wraps with it. */
-  size: number
-}
-
 /** What Environment exposes on `clouds.weatherMap`. */
 export interface WeatherMap {
   /** Active DataTexture (replaced cleanly if resolution upgrades from 128 to 256). */
@@ -69,7 +65,7 @@ export interface WeatherMap {
   readonly map: WeatherMapData
   /** Main-thread time the last build took, milliseconds. */
   readonly buildMs: number
-  /** Counts builds. After a build the bytes are the map as the ground and seed give it. */
+  /** Counts builds. rebuild() and refresh() move only `revision`: whoever holds something made from the bytes keys to that too. */
   readonly version: number
   /** Counts the builds that laid out other weather: every build but one that only changed the map's size. */
   readonly layout: number
@@ -100,8 +96,8 @@ export type WeatherFeeder = (map: WeatherMapData) => Generator<void, boolean>
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
-/** Rows of plain noise worked between two chances to stop: a small part of a millisecond on a phone. */
-const NOISE_ROWS = 32
+/** Rows worked between two chances to stop: of plain noise, and of the land's heights, the dearest thing a build reads. */
+const NOISE_ROWS = 32, GROUND_ROWS = 2
 
 /** Value noise on the wrapping grid, seeded: 0..1, `lx` by `lz` lattice cells across the tile. A few rows at a time. */
 function* tileNoise(
@@ -246,8 +242,6 @@ export function computeOrographicFields(
 
 /** Cells looked upwind from each place: past this a ridge's shadow is under a seventh of its height. */
 export const UPWIND_CELLS = 24
-/** Rows worked between two chances to stop. */
-export const SLICE_ROWS = 8
 
 /**
  * computeOrographicFields for wind from any side (`heading` radians, 0 toward +x, pi / 2 toward +z).
@@ -299,11 +293,6 @@ function* windTerrainSteps(
 /** The whole of windTerrainSteps at once. */
 export function computeWindTerrain(heights: Float32Array, cells: number, highest: number, heading: number): { windward: Float32Array; shadow: Float32Array } {
   return runSteps(windTerrainSteps(heights, cells, highest, heading))
-}
-
-/** A stepped job, all at once. */
-export function runSteps<T>(steps: Generator<void, T>): T {
-  for (;;) { const r = steps.next(); if (r.done) return r.value }
 }
 
 /** Directions a row of cloud can run and still meet itself across the wrapping tile. */
@@ -365,7 +354,7 @@ export function* weatherMapSteps(ground: WeatherGround, seed: number, look: numb
       lift[i] = above
       if (above > highest) highest = above
     }
-    if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
+    if (z % GROUND_ROWS === GROUND_ROWS - 1) yield
   }
   // Where the highest ground stands, for a plume off it.
   let peakAt = 0
@@ -466,39 +455,6 @@ export function* weatherMapSteps(ground: WeatherGround, seed: number, look: numb
   return { data, cells: n, size }
 }
 
-export interface WeatherSample { coverage: number; kind: number; moisture: number; lift: number }
-
-/** The map at a world position, bilinear and wrapping, each channel 0..1. Pass `out` to reuse an object each frame. */
-export function sampleWeatherMap(map: WeatherMapData, x: number, z: number, out: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }): WeatherSample {
-  if (!Number.isFinite(x) || !Number.isFinite(z) || !(map.size > 0) || !(map.cells > 0)) {
-    out.coverage = 0; out.kind = 0; out.moisture = 0; out.lift = 0
-    return out
-  }
-  const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
-  const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
-  let x0: number, x1: number, z0: number, z1: number
-  if ((n & (n - 1)) === 0) {
-    const mask = n - 1
-    x0 = ix & mask; x1 = (x0 + 1) & mask
-    z0 = (iz & mask) * n; z1 = ((iz + 1) & mask) * n
-  } else {
-    x0 = ((ix % n) + n) % n; x1 = x0 + 1 < n ? x0 + 1 : 0
-    z0 = (((iz % n) + n) % n) * n; z1 = z0 + n < n * n ? z0 + n : 0
-  }
-  const i00 = (z0 + x0) * 4, i10 = (z0 + x1) * 4, i01 = (z1 + x0) * 4, i11 = (z1 + x1) * 4
-  const d = map.data
-  const inv255 = 1 / 255
-  const w00 = (1 - tx) * (1 - tz) * inv255
-  const w10 = tx * (1 - tz) * inv255
-  const w01 = (1 - tx) * tz * inv255
-  const w11 = tx * tz * inv255
-  out.coverage = d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
-  out.kind = d[i00 + 1] * w00 + d[i10 + 1] * w10 + d[i01 + 1] * w01 + d[i11 + 1] * w11
-  out.moisture = d[i00 + 2] * w00 + d[i10 + 2] * w10 + d[i01 + 2] * w01 + d[i11 + 2] * w11
-  out.lift = d[i00 + 3] * w00 + d[i10 + 3] * w10 + d[i01 + 3] * w01 + d[i11 + 3] * w11
-  return out
-}
-
 function mapTexture(data: Uint8Array, cells: number, name: string): THREE.DataTexture {
   const t = new THREE.DataTexture(data, cells, cells, THREE.RGBAFormat, THREE.UnsignedByteType)
   t.wrapS = t.wrapT = THREE.RepeatWrapping
@@ -584,26 +540,21 @@ export function createWeatherMap(
     buildMs = performance.now() - from
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
-  // On a capture's clock no time passes inside a frame, so a build is whole on its first step: the same in every run.
   const step = (budgetMs = 1): boolean => {
     if (!job || disposed) return false
-    const from = performance.now()
-    for (;;) {
-      const r = job.steps.next(), now = performance.now()
-      if (r.done) {
-        const { ms, resize } = job
-        buildMs = ms + now - from; job = null
-        swapped ||= r.value.fresh.cells !== cells
-        place(r.value, resize)
-        return true
-      }
-      if (now - from >= budgetMs) { job.ms += now - from; return false }
-    }
+    const from = performance.now(), done = workFor(job.steps, budgetMs)
+    job.ms += performance.now() - from
+    if (!done) return false
+    const { ms, resize } = job
+    buildMs = ms; job = null
+    swapped ||= done.value.fresh.cells !== cells
+    place(done.value, resize)
+    return true
   }
-  /** A change in play: a slice a frame with weather.shared, all at once without it. */
-  const change = (targetCells = resolveCells(), resize = false) => {
+  /** A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared. */
+  const change = (targetCells = resolveCells(), resize = false, stepped = weatherShared.value > 0) => {
     if (disposed || !(terrain.size > 0)) return
-    if (weatherShared.value > 0 && version > 0) job = { steps: work(targetCells, api.feeder), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
+    if (stepped && version > 0) job = { steps: work(targetCells, api.feeder), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
     else build(targetCells, resize)
   }
   const ensureResolution = (): boolean => {
@@ -618,8 +569,8 @@ export function createWeatherMap(
   const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
   // The settings lay the same world's weather out again, in place.
   const unsubscribeSetting = params.onChange(id => {
-    if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id || id === weatherWindTerrain.def.id) change()
-    else if (id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change()
+    if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()
+    else if (id === weatherWindTerrain.def.id || id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change(resolveCells(), false, true)
   })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   const api: WeatherMap = {

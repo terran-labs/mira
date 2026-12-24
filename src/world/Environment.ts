@@ -76,7 +76,7 @@ import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
-import { createWorldWeather } from './weather/weatherState'
+import { createWorldWeather } from './weather/worldWeather'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
@@ -1055,7 +1055,7 @@ export function createEnvironment(
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
     const now = visualClock.now
     // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
-    weatherNow.update(now)
+    weatherNow.update(roomNow)
     if (weatherNow.shared) sky.cloudOffset.value.set(weatherNow.drift.x / 1000, weatherNow.drift.z / 1000)
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
