@@ -1,7 +1,7 @@
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
-import { carveGraniteShelves, ROAD_ENVELOPE } from './shelves'
+import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
 import { visitNearPolyline } from '../raster'
 import type { TerrainData } from '../generate'
 import { alpineReservedSites, alpineRoadClearance } from '../alpineLandform'
@@ -32,9 +32,9 @@ const SHELF_PAD_CLEAR = 90
  * so a saved world keeps its ground.
  *
  * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
- * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time): 22 to 34 ms per world across
- * seeds 894493, 4, 7, 42, 4242, 1, 99, 123, 2024 and 555 (data.timings.graniteShelves); a world where
- * no site passes the slope and bed test skips the setup. Not yet measured on a phone.
+ * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time), shelves and goat ledges
+ * together: 57 to 78 ms per world across seeds 894493, 4, 7, 42, 4242, 1, 99, 123, 2024 and 555
+ * (data.timings.graniteShelves; shelves alone took 22 to 34). Not yet measured on a phone.
  */
 export const graniteShelvesPass: TerrainPass = {
   name: 'graniteShelves',
@@ -48,14 +48,23 @@ export const graniteShelvesPass: TerrainPass = {
     ]
     // Built only when a site passes the slope and bed test: most of the pass's cost, and worlds with
     // no candidate pay none of it.
+    let prepared: { roadClear: Float32Array; protect: Uint8Array; water: Uint8Array } | undefined
     const prepare = () => {
+      if (prepared) return prepared
       // True distance to every road out to 40 m: data.roadDist reads a sentinel past 21.5 m.
       const n = data.resolution
       const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
-      return { roadClear, ...shelfKeepOuts(data) }
+      return (prepared = { roadClear, ...shelfKeepOuts(data) })
     }
-    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads: data.layout.spawns, timings: data.timings })
+    const pads = data.layout.spawns
+    const { shelves, clear, claimed } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, timings: data.timings })
+    // Goat ledges on the steep rock above (prototype), after the shelves: no vehicle approach (no
+    // ramp a vehicle climbs reaches rock that steep), and never lowering or filling a shelf's floor
+    // (the shared claims).
+    const ledges = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, claimed, label: 'goatLedges', approach: false, timings: data.timings }, GOAT_LEDGES)
+    for (let k = 0; k < clear.length; k++) if (ledges.clear[k]) clear[k] = 1
     data.graniteShelves = shelves
+    data.goatLedges = ledges.shelves
     data.graniteShelfClear = clear
   },
 }

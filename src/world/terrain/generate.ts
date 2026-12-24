@@ -345,6 +345,8 @@ export interface TerrainData {
   caverns?: CavernPlacement[]
   /** Drivable granite shelves and their approaches (#820, alpineGeo/shelves.ts). */
   graniteShelves?: GraniteShelf[]
+  /** Goat ledges (#820 prototype): narrow benches on steep rock, the same shape as graniteShelves. */
+  goatLedges?: GraniteShelf[]
   /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
   graniteShelfClear?: Uint8Array
   /**

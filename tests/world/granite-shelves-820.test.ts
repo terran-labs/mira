@@ -43,6 +43,9 @@ const TESTED_CLIMB = Math.tan(14 * Math.PI / 180)
  * earlier shelf by 2.2 m and the pass lowered ground beside a road; 4242: talus on a shelf). */
 const SEEDS = [894493, 4, 7, 42, 4242]
 
+/** Shelves, then goat ledges (prototype): the same shape and the same rules. */
+const benches = (d: TerrainData) => [...(d.graniteShelves ?? []), ...(d.goatLedges ?? [])]
+
 function alpine(seed: number, shelves: number) {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
   return { ...currentTerrainSettings(), alpineShelves: shelves }
@@ -174,8 +177,9 @@ describe('granite shelves (#820)', () => {
     // Reachable from the pad over climbable ground.
     const pad = d.layout.spawns[0]
     const seen = joined(d, pad.x, pad.z)
-    for (const [index, s] of shelves.entries()) {
-      const label = `shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)})`
+    // Goat ledges (prototype) are held to every shelf rule.
+    for (const [index, s] of benches(d).entries()) {
+      const label = `${index < shelves.length ? 'shelf' : 'ledge'} ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)})`
       // Level: inside the floor band (2 m in from its edges and ends) the ground sits on the floor's
       // height and no step between neighbouring samples exceeds half the tested climb.
       let worst = 0, dip = 0
@@ -203,7 +207,9 @@ describe('granite shelves (#820)', () => {
           if (Math.hypot(tx - s.path[k], tz - s.path[k + 1]) < s.path[k + 3] - 1) { faults.push(`${label}: tree at (${tx.toFixed(0)}, ${tz.toFixed(0)})`); break }
         }
       }
-      // Reachable: some cell of the floor's middle third lies in the pad's drivable region.
+      // Reachable: some cell of the floor's middle third lies in the pad's drivable region. A goat
+      // ledge has no approach (approachWidth 0); the drive test holds that a vehicle can drive off one.
+      if (s.approachWidth === 0) continue
       let reached = false
       for (let k = Math.floor(s.approachStart / 3); k < Math.ceil(2 * s.approachStart / 3) && !reached; k++) {
         if (seen[cellOf(d, s.path[4 * k], s.path[4 * k + 1])]) reached = true
@@ -220,20 +226,23 @@ describe('granite shelves (#820)', () => {
     const roadClear = alpineRoadClearance(d, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 1)
     const at = (x: number, z: number) => (((Math.round((z + half) / d.cell) % m) + m) % m) * n + (((Math.round((x + half) / d.cell) % m) + m) % m)
     const faults: string[] = []
-    for (const [index, s] of (d.graniteShelves ?? []).entries()) {
+    for (const [index, s] of benches(d).entries()) {
       const count = s.path.length / 4
       let worst = 0, where = ''
-      for (let k = 1; k < count - 1; k++) {
-        const tx = s.path[4 * k + 4] - s.path[4 * k - 4], tz = s.path[4 * k + 5] - s.path[4 * k - 3], tl = Math.hypot(tx, tz) || 1
-        const r = s.path[4 * k + 3] - 2
-        for (const f of [-1, 0, 1]) {
-          const x = s.path[4 * k] - tz / tl * r * f, z = s.path[4 * k + 1] + tx / tl * r * f
+      // Every grid cell well inside the stated width (1.5 m in from its edge) around each centreline
+      // point sits at that point's floor level; an 8 m goat ledge has only a couple of cells across.
+      for (let k = 0; k < count; k++) {
+        const px = s.path[4 * k], pz = s.path[4 * k + 1], r = s.path[4 * k + 3] - 1.5
+        const i0 = Math.round((px + half) / d.cell), j0 = Math.round((pz + half) / d.cell), reach = Math.ceil(r / d.cell)
+        for (let dj = -reach; dj <= reach; dj++) for (let di = -reach; di <= reach; di++) {
+          const x = (i0 + di) * d.cell - half, z = (j0 + dj) * d.cell - half, off = Math.hypot(x - px, z - pz)
+          if (off > r) continue
           const c = at(x, z)
           // The approach may end inside a road's envelope, which the carve leaves as the road graded it.
           if (roadClear[c] < ROAD_ENVELOPE) continue
-          // A shelf's floor is level across; an approach is a ramp that may tilt across a bend, as
-          // far as a vehicle can hold (the tested climb over the offset).
-          const e = Math.abs(d.heights[c] - s.path[4 * k + 2]) - (k >= s.approachStart && f ? TESTED_CLIMB * r : 0)
+          // A shelf's floor is level; an approach is a ramp, which may tilt across a bend as far as a
+          // vehicle can hold (the tested climb over the offset) and differs along it by its grade.
+          const e = Math.abs(d.heights[c] - s.path[4 * k + 2]) - (k >= s.approachStart ? TESTED_CLIMB * off : 0)
           if (e > worst) { worst = e; where = `path ${k}/${count}` }
         }
       }
@@ -260,7 +269,7 @@ describe('granite shelves (#820)', () => {
     // The shared keep-out every solid placer consults (SceneryOccupancy and onGraniteShelf) covers
     // every shelf and approach point...
     const d = world(seed)
-    const shelves = d.graniteShelves ?? []
+    const shelves = benches(d)
     const keepOut = structuralOccupancy(d)
     let uncovered = 0
     for (const s of shelves) for (let k = 0; k < s.path.length; k += 4) if (!keepOut.overlaps(s.path[k], s.path[k + 1], 0.5)) uncovered++
