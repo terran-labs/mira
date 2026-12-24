@@ -19,7 +19,7 @@ import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
-import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -82,12 +82,11 @@ import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
 // World arch (#993): the crossing.
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
+import { type ArchWorld, archWorldSettings } from './world/arch/archGround'
 import { ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
 import { WorldArch } from './world/arch/WorldArch'
-import { settingsForRecipe } from './world/planetMap'
-import { planetById } from './world/planetRecipes'
 import { nearestImage } from '../shared/wrap'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
@@ -978,9 +977,14 @@ async function main(): Promise<void> {
   // The arch itself: the monolith, its far view and which world it shows. It builds nothing
   // while `world.arch` is off.
   // The private home world left by the arch, remembered across further crossings (archHomeWorld).
-  let archHome: ArchDestination | null = null
-  const archHomeNow = (): ArchDestination | null =>
-    joinedRoom ? archHomeWorld(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value }, archHome) : null
+  let archHome: ArchWorld | null = null
+  const archHomeNow = (): ArchWorld | null =>
+    joinedRoom ? archHomeWorld<ArchWorld>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
+  /** A destination with what the page knows of it: the private home's own space bases on the way back. */
+  const archWorldOf = (destination: ArchDestination): ArchWorld => {
+    const home = archHomeNow()
+    return home && home.recipe === destination.recipe && home.seed === destination.seed ? home : destination
+  }
   const worldArchSystem = new WorldArch({
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
@@ -1005,22 +1009,9 @@ async function main(): Promise<void> {
   }
   /**
    * A world an arch crossing creates is a new one, so an Alpine destination is today's Alpine
-   * (`ALPINE_SIERRA_SETTINGS`), as a new Alpine is anywhere else. The heights paid for on
-   * approach use the same ground settings the switch applies, or the rebuild would not find them.
+   * (`ALPINE_SIERRA_SETTINGS`), as a new Alpine is anywhere else.
    */
   const archFresh = (destination: ArchDestination): boolean => destination.recipe === 'alpine'
-  const archGroundSettings = (destination: ArchDestination) => {
-    const recipe = planetById(destination.recipe)
-    if (!recipe) return null
-    const settings = settingsForRecipe(recipe)
-    if (!archFresh(destination)) return settings
-    const ground = settings as unknown as Record<string, number>
-    for (const [id, value] of Object.entries(freshAlpineSettings())) {
-      const key = id.startsWith('terrain.') ? id.slice('terrain.'.length) : ''
-      if (key && key in ground && typeof value === 'number') ground[key] = value
-    }
-    return settings
-  }
   let archStagedBefore: boolean | undefined
   archTransit = new ArchTransit({
     now: () => performance.now(),
@@ -1033,9 +1024,9 @@ async function main(): Promise<void> {
     prepare: destination => {
       const room = archRoom(destination)
       if (room) preconnectRoom(room)
-      const settings = archGroundSettings(destination)
-      // The far ground's heights, off the main thread, ahead of the crossing.
-      if (settings) void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, settings)
+      // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
+      // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
+      void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, archWorldSettings(archWorldOf(destination)))
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
@@ -1043,6 +1034,7 @@ async function main(): Promise<void> {
       const room = archRoom(destination)
       if (!joined || !sessionNetwork || !room) return false
       const nameSeed = canonicalNameSeed(destination.recipe)
+      const { spaceBases } = archWorldSettings(archWorldOf(destination))
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announcePose()
@@ -1055,7 +1047,7 @@ async function main(): Promise<void> {
       terrain.staged = true
       sessionNetwork.switchRoom(room, () => {
         applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination) })
-        if (!worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
+        params.set(worldSpaceBases.def.id, spaceBases, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')
       })

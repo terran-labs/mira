@@ -336,17 +336,17 @@ export function archDestinationRoom(
  * is the world held now; in a room reached by the arch it is what was known on leaving home, kept
  * across further crossings; in a public room there is none.
  *
- * Known gaps, on #993: a home that differs from its recipe in settings as well as seed still
- * shows a slightly wrong picture from the far side, as only the seed is carried. And the home is
- * held in memory: after a reload on a far world it is not known, and the way back shows the
+ * Known gaps, on #993: of a home's own settings only its seed and its space bases are carried
+ * (`ArchWorld`), so one reshaped in other ways still shows a slightly wrong picture from the far
+ * side, and is entered as its recipe if everyone had left it. And the home is held in memory: after a reload on a far world it is not known, and the way back shows the
  * public seed until the player has been home again. The room joined is the right one either way.
  */
-export function archHomeWorld(room: string, world: ArchDestination, known: ArchDestination | null): ArchDestination | null {
+export function archHomeWorld<T extends ArchDestination>(room: string, world: T, known: T | null): T | null {
   const origin = canonicalRoom(room)
   if (isDefaultRoom(origin) || exactPublicBase(origin)) return null
   const reached = ARCH_ROOM_RE.exec(origin)
   if (reached && Number.parseInt(reached[2], 36) < RECIPE_IDS.length && Number.parseInt(reached[3], 36) < RECIPE_IDS.length) {
     return known && recipeCode(known.recipe) === reached[2] && Number.isFinite(known.seed) ? known : null
   }
-  return recipeCode(world.recipe) !== null && Number.isFinite(world.seed) ? { recipe: world.recipe, seed: world.seed } : null
+  return recipeCode(world.recipe) !== null && Number.isFinite(world.seed) ? world : null
 }

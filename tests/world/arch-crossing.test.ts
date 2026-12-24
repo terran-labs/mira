@@ -12,10 +12,15 @@ import * as THREE from 'three'
 import {
   ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archHomeWorld, archReach, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
 } from '../../src/world/arch/archCrossing'
+import { archWorldSettings } from '../../src/world/arch/archGround'
 import { ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
 import { archDestinations } from '../../src/world/arch/params'
+import { worldSpaceBases } from '../../shared/previewParams'
+import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
+import { applyPlanet } from '../../src/world/planets'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 /** An arch at the origin facing +Z: a driver approaches from +Z heading -Z. */
 const NEAR: PortalPose = { p: [0, ARCH_OPENING_HEIGHT / 2, 0], n: [0, 0, 1], up: [0, 1, 0] }
@@ -205,6 +210,29 @@ describe('the room an arch leads to', () => {
     for (const room of ['lobby', 'public-alpine', 'public-alpine#3']) {
       expect(archHomeWorld(room, home, leaving)).toBeNull()
     }
+  })
+  it('prepares and pictures the very ground the switch then builds', () => {
+    // Otherwise the far arch is not where the opening showed it, and the heights paid for on the
+    // way in are thrown away for a second build while the driver waits.
+    const before = params.snapshot('world')
+    try {
+      const here = RECIPE_IDS.find(id => id !== 'alpine')!
+      for (const destination of [...archDestinations(here), ...archDestinations('alpine')]) {
+        const { spaceBases } = archWorldSettings(destination)
+        // As `begin` in main.ts does it.
+        applyPlanet(destination.recipe, destination.seed, { nameSeed: 0, source: 'preset', resetWorld: true, fresh: destination.recipe === 'alpine' })
+        params.set(worldSpaceBases.def.id, spaceBases, 'preset')
+        // The terrain finds prepared heights by this text, so the order of the keys counts too.
+        expect(JSON.stringify(archWorldSettings(destination)), destination.recipe).toBe(JSON.stringify(currentTerrainSettings()))
+      }
+    } finally {
+      params.applySnapshot(before, 'preset')
+    }
+  })
+  it('takes a private home back to its own ground, not a public world\'s', () => {
+    const home = { recipe: 'desert', seed: 424242, spaceBases: 0 }
+    const kept = archHomeWorld(archDestinationRoom('friday-night', 'desert', 'ice')!.room, { recipe: 'ice', seed: 7, spaceBases: 2 }, home)
+    expect(archWorldSettings(kept!).spaceBases).toBe(0)
   })
   it('leads nowhere for a world it does not know', () => {
     expect(archDestinationRoom('friday-night', 'alpine', 'nowhere')).toBeNull()
