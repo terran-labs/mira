@@ -129,9 +129,9 @@ export const GEOMORPH = {
   /** How far a peak's rock falls away between its ridge lines (0 a dome, 1 to nothing). */
   arete: 0,
   /**
-   * crag: 0 to 1, how much of the crag world's own relief (its ridges, gullies and faces, less its
-   * blurred body) the rock of a peak carries, compressed to the summit height. 0 leaves the peak
-   * the smooth swell of the blurred field.
+   * crag: 0 to 1, how much of the crag world's own relief (its ridges, gullies and faces) stands
+   * in for its blurred field where the rock of the range is drawn, compressed to the summit height.
+   * 0 leaves each peak the smooth swell of the blurred field.
    */
   crag: 0,
   footShare: 0.3,
@@ -188,7 +188,7 @@ export const GLACIATED = {
   peakPower: 1.2,
   peakFoot: 0.22,
   arete: 0.15,
-  crag: 0.9,
+  crag: 0.65,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
@@ -1224,8 +1224,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
     }
     const invPeakRef = peakRef > 1 ? 1 / peakRef : 0
-    // The crag world's relief, compressed so its tallest crag outside the horn stands at the summit.
-    const cragScale = cragRef > 1 ? T.crag * T.summit / cragRef : 0
+    const invCragRef = cragRef > 1 ? 1 / cragRef : 0
+    const cragMix = invCragRef > 0 ? T.crag : 0
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1261,7 +1261,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // few ridges and tops to each massif, where the distance in from the valley would give one
         // cone at the middle. Rock begins where that field passes peakFoot of its height and rises
         // as the peakPower of the rest; it keeps off the outer alp, which stays open ground.
-        const crag = broad[k] * invPeakRef
+        // With crag set, that field is mixed with the crag world's own unblurred relief (its ridges,
+        // gullies and faces), both read against their tallest outside the horn: the range is then
+        // massifs of real rock forms compressed to the summit height, where the blurred field alone
+        // left a few smooth swells standing on a plain of meadow.
+        const crag = cragMix > 0 ? cragMix * excess[k] * invCragRef + (1 - cragMix) * broad[k] * invPeakRef : broad[k] * invPeakRef
         let q = (crag - T.peakFoot) / (1 - T.peakFoot)
         q = q < 0 ? 0 : q > 1 ? 1 : q
         q *= smoothstep(0.35 * t3, 0.9 * t3, t)
@@ -1273,18 +1277,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const off = fold < 0 ? -fold : fold
           q *= 1 - T.arete * (off > 0.55 ? 1 : off / 0.55)
         }
-        if (q > 0) {
-          let rock = (T.summit - alp) * Math.pow(q, T.peakPower)
-          // The swell alone is a dome with nothing on it. The crag world's own ridges, gullies and
-          // faces are real rock forms: add them, less their blurred body (the swell already stands
-          // for that), compressed with the summit. Faded in over the foot of the rock so the meadow
-          // below never gets a wall back, and never cut below the alp.
-          if (cragScale > 0) {
-            rock += (excess[k] - broad[k]) * cragScale * smoothstep(0.02, 0.3, q)
-            if (rock < 0) rock = 0
-          }
-          y += rock
-        }
+        if (q > 0) y += (T.summit - alp) * Math.pow(q, T.peakPower)
         target[k] = y
         // A cirque can be cut at the foot of the rock.
         if (q > 0.04 && q < 0.16) headSite[k] = 1
@@ -1294,7 +1287,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // Smooth the drawn profile's seams, but not the rock's relief: the higher on a peak, the less.
     const shaped = blur(target, fineN, 1, 2)
     for (let k = 0; k < fineCount; k++) {
-      const keep = cragScale > 0 ? smoothstep(1.05, 1.3, zoneT[k]) : 0
+      const keep = cragMix > 0 ? smoothstep(1.05, 1.3, zoneT[k]) : 0
       target[k] = shaped[k] + (target[k] - shaped[k]) * keep
     }
     if (T.bench > 0) {
