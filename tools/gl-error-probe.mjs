@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
+if (process.argv[4] && !['desktop', 'phone'].includes(process.argv[4])) throw new Error(`the page is desktop or phone, not ${process.argv[4]}`)
 const phone = process.argv[4] === 'phone'
 // A small window is not a phone page: src/core/device.ts goes by the user agent (#1032).
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'

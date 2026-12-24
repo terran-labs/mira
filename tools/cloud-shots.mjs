@@ -160,7 +160,7 @@ try {
       const actual = await page.evaluate(() => window.mira.game.backend)
       // Before any setting is applied: the profile the page chose by itself. A wrong one fails the take in
       // either direction, since a desktop take on the phone profile is as mislabelled as the reverse.
-      const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+      const profile = await page.evaluate(() => { const { mobile } = window.mira.game.quality.governor; return mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop' })
       const wanted = size === 'phone' ? 'mobile' : 'desktop'
       console.log(`cloud-shots profile ${profile} on a ${size} page`)
       if (profile !== wanted) throw new Error(`the game runs its ${profile} profile on a ${size} page: this take would be mislabelled`)
