@@ -436,7 +436,7 @@ it('stops a quality climb in flight and restores its preset under the cloud befo
   const game = flightGame(), phases: string[] = []
   game.abortCoveredClimb = Game.prototype.abortCoveredClimb
   game.climbStats = { abandoned: 0 }
-  game.quality.governor = { level: 1, pendingLevel: 2 }
+  game.quality.governor = { level: 1, pendingLevel: 2, auto: true }
   game.quality.pendingClimbReady = () => true
   game.quality.takePendingClimb = () => ++game.quality.governor.level
   game.quality.abandonClimb = (from: number) => { phases.push('restore'); game.quality.governor.level = from }

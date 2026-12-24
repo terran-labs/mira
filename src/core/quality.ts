@@ -807,10 +807,6 @@ export const GOVERNOR = {
   maxBackoff: 32,
   /** No climb waits longer than this, however often it failed. */
   maxClimbWaitMs: 600000,
-  /** A covered climb abandoned with the Applying veil up (it did not finish in time) multiplies the wait for that level by this. */
-  climbAbandonBackoff: 4,
-  /** After this many such abandons at a level, the governor does not climb to it again this session. */
-  climbAbandonLimit: 2,
   /** Until the first shed of a session, climb waits are multiplied by this. */
   calibrationFactor: 0.25,
   /** A level climb waits this long for a covered moment before it is taken during play. */
@@ -1453,7 +1449,6 @@ export class QualityGovernor {
     }
     if (this.levelPinned || this.level >= this.ceiling || this.thermallyWarm) return null
     const level = (this.level + 1) as QualityLevel
-    if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
     return { level, rung: this.mapRung(cur, this.ladderFor(level)), timing: RUNG_TIMING.level, postHeldOff: false, heldTerrainRadius: null }
   }
@@ -1524,21 +1519,6 @@ export class QualityGovernor {
     if (this.pendingLevel === null) { this.pendingLevel = (this.level + 1) as QualityLevel; this.pendingAt = this.clock; return null }
     return this.clock - this.pendingAt >= GOVERNOR.climbGraceMs && (this.canClimbVisible?.(this.pendingLevel) ?? true) ? this.climb() : null
   }
-  /** Covered climbs to each level abandoned with the veil up, this session (noteAbandon). */
-  private readonly abandons = new Map<QualityLevel, number>()
-  /**
-   * A covered climb to `level` did not finish while the Applying veil stood: wait longer before
-   * the next try (climbAbandonBackoff, within maxClimbWaitMs), and after climbAbandonLimit such
-   * abandons stop climbing to it this session. A device too slow to prepare a level must not pay
-   * the preparation behind every menu, about once a minute, and never get there.
-   */
-  noteAbandon(level: QualityLevel): void {
-    this.abandons.set(level, (this.abandons.get(level) ?? 0) + 1)
-    const key = `${level}:level`, most = GOVERNOR.maxClimbWaitMs / RUNG_TIMING.level.climbMs
-    this.backoff.set(key, Math.min(most, (this.backoff.get(key) ?? 1) * GOVERNOR.climbAbandonBackoff))
-  }
-  /** Abandons counted for a level this session (tests, diagnostics). */
-  abandonsAt(level: QualityLevel): number { return this.abandons.get(level) ?? 0 }
   /** Whether applyPendingClimb would take a climb now, without taking it. */
   pendingClimbReady(): boolean {
     const up = this.climbTarget()
@@ -2051,12 +2031,10 @@ export class QualityController implements QualitySource {
     return change
   }
   /**
-   * A covered climb that did not finish: back to the level it left, whose pipelines are alive.
-   * `counted` when it ran out of time behind the veil (the device is too slow for `to`); not when
-   * the world went away under it.
+   * A covered climb that did not finish (play resumed, or the world went away): back to the level
+   * it left. Nothing is counted against the level it was climbing to.
    */
-  abandonClimb(level: QualityLevel, to: QualityLevel, counted: boolean): void {
-    if (counted) this.governor.noteAbandon(to)
+  abandonClimb(level: QualityLevel): void {
     const change = this.governor.reset(level, 'climb-abandoned')
     this.lastReason = change.reason
     this.apply('governor', true)

@@ -63,7 +63,7 @@ import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { measureCanvasViewport, ViewFit, watchCanvasViewport } from './viewFit'
-import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { type ViewState, coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
 import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
@@ -306,8 +306,6 @@ recordStartupPhase('fetch and run modules up to Game.ts', 0)
 
 /** Draws a covered climb divides the scene into, one per frame (Game.climbShares). */
 const CLIMB_SHARES = 6
-/** Longest the Applying veil stands for a covered climb before the climb is abandoned (CoveredClimbRun). */
-const CLIMB_VEIL_MS = 8_000
 
 /**
  * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
@@ -1282,6 +1280,7 @@ export class Game {
     this.pendingPhysicsMs += afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const view = this.view()
+    this.resumePlay(view)
     const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
     setNativeFrameRate(capHz)
     const pacing = capHz > 0 && !this.captureLoop && (view === 'playing' || view === 'lobby')
@@ -1441,13 +1440,6 @@ export class Game {
         this.prepareClimbedLevel({ systems: true, fleet: true }, draw => draw())
       }
     }
-    // Play asked for before the covered climb is done (Resume pressed early): the shell's veil
-    // stands until it is, so the wait is a wait and never a frozen frame in play.
-    if (!this.holdDraws && this.climbJob && view === 'playing' && !this.climbVeiled) {
-      this.climbVeiled = true
-      this.onCoveredClimb?.(this.climbLevel, this.climbJob)
-      this.climbRun?.veilShown()
-    }
   }
 
   /**
@@ -1521,15 +1513,9 @@ export class Game {
 
   /** The covered climb in progress, if any (takeCoveredClimb). */
   private climbJob: Promise<void> | null = null
-  /** The shell shows its "Applying <level>" veil when play resumes before a covered climb is done; set by the shell. */
-  onCoveredClimb?: (level: QualityLevel, job: Promise<void>) => void
-  private climbLevel: QualityLevel = 0
-  private climbVeiled = false
   /** Where a covered climb's preparation draws its final composite, so the canvas keeps the last presented frame. */
   private climbHold: THREE.RenderTarget | null = null
-  /** The veil's status line while a covered climb runs; set by the shell. */
-  climbStatus?: (phase: string) => void
-  /** Covered climbs taken and abandoned, the last one's time behind the veil and its longest slice (tools read these). */
+  /** Covered climbs taken and abandoned, the last one's time and its longest slice (tools read these). */
   readonly climbStats = { taken: 0, abandoned: 0, lastMs: 0, longestSliceMs: 0, slices: [] as number[] }
 
   /**
@@ -1565,14 +1551,19 @@ export class Game {
     this.heldClimbRollback = undefined
     restore?.()
   }
-  /** Stop a covered climb in progress (the world is rebuilt or left); its level goes back. */
+  /** Stop a covered climb in progress (play resumed, or the world is rebuilt or left); its level goes back. */
   abortCoveredClimb(): void { this.climbRun?.abort() }
 
+  /**
+   * Resume gives the game back at once (#932). A climb still being prepared stops before this frame
+   * draws, and the next frame is the level it left. One already on its last ordinary frames
+   * (settlingQuality) is ready, and stays.
+   */
+  private resumePlay(view: ViewState): void { if (view === 'playing' && !this.settlingQuality) this.abortCoveredClimb() }
+
   private takeCoveredClimb(): Promise<void> {
-    this.climbLevel = this.quality.governor.pendingLevel as QualityLevel
-    this.climbVeiled = false
     return this.runCoveredClimb().catch(error => console.warn('Covered climb failed', error))
-      .finally(() => { this.climbJob = null; this.climbVeiled = false })
+      .finally(() => { this.climbJob = null })
   }
 
   /**
@@ -1585,15 +1576,14 @@ export class Game {
    *
    * Where the world is visible behind the menu, the preparation composites off screen so the menu
    * shows a still picture; where the galaxy covers it, the preparation draws to the canvas. Play
-   * asked for sooner waits behind the shell's "Applying" veil, and only then does a ceiling apply
-   * (CoveredClimbRun): a climb not done CLIMB_VEIL_MS after the veil went up goes back to the level
-   * it left and counts against that level (QualityGovernor.noteAbandon). A world rebuilt or left
-   * mid-job stops it at its next step. One climb taken on a single out-of-play frame used to cost a
-   * frame of up to half a second and, on WebGPU, a first frame in play of over a second.
+   * asked for sooner never waits (#932): the climb stops there and goes back to the level it left,
+   * and Auto tries again at a later covered moment. A world rebuilt or left mid-job stops it the
+   * same way. One climb taken on a single out-of-play frame used to cost a frame of up to half a
+   * second and, on WebGPU, a first frame in play of over a second.
    */
   private async runCoveredClimb(): Promise<void> {
     const q = this.quality, from = q.governor.level, start = performance.now()
-    const run = this.climbRun = new CoveredClimbRun(CLIMB_VEIL_MS)
+    const run = this.climbRun = new CoveredClimbRun()
     const check = () => run.check()
     const frame = () => new Promise<void>((resolve, reject) => {
       if (run.signal.aborted) { reject(run.signal.reason); return }
@@ -1610,10 +1600,9 @@ export class Game {
         resolve()
       })
     })
-    // Between slices: behind an open menu, after input has had its turn (idle callback), then the
-    // next frame; behind the veil, the next frame.
+    // Between slices: after input has had its turn (idle callback), then the next frame.
     const next = async () => {
-      if (!this.climbVeiled && typeof requestIdleCallback === 'function') {
+      if (typeof requestIdleCallback === 'function') {
         await new Promise<void>((resolve, reject) => {
           if (run.signal.aborted) { reject(run.signal.reason); return }
           let idleId: number | undefined
@@ -1633,7 +1622,6 @@ export class Game {
       }
       await frame(); check()
     }
-    const progress = (phase: string) => this.climbStatus?.(phase)
     const slices: number[] = []
     const slice = (work: () => void) => { const t = performance.now(); try { work() } finally { slices.push(performance.now() - t) } }
     let climbed = false, to = from
@@ -1646,7 +1634,6 @@ export class Game {
       if (!climbed) return
       to = q.governor.level
       longFrames.event('Covered climb')
-      progress('Updating graphics settings')
       await frame(); await frame(); check() // systems adopt the new level in their own updates
       const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
       // The hold target carries the renderer's own MSAA sample count: with a render target set, three
@@ -1655,8 +1642,8 @@ export class Game {
       if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { deferTextureDispose(this.climbHold); this.climbHold = null }
       const holdTarget = this.climbHold ??= new THREE.RenderTarget(4, 4, { samples: this.renderer.samples })
       // The last picture is held (the preparation draws composite off screen) only where the world
-      // is visible behind the menu. Where the galaxy covers it, or the veil does, the preparation
-      // draws to the canvas as a single-frame climb did, and the new render scale is applied now,
+      // is visible behind the menu. Where the galaxy covers it, the preparation draws to
+      // the canvas as a single-frame climb did, and the new render scale is applied now,
       // so the preparation draws reach the resized targets and the job's last frame finds nothing
       // new to set up (on WebGL 2 that last frame cost 1 to 2.5 s).
       const holding = () => this.view() === 'lobby'
@@ -1672,7 +1659,6 @@ export class Game {
       })
       // One part per frame: the systems' own level changes, the bots' other shading sets (built
       // as stand-ins), then the draw that requests every pipeline.
-      progress('Preparing visible surfaces')
       slice(() => { for (const system of this.systems) system.prepareClimb?.() })
       await next()
       // Each vehicle's stand-ins are made once per climb and drawn again by the confirmation: made a
@@ -1697,14 +1683,11 @@ export class Game {
         slice(() => this.prepareClimbedLevel({ systems: false, fleet: false, standIns: part, only: new Set(), units }, draws(true)))
         await next()
       }
-      progress('Preparing vehicles')
       const fleetStandIns: THREE.Mesh[] = []
       slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, done: standInsDone, collect: fleetStandIns }, draws(true)))
       await next()
-      progress('Compiling graphics pipelines')
       if (batch && !await batch.ready()) console.warn('Covered climb: a graphics pipeline failed')
       check()
-      progress('Drawing the new level')
       if (batch) slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, standIns: [...standIns, ...fleetStandIns] }, draws(false)))
       await frame(); check()
       // The first presented frame at the new level: its render scale is applied with it (deferPixelRatio).
@@ -1712,9 +1695,8 @@ export class Game {
       await this.finishWorldFrame(run.signal, check, false)
       check()
       this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
-      // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
-      // Keep isApplyingQuality true through the settle frames so #719 diagnostics classify any
-      // behind-the-veil shader work as covered rather than post-reveal.
+      // Ordinary frames until no shader work is left, as a manual change ends, with
+      // isApplyingQuality still true.
       this.settlingQuality = true
       this.applyingQuality = false
       let clean = 0
@@ -1731,16 +1713,15 @@ export class Game {
       const outcome = await run.run(work)
       if (outcome === 'done') { if (climbed) this.climbStats.taken++ }
       else if (climbed) {
-        // Out of time behind the veil counts against the level (backoff, then no more tries this
-        // session); a world that went away, or a failure, only puts the level back.
-        if (outcome === 'aborted' && this.holdDraws) {
-          // Reapplying a preset runs terrain and vehicle listeners. Wait for the
-          // cloud, unless another quality choice has already superseded this climb.
-          this.heldClimbRollback = () => { if (q.governor.level === to) q.abandonClimb(from, to, false) }
-        } else q.abandonClimb(from, to, outcome === 'veil')
+        // Only Auto's own climb goes back: a level the player chose from the menu meanwhile, even
+        // the one being climbed to, is theirs.
+        const goBack = () => { const g = q.governor; if (g.level === to && g.auto && !g.levelPinned) q.abandonClimb(from) }
+        // Reapplying a preset runs terrain and vehicle listeners. Under a planet flight, wait for the cloud.
+        if (outcome === 'aborted' && this.holdDraws) this.heldClimbRollback = goBack
+        else goBack()
         this.climbStats.abandoned++
         longFrames.event('Covered climb abandoned')
-        console.warn('Covered climb abandoned:', outcome === 'veil' ? `not done ${CLIMB_VEIL_MS / 1000} s after the veil went up` : outcome === 'aborted' ? 'the world changed' : 'it failed')
+        console.warn('Covered climb abandoned:', outcome === 'aborted' ? 'play resumed or the world changed' : 'it failed')
       }
     } finally {
       run.abort()

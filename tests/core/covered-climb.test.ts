@@ -1,13 +1,13 @@
 // A covered quality climb's job control (src/core/coveredClimb.ts). The bugs these catch: a
 // player who leaves a world mid-climb must not leave the job drawing a disposed scene; a slow
-// device behind an open menu must not have its climb cut short when nobody is waiting; and the
-// Applying veil must not hang once someone is.
+// device behind an open menu must not have its climb cut short when nobody is waiting; and Resume
+// must give the game back at once, whatever the climb is doing (#932).
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Game } from '../../src/core/Game'
 import { CoveredClimbRun } from '../../src/core/coveredClimb'
 
-const VEIL_MS = 8_000
 beforeEach(() => { vi.useFakeTimers() })
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 /** A job of `steps` steps, one per `stepMs`, checking between steps as Game's job does. */
 function job(steps: number, stepMs: number, ran: { steps: number }) {
@@ -21,7 +21,7 @@ function job(steps: number, stepMs: number, ran: { steps: number }) {
 }
 
 it('stops a job at its next step when the world goes away, and runs no step after', async () => {
-  const run = new CoveredClimbRun(VEIL_MS), ran = { steps: 0 }
+  const run = new CoveredClimbRun(), ran = { steps: 0 }
   const outcome = run.run(job(10, 100, ran))
   await vi.advanceTimersByTimeAsync(350)
   const before = ran.steps
@@ -33,24 +33,68 @@ it('stops a job at its next step when the world goes away, and runs no step afte
 })
 
 it('lets a job behind the open menu take as long as it needs', async () => {
-  const run = new CoveredClimbRun(VEIL_MS), ran = { steps: 0 }
-  const steps = Math.ceil((VEIL_MS * 3) / 100)
+  const run = new CoveredClimbRun(), ran = { steps: 0 }
+  const steps = 240
   const outcome = run.run(job(steps, 100, ran))
-  await vi.advanceTimersByTimeAsync(VEIL_MS * 3 + 100)
+  await vi.advanceTimersByTimeAsync(24_100)
   await expect(outcome).resolves.toBe('done')
   expect(ran.steps).toBe(steps)
 })
 
-it('ends a job not done the veil ceiling after the Applying veil went up', async () => {
-  const run = new CoveredClimbRun(VEIL_MS), ran = { steps: 0 }
-  const outcome = run.run(job(1_000, 100, ran))
-  await vi.advanceTimersByTimeAsync(VEIL_MS * 2) // behind the menu: no ceiling yet
-  run.veilShown()
-  await vi.advanceTimersByTimeAsync(VEIL_MS - 1)
-  let settled = false
-  void outcome.then(() => { settled = true })
+/** A real Game's loop and climb, without a GPU: a climb from Low to Medium under way behind the menu. */
+async function climbing() {
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16))
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const governor = { level: 1, pendingLevel: 2 as number | null, auto: true, levelPinned: false }
+  const quality = {
+    governor, isLoading: false, takePixelRatio() {}, frame: vi.fn(),
+    pendingClimbReady: () => governor.pendingLevel !== null,
+    takePendingClimb: () => { governor.pendingLevel = null; return ++governor.level },
+    abandonClimb: vi.fn((level: number) => { governor.level = level }),
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    canvas: { style: { visibility: '' } }, drawsHeld: false, view: () => 'lobby', quality,
+    climbStats: { taken: 0, abandoned: 0 }, abortCoveredClimb: Game.prototype.abortCoveredClimb,
+  })
+  game.climbJob = game.takeCoveredClimb()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(governor.level).toBe(2)
+  expect(game.isApplyingQuality).toBe(true)
+  return { game, governor, quality }
+}
+/** One turn of the loop, as far as the view decides what a climb under way does. */
+async function resume(game: { view: () => string; resumePlay(view: string): void }) {
+  game.view = () => 'playing'
+  game.resumePlay(game.view())
   await vi.advanceTimersByTimeAsync(0)
-  expect(settled).toBe(false)
-  await vi.advanceTimersByTimeAsync(1)
-  await expect(outcome).resolves.toBe('veil')
+}
+
+it('gives the game back at the old level when Resume interrupts a climb', async () => {
+  const { game, governor, quality } = await climbing()
+  game.resumePlay('lobby')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(governor.level).toBe(2) // the menu is still open: the climb goes on
+  await resume(game)
+  expect(quality.abandonClimb).toHaveBeenCalledExactlyOnceWith(1)
+  expect(governor.level).toBe(1)
+  expect(game.isApplyingQuality).toBe(false) // the next frame draws
+  expect(game.climbJob).toBeNull() // and the next pause may climb again
+})
+
+it.each([{ levelPinned: true }, { auto: false }, { level: 3, levelPinned: true }])('keeps what the player chose in the menu during a climb (%o)', async choice => {
+  const { game, governor, quality } = await climbing()
+  Object.assign(governor, choice)
+  await resume(game)
+  expect(quality.abandonClimb).not.toHaveBeenCalled()
+  expect(governor).toMatchObject(choice)
+})
+
+it('keeps a climb whose level is already prepared and drawing', async () => {
+  const { game, governor } = await climbing()
+  game.applyingQuality = false; game.settlingQuality = true
+  await resume(game)
+  expect(governor.level).toBe(2)
+  game.abortCoveredClimb()
+  await vi.advanceTimersByTimeAsync(0)
 })
