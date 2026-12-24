@@ -84,7 +84,8 @@ import { createTerrain } from './world'
 import { archDestinationRoom, inArchDoorway } from './world/arch/archCrossing'
 import { ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
-import { archDestinations, worldArch } from './world/arch/params'
+import { worldArch } from './world/arch/params'
+import { WorldArch } from './world/arch/WorldArch'
 import { settingsForRecipe } from './world/planetMap'
 import { planetById } from './world/planetRecipes'
 import { nearestImage } from '../shared/wrap'
@@ -974,13 +975,13 @@ async function main(): Promise<void> {
     return true
   }
   // ---- World arch (#993): the crossing. Everything below to the matching end mark. ----
-  // The destination shown. The arch's own module takes this over when the parts are joined.
-  let archShown = 0
-  const archDestination = (): ArchDestination | null => {
-    if (!worldArch.value) return null
-    const list = archDestinations(currentPlanet().id)
-    return list.length ? list[((archShown % list.length) + list.length) % list.length] : null
-  }
+  // The arch itself: the monolith, its far view and which world it shows. It builds nothing
+  // while `world.arch` is off.
+  const worldArchSystem = new WorldArch({
+    game, terrain,
+    world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
+    prepare: destination => archTransit?.prepare(destination),
+  })
   /** This world's arch in the wrap image nearest `at`, or null when it has none. */
   function archNear(at: { x: number; z: number }): PortalPose | null {
     const site = (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.() ?? null
@@ -1002,8 +1003,9 @@ async function main(): Promise<void> {
     now: () => performance.now(),
     vehicle: () => (shell.playing && !shell.transitioning ? slot.current : undefined),
     nearArch: () => archNear(slot.current.body.translation()),
-    destination: archDestination,
-    step: dir => { archShown += dir },
+    destination: () => worldArchSystem.destination(),
+    plates: () => worldArchSystem.plates(),
+    step: dir => worldArchSystem.step(dir),
     prepare: destination => {
       const room = archRoom(destination)
       if (room) preconnectRoom(room)
@@ -1041,8 +1043,9 @@ async function main(): Promise<void> {
       heightAt: (x, z) => terrain.heightAt(x, z),
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
-    // The far view's part joins here: fill the screen at the crossing, hand back on release.
-    fillView: on => {
+    // The far view fills the screen at the crossing and hands back to the real world on release.
+    fillView: (on, destination) => {
+      worldArchSystem.fill(on, destination)
       if (on || archStagedBefore === undefined) return
       terrain.staged = archStagedBefore
       archStagedBefore = undefined
@@ -1054,6 +1057,7 @@ async function main(): Promise<void> {
     heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
   })
   game.add(archTransit, 'World arch crossing')
+  game.add(worldArchSystem, 'World arch')
   // ---- End of the world arch crossing (#993). ----
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
@@ -1219,7 +1223,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { archTransit, planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { archTransit, worldArch: worldArchSystem, planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

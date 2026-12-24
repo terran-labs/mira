@@ -1,0 +1,338 @@
+/**
+ * World arch (#993): the arch as the game holds it. One class joins its parts.
+ *
+ * - Where it stands: `terrain.worldArchSite()` (archLayout.ts), found again on every rebuild of
+ *   the ground and when the setting changes.
+ * - The monolith: `buildArch` (archMesh.ts), seated at the site, with its colliders.
+ * - The far view: `FarView`, in the opening, bending with the monolith.
+ * - Which world is shown: the floor plates step it (`createPlateStepper`, driven by the
+ *   crossing), the sign lights the glyph and the far view changes.
+ * - The crossing (archTransit.ts) asks this class for the destination and the plates, and tells
+ *   it when the far view should fill the screen and when to hand back to the real world.
+ *
+ * With `world.arch` off, or on a world with no site, nothing exists: no mesh, no material, no
+ * collider, no worker, no render target and no request. Turning the setting off removes it all.
+ *
+ * Nothing is built in view when the world is entered with the setting already on: the stone's
+ * one material and the far view's pipelines are made here at the build and warmed by the game's
+ * covered precompile (`precompileMeshes`). The material and the far view are kept across a
+ * rebuild and across a crossing, so arriving on another world compiles nothing.
+ */
+import * as THREE from 'three/webgpu'
+import { params } from '../../../shared/params'
+import type { RecipeId } from '../../../shared/recipes'
+import type { Game, System } from '../../core/Game'
+import { RAPIER } from '../../core/physics'
+import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
+import { setCurveOwner } from '../curve'
+import { monumentColliderDesc } from '../terrain/MonumentSystem'
+import type { Terrain } from '../Terrain'
+import { FarView } from './FarView'
+import { archDesignation } from './archGlyphs'
+import { type ArchMaterial, createArchMaterial } from './archMaterial'
+import { type BuiltArch, buildArch } from './archMesh'
+import { ARCH_OPENING_HEIGHT, type ArchDestination, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { archDestinations, archLook, worldArch } from './params'
+
+/** Seconds the sign's light takes to cross from one glyph to the next. */
+const GLYPH_BLEND_SECONDS = 0.35
+/** Seconds the far view takes to grow from the opening to the whole screen at a crossing. */
+const FILL_SECONDS = 0.18
+
+export interface WorldArchOptions {
+  game: Game
+  terrain: Terrain
+  /** The world the player is on now: its recipe id, its name and its seed. */
+  world(): { recipe: string; name: string; seed: number }
+  /** Warm a destination's room and ground (the crossing's `prepare`). */
+  prepare?(destination: ArchDestination): void
+}
+
+type SitedTerrain = Terrain & { worldArchSite?: () => ArchSite | null }
+
+const NO_PLATES: readonly ArchStepPlate[] = []
+
+export class WorldArch implements System {
+  private readonly game: Game
+  private readonly terrain: SitedTerrain
+  private arch: BuiltArch | null = null
+  private material: ArchMaterial | null = null
+  private view: FarView | null = null
+  private colliders: RAPIER.Collider[] = []
+  private site: ArchSite | null = null
+  /** The opening as the far view is given it: the aperture's centre in the world, and the arch's axes. */
+  private aperture: PortalPose | null = null
+  private destinations: ArchDestination[] = []
+  private shown = 0
+  private blend = 1
+  /** The recipe last crossed from: the arch on the far side opens showing the way back. */
+  private cameFrom: string | null = null
+  /** The recipe the arch standing now was built on. */
+  private here: string | null = null
+  private dirty = true
+  /** A crossing is under way and the far ground is not in yet: this world's arch is left as it is. */
+  private awaitingGround = false
+  private filling = false
+  private fillLevel = 0
+  /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
+  private readonly lock = new THREE.Matrix4()
+  private readonly farSites = new Map<string, ArchSite>()
+  private readonly unsubscribe: (() => void)[] = []
+  private disposed = false
+
+  private readonly m4 = new THREE.Matrix4()
+  private readonly v = new THREE.Vector3()
+  private readonly ax = new THREE.Vector3()
+  private readonly ay = new THREE.Vector3()
+  private readonly az = new THREE.Vector3()
+
+  constructor(private readonly options: WorldArchOptions) {
+    this.game = options.game
+    this.terrain = options.terrain
+    this.unsubscribe.push(params.onChange((id) => {
+      if (id === worldArch.def.id || id === archLook.def.id) this.dirty = true
+    }))
+    const off = this.terrain.onRegenerate?.(() => {
+      this.awaitingGround = false
+      // In the same step as the new ground: the old world's colliders must not outlive it.
+      this.rebuild()
+    })
+    if (off) this.unsubscribe.push(off)
+    this.rebuild()
+  }
+
+  /** The destination shown now, or null when there is no arch here. */
+  destination(): ArchDestination | null {
+    if (!this.arch || this.destinations.length === 0) return null
+    return this.destinations[this.shown] ?? null
+  }
+
+  /** The floor plates of the arch standing now, in its frame. */
+  plates(): readonly ArchStepPlate[] {
+    return this.arch?.plates ?? NO_PLATES
+  }
+
+  /** A floor plate was passed over: show the previous (-1) or the next (1) world. */
+  step(dir: -1 | 1): void {
+    const count = this.destinations.length
+    if (!this.arch || count === 0) return
+    this.shown = (((this.shown + dir) % count) + count) % count
+    this.blend = 0
+    this.arch.setDestinationIndex(this.shown, 0)
+    this.arch.pulsePlate(dir)
+    this.showDestination()
+    const destination = this.destination()
+    if (destination) {
+      try { this.options.prepare?.(destination) } catch (error) { console.warn('World arch: prepare failed', error) }
+    }
+  }
+
+  /**
+   * Where the far world's arch stands, when it is known: the far view looks out from there.
+   * Until it is given the far view looks out from that world's middle (see `farSite`).
+   */
+  setFarSite(destination: ArchDestination, site: ArchSite): void {
+    this.farSites.set(`${destination.recipe}:${destination.seed}`, site)
+    const shown = this.destination()
+    if (shown && shown.recipe === destination.recipe && shown.seed === destination.seed) this.showDestination()
+  }
+
+  /**
+   * The crossing: `true` as the vehicle passes the frame (the far view grows to the whole screen
+   * and stays there while the far world is built), `false` when the far ground is drawn and the
+   * vehicle is out of the far arch (the real world is shown again). No flash and no effect.
+   */
+  fill(on: boolean, destination?: ArchDestination): void {
+    if (on) {
+      this.filling = true
+      this.awaitingGround = true
+      // By now the crossing has already named the far world as current: use what was built.
+      this.cameFrom = this.here
+      const pose = this.aperture
+      if (pose) {
+        this.game.camera.updateMatrixWorld()
+        this.lock.copy(this.game.camera.matrixWorldInverse).multiply(this.poseMatrix(pose, this.m4))
+      }
+      if (destination && this.view) this.view.prepare()
+      return
+    }
+    this.filling = false
+    this.awaitingGround = false
+    this.fillLevel = 0
+    if (this.view) this.view.fill = 0
+    // The new world's arch, built when its ground came in, shows its own destination from here.
+    if (this.arch) this.showDestination()
+    else this.removeShared()
+  }
+
+  update(dt: number): void {
+    if (this.disposed) return
+    if (this.dirty && !this.awaitingGround) this.rebuild()
+    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    const camera = this.game.camera
+    const arch = this.arch
+    if (arch && this.site) {
+      const p = this.site.pose.p
+      arch.selectLod(camera.getWorldPosition(this.v).distanceTo(this.ax.set(p[0], p[1], p[2])))
+      if (this.blend < 1) {
+        this.blend = Math.min(1, this.blend + step / GLYPH_BLEND_SECONDS)
+        arch.setDestinationIndex(this.shown, this.blend)
+      }
+      arch.update(step)
+    }
+    const view = this.view
+    if (!view) return
+    if (this.filling) {
+      this.fillLevel = Math.min(1, this.fillLevel + step / FILL_SECONDS)
+      view.fill = this.fillLevel
+      // The opening rides with the camera, so the view holds still on screen while the world
+      // under the vehicle is replaced.
+      camera.updateMatrixWorld()
+      this.m4.multiplyMatrices(camera.matrixWorld, this.lock)
+      this.m4.extractBasis(this.ax, this.ay, this.az)
+      this.v.setFromMatrixPosition(this.m4)
+      view.update(camera, { p: [this.v.x, this.v.y, this.v.z], n: [this.az.x, this.az.y, this.az.z], up: [this.ay.x, this.ay.y, this.ay.z] }, step)
+      return
+    }
+    // Out of range or out of view the far view returns at once and draws nothing.
+    if (this.aperture) view.update(camera, this.aperture, step)
+    else view.apertureMesh.visible = false
+  }
+
+  /** For the game's covered precompile: the stone at each detail level, and the opening. */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.arch) yield* this.arch.lods
+    if (this.view) {
+      // The far scene's own pipelines, drawn once into its picture while the world is covered.
+      try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
+      yield this.view.apertureMesh
+    }
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    for (const off of this.unsubscribe) off()
+    this.unsubscribe.length = 0
+    this.removeArch()
+    this.removeShared()
+  }
+
+  /** Find the site and build what stands on it, or remove everything when there is none. */
+  private rebuild(): void {
+    if (this.disposed) return
+    this.dirty = false
+    this.removeArch()
+    const site = worldArch.value ? this.terrain.worldArchSite?.() ?? null : null
+    this.site = site
+    if (!site) {
+      // Nothing here. A far view still filling the screen is kept until the crossing ends.
+      if (!this.filling) this.removeShared()
+      return
+    }
+    const world = this.options.world()
+    this.here = world.recipe
+    this.destinations = archDestinations(world.recipe)
+    const back = this.cameFrom ? this.destinations.findIndex(d => d.recipe === this.cameFrom) : -1
+    if (back >= 0) this.shown = back
+    this.cameFrom = null
+    if (this.shown >= this.destinations.length) this.shown = 0
+
+    const frame = orthonormalPortalFrame(site.pose.n, site.pose.up)
+    const p = site.pose.p
+    const sill = p[1] - ARCH_OPENING_HEIGHT / 2
+    const look = this.terrain.lookIndex?.() ?? 0
+    // One material for every arch this session: a rebuild or a new world sets uniforms on it.
+    this.material ??= createArchMaterial(look)
+    const arch = buildArch(Math.max(0, Math.min(2, Math.round(Number(archLook.value) || 0))) as ArchLook, {
+      look,
+      designation: archDesignation(world.name, world.seed),
+      destinations: this.destinations.map(d => d.recipe as RecipeId),
+      groundDrop: Math.max(0, sill - site.groundY),
+      wet: site.wet,
+      ground: (right, n) => this.terrain.heightAt(p[0] + frame.right[0] * right + frame.n[0] * n, p[2] + frame.right[2] * right + frame.n[2] * n) - sill,
+    }, this.material)
+    const yaw = Math.atan2(frame.n[0], frame.n[2])
+    arch.seat(p[0], p[1], p[2], yaw)
+    arch.setDestinationIndex(this.shown, 1)
+    this.blend = 1
+    this.game.scene.add(arch.group)
+    this.arch = arch
+    const origin = { x: p[0], y: p[1], z: p[2], scale: 1 }
+    for (const spec of arch.colliders) {
+      const { desc, ox, oy, oz } = monumentColliderDesc(spec, origin, yaw)
+      desc.setTranslation(p[0] + ox, p[1] + oy, p[2] + oz)
+      this.colliders.push(this.game.world.createCollider(desc))
+    }
+
+    // The opening: the aperture's centre (half the stone's depth in) on the arch's own axes.
+    const c = arch.aperture.centre
+    this.aperture = {
+      p: [
+        p[0] + frame.right[0] * c[0] + frame.up[0] * c[1] + frame.n[0] * c[2],
+        p[1] + frame.right[1] * c[0] + frame.up[1] * c[1] + frame.n[1] * c[2],
+        p[2] + frame.right[2] * c[0] + frame.up[2] * c[1] + frame.n[2] * c[2],
+      ],
+      n: frame.n,
+      up: frame.up,
+    }
+    if (!this.view) {
+      this.view = new FarView({ renderer: this.game.renderer })
+      this.game.scene.add(this.view.apertureMesh)
+    }
+    // The far view and the stone round it bend with the planet as one piece.
+    setCurveOwner(this.view.apertureMesh, arch.curveOwner)
+    if (!this.filling) this.showDestination()
+  }
+
+  /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
+  private showDestination(): void {
+    const destination = this.destination()
+    if (destination && this.view) this.view.setDestination(destination, this.farSite(destination))
+  }
+
+  /**
+   * Where the far view looks out from. The far arch's true place needs the far world's real
+   * ground, which exists only after a crossing, so until `setFarSite` gives a better one this is
+   * that world's middle, facing a direction fixed by its seed, at the height of its own ground
+   * there (FarView lifts the viewpoint onto its coarse ground).
+   */
+  private farSite(destination: ArchDestination): ArchSite {
+    const known = this.farSites.get(`${destination.recipe}:${destination.seed}`)
+    if (known) return known
+    const turn = ((Math.imul(destination.seed | 0, 0x9e3779b1) >>> 0) / 0x100000000) * Math.PI * 2
+    return { pose: { p: [0, 0, 0], n: [Math.sin(turn), 0, Math.cos(turn)], up: [0, 1, 0] }, groundY: 0, wet: false }
+  }
+
+  private poseMatrix(pose: PortalPose, out: THREE.Matrix4): THREE.Matrix4 {
+    const f = orthonormalPortalFrame(pose.n, pose.up)
+    out.makeBasis(this.ax.fromArray(f.right), this.ay.fromArray(f.up), this.az.fromArray(f.n))
+    return out.setPosition(pose.p[0], pose.p[1], pose.p[2])
+  }
+
+  /** The monolith and its colliders. The material and the far view stay for the next build. */
+  private removeArch(): void {
+    for (const collider of this.colliders) {
+      if (collider.isValid()) this.game.world.removeCollider(collider, true)
+    }
+    this.colliders.length = 0
+    this.arch?.dispose()
+    this.arch = null
+    this.aperture = null
+    this.site = null
+  }
+
+  /** What is kept between builds: gone when the world has no arch. */
+  private removeShared(): void {
+    this.view?.dispose()
+    this.view = null
+    this.material?.material.dispose()
+    this.material = null
+    this.destinations = []
+    this.farSites.clear()
+  }
+}
