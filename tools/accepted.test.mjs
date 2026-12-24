@@ -199,6 +199,11 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     nexus([{ ...job, tip: beta, issue: null }])
     const clean = await accepted('accept', 'fix/7-other')
     assert.deepEqual([clean.status, /on the beta already/.test(clean.stdout)], [0, true], clean.stderr)
+    // So is one on main, also when the beta does not have that commit.
+    git('checkout', '-q', '-b', 'fix/8-next', beta); const onMain = commit('on-main'); git('push', '-q', '--force', 'origin', `${onMain}:refs/heads/main`); commit('next'); git('push', '-q', 'origin', 'fix/8-next')
+    nexus([{ ...job, tip: onMain, issue: null }])
+    const next = await accepted('accept', 'fix/8-next')
+    assert.deepEqual([next.status, /on main already/.test(next.stdout)], [0, true], next.stderr)
     // Nexus is away: no answer is not a clean one, and going without it is said out loud.
     nexus(null)
     assert.match(await refused('fix/7-other'), /could not check Nexus/)

@@ -124,7 +124,7 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   return out
 }
 
-/** Hidden test failures that speak against accepting `sha` on `branch`: { mine, beta }. Throws when Nexus cannot be read. */
+/** Hidden test failures that speak against accepting `sha` on `branch`, and those every branch starts from: { mine, ground }. Throws when Nexus cannot be read. */
 function hiddenIn(cwd, sha, branch) {
   const folder = ledgerFolder(dirname(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')))
   execFileSync(process.execPath, [COLLECTOR, '--out', join(folder, 'nexus-collector.json')], { cwd, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'ignore', 'pipe'] })
@@ -135,11 +135,11 @@ function hiddenIn(cwd, sha, branch) {
   try { live = resolveLiveBeta((cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))?.commit } catch { /* then nothing is excused */ }
   // A branch that has moved on still counts, and so does a job whose branch nobody can name any more, by its issue.
   const about = open.filter((r) => r.branch === branch || graph.contains(sha, r.tip) || (!r.branch && issue && r.issue === issue))
-  // A failure on the beta itself is every branch's starting point, and no reason to hold one of them back.
-  // Branches are cut from the tip of its release branch, which is the beta and its release notes.
+  // A failure on the beta or on main is every branch's starting point, and no reason to hold one of them back.
+  // Branches are cut from the tip of the beta's release branch, which is the beta and its release notes.
   const onBeta = (tip) => inside(cwd, tip, live) || yes(cwd, 'diff', '--quiet', live, tip, '--', ':/', ':(top,exclude)release-notes')
-  const beta = about.filter((r) => live && onBeta(r.tip)), mine = about.filter((r) => !beta.includes(r))
-  return { mine, beta }
+  const ground = about.map((r) => ({ ...r, on: live && onBeta(r.tip) ? 'the beta' : inside(cwd, r.tip, 'origin/main') ? 'main' : null })).filter((r) => r.on), held = new Set(ground.map((r) => r.job))
+  return { mine: about.filter((r) => !held.has(r.job)), ground }
 }
 
 function accept(cwd, name, tip, unchecked) {
@@ -153,7 +153,7 @@ function accept(cwd, name, tip, unchecked) {
   if (!unchecked) {
     let hidden
     try { hidden = hiddenIn(cwd, sha, branch) } catch (error) { return refuse(`could not check Nexus for hidden test failures (${firstLine(error)}). Try again, or accept without the check: --unchecked "<why>"`) }
-    for (const r of hidden.beta) console.log(`Not held against this branch, it is on the beta already: ${r.job} on ${r.tip.slice(0, 9)}, ${r.text}`)
+    for (const r of hidden.ground) console.log(`Not held against this branch, it is on ${r.on} already: ${r.job} on ${r.tip.slice(0, 9)}, ${r.text}`)
     if (hidden.mine.length) {
       for (const r of hidden.mine) console.error(`accepted: Nexus job ${r.job} on ${r.tip?.slice(0, 9)}${r.branch ? ` (${r.branch})` : ''} reported a pass, ${r.failedChecks?.length ? `a check failed, and nobody has said it is fixed: ${r.failedChecks.join('; ')}` : `a test failed, and no pass inside ${sha.slice(0, 9)} covers it: ${r.files.join(', ') || r.text}`}`)
       return refuse(`run ${hidden.mine.length > 1 ? 'them' : 'it'} again on the branch, or say why it was no fault (for a check that is not a test, also when it has passed):\n${hidden.mine.map((r) => `  node tools/lost-work-ledger.mjs --answer ${r.job} "no fault ..."`).join('\n')}`)
