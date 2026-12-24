@@ -160,7 +160,7 @@ export const GEOMORPH = {
   troughOver: 0,
   /**
    * The glaciated range's rock keeps this share of the crag world's own relief: the crag field less
-   * its blur over cragRadius metres, added on the rock roof and the trough wall. The drawn profile
+   * its blur over cragRadius metres, added on the rock roof. The drawn profile
    * alone is a tent, and from the pad a tent reads as a dome; the crags' towers and notches are
    * what made the old skyline a mountain's. 0 leaves the profile as drawn.
    */
@@ -1353,11 +1353,16 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           if (u > 0.02 && u < 0.14) headSite[k] = 1
         }
         if (cragMid) {
-          const onRock = smoothstep(0, 0.25, q)
-          const w = onRock > wallRock ? onRock : wallRock
+          // On the roof only. On the trough wall it dug the face away (pictured: the wall in front
+          // of the pad fell to a grass bank with grey painted on it). A notch takes half what a
+          // tower adds, and no tower passes the summit height, or the pass's closing rescale
+          // shrinks the whole range to fit one spike.
+          const w = smoothstep(0, 0.25, q)
           if (w > 0) {
-            const d = T.crag * (excess[k] - cragMid[k]) * w
-            y += d < -0.5 * y ? -0.5 * y : d
+            let d = T.crag * (excess[k] - cragMid[k]) * w
+            if (d < 0) d *= 0.5
+            if (y + d > T.summit) d = y < T.summit ? T.summit - y : 0
+            y += d < -0.3 * y ? -0.3 * y : d
           }
         }
         target[k] = y
