@@ -44,6 +44,8 @@ import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield
  * world space that belong with it (tyre marks, dust, trails) can move too. Listeners must not
  * move the vehicle.
  */
+/** One foot coming down: where, which way it pointed (level, unit length) and which foot (#887). */
+export interface Footfall { readonly point: THREE.Vector3; readonly facing: THREE.Vector3; readonly side: -1 | 1 }
 export interface TileShiftEvent { type: 'tileshift'; dx: number; dz: number }
 export type VehicleObjectEvents = THREE.Object3DEventMap & { tileshift: TileShiftEvent }
 
@@ -318,6 +320,8 @@ export abstract class Vehicle implements System {
    * up; a listener plays a step when it changes. Zero for anything on wheels, tracks or air.
    */
   get footfalls(): number { return 0 }
+  /** Where the newest of those feet came down, in world space; undefined for anything that does not walk (#887). */
+  get lastFootfall(): Footfall | undefined { return undefined }
   /** True on the fixed step the wheels touched down after being fully airborne. For effects. */
   landedThisStep = false
   /** Downward speed in m/s at the last touchdown (valid when `landedThisStep`). For effects. */

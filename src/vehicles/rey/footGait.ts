@@ -74,6 +74,8 @@ export class ReyFootGait {
   phase = 0
   /** How many boots have come down since this gait was made (#883). Only ever counts up. */
   footfalls = 0
+  /** Where the newest of those boots came down, which way it pointed and which boot it was (#887). */
+  readonly footfall = { point: new Vector3(), facing: new Vector3(0, 0, -1), side: 1 as -1 | 1 }
   private cycle = 0
   private ready = false
   private moving = false
@@ -145,8 +147,9 @@ export class ReyFootGait {
     const stance = phase < duty
     // A footfall is a boot that swung and has now come down: not a boot that was already
     // standing when the walk began, and not one every frame it stays down.
+    let landed = false
     if (!stance) foot.swung = true
-    else if (foot.swung) { foot.swung = false; this.footfalls++ }
+    else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
     const wrapped = phase < foot.phase
     foot.phase = phase
     // A lower speed can widen nominal stance. Only a new cycle can replant an early release.
@@ -165,6 +168,11 @@ export class ReyFootGait {
     const along = supporting ? foot.takeoffRear : rear + (front - rear) * smooth(u)
     const hasSurface = this.sample(foot, root, rotation, along, probe)
     foot.sole.point.copy(this.terrain.point)
+    if (landed) {
+      this.footfall.point.copy(this.terrain.point)
+      this.footfall.facing.copy(this.forward)
+      this.footfall.side = foot.side
+    }
     if (takeoff === undefined) {
       foot.sole.normal.copy(this.terrain.normal)
       foot.facing.copy(this.forward)
