@@ -1,13 +1,33 @@
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import type { ResidentHome } from '../../creatures/glacialFauna/habitat'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
+import type { TerrainData } from '../../terrain/generate'
 import { hash2 } from '../../terrain/noise'
+import { distanceToPolylineCapped } from '../../terrain/raster'
 
 const FOOTPRINT = 9.5 // shelter and sleds outside the seated family
 const BUFFER = 5
 const RISE = .1227845609029046 // tan(7 degrees)
 const RING = 3.8
+
+type Waters = Pick<TerrainData, 'size' | 'lava'>
+
+/** The summit tarn, spring pools and rivers are separate from the resident survey's lakes. */
+function dry(data: Waters, x: number, z: number, radius: number): boolean {
+  const { size, lava } = data
+  const overlaps = (p: { x: number; z: number; radius: number }) =>
+    wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 <= (radius + p.radius) ** 2
+  if ((lava.lake && overlaps(lava.lake)) || lava.pools.some(overlaps)) return false
+  for (const river of lava.rivers) {
+    if ((river.source && overlaps(river.source)) || overlaps(river.pool)) return false
+    const r = radius + river.width / 2, b = river.bounds
+    const px = nearestImage(x, (b.minX + b.maxX) / 2, size), pz = nearestImage(z, (b.minZ + b.maxZ) / 2, size)
+    if (distanceToPolylineCapped(river.points, false, px, pz, r) < r) return false
+  }
+  return true
+}
 
 /** Sample both axes together. A diagonal hillside can pass each axis separately. */
 function gentle(world: CreatureWorld, x: number, z: number): boolean {
@@ -50,7 +70,7 @@ function offRound(home: ResidentHome, x: number, z: number, ax: number, az: numb
     for (let i = 0; i < path.n; i++) {
       const dx = path.x[i] - x, dz = path.z[i] - z
       const d2 = dx * dx + dz * dz
-      if (d2 < (1.4 + margin) ** 2) return false
+      if (d2 < (1.6 + margin) ** 2) return false
       if (d2 > (FOOTPRINT + margin) ** 2 || d2 < (5.6 - margin) ** 2) continue
       if (dx * ax + dz * az < 0 || Math.abs(dx * az - dz * ax) > 4 - margin) return false
     }
@@ -79,8 +99,10 @@ function circle(home: ResidentHome, world: CreatureWorld, x: number, z: number, 
 
 /** Plan once on the same unwrapped coordinates as the round. Try the shortest walks
  * first, facing an existing stop. Never relocate the home to force a camp to fit. */
-export function gatheringAt(seed: number, home: ResidentHome | undefined, world: CreatureWorld): YetiGathering | undefined {
-  if (!home || !world.clear || !home.group.members.length || home.group.members.length > PLACES.length) return
+export function gatheringAt(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): YetiGathering | undefined {
+  const clear = survey.clear
+  if (!home || !clear || !home.group.members.length || home.group.members.length > PLACES.length) return
+  const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
   const { stops } = home.group
   const limit = Math.min(YETI_HOME_RADIUS, home.spec.home.radius) - FOOTPRINT
   if (limit <= 0) return

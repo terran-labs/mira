@@ -1,4 +1,5 @@
 /** Shared camp plan and requests to the Yeti rig (#1087). No renderer or local clock. */
+import { gestures } from '../../yetiCamp/life/gestures'
 export { gatheringAt } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
@@ -57,6 +58,9 @@ export function cueFor(index: number, seconds: number, out: YetiCue, context: Ye
   clearHand(out.left)
   clearHand(out.right)
   out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
+  if (!context.gathering?.seats[index] || context.steppingAside || context.carrying || context.visiting) return out
+  const weight = gatheringWeight(context.hour) * Math.min(1, context.settled)
+  if (weight > 0 && Number.isFinite(seconds)) gestures(index, seconds, out, context, weight)
   return out
 }
 
