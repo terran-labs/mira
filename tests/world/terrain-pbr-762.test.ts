@@ -10,6 +10,7 @@
  *  - Track 1B shoreline boulders (`ShoreBoulders`) and glacial erratics compile valid WGSL
  *    under both KTX2 PBR and procedural fallback modes.
  */
+import { createHash } from 'node:crypto'
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { texture } from 'three/tsl'
@@ -86,7 +87,9 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
     const arrays = texs.filter(t => t.includes('texture_2d_array')).length
     scene.remove(mesh)
     ground.dispose(); geo.dispose()
-    return { bytes, beside, depth, totalTex: beside + depth, arrays }
+    // A short hash of the shader text, so two commits can be shown to build the same ground (#926).
+    const hash = createHash('sha256').update(b.fragmentShader).digest('hex').slice(0, 16)
+    return { bytes, beside, depth, totalTex: beside + depth, arrays, hash }
   } finally {
     env.dispose?.()
   }
@@ -116,7 +119,7 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
     for (const [label, prof, level] of tiers) {
       const proc = buildAlpineGroundWgsl(prof, level, 0)
       const pbr = buildAlpineGroundWgsl(prof, level, 1)
-      console.log(`[wgsl-762] ${label}: proc=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pbr=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}, arrays=${pbr.arrays})`)
+      console.log(`[wgsl-762] ${label}: proc=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pbr=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}, arrays=${pbr.arrays}) sha=${pbr.hash} procSha=${proc.hash}`)
       expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
       expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
       expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
@@ -136,7 +139,7 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
     for (const [label, prof, level] of tiers) {
       const proc = buildAlpineGroundWgsl(prof, level, 0, 'tropic')
       const pbr = buildAlpineGroundWgsl(prof, level, 1, 'tropic')
-      console.log(`[wgsl-926] Tropic ${label}: generated=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pack=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth})`)
+      console.log(`[wgsl-926] Tropic ${label}: generated=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pack=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}) sha=${pbr.hash} generatedSha=${proc.hash}`)
       expect(proc.arrays, `${label}: no pack binding with the pack off`).toBe(0)
       expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
       expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
