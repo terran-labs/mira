@@ -11,6 +11,7 @@ import { params } from '../../shared/params'
 import { seaGlowFrequency, waterSeaGlow } from '../../shared/previewParams'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { PLANETS } from '../../src/world/planetRecipes'
+import { waterSeaFrozen } from '../../src/world/water/params'
 import { seaGlowUniforms, setSeaGlowWorld, updateSeaGlow } from '../../src/world/water/seaGlow'
 import {
   SEA_GLOW_PATCH_FLOOR, SEA_GLOW_WORLD_AFFINITY, seaGlowDarkness, seaGlowNight, seaGlowNightChance, seaGlowOccurrence,
@@ -164,7 +165,7 @@ describe('the gate the sea shaders read', () => {
     params.set(seaGlowFrequency.def.id, seaGlowFrequency.def.default)
     params.set(waterSeaGlow.def.id, waterSeaGlow.def.default)
     params.set('world.seaKind', 1)
-    params.set('world.seaFrozen', false)
+    params.set(waterSeaFrozen.def.id, false)
     setSeaGlowWorld(null)
   })
 

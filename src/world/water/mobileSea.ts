@@ -613,7 +613,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         foam.mulAssign(detailShare)
       })
       // The shore's own foam, before the open sea's whitecaps: what the glowing wake lights (#958).
-      const shoreOnly = foam.toConst()
+      const shoreOnly = float(0).toVar()
+      shoreOnly.assign(foam)
       If(mayCap, () => {
         const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)

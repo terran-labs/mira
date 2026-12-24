@@ -126,7 +126,8 @@ export function seaGlowLight(o: SeaGlowInputs): N {
       const a = sin(o.xz.x.mul(u.waves.x).add(sin(o.xz.y.mul(u.waves.w).add(u.night.y)).mul(1.6)).add(u.night.x))
       const b = sin(o.xz.y.mul(u.waves.z).sub(sin(o.xz.x.mul(u.waves.y).add(u.night.x)).mul(1.3)).add(u.night.y))
       const patch = smoothstep(-0.45, 0.55, a.mul(b)).mul(1 - SEA_GLOW_PATCH_FLOOR).add(SEA_GLOW_PATCH_FLOOR)
-      const light = energy.toVar()
+      const light = float(0).toVar()
+      light.assign(energy)
       // Look 1: close to the camera the light breaks into separate points, each on its own slow
       // flicker; farther off, where a point is smaller than a pixel, it is the smooth light again.
       If(u.night.z.greaterThan(0.5).and(o.dist.lessThan(POINTS_FAR)), () => {
