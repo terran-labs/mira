@@ -265,8 +265,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.cloudHighRes': [false, false, false, false, D, D],
   'post.cloudChromaClamp': [false, false, false, D, D, D],
   'post.cloudAdaptive': [false, false, false, D, D, D],
-  // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample: at
-  // 0.35 and 0.5 scale its history leaves no visible march pattern and far edges stay crisp (#556).
+  // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample at
+  // every level, so far edges stay crisp (#556): each pixel's march offset turns through the whole step
+  // in four drawn frames, which its history averages without help from its neighbours (#824).
   'post.cloudFarSmooth': [D, D, D, D, D, D],
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],

@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
-import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
+import {
+  CloudJitterClock, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
+  clipCloudHistory, cloudJitterPhase, cloudJitterTemporalOffset, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory,
+} from '../../src/fx/post/cloudTemporal'
+import { postCloudFarSkyKeep, postCloudTemporalBlend } from '../../src/fx/post/params'
 import { cloudMarchFraction, cloudMarchStride } from '../../src/fx/post/cloudStrata'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
@@ -174,4 +178,47 @@ it('adapts cloud march stride to clipped rays and gathers samples strictly insid
     }
     if (gather > 0) expect(frac(0.5, gather)).toBeLessThan(0.5)
   }
+})
+
+// Bug this catches: a time offset that stays inside part of the step leaves each Bayer cell marching its own
+// slice for good. History then settles each pixel on a different value: a fixed checker in far cloud (#824).
+it('takes every pixel through the same march phases, whichever Bayer cell it is in (#824)', () => {
+  expect([0, 1, 2, 3].map(cloudJitterTemporalOffset)).toEqual([0, 0.5, 0.25, 0.75])
+  // Exact period 4: no slow beat for a travelling ripple to form on.
+  for (let f = 0; f < 32; f++) expect(cloudJitterTemporalOffset(f)).toBe(cloudJitterTemporalOffset(f + 4))
+  const phase = (x: number, y: number, f: number) => {
+    const p = cloudJitterPhase(x, y) + cloudJitterTemporalOffset(f)
+    return p - Math.floor(p)
+  }
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
+    // Over four frames, one pixel: the whole step in even quarters, so its average matches its neighbours'.
+    expect([0, 1, 2, 3].map(f => phase(x, y, f)).sort()).toEqual([0, 0.25, 0.5, 0.75])
+  }
+  for (let f = 0; f < 4; f++) {
+    // In one frame, one 2x2 cell: still all four phases, so the tent mean cancels the stipple without history.
+    expect([[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => phase(x, y, f)).sort()).toEqual([0, 0.25, 0.5, 0.75])
+  }
+})
+
+it('steps the march once per drawn frame, whatever the frame cap skips (#824)', () => {
+  // Animation frames per drawn frame: 1 uncapped, 2 for 60 on 120 Hz, 3 for 30 on 90 Hz, 4 for 30 on 120 Hz.
+  for (const stride of [1, 2, 3, 4]) {
+    const clock = new CloudJitterClock()
+    const seen = [0, 1, 2, 3].map(i => {
+      const offset = clock.offset(100 + i * stride)
+      expect(clock.offset(100 + i * stride)).toBe(offset) // a second cloud pass in the same frame
+      return offset
+    })
+    expect(seen).toEqual([0, 0.5, 0.25, 0.75])
+  }
+})
+
+it('always fades a cloud trail on far open sky, whatever the two settings are tuned to (#824)', () => {
+  // A trail that never faded would smear every cloud that ever crossed the sky. Each frame keeps
+  // history weight x far-sky share of it, so both ceilings must stay below 1.
+  expect(postCloudTemporalBlend.def.max!).toBeLessThan(1)
+  expect(postCloudFarSkyKeep.def.max!).toBeLessThan(1)
+  expect(postCloudFarSkyKeep.def.min).toBe(0)
+  // Three seconds at 60 fps at the slowest fade the sliders allow leaves under 1 percent.
+  expect(Math.pow(postCloudTemporalBlend.def.max! * postCloudFarSkyKeep.def.max!, 180)).toBeLessThan(0.01)
 })

@@ -155,13 +155,15 @@ export const postCloudBeforeTaau = defineParam({ id: 'post.cloudBeforeTaau', lab
 export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 /** Issue 709: how far cloud history may stray from this frame's neighbourhood, in standard deviations of it. */
 export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })
-/** Issue 709: how far the march's start offset turns each frame (1 the golden ratio, 0 held still). */
+/** Issue 709: whether the march's start offset steps through its four-frame sequence (1) or holds still (0). */
 export const postCloudJitterTurn = defineParam({ id: 'post.cloudJitterTurn', label: 'Cloud march offset turn per frame', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 /** Issue 709: open sky keeps its cloud history while the camera turns (0 as before: a fast turn threw it away and showed the raw march). */
 export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', label: 'Cloud history kept over open sky while turning', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 /** Issue 709: where there is no cloud history yet (sky newly in view), show the neighbourhood's balanced mean instead of the raw march and its 2x2 stipple (0 raw, as before). */
 export const postCloudFreshSmooth = defineParam({ id: 'post.cloudFreshSmooth', label: 'Smooth cloud newly in view', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.25 })
 /** Issue 709: how much of far cloud's new sample is its balanced neighbourhood mean, which cancels the march's 2x2 phase pattern (0 the raw sample as before; near cloud already takes the mean). */
+/** Issue 824: how much of its history a far open-sky pixel keeps when a drifting rim or thin wisp leaves it, on top of the history weight (0 clears it in one frame, as before). Below 1 at its ceiling, so a trail always fades. */
+export const postCloudFarSkyKeep = defineParam({ id: 'post.cloudFarSkyKeep', label: 'Cloud trail kept on far open sky', group: g, scope: c, default: 0.65, min: 0, max: 0.9, step: 0.05 })
 export const postCloudFarSmooth = defineParam({ id: 'post.cloudFarSmooth', label: 'Smooth the march pattern in far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 /** When Auto reduces effects, smooth the low resolution cloud pass over open sky (#709). */
 export const postCloudUpsample = defineParam({ id: 'post.cloudUpsample', label: 'Smooth reduced clouds', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
