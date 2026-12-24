@@ -346,7 +346,7 @@ export interface ContainedHalfWidth {
 }
 
 /** Metres a drawn river may run past its own half width to meet the bank of a wider channel. */
-export const RIVER_WIDEN = 2
+export const RIVER_WIDEN = 3
 
 /**
  * Compute per-point contained wet half-widths for a bank-seated river (#569):
@@ -368,6 +368,8 @@ export function computeContainedHalfWidths(
   const minHalf = Math.min(halfWidth, 1.0)
   const rawLeft = new Float64Array(n)
   const rawRight = new Float64Array(n)
+  /** Whether each side, left then right, found a real bank. */
+  const onBank = [new Uint8Array(n), new Uint8Array(n)]
 
   const unitSeg = (i: number): [number, number] | null => {
     const a = points[i], b = points[i + 1]
@@ -404,34 +406,42 @@ export function computeContainedHalfWidths(
       const outerX = p.x + sideX * dir * halfWidth
       const outerZ = p.z + sideZ * dir * halfWidth
       if (stillAt && stillAt(outerX, outerZ) >= p.y - 0.15) return halfWidth
+      const groundAt = (d: number): number => ground.heightAt(p.x + sideX * dir * d, p.z + sideZ * dir * d)
+      const meetsBank = (d: number): boolean => groundAt(d + 1.25) >= p.y + 0.08 && groundAt(d + 1.85) >= p.y + 0.1
       const hasBank = (d: number): boolean => {
-        const sx = sideX * dir, sz = sideZ * dir
-        const gInner = cascadeBedSupport && localSlope > 0.25 ? ground.heightAt(p.x + sx * d, p.z + sz * d) : -Infinity
+        const gInner = cascadeBedSupport && localSlope > 0.25 ? groundAt(d) : -Infinity
         // On a steep cascade canyon drop, never extend the wet ribbon interior deep inside a
         // sheer cliff wall (which would otherwise lift a vertical water fin via clearCascadeBed).
         if (cascadeBedSupport && localSlope > 0.25 && gInner > p.y + 2.5) return false
-        const gSkirt = ground.heightAt(p.x + sx * (d + 1.25), p.z + sz * (d + 1.25))
-        const gOuter = ground.heightAt(p.x + sx * (d + 1.85), p.z + sz * (d + 1.85))
-        if (gSkirt >= p.y + 0.08 && gOuter >= p.y + 0.1) return true
+        if (meetsBank(d)) return true
         // On a steep Archipelago cascade chute, bedrock directly under the broad waterfall lip
         // supports the rushing sheet without requiring side levees taller than the plunge.
         if (cascadeBedSupport && localSlope > 0.18) {
-          const bedInner = gInner > -Infinity ? gInner : ground.heightAt(p.x + sx * d, p.z + sz * d)
-          return bedInner >= p.y - RIVER_DRAPE_DEPTH - 0.35 && gSkirt >= p.y - RIVER_DRAPE_DEPTH - 0.55
+          const bedInner = gInner > -Infinity ? gInner : groundAt(d)
+          return bedInner >= p.y - RIVER_DRAPE_DEPTH - 0.35 && groundAt(d + 1.25) >= p.y - RIVER_DRAPE_DEPTH - 0.55
         }
         return false
       }
-      if (hasBank(halfWidth)) return halfWidth
-      for (let d = halfWidth - 0.5; d >= minHalf; d -= 0.5) {
-        if (hasBank(d)) return d
+      if (!cascadeBedSupport) {
+        for (let d = halfWidth; d >= minHalf; d -= 0.5) if (hasBank(d)) return d
+        return minHalf
       }
-      // No bank within the river's own width: a gentle channel may simply be a little wider. Carry
-      // the water on to its bank. Pinched to a metre instead, its side dived to the bed in open
-      // water and showed through the surface as a dark straight edge (#816).
-      if (cascadeBedSupport && localSlope <= 0.25) {
-        for (let d = halfWidth + 0.25; d <= halfWidth + RIVER_WIDEN; d += 0.25) if (hasBank(d)) return d
+      const banked = (d: number): boolean => meetsBank(d) && hasBank(d)
+      const found = (d: number): number => { onBank[dir < 0 ? 0 : 1][i] = 1; return d }
+      for (let d = halfWidth; d >= minHalf; d -= 0.5) if (banked(d)) return found(d)
+      // A channel may simply be a little wider than its river. Carry the water on to its bank.
+      // Pinched to a metre instead, its side dived to the bed in open water and showed through the
+      // surface as a dark straight edge (#816).
+      for (let d = halfWidth + 0.25; d <= halfWidth + RIVER_WIDEN; d += 0.25) if (banked(d)) return found(d)
+      for (let d = halfWidth; d >= minHalf; d -= 0.5) if (hasBank(d)) return d
+      // No bank at all: the sheet rolls down to the highest ground beside it, where it is thinnest,
+      // or keeps its own width over flat ground. Where the ground falls away it stays pinched.
+      let best = minHalf, top = -Infinity
+      for (let d = minHalf; d <= halfWidth + RIVER_WIDEN; d += 0.25) {
+        const g = groundAt(d + 1.25), score = g - 0.15 * Math.abs(d - halfWidth)
+        if (score > top && g >= p.y - RIVER_DRAPE_DEPTH - 0.55) { top = score; best = d }
       }
-      return minHalf
+      return best
     }
     rawLeft[i] = measureSide(-1)
     rawRight[i] = measureSide(1)
@@ -456,8 +466,8 @@ export function computeContainedHalfWidths(
       const sL = (rawLeft[i00] + rawLeft[i0] * 2 + rawLeft[i] * 4 + rawLeft[i1] * 2 + rawLeft[i11]) * 0.1
       const sR = (rawRight[i00] + rawRight[i0] * 2 + rawRight[i] * 4 + rawRight[i1] * 2 + rawRight[i11]) * 0.1
       out[i] = {
-        left: Math.min(rawLeft[i], sL),
-        right: Math.min(rawRight[i], sR),
+        left: onBank[0][i] ? rawLeft[i] : Math.min(rawLeft[i], sL),
+        right: onBank[1][i] ? rawRight[i] : Math.min(rawRight[i], sR),
       }
       continue
     }
@@ -474,9 +484,10 @@ export function computeContainedHalfWidths(
     // so the fade cannot flare over an unsupported edge on either side.
     const taper = (i: number, j: number) => {
       const a = points[i], b = points[j]
-      const reach = 0.36 * Math.hypot(a.x - b.x, a.z - b.z)
-      out[i].left = Math.min(out[i].left, out[j].left + reach)
-      out[i].right = Math.min(out[i].right, out[j].right + reach)
+      const run = Math.hypot(a.x - b.x, a.z - b.z)
+      // Back to a bank as directly as it can: every metre short of one is an edge in open water.
+      out[i].left = Math.min(out[i].left, out[j].left + run * (onBank[0][i] ? 0.9 : 0.36))
+      out[i].right = Math.min(out[i].right, out[j].right + run * (onBank[1][i] ? 0.9 : 0.36))
     }
     for (let i = 1; i < n; i++) taper(i, i - 1)
     for (let i = n - 2; i >= 0; i--) taper(i, i + 1)

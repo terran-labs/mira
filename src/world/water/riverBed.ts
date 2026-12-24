@@ -5,11 +5,12 @@ import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
 import { causticWeb, riverCausticScale, riverCaustics } from './caustics'
-import { RIVER_WIDEN } from './falls'
+import type { ContainedHalfWidth } from './falls'
 import { seaNoiseTime } from './seaDetail'
 
 type Point = { x: number; y: number; z: number }
-type Reach = { width: number; points: readonly Point[] }
+/** `halves`: how far the water drawn reaches either side of each point (falls.ts computeContainedHalfWidths). */
+type Reach = { width: number; points: readonly (Point & { blend?: number })[]; halves?: readonly ContainedHalfWidth[] }
 /** Soil remains bare just above and outside the water. */
 export const RIVER_MARGIN = 0.85
 export const BANK_RISE = 0.48
@@ -46,16 +47,22 @@ export class RiverBed {
     this.rows[0].set(ox, oz, 0, 0)
     this.nearest.fill(Infinity)
     for (let k = 1; k < this.rows.length; k++) this.rows[k].set(-12, 0, 0, 0)
-    for (const { width, points } of this.reaches) {
-      const half = width / 2, reach = half + CELL * 2
+    for (const { width, points, halves } of this.reaches) {
+      const half = width / 2
       for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i]
+        // Out on a lake the lake's own bed shows.
+        if ((a.blend ?? 0) > 0.99 && (b.blend ?? 0) > 0.99) continue
+        // Stones lie across the river's planned width even where its water is pinched.
+        const left0 = Math.max(half, halves?.[i - 1].left ?? 0), left1 = Math.max(half, halves?.[i].left ?? 0)
+        const right0 = Math.max(half, halves?.[i - 1].right ?? 0), right1 = Math.max(half, halves?.[i].right ?? 0)
+        const reach = Math.max(left0, left1, right0, right1) + CELL * 2
         const ax = a.x + Math.round((cx * CELL - a.x) / this.size) * this.size - ox
         const az = a.z + Math.round((cz * CELL - a.z) / this.size) * this.size - oz
         const dx = b.x - a.x, dz = b.z - a.z
-        const left = Math.max(0, Math.ceil((ax + Math.min(0, dx) - reach) / CELL))
-        const right = Math.min(N - 1, Math.floor((ax + Math.max(0, dx) + reach) / CELL))
-        if (right < left) continue
+        const from = Math.max(0, Math.ceil((ax + Math.min(0, dx) - reach) / CELL))
+        const to = Math.min(N - 1, Math.floor((ax + Math.max(0, dx) + reach) / CELL))
+        if (to < from) continue
         const lo = Math.max(0, Math.ceil((az + Math.min(0, dz) - reach) / CELL))
         const hi = Math.min(N - 1, Math.floor((az + Math.max(0, dz) + reach) / CELL))
         if (hi < lo) continue
@@ -65,17 +72,18 @@ export class RiverBed {
         const prev = points[Math.max(0, i - 2)], next = points[Math.min(points.length - 1, i + 1)]
         const turn = ((a.x - prev.x) * dz - (a.z - prev.z) * dx + dx * (next.z - b.z) - dz * (next.x - b.x))
           / (length * Math.max(0.1, Math.hypot(a.x - prev.x, a.z - prev.z) + Math.hypot(next.x - b.x, next.z - b.z)))
-        for (let j = lo; j <= hi; j++) for (let k = left; k <= right; k++) {
+        for (let j = lo; j <= hi; j++) for (let k = from; k <= to; k++) {
           const rx = k * CELL - ax, rz = j * CELL - az
           const t = Math.max(0, Math.min(1, (rx * dx + rz * dz) / (length * length)))
           const d = Math.hypot(rx - t * dx, rz - t * dz)
           const index = j * N + k
           if (d >= reach || d >= this.nearest[index]) continue
           this.nearest[index] = d
-          const inside = turn * (dx * rz - dz * rx) / (length * half)
+          const side = dx * rz - dz * rx, inside = turn * side / (length * half)
+          const shore = side > 0 ? right0 + (right1 - right0) * t : left0 + (left1 - left0) * t
           // Deposit finer material on the inside of a curve and along slow margins.
-          this.rows[index + 1].set(half - d, a.y + (b.y - a.y) * t,
-            Math.max(0, Math.min(1, flow + 0.28 * (1 - d / half) - inside * 1.6)), half)
+          this.rows[index + 1].set(shore - d, a.y + (b.y - a.y) * t,
+            Math.max(0, Math.min(1, flow + 0.28 * (1 - d / shore) - inside * 1.6)), shore)
           this.rows[0].z = 1
         }
       }
@@ -194,16 +202,13 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
     const frac: Node = fract(grid)
     const bed: Node = mix(mix(field.element(id), field.element(id.add(1)), frac.x),
       mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y).toVar()
-    If(bed.x.greaterThan(-RIVER_WIDEN - 0.5), () => {
+    If(bed.x.greaterThan(-RIVER_MARGIN - 0.5), () => {
       // The sheet is not flat to its edge: it rolls down over the outer half of the channel and dives
       // into the bank beyond it (surface.ts buildRiverSurface). Shade the stones by the water drawn.
       const nominal = bed.y.sub(p.y).toVar()
-      // Where the channel is wider than the river's own width the water runs on to its bank
-      // (falls.ts RIVER_WIDEN), and so do the stones under it.
-      const inside = max(bed.x, bed.x.add(RIVER_WIDEN).min(nominal.mul(4).sub(0.6)).min(0)).toVar()
-      const roll = float(0.52).sub(inside.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
+      const roll = float(0.52).sub(bed.x.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
       const depth = mix(max(nominal.sub(roll.mul(roll).mul(bed.w).mul(0.18)), nominal.min(0.08)), float(-0.35),
-        inside.negate().div(1.25).clamp(0, 1)).toVar()
+        bed.x.negate().div(1.25).clamp(0, 1)).toVar()
       const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
       // Grain about 6 cm across, gone before it is finer than a pixel.
       const speck = float(0).toVar(), grain = float(1).sub(smoothstep(0.02, 0.045, view.pixel)).toVar()
@@ -213,7 +218,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
       // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
       const soft = view.pixel.mul(1.5).max(0.05).toVar()
-      const weight = smoothstep(soft.negate(), soft, inside.add(ragged).add(0.5))
+      const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
         .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.17)))
         .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.86, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {

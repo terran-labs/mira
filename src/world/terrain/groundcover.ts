@@ -53,7 +53,7 @@ import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
-import { waterRiverLines } from '../water/falls'
+import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
@@ -2130,9 +2130,11 @@ class Layer {
     if (this.nearRivers.length && rivers && data.settings.kind !== KIND_VOLCANIC && !this.spec.motes) {
       for (let i = 0; i < rivers.length; i++) {
         const { width, bounds } = data.lava.rivers[i]
-        const half = width * 0.5 + RIVER_MARGIN
+        const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
         if (wx < bounds.minX - half || wx > bounds.maxX + half || wz < bounds.minZ - half || wz > bounds.maxZ + half) continue
-        if (riverStripAt(rivers[i], half, wx, wz) >= y - BANK_RISE) return false
+        if (riverStripAt(rivers[i], near, wx, wz) >= y - BANK_RISE) return false
+        // The water may run on to the bank of a wider channel: nothing grows on ground under it.
+        if (riverStripAt(rivers[i], half, wx, wz) >= y + 0.1) return false
       }
     }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over

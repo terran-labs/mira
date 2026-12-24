@@ -2271,10 +2271,12 @@ function trimRiverLoops(
       for (let run = 0; first > 0 && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
       let last = end
       for (let run = 0; last < n - 1 && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
-      // The outermost crossing of the line before the loop with the line after it.
-      search: for (let a = first; a < end; a++) {
+      let trimmed = false
+      // The outermost crossing of the line before the loop with the line after it. It must close round
+      // this very step: a loop further on is met in its turn.
+      search: for (let a = first; a <= i; a++) {
         const ax = xs[at(a)], az = zs[at(a)], ux = xs[at(a + 1)] - ax, uz = zs[at(a + 1)] - az
-        for (let b = last - 1; b > a + 1; b--) {
+        for (let b = last - 1; b > i && b > a + 1; b--) {
           const bx = xs[at(b)], bz = zs[at(b)], vx = xs[at(b + 1)] - bx, vz = zs[at(b + 1)] - bz
           const cross = ux * vz - uz * vx
           if (Math.abs(cross) < 1e-12) continue
@@ -2289,9 +2291,19 @@ function trimRiverLoops(
           for (let k = a + 1; k <= b; k++) { xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row }
           // Go on from the crossing: the next joint of a long curve may have a loop of its own.
           i = Math.max(i, b - 1)
+          trimmed = true
           break search
         }
       }
+      if (trimmed) continue
+      // It backs up without crossing itself, where the river widens round a joint: hold it still
+      // until it runs forward again.
+      const x = xs[at(i)], z = zs[at(i)], row = rows[at(i)]
+      let k = i + 1
+      for (; k < n && (xs[at(k)] - x) * (path[k].x - path[i].x) + (zs[at(k)] - z) * (path[k].z - path[i].z) < 0; k++) {
+        xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row
+      }
+      i = Math.max(i, k - 2)
     }
   }
   return rows
