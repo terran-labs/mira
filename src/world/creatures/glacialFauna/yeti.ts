@@ -90,6 +90,8 @@ export interface YetiLook {
   lower?: number
   /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
   glance?: number
+  /** Keep the child's eyes open and down while finding a footing. */
+  watchSnow?: number
   /** On the snow the parent looks down to the right, the baby up to the left. */
   meet?: number
   /** A seated child exploring the snow. */
@@ -211,7 +213,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       [.221, .065, sole.z, .064, .154], [.267, .047, sole.z, .046, .139], [.301, .035, sole.z, .028, .112],
     ], p => {
       const hide = mix(look.skin, look.skinLight, .48 * smooth(p.y, 0, .09))
-      const boot = mix(look.under, look.fur, .46 + .25 * smooth(p.y, .14, .84))
+      const boot = mix(look.under, look.fur, .56 + .21 * smooth(p.y, .14, .84))
       return mix(hide, boot, smooth(p.y - .28 * p.x, .058, .15))
     }, { ...outline(15, 18), direction: 1 })
     // Wider big toe on the inside. All five roll off the forefoot together.
@@ -322,9 +324,12 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
     { rings: 17, nearRings: 22, steps: 2 })
-    // The lid rolls down over the eye. Its dark leading edge draws the blink.
-    lid.loft([[-.012, .28*e, z-1.15*e, .018, .012], [-.012, .69*e, z-.79*e, .88*e, .021],
-      [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e, z+.79*e, .88*e, .021], [-.012, .28*e, z+1.15*e, .018, .012]],
+    // Ease up the inner corners of the baby's lids. Even in a blink the
+    // edges nearest the bridge should sit higher than the outer ones.
+    const inner = build === BUILDS.baby ? .24*e : 0
+    const left = s > 0 ? inner : 0, right = s < 0 ? inner : 0
+    lid.loft([[-.012, .28*e+left, z-1.15*e, .018, .012], [-.012, .69*e+left, z-.79*e, .88*e, .021],
+      [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e+right, z+.79*e, .88*e, .021], [-.012, .28*e+right, z+1.15*e, .018, .012]],
       p => mix(look.face, look.faceLight, .32 + .58 * smooth(p.y, .035, .078)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }

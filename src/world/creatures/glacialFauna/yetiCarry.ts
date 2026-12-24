@@ -69,6 +69,7 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   pose.y = c.y + (hip.y - 1.05 * ratio) * scale
   pose.roll = lerp(c.roll, pose.roll, stand)
   look.glance = -liftLook(down)
+  look.watchSnow = smooth(down, .39, .53) * (1 - smooth(time, 6.64, 7.22))
   look.meet = -smooth(time, 6.94, 7.51) * (1 - smooth(release, 8.01, 8.56))
   const busy = smooth(down, .28, .44) * (1 - smooth(release, 8.01, 8.56))
   const peek = warmth * (1 - busy)

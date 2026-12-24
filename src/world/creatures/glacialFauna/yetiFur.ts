@@ -27,6 +27,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   }
   const pressure = (x: number, y: number, z: number) => fit.pack && !brow ? packPressure(x, y, z, girth) : 0
   const desktop = [3750, 10850, 19730][detail], phone = [630, 4020, 6680][detail]
+  // Spend more of the fixed coat on short, overlapping locks from hip to
+  // ankle, especially in front where the hair lies close to the kneecap.
+  const leg = (p: THREE.Vector3) => brow ? 0 : (1 - smooth(Math.abs(p.z) / girth, .44, .515))
+    * smooth(p.y - .24 * p.x, .085, .265) * (1 - smooth(p.y, .76, 1.08))
+    * (.5 + .5 * smooth(p.x, -.17, .12))
   // No hair below the wrists, on the soles, or reaching across the eyes.
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
@@ -39,7 +44,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     // last locks as well as shortening them, leaving the palms bare.
     const edge = .047 * Math.sin(16 * x + 15 * z) + .022 * Math.sin(44 * z - 21 * x)
     const hand = smooth(y + edge, wrist - .042, wrist + .29)
-    const base = smooth(y - .24 * x + edge, .047, .339) * (1 - sleeve * (1 - hand))
+    const base = smooth(y - .24 * x + edge, .047, .255) * (1 - sleeve * (1 - hand))
     const collar = smooth(y, shoulder - .63, shoulder) * (1 - smooth(y, shoulder, head.y + .22))
     const hood = smooth(y, head.y - .22, head.y + .04)
     const cheek = smooth((x - head.x) / size, -.07, .18) * (1 - smooth(Math.abs(z) / size, .24, .39))
@@ -67,7 +72,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     length, root: 1, tip: 1.31,
     thick(p) {
       const density = coat(p.x, p.y, p.z)
-      return density > .08 ? density : 0
+      return density > .08 ? density * (1 + .86 * leg(p)) : 0
     },
     under(p, uv, n, shade, level) {
       const { x, y, z } = p
@@ -97,16 +102,17 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         .19 * (random() - .5) + .36 * crown * n.z + .65 * part * Math.tanh(9 * p.z))
       along.addScaledVector(n, -along.dot(n)).normalize()
       const len = length * Math.max(.08, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
-      hair.spread = width * (hair.level ? 1.83 : nearWidth)
+      const guard = leg(p)
+      hair.spread = width * (hair.level ? 1.83 : nearWidth) * (1 + .65 * guard)
       hair.flare = .31 * crown
-      hair.lift = 1.04
+      hair.lift = 1.04 + .39 * guard
       hair.shade.x *= .88
       hair.shade.z *= 1.055
       if (!brow && Math.abs(p.z) > .5 * girth && p.y < wrist + .63) {
         trail.push(next, Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58))
       }
       next++
-      return len
+      return len * (1 + .24 * guard)
     },
   })
   return (surface: THREE.BufferGeometry, level: number) => {
