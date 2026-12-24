@@ -273,9 +273,9 @@ export function* planGlowWormSteps(
   }
   const washes: number[] = []
   for (const a of cells.values()) {
-    if (a[6] < 0.6) continue
+    if (a[6] < 0.3) continue
     const nl = Math.hypot(a[3], a[4], a[5]) || 1
-    washes.push(a[0] / a[6], a[1] / a[6], a[2] / a[6], a[3] / nl, a[4] / nl, a[5] / nl, WASH_CELL * 1.9, Math.min(1.2, a[6] / 7))
+    washes.push(a[0] / a[6], a[1] / a[6], a[2] / a[6], a[3] / nl, a[4] / nl, a[5] / nl, WASH_CELL * 1.9, Math.min(1.2, a[6] / 2.2))
   }
 
   const wetOnes: number[] = []

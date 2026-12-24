@@ -125,8 +125,8 @@ export class CaveGlowWorms implements System {
     private readonly camera: THREE.Camera | undefined,
     /** Resting water level at a world point, or -Infinity. */
     private readonly waterAt: (x: number, z: number) => number = () => -Infinity,
-    /** How many times its daytime value the camera's exposure is now. */
-    private readonly exposureOver: () => number = () => 1,
+    /** The camera's exposure now. */
+    private readonly exposureNow: () => number = () => 1,
   ) {
     this.group.name = 'cave-glow-worms'
     this.group.matrixAutoUpdate = false
@@ -269,7 +269,7 @@ export class CaveGlowWorms implements System {
       this.builtLook = lookId
     }
     applyGlowWormLook(look, caveGlowWormBrightness.value)
-    glowWormUniforms.exposure.value = 1 / Math.max(1, this.exposureOver()) ** 0.7
+    glowWormUniforms.exposure.value = 1 / Math.max(0.02, this.exposureNow())
 
     const size = this.sampler.data.size
     let nearest: CavernPlacement | null = null, nearestD = Infinity

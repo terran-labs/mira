@@ -620,7 +620,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
     this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
-      () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure())), 'Cave glow worms')
+      () => game.renderer.toneMappingExposure), 'Cave glow worms')
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')

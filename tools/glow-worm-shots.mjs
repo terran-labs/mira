@@ -71,7 +71,10 @@ async function pose(page, errors, camera, target, buggy, heading) {
     const c = window.mira.game.camera.position, size = window.mira.terrain.glowWorms.sites()[0].world
     const off = (d) => size > 0 ? d - Math.round(d / size) * size : d
     return Math.hypot(off(c.x - camera[0]), c.y - camera[1], off(c.z - camera[2])) < 0.2
-  }, camera, { timeout: 60000 }).catch(() => errors.push(`camera did not reach ${camera.map((v) => v.toFixed(1))}`))
+  }, camera, { timeout: 60000 }).catch(async () => {
+    const at = await page.evaluate(() => { const m = window.mira, p = m.game.camera.position, b = m.player?.vehicle?.body?.translation?.(); return { camera: [p.x, p.y, p.z], vehicle: b && [b.x, b.y, b.z], wrap: m.terrain.wrapSize } }).catch(() => null)
+    errors.push(`camera did not reach ${camera.map((v) => v.toFixed(1))}: ${JSON.stringify(at)}`)
+  })
   await ticks(page, 90)
 }
 
@@ -182,11 +185,11 @@ try {
             const c = worms.survey().find((c) => c.site === i).cavern, at = { s: 0, t: 0 }
             const rock = (x, y, z) => { shape.toLocal(c, x, z, at); return shape.rockField(c, at.s, at.t, y, volume.cavernRoofAt(data, c, x, z), { value: 0, skin: 0 }).value }
             let best = null
-            for (const drop of [0.45, 0.7, 0.95]) for (let a = 0; a < 24; a++) {
+            for (const drop of [0.45, 0.7, 0.95, 1.25]) for (let a = 0; a < 24; a++) {
               const dx = Math.cos(a / 24 * 2 * Math.PI), dz = Math.sin(a / 24 * 2 * Math.PI)
               let worst = -Infinity
               for (const f of [0.35, 0.6, 0.8, 1, 1.15]) worst = Math.max(worst, rock(k[0] + dx * 1.15 * f, k[1] - drop * f, k[2] + dz * 1.15 * f))
-              if (worst < -0.3 && (!best || drop < best.drop || (drop === best.drop && worst < best.worst))) best = { drop, worst, at: [k[0] + dx * 1.15, k[1] - drop, k[2] + dz * 1.15] }
+              if (worst < -0.12 && (!best || drop < best.drop || (drop === best.drop && worst < best.worst))) best = { drop, worst, at: [k[0] + dx * 1.15, k[1] - drop, k[2] + dz * 1.15] }
             }
             return best?.at ?? null
           }, { k, i: site.index })

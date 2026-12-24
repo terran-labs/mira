@@ -10,7 +10,8 @@
  *     it grows dimmer, not larger, with distance.
  *  1  its silk: a hanging card two hands wide, drawn only up close. The fragment stage draws two
  *     unevenly spaced sets of threads down it, each its own length, beaded with droplets that catch
- *     the larva's own light (strongest just under it) and glint white in a headlamp.
+ *     the larva's own light (strongest just under it) and glint white in a headlamp. Farther off,
+ *     where threads are finer than the pixels, it is three fine strings of light.
  *  2  its reflection: the same pinpoint placed where the line of sight to its mirror image meets
  *     still water, weakened as water's own reflectance is (strong at a grazing angle, faint
  *     looking straight down) and drawn out a little along the line of sight by the ripples.
@@ -48,7 +49,7 @@ export interface GlowWormLook extends GlowWormPlanLook {
   name: string
   /** The one light colour of the animal, linear RGB. */
   color: [number, number, number]
-  /** Brightness of a light's core, in scene units before the exposure. */
+  /** Brightness of the brightest light's core close by, as the screen shows it (1 is about white). */
   gain: number
   /** Glare: how many cores wide the brightest light's quad is, and how strong the glare is beside the core. */
   haloSize: number
@@ -73,37 +74,37 @@ export const GLOW_WORM_LOOKS: Readonly<Record<1 | 2 | 3, GlowWormLook>> = {
   // What the dark-adapted eye sees standing in the cave: a great many tight blue-green points, most
   // of them faint and a few brilliant, in drifts, the rock barely touched.
   1: {
-    name: 'Night Sky', color: [0.13, 0.9, 0.74], gain: 26, haloSize: 7, halo: 0.07, wash: 0.55,
-    silk: 1, silkFar: 9, silkShare: 0.45, silkFall: 90, mirror: 1, density: 9, drift: 7, cover: 0.5, thread: 0.24,
+    name: 'Night Sky', color: [0.07, 0.84, 0.8], gain: 8, haloSize: 7, halo: 0.07, wash: 0.9,
+    silk: 1, silkFar: 5.5, silkShare: 0.45, silkFall: 90, mirror: 1, density: 9, drift: 7, cover: 0.5, thread: 0.24,
   },
   // What a long exposure photograph shows: bluer and brighter, more of them, each with its glare,
   // the rock's relief lit by them and a second sky in the water.
   2: {
-    name: 'Long Exposure', color: [0.03, 0.62, 1.0], gain: 46, haloSize: 11, halo: 0.15, wash: 1.9,
-    silk: 1, silkFar: 12, silkShare: 0.45, silkFall: 60, mirror: 1.7, density: 9, drift: 9, cover: 0.62, thread: 0.32,
+    name: 'Long Exposure', color: [0.03, 0.55, 1.0], gain: 15, haloSize: 11, halo: 0.15, wash: 2.3,
+    silk: 1, silkFar: 7, silkShare: 0.45, silkFall: 60, mirror: 1.2, density: 9, drift: 9, cover: 0.62, thread: 0.32,
   },
   // The colony as curtains: tighter gatherings under long beaded silk, lit most of its length,
-  // that hangs below every cluster as a pale veil from across a chamber.
+  // that hangs below every light as fine strings of it from across a chamber.
   3: {
-    name: 'Silk Curtains', color: [0.06, 0.95, 0.6], gain: 24, haloSize: 8, halo: 0.09, wash: 1.2,
+    name: 'Silk Curtains', color: [0.06, 0.92, 0.64], gain: 8, haloSize: 8, halo: 0.09, wash: 1.6,
     silk: 2.4, silkFar: 34, silkShare: 0.85, silkFall: 9, mirror: 1.2, density: 9, drift: 5, cover: 0.42, thread: 0.8,
   },
 }
 
 /** What the materials read each frame. Set by CaveGlowWorms. */
 export const glowWormUniforms = {
-  color: uniform(new THREE.Vector3(0.13, 0.9, 0.74)).setGroup(renderGroup),
+  color: uniform(new THREE.Vector3(0.07, 0.84, 0.8)).setGroup(renderGroup),
   /** gain, glare size, glare strength, how fast light fails down the silk. */
-  light: uniform(new THREE.Vector4(26, 7, 0.07, 90)).setGroup(renderGroup),
+  light: uniform(new THREE.Vector4(8, 7, 0.07, 90)).setGroup(renderGroup),
   /** silk strength, silk reach (m), mirror strength, lamp glint 0..1. */
-  extra: uniform(new THREE.Vector4(1, 9, 1, 0)).setGroup(renderGroup),
+  extra: uniform(new THREE.Vector4(1, 5.5, 1, 0)).setGroup(renderGroup),
   /** Light on the rock, per channel (see GlowWormLook.wash). */
-  wash: uniform(new THREE.Vector3(0.08, 0.55, 0.45)).setGroup(renderGroup),
+  wash: uniform(new THREE.Vector3(0.07, 0.9, 0.86)).setGroup(renderGroup),
   /** Where the vehicle is (world), and how loud, 0..1. */
   disturb: uniform(new THREE.Vector4(0, 0, 0, 0)).setGroup(renderGroup),
   /** The way its lamps point over the ground (x, z), and how bright they are, 0..1. */
   beam: uniform(new THREE.Vector3(1, 0, 0)).setGroup(renderGroup),
-  /** Keeps the lights from burning out as the camera's exposure rises in the dark. */
+  /** One over the camera's exposure: the lights look the same at any hour, as the eye they are seen by adapts. */
   exposure: uniform(1).setGroup(renderGroup),
 }
 
@@ -175,7 +176,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   const seed = aData.x, own = aData.y, kind = aData.z, aux = aData.w
   const corner = positionGeometry.xy
   // The angle one pixel covers, so a light is a steady point at any size of screen.
-  const pixelAngle = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y))
+  const pixelAngle = float(2).div((cameraProjectionMatrix as N).element(1).y.mul(screenSize.y))
   const leastCore = max(pixelAngle.mul(MIN_CORE_PIXELS), float(MIN_CORE_ANGLE))
 
   // x, y, z: the vertex in the mesh's own space. w: brightness of the whole quad (0 culls it).
@@ -272,10 +273,13 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const id = index.mul(12.9898).add(who.mul(0.7133)).add(salt).toVar()
           const h1 = hash1(id).toVar(), h2 = hash1(id.mul(1.7).add(3.1)).toVar(), h3 = hash1(id.mul(2.3).add(9.7))
           const d = fract(across).sub(h2.sub(0.5).mul(0.7).add(0.5)).mul(wide).toVar()
-          // Longest in the middle of the snare; about one place in five holds no thread.
-          const middle = float(1).sub(abs(index.add(0.5).div(cells).mul(2).sub(1)))
+          // Longest and closest together in the middle of the snare, ragged at its sides, and each
+          // tied to its own bump of the roof, so the threads never start in a row.
+          const middle = float(1).sub(abs(index.add(0.5).div(cells).mul(2).sub(1))).toVar()
           const reach = h1.mul(0.85).add(0.15).mul(sqrt(middle).mul(0.55).add(0.45)).toVar()
-          const there = step(0.2, h3).mul(float(1).sub(smoothstep(reach.mul(0.88), reach, down))).toVar()
+          const tied = hash1(id.mul(3.1).add(5.3)).mul(0.055)
+          const there = step(float(0.8).sub(middle.mul(0.75)), h3).mul(step(tied, metres))
+            .mul(float(1).sub(smoothstep(reach.mul(0.88), reach, down))).toVar()
           // The thread itself, a third of a millimetre wide. Never drawn thinner than a pixel:
           // it is made fainter instead, as everything finer than a pixel is below.
           const w = max(float(0.0003), px.mul(0.75)).toVar()
@@ -287,17 +291,26 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const dy = fract(along).sub(0.5).sub(hb.sub(0.5).mul(0.4)).div(every)
           const real = hb.mul(0.0011).add(0.0007).toVar()
           const r = max(real, max(px, py).mul(0.75)).toVar()
-          const bead = exp(d.mul(d).add(dy.mul(dy)).div(r.mul(r)).negate()).mul(pow(real.div(r), 1.1))
+          const bead = exp(d.mul(d).add(dy.mul(dy)).div(r.mul(r)).negate()).mul(pow(real.div(r), 1.1)).mul(hb.mul(0.7).add(0.45))
           // Where they are finer than the pixels the thread shows their average, so they never
           // turn into a grid of dots.
           const run = exp(d.mul(d).div(r.mul(r)).negate()).mul(pow(float(0.0012).div(r).min(1), 0.6)).mul(0.35)
           beads.addAssign(mix(bead, run, smoothstep(0.25, 0.5, py.mul(every))).mul(there))
         }
-        // And where whole threads are finer than the pixels, the snare is a veil.
-        const x = uv().x.mul(2).sub(1)
-        const veil = float(1).sub(x.mul(x)).mul(float(1).sub(smoothstep(0.1, 1, down))).mul(0.05)
+        // And where whole threads are finer than the pixels, the snare is three strings of light,
+        // each a pixel wide and its own length, that run together farther off still.
+        const strings = float(0).toVar()
+        const w3 = max(float(0.0025), px.mul(0.85)).toVar()
+        for (const j of [0, 1, 2]) {
+          const g1 = hash1(who.mul(0.917).add(j * 7.13)), g2 = hash1(who.mul(0.533).add(j * 3.71)).mul(0.6).add(0.4).toVar()
+          const dx = uv().x.sub(0.5).sub(g1.sub(0.5).mul(0.5)).mul(SILK_WIDE).toVar()
+          strings.addAssign(exp(dx.mul(dx).div(w3.mul(w3)).negate()).mul(float(1).sub(smoothstep(g2.mul(0.25), g2, down))))
+        }
+        const x = uv().x.mul(2).sub(1).toVar()
+        const sides = float(1).sub(x.mul(x))
+        const far = strings.mul(pow(float(0.0025).div(w3), 0.5)).mul(sides).mul(0.6)
         const finer = smoothstep(0.2, 0.45, px.mul(9 / SILK_WIDE)).toVar()
-        const silk = mix(strands.mul(0.18).add(beads), veil, finer).toVar()
+        const silk = mix(strands.mul(0.3).add(beads), far, finer).toVar()
         // Lit by the larva above it, failing down the thread; white where a headlamp catches it.
         const fall = float(1).div(metres.mul(metres).mul(u.light.w).add(1))
         const glint = u.extra.w.mul(hash1(floor(metres.mul(70)).add(who.mul(0.31))).mul(0.6).add(0.2)).toVar()
@@ -358,7 +371,7 @@ export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
   material.colorNode = Fn(() => {
     const p = uv().mul(2).sub(1).toVar()
     const edge = float(1).sub(p.dot(p)).max(0).toVar()
-    return exp(vec3(u.wash).mul(edge.mul(edge)).mul(vWash)).sub(1)
+    return (exp as (x: N) => N)(vec3(u.wash).mul(edge.mul(edge)).mul(vWash)).sub(1)
   })()
   material.opacityNode = float(1)
   applyCurve(material)
