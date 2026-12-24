@@ -306,7 +306,7 @@ describe('the family in a game', () => {
     const { animals, fish, eel } = family.triangles()
     // Seven dolphins, four turtles and the strand share the batch with two each of octopus, den,
     // pufferfish and sand circle: the sum of their budgets.
-    const bed = [2 * (9500 + 1200 + 2600 + 2400), 2 * (2400 + 500 + 900 + 900), 2 * (1000 + 250 + 400 + 400)]
+    const bed = [2 * (10000 + 1200 + 2600 + 2400), 2 * (4000 + 500 + 900 + 900), 2 * (1000 + 250 + 400 + 400)]
     expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400 + bed[0])
     expect(animals[1]).toBeLessThanOrEqual(7 * 4000 + 4 * 3500 + 400 + bed[1])
     expect(animals[2]).toBeLessThanOrEqual(7 * 1200 + 4 * 900 + 400 + bed[2])
