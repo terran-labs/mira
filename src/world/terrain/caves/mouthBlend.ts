@@ -81,7 +81,8 @@ export const mouthBlendAt = (p: N, threshold: N): N => Fn(() => {
     // Damp runs: narrow across the face and long down it, under the brow and for the first metres in.
     const runs = smoothstep(0.05, 0.6, mx_noise_float(vec3(p.x.mul(2.3), p.y.mul(0.09), p.z.mul(2.3))))
     const brow = smoothstep(-2, 0.5, t).mul(float(1).sub(smoothstep(5, 11, t)))
-    out.assign(vec4(bare, stone, runs.mul(brow).mul(mouthU.w), n))
+    const damp: N = (runs as N).mul(brow).mul(mouthU.w)
+    out.assign(vec4(bare as N, stone as N, damp, n as N))
   })
   return out
 })()
