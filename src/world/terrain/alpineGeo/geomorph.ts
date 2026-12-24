@@ -332,7 +332,7 @@ export const GLACIATED = {
   // bowls the shelf rises away from. From the pad of seed 349433, along sight lines over the round
   // planet, rock over the trees on 0 of 72 bearings became 17 with the walls alone.
   troughShare: 0.45,
-  shelfGrade: 0.14,
+  shelfGrade: 0.19,
   rampGrade: 0.15,
   troughFoot: 10,
   troughLedge: 8,
@@ -1412,6 +1412,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     }
     for (const g of gates) sideValleys.push({ ...g, halfWidth: T.padGateWidth })
     const tallWall = T.trough > 0 && T.troughShare > 0
+    const bowlRim = T.padGateWidth + 40
     // Each gate's bowl: where its floor ends, and how high it has climbed by then.
     const bowls = tallWall && T.shelfGrade > 0 && T.rampGrade > 0
       ? gates.map(g => ({ x: g.x + g.ux * g.length, z: g.z + g.uz * g.length, top: T.rampGrade * g.length }))
@@ -1472,7 +1473,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           for (const b of bowls) {
             let dx = px - b.x, dz = pz - b.z
             dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
-            const cap = b.top + T.shelfGrade * Math.hypot(dx, dz)
+            // From the bowl's rim, where the gate's floor has become wall: measured from its middle
+            // the shelf stood 13 m over the floor across the 40 m the wall takes to rise, 18 degrees,
+            // and nothing drove from one to the other (2.9 percent of the high ground reached).
+            const past = Math.hypot(dx, dz) - bowlRim
+            const cap = b.top + T.shelfGrade * (past > 0 ? past : 0)
             if (cap < highPlain) highPlain = cap
           }
         }
