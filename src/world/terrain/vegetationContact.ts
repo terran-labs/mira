@@ -13,8 +13,9 @@
  *  - STANDING: solid and taller. It never gives way. It sways on the mushrooms' spring by at most
  *    `world.vegStandTilt`, less in proportion as it is thicker than `world.vegFlexGirth`.
  *
- * Its colliders are capsules along the drawn centre lines at the drawn radius, so a trunk that
- * wanders is followed and a prop root stands where it is drawn.
+ * A trunk's colliders are capsules along its drawn centre line at the drawn radius, so a trunk that
+ * wanders is followed. A root's are fins (`rootFins`): upright slabs standing where the root is
+ * drawn, because a leaning root is a ramp and a real drive stood a Buggy on its tail on one.
  */
 import { defineParam } from '../../../shared/params'
 import { type HardRole, type HardShape, type HardStrut, mainTrunk, strutRadiusAt } from './hardParts'
@@ -139,6 +140,74 @@ export function hardCapsules(shape: HardShape, girth: number, scale: number, yaw
 }
 
 /**
+ * One piece of a root as a vehicle meets it, in the plant's frame: an upright slab standing on the
+ * piece's shadow on the ground.
+ */
+export interface RootFin {
+  /** Centre. */
+  x: number; y: number; z: number
+  /** Half extents: along the root's shadow, upward, and across the root. */
+  halfLength: number; halfHeight: number; halfWidth: number
+  /** Radians about +y that turn +x onto the shadow's line, as `Quaternion.setFromAxisAngle`. */
+  yaw: number
+}
+
+/**
+ * Metres a fin goes on below its plant's root: on a slope the ground under a downhill root is lower
+ * than the root of the tree, and a fin that ended at the tree's own level would stand on air there.
+ */
+const FIN_FOOT = 1
+
+/**
+ * A plant's roots as fins (issue 1011). Each drawn segment of a root, from where it rises past
+ * `world.vegBumperHeight`, is an upright slab as wide as the root is drawn and as tall as the root
+ * itself, or `world.vegTallHeight` if that is more.
+ *
+ * Why not the capsules a trunk gets: a prop root leans, and a leaning capsule is a ramp. On the
+ * owner's "mangrove" the first real drive (24 December 2026) stopped a Buggy on the roots and then
+ * stood it on its tail at 67 degrees, 88 with the wheel thrown about, because thrust pushed its hull
+ * up the lean. Slabs only as tall as each segment are a staircase, and a hull moving fast mounts a
+ * step lower than its nose just the same. A fin is taller than any vehicle, so a hull can only meet
+ * its side: it stops level and backs away. Below the bumper nothing collides, so the wall stands
+ * where the root is seen to meet a nose and not out at its toe. Wheels do not feel timber at all
+ * (`TIMBER_GROUPS`, physics.ts), so nothing ever stands on a fin.
+ */
+export function rootFins(shape: HardShape, girth: number, scale: number, yaw: number): RootFin[] {
+  const out: RootFin[] = []
+  if (!(girth > 0 && scale > 0) || !Number.isFinite(yaw)) return out
+  const cos = Math.cos(yaw), sin = Math.sin(yaw)
+  const bumperY = vegBumperHeight.value, floor = vegRootFloor.value, ceiling = vegRootReach.value
+  const segments: HardCapsule[] = []
+  for (const strut of shape.struts) {
+    if (strut.role !== 'root') continue
+    segments.length = 0
+    pushStrut(segments, strut, girth, scale, cos, sin, bumperY, floor, ceiling)
+    let own = 0
+    for (const c of segments) own = Math.max(own, c.y + Math.abs(c.ay) * c.halfHeight + c.radius)
+    const top = Math.max(own, vegTallHeight.value)
+    for (const c of segments) {
+      // The stretch of this segment at or above the bumper, as distances along its axis from its centre.
+      let t0 = -c.halfHeight, t1 = c.halfHeight
+      if (Math.abs(c.ay) < 1e-6) {
+        if (c.y < bumperY) continue
+      } else {
+        const cross = (bumperY - c.y) / c.ay
+        if (c.ay > 0) t0 = Math.max(t0, cross)
+        else t1 = Math.min(t1, cross)
+        if (t1 < t0) continue
+      }
+      const mid = (t0 + t1) * 0.5, flat = Math.hypot(c.ax, c.az)
+      out.push({
+        x: c.x + c.ax * mid, y: (top - FIN_FOOT) * 0.5, z: c.z + c.az * mid,
+        halfLength: (t1 - t0) * 0.5 * flat + c.radius, halfHeight: (top + FIN_FOOT) * 0.5, halfWidth: c.radius,
+        yaw: flat > 1e-6 ? Math.atan2(-c.az, c.ax) : 0,
+      })
+    }
+  }
+  return out
+}
+
+/**
  * The radius a bot must keep clear of round a plant's root, metres: its trunk at the bumper, or
  * with `withRoots` the reach of its root cage within a vehicle's height.
  */
@@ -163,8 +232,8 @@ export function hardFootprint(shape: HardShape, girth: number, scale: number, wi
 export interface StandContact {
   /** Trunk and stems, in the plant's frame at rest. */
   capsules: HardCapsule[]
-  /** Roots, in the plant's frame. Never posed. */
-  roots: HardCapsule[]
+  /** Roots, as fins in the plant's frame. Never posed. */
+  roots: RootFin[]
   /** Metres from root to top as planted. */
   height: number
   /** Metres up the main trunk the bend curve runs; above it everything rides the curve's tangent. */
@@ -186,7 +255,7 @@ export function standContact(shape: HardShape, girth: number, scale: number, yaw
     * Math.min(1, Math.sqrt(volume / Math.max(0.1, contact.height)))), 0.85)
   return {
     capsules: hardCapsules(shape, girth, scale, yaw, ['trunk', 'stem']),
-    roots: hardCapsules(shape, girth, scale, yaw, ['root']),
+    roots: rootFins(shape, girth, scale, yaw),
     height: contact.height, neck, sway: Math.max(1e-3, contact.sway), resistance,
   }
 }

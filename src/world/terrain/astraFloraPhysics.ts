@@ -14,7 +14,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { SpringFlora } from './springFlora'
 import type { HardShape } from './hardParts'
-import { type HardCapsule, hardCapsules, hardFootprint, standContact, vegetationContact } from './vegetationContact'
+import { type HardCapsule, type RootFin, hardCapsules, hardFootprint, rootFins, standContact, vegetationContact } from './vegetationContact'
 
 const TRUNK_CELL = 32
 const TRUNK_WAKE = 65
@@ -23,7 +23,7 @@ const TRUNK_HYSTERESIS = 12
 const TRUNK_HYSTERESIS_SQ = TRUNK_HYSTERESIS * TRUNK_HYSTERESIS
 /**
  * Metres past a tree's root cage inside which its roots have colliders (issue 1011). A cage is up
- * to thirty capsules, so only the trees a vehicle can reach before the next sync carry theirs: the
+ * to thirty roots of several fins each, so only the trees a vehicle can reach before the next sync carry theirs: the
  * sync runs again every TRUNK_HYSTERESIS metres, which leaves 18 m of warning at any speed.
  */
 const ROOT_WAKE = 30
@@ -99,7 +99,6 @@ interface ActiveTrunk {
 }
 
 const TRUNK_ROLES = ['trunk', 'stem'] as const
-const ROOT_ROLES = ['root'] as const
 const _axis = new THREE.Vector3()
 const _capQ = new THREE.Quaternion()
 
@@ -345,8 +344,8 @@ export class AstraFloraPhysics {
         const rootWake = ROOT_WAKE + this.footprints[i]
         const near = dx * dx + dz * dz <= rootWake * rootWake
         if (near && !existing.roots) {
-          existing.roots = hardCapsules(hard.shape, hard.girth, hard.scale, hard.yaw, ROOT_ROLES)
-            .map(c => this.capsule(world, c, wx, t.y, wz))
+          existing.roots = rootFins(hard.shape, hard.girth, hard.scale, hard.yaw)
+            .map(f => this.fin(world, f, wx, t.y, wz))
         } else if (!near && existing.roots) {
           for (const c of existing.roots) world.removeCollider(c, true)
           existing.roots = null
@@ -373,7 +372,17 @@ export class AstraFloraPhysics {
       .setRotation(_capQ)
       // Timber: a wall to a hull, never ground to a wheel (physics.ts).
       .setCollisionGroups(TIMBER_GROUPS)
-      // Slippery, as the trunks were: a hull against a root slides round it and backs off it freely.
+      // Slippery, as the trunks were: a hull against a trunk slides round it and backs off it freely.
+      .setFriction(0.15)
+      .setRestitution(0.15))
+  }
+
+  /** One root fin of a tree rooted at (wx, y, wz): an upright slab, timber and slippery as its trunk is. */
+  private fin(world: RAPIER.World, f: RootFin, wx: number, y: number, wz: number): RAPIER.Collider {
+    return world.createCollider(RAPIER.ColliderDesc.cuboid(f.halfLength, f.halfHeight, f.halfWidth)
+      .setTranslation(wx + f.x, y + f.y, wz + f.z)
+      .setRotation(_capQ.setFromAxisAngle(_up, f.yaw))
+      .setCollisionGroups(TIMBER_GROUPS)
       .setFriction(0.15)
       .setRestitution(0.15))
   }

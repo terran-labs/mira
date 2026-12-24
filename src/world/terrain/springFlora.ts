@@ -12,7 +12,7 @@ import {
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { bendChainColliders, chainColliders, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
 import { sampleMushroomBend } from './mushroomBend'
-import type { HardCapsule, StandContact } from './vegetationContact'
+import type { HardCapsule, RootFin, StandContact } from './vegetationContact'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -903,11 +903,16 @@ const capsuleDesc = (c: HardCapsule): RAPIER.ColliderDesc =>
   RAPIER.ColliderDesc.capsule(c.halfHeight, c.radius).setTranslation(c.x, c.y, c.z)
     .setRotation(new THREE.Quaternion().setFromUnitVectors(standUp, standAxis.set(c.ax, c.ay, c.az)))
 
+/** One root fin as an upright slab (`rootFins`, vegetationContact.ts). */
+const finDesc = (f: RootFin): RAPIER.ColliderDesc =>
+  RAPIER.ColliderDesc.cuboid(f.halfLength, f.halfHeight, f.halfWidth).setTranslation(f.x, f.y, f.z)
+    .setRotation(new THREE.Quaternion().setFromAxisAngle(standUp, f.yaw))
+
 /** A standing plant's colliders at rest: its trunk and stems, then its roots. */
 export function standColliders(s: StandContact): RAPIER.ColliderDesc[] {
   const shapes: RAPIER.ColliderDesc[] = []
   for (const c of s.capsules) shapes.push(capsuleDesc(c))
-  for (const c of s.roots) shapes.push(capsuleDesc(c))
+  for (const f of s.roots) shapes.push(finDesc(f))
   return shapes
 }
 

@@ -19,6 +19,10 @@
  * one drove up it and stood on its tail at 76 degrees. Its height was honestly earned by its own
  * speed, so a bound on energy passed it. The bound here is on what the driver saw: a vehicle
  * pushing at a plant stays about as level and as low as it does on open ground.
+ *
+ * Two things hold it: wheels and tracks do not take timber for ground (`TIMBER_GROUPS`,
+ * physics.ts), and a root collides as upright fins taller than any vehicle (`rootFins`,
+ * vegetationContact.ts), so a hull meets a wall and never a ramp or a step.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
