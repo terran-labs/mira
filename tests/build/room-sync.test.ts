@@ -15,7 +15,7 @@ import {
   BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
   MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps,
 } from '../../shared/buildState'
-import { MAX_PIECES, PIECE_KINDS } from '../../src/build/playerBase'
+import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
 import { MAX_RIVERS, MAX_ROADS, MAX_ROAD_POINTS, parsePaths, type PlayerPaths } from '../../src/world/terrain/playerPaths'
@@ -213,6 +213,29 @@ describe('a room carries its host\'s build', () => {
         expect(JSON.stringify({ type: 'build', h: half, w: 'w'.repeat(96), rev: 1e9, from: 1e9, i: 99, n: 99, d }).length).toBeLessThan(8192)
       }
     }
+  })
+})
+
+describe('what a guest builds from the room\'s pieces', () => {
+  it('is the base the host gets from their own save, fused decks included', () => {
+    const host = join('Host')
+    const guest = join('Guest')
+    // Two overlapping terraces (one island, decks that fuse), a dome apart, and a ramp.
+    const own = parseSave({ v: 1, pieces: [
+      { id: 1, k: 'terrace', x: 10.123456, y: 40.5, z: -3.3333333, r: 0.7853981, s: 1.2345678, g: 1 },
+      { id: 2, k: 'terrace', x: 24.9, y: 40.5, z: -3.3, r: 0, s: 1, g: 1, c: 'desert' },
+      { id: 3, k: 'dome', x: 400, y: 12, z: 250, r: 1, s: 1, g: 1 },
+      { id: 4, k: 'span', x: 30, y: 44, z: 0, r: 0, s: 1, g: 0, x2: 60, y2: 30, z2: 5, g2: 1 },
+    ] })
+    host.copy.push('p', KEY, own.pieces)
+    guest.pump()
+    const world = { look: 0, ground: () => 30 }
+    const plans = (pieces: unknown) => JSON.stringify(new PlacementCache().placements(parseSave({ v: 1, pieces }), world))
+    // The host's own after a reload, and what the room handed the guest.
+    const reloaded = plans(JSON.parse(serializeSave(own)).pieces)
+    expect(plans(guest.copy.pieces(KEY))).toBe(reloaded)
+    expect(plans(host.copy.pieces(KEY))).toBe(reloaded)
+    expect(reloaded).toContain('"fuseDecks":true')
   })
 })
 
