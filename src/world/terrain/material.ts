@@ -1285,7 +1285,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(uBareRock.lessThan(BARE_WHOLE).and(float(amount).greaterThan(0.02)), () => {
       const steep = smoothstep(0.06, 0.3, slope)
       const moss = smoothstep(-0.2, 0.4, float(mid).mul(0.55).add(float(grit).mul(0.6)).add(float(cavity).mul(0.8)).sub(steep.mul(0.45))).mul(0.6)
-      out.assign(mix(out, vec3(pal.groundDark).mul(0.6), moss.mul(amount)))
+      out.assign(mix(out, pal.groundDark.mul(0.6), moss.mul(amount)))
       const lichen = smoothstep(0.28, 0.5, float(grit).mul(0.8).sub(float(mid).mul(0.5)).add(float(big).mul(0.3)).sub(float(cavity))).mul(0.3)
       out.assign(mix(out, pal.rockLight, lichen.mul(amount)))
       out.mulAssign(float(1).sub(float(seep).mul(amount).mul(0.38)))
