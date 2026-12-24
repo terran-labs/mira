@@ -13,7 +13,7 @@
  *  5. All 7 active Lobby biomes produce finite bounded outputs; turning sky.nocturnalEvents off
  *     restores neutral multipliers; non-finite inputs never produce NaN/Infinity.
  */
-import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
 import { applyRoomWorld } from '../../src/net/params'
@@ -42,7 +42,8 @@ import {
   skyNightPredawnMist,
   skyNocturnalEvents,
 } from '../../src/world/sky/nocturnalParams'
-import { fogLighting } from '../../src/world/weather/fog'
+import { fogLighting, updateFogLighting } from '../../src/world/weather/fog'
+import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
 
 const ACTIVE_LOBBY_BIOMES = ['alpine', 'ice', 'archipelago', 'desert', 'swamp', 'volcanic', 'moon'] as const
@@ -356,6 +357,31 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
       expect(Number.isFinite(out.mistBoost)).toBe(true)
     } finally {
       params.applySnapshot(saved)
+    }
+  })
+
+  it('thickens the mist lying in the valleys before dawn and not the haze over the whole sky', () => {
+    applyPlanet('swamp', 894490)
+    updateFogLighting(1, 1, 0)
+    const haze = fogLighting.densityScale
+    updateFogLighting(1, 1, 2)
+    expect(fogLighting.densityScale).toBe(haze)
+    const size = 1024
+    const land = { size, heightAt: (x: number) => 40 * Math.abs(x) / size, liquidKindAt: () => null }
+    const banks = createFogBanks(land as unknown as Terrain)
+    try {
+      const valley = (thicken: number) => {
+        banks.update(4.5, new Vector3(), -0.5, 300, thicken)
+        return (banks.input.weights as unknown as { value: { y: number } }).value.y
+      }
+      const plain = valley(0)
+      expect(plain).toBeGreaterThan(0)
+      expect(valley(1)).toBeGreaterThan(plain)
+      // Changing only the thickness must reach the shader, and so must taking it away.
+      expect(valley(0)).toBe(plain)
+      expect(valley(Number.NaN)).toBe(plain)
+    } finally {
+      banks.dispose()
     }
   })
 })

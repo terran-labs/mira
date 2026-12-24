@@ -124,11 +124,11 @@ export const STORM_LIFT = 0.3
 export const fogLighting = { densityScale: 1, predawnMist: 0, scatter: new THREE.Vector3() }
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
-/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; `predawnMist` (#808) thickens Act 3 mist smoothly before sunrise. */
+/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; `predawnMist` (#808) is how much thicker the mist lying in valleys and along coasts is before sunrise; the haze over everything keeps its density, or the whole sky would go grey. */
 export function updateFogLighting(night: number, nightLevel = 1, predawnMist = 0): void {
   const mist = night > 0 && Number.isFinite(predawnMist) && predawnMist > 0 ? predawnMist : 0
   fogLighting.predawnMist = mist
-  fogLighting.densityScale = (fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night) * (1 + mist)
+  fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
   if (night <= 0) {
     if (rgb.x !== 0 || rgb.y !== 0 || rgb.z !== 0) rgb.set(0, 0, 0)

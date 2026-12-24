@@ -36,9 +36,10 @@ export interface FogBanks {
   warmCpuDuringBatch(yieldFrame?: (label: string) => Promise<void>): Promise<void>
   /**
    * Per frame: the hour shown (Environment's eased hour), the camera's position, the sun's height (sine of
-   * its elevation) and the cloud deck's base in metres over the sea (for the mist that rises toward it).
+   * its elevation), the cloud deck's base in metres over the sea (for the mist that rises toward it)
+   * and how much thicker than the hour's own the banks are (#808: 0 leaves them).
    */
-  update(hour: number, camera: THREE.Vector3, sunY?: number, cloudBase?: number): void
+  update(hour: number, camera: THREE.Vector3, sunY?: number, cloudBase?: number, thicken?: number): void
   /** Upload the map again after its rising mist channel was written (fogBridge.ts). */
   refreshMap(): void
   dispose(): void
@@ -86,6 +87,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   let lastValley = NaN
   let lastHVal = NaN
   let lastDetail = NaN
+  let lastThicken = NaN
   let lastWCoast = NaN
   let lastWValley = NaN
   let lastWeightSum = 0
@@ -139,12 +141,13 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
       if (disposed || !pending || rev !== revision) return
       build()
     },
-    update(hour, camera, sunY = 1, cloudBase = 300) {
+    update(hour, camera, sunY = 1, cloudBase = 300, thicken = 0) {
       if (disposed) return
       if (pending) ensureBuilt()
       const safeHour = Number.isFinite(hour) ? hour : 12
       const safeSunY = Number.isFinite(sunY) ? sunY : 1
       const safeCloudBase = Number.isFinite(cloudBase) ? cloudBase : 300
+      const thicker = thicken > 0 && Number.isFinite(thicken) ? thicken : 0
       const rawAir = atmosphereValue()
       const air = Number.isFinite(rawAir) ? (rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir) : 0
       const banksVal = fogBanks.value
@@ -171,11 +174,11 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
       }
       if (
         safeHour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
-        allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley
+        allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley || thicker !== lastThicken
       ) {
         lastHour = safeHour; lastAir = air; lastBanks = banksVal
-        lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
-        const strength = banksVal * air * FOG_BANK_DENSITY
+        lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal; lastThicken = thicker
+        const strength = banksVal * air * FOG_BANK_DENSITY * (1 + thicker)
         let wCoast = 0
         let wValley = 0
         if (strength > 0) {

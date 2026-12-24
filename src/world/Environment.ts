@@ -1963,7 +1963,7 @@ export function createEnvironment(
     if (!banks.pending || !game.coveredIdle) {
       if (banks.pending) banks.ensureBuilt()
       fogCloudBridge.update()
-      banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+      banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base, fogLighting.predawnMist)
     }
 
     // Age the capture during simulation, even when the opaque lobby skips world draws.
@@ -2100,7 +2100,7 @@ export function createEnvironment(
       await banks.warmCpuDuringBatch(yieldFrame)
       if (!envDisposed && banks.map) {
         fogCloudBridge.update()
-        banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+        banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base, fogLighting.predawnMist)
       }
     },
     prepareClimb: () => { reflections.invalidate() },

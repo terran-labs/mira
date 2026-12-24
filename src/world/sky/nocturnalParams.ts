@@ -74,14 +74,14 @@ export const skyNightMeteorBurst = defineParam({
   step: 0.1,
 })
 
-/** Peak Act 3 pre-dawn valley mist and haze thickening boost (scaled by atmosphere; 0 on vacuum worlds). */
+/** How much thicker the fog banks and Alpine's valley mist grow in Act 3 (1 is twice as thick; 0 on airless worlds). */
 export const skyNightPredawnMist = defineParam({
   id: 'sky.nightPredawnMist',
   label: 'Pre-dawn mist boost',
   group,
   scope: w,
-  default: 0.35,
+  default: 1,
   min: 0,
-  max: 1.2,
+  max: 3,
   step: 0.05,
 })
