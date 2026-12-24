@@ -17,6 +17,11 @@ import type { RampSpec, SweepingArchSpec } from '../../src/world/architecture/gr
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { generateBaseArchetype } from '../../src/world/architecture/archetypes'
+import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
+import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { harness } from '../vehicles2/harness'
 
@@ -53,6 +58,7 @@ describe('Ares Railhead (#542)', () => {
     const fleet = fleetEnvelope()
     expect(fleet.halfWidth, 'measured a real fleet').toBeGreaterThan(1)
     expect(fleet.height, 'measured a real fleet').toBeGreaterThan(1)
+    let roofSpare = Infinity, wingSpare = Infinity
     for (const seed of [1, 42, 207]) {
       const plan = buildAresRailhead(seed)
       const road = plan.primitives.find((p): p is RampSpec => p.kind === 'ramp')!
@@ -76,9 +82,27 @@ describe('Ares Railhead (#542)', () => {
         // Wings anywhere over the road, at roof height, with a metre to spare each side.
         expect(insideAt(roof), `${label}: width at roof height`).toBeGreaterThan(
           Math.max(RAILHEAD_HALF_WIDTH, fleet.halfWidth) + 1)
+        wingSpare = Math.min(wingSpare, insideAt(roof) - fleet.halfWidth)
+        roofSpare = Math.min(roofSpare, hoop.height * Math.sqrt(1 - (RAILHEAD_HALF_WIDTH / hoop.halfSpan) ** 2) - surface - fleet.height)
         // And the hoop never comes down inside the guard rails.
         expect(insideAt(surface - 1.5), `${label}: width at the road`).toBeGreaterThan(RAILHEAD_HALF_WIDTH + 1)
       }
+    }
+    console.log(`RAILHEAD hoops: tallest ${fleet.tallest} ${fleet.height.toFixed(2)} m, widest ${fleet.widest} ${(fleet.halfWidth * 2).toFixed(2)} m; `
+      + `least spare above a roof at the road's edge ${roofSpare.toFixed(2)} m, least spare beside a wingtip at roof height ${wingSpare.toFixed(2)} m`)
+  })
+
+  it('draws less at every step down in detail, dressing included', () => {
+    const count = (biome: 'ares' | 'moon', district: boolean) => {
+      const core = biome === 'ares' ? buildAresRailhead(42) : generateBaseArchetype('pavilion-hangar', 42)
+      const { plan, detail } = gardenDesign(biome, district ? withSpaceBaseDistrict(core, core.archetype, () => 0) : core)
+      return ([0, 1, 2, 3] as const).map(lod => buildSpaceBaseGeometry(plan, lod, false, undefined, detail).triangleCount)
+    }
+    for (const district of [false, true]) {
+      const mars = count('ares', district), moon = count('moon', district)
+      const tag = district ? 'with district' : 'base alone'
+      console.log(`RAILHEAD triangles seed 42 ${tag}: ares-railhead LOD0-3 [${mars.join(', ')}] | pavilion-hangar (Moon) LOD0-3 [${moon.join(', ')}]`)
+      for (let lod = 1; lod <= 3; lod++) expect(mars[lod], `${tag} LOD${lod} under LOD${lod - 1}`).toBeLessThan(mars[lod - 1])
     }
   })
 
@@ -100,9 +124,18 @@ describe('Ares Railhead (#542)', () => {
       const data = generateTerrain(seed, { ...settingsForRecipe(recipe), spaceBases: 2 })
       const site = data.spaceBases?.[0]
       const district = site?.plan?.primitives.some(p => p.kind === 'overpass')
+      // Ground 45 m and 75 m out, against the pad: a base in a pit shows as all rises, none falling.
+      let low = Infinity, high = -Infinity
+      if (site) {
+        const ground = new HeightSampler(data)
+        for (const r of [45, 75]) for (let k = 0; k < 16; k++) {
+          const h = ground.heightAt(site.x + r * Math.cos(k * Math.PI / 8), site.z + r * Math.sin(k * Math.PI / 8)) - site.y
+          low = Math.min(low, h); high = Math.max(high, h)
+        }
+      }
       if (site?.featured?.design === 'ares-railhead') seated.push(seed)
       else bare.push(seed)
-      console.log(`RAILHEAD seed ${seed}: ${site ? `seated at (${site.x.toFixed(0)}, ${site.z.toFixed(0)}) y ${site.y.toFixed(1)} yaw ${site.yaw.toFixed(2)}${district ? ' with district' : ' compact, no district'}` : 'NOT seated'}`)
+      console.log(`RAILHEAD seed ${seed}: ${site ? `seated at (${site.x.toFixed(0)}, ${site.z.toFixed(0)}) y ${site.y.toFixed(1)} yaw ${site.yaw.toFixed(2)}${district ? ' with district' : ' compact, no district'}, ground around it ${low.toFixed(1)} to ${high.toFixed(1)} m` : 'NOT seated'}`)
     }
     console.log(`RAILHEAD seated ${seated.length} of ${seated.length + bare.length}: seated [${seated}] bare [${bare}]`)
   })

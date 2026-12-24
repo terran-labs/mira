@@ -11,8 +11,10 @@
  */
 import {
   archRng, range,
-  type ArchPalette, type ArchPrimitive, type AresBaseId, type SpaceBasePlan,
+  type ArchPalette, type ArchPrimitive, type AresBaseId, type RampSpec, type SpaceBasePlan,
+  type SpireSpec, type SweepingArchSpec,
 } from './grammar'
+import type { BaseDetail } from './meshBuilder'
 
 /** Rust and bone under a butterscotch sky, lit the cold blue of a Martian sunset. */
 export const ARES_PALETTE: ArchPalette = {
@@ -156,5 +158,54 @@ export function buildAresRailhead(
     primitives,
     footprintRadius: Math.ceil(Math.max(-toeZ + hw, lookoutZ + lookoutR) + 3),
     scaleVehiclePose: { x: -side * (hw + 6), y: 0, z: toeZ - 6, yaw: 0 },
+  }
+}
+
+/**
+ * Dressing drawn only on the featured Mars base: a keel under the causeway, stays fanning from the
+ * mast to each hoop's crown, a lamp ring under the lookout and collars at the hoop feet. None of it
+ * collides, all of it is far above or below anything driven, and each level of detail draws its
+ * own share: everything at 0, keel, stays and ring at 1, the keel alone at 2, nothing at 3.
+ */
+export const railheadDetail: BaseDetail = (m, plan, lod) => {
+  if (plan.archetype !== 'ares-railhead' || lod >= 3) return
+  // The district's own roads and arches follow the base's primitives; leave those alone.
+  const district = plan.primitives.findIndex(p => p.kind === 'overpass')
+  const core = district < 0 ? plan.primitives : plan.primitives.slice(0, district)
+  const road = core.find((p): p is RampSpec => p.kind === 'ramp')
+  const mast = core.find((p): p is SpireSpec => p.kind === 'spire')
+  const hoops = core.filter((p): p is SweepingArchSpec => p.kind === 'arch')
+  if (!road) return
+
+  const under = road.thickness + 0.45
+  const stride = lod === 2 ? 4 : 1
+  for (let i = 0; i + stride < road.points.length; i += stride) {
+    const a = road.points[i], b = road.points[Math.min(i + stride, road.points.length - 1)]
+    if (a[1] < 2.5) continue
+    m.addBeam('trim', [a[0], a[1] - under, a[2]], [b[0], b[1] - under, b[2]], 0.55)
+    if (lod > 0) continue
+    for (const side of [-1, 1]) {
+      const x = side * road.halfWidth * 0.8
+      m.addBeam('glow', [x, a[1] - road.thickness - 0.06, a[2]], [x, b[1] - road.thickness - 0.06, b[2]], 0.08)
+    }
+  }
+  if (lod >= 2) return
+
+  if (mast) {
+    hoops.forEach((hoop, i) => {
+      const from: [number, number, number] = [mast.x, mast.y + mast.height * (0.46 + 0.075 * i), mast.z]
+      m.addBeam('accent', from, [hoop.x, hoop.y + hoop.height + hoop.thickness, hoop.z + hoop.sweep], 0.07)
+    })
+  }
+  const lookout = core.find(p => p.kind === 'deck' && p.y > 2.8)
+  if (lookout?.kind === 'deck') {
+    m.addTorusRing('glow', lookout.x, lookout.y - lookout.thickness - 0.1, lookout.z, lookout.radius * 0.62, 0.16, 20, 5)
+  }
+  if (lod > 0) return
+  for (const hoop of hoops) {
+    for (const side of [-1, 1]) {
+      m.addCylinder('trim', side * (hoop.halfSpan + hoop.thickness * 0.5), hoop.y - 0.6, hoop.z,
+        hoop.thickness * 1.25, hoop.thickness * 0.95, 2.2, 10)
+    }
   }
 }

@@ -149,6 +149,19 @@ export function addDistrictLandmark(
         biosphere: {
           seed: plan.seed ^ Math.floor(next() * 0x7fffffff),
           terraces: 2, ferns: 8, succulents: 12, blossoms: 9, butterflies: 14,
+    case 'ares-railhead': {
+      // The launch rail in miniature: three hoops in a row, stepping up over a greenhouse.
+      const radius = 8.4
+      for (const [step, height] of [[-3.3, 12.5], [0, 16], [3.3, 20.5]]) {
+        out.push({
+          kind: 'arch', x: x + Math.sin(yaw) * step, y, z: z + Math.cos(yaw) * step, yaw,
+          halfSpan: radius + 1.1, height, thickness: 0.9, sweep: 1.4, glowSpine: true,
+        })
+      }
+      out.push({
+        kind: 'dome', x, y, z, radius, subdivisions: 3, haloRing: true,
+        biosphere: {
+          seed: plan.seed ^ 0x6d417273, terraces: 2, ferns: 8, succulents: 16, blossoms: 9, butterflies: 14,
           mistColor: plan.palette.mist,
         },
       })
