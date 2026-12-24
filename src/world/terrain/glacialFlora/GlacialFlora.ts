@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { attribute, float } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
