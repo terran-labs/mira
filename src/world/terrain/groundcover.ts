@@ -385,6 +385,8 @@ const BLOCK = 8
 const SLICE_MS = 1.2
 /** Cells replanted between looks at the clock (kept tight so multi-layer scrolls obey SLICE_MS, #408). */
 const SLICE_CELLS = 16
+/** A cell number no slot can stand for: the slot is due for planting (Layer.replant). */
+const NO_CELL = -0x40000000
 
 /**
  * What a device can afford to grow. The graphics level picks a row of COVER_LEVELS; the
@@ -1451,6 +1453,20 @@ class Layer {
 
   /** Write the instances again at the next update: what is drawn changed, not what is planted. */
   redraw(): void { this.dirty = true }
+
+  /**
+   * Plant every slot again: how much grows changed, not what. The plants there stay until their
+   * slot is reached, and the work keeps to the frame's time like any other replanting.
+   */
+  replant(): void {
+    this.cellX.fill(NO_CELL)
+    this.fullLeft = this.cellX.length
+    this.qHead = this.qTail = this.qCount = 0
+    this.queued.fill(0)
+  }
+
+  /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
+  plantAtOnce(): void { if (this.fullLeft > 0 || this.qCount > 0) this.filled = false }
 
   /**
    * Write the instances for where the camera is now. Between laps they are rewritten only once the
@@ -3023,7 +3039,31 @@ export class GroundCover implements System {
   }
 
   /** A climbed level (Game.prepareClimbedLevel): take its cover budget now, so the preparation draw builds what it plants. */
-  prepareClimb(): void { this.applyBudget() }
+  prepareClimb(behindVeil = false): void {
+    this.applyBudget()
+    // The player waits behind a cover: plant it all there, not thicker and thicker after it lifts.
+    if (behindVeil) for (const l of this.layers) l.plantAtOnce()
+  }
+
+  /** Night life was left out when the layers were made, because this level grew none. */
+  private withoutNightLife = false
+
+  /**
+   * Plant the layers there are again for the budget now, keeping their meshes, material and
+   * shaders: a level change must build nothing in view (#943). False when the layers it needs were
+   * never made, as when a world was entered at a level that grows less.
+   */
+  private replant(): boolean {
+    if (this.budget.density <= 0) {
+      // Nothing is drawn; the layers are kept, for the way back.
+      this.clearCover()
+    } else if (this.layers.length === 0 || this.withoutNightLife && this.budget.nightlife * terrainNightLife.value > 0) return false
+    this.plantedUndergrowth = coverUndergrowth.value
+    this.plantedTundra = coverTundra.value
+    for (const l of this.layers) l.replant()
+    this.puddlesStale = true
+    return true
+  }
 
   /** Take up the cover.* settings if any changed. */
   private applyBudget(): void {
@@ -3031,9 +3071,11 @@ export class GroundCover implements System {
     const density = coverDensity.value, reach = coverReach.value, detailNear = coverDetail.value
     const flowers = coverFlowers.value, bend = coverBend.value, nightlife = coverNightLife.value
     if (was.density === density && was.reach === reach && was.detailNear === detailNear && was.flowers === flowers
-      && was.bend === bend && was.nightlife === nightlife) return
-    // What is planted depends on these three; the rest only changes how it is drawn.
+      && was.bend === bend && was.nightlife === nightlife
+      && this.plantedUndergrowth === coverUndergrowth.value && this.plantedTundra === coverTundra.value) return
+    // What is planted depends on these; the rest only changes how it is drawn.
     const replant = was.density !== density || was.flowers !== flowers || was.nightlife !== nightlife
+      || this.plantedUndergrowth !== coverUndergrowth.value || this.plantedTundra !== coverTundra.value
     this.budget = { density, reach, detailNear, flowers, bend, nightlife }
     reachScale.value = reach || 1
     invReachScale.value = 1 / reachScale.value
@@ -3041,7 +3083,7 @@ export class GroundCover implements System {
     detailEnd.value = grassDetailEnd(detailNear)
     this.group.visible = density > 0
     if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
-    if (replant) this.rebuild()
+    if (replant) { if (!this.replant()) this.rebuild() }
     else for (const l of this.layers) l.redraw()
   }
 
@@ -3409,6 +3451,7 @@ export class GroundCover implements System {
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
+    this.withoutNightLife = !(nightLife > 0)
     const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
       if (spec.motes) return spec
       const expandedN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
@@ -3506,7 +3549,6 @@ export class GroundCover implements System {
     const edgePeriod = Math.max(1, Math.round(data.size / 48))
     const edgeScale = edgePeriod / data.size
     const underAmount = sierraUndergrowth.value
-    const tundraAmount = coverTundra.value
     // The waterline drifts reach six metres up the bank where the level affords the undergrowth
     // (cover.undergrowth 0.7 and up), four on phone Medium.
     // The waterline grid is 0.6 m; below High it is thinned below the 0.8 m grid's density, so phone
@@ -3557,7 +3599,7 @@ export class GroundCover implements System {
                 : ((hash2(Math.floor(x * 5), Math.floor(z * 5), data.seed + 919) >>> 4) & 1023) / 1023
               if (spec.forestFloor !== 'stone' && (keep <= 0 || (keep < 1 && roll >= keep))) return 0
               // The level's tundra share thins the turf itself, once.
-              zone.tundra *= tundraAmount
+              zone.tundra *= this.plantedTundra // read when planting: a level change replants these layers
             }
             let nearLakeElev: number | undefined
             let sea: number
@@ -4025,8 +4067,6 @@ export class GroundCover implements System {
       || wildflowers.value !== this.plantedWildflowers
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
-      || coverUndergrowth.value !== this.plantedUndergrowth
-      || coverTundra.value !== this.plantedTundra
       || sierraMeadowGrass.value !== this.plantedMeadowGrass
       || sierraUndergrowth.value !== this.plantedSierraUnder
       || (this.plantedSierraSea !== undefined && this.plantedSierraSea !== worldLavaAltitude.value && seaSettled())
