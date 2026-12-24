@@ -40,10 +40,11 @@ let server = null
 if (!process.env.NEXUS_URL) {
   const { createServer } = await import('vite')
   // Its own cache folder: a worktree that shares node_modules must not rewrite another server's.
-  server = await createServer({ cacheDir: `/tmp/mira-1044-vite-${process.cwd().split('/').pop()}`, server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
+  server = await createServer({ cacheDir: `/tmp/mira-1044-vite-${process.cwd().split('/').pop()}-${tag}`, server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
   await server.listen()
 }
-const base = process.env.NEXUS_URL ?? `http://127.0.0.1:${server.httpServer.address().port}/`
+// Read at each use: a first start can restart the server (generated files its config reads) on a new port.
+const base = () => process.env.NEXUS_URL ?? `http://127.0.0.1:${server.httpServer.address().port}/`
 
 const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
@@ -107,7 +108,7 @@ const helpers = ([gx, gz]) => {
     const species = {}
     for (let i = 4; i < d.trees.length; i += 5) species[d.trees[i]] = (species[d.trees[i]] ?? 0) + 1
     return {
-      level: s.game.quality.governor?.level, backend: s.game.backend, drawCalls: m.drawCalls, triangles: m.triangles,
+      level: s.game.quality.governor?.level, profile: s.params.get('gfx.profile')?.value, backend: s.game.backend, drawCalls: m.drawCalls, triangles: m.triangles,
       midReach: s.params.get('trees.coniferMidReach')?.value, buffer: [s.game.renderer.domElement.width, s.game.renderer.domElement.height],
       conifers, impostors, trees: d.trees.length / 5, species,
     }
@@ -121,6 +122,9 @@ try {
     const v = VIEW[size]
     const context = await browser.newContext({ viewport: v, deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
     await context.addInitScript(t => { Date.now = () => t }, PINNED_NOW)
+    // Browser emulation reads as a desktop device: a phone frame takes the mobile preset table from
+    // the start (gfx.profile 1), so the trees are planted, baked and drawn as a phone does it.
+    if (size === 'phone') await context.addInitScript(() => { localStorage.setItem('mira.graphics.profile', '1') })
     const page = await context.newPage()
     const errors = [], notes = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
@@ -128,7 +132,13 @@ try {
       if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) }
       else if (m.text().startsWith('[conifers]')) notes.push(m.text())
     })
-    await page.goto(`${base}?world=alpine.${seed}~terrain.alpineRevision=2&autoplay=1&vehicle=buggy&daydream=0&gfx=${gfx}&room=grove1044-${size}-${Date.now().toString(36)}`)
+    const query = `?world=alpine.${seed}~terrain.alpineRevision=2&autoplay=1&vehicle=buggy&daydream=0&gfx=${gfx}&room=grove1044-${size}-${Date.now().toString(36)}`
+    for (let attempt = 0; ; attempt++) {
+      try { await page.goto(base() + query); break } catch (error) {
+        if (attempt >= 4) throw error
+        await new Promise(resolve => setTimeout(resolve, 3000))
+      }
+    }
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
     await page.evaluate(helpers, grove)
     await page.evaluate(hour => {
