@@ -17,7 +17,7 @@
  * The fish are opaque: they write depth and need no place in the water's draw order.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, attribute, cameraViewMatrix, cross, float, normalize, sin, vec3, vec4 } from 'three/tsl'
+import { Fn, attribute, cameraViewMatrix, cross, float, normalize, sin, uniform, vec3, vec4 } from 'three/tsl'
 import { scenery } from '../worldFauna/sculpt'
 import type { SchoolPlan } from '../swim/plan'
 import { newSwimPose, partAround, schoolCentreAt, schoolFishPose, type SwimBody } from '../swim/pose'
@@ -34,10 +34,16 @@ const TAIL_SWING = 0.11
 const HULL_MARGIN = 1.6
 const TAU = Math.PI * 2
 
-/** The one material every school is drawn with. */
-export function createReefFishMaterial(mobile: boolean): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 })
-  mat.name = 'reef-schools'
+/** A school material's own light: set `glow.value` each frame (0 is none). */
+export interface SchoolGlow { glow: { value: number } }
+
+/**
+ * The one material every school is drawn with. Given a `name`, it is a second material whose
+ * fish give off their own colour as light, each twinkling on its tail's beat (the Mire's fry).
+ */
+export function createReefFishMaterial(mobile: boolean, name?: string): THREE.MeshStandardNodeMaterial & Partial<SchoolGlow> {
+  const mat: THREE.MeshStandardNodeMaterial & Partial<SchoolGlow> = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05 })
+  mat.name = name ?? 'reef-schools'
   const at = attribute('fishAt', 'vec4') // (x, y, z, size)
   const pose = attribute('fishPose', 'vec4') // (heading x, heading z, climb, tail phase in turns)
   const local = attribute('position', 'vec3')
@@ -59,6 +65,12 @@ export function createReefFishMaterial(mobile: boolean): THREE.MeshStandardNodeM
   const n = attribute('normal', 'vec3')
   const worldNormal = forward.mul(n.x).add(up.mul(n.y)).add(right.mul(n.z)).toVarying('vReefFishNormal')
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(worldNormal, float(0))).xyz)
+  if (name) {
+    const glow = uniform(0)
+    mat.glow = glow
+    const twinkle = sin(pose.w.mul(TAU)).mul(0.3).add(0.7)
+    mat.emissiveNode = attribute('color', 'vec3').mul(glow).mul(twinkle)
+  }
   return scenery(mat, mobile)
 }
 

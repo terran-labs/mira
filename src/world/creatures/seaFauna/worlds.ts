@@ -53,10 +53,10 @@ export const MIRE_WALKERS: DwellerOptions = {
   stream: 40, count: 4, minDepth: 1.5, maxDepth: 7, range: 6, speed: 0.16, cycle: 260, apart: 30, prefer: ['kelp', 'sunken'],
 }
 /** Seconds between a walker's trips up for air, and the seconds it takes rising and sinking. */
-export const WALKER_GULP = { every: 95, up: 5, down: 11 } as const
+export const WALKER_GULP = { every: 110, up: 9, down: 16 } as const
 /** Mud hoppers: groups in a hand's depth of water, their perches close enough that the longest hop is about two metres. */
 export const MUD_HOPPERS: HopperOptions = {
-  stream: 41, groups: 5, hoppers: 5, minDepth: 0.1, maxDepth: 0.45, spread: 0.8, apart: 60, everyMin: 5, everyMax: 13,
+  stream: 41, groups: 4, hoppers: 4, minDepth: 0.1, maxDepth: 0.45, spread: 0.8, apart: 60, everyMin: 5, everyMax: 13,
 }
 /** Glowing fry: small slow clouds low in shallow water. */
 export const GLOW_FRY: SchoolOptions = {
