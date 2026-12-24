@@ -53,6 +53,7 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
     alpineAscent: false, alpineRelief: 0, alpineRev: 0, blendWidth, cavity: 0, roadDist: 1e6, useF16,
     zoneSnowOn: 0, zoneSnowLine: 0, zoneSnowSoftness: 0, zoneSnowAspect: 0, zoneSnowHold: 0, zoneWindScour: 0,
   }
+  const rim = new Float64Array(RIM)
   return r => {
     // Evenly spaced rim points and equal weights: the least squares plane needs no matrix.
     let y = 0, gx = 0, gz = 0, ice = 0
@@ -60,6 +61,7 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
     for (let i = 0; i < RIM; i++) {
       const c = Math.cos(i / RIM * Math.PI * 2), s = Math.sin(i / RIM * Math.PI * 2)
       const x = r.x + c * reach, z = r.z + s * reach, h = sampler.heightAndNormalAt(x, z, normal)
+      rim[i] = h
       y += h / RIM
       gx += h * c * 2 / (RIM * reach)
       gz += h * s * 2 / (RIM * reach)
@@ -68,7 +70,14 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
       q.nx = normal.x; q.ny = normal.y; q.nz = normal.z
       ice += evalTerrainSnowCover(q) / (RIM / 3)
     }
-    return { y, gx, gz, ice }
+    // One rock in a hundred stands on a cliff fold no plane fits. Its plane goes down until it clears
+    // the ground, so the foot's shading may be missing there but never climbs the stone.
+    let over = 0
+    for (let i = 0; i < RIM; i++) {
+      const a = i / RIM * Math.PI * 2
+      over = Math.max(over, y + (gx * Math.cos(a) + gz * Math.sin(a)) * reach - rim[i])
+    }
+    return { y: y - Math.max(over - 0.08, 0), gx, gz, ice }
   }
 }
 
