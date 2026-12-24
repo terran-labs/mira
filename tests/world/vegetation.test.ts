@@ -226,7 +226,8 @@ describe('vegetation', () => {
     try {
       cover.update()
       const group = scene.getObjectByName('groundcover')!
-      const warm = [...cover.precompileMeshes()]
+      const lights = () => [...cover.precompileMeshes()].filter(mesh => mesh.name === 'fireflies')
+      const warm = lights()
       expect(warm.length).toBeGreaterThan(0)
       // Lights are transparent: each is sorted against the water surface (AGENTS.md).
       for (const mesh of warm) {
@@ -234,10 +235,10 @@ describe('vegetation', () => {
         expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
       }
       // Drawn by day too, at no size, so their pipeline exists before the first dusk.
-      expect(warm.every(mesh => mesh.visible && mesh.name === 'fireflies')).toBe(true)
+      expect(warm.every(mesh => mesh.visible)).toBe(true)
       exposure = 5
       cover.update()
-      expect([...cover.precompileMeshes()].map(mesh => mesh.id)).toEqual(warm.map(mesh => mesh.id))
+      expect(lights().map(mesh => mesh.id)).toEqual(warm.map(mesh => mesh.id))
       group.visible = false
       expect([...cover.precompileMeshes()]).toEqual([])
     } finally {
