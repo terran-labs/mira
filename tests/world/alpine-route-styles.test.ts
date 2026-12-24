@@ -23,14 +23,19 @@ it('loads the classic Alpine network when a saved world omits the preview settin
   expect(Buffer.from(after.heights.buffer).equals(Buffer.from(before.heights.buffer))).toBe(true)
 })
 
-it.each([0, 1])('connects the plinth to the Alpine roads with mountain setting %i', massifStyle => {
+// The surfaces only. The monument's road is planned over the ground (#1009): it leaves whichever
+// road reaches the site and may be refused, in which case the monument stands without one.
+// Where it goes and how it meets the road it leaves is monument-road-slot-1009.test.ts and
+// tests/vehicles2/monument-road-drive-1009.test.ts.
+it.each([0, 1])('surfaces the summit road and the monument\'s road with mountain setting %i', massifStyle => {
   const data = generateTerrain(4, { ...alpine, massifStyle, planetRouteStyles: 1 })
-  for (const kind of ['volcano', 'rim']) expect(data.roads.find(r => r.kind === kind)?.surface).toBe('granite')
-  const road = data.roads.find(r => r.surface === 'causeway')!
-  const start = road.points[0], end = road.points.at(-1)!
-  expect(data.roads.some(r => r.surface === 'granite' && r.points.some(p => p.x === start.x && p.z === start.z))).toBe(true)
-  expect(road.points.every(p => Number.isFinite(p.x + p.y + p.z))).toBe(true)
-  expect(Math.hypot(end.x - data.monument!.x, end.z - data.monument!.z)).toBeLessThan(0.001)
+  // The climb, and the summit spur where one is laid (the summit road may stop below it).
+  const summitRoads = data.roads.filter(r => r.kind === 'volcano' || r.kind === 'rim')
+  expect(summitRoads.some(r => r.kind === 'volcano')).toBe(true)
+  for (const road of summitRoads) expect(road.surface).toBe('granite')
+  const laid = data.monumentRoad && data.monumentRoad.road >= 0 ? data.roads[data.monumentRoad.road] : undefined
+  expect(data.roads.filter(r => r.surface === 'causeway')).toEqual(laid ? [laid] : [])
+  if (laid) expect(laid.points.every(p => Number.isFinite(p.x + p.y + p.z))).toBe(true)
 })
 
 it('blends crossing routes independently of raster order', () => {

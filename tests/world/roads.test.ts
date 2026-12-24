@@ -30,16 +30,22 @@ function interior(road: Road, roads: Road[]) {
 }
 
 describe('roads', () => {
-  it('climb from spawn pad 0 to the summit and ring it', () => {
+  it('climb from spawn pad 0 to the summit road\'s end', () => {
     for (const seed of SEEDS) {
       const d = sharedTerrain(seed, settings)
       const main = d.roads.find((r) => r.kind === 'volcano')!
-      const rim = d.roads.find((r) => r.kind === 'rim')!
-      expect(main && rim).toBeTruthy()
+      const rim = d.roads.find((r) => r.kind === 'rim')
+      expect(main, `seed ${seed}: a climb`).toBeTruthy()
       const pad = d.layout.spawns[0]
       const start = main.points[0]
       expect(Math.hypot(start.x - pad.x, start.z - pad.z)).toBeLessThan(SPAWN_FLAT_RADIUS)
       const end = main.points[main.points.length - 1]
+      // The summit road may stop at a built place below the top and lay no spur (#1009). What
+      // that place must be is road-ends-1009.test.ts; here, only that one was built.
+      if (!rim) {
+        expect(d.roadSummit && !d.roadSummit.refused, `seed ${seed}: no spur, so a built place`).toBeTruthy()
+        continue
+      }
       expect(distanceToPolyline(rim.points, rim.closed, end.x, end.z)).toBeLessThan(main.width / 2)
       // The road arrives at the height of the summit ring, with no step at the junction.
       const near = rim.points.reduce((a, p) => (Math.hypot(p.x - end.x, p.z - end.z) < Math.hypot(a.x - end.x, a.z - end.z) ? p : a))

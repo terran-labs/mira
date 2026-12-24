@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_EXPANSIONS, createNavigator } from '../../../src/bots/nav/grid'
 import type { NavProfile } from '../../../src/bots/pilot/types'
-import { AIR, GROUND, HOVER, checkRoute, island, synthetic } from './fixtures'
+import { AIR, GROUND, HOVER, checkRoute, island, summitRoadEnd, synthetic } from './fixtures'
 
 const log = (line: string) => process.stdout.write(`${line}\n`)
 
@@ -131,11 +131,11 @@ describe('navigator on synthetic terrain', () => {
 const ISLANDS = [['volcanic', 1], ['volcanic', 7], ['alpine', 1], ['alpine', 4242]] as const
 
 describe('navigator on the generated island', () => {
-  it.each(ISLANDS)('a ground vehicle drives from pad 0 to the summit rim (%s %i)', (kind, seed) => {
+  it.each(ISLANDS)('a ground vehicle drives from pad 0 to the summit road\'s end (%s %i)', (kind, seed) => {
     const t = island(kind, seed)
     const nav = createNavigator(t)
     const pad = t.spawnPoint(0).position
-    const rim = t.data.roads.find((r) => r.kind === 'rim')!.points[0]
+    const rim = summitRoadEnd(t.data)
     const r = nav.route({ x: pad.x, z: pad.z }, { x: rim.x, z: rim.z }, GROUND)!
     expect(r.reached).toBe(true)
     const end = r.points.at(-1)!
@@ -208,7 +208,7 @@ describe('navigator on the generated island', () => {
   it('reports query times and memory on the default island', () => {
     const t = island('volcanic', 1)
     const pad = t.spawnPoint(0).position, far = t.spawnPoint(4).position
-    const rim = t.data.roads.find((r) => r.kind === 'rim')!.points[0]
+    const rim = summitRoadEnd(t.data)
     const time = (f: () => void) => { const s = performance.now(); f(); return performance.now() - s }
     const nav = createNavigator(t)
     const cold = time(() => nav.route({ x: pad.x, z: pad.z }, { x: rim.x, z: rim.z }, GROUND))

@@ -21,6 +21,15 @@ export interface IslandTerrain extends Terrain { data: TerrainData }
 
 const cache = new Map<string, IslandTerrain>()
 
+/**
+ * Where the summit road ends: the landing the spur leaves from where a spur is laid, else the
+ * climb's own last point (#1009: the summit road may stop at a built place and lay no spur).
+ */
+export function summitRoadEnd(data: TerrainData): { x: number; y: number; z: number } {
+  const rim = data.roads.find((r) => r.kind === 'rim')
+  return rim?.points[0] ?? data.roads.find((r) => r.kind === 'volcano')!.points.at(-1)!
+}
+
 /** The generated island for a planet kind and seed, as a Terrain. Cached per test file. */
 export function island(kind: string, seed: number): IslandTerrain {
   const key = `${kind}.${seed}`
@@ -48,8 +57,11 @@ export function island(kind: string, seed: number): IslandTerrain {
     vents: () => data.vents,
     summit() {
       const v = data.layout.volcano
-      const rim = data.roads.find((r) => r.kind === 'rim')!
-      const rimHeight = rim.points.reduce((a, p) => a + p.y, 0) / rim.points.length
+      // No spur is laid where the summit road stops at a built place (#1009): that place's
+      // height stands in for the rim road's.
+      const rim = data.roads.find((r) => r.kind === 'rim')
+      const rimHeight = rim ? rim.points.reduce((a, p) => a + p.y, 0) / rim.points.length
+        : data.roadSummit?.y ?? s.heightAt(v.x + rimRoadRadius(data), v.z)
       const lake = data.lava.lake
       return { x: v.x, z: v.z, rimRadius: rimRoadRadius(data), rimHeight, lake: lake ? { radius: lake.radius, surface: lake.surface } : null }
     },

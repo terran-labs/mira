@@ -28,12 +28,15 @@ it.each(cases)('$recipe.id.$seed has a continuous climb from the deck to an open
   const pad = terrain.layout.spawns[0]
   expect(sampler.normalAt(pad.x, pad.z, { x: 0, y: 0, z: 0 }).y).toBeGreaterThan(0.99)
   const climb = terrain.roads.find(road => road.kind === 'volcano')!
-  const overlook = terrain.roads.find(road => road.kind === 'rim')!
-  expect(overlook.closed).toBe(false)
+  // The spur to the overlook, where one is laid. The summit road may instead stop at a built
+  // place below the top (#1009); road-ends-1009.test.ts holds what that place must be.
+  const overlook = terrain.roads.find(road => road.kind === 'rim')
+  if (overlook) expect(overlook.closed).toBe(false)
+  else expect(terrain.roadSummit && !terrain.roadSummit.refused, 'no spur, so a built place').toBeTruthy()
   const start = climb.points[0]
   const end = climb.points[climb.points.length - 1]
   expect(Math.hypot(start.x - pad.x, start.z - pad.z)).toBeLessThan(SPAWN_FLAT_RADIUS)
-  expect(overlook.points.some(p => Math.hypot(end.x - p.x, end.y - p.y, end.z - p.z) < 1)).toBe(true)
+  if (overlook) expect(overlook.points.some(p => Math.hypot(end.x - p.x, end.y - p.y, end.z - p.z) < 1)).toBe(true)
   expect(end.y).toBeGreaterThan(start.y)
   const caverns = terrain.caverns ?? []
   await initPhysics()
