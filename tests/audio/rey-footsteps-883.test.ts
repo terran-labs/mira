@@ -13,6 +13,7 @@ import { GameAudio } from '../../src/audio'
 import { FOOT_VOICES, synthFootstep } from '../../src/audio/Footsteps'
 import { ContactLimiter, CrashWatcher, SURFACES } from '../../src/audio/Impacts'
 import { ReyFootGait } from '../../src/vehicles/rey/footGait'
+import { REY_REST_HEIGHT, reyWalkSpeed } from '../../src/vehicles/rey/params'
 
 vi.mock('../../src/audio/Footsteps', async (original) => ({
   ...await original<typeof import('../../src/audio/Footsteps')>(),
@@ -72,6 +73,26 @@ function fixture() {
   return { audio, vehicle, terrain }
 }
 
+describe('a slow climb still counts its steps', () => {
+  it('counts the boots the uphill handoff plants', () => {
+    // A steady slope rising ahead of her (she walks toward -z), steeper than the handoff's 0.25 grade.
+    const height = (z: number) => -z * 0.4
+    const probe = (x: number, z: number, _y: number, out: { point: Vector3; normal: Vector3 }) => {
+      out.point.set(x, height(z), z); out.normal.set(0, 1, 0.4).normalize(); return true
+    }
+    const gait = new ReyFootGait()
+    const speed = reyWalkSpeed.value * 0.5
+    const root = new Vector3(0, REY_REST_HEIGHT, 0), rotation = new Quaternion()
+    for (let t = 0; t < 8; t += DT) {
+      root.z -= speed * DT
+      root.y = height(root.z) + REY_REST_HEIGHT
+      gait.update(DT, speed, root, rotation, probe, speed, 0)
+    }
+    // Eight seconds of walking is many steps whichever path plants them; none at all was the fault.
+    expect(gait.footfalls).toBeGreaterThan(3)
+  })
+})
+
 describe('the audio engine plays a step when a boot comes down', () => {
   beforeEach(() => vi.clearAllMocks())
 
@@ -96,6 +117,24 @@ describe('the audio engine plays a step when a boot comes down', () => {
     vehicle.footfalls = 1
     audio.fixedUpdate()
     expect(vi.mocked(synthFootstep).mock.calls[0][2]).toMatchObject({ surface: 'water' })
+  })
+
+  it('keeps the ground\'s voice for a boot in shallow lava: a splash is water\'s sound', () => {
+    const { audio, vehicle, terrain } = fixture()
+    terrain.liquidKindAt = () => 'lava'
+    terrain.liquidHeightAt = () => 10.2
+    audio.fixedUpdate()
+    vehicle.footfalls = 1
+    audio.fixedUpdate()
+    expect(vi.mocked(synthFootstep).mock.calls[0][2]).toMatchObject({ surface: 'snow' })
+  })
+
+  it('gives a step its strength from the body when no velocity is handed in, as for another rider', () => {
+    const { audio, vehicle } = fixture()
+    const velocity = vehicle.body.linvel()
+    velocity.x = 7
+    audio.footstep(vehicle, vehicle.object.position, -Infinity, null)
+    expect(vi.mocked(synthFootstep).mock.calls[0][2].strength).toBeGreaterThan(0.9)
   })
 
   it('stays quiet while zorbed, paused or in the lobby', () => {
