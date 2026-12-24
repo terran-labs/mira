@@ -163,6 +163,9 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
     for (const [id, each] of close) views.set(id, each)
   }
 
+  /** Whether only its head is looked at, or its eye: nobody else is there to hang into the picture. */
+  const alone = () => view === 'head' || close.has(view)
+
   const long = hull.isEmpty() ? 0 : hull.max.x - hull.min.x
   return {
     object,
@@ -170,12 +173,13 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
     get frame() { return place.frame },
     get view() { return views.get(view)?.view },
     // In the air, where shapes and colours show best: its head and its eye alone, and all of it once it looks out of the water.
-    get dry() { return view === 'head' || close.has(view) || does === 'night-rise' },
+    get dry() { return alone() || does === 'night-rise' },
     get daylight() { return night ? 0 : .9 },
     choices: () => [
       { id: 'view', label: 'View', value: view, options: [{ value: '', label: 'Walk round it' }, ...[...views].map(([value, { label }]) => ({ value, label }))],
         set(value) {
           view = value
+          float.visible = sea.visible = !alone()
           // Whoever comes this close is looked at.
           if (close.has(value) && !does) { does = 'looking-at-you'; pose() }
           if (value !== 'boat') return

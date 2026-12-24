@@ -68,6 +68,13 @@ function write(folder: string, worlds: readonly string[]): void {
         clock = EPOCH + moment
         const tick = () => { cast.update(seconds += .05); clock += .05 }
         tick()
+        // Every band of goats is drawn with the same bodies, which are nowhere until somebody comes to its home.
+        const home = cast.goats()?.homes[0]
+        if (home) {
+          camera.position.set(home.x + 3, sampler.heightAt(home.x, home.z) + 2, home.z + 3)
+          camera.updateMatrixWorld()
+          tick()
+        }
         for (const root of roots) {
           root.getWorldPosition(at)
           camera.position.set(at.x + 3, at.y + 2, at.z + 3)

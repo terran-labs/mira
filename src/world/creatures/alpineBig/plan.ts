@@ -6,11 +6,11 @@ import { bearLegs, bearScale, elkLegs, elkScale } from './models'
 import { at, circle, valley, type Point, type Site, type Habitat } from './habitat'
 
 const bear: SpeciesSpec = {
-  ...MULE_DEER, legs: bearLegs, radius: 1.24,
+  ...MULE_DEER, legs: bearLegs, radius: 1.24, shore: undefined,
   walk: { ...MULE_DEER.walk, duty: .72, stride: .61, speed: .76, lift: .074 },
 }
 const wapiti: SpeciesSpec = {
-  ...MULE_DEER, legs: elkLegs, radius: 1.74,
+  ...MULE_DEER, legs: elkLegs, radius: 1.74, shore: undefined,
   walk: { ...MULE_DEER.walk, duty: .68, stride: 1.02, speed: 1.17, lift: .1 },
 }
 const trot: GaitSpec = { ...MULE_DEER.fast, duty: .55 }
