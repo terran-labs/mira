@@ -82,13 +82,17 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
 
   // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
   // lake anchors and let the actual steep terrain dictate the rest of the chain.
-  // The basin world (revision 1) has no surveyed chains: its cliff anchors stay walls and its
-  // hillside anchors are meadow outcrops, each a bedrock knob as below (#1033). Seated as walls
-  // they were the same sunk buttress the owner asked about: on four seeds 25 of the 56 of the
-  // lowest kind (archetype 2) stood lower than a third of their width.
+  // The basin world (revision 1) has no surveyed chains: its cliff anchors stay walls, and so does
+  // a hillside anchor that leans on one (the outer slabs of its great walls are planted as
+  // archetype 3, overlapping the slab beside them). A hillside anchor that stands alone is a
+  // meadow outcrop and is seated as a bedrock knob, as below (#1033). Seated as walls those were
+  // the same sunk buttress the owner asked about: on four seeds 25 of the 56 of the lowest kind
+  // (archetype 2) stood lower than a third of their width.
   if (!isMultiLakeWorld(data)) {
-    for (const it of anchors.slice(0, MAX_PIECES)) {
-      if (it.archetype < 2) seat(it)
+    const drawn = anchors.slice(0, MAX_PIECES)
+    const walls = drawn.filter(it => it.archetype < 2)
+    for (const it of drawn) {
+      if (it.archetype < 2 || walls.some(w => distance(it.x, it.z, w) < it.radius + w.radius)) seat(it)
       else out.push(seatKnob(sampler, it))
     }
     return out
