@@ -93,6 +93,16 @@ it.each([false,true])('folds the heron neck and trails its legs in flight (mobil
   bird.pose(still,0)
   const standing = check.bounds()
   expect(standing.min.y).toBeCloseTo(bird.perch.y,2)
+  // Folded feathers stay on the flank, below the crown and above the knees.
+  for (const [anchor,mesh] of ctx.batch.pieces) {
+    if (!/^(shoulder|wrist|hand)/.test(anchor.parent!.name)) continue
+    const p = new THREE.Vector3()
+    const pos = mesh.attributes.position
+    for (let i=0;i<pos.count;i++) {
+      p.fromBufferAttribute(pos,i).applyMatrix4(anchor.matrixWorld)
+      if (Math.abs(p.z) > .23 || Math.abs(p.y) > .15) throw Error('Unfolded wing at rest')
+    }
+  }
   const flight = {...still,spread:1,level:1,legs:0}
   bird.pose(flight,0)
   const flying = check.bounds()

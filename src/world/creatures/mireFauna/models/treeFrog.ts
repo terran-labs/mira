@@ -30,7 +30,8 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       [.002,0,s*.017,.0012],[.013,.002,s*.016,.001]],cream,6)
     face.oval([.006,.006,s*.012],[.009,.009,.009],fern,0,8)
     gaze.oval([0,0,s*.0155],[.0068,.0067,.006],0xdca145,0,10)
-    gaze.oval([.001,0,s*.019],[.0056,.0026,.0034],0x152725,0,8)
+    // Keep the pupil deep enough to survive the middle detail cutoff.
+    gaze.oval([.001,0,s*.019],[.0056,.0026,.0039],0x152725,0,8)
     gaze.oval([.003,.002,s*.0215],[.001,.001,.001],cream,0,5)
     face.oval([.017,.005,s*.005],[.001,.0008,.001],moss,0,5)
   }
