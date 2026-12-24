@@ -77,22 +77,32 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   /** The lists a model offers, each kept in the address under its own id and carried to the next animal. */
   function showChoices(model: Model | undefined) {
     choices.replaceChildren()
-    for (const choice of model?.choices?.() ?? []) {
-      const asked = new URLSearchParams(location.search).get(choice.id)
-      if (asked !== null && asked !== choice.value && choice.options.some(option => option.value === asked)) { choice.set(asked); choice.value = asked }
+    const now = (id: string) => model?.choices?.().find(choice => choice.id === id)
+    for (const { id } of model?.choices?.() ?? []) {
+      const asked = new URLSearchParams(location.search).get(id), choice = now(id)!
+      if (asked !== null && asked !== choice.value && choice.options.some(option => option.value === asked)) choice.set(asked)
+    }
+    const lists = new Map<string, HTMLSelectElement>()
+    /** One choice may bring another with it, so every list says how things stand. */
+    const read = () => { for (const [id, list] of lists) list.value = now(id)!.value }
+    for (const { id, label: name, options } of model?.choices?.() ?? []) {
       const label = document.createElement('label'), select = document.createElement('select')
-      for (const { value, label } of choice.options) select.add(new Option(label, value))
-      select.value = choice.value
+      for (const { value, label } of options) select.add(new Option(label, value))
+      lists.set(id, select)
       select.addEventListener('change', () => {
-        choice.set(select.value)
+        now(id)!.set(select.value)
+        read()
         const url = new URL(location.href)
-        if (select.selectedIndex) url.searchParams.set(choice.id, select.value)
-        else url.searchParams.delete(choice.id)
+        for (const [each, list] of lists) {
+          if (list.selectedIndex || each === 'light' && url.searchParams.has('pose')) url.searchParams.set(each, list.value)
+          else url.searchParams.delete(each)
+        }
         history.replaceState(null, '', url)
       }, { signal })
-      label.append(choice.label, select)
+      label.append(name, select)
       choices.append(label)
     }
+    read()
   }
 
   async function show() {

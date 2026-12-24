@@ -9,9 +9,10 @@ import { float, fract, interleavedGradientNoise, mix, positionLocal, renderGroup
 /** As light, before the film curve: on the screen they are #70777e and #41474d by day, #1d272f and #080c10 by night. */
 const DAY = [new THREE.Vector3(.144, .161, .179), new THREE.Vector3(.068, .077, .087)], NIGHT = [new THREE.Vector3(.027, .038, .048), new THREE.Vector3(.0095, .0132, .0164)]
 
-/** Whether the exhibit being drawn is seen at night, set before each one is. */
-export const studioNight = { value: false }
+/** Whether the exhibit being drawn is seen at night, and whether by no light but its own, set before each one is. */
+export const studioNight = { value: false }, studioUnlit = { value: false }
 const night = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(studioNight.value))
+const unlit = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(studioUnlit.value))
 
 const out = screenUV.sub(vec2(.5, .47)).length()
 // Less than one step of the screen's own, so that so slow a fall shows no rings.
@@ -31,13 +32,14 @@ export function studioFloor(reach: number, grid = false): THREE.MeshLambertNodeM
   const material = new THREE.MeshLambertNodeMaterial(), there = smoothstep(.5, 1, positionLocal.xz.length().div(reach)).oneMinus()
   const cell = fract(uv().mul(2)).sub(.5).abs(), line = grid ? smoothstep(.485, .497, cell.x.max(cell.y)).mul(.3) : float(0)
   material.colorNode = vec3(.138, .167, .211).mul(line.oneMinus()).mul(there)
-  material.emissiveNode = backdrop.mul(there.oneMinus())
+  // With every lamp out it would be a black hole.
+  material.emissiveNode = backdrop.mul(there.mul(unlit.mul(.6).oneMinus()).oneMinus())
   material.fog = false
   return material
 }
 
-/** The lamps by day, and by the moon: the sky all round, the key light from the left, and a weak one from behind. */
-export const LAMPS = { day: { sky: 2.15, key: 2.7, rim: 1.6, colour: 0xffedcf }, night: { sky: .5, key: .9, rim: 1.1, colour: 0xa9c4e8 } }
+/** The lamps by day, by the moon, and out: the sky all round, the key light from the left, and a weak one from behind. */
+export const LAMPS = { day: { sky: 2.15, key: 2.7, rim: 1.6, colour: 0xffedcf }, night: { sky: .5, key: .9, rim: 1.1, colour: 0xa9c4e8 }, out: { sky: 0, key: 0, rim: 0, colour: 0 } }
 
 /**
  * Where the light from behind stands for whoever looks from `yaw`: across the exhibit from them, a little up, and round
