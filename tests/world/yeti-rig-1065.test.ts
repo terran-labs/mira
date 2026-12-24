@@ -143,13 +143,31 @@ describe('Yeti skin', () => {
     // before it reaches the belt, the shoulder bands or the seat.
     const { y, meshes, top, dispose } = model(false, 1, YETI_FAMILY.findIndex(f => f.carries), 0, true)
     const p = new THREE.Vector3(), hit = new THREE.Vector3(), ray = new THREE.Ray()
-    for (const set of [{}, { wave: 1 }, { pace: 1, stride: .25 }, { sit: 1, lower: 1, down: .65 }, { down: 1 }]) {
+    for (const set of [{}, { wave: 1 }, { tilt: 1, alert: 1, turn: .7 }, { huddle: 1, turn: -.7 },
+      { pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: .5 }, { sit: 1, lower: 1, down: .65 }, { down: 1 }]) {
       y.animate(1, { ...yetiLookAtRest(), ...set })
       top.updateMatrixWorld(true)
       const chest = y.bones.chest.matrixWorld.clone().invert()
       for (const [level, cloth] of y.pack!.meshes.entries()) {
         const body = meshes.find(m => m.name.endsWith(level ? 'middle coat' : 'near coat'))!
         const skin = skinPlacer(body, chest), fabric = skinPlacer(cloth, chest)
+        const rest = cloth.geometry.attributes.position
+        const edge = (i: number) => fabric(i, new THREE.Vector3())
+        const original = (i: number) => new THREE.Vector3().fromBufferAttribute(rest, i)
+        const stretch = (a: number, b: number) => {
+          const ratio = edge(a).distanceTo(edge(b)) / original(a).distanceTo(original(b))
+          if (!(Math.abs(1 - ratio) < .12))
+            throw Error(`Shoulder band edge ${a} to ${b} at level ${level} changed by a factor of ${ratio} in ${JSON.stringify(set)}`)
+        }
+        for (const { start, rows, cols } of y.pack!.loops[level]) {
+          const step = cols + 1
+          for (let j = 0; j <= cols; j++) expect(edge(start+j).distanceTo(edge(start+rows*step+j))).toBeLessThan(.001)
+          for (let k = start; k < start + rows*step; k += step) {
+            stretch(k, k+cols)
+            stretch(k, k+step)
+            stretch(k+cols, k+cols+step)
+          }
+        }
         const index = body.geometry.index!.array
         const points = Array.from({ length: body.geometry.attributes.position.count }, (_, k) => skin(k, new THREE.Vector3()))
         let front = 0, back = 0
@@ -173,6 +191,52 @@ describe('Yeti skin', () => {
       }
     }
     dispose()
+  })
+
+  it('holds the baby within a layer of fur through the stride and crouch', () => {
+    const adult = model(false, 1, YETI_FAMILY.findIndex(f => f.carries), 0, true)
+    const child = model(false, 1, family.length - 1, 0, true)
+    const pose = newCreaturePose(2), rider = newCreaturePose(2), ground = () => 0
+    const { y, member } = adult
+    const ray = new THREE.Ray(), hit = new THREE.Vector3()
+    function surface(mesh: THREE.SkinnedMesh, into: THREE.Matrix4, start: THREE.Vector3, way: number) {
+      const place = skinPlacer(mesh, into), index = mesh.geometry.index!.array
+      ray.origin.copy(start)
+      ray.direction.set(way, 0, 0)
+      let nearest = Infinity
+      const points = Array.from({ length: mesh.geometry.attributes.position.count }, (_, i) => place(i, new THREE.Vector3()))
+      for (let i = 0; i < index.length; i += 3) {
+        const a = points[index[i]], b = points[index[i+1]], c = points[index[i+2]]
+        if (ray.intersectTriangle(a, b, c, false, hit)) nearest = Math.min(nearest, hit.distanceTo(start))
+      }
+      return start.x + way * nearest
+    }
+    let min = Infinity, max = -Infinity
+    for (let i = 0; i < 16; i++) {
+      const t = i / 12, look = { ...yetiLookAtRest(), pace: i < 12 ? 1 : 0, stride: t, sit: Math.max(0, (i-11)/4) }
+      standPose(member, member, ground, pose)
+      settlePose(member, ground, pose)
+      y.posture(pose, member, look, ground)
+      applyCreaturePose(y.rig, member, pose)
+      y.animate(t, look)
+      ride(y, pose, child.y, child.member, rider, yetiLookAtRest(), 0, ground, t)
+      adult.top.updateMatrixWorld(true)
+      child.top.updateMatrixWorld(true)
+      const into = y.bones.chest.matrixWorld.clone().invert()
+      const centre = child.y.bones.pelvis.getWorldPosition(new THREE.Vector3()).applyMatrix4(into)
+      centre.y += .11
+      const belly = surface(child.meshes[0], into, centre, 1)
+      centre.x = 0
+      const back = surface(adult.meshes[0], into, centre, -1)
+      const gap = (back - belly) * member.spec.scale
+      min = Math.min(min, gap)
+      max = Math.max(max, gap)
+    }
+    console.info('Belly to back in metres', { min, max })
+    expect(min).toBeGreaterThan(-.025)
+    expect(max).toBeLessThan(.065)
+    child.dispose()
+    adult.dispose()
   })
 
   it('encloses the folded and loaded cloth inside the carrier shield through a wave and stride', () => {

@@ -511,6 +511,104 @@ describe('nothing twitches', () => {
     rest()
   })
 
+  /** A long neck on a body that stands on its feet, as stiff as asked. */
+  const grazer = (limits: number[]) => {
+    const root = new THREE.Group(), trunk = joint(root, 'Trunk', 0, .705), chest = joint(trunk, 'Chest', .25, .06)
+    const neck = [joint(chest, 'Neck', .1, -.02)]
+    for (const [x, y] of [[.142, .045], [.119, .094]]) neck.push(joint(neck[neck.length - 1], 'Neck', x, y))
+    const head = joint(neck[2], 'Head', .093, .121)
+    chest.rotation.z = -.14
+    return { root, trunk, chest, head, nodes: [...neck, head], run: new Chain(neck, head, limits, [.5, .31, .19]) }
+  }
+  /** Three degrees for a millimetre: a breath moves a goal that far in a frame, and nobody sees a neck turn by so little. */
+  const TWITCH = .053
+
+  it('in a mouth taken anywhere ahead and out along the flank, whether the neck can bring it there or not', () => {
+    const lips = V(.2, -.08), level = new THREE.Quaternion(), goal = V(0, 0), wanted = new THREE.Quaternion(), way = V(0, 0)
+    let seed = 7
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+    for (const limit of [.5, .8, 1.1]) {
+      const { nodes, run, head } = grazer([limit, limit, limit])
+      const end = () => V(1, 0, 0).applyEuler(new THREE.Euler(0, 1.8 * random() - .9, 2 * random() - 1, 'YZX')).multiplyScalar(.27 + .19 * random()).add(nodes[0].position).add(lips)
+      let reached = 0, all = 0
+      for (let line = 0; line < 20; line++) {
+        const a = end(), b = end(), steps = Math.ceil(a.distanceTo(b) * 1000)
+        expect(jump(nodes, steps, f => {
+          run.spread(0, -.4)
+          if (carryHead(run, head, lips, level, 1, goal.lerpVectors(a, b, f)) < .002) reached++
+          all++
+        })).toBeLessThan(TWITCH)
+      }
+      // A neck that bends well brings the mouth to most of them; some are further than it is long.
+      if (limit > 1) expect(reached / all).toBeGreaterThan(.5)
+      // Round past the shoulder and along its own flank, as an animal grooms.
+      const flank = new THREE.CatmullRomCurve3([V(.6, .1, .05), V(.45, .1, .35), V(.1, .1, .4), V(-.25, .1, .32), V(-.5, .1, .25)])
+      expect(jump(nodes, Math.ceil(flank.getLength() * 1000), f => {
+        run.spread(-1.8 * f, -.3)
+        carryHead(run, head, lips, wanted.setFromEuler(new THREE.Euler(0, -2.6 * f, -.2, 'YZX')), 1.1, flank.getPointAt(f, way))
+      })).toBeLessThan(TWITCH)
+    }
+  })
+
+  it('in a head lowered to the grass on any slope, or where the slope turns ahead, and the lips are never in the ground', () => {
+    const { root, trunk, chest, head, nodes, run } = grazer([1.06, .84, .78]), lips = V(.232, -.202), turn = new THREE.Quaternion(), at = V(0, 0)
+    const feet = [[.3, .1], [.3, -.1], [-.38, .1], [-.38, -.1]]
+    /** How high its lips are over this ground, its body along `slope` and its face held down whatever the slope. */
+    const graze = (slope: number, ground: (x: number) => number) => {
+      trunk.rotation.z = Math.atan(slope)
+      standsOn(root, { x: 0, z: 0, hx: 1, hz: 0, feet: feet.map(([x, z]) => ({ x, y: ground(x), z })) })
+      root.updateMatrixWorld(true)
+      run.spread(0, -1.69)
+      chest.getWorldQuaternion(turn).invert().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -.72)))
+      // The head comes to its stop on the way down a slope, and from there on it swings with the neck.
+      mouthToGround(run, head, lips, turn, 1.31, ground, 1)
+      root.updateMatrixWorld(true)
+      head.localToWorld(at.copy(lips))
+      return at.y - ground(at.x)
+    }
+    let low = Infinity, high = -Infinity
+    const steepest = Math.tan(29 * Math.PI / 180)
+    expect(jump(nodes, 1100, f => {
+      const slope = steepest * (2 * f - 1), over = graze(slope, x => slope * x)
+      low = Math.min(low, over); high = Math.max(high, over)
+    })).toBeLessThan(TWITCH / 5)
+    expect(low).toBeGreaterThan(0)
+    expect(high).toBeLessThan(.02)
+    // Ground that turns up or down just ahead of its feet, wherever that is.
+    low = Infinity
+    for (const slope of [-.25, 0, .25]) for (const change of [-.3, .3]) {
+      expect(jump(nodes, 700, f => { low = Math.min(low, graze(slope, x => slope * x + change * Math.max(0, x - .3 - .7 * f))) })).toBeLessThan(TWITCH)
+    }
+    expect(low).toBeGreaterThan(0)
+  })
+
+  it('in a bite of grass up a steep slope, which takes the neck through its stop on the way down', () => {
+    const { root, trunk, chest, head, run, nodes } = grazer([1.06, .84, .78]), lips = V(.232, -.202), turn = new THREE.Quaternion(), at = V(0, 0)
+    const { smoothstep } = THREE.MathUtils, give = { joint: chest, rest: chest.position.clone(), most: .115 }
+    for (const degrees of [25, 29, 35, 40, 45]) {
+      const lean = trunk.rotation.z = degrees * Math.PI / 180, ground = (x: number) => Math.tan(lean) * x
+      standsOn(root, { x: 0, z: 0, hx: 1, hz: 0, feet: [[.3, .1], [.3, -.1], [-.38, .1], [-.38, -.1]].map(([x, z]) => ({ x, y: ground(x), z })) })
+      const bite = (f: number) => {
+        const dip = smoothstep(f, 0, 1)
+        chest.position.copy(give.rest)
+        run.spread(0, -(1.69 + lean) * dip)
+        root.updateMatrixWorld(true)
+        chest.getWorldQuaternion(turn).invert().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, (lean - .72) * dip)))
+        mouthToGround(run, head, lips, turn, 1.31, ground, smoothstep(dip, .62, 1), .012, give)
+      }
+      // Down in 1.2 seconds. A joint that turns by a degree more in one frame than in the one before is seen to hitch.
+      let last = 0, hitch = 0
+      for (let frame = 0; frame < 72; frame++) {
+        const by = jump(nodes, 1, f => bite((frame + f) / 72))
+        hitch = Math.max(hitch, Math.abs(by - last)); last = by
+      }
+      expect(hitch * 180 / Math.PI).toBeLessThan(.8)
+      root.updateMatrixWorld(true)
+      head.localToWorld(at.copy(lips))
+      expect(at.y - ground(at.x)).toBeCloseTo(.012, 3)
+    }
+  })
+
   it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {
     const legs = one.legs[0], bones = [legs.upper, legs.lower, legs.cannon, legs.foot], spec = LEGS[0], turn = new THREE.Quaternion()
     const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), lengths = [spec.upper, spec.lower, spec.cannon]

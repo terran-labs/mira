@@ -11,7 +11,7 @@ import { hold, palmPad } from './yetiHands'
 
 const V = THREE.Vector3, toesDown = new THREE.Quaternion().setFromAxisAngle(new V(0, 0, 1), -1.22)
 const seat = new V(), hip = new V(), feet = new V(), ribs = new V(), goal = new V()
-const carried = new THREE.Quaternion()
+const carried = new THREE.Quaternion(), lean = new THREE.Quaternion().setFromAxisAngle(new V(0, 0, 1), -.143)
 const rest = new V(), local = new V(), away = new THREE.Quaternion()
 const palm = new V(), fingers = new V(), pole = new V(), turn = new THREE.Quaternion()
 const { lerp } = THREE.MathUtils
@@ -58,13 +58,17 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   look.play = smooth(down, .94, 1) * Math.max(c.graze, c.look)
   child.rig.tread = ground
   applyCreaturePose(child.rig, member, pose)
+  // Keep the belly against the upper back, including when the parent bends
+  // to sit. Straighten in the lifting hand only as the hips leave the seat.
+  const riding = 1 - smooth(down, .24, .38)
+  if (riding) small.trunk.quaternion.slerp(turn.copy(carried).multiply(lean), riding)
   child.animate(t + 7.3, look)
   // Take each foot's landing angle and height from the snow below it. Solving
   // both to a level plane leaves a step at touchdown on a cross slope.
   if (stand) applyCreatureLegs(child.rig, member, pose)
   if (off) for (const [i, limb] of small.limbs.entries()) {
     const spec = member.spec.species.legs[i], s = Math.sign(spec.hipZ)
-    feet.set(.49, -.87 + .33 * lift, .94 * s).applyQuaternion(carried)
+    feet.set(.49 + .15 * riding, -.87 + .20 * riding + .33 * lift, (.94 + .095 * riding) * s).applyQuaternion(carried)
     feet.y += spec.hipY
     if (stand) {
       placeOf(limb.foot, small.root, local, turn)
@@ -72,14 +76,15 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
       feet.lerp(local.set(spec.footX, height, spec.footZ), stand)
       turn.slerp(toesDown, 1 - stand)
     } else turn.copy(toesDown)
-    pole.set(1, .44 * (1 - stand), s * .64 * (1 - stand))
+    pole.set(1, .44 * (1 - stand), s * (.64 + .35 * riding) * (1 - stand))
     solveLimb(limb, small.root, spec, { at: feet, turn, pole })
   }
   // The small hands rest on the two shoulder bands until the parent lifts.
   const hangingOn = 1 - smooth(down, .12, .24)
   if (hangingOn) for (const arm of small.arms) {
     const { s } = arm
-    goal.set(.78, 1.62, s * .79)
+    goal.set(.89, .42, s * .95).applyQuaternion(carried)
+    goal.y += 1.05
     padTurn(fingers.set(-.92, .18, s * .24), palm.set(.25, -.87, -s * .46), turn)
     hold(small, arm, goal, turn, pole.set(-.22, .18, s), hangingOn)
   }
