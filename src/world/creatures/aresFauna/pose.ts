@@ -94,7 +94,9 @@ function flatState(plan: AresPlan, index: number, i: number, at: number, out: Fl
     out.x = seg.ax[i] + dx * e + seg.ex * (shoved - short * e)
     out.z = seg.az[i] + dz * e + seg.ez * (shoved - short * e)
     out.roll = TAU * seg.turns[i] * e + (shoved - short * e) / TUMBLER_RADIUS
-    out.curl = seg.pile ? ease(local / ARES.furl) : ease(local / ARES.furl) * ease((ARES.furl + seg.travel + ARES.furl - local) / ARES.furl)
+    // A whole ball a moment before it starts to turn and a moment after it stops.
+    const shut = ARES.furl - .15
+    out.curl = seg.pile ? ease(local / shut) : ease(local / shut) * ease((ARES.furl + seg.travel + ARES.furl - local) / shut)
     out.piled = seg.pile ? ease((local - ARES.furl - seg.travel) / .3) : 0
   } else if (seg.kind === 'pile') {
     // Still curled where the roll left it, then up one at a time, a step out of the heap, and a look round.

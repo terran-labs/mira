@@ -481,6 +481,21 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       () => animal.model.pose({ ...levelSkimmer, bank: -.5 }), () => animal.model.pose({ ...levelSkimmer, settle: 1 }),
     ])
   }
+  // Everyone is in its place from the start, drawn or not: tools, tests and the first frame
+  // after the player arrives find the animals where the clock has them.
+  {
+    const t = dayNow(), hour = currentHour(t)
+    for (let i = 0; i < tumblers.length; i++) {
+      const state = tumblerPose(plan, i, t, land, tumblers[i].state)
+      tumblers[i].root.position.set(state.x, state.y, state.z)
+      tumblers[i].root.rotation.set(0, state.yaw, state.slope, 'YZX')
+    }
+    for (let j = 0; j < skimmers.length; j++) {
+      const state = skimmerPose(plan, j, t, hour, land, skimmers[j].state)
+      skimmers[j].root.position.set(state.x, state.y, state.z)
+      skimmers[j].root.rotation.set(0, state.yaw, state.slope, 'YZX')
+    }
+  }
   update(0)
   const handle: AresFaunaHandle = { update, dispose, plan, triangles }
   // Capture tools and the lab find the plan here; the cast keeps only update and dispose.
