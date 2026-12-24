@@ -75,6 +75,8 @@ type N = any // TSL node
 
 /** How many times its own size the window grows as the far view fills the screen, where the screen's own reach cannot be found. */
 const FILL_WINDOW = 6
+/** How fast the far eye's lift eases away once the picture follows the camera, a second: a tenth of it is left after a second. */
+const LIFT_EASE = 2.3
 /** The window drawn past the screen's edge as the far view fills it, as a share of the screen. */
 const FILL_PAD = 0.03
 /** The least the eye may be from the far arch's plane, metres: closer, the window's frustum opens flat. */
@@ -190,6 +192,8 @@ export class FarView {
   private readonly heldMesh: THREE.Mesh
   private readonly wipeMesh: THREE.Mesh
   private held = false
+  /** The held picture is following the camera (`driveOn`), through its dissolve too. */
+  private following = false
   private endPrePassSkip: (() => void) | null = null
   /** 0 the opening as it stands, 1 the far view over the whole screen. The crossing drives it. */
   fill = 0
@@ -205,6 +209,14 @@ export class FarView {
    * front of it. Set before `update`; 0 leaves it well past the opening.
    */
   sheetDistance = 0
+  /**
+   * The car drives on while the far view covers the screen: the picture follows the camera wherever it
+   * goes, past the opening's plane and whichever way it turns, drawn every frame. Set before `update`,
+   * with `fill` at 1 and a pose that stays still in the world. Where that pose is the far arch's own, as
+   * after a change of worlds, the picture's eye is the camera itself. Put back to false on `release`,
+   * the picture still follows until the dissolve is done. Only where `canDriveOn` says so.
+   */
+  driveOn = false
   /** The frame's light colour. */
   readonly glow = new THREE.Color(0xbfd8ff)
   /**
@@ -568,6 +580,9 @@ export class FarView {
   /** True for the meshes that show the picture: the opening and the held view's two. Their pipelines must never be waited for in play. */
   owns(object: object): boolean { return object === this.apertureMesh || object === this.heldMesh || object === this.wipeMesh }
 
+  /** True where the held picture can follow a car that drives on: this level redraws it, and the far world's ground is on show and clear. */
+  get canDriveOn(): boolean { return this.tier !== FAR_VIEW_PAINTED && this.ready && this.phase !== 'swap' && this.haze <= 0 }
+
   /** True while `release` is dissolving the picture. */
   get isReleasing(): boolean { return this.releasing > 0 }
 
@@ -685,10 +700,11 @@ export class FarView {
       if (this.releasing >= 1) { this.releasing = 0; this.fill = 0; this.dissolve = 0 }
     }
     const filling = this.fill > 0, began = filling && !this.held
+    const following = this.following = filling && this.tier !== FAR_VIEW_PAINTED && (this.driveOn || (this.releasing > 0 && this.following))
     if (filling !== this.held) this.hold(filling)
     // Beside the opening and level with the stone's depth, the ring hides it: nothing to show or draw.
     const inJamb = !filling && front < 1.5 && archRingGap(dx * near.right[0] + dy * near.right[1] + dz * near.right[2], dx * near.up[0] + dy * near.up[1] + dz * near.up[2]) < 0
-    const inRange = dist < range && (front > 0 || filling) && !inJamb
+    const inRange = following || (dist < range && (front > 0 || filling) && !inJamb)
     mesh.visible = inRange
     mesh.frustumCulled = !filling
     if (!inRange) return
@@ -738,11 +754,12 @@ export class FarView {
 
     // The eye carried through the arch: (a, b, c) in the near frame is (-a, b, -c) in the far frame.
     const a = dx * r1[0] + dy * r1[1] + dz * r1[2], b = dx * u1[0] + dy * u1[1] + dz * u1[2]
-    const depth = Math.max(front, MIN_EYE)
+    const depth = following ? front : Math.max(front, MIN_EYE)
     const sill = this.farP.y - H / 2, radius = this.farRadius
     // This world draws its arch on a round planet, lower than its flat place and leaning away. The
     // sight lines are the screen's own, so the far eye is set to see the far sill where the near
-    // one is drawn. While the picture fills the screen the height found last is kept.
+    // one is drawn. While the picture fills the screen the height found last is kept; once it follows
+    // the camera that eases away, for from there on the two worlds' heights are to be the same.
     copyCurveState(this.bendNear)
     this.bendNear.x = eye.x; this.bendNear.y = eye.z
     if (!this.curve) this.bendNear.z = 0
@@ -752,7 +769,7 @@ export class FarView {
       const fall = -q.y / Math.max(Math.hypot(q.x, q.z), 1e-3), flat = Math.hypot(a - foot, depth)
       this.lift = farEyeOverSill(fall, flat, radius, sill) - (b + H / 2)
       this.lines.nearSill = fall
-    }
+    } else if (following) this.lift = Math.abs(this.lift) < 1e-3 ? 0 : this.lift * Math.exp(-Math.min(dt, 0.1) * LIFT_EASE)
     const over = b + H / 2 + this.lift
     this.lines.eyeOverSill = over
     Object.assign(this.lines, farLines(over, depth, this.front ? ARCH_DECK_BACK : ARCH_DECK_FRONT, radius, sill))
@@ -779,18 +796,23 @@ export class FarView {
       return
     }
     this.sinceRender += dt
-    if (this.tier === FAR_VIEW_LOW_RATE && this.sinceRender < FAR_LOW_RATE_INTERVAL && !this.paintDirty && !turned && !began) return
+    if (this.tier === FAR_VIEW_LOW_RATE && this.sinceRender < FAR_LOW_RATE_INTERVAL && !this.paintDirty && !turned && !began && !following) return
     const cam = this.windowCam
     cam.position.set(0, sill + over, 0).addScaledVector(this.farR, -a).addScaledVector(this.farN, -depth)
     // Looking out along the exit's normal: camera x is n x up (which is -right), y is up, z is -n.
-    this.v.copy(this.farR).negate()
-    this.m4.makeBasis(this.v, this.farU, this.v2.copy(this.farN).negate())
+    // A picture that follows the camera looks where the camera looks, and its window is the screen: the
+    // opening's shader then reads it by the camera's own axes.
+    if (following) {
+      camera.matrixWorld.extractBasis(this.uR.value, this.uU.value, this.uN.value)
+      this.uR.value.normalize(); this.uU.value.normalize(); this.uN.value.normalize()
+      this.m4.makeBasis(this.v.copy(this.uR.value).applyMatrix3(this.turn), this.v2.copy(this.uU.value).applyMatrix3(this.turn), this.v3.copy(this.uN.value).applyMatrix3(this.turn))
+    } else this.m4.makeBasis(this.v.copy(this.farR).negate(), this.farU, this.v2.copy(this.farN).negate())
     cam.quaternion.setFromRotationMatrix(this.m4)
     cam.updateMatrixWorld()
     // The window, as tangents from straight through the opening: what the sheet covers as it is
     // drawn, and as the far view fills the screen, the screen's own reach.
     let left = Infinity, right = -Infinity, top = -Infinity, bottom = Infinity
-    if (!filling || fill < 1) for (let i = 0; i < 9; i++) {
+    if (!following && (!filling || fill < 1)) for (let i = 0; i < 9; i++) {
       const x = ((i % 3) - 1) * WW / 2, y = (Math.floor(i / 3) - 1) * HH / 2, q = this.drawnNear(p, r1, u1, x, y)
       let toward = -(q.x * n1[0] + q.y * n1[1] + q.z * n1[2]), tx = q.x * r1[0] + q.y * r1[1] + q.z * r1[2], ty = q.x * u1[0] + q.y * u1[1] + q.z * u1[2]
       if (toward < MIN_EYE) { toward = depth; tx = x - a; ty = y - b }
@@ -801,8 +823,8 @@ export class FarView {
     const px = (right - left) * pad, py = (top - bottom) * pad
     left -= px; right += px; top += py; bottom -= py
     if (fill > 0) {
-      const box = this.screenReach(camera, r1, u1, n1, FILL_PAD)
-      if (box && fill >= 1) { left = box[0]; right = box[1]; top = box[2]; bottom = box[3] }
+      const box = following ? this.screenReach(camera, this.uR.value.toArray(), this.uU.value.toArray(), this.uN.value.toArray(), FILL_PAD) : this.screenReach(camera, r1, u1, n1, FILL_PAD)
+      if (box && (fill >= 1 || following)) { left = box[0]; right = box[1]; top = box[2]; bottom = box[3] }
       else if (box) { left = Math.min(left, box[0]); right = Math.max(right, box[1]); top = Math.max(top, box[2]); bottom = Math.min(bottom, box[3]) }
       else { const s = 1 + fill * FILL_WINDOW; left = (-WW / 2 * s - a) / depth; right = (WW / 2 * s - a) / depth; top = (HH / 2 * s - b) / depth; bottom = (-HH / 2 * s - b) / depth }
     } else if (this.tier === FAR_VIEW_LIVE) {
