@@ -134,6 +134,31 @@ function clevis(part: PodPart, top: P2, pin: P2, gap: number, thick = 0.01, wide
   part.plate(ear, [], -gap - thick, -gap, 0)
 }
 
+const take = typeof location !== 'undefined'
+  ? new URLSearchParams(location.search).get('study1065') : null
+
+/** Compact carrier plates sit inside the outer control arm. A single section
+ * keeps the four pods within the truck budget, even with both slot returns. */
+function compactWeb(part: PodPart) {
+  const rib = (a: P2, b: P2, width: number, mat = rotor) =>
+    part.plate(capsule(a, b, width, width * .67, 3), [], plateOuter - .002, .175, 0, mat)
+  if (take === '1') {
+    rib(trail, [0, -.037], .025)
+    rib([0, -.037], armPivot, .025)
+    rib([-.18, chordZ], [.24, chordZ], .018, 'CyberAccent')
+  } else if (take === '2') {
+    const guard = rounded([[-.405, -.252], [-.104, -.058], [.07, -.041],
+      [.267, -.204], [.18, -.242]], .015)
+    const slots = [-.151, -.043].map(y => capsule([y, -.204], [y + .065, -.127], .018, .016, 3))
+    part.plate(guard, slots, plateOuter - .002, .177, 0, 'CyberAccent')
+  } else if (take === '3') {
+    for (const y of tandems) {
+      rib([y, chordZ], [0, -.045], .044, 'CyberAccent')
+      rib([y, chordZ], y < 0 ? trail : armPivot, .016)
+    }
+  }
+}
+
 function carrier(compact: boolean) {
   const part = new PodPart('Track_Carrier', 'CyberAlloy')
   const [ty, tz] = trail,
@@ -190,6 +215,7 @@ function carrier(compact: boolean) {
     )
   ]
   part.plate(outline, holes, plateInner, plateOuter, compact ? 0 : 0.005)
+  if (compact) compactWeb(part)
   part.plate(outline, [], -plateOuter, -plateInner, 0)
   const xa = plateInner - 0.008,
     xb = plateOuter + 0.006
