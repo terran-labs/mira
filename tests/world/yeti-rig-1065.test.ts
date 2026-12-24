@@ -271,11 +271,16 @@ describe('Yeti skin', () => {
     const ground = (_x: number, z: number) => z * slope
     const c = newCreaturePose(2), rider = newCreaturePose(2)
     const look = { ...yetiLookAtRest(), alert: .8 }, babyLook = yetiLookAtRest()
+    const planted = [new THREE.Vector3(), new THREE.Vector3()]
+    let onSnow = false
     const sample = (i: number) => {
       const t = 7.5 + i / 60
       standPose(member, member, ground, c)
       c.since = 2 + i / 60
-      c.until = 14 - i / 60
+      c.until = 18 - i / 60
+      c.look = 1
+      const level = Math.floor(i / 20) % 3
+      y.bones.root.userData.level = small.y.bones.root.userData.level = level
       settlePose(member, ground, c)
       look.sit = 0
       const down = carryPose(look, c, false)
@@ -287,6 +292,26 @@ describe('Yeti skin', () => {
       restHands(y.bones, look, c, t, ground)
       const missed = ride(y, c, small.y, small.member, rider, babyLook, down, ground, t)
       if (!(missed < .004)) throw Error(`Lost contact by ${missed} metres at frame ${i}`)
+      // Through the wobble and the shared glance a change of detail must
+      // neither shift the feet nor separate the small hand from the fur.
+      const time = Math.min(c.since, c.until)
+      if (time >= 6.5 && time <= 7.6) {
+        const arm = y.bones.arms[1], little = small.y.bones.arms[1]
+        const forearm = new THREE.Line3(arm.foot.getWorldPosition(new THREE.Vector3()), arm.lower.getWorldPosition(new THREE.Vector3()))
+        const palm = little.foot.localToWorld(palmPad(small.y.bones, new THREE.Vector3()))
+        const distance = palm.distanceTo(forearm.closestPointToPoint(palm, true, new THREE.Vector3()))
+        // The outer wrist is 14 to 18 cm from its bone before the coat.
+        if (!(distance > .13 * member.spec.scale && distance < .19 * member.spec.scale))
+          throw Error(`Child missed the sleeve at frame ${i}, radius ${distance}`)
+      }
+      if (down >= .83) {
+        for (const [index, limb] of small.y.bones.limbs.entries()) {
+          const foot = limb.foot.getWorldPosition(new THREE.Vector3())
+          if (!onSnow) planted[index].copy(foot)
+          if (foot.distanceTo(planted[index]) > .001) throw Error(`Child's planted foot slipped at frame ${i}`)
+        }
+        onSnow = true
+      }
       return y.bones.arms.flatMap(arm => {
         const hand = palmPad(y.bones, new THREE.Vector3())
         arm.foot.localToWorld(hand)
@@ -312,14 +337,14 @@ describe('Yeti skin', () => {
       })
     }
     let last = sample(0)
-    for (let i = 1; i <= 720; i++) {
+    for (let i = 1; i <= 960; i++) {
       const next = sample(i)
       // A pole reversal swung an elbow across most of a metre in a single frame.
       next.forEach((p, k) => {
         const step = p.distanceTo(last[k])
         if (step > .16) throw Error(`${k < 2 ? 'Left' : 'Right'} ${k % 2 ? 'elbow' : 'hand'} jumped ${step} m at frame ${i}`)
       })
-      if (i === 184 || i === 623) {
+      if (i === 184 || i === 303 || i === 623) {
         const held = sample(i)
         next.forEach((p, j) => expect(p.distanceTo(held[j])).toBeLessThan(1e-5))
       }

@@ -14,18 +14,29 @@ const seat = new V(), hip = new V(), feet = new V(), ribs = new V(), goal = new 
 const carried = new THREE.Quaternion(), lean = new THREE.Quaternion().setFromAxisAngle(new V(0, 0, 1), -.143)
 const rest = new V(), local = new V(), away = new THREE.Quaternion()
 const palm = new V(), fingers = new V(), pole = new V(), turn = new THREE.Quaternion()
+const atWrist = new V(), axis = new V()
 const { lerp } = THREE.MathUtils
 
-/** Lower the carrier first. Leave time at both ends to close or open the hands. */
+// Seconds from the nearer end of the stop. Reading the same motion in
+// reverse gives the child an open hand to reach for before the next lift.
+const seconds = (p: CreaturePose) => Math.min(p.since, p.until)
+const liftLook = (down: number) => smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
+const letGo = (time: number, rest: number) => time - .34 * rest
+const spread = .064
+
 export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolean) {
-  const down = pose.moving || travelling ? 0 : smooth(pose.since, 2, 8) * smooth(pose.until, 2, 8)
-  const release = smooth(down, .84, .94)
+  const time = pose.moving || travelling ? 0 : seconds(pose)
+  const down = smooth(time, 2, 8)
+  const release = letGo(time, pose.rest)
   look.down = down
-  look.carry = smooth(down, .092, .237) * (1 - release)
-  look.wave *= 1 - smooth(down, 0, .08) * (1 - release)
-  look.glance = smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
-  look.lower = smooth(down, .32, .76) * (1 - release)
-  look.sit = Math.max(look.sit, smooth(down, 0, .25) * (1 - smooth(down, .94, 1)))
+  // The feet bear weight at 6.43 s. Uncurl the fingers before the palm
+  // leaves the ribs, then keep the forearm still for the little hand.
+  look.carry = smooth(down, .092, .237) * (1 - smooth(time, 6.84, 7.13))
+  look.wave *= 1 - smooth(down, 0, .08) * (1 - smooth(release, 8.44, 9))
+  look.glance = liftLook(down)
+  look.meet = smooth(time, 5.3, 6.24) * (1 - smooth(release, 7.94, 8.54))
+  look.lower = smooth(down, .32, .76) * (1 - smooth(release, 7.86, 8.61))
+  look.sit = Math.max(look.sit, smooth(down, 0, .25) * (1 - smooth(time, 7.98, 9)))
   return down
 }
 
@@ -34,6 +45,7 @@ export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolea
 export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: CreatureMember, pose: CreaturePose,
   look: YetiLook, down: number, ground: CreatureGround, t: number, warmth = 0) {
   const b = adult.bones, small = child.bones, scale = b.root.scale.x, ratio = member.spec.scale / scale
+  const time = down ? seconds(c) : 0, release = letGo(time, c.rest)
   const across = smooth(down, .32, .55), forward = smooth(down, .39, .59)
   const lower = smooth(down, .49, .83), stand = smooth(down, .3, .7)
   const lift = smooth(down, .24, .365) * (1 - smooth(down, .46, .64))
@@ -41,6 +53,12 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   const gx = c.x + (c.hx * ahead - c.hz * side) * scale
   const gz = c.z + (c.hz * ahead + c.hx * side) * scale
   standPose(member, { x: gx, z: gz, hx: c.hx, hz: c.hz }, ground, pose)
+  for (const [i, foot] of pose.feet.entries()) {
+    const across = Math.sign(member.spec.species.legs[i].hipZ) * spread * member.spec.scale
+    foot.x -= c.hz * across
+    foot.z += c.hx * across
+    foot.y = ground(foot.x, foot.z)
+  }
   settlePose(member, ground, pose)
   const off = 1 - lower, groundY = pose.y
   placeOf(adult.seat, b.root, seat, carried)
@@ -50,12 +68,13 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   pose.z = c.z + (c.hz * hip.x + c.hx * hip.z) * scale
   pose.y = c.y + (hip.y - 1.05 * ratio) * scale
   pose.roll = lerp(c.roll, pose.roll, stand)
-  look.glance = -smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
-  // The parent has the child's attention during the transfer.
-  const peek = warmth * (1 - Math.abs(look.glance))
-  look.alert = lerp(.6 * off, 1, peek)
+  look.glance = -liftLook(down)
+  look.meet = -smooth(time, 6.94, 7.51) * (1 - smooth(release, 8.01, 8.56))
+  const busy = smooth(down, .28, .44) * (1 - smooth(release, 8.01, 8.56))
+  const peek = warmth * (1 - busy)
+  look.alert = lerp(.6 * off, 1, peek) * (1 - busy)
   look.tilt = lerp(.36 * Math.sin(t * .63) * off, -.77 * look.turn, peek)
-  look.play = smooth(down, .94, 1) * Math.max(c.graze, c.look)
+  look.play = smooth(time, 8.45, 9) * Math.max(c.graze, c.look)
   child.rig.tread = ground
   applyCreaturePose(child.rig, member, pose)
   // Keep the belly against the upper back, including when the parent bends
@@ -63,6 +82,17 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   const riding = 1 - smooth(down, .24, .38)
   if (riding) small.trunk.quaternion.slerp(turn.copy(carried).multiply(lean), riding)
   child.animate(t + 7.3, look)
+  // Catch the weight on one hip and then the other. The leg solve below
+  // reads these pivots and plants both soles on their original patches.
+  const rock = Math.min(1, Math.max(0, time - 6.43))
+  if (rock > 0 && rock < 1) {
+    const sway = Math.sin(2 * Math.PI * rock) * Math.sin(Math.PI * rock) * (1 - .62 * rock)
+    small.pelvis.position.z += .145 * sway
+    small.pelvis.position.y -= .084 * Math.abs(sway)
+    small.pelvis.rotation.x += .16 * sway
+    small.lumbar.rotation.x -= .25 * sway
+    small.arms[0].upper.rotation.x += .82 * Math.abs(sway)
+  }
   // Take each foot's landing angle and height from the snow below it. Solving
   // both to a level plane leaves a step at touchdown on a cross slope.
   if (stand) applyCreatureLegs(child.rig, member, pose)
@@ -73,7 +103,7 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
     if (stand) {
       placeOf(limb.foot, small.root, local, turn)
       const height = (pose.feet[i].y - groundY) / member.spec.scale
-      feet.lerp(local.set(spec.footX, height, spec.footZ), stand)
+      feet.lerp(local.set(spec.footX, height, spec.footZ + spread * s), stand)
       turn.slerp(toesDown, 1 - stand)
     } else turn.copy(toesDown)
     pole.set(1, .44 * (1 - stand), s * (.64 + .35 * riding) * (1 - stand))
@@ -91,7 +121,7 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
 
   // Both adult hands are free on a walk. Come round the outside of the
   // shoulder to the child's ribs before lifting the child clear of the roll.
-  const grasp = smooth(down, .092, .237) * (1 - smooth(down, .84, .94))
+  const grasp = smooth(down, .092, .237) * (1 - smooth(release, 7.97, 8.51))
   if (!grasp) return 0
   const arm = b.arms[1]
   placeOf(small.ribs, small.root, ribs)
@@ -103,6 +133,9 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   ribs.z += .36 * ratio
   ribs.x -= .22 * ratio * settle
   goal.lerp(ribs, 1 - cradle * (1 - settle))
+  const open = smooth(time, 7.13, 7.48)
+  goal.z += .072 * open
+  goal.x -= .034 * open
   fingers.set(-.58, -.84 + .90 * settle, .27)
   palm.set(.12 + .36 * cradle + .39 * settle, .34 + .4 * cradle - .63 * settle, -.83)
   padTurn(fingers, palm, turn)
@@ -128,5 +161,25 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
     turn.slerp(away, 1 - grasp)
   }
   const short = hold(b, arm, goal, turn, pole, smooth(grasp, 0, .45))
+  const cling = smooth(time, 5.98, 6.42) * (1 - smooth(release, 7.63, 7.96))
+  if (cling) {
+    // A handful of the carrier's shag just above the wrist. Follow the
+    // solved forearm, including when the open palm hovers beside the child.
+    placeOf(arm.foot, b.root, atWrist)
+    placeOf(arm.lower, b.root, axis)
+    axis.sub(atWrist).normalize()
+    goal.copy(atWrist).addScaledVector(axis, .115).sub(hip).divideScalar(ratio)
+    goal.y += 1.05
+    const hand = small.arms[1]
+    placeOf(hand.upper, small.root, palm)
+    palm.sub(goal)
+    palm.y += .19
+    palm.addScaledVector(axis, -palm.dot(axis)).normalize()
+    goal.addScaledVector(palm, .161 / ratio)
+    padTurn(fingers.copy(axis).negate(), palm.negate(), turn)
+    hold(small, hand, goal, turn, pole.set(.47, -.29, 1), cling)
+    hand.fingers.rotation.z += .87 * cling
+    hand.thumb.rotation.x -= .47 * cling
+  }
   return grasp === 1 ? short * scale : 0
 }
