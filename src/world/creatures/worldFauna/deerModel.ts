@@ -450,7 +450,7 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
     const eyes = new Sculpt(ctx,pair.lower,'Cinnamon eye',true,fixed(root,pair.lower))
     eyes.loft([[-.036,0,0,.002],[-.024,0,0,.021],[0,0,0,.029],[.024,0,0,.021],[.036,0,0,.002]],
       p => mix(black,chocolate,.78*smooth(Math.abs(p.y),.006,.021)),{rings:10,steps:2})
-    eyes.loft([[.001,.008,s*.027,.001],[.005,.008,s*.027,.0034],[.009,.008,s*.026,.001]],
+    eyes.loft([[0,.009,s*.027,.001],[.005,.009,s*.0275,.004],[.01,.009,s*.026,.001]],
       0xfff4d9,{rings:5,steps:1,near:'only'})
     eyes.finish()
     eyelid(ctx,root,pair.upper,s,true,coat)

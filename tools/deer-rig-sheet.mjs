@@ -65,6 +65,16 @@ try {
       species.legs, trunkHeight(member), land)
     batch.build(top, shorn ? grey : palette.fur, shorn ? grey : palette.polished, false)
     root.userData.level = 0
+    // Find this animal's first natural blink. The opening frame is awake.
+    let blinkAt = 0
+    if (portrait) {
+      const lid = root.getObjectByName('Right upper lid')
+      let most = 0
+      for (let frame = 0; frame < 7 * 60; frame++) {
+        animate(frame / 60, { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0 })
+        if (lid.rotation.x > most) { most = lid.rotation.x; blinkAt = frame / 60 }
+      }
+    }
     const bones = top.children.find(m => m.isSkinnedMesh).skeleton.bones
     // Three advances its skinning uniforms once per animation frame. Capture one pose
     // per renderer frame so the skeleton and the skin are always the same take.
@@ -93,7 +103,7 @@ try {
       }
       settlePose(member, land, at)
       applyCreaturePose(rig, member, at)
-      const time = label === 'Blink' ? 0 : label === 'Chewing' ? 3.05 : 2.7
+      const time = label === 'Blink' ? blinkAt : label === 'Chewing' ? 3.05 : label === 'Listening' ? 0 : 2.7
       animate(time, { feed: +(label === 'Grazing' || drink), drink: +drink, waterY: lake.position.y,
         alert: +back, turn: 2.32, rest: 0, until: .9, pace: +(stride || folded), stride: stride ? 0 : .27, gait: stride ? species.fast : undefined })
       applyCreatureLegs(rig, member, at)

@@ -52,7 +52,7 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
 }
 
 // Latitude of each open margin above or below the equator, in radians.
-export const lidArc = { top: Math.asin(.6), bottom: .84 }
+export const lidArc = { top: .946, bottom: .985 }
 
 export type DeerSkeleton = ReturnType<typeof deerSkeleton>
 
@@ -66,6 +66,10 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
   const where = new THREE.Vector3(), parent = new THREE.Quaternion(), wanted = new THREE.Quaternion()
   const angles = new THREE.Euler()
   const fawn = kind === 'fawn', buck = kind === 'buck'
+  // The world clock wraps each hour. Fit a whole number of blinks in it,
+  // with a different phase per animal and a little variation between blinks.
+  const count = 640 + Math.round(46 * Math.cos(offset))
+  const period = 3600 / count, first = fawn ? 1 : buck ? 3.8 : 2
   const glance = (t: number) => .38 * Math.tanh(2.7 * Math.sin(t * .47 + .63 * Math.sin(t * .71)))
   const surface = new THREE.Vector3(), actual = new THREE.Vector3()
   return function animate(t: number, look: DeerLook) {
@@ -145,8 +149,10 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     const swallow = buck && near ? smooth(look.until ?? 0, 1, 2) * (1 - smooth(look.until ?? 0, 2, 3)) : 0
     jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),
       -.022 * bite * (1 + Math.sin(chew)) + .024 * swallow)
-    const blink = near ? smooth(Math.cos(1.21 * t + .34 * Math.sin(.62 * t)), .987, .9998) : 0
-    const close = blink + (1 - blink) * .45 * rest
+    const cycle = Math.round((t - first) / period)
+    const peak = first + period * cycle + .32 * Math.sin(offset + cycle * (2 * Math.PI * 237 / count))
+    const blink = near ? 1 - smooth(Math.abs(t - peak), .012, .1) : 0
+    const close = blink + (1 - blink) * .48 * rest * (1 - pace) * (1 - dip)
     const arc = (lidArc.top + lidArc.bottom) * close
     for (const [i,pair] of lids.entries()) {
       pair.upper.rotation.x = sides[i] * .75 * arc
