@@ -1,4 +1,4 @@
-import { Group, Matrix4, Vector3 } from 'three/webgpu'
+import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
@@ -13,6 +13,7 @@ import {
 } from './models'
 import type { Coat, Ground } from '../worldFauna/sculpt'
 import { capyPads } from './models/capybara'
+import { heronPads } from './models/heron'
 import { print, step } from './models/limb'
 import { wetCoat } from './skin'
 
@@ -126,6 +127,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     // Turn in place at either end. In the middle all three face the water.
     root.rotation.y = -base-angle
     p.loaf = bout(t,56,78,2)
+    p.doze = bout(t,58,65,2.2) + bout(t,70,76,2)
     p.float = rise((water-ground)/scale,.16,.46)
     p.stride = stride*tau
     p.passenger = i===1 ? bout(frame.t,63.72,70.28,.34) : 0
@@ -135,6 +137,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     plant(frame,angle,progress,cycles,du,dv,turn)
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
+    p.headYaw *= 1-.86*p.doze
     p.blink = blink(frame.now+i*2)
     model.pose(p,frame.now)
   }
@@ -149,7 +152,12 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   const base = Math.atan2(bank.dz,bank.dx)
   const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
     headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }
-  const perch = new Vector3()
+  const perch = new Vector3(), shift = new Vector3(), ride = new Quaternion()
+  const shiftEuler = new Euler()
+  const {prints,plant} = footing(root,heronPads,1,.085)
+  const route: Crossing[] = [[6,19,0,1.4,0],[25,31,0,0,-Math.PI],
+    [33,46,0,-1.4,0],[48,54,0,0,Math.PI]]
+  p.prints = prints
   function pose(frame: Moment) {
     const t = mod(frame.t+35*i,ROUND)
     const forward = rise(t,6,19), back = rise(t,33,46)
@@ -167,22 +175,38 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
       root.position.lerp(perch,visit)
       root.position.y += 1.94*flight
     }
-    const face = .25-.5*(rise(t,25,31)-rise(t,48,54))
-    root.rotation.y = -base-tau*(face+.25*rise(t,63,66)*(1-rise(t,73,76))+.25*(rise(t,68,70)-rise(t,74,77)))*(i ? -1 : 1)
-    root.position.x -= model.perch.x*Math.cos(root.rotation.y)
-    root.position.z += model.perch.x*Math.sin(root.rotation.y)
-    root.position.y -= model.perch.y
+    const angle = Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
+    root.rotation.set(0,-base-angle,0)
+    // Match the host's roll as well as the point of support. A yaw change
+    // on the back would rake both sets of toes across the coat.
+    if (visit>0) root.quaternion.slerp(host.model.perch.getWorldQuaternion(ride),visit)
+    root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
+    if (visit>0) {
+      for (let j=0;j<prints.length;j++) {
+        const pad = heronPads[j]
+        prints[j].at.copy(pad)
+        prints[j].at.y -= .004
+        prints[j].turn.setFromEuler(shiftEuler.set(.16*Math.sign(pad.z),0,-.036))
+        prints[j].lift = 0
+      }
+    } else {
+      const crossing = route.find(([a,b])=>t>=a && t<=b)
+      if (crossing) {
+        const [a,b,x,z,turn] = crossing
+        plant(frame,angle,rise(t,a,b),turn?2:4,x,z,turn)
+      } else plant(frame,angle,0,1,0,0,0)
+    }
     p.level = p.spread = rise(flight,0,.72)
     p.legs = 1-p.level
     p.flap = Math.sin(t*tau*1.12)
     p.tail = flight
     p.step = bout(t,6,19,1.3)+bout(t,33,46,1.3)
-    p.stride = (forward+back)*tau*3
+    p.stride = (forward+back)*tau*4
     p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))
     p.ruffle = bout(t,90,93,1)
     p.shake = bout(t,91,92,.46)
     p.stretch = .2+.7*bout(t,49,57,3)+.52*bout(t,65,69,1.5)
-    p.headPitch = .08*Math.cos(frame.now*.52+i)
+    p.headPitch = .08*Math.cos(frame.now*.52+i)+.47*bout(t,49,57,3)
     p.headYaw = .28*Math.sin(frame.now*.31+i)+glance(root,frame,i*3)
     model.pose(p,frame.now)
   }
