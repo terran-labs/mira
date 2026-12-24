@@ -7,7 +7,8 @@ import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
-import { currentHour, dayNow } from '../../sky/dayCycle'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState,
@@ -128,7 +129,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     last = seconds
     shown = dayNow()
     moment.seconds = shown
-    moment.hour = currentHour(shown)
+    moment.hour = hourWhere(site.x, moment.size, shown)
     moment.watch = watch.value
     const vehicles = worldVehicles()
     moment.visitors = vehicles.length ? vehicles : worldPeople()

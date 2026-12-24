@@ -6,7 +6,8 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles, type WorldPerson } from '../../people'
-import { currentHour, dayNow, effectiveDayLength } from '../../sky/dayCycle'
+import { dayNow, effectiveDayLength } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { applyCreaturePose } from '../rig'
@@ -92,7 +93,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     const dt = first ? 0 : seconds - last
     last = seconds
-    const t = dayNow(), clock = herdClock(t, currentHour(t), effectiveDayLength())
+    const t = dayNow(), clock = herdClock(t, hourWhere(valley.sites.elk?.x ?? 0, data.size, t), effectiveDayLength())
     const range = faunaRange.value, vehicles = worldVehicles()
     top.visible = range > 0
     for (const a of residents) {

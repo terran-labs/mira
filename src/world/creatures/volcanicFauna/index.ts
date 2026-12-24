@@ -6,7 +6,8 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles, type WorldPerson } from '../../people'
-import { currentHour, dayNow } from '../../sky/dayCycle'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { creatureRoom } from '../events'
@@ -117,7 +118,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     const roomTime = dayNow()
     if (!initialized || dt > .6 || Math.abs(roomTime - shown) >= 20) shown = roomTime
     else shown += dt * (1 + Math.max(-.5, Math.min(.5, (roomTime - shown - dt) * .5)))
-    const hour = currentHour(shown), vehicles = worldVehicles(), room = !!creatureRoom()
+    const hour = hourWhere(home.x, data.size, shown), vehicles = worldVehicles(), room = !!creatureRoom()
     const tileX = nearestImage(home.x, eye.x, data.size) - home.x
     const tileZ = nearestImage(home.z, eye.z, data.size) - home.z
     if (tileX !== top.position.x || tileZ !== top.position.z) {

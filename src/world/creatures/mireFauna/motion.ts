@@ -2,7 +2,8 @@ import { Group, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
-import { currentDeclination, currentHour } from '../../sky/dayCycle'
+import { currentDeclination } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
 import { bankPoint, edge, lane, type FrogPlant, type MirePlan } from './bank'
@@ -26,8 +27,9 @@ const bout = (t: number, start: number, end: number, ramp: number) =>
 const blink = (t: number) => bout(mod(t,7.5),0,.31,.15)
 const sun: [number, number, number] = [0,0,0]
 
-export function chorus(now: number) {
-  sunDirection(currentHour(now),sunTilt.value,0,sun,currentDeclination(now))
+/** How far into its night the bank at `x` is, 0 to 1: the frogs sing in their own dark. */
+export function chorus(now: number, x: number, size: number) {
+  sunDirection(hourWhere(x,size,now),sunTilt.value,0,sun,currentDeclination(now))
   return 1-rise(sun[1],-.08,.16)
 }
 

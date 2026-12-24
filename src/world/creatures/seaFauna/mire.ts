@@ -17,7 +17,7 @@
  * needs no place in the water's draw order.
  */
 import * as THREE from 'three/webgpu'
-import { currentHour } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import type { TerrainData } from '../../terrain/generate'
 import type { Dweller, Hopper } from '../swim/plan'
 import { dwellerPose, gulpAt, hopperPose, newSwimPose, nightShare, SURFACE_CLEAR, type SwimPose } from '../swim/pose'
@@ -160,8 +160,8 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
         poseHopper(body.root, body.joints, pose, h, frame.t, body.x, body.z)
       }
       for (; n < hoppers.length; n++) hoppers[n].root.visible = false
-      // The fry's own light comes up with the dusk. The sun's hour is the room's, so it is the same for everyone.
-      if (fryMaterial.glow) fryMaterial.glow.value = FRY_GLOW_DAY + (FRY_GLOW_NIGHT - FRY_GLOW_DAY) * nightShare(currentHour(frame.t))
+      // The fry's own light comes up with the dusk. It is the hour over their own water, the same for every player.
+      if (fryMaterial.glow) fryMaterial.glow.value = FRY_GLOW_DAY + (FRY_GLOW_NIGHT - FRY_GLOW_DAY) * nightShare(hourWhere(p.fry.schools[0]?.path.xz[0] ?? 0, frame.view.size, frame.t))
       fry.update(frame.t, frame.view, frame.bodies, FRY_NEAR, FRY_MID, FRY_FAR)
     },
     visit(visit): void {
