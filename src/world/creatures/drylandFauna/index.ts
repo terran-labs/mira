@@ -23,7 +23,7 @@ import { fennecFox } from './models/fennecFox'
 import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
-import { buildMounds } from './mounds'
+import { buildMounds, moundGround } from './mounds'
 import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
 import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
@@ -85,7 +85,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     return { role, root, model, frame, head, nose: model.nose }
   })
   const banks = site.town ? buildMounds(top,batch,site,moment.ground) : undefined
-  batch.build(top,palette.fur,palette.polished,!mobile)
+  batch.build(top,palette.fur,palette.polished,!mobile,site.town ? moundGround(site,moment.ground) : moment.ground)
   markStaticCurveTree(top)
 
   // Fit the shared shield to each rig over its range of motion. Its pulse is

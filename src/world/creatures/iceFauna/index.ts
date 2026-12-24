@@ -177,8 +177,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose())))
   const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
   const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), furred))).flat()
-  smoothBatch.build(group, skin.fur, skin.polished, !mobile)
-  furBatch.build(group, fur.fur, skin.polished, !mobile)
+  const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
+  smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
+  furBatch.build(group, fur.fur, skin.polished, !mobile, footing)
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
   for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
   markStaticCurveTree(group)

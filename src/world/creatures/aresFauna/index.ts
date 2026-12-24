@@ -147,7 +147,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     const model = dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root)
     skimmers.push({ root, model, state: newSkimmerState(), drawn: { ripple: 0, amplitude: 0, bank: 0, settle: 0, look: 0, blink: 0 }, nudgeX: 0, nudgeZ: 0, ...newShield(.9) })
   }
-  batch.build(top, palette.fur, palette.polished, !mobile)
+  batch.build(top, palette.fur, palette.polished, !mobile, land)
   const levelTriangles = (name: string) => ['near', 'middle', 'far'].map(level => top.children
     .filter(mesh => (mesh as THREE.SkinnedMesh).isSkinnedMesh && mesh.name.startsWith(name + ',') && mesh.name.includes(`, ${level} `))
     .reduce((sum, mesh) => sum + (mesh as THREE.SkinnedMesh).geometry.index!.count / 3, 0))

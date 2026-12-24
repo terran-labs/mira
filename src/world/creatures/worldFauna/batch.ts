@@ -16,6 +16,8 @@ import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon } from '../../curve'
+import { footprintOf, GroundShade, type Footprint } from '../groundShade'
+import type { Ground } from './sculpt'
 
 interface Part {
   anchor: THREE.Object3D
@@ -103,6 +105,18 @@ function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeome
   return merged
 }
 
+/** An animal's plan on the ground, from its middle level's coat in the pose it was built in. */
+function plan(animal: Animal): Footprint {
+  const mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
+  THREE.Object3D.prototype.updateMatrixWorld.call(animal.root, true) // shown or not
+  const inverse = animal.root.matrixWorld.clone().invert()
+  const bones = animal.parts.map(part => new THREE.Matrix4().multiplyMatrices(inverse, part.anchor.matrixWorld))
+  const { position, skinIndex } = mesh.geometry.attributes
+  return footprintOf(mesh.geometry.index!.array, (i, out) => {
+    out.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(bones[skinIndex.getX(i)])
+  })
+}
+
 /**
  * A hidden animal's skeleton stays as it is: three works out every bone's place in the world on every frame,
  * hidden or not, and a world holds far more animals than are in view (#1019). Its root moves when it is shown
@@ -121,6 +135,8 @@ export class FaunaBatch {
   private readonly warm: THREE.SkinnedMesh[] = []
   private readonly warmBone = new THREE.Object3D()
   private readonly ahead = new THREE.Vector3()
+  /** The soft shade under those of its animals that stand on the ground. */
+  private shade: GroundShade | undefined
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
@@ -128,8 +144,11 @@ export class FaunaBatch {
     this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
   }
 
-  /** Call once every animal is built. `top` holds the animals and sits unmoved at the world origin. */
-  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean): void {
+  /**
+   * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
+   * Given the `ground` they walk on, every animal standing on it gets a soft shade there (groundShade.ts).
+   */
+  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground): void {
     this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
@@ -201,6 +220,10 @@ export class FaunaBatch {
       this.warm.push(mesh)
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
+    if (ground && this.animals.length) {
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery ? undefined : plan(a)), ground, !shadows)
+      top.add(this.shade.mesh)
+    }
   }
 
   /**
@@ -213,9 +236,11 @@ export class FaunaBatch {
    */
   sync(): void {
     const at = this.top?.position
-    for (const animal of this.animals) {
-      const root = animal.root, p = root.position
+    this.shade?.begin()
+    for (let n = 0; n < this.animals.length; n++) {
+      const animal = this.animals[n], root = animal.root, p = root.position
       if (at && root.visible && overHorizon(at.x + p.x, at.z + p.z, HORIZON_ROOM, at.y + p.y + HORIZON_ROOM)) root.visible = false
+      this.shade?.lay(n, root, at?.x ?? 0, at?.z ?? 0)
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
@@ -231,6 +256,7 @@ export class FaunaBatch {
         part.hidden = hidden
       }
     }
+    this.shade?.end()
   }
 
   /**
@@ -336,6 +362,7 @@ export class FaunaBatch {
     this.warmBone.scale.setScalar(.001)
     this.warmBone.updateMatrixWorld(true)
     yield* this.warm
+    if (this.shade) yield this.shade.mesh
   }
 
   dispose(): void {
@@ -366,6 +393,8 @@ export class FaunaBatch {
       }
       skeleton.dispose()
     }
+    this.shade?.dispose()
+    this.shade = undefined
     this.parts.length = 0
     this.animals.length = 0
   }

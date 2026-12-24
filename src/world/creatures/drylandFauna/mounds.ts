@@ -3,10 +3,22 @@ import { joint, type Ground } from '../worldFauna/sculpt'
 import type { FaunaBatch } from '../worldFauna/batch'
 import { locate, MOUND_HEIGHT, mounds, type DrylandPlan } from './plan'
 
+/** The ground with the banks' ledges on it: what a prairie dog on its mound is standing on. */
+export function moundGround(site: DrylandPlan, ground: Ground): Ground {
+  const p = { x: 0, z: 0 }
+  const tops = mounds.map(([u,v]) => { locate(site,u,v,p); return { x: p.x, z: p.z } })
+  return (x,z) => {
+    let rise = 0
+    for (const at of tops) rise = Math.max(rise, 1-T.MathUtils.smoothstep(Math.hypot(x-at.x,z-at.z),.25,.6))
+    return ground(x,z)+MOUND_HEIGHT*rise
+  }
+}
+
 // Build all three banks as one draw. Each mouth is recessed on the pad side
 // of its ledge. The outer skirt follows the sampled sand, including on a grade.
 export function buildMounds(top: T.Group, batch: FaunaBatch, site: DrylandPlan, ground: Ground) {
   const root = joint(top, 'Burrow town',site.x,site.floor,site.z)
+  root.userData.scenery = true // ground, not an animal: it stands in no shade of its own
   function bank(sides: number) {
     const pos: number[] = [], uv: number[] = [], colors: number[] = [], indices: number[] = []
     const p = { x: 0, z: 0 }

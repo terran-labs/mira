@@ -54,7 +54,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)
-  batch.build(top,palette.fur,palette.polished,!mobile)
+  batch.build(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
   frogBatch.build(top,skin.fur,palette.polished,!mobile)
   const triangles = batch.triangles.map((n,i) => n+frogBatch.triangles[i])
   markStaticCurveTree(top)
