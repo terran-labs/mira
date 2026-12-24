@@ -60,8 +60,8 @@ export function coolingCells() {
     // then a buried return. One flank always dives under the flow.
     const x = centre.x
     const end = Math.min(1, Math.max(0, (x + 9.4) / 5), Math.max(0, (10.8 - x) / 3))
-    const crown = [0.31, 1.14, 4.36, 5.74, 0.68][row]
-    const relief = [0.19, 0.58, 1.51, 1.37, 0.79][row] * noise(row + 8, i)
+    const crown = [1.12, 1.93, 3.86, 5.31, -0.52][row]
+    const relief = [0.11, 0.36, 1.28, 1.52, 0.65][row] * noise(row + 8, i)
     const step = end * (crown + relief) - 1.7 * (1 - end)
     const height = step - BASALT_GRADE * centre.z
     return { centre, rim, height }
@@ -70,6 +70,8 @@ export function coolingCells() {
 
 interface Junction extends Point {
   id: number
+  code: number
+  neighbours: Junction[]
   levels: number[]
   vertices: Map<number, number>
 }
@@ -85,28 +87,21 @@ interface Edge {
  * height as well, so the visual mesh and Rapier have no T junctions. */
 export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
   const vertices: number[] = [], indices: number[] = [], tones: number[] = []
+  const seams: number[] = []
   const corners = new Map<string, Junction>(), edges = new Map<string, Edge>()
-  function vertex(x: number, y: number, z: number, lift: number, tone: number, stain = 0) {
+  function vertex(x: number, y: number, z: number, lift: number, tone: number, stain = 0, code = -1) {
     vertices.push(x, y, z)
     tones.push(tone, lift, stain)
+    if (code < 0) seams.push(0, 0)
+    else seams.push(code & 1 ? 1 : -1, code & 2 ? 1 : -1)
     return vertices.length / 3 - 1
   }
 
-  // Seeded dip interpolates between a low shelf and a tall arc. At a
-  // junction every meeting face has the same displacement. Its derivative
-  // in height is positive, so neighbouring tops never exchange order.
-  function liftAt(x: number, h: number, z: number) {
-    const above = h + BASALT_GRADE * z
-    // Pin the low pavement to the toe while changing the crest's curvature.
-    const arc = 0.52 + 0.31 * Math.cos(x * 0.69)
-    return Math.max(0, above - 0.75) * arc +
-      Math.min(1, Math.max(0, (above - 1) / 3)) * (1.67 - 0.14 * x)
-  }
   function corner(p: Point, height: number) {
     const key = p.x.toFixed(6) + '/' + p.z.toFixed(6)
     let c = corners.get(key)
     if (!c) {
-      c = { ...p, id: corners.size, levels: [], vertices: new Map() }
+      c = { ...p, id: corners.size, code: -1, neighbours: [], levels: [], vertices: new Map() }
       corners.set(key, c)
     }
     c.levels.push(height)
@@ -121,11 +116,41 @@ export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
       const key = Math.min(a.id, b.id) + '/' + Math.max(a.id, b.id)
       const edge = edges.get(key)
       if (edge) edge.right = height
-      else edges.set(key, { a, b, left: height, right: BASALT_BASE })
+      else {
+        a.neighbours.push(b)
+        b.neighbours.push(a)
+        edges.set(key, { a, b, left: height, right: BASALT_BASE })
+      }
     }
     return { centre, ring, height }
   })
-  for (const p of corners.values()) p.levels.sort((a, b) => a - b)
+  for (const p of corners.values()) {
+    p.levels.sort((a, b) => a - b)
+    // Four codes suffice for three neighbours. Across any face the two
+    // codes interpolate, reaching full length only on its vertical arrises.
+    p.code = 0
+    while (p.neighbours.some(q => q.code === p.code)) p.code++
+  }
+
+  // Give the whole cap one rise. Preserve the order of neighbouring
+  // steps even at maximum dip, then interpolate along each shared edge.
+  const rise = new Map<number, number>([[BASALT_BASE, 0]])
+  for (const { centre, ring, height } of [...caps].sort((a, b) => a.height - b.height)) {
+    let offset = Math.max(0, height - 0.5) * (0.5 + 0.32 * Math.cos(centre.x * 0.69))
+    for (const p of ring) for (const h of p.levels) {
+      if (h < height) offset = Math.max(offset, rise.get(h)! - 0.75 * (height - h))
+    }
+    rise.set(height, offset)
+  }
+  function liftAt(p: Junction, h: number) {
+    if (rise.has(h)) return rise.get(h)!
+    let prev = BASALT_BASE
+    for (const next of p.levels) {
+      if (next > h) return lerp(rise.get(prev)!, rise.get(next)!, (h - prev) / (next - prev))
+      prev = next
+    }
+    return rise.get(prev)!
+  }
 
   function at(p: Junction, h: number, notch = 0, stain = 0) {
     const prev = p.vertices.get(h)
@@ -135,7 +160,7 @@ export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
     const exposure = Math.max(0, Math.min(1, (h + p.z * BASALT_GRADE + 0.8) / 1.8))
     const tone = (0.31 + 0.56 * exposure) * (1 - 0.67 * notch)
     const i = vertex(p.x + notch * noise(p.id, 19) * 0.035, h + shift,
-      p.z - notch * 0.048, liftAt(p.x, h, p.z), tone, stain)
+      p.z - notch * 0.048, liftAt(p, h), tone, stain, p.code)
     p.vertices.set(h, i)
     return i
   }
@@ -148,13 +173,13 @@ export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
       const t = 0.875 + noise(id, p.id) * 0.078
       const x = lerp(centre.x, p.x, t), z = lerp(centre.z, p.z, t)
       const chip = noise(p.id, 12) * 0.116 + 0.076 + noise(id, p.id + 19) * 0.056
-      return vertex(x, height + chip, z, liftAt(x, height, z), tone)
+      return vertex(x, height + chip, z, rise.get(height)!, tone)
     }) : outer
     if (lod === 3) {
       for (let i = 1; i + 1 < outer.length; i++) indices.push(outer[0], outer[i + 1], outer[i])
       continue
     }
-    const centreIndex = vertex(centre.x, height + 0.082, centre.z, liftAt(centre.x, height, centre.z), tone)
+    const centreIndex = vertex(centre.x, height + 0.082, centre.z, rise.get(height)!, tone)
     for (let i = 0; i < ring.length; i++) {
       const j = (i + 1) % ring.length
       if (cut !== outer) indices.push(outer[i], cut[i], outer[j], outer[j], cut[i], cut[j])
@@ -168,10 +193,10 @@ export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
       if (h <= low || h > high) continue
       // Hide cross joints under the bed. Cut actual grooves at close range.
       const start = Math.max(from, -p.z * BASALT_GRADE - 0.18)
-      if (lod < 2 && h - start > 0.84) {
-        const count = h - start > 2.2 ? 2 : 1
-        for (let i = 1; i <= count; i++) {
-          const y = lerp(start, h, i / (count + 1) + noise(p.id, i) * 0.055)
+      if (lod < 2) {
+        for (let i = Math.ceil(start / 1.72); i * 1.72 < h; i++) {
+          const y = i * 1.72 + noise(p.id, i) * 0.078
+          if (y < start + 0.24 || y > h - 0.24) continue
           if (lod === 0) path.push({ index: at(p, y - 0.053, 0, 1), h: y - 0.053 })
           path.push({ index: at(p, y, lod === 0 ? 1 : 0.38), h: y })
           if (lod === 0) path.push({ index: at(p, y + 0.046), h: y + 0.046 })
@@ -243,6 +268,7 @@ export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
   geometry.setAttribute('cliffCavity', new THREE.Float32BufferAttribute(tones, 3))
   geometry.setAttribute('cliffDip', new THREE.InstancedBufferAttribute(new Float32Array(MAX_SITES * 2), 2))
+  geometry.setAttribute('basaltSeam', new THREE.Float32BufferAttribute(seams, 2))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   return geometry

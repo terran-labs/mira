@@ -104,13 +104,15 @@ function createMaterial(mobile: boolean) {
   const p = shadeAt(positionWorld)
   const streaks = fastNoise3(p.mul(vec3(1.6, 0.092, 1.6))).toVar()
   const grain = fastFractalNoise3(p.mul(3.25), mobile ? 1 : 2, 2.24, 0.56).toVar()
-  const basalt = mix(color(0x080c14), color(0x182437),
+  const basalt = mix(color(0x050916), color(0x132640),
     grain.mul(0.22).add(streaks.mul(0.24)).add(0.48).clamp())
-  const dust = smoothstep(0.72, 0.96, normalWorldGeometry.y).mul(grain.mul(0.034).add(0.076))
+  const dust = smoothstep(0.72, 0.96, normalWorldGeometry.y).mul(grain.mul(0.022).add(0.047))
   const runoff = smoothstep(0.44, 0.71, streaks).mul(joint.z).mul(0.016)
   const hairline = smoothstep(0.008, 0.044, streaks.add(grain.mul(0.09)).abs()).mul(0.3).add(0.7)
+  const seam = attribute('basaltSeam', 'vec2')
+  const shade = smoothstep(1.62, 1.97, seam.dot(seam)).mul(-0.86).add(1)
   const stone = mix(basalt, color(paletteFor(LOOK_KALRAITH).groundDark), dust.add(runoff))
-    .mul(joint.x).mul(hairline)
+    .mul(joint.x).mul(hairline).mul(shade)
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
   // Shallow pitting in the same field as the exposed grain.
