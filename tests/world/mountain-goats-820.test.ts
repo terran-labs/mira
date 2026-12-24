@@ -519,6 +519,8 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
   let pushes = 0
   setVehicleDeflector(() => { pushes++; return true })
   const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
+  let flashes = 0
+  const off = onZorbPulse(() => { flashes++ })
   try {
     for (const speed of [3, 9, 20]) for (const [m, name] of names.entries()) {
       settle(m)
@@ -544,7 +546,8 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
       expect(Math.abs(body.position.y - worlds.get(SEEDS[0])!.ground(body.position.x, body.position.z)), `${name} is down again`).toBeLessThan(.45)
     }
     expect(pushes, 'never pushes').toBe(0)
-  } finally { fauna.dispose() }
+    expect(flashes, 'nothing touched them, so nothing flashed').toBe(0)
+  } finally { off(); fauna.dispose() }
 }, 60_000)
 
 it('flash once at a vehicle that comes to rest against them, and not again while it stays', () => {

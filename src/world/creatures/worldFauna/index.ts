@@ -751,6 +751,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const reach = shieldActor.radius+(vehicle.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS)
         const met = Math.abs(vehicle.y-shieldActor.y) < shieldActor.radius+2.2 && distW(vehicle.x,vehicle.z,shieldActor.x,shieldActor.z) < reach+(target.touching.has(vehicle.id) ? .5 : 0)
         if (!met) target.touching.delete(vehicle.id)
+        // One that has given way was never touched: there is nothing to flash at.
+        else if (naturalEscape) target.touching.add(vehicle.id)
         else if (!target.touching.has(vehicle.id)
           && stepCreatureShield(target.shieldState, shieldActor, [vehicle], seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, undefined, wrapSize)) target.touching.add(vehicle.id)
       }
@@ -758,9 +760,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
-    if (newPulse || target.shieldVisual) {
+    if (newPulse || target.shieldVisual || target.shieldState.carrying) {
       if (newPulse) target.lastShieldPulseSeq = target.shieldState.pulseSeq
       const visual = target.shieldVisual ??= acquireCreatureShield()
+      if (!newPulse) visual.seen(target.shieldState.pulseSeq)
       visual.update(dt, seconds, target.shieldState, shieldActor.x + shieldOffX, shieldActor.y, shieldActor.z + shieldOffZ,
         target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
       if (!visual.mesh.visible) {
@@ -1075,7 +1078,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       shieldOffX = of === goatHerd ? of.offsetX : tileOffsetX; shieldOffZ = of === goatHerd ? of.offsetZ : tileOffsetZ
       deer.shieldState.carrying = dodging && deer.ride!.lift > .04
-      if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
+      if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,dodging,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
       root.position.x += of.offsetX; root.position.z += of.offsetZ
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.

@@ -86,7 +86,7 @@ export class CreatureShieldVisual implements ShieldData {
       return
     }
     const hasNewPulse = state.pulseSeq !== this.lastPulseSeq
-    if (!hasNewPulse && this.alpha <= 0.004) {
+    if (!hasNewPulse && this.alpha <= 0.004 && !state.carrying) {
       if (this.mesh.visible) this.mesh.visible = false
       return
     }
@@ -105,11 +105,12 @@ export class CreatureShieldVisual implements ShieldData {
       this.mesh.position.set(cx, cy, cz)
       if (state.pulseSound) emitZorbPulse(this.mesh.position)
     } else {
+      const before = this.alpha
       this.pulseAge += stepDt
       // Brief peak hold while `now < state.activeUntil`, then rapid fade to completely invisible.
       const rate = now < state.activeUntil ? 2.4 : ALPHA_DECAY
       this.alpha *= Math.exp(-stepDt * rate)
-      if (state.carrying) this.alpha = Math.max(this.alpha, CARRYING_ALPHA)
+      if (state.carrying) this.alpha = Math.max(this.alpha, Math.min(CARRYING_ALPHA, before + stepDt * .8))
       if (this.alpha < 0.004) this.alpha = 0
     }
 
@@ -146,6 +147,9 @@ export class CreatureShieldVisual implements ShieldData {
     }
     this.cheap = cheap ? 1 : 0
   }
+
+  /** Take pulses up to this one as shown already: a field that only carries its animal starts without one. */
+  seen(pulse: number): void { this.lastPulseSeq = pulse }
 
   /** Park this pooled visual off-scene with zero draw calls and pristine pulse state (#408). */
   resetForPool(): void {
