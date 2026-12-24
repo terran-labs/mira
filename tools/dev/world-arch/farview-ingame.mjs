@@ -39,7 +39,9 @@ const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
-const PAIRS = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }].filter(p => !only || only.includes(`${p.near}-into-${p.far}`))
+const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
+/** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
+const PAIRS = only?.map(name => USUAL.find(p => name === `${p.near}-into-${p.far}`) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1] }) ?? USUAL
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
 const LIVE = TIERS[2]
 const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
