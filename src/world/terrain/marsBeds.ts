@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import type { HeightSampler } from './sampler'
 import { MARS_WIND, marsStrataStep } from './marsRegolith'
 import { hash2, smoothstep } from './noise'
+import { matchMarsRimNormals, stitchMarsRim } from './marsRunout'
 import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings'
 
 // Leave room for a foreground cliff even if all other silhouettes are visible.
@@ -134,6 +135,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     site.z + z * site.sz * cos - x * site.sx * sin,
   ) - site.y) / site.sy
   const floor = (site.skirtBottomY - site.y) / site.sy
+  let rimVertices: number[] = []
   if (yardang) {
     const n = [32, 28, 20, 12][lod]
     const sides = Array.from({ length: n }, (_, i) => {
@@ -198,17 +200,18 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   } else {
     const n = [32, 24, 16, 12][lod]
     const unit = (i: number) => hash2(i, 84, seed) / 0x100000000
-    // Erosion across the old scarp leaves a narrow fin. Where the
-    // cap itself gave way, a wider stump survives below the old rim.
+    // Keep the cliff and its entire debris fan inside the surveyed disc.
+    // Radial distances below are in tower heights, not model-space axes.
     const wear = unit(202)
-    const breadth = 0.40 + 0.60 * smoothstep(0, 0.78, wear)
-    const original = site.archetype === 1 ? 1 : 0.69 + 0.26 * unit(26)
-    const summit = original * (1 - 0.35 * smoothstep(0.69, 1, wear))
+    const breadth = 0.56 + 0.44 * smoothstep(0, 0.65, wear)
+    const original = site.archetype === 1 ? 1 : 0.72 + 0.24 * unit(26)
+    const height = Math.min(site.radius / 2.04, site.sy * original * (1 - 0.28 * smoothstep(0.69, 1, wear)))
+    const summit = height / site.sy
     const dip = tau * unit(16)
     const gradient = (0.006 + unit(17) * 0.026) * Math.min(1, site.sy / site.sx)
     const dipAt = (x: number, z: number) =>
       (x * site.sx * Math.cos(dip) + z * site.sz * Math.sin(dip)) * gradient / site.sy
-    const capThickness = 0.065 + unit(18) * 0.072
+    const capThickness = 0.048 + unit(18) * 0.044
     const top = (x: number, z: number) => {
       const a = 9 * x + 5 * z + plan.phase, b = 13 * z - 7 * x
       return summit + dipAt(x, z) + 0.011 * Math.sin(a) + 0.007 * Math.cos(b)
@@ -234,13 +237,14 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     const breaks = 1 + Math.floor(2.65 * unit(213))
     const scars = Array.from({ length: breaks }, (_, i) => ({
       angle: failure + (i ? tau * (i + 0.44 * (unit(214 + i) - 0.5)) / breaks : 0),
-      limit: i ? 0.56 + 0.15 * unit(217 + i) : major ? 0.13 : 0.32 + 0.21 * unit(220),
+      limit: i ? 0.61 + 0.17 * unit(217 + i) : major ? 0.21 : 0.46 + 0.19 * unit(220),
       width: 0.16 + unit(221 + i) * 0.43,
       depth: 0.035 + 0.105 * unit(224 + i),
     }))
     const section = (angle: number) => {
-      const { u, v, support } = plan.section(angle)
-      const radius = plan.cap * (0.08 + 0.92 / support)
+      const { u: dx, v: dz, support } = plan.section(angle)
+      const u = dx * height / site.sx, v = dz * height / site.sz
+      const radius = Math.min(0.94, (plan.cap + 0.16) / (support * Math.hypot(dx, dz / breadth)))
       let wall = radius, split = 0, index = 0, best = -2
       for (const [k, scar] of scars.entries()) {
         const along = Math.cos(angle - scar.angle)
@@ -248,15 +252,43 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         if (along <= 0) continue
         const crack = smoothstep(Math.cos(scar.width), 1, along)
         split = Math.max(split, scar.depth * crack)
-        wall = Math.min(wall, scar.limit * plan.cap / along)
+        wall = Math.min(wall, scar.limit / along)
       }
-      return { u, v: v * breadth, index, split, wall: Math.max(0.075, wall - split * 0.42), lost: radius - wall }
+      wall = Math.max(0.16, wall - split * 0.52)
+      const wind = (dx * cos + dz * sin) * MARS_WIND[0] + (dz * cos - dx * sin) * MARS_WIND[1]
+      const drift = Math.max(0, wind) ** 2
+      const lobe = 0.095 * Math.sin(3 * angle + dip) + 0.07 * Math.sin(5 * angle + strike)
+      const reach = 1.78 + lobe + drift * 0.13 + (radius - wall) * 0.29
+      const run = THREE.MathUtils.clamp(reach - wall, 1, Math.min(1.50, site.radius / height - wall - 0.01))
+      const toe = wall + run
+      const ankle = ground(u * toe, v * toe)
+      const channel = smoothstep(0.45, 1, Math.cos(7 * angle + strike + Math.sin(angle * 3)))
+      const knee = summit * (0.49 - 0.064 * channel + 0.17 * lobe) + ankle * 0.26
+      return { u, v, index, split, wall, lost: radius - wall, run, toe, ankle, knee, channel }
+    }
+
+    // Integrate a grade of about 32 degrees back from the cliff. Ramp
+    // the grade down to zero at the plain, over more distance in long fans.
+    const slope = (ray: ReturnType<typeof section>, t: number) => {
+      const { u, v, toe, run, ankle, knee, channel } = ray
+      const r = toe - t * run
+      const x = u * r, z = v * r
+      const rise = Math.max(0, knee - ankle)
+      const a = THREE.MathUtils.clamp(2 * (1 - rise / (run * summit * 0.63)), 0.28, 1)
+      const q = t < a ? t * t / (2 * a) : t - a * 0.5
+      const fill = rise * q / (1 - 0.5 * a)
+      const gully = channel * summit * 0.37 * t * t * (1 - t) ** 2
+      const groundY = ground(x, z)
+      const blend = smoothstep(0, 0.82, t)
+      const y = groundY + (ankle - groundY) * blend + fill - gully
+      // Avoid coplanar patches on a rising dune. This lower bound also
+      // meets the ground with zero extra slope at the rim.
+      return { x, z, y: Math.max(groundY + 0.12 * summit * t * t, y) }
     }
     const sides = Array.from({ length: n }, (_, i) => {
       const angle = failure + tau * i / n
-      const { u, v, index, split, wall, lost } = section(angle)
-      const wind = (u * cos + v * sin) * MARS_WIND[0] + (v * cos - u * sin) * MARS_WIND[1]
-      const drift = Math.max(0, wind) ** 2
+      const ray = section(angle)
+      const { u, v, index, split, wall, lost } = ray
       const chip = unit(Math.round(128 * i / n) + 30) - 0.5
       const lean = (unit(11 + index) - 0.68) * 0.12
       const retreat = Math.min(wall * 0.36, 0.22 * lost + 0.52 * split)
@@ -265,48 +297,44 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const under = lip - 0.044 * reach
       const soffit = top(u * under, v * under) - totalDrop - summit * capThickness * 1.18 + chip * 0.014
       const tilt = dipAt(u * wall, v * wall)
-      return { u, v, index, angle, wall, drift, chip, lean, tilt, split, retreat, lip, reach, soffit }
+      return { ...ray, angle, chip, lean, tilt, retreat, lip, reach, soffit }
     })
 
-    // Only stone crosses the heightfield. Its buried vertical skirt has
-    // no horizontal shelf where a second layer of sand could show through.
-    for (const t of (lod <= 1 ? [-1, 0, 0.34, 1] : [-1, 0, 1])) {
-      for (const { u, v, wall, drift, chip, split } of sides) {
-        const f = Math.max(0, t)
-        const r = wall + (1 - f) ** 2 * (0.042 + 0.037 * drift + chip * 0.064)
-        const sand = ground(u * r, v * r)
-        const foot = sand - (0.20 + unit(230) * 0.33 + 0.21 * chip) / site.sy
-        const knee = Math.min(0.30 * summit, Math.max(0.13 * summit, sand + 0.08 + drift * 0.07))
-        const y = Math.min(foot, knee - 0.045) * (1 - f) + knee * f
-        point(u * r, t < 0 ? Math.min(floor, foot - 0.12) : y, v * r,
-          1 - (0.13 + split) * f, f * 0.37, f)
+    // Start on the terrain and work uphill. Inset and collider use the
+    // same triangles. Split the outer ring at every terrain edge below.
+    const courses = [[0, 0.15, 0.33, 0.51, 0.68, 0.85, 1], [0, 0.25, 0.47, 0.74, 1],
+      [0, 0.31, 0.66, 1], [0, 0.48, 1]][lod]
+    for (const t of courses) {
+      for (const side of sides) {
+        const { x, y, z } = slope(side, t)
+        point(x, y, z, 1 - 0.1 * t, 0.45 * t, t)
       }
     }
 
     // The height available in metres limits how many beds can survive.
     // Only form a lip where weathering has removed the softer bed below.
-    const height = summit * site.sy
-    const roof = 1 - capThickness - 0.045
-    const layers = Math.min(3, Math.max(1, Math.floor(height / (6.2 + 4.6 * unit(22)))))
+    const roof = 1 - 1.18 * capThickness - totalDrop / summit - 0.025
+    const layers = Math.min(2, Math.max(1, Math.floor(height * (roof - 0.53) / (2 + 1.10 * unit(22)))))
     const weights = Array.from({ length: layers + 1 }, (_, k) => 0.65 + unit(182 + k) * 0.86)
     const total = weights.reduce((a, b) => a + b, 0)
-    let cursor = 0.39
+    let cursor = 0.53
     const steps = [[0, 1, 2, 3], [0, 2, 3], [0, 2], []][lod]
     for (let k = 0; k < layers && steps.length; k++) {
       const unitBed = (j: number) => hash2(k, j, seed) / 0x100000000
-      const interval = weights[k] * (roof - 0.39) / total
+      const interval = weights[k] * (roof - 0.53) / total
       cursor += interval
       const thickness = Math.min(interval * 0.46, (roof - cursor) * 0.60, (0.49 + 1.22 * unitBed(27)) / height)
       const hardness = 0.43 + 0.34 * unitBed(28) + 0.23 * marsStrataStep((site.y + height * cursor) * 0.48)
       const erodedSide = plan.phase + tau * unitBed(29)
       const stepBack = 0.012 + unitBed(30) * 0.052
       for (const step of steps) {
-        for (const { u, v, angle, index, chip, lean, tilt, soffit, split, wall, retreat } of sides) {
+        for (const { u, v, angle, index, chip, lean, tilt, knee, soffit, split, wall, retreat } of sides) {
           const level = cursor + thickness * [-0.72, -0.36, 0.38, 0.63][step]
           // Keep intact beds level. Compress only below a fallen cap so
           // the last ledge never cuts through its underside.
-          const datum = 0.36 * summit + tilt
-          const h = Math.min(level * summit + tilt, datum + (soffit - 0.01 - datum) * (level - 0.36) / (roof - 0.36))
+          const datum = Math.min(knee + 0.012, soffit - 0.03)
+          const span = (soffit - 0.01 - datum) * (level - 0.53) / (roof - 0.53)
+          const h = THREE.MathUtils.clamp(level * summit + tilt, datum + 0.4 * span, datum + span)
           const intact = split ? 0 : smoothstep(-0.42, 0.70, Math.cos(angle - erodedSide) + chip * 0.25)
           const scour = intact * (0.25 + 0.75 * unitBed(index + 31))
           const exposure = hardness * scour
@@ -355,49 +383,55 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       }
     }
 
-    // Each chute has a few large blocks surrounded by small fragments.
-    // Anchor to the actual ground, including beneath the far corners of
-    // tilted stones. The large blocks persist at the next two distances.
+    rimVertices = stitchMarsRim(site, sampler, n, vertices, surface, indices)
+
+    // Large blocks travel to the toe. The finer scree banks against
+    // them. Use a face of the actual slope as the anchor of each stone.
     const piles = major ? 5 : 2 + breaks
-    const scale = Math.sqrt(site.sx * site.sz)
-    const count = [30, 14, 4, 0][lod]
+    const count = [16, 9, 4, 0][lod]
     for (let i = 0; i < count; i++) {
       const k = i % piles
       const scar = scars[k < breaks ? k : 0]
       const rand = (j: number) => hash2(i, j, seed) / 0x100000000
       const a = scar.angle + (unit(260 + k) - 0.5) * (major ? 1.67 : 0.94)
-      const { wall, u, v } = section(a)
       const big = i < piles
-      const radius = scale * (big ? 0.066 + 0.075 * rand(2) : 0.009 + 0.064 * rand(2) ** 2)
-      const run = (major ? 0.24 : 0.13) + unit(280 + k) * 0.175
-      const spread = big ? 0 : 0.04 + 0.17 * rand(4)
-      const azimuth = tau * rand(5)
-      const dx = u * (wall + run) + Math.cos(azimuth) * spread
-      const dz = v * (wall + run) + Math.sin(azimuth) * spread
-      const fit = Math.min(1, (site.radius - 1.6 * radius) / Math.hypot(dx * site.sx, dz * site.sz))
-      const x = dx * fit, z = dz * fit
+      const radius = height * (big ? 0.073 + 0.061 * rand(2) : 0.014 + 0.052 * rand(2) ** 2)
+      const angle = a + (big ? 0 : 0.47 * (rand(5) - 0.5))
+      const along = ((angle - failure) / tau + 2) % 1 * n
+      const slot = Math.floor(along)
+      const t = 0.21 + 0.24 * unit(280 + k) + (big ? 0 : 0.37 * rand(4))
+      const row = courses.findIndex(value => value > t) - 1
+      const w = along - slot, f = (t - courses[row]) / (courses[row + 1] - courses[row])
+      const lo = row * n + slot, hi = row * n + (slot + 1) % n
+      const seat = (axis: number) => {
+        const at = (index: number) => vertices[3 * index + axis]
+        return w + f <= 1
+          ? at(lo) * (1 - w - f) + at(hi) * w + at(lo + n) * f
+          : at(hi + n) * (w + f - 1) + at(hi) * (1 - f) + at(lo + n) * (1 - w)
+      }
+      const x = seat(0), z = seat(2)
       const yaw = a + rand(6) * 2.6
       const c = Math.cos(yaw), s = Math.sin(yaw)
-      const height = radius * (0.52 + 0.82 * rand(7)) / site.sy
+      const blockHeight = radius * (0.64 + 0.68 * rand(7)) / site.sy
       const burial = (1 + rand(8)) / 3
-      const base = ground(x, z) - burial * height
+      const base = Math.max(ground(x, z), seat(1)) - burial * blockHeight
       const start = vertices.length / 3
-      const corners = big ? (lod === 0 ? 9 : 7) : lod === 0 ? 6 : 5
-      const rings = big && lod === 0 ? 4 : 2
+      const corners = big ? (lod === 0 ? 8 : 6) : 5
+      const rings = big && lod === 0 ? 3 : 2
       for (let level = 0; level < rings; level++) {
         const h = level / (rings - 1)
         for (let j = 0; j < corners; j++) {
-          const angle = tau * j / corners
-          const r = radius * (0.96 - 0.31 * h ** 4) * (1 + 0.12 * Math.sin(3 * angle + i) - 0.06 * Math.cos(4 * angle))
-          const l = Math.sin(angle) * r, d = 0.69 * Math.cos(angle) * r + (rand(9) - 0.5) * l
-          const px = x + (c * d - s * l) / site.sx, pz = z + (s * d + c * l) / site.sz
-          const y = base + height * (0.08 + 0.76 * h + 0.13 * l / radius)
-          point(px, level ? y : Math.min(y, ground(px, pz) - height * 0.22), pz,
-            0.61 + 0.32 * h, h, 0, 0.57 * h)
+          const phase = tau * j / corners
+          const r = radius * (0.96 - 0.31 * h ** 4) * (1 + 0.12 * Math.sin(3 * phase + i) - 0.06 * Math.cos(4 * phase))
+          const l = Math.sin(phase) * r, d = 0.69 * Math.cos(phase) * r + (rand(9) - 0.5) * l
+          const dx = c * d - s * l, dz = s * d + c * l
+          const fall = (dx * Math.cos(angle) + dz * Math.sin(angle)) * 0.48 / site.sy
+          const y = base + blockHeight * (0.08 + 0.76 * h + 0.13 * l / radius) - fall
+          point(x + dx / site.sx, y, z + dz / site.sz, 0.61 + 0.32 * h, h, 0, 0.57 * h)
         }
       }
       point(x, base, z, 0.53, 0)
-      point(x, base + height, z, 0.94, 1, 0, 0.62)
+      point(x, base + blockHeight, z, 0.94, 1, 0, 0.62)
       close(start, corners)
     }
   }
@@ -406,5 +440,6 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   g.setAttribute('marsBed', new THREE.Uint8BufferAttribute(surface, 4, true))
   g.setIndex(indices)
   g.computeVertexNormals()
+  if (rimVertices.length) matchMarsRimNormals(g, rimVertices, site, sampler)
   return g
 }

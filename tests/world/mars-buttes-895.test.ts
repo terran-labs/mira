@@ -10,7 +10,7 @@ import { qualityProfile } from '../../src/core/quality'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain, SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
-import { MARS_OUTCROP_RECIPE as mars } from '../../src/world/terrain/marsButtes'
+import { MARS_OUTCROP_RECIPE as mars, refreshMarsGround } from '../../src/world/terrain/marsButtes'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -87,6 +87,23 @@ it('keeps each rock closed, grounded and inside the avoidance footprint at all f
           const ground = sampler.heightAt(x + u * cos + v * sin, z + v * cos - u * sin)
           if (site.y + p.getY(i) * site.sy <= ground) airborne.delete(root(i))
         }
+        // An embedded stone can be above the original heightfield. An
+        // odd number of exits puts a vertex inside a grounded shell.
+        const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0))
+        const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3()
+        for (let i = 0; i < p.count && airborne.size; i++) {
+          if (!airborne.has(root(i))) continue
+          ray.origin.fromBufferAttribute(p, i)
+          let crossings = 0
+          for (let j = 0; j < idx.length; j += 3) {
+            if (airborne.has(root(idx[j]))) continue
+            a.fromBufferAttribute(p, idx[j])
+            b.fromBufferAttribute(p, idx[j + 1])
+            c.fromBufferAttribute(p, idx[j + 2])
+            if (ray.intersectTriangle(a, b, c, false, hit)) crossings++
+          }
+          if (crossings % 2) airborne.delete(root(i))
+        }
         expect(airborne.size).toBe(0)
         if (lod === 0) {
           const first = replay.pop()!
@@ -126,6 +143,16 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
       expect(system.stats.solid).toBe(sites.length)
       const batches = system.group.children as OutcropBatch[]
       expect(batches[0].maxTriangles + (sites.length - 1) * batches[3].maxTriangles).toBeLessThanOrEqual(13_800)
+      // A clipmap replacement must release the old ground material.
+      const ground = new THREE.MeshStandardNodeMaterial()
+      refreshMarsGround(system, ground)
+      for (const batch of batches) {
+        expect(batch.material).toBe(ground)
+        expect(batch.geometry.getAttribute('insetFrame').count).toBe(batch.geometry.getAttribute('position').count)
+      }
+      refreshMarsGround(system, null)
+      for (const batch of batches) expect(batch.material).not.toBe(ground)
+      ground.dispose()
       const grid = buildSolidObstacleGrid({ ...data, trees: new Float32Array() }, true, system.obstacles())
       const terrain = { forEachSolidObstacleNear: grid.forEachNear.bind(grid) } as BotTerrain
       const steer = new SolidAvoidBuffer()
@@ -139,7 +166,7 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
         }
       }
       const vertex = new THREE.Vector3()
-      let offset = 0
+      let offset = 0, maxGap = 0
       for (const site of sites) {
         const { x, y, z } = site
         camera.position.set(x, y + site.sy / 2, z + site.sz * 1.3)
@@ -168,13 +195,15 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
 
         expect(near.visibleSites).toBeGreaterThan(0)
         const count = colliders[0].vertices()!.length / 3
-        for (let j = 0; j < count; j += 53) {
+        for (let j = 0; j < count; j++) {
           vertex.fromBufferAttribute(p, offset + j)
-          expect(vertex.distanceTo(colliders[0].projectPoint(vertex, false)!.point)).toBeLessThan(0.0002)
+          maxGap = Math.max(maxGap, vertex.distanceTo(colliders[0].projectPoint(vertex, false)!.point))
         }
         offset += count
       }
       expect(offset).toBe(p.count)
+      console.log('Mars collider vertices and maximum gap in mm', offset, maxGap * 1000)
+      expect(maxGap).toBeLessThan(0.0002)
       expect(Buffer.from(data.heights.buffer).equals(Buffer.from(saved.heights.buffer))).toBe(true)
     } finally { system.dispose() }
   } finally {

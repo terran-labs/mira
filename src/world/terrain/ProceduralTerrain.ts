@@ -96,6 +96,7 @@ import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
+import { refreshMarsGround } from './marsButtes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
@@ -246,6 +247,10 @@ export class ProceduralTerrain implements Terrain {
     return createClipmap(this.data, look.material, field, undefined, deferCavity ? { deferCavity: true } : undefined)
   }
 
+  private refreshMarsGround() {
+    if (this.outcroppings) refreshMarsGround(this.outcroppings, this.clip?.look.material ?? null)
+  }
+
   private replaceMeshes() {
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
@@ -253,6 +258,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = null
     this.meshes = this.makeMeshes()
     this.caverns?.refreshGroundMaterial()
+    this.refreshMarsGround()
     this.rtin?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
     this.meshes.updateLod(this.game.camera.position)
@@ -634,6 +640,7 @@ export class ProceduralTerrain implements Terrain {
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, game.renderer), 'Terrain outcroppings')
+    this.refreshMarsGround()
     this.lakeFloor = game.add(new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera), 'Lake floor scenery')
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
@@ -1377,6 +1384,7 @@ export class ProceduralTerrain implements Terrain {
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
       this.outcroppings.rebuild()
+      this.refreshMarsGround()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
       this.fireFlora = undefined

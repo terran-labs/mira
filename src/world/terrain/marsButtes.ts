@@ -19,7 +19,7 @@ import { ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { shadeAt } from './seamShift'
-import type { OutcropRecipe, TerrainOutcropping } from './TerrainOutcroppings'
+import type { OutcropRecipe, TerrainOutcropping, TerrainOutcroppings } from './TerrainOutcroppings'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 function enabled(data: TerrainData) {
@@ -235,4 +235,29 @@ export const MARS_OUTCROP_RECIPE: OutcropRecipe = {
   buildGeometry: () => new THREE.BufferGeometry(),
   buildSite: marsBeds,
   createMaterial,
+}
+
+// Same open-air inset contract as Caverns.insetGeometry. The 1.25
+// doorway in #819 has a roof. Here the full atlas is valid everywhere.
+export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.Material | null) {
+  if (outcrops.group.name !== MARS_OUTCROP_RECIPE.groupName || !outcrops.active) return
+  const material = ground ?? outcrops.material
+  if (!material) return
+  for (const child of outcrops.group.children) {
+    const mesh = child as THREE.Mesh
+    // OutcropBatch has already baked the nonuniform scale and rotation.
+    // Its wrap shifts positions only, so these world normals stay valid.
+    if (ground && !mesh.geometry.hasAttribute('insetFrame')) {
+      const normal = mesh.geometry.getAttribute('normal')
+      const frame = new THREE.BufferAttribute(new Float32Array(normal.count * 4), 4)
+      for (let i = 0; i < normal.count; i++) {
+        frame.setXYZW(i, normal.getX(i), normal.getY(i), normal.getZ(i), 2 * 255 + 1)
+      }
+      mesh.geometry.setAttribute('insetFrame', frame)
+    }
+    mesh.material = material
+    mesh.userData.clipmapInset = ground ? 1 : 0
+    mesh.receiveShadow = true
+    mesh.castShadow = !ground && !material.userData.leanFog
+  }
 }
