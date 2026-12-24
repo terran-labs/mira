@@ -2,6 +2,7 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { obsidianFloraBudget, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
+import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
@@ -12,7 +13,7 @@ import { obsidianSurface } from './surface'
 
 /**
  * Every batch holds the same number of plants. Three writes that number into the vertex shader, so
- * one size means one pipeline for all fifteen, and the one hidden warm-up draw prepares them all.
+ * one size means one pipeline for all fifteen, and the hidden warm-up draws prepare them all.
  */
 const CAPACITY = 512
 /** How far each kind is drawn, and where its near and middle shapes end, as shares of the draw distance. */
@@ -23,6 +24,8 @@ const RANGE: Record<ObsidianKind, { reach: number; near: number; middle: number 
   fern: { reach: 0.75, near: 0.08, middle: 0.24 },
   moss: { reach: 0.8, near: 0.08, middle: 0.22 },
 }
+/** These cast the sun's shadow, in their near and middle shapes. Ferns and moss lie too low to need one. */
+const CASTS: Record<ObsidianKind, boolean> = { spire: true, globe: true, reed: true, fern: false, moss: false }
 const CELL = 32
 /** The nearby list is made again each time the camera has moved this far. */
 const RELIST = 4
@@ -38,16 +41,24 @@ function shade(site: ObsidianSite): T.Color {
   return new T.Color(light * (1 + warm), light, light * (1 - warm))
 }
 
-/** Turn, lean and stretch, at the plant's own place. Moss lies on its slope; the rest stand up from it. */
+/**
+ * Turn, lean and stretch, at the plant's own place. Moss lies on its slope and a fern leans with it. The
+ * rest stand up, with their feet cut to the slope, so neither side of a skirt or a sheath is off the ground.
+ */
 function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
   const up = new T.Vector3(0, 1, 0), slope = sampler.normalAt(site.x, site.z, new T.Vector3())
   const share = site.kind === 'moss' ? 1 : site.kind === 'fern' ? 0.6 : site.kind === 'reed' ? 0.1 : 0.25
+  const tiltX = -slope.x / slope.y, tiltZ = -slope.z / slope.y
   slope.lerp(up, 1 - share)
   slope.x += site.leanX; slope.z += site.leanZ
   const turn = new T.Quaternion().setFromUnitVectors(up, slope.normalize())
     .multiply(new T.Quaternion().setFromAxisAngle(up, site.yaw))
-  return new T.Matrix4().compose(new T.Vector3(site.x, site.y - 0.05 * site.scale, site.z), turn,
-    new T.Vector3(site.scale, site.scale * site.tall, site.scale))
+  const at = new T.Vector3(site.x, site.y - 0.05 * site.scale, site.z)
+  if (!CASTS[site.kind]) return new T.Matrix4().compose(at, turn, new T.Vector3(site.scale, site.scale * site.tall, site.scale))
+  const c = Math.cos(site.yaw) * site.scale, s = Math.sin(site.yaw) * site.scale
+  return new T.Matrix4().makeBasis(
+    new T.Vector3(c, c * tiltX - s * tiltZ, -s), slope.multiplyScalar(site.scale * site.tall), new T.Vector3(s, s * tiltX + c * tiltZ, c),
+  ).setPosition(at)
 }
 
 export function createObsidianGrove(scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[]) {
@@ -104,22 +115,29 @@ export function createObsidianGrove(scene: T.Scene, sampler: HeightSampler, grot
   }
 
   const forward = new T.Vector3(), matrix = new T.Matrix4(), scale = new T.Matrix4()
-  const warm = batch(batches[4][2].mesh.geometry, 'Obsidian flora warm-up').mesh
+  // One of the two casts a shadow, so the shadow's own pipeline is ready before play as well.
+  const warm = [true, false].map(casts => {
+    const { mesh } = batch(batches[4][2].mesh.geometry, 'Obsidian flora warm-up')
+    mesh.castShadow = casts
+    return mesh
+  })
 
   return {
     sites, skin, group,
-    /** Triangles and draws of the last update. */
+    /** Triangles and draws of the last update, and how many of those draws each shadow cascade repeats. */
     stats() {
-      let triangles = 0, draws = 0
-      for (const b of all) if (b.count) { triangles += b.count * b.cost; draws++ }
-      return { triangles, draws }
+      let triangles = 0, draws = 0, shadows = 0
+      for (const b of all) if (b.count) { triangles += b.count * b.cost; draws++; if (b.mesh.castShadow) shadows++ }
+      return { triangles, draws, shadows }
     },
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       camera.getWorldDirection(forward).multiplyScalar(4).add(camera.position)
-      warm.setMatrixAt(0, matrix.makeScale(0.001, 0.001, 0.001).setPosition(forward))
-      warm.instanceMatrix.needsUpdate = true
-      warm.count = 1
-      yield warm
+      for (const mesh of warm) {
+        mesh.setMatrixAt(0, matrix.makeScale(0.001, 0.001, 0.001).setPosition(forward))
+        mesh.instanceMatrix.needsUpdate = true
+        mesh.count = 1
+        yield mesh
+      }
     },
     update(dt: number, camera: T.PerspectiveCamera) {
       // A paused game passes no time: the wind and the light hold exactly where they were.
@@ -141,13 +159,17 @@ export function createObsidianGrove(scene: T.Scene, sampler: HeightSampler, grot
       const tall = Math.tan(camera.fov * Math.PI / 360) / (camera.zoom || 1)
       const wide = cull ? 1.25 * tall * Math.sqrt(1 + camera.aspect * camera.aspect) : 0
 
+      const shaded = shadowQuality.value > 0
+      batches.forEach((tiers, kind) => tiers.forEach((b, tier) => { b.mesh.castShadow = shaded && tier < 2 && CASTS[OBSIDIAN_KINDS[kind]] }))
       for (const b of all) b.count = 0
       let left = obsidianFloraBudget.value
       for (const plant of near) {
         const { item } = plant, dx = plant.x - eye.x, dz = plant.z - eye.z
         if (cull) {
           const ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx)
-          if (ahead < -5 || side > Math.max(0, ahead) * wide + 7) continue
+          // A plant just out of view may still lay its shadow across it.
+          const more = shaded && CASTS[item.site.kind] ? 4 : 0
+          if (ahead < -5 - more || side > Math.max(0, ahead) * wide + 7 + more) continue
         }
         // A sea raised over a plant hides it.
         if (item.site.y < sea) continue
@@ -181,7 +203,7 @@ export function createObsidianGrove(scene: T.Scene, sampler: HeightSampler, grot
     },
     dispose() {
       group.removeFromParent()
-      warm.dispose()
+      for (const mesh of warm) mesh.dispose()
       for (const { mesh } of all) { mesh.dispose(); mesh.geometry.dispose() }
       skin.material.dispose()
     },

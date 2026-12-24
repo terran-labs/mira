@@ -31,8 +31,8 @@ export class ObsidianFlora implements System {
     private entered: () => boolean, private grottos: () => readonly { x: number; z: number }[],
   ) { this.laid = sampler.data }
 
-  /** Plants now drawn, triangles and draw calls. */
-  stats() { return this.grove?.stats() ?? { triangles: 0, draws: 0 } }
+  /** Triangles, draw calls and shadow draws of the plants now drawn. */
+  stats() { return this.grove?.stats() ?? { triangles: 0, draws: 0, shadows: 0 } }
 
   rebuild() {
     this.clear()

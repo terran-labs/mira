@@ -8,6 +8,7 @@ import { presetFor } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
+import { shadowQuality } from '../../src/world/sky/skyParams'
 import { bankAt } from '../../src/world/terrain/lavaBanks'
 import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
@@ -31,7 +32,7 @@ function world(seed: number, on = 1, planet: 'obsidian' | 'volcanic' = 'obsidian
   return new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
 }
 afterAll(() => {
-  for (const p of [floraLivingArrival, obsidianFloraReach, obsidianFloraBudget]) params.set(p.def.id, p.def.default)
+  for (const p of [floraLivingArrival, obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, p.def.default)
   applyPlanet('volcanic', 1)
   snapSeaLevel()
 })
@@ -147,14 +148,14 @@ describe('the arrival view', () => {
       const start = materializationPointOf(sampler), f = arrivalForward(start.heading)
       for (const [level, profile, triangles, draws, aspect] of [[3, 'desktop', 90000, 9, 16 / 9], [2, 'mobile', 25000, 9, 9 / 19]] as const) {
         const preset = presetFor(level, profile)
-        for (const p of [obsidianFloraReach, obsidianFloraBudget]) params.set(p.def.id, preset[p.def.id] as number)
+        for (const p of [obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, preset[p.def.id] as number)
         const camera = new T.PerspectiveCamera(60, aspect, 0.1, 3000)
         camera.position.set(start.x - f.x * 8, start.y + 3, start.z - f.z * 8)
         camera.lookAt(start.x + f.x * 40, start.y + 1, start.z + f.z * 40)
         camera.updateMatrixWorld()
         grove.update(1 / 60, camera)
         const drawn = grove.stats()
-        console.log(`seed ${seed} ${profile} level ${level}: ${drawn.triangles} triangles in ${drawn.draws} draws`)
+        console.log(`seed ${seed} ${profile} level ${level}: ${drawn.triangles} triangles in ${drawn.draws} draws, ${drawn.shadows} in each shadow cascade`)
         expect(drawn.triangles).toBeGreaterThan(0)
         expect(drawn.triangles).toBeLessThanOrEqual(triangles)
         expect(drawn.draws).toBeLessThanOrEqual(draws)
@@ -162,6 +163,22 @@ describe('the arrival view', () => {
       grove.dispose()
       expect(scene.children.length).toBe(0)
     }
+  })
+
+  it('casts shadows only while they are on, and prepares them before play so the first one does not freeze it', () => {
+    const sampler = world(1), scene = new T.Scene(), grove = createObsidianGrove(scene, sampler, [])!
+    const start = materializationPointOf(sampler), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 3000)
+    const plant = grove.sites.find(s => s.kind === 'globe')!
+    camera.position.set(plant.x, plant.y + 1, plant.z + 4)
+    camera.lookAt(plant.x, start.y, plant.z)
+    camera.updateMatrixWorld()
+    expect([...grove.precompileMeshes(camera)].map(mesh => mesh.castShadow).sort()).toEqual([false, true])
+    for (const on of [1, 0]) {
+      params.set(shadowQuality.def.id, on)
+      grove.update(1 / 60, camera)
+      expect(grove.stats().shadows > 0).toBe(on > 0)
+    }
+    grove.dispose()
   })
 
   it('holds the wind still while the game is paused', () => {
