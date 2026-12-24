@@ -6,6 +6,7 @@ import type { CreatureGround, CreaturePose } from '../pose'
 import { padTurn, solveLimb, type CreatureRig } from '../rig'
 import { Chain, mouthToGround, placeOf } from '../chain'
 import { color, mix, Sculpt, sides, smooth, type Coat, type Socket } from '../worldFauna/sculpt'
+import { groom } from '../worldFauna/groom'
 import { fixed, strand, type Hold } from '../worldFauna/skin'
 import { polarBearSkeleton, type BearSkeleton } from './polarBearSkeleton'
 
@@ -221,19 +222,43 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, back: Hold, limb: Be
 // One grain field in the bind pose. The graft duplicates rim points for the
 // limb, so use their positions on both sides of it, including over the belly.
 // Close spacing lets the shared fur map filter to soft ivory at walking distance.
-function undercoat(surface: THREE.BufferGeometry, poll: number) {
-  const { position, uv } = surface.attributes
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i), z = Math.abs(position.getZ(i))
-    const cheek = Math.max(0, x - poll + .09), paw = Math.max(0, .28 - y)
-    const flank = Math.max(0, y - .36)
-    const curl = .016 * Math.sin(16 * x + 24 * y + 9 * z) + .007 * Math.sin(37 * y - 31 * z)
-    // The grain runs back over the shoulder, turns down along the thigh,
-    // then shortens over the paws and the bridge of the nose.
-    const down = -6 * y - 4 * x + 4.2 * z + 11 * paw - 13 * cheek
-    const across = x - .22 * y - .95 * flank * flank + .49 * z + curl
-    uv.setXY(i, down + 3 * curl, 11 * across)
-  }
+function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
+  const length = .041 * b.shag
+  const brisket = b.cub ? .55 : .68
+  return groom(ctx, {
+    hairs: [2080, 336, 0, 0], length, root: .91, tip: 1.14,
+    under(p, uv) {
+      const { x, y } = p, z = Math.abs(p.z)
+      const cheek = Math.max(0, x - poll.x + .09), paw = Math.max(0, .28 - y)
+      const flank = Math.max(0, y - .36)
+      const curl = .016 * Math.sin(16 * x + 24 * y + 9 * z) + .007 * Math.sin(37 * y - 31 * z)
+      // The grain runs back over the shoulder, turns down along the thigh,
+      // then shortens over the paws and the bridge of the nose.
+      const down = -6 * y - 4 * x + 4.2 * z + 11 * paw - 13 * cheek
+      const across = x - .22 * y - .95 * flank * flank + .49 * z + curl
+      uv.set(down + 3 * curl, 11 * across)
+    },
+    thick(p, n) {
+      const bare = smooth(p.x, poll.x - .09, poll.x + .085)
+      const edge = .28 + .86 * Math.abs(n.y) + .58 * Math.abs(n.x)
+      return smooth(p.y, .11, .26) * (1 - bare) * (ctx.mobile ? edge * edge : edge)
+    },
+    lie(p, n, random, along, hair) {
+      // The longest hairs break the contour behind the legs and under the belly.
+      const head = smooth(p.x, poll.x - .24, poll.x + .055)
+      const ruff = smooth(p.x, brisket - .25, brisket) * (1 - head)
+      const lower = 1 - smooth(p.y, brisket - .21, brisket + .16)
+      const trailing = lower * smooth(-n.x, .09, .82)
+      const wave = Math.sin(31 * p.x + 19 * p.y + 7 * Math.sin(11 * p.z))
+      along.set(-.92 + .47 * lower + .12 * wave, -.67 - .55 * lower + .19 * wave,
+        .32 * Math.max(0, n.y) * n.z + .23 * (random() - .5))
+      along.addScaledVector(n, -along.dot(n)).normalize()
+      hair.flare = .16 * Math.abs(n.y)
+      hair.spread = .78
+      return length * (1 + .38 * lower + .42 * trailing + .22 * b.ruff * ruff)
+        * (1 - .78 * head) * (.69 + .12 * wave + .45 * random())
+    },
+  })
 }
 
 function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, legs: readonly LegSpec[]) {
@@ -282,7 +307,7 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
     return mix(mask, umber, .8 * (1 - smooth(orbit, .2, 1.52)) * smooth(Math.abs(f), .66, .95))
   }, { rings: 20, nearRings: 24, steps: 2, fixedUp: [0, 1, 0], sockets })
   legs.forEach((spec, i) => growLeg(body, root, b, back, limbs[i], spec, sockets[i]))
-  body.finish(true, surface => undercoat(surface, poll.x))
+  body.finish(true, bearCoat(ctx, b, poll))
 
   const flag = new Sculpt(ctx, tail, 'Tail', false, strand(root, pelvis, [
     { bone: tail, at: position(tail, root), way: V(-1, -.2), soft: .071 },
