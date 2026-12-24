@@ -572,7 +572,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
 }
 
 /**
- * 0: two slender legs and a lintel, 36.6 m to the top, with a tall recessed panel between them:
+ * 0: two slender legs and a thin oversailing lintel, 35.2 m to the top, with a tall recessed panel between them:
  * the doorway is cut through the panel's foot and the sign is over the door.
  */
 function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
@@ -590,16 +590,18 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
       k.box([side * (inner + legX * s), (y0 + y1) / 2, 0], [legX * s, (y1 - y0) / 2, legZ * s])
     }
   }
-  const reach = inner + legX * 2 + 1.2, lz = 3.3, ly = 1.8
+  // A thin lintel that oversails the legs by three metres, with a slot of sky under it between
+  // the legs: the thick short cap read as a tabletop on a gatehouse.
+  const reach = inner + legX * 2 + 3, lz = 3.3, ly = 1.1, gap = 1.4
   prism(k, [across(-reach, head + ly, 0, 0.82), across(-reach + 1.2, head + ly, 0), across(reach - 1.2, head + ly, 0), across(reach, head + ly, 0, 0.82)], lz, ly, {
     c: 0.14, g: 0.05, paint: stone, capStart: true, capEnd: true,
   })
   k.box([0, head + ly, 0], [reach, ly, lz])
-  // The panel fills the tall space between legs and lintel and is let a hand into each.
+  // The panel stands in the tall space between the legs, let a hand into each, and stops short of the lintel.
   const deep = anchorY(k.ground, 0, 0, 9)
   const e = inner + 0.1
-  pierced(k, { T, deep, stone: { c: mixc(k.C.body, k.C.obsidian, 0.4), gloss: 0.45, course: 1 }, outline: [[-e, deep - 1], [e, deep - 1], [e, head + 0.1], [-e, head + 0.1]] })
-  pierceColliders(k, () => e, () => e, head, T)
+  pierced(k, { T, deep, stone: { c: mixc(k.C.body, k.C.obsidian, 0.4), gloss: 0.45, course: 1 }, outline: [[-e, deep - 1], [e, deep - 1], [e, head - gap], [-e, head - gap]] })
+  pierceColliders(k, () => e, () => e, head - gap, T)
   for (const side of [1, -1] as const) {
     // Over the door, on the panel, in the shelter of the legs.
     glyphRow(k, recipes, H + 2.3, side * T, side, 1.1, 14)
@@ -608,7 +610,7 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
     plate(k, world.designation, -(inner + legX * ps), 2.4, side * legZ * ps, side, 3.4, 0.46)
   }
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
-  return { terraces, depth: T * 2, ledges: [head + ly * 2, 0, head, head] }
+  return { terraces, depth: T * 2, ledges: [head + ly * 2, 0, head - gap, head] }
 }
 
 /** 1: an arched door frame between two leaning obelisks, 47 m to their tips, and a keystone floating between the tips. */
@@ -659,9 +661,10 @@ function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built
   for (const face of [1, -1] as const) plate(k, world.designation, -4.6, H + 1.15, face * T, face, 3.6, 0.46)
   pierceColliders(k, web, web, webTop, T)
   // The keystone: a spindle of the same glass, pointed at both ends, resting on nothing.
-  const ky = tall + 1.6
-  prism(k, [across(-3.4, ky, 0, 0.04), across(0, ky, 0), across(3.4, ky, 0, 0.04)], 1.1, 1.6, { c: 0.1, g: 0.05, glow: 1, paint: glass })
-  k.box([0, ky, 0], [1.8, 0.9, 0.7])
+  const ky = tall + 1.1
+  // Large enough to read between the tips from 150 m down the approach.
+  prism(k, [across(-4.6, ky, 0, 0.04), across(0, ky, 0), across(4.6, ky, 0, 0.04)], 1.4, 2.1, { c: 0.1, g: 0.05, glow: 1, paint: glass })
+  k.box([0, ky, 0], [2.4, 1.2, 0.9])
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { terraces, depth: T * 2, ledges: [webTop, 0, sockTop, sockTop] }
 }

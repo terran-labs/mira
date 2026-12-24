@@ -212,7 +212,8 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
 
     // The settled layer. Its edges are broken by grain and grit, never a line.
     const edge = mid.mul(0.7).add(fine.mul(0.45)).add(grit.mul(0.3))
-    const onTop = up.mul(u.settle.x).mul(smoothstep(-0.6, 0.0, edge))
+    // On a panelled level face (the deck) only drifts of it: the first frames showed the whole deck as lawn.
+    const onTop = up.mul(u.settle.x).mul(mix(smoothstep(-0.6, 0.0, edge), smoothstep(0.05, 0.5, edge.add(big.mul(0.6))).mul(0.6), panelled))
     const creepTop = u.settle.z.mul(big.mul(0.45).add(0.75))
     const atFoot = under(bed, creepTop.mul(0.25), creepTop).mul(u.settle.y).mul(smoothstep(-0.45, 0.2, edge))
     const fromEdge = fringe.mul(wall).mul(u.settle.x).mul(smoothstep(-0.2, 0.35, edge)).mul(0.85)
