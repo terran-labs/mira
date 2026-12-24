@@ -96,8 +96,8 @@ const FLANK = .75
 const STEEP = 1.3, SLOPE = .86
 /** How far from its middle a goat of unit scale feels for an edge, and the most one side may be above the other, metres. */
 const FEEL = .35, EDGE = .65
-/** How far rock may stand up under its belly, over the ground a body's radius to either side, as a share of that: as plan.ts has it. */
-const CREST = .2
+/** The same, on ground a bubble may set it down on, off its own place: a slope of .8, past which its belly meets the rock as it stands. */
+const SETTLES = .56
 /** How far a hoof of unit scale may be left behind before its body waits for it to turn any further, metres. */
 const TRAIL = .16
 /** The furthest it is taken from its place, metres, where there is a choice. */
@@ -119,14 +119,13 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z + goat.radius)) return off()
   // What it is walking already comes off what its legs can add.
   const most = WALK * Math.sqrt(goat.scale) - at.speed, pace = Math.max(.3, Math.min(PACE * goat.pace * Math.sqrt(goat.scale), most)), brisk = Math.max(pace, most)
-  // Ground it cannot stand on: too steep a way from its place, or an edge or a crest under its belly.
-  const f = FEEL * goat.scale, g = goat.radius
-  const poorFooting = (x: number, z: number) => {
-    if (Math.abs(rise(x, z)) > .2 + SLOPE * Math.hypot(x, z)) return true
+  // Ground it cannot stand on: too steep a way from its place, or an edge under its belly.
+  const f = FEEL * goat.scale
+  const spread = (x: number, z: number) => {
     const a = rise(x + f, z), b = rise(x - f, z), c = rise(x, z + f), d = rise(x, z - f)
-    if (Math.max(a, b, c, d) - Math.min(a, b, c, d) > EDGE * goat.scale) return true
-    return rise(x, z) - Math.min(rise(x + g, z) + rise(x - g, z), rise(x, z + g) + rise(x, z - g)) / 2 > CREST * g
+    return (Math.max(a, b, c, d) - Math.min(a, b, c, d)) / goat.scale
   }
+  const poorFooting = (x: number, z: number) => Math.abs(rise(x, z)) > .2 + SLOPE * Math.hypot(x, z) || spread(x, z) > EDGE
   /** The ground that holds it up: on a slope what is under its middle, at an edge the higher side. */
   const floor = (x: number, z: number) =>
     Math.max(rise(x, z), Math.max(rise(x + f, z), rise(x - f, z), rise(x, z + f), rise(x, z - f)) - SLOPE * f)
@@ -175,9 +174,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const begun = mine && ride.rest === 0
     if (!begun && time > Math.max(goat.ahead, .4 + 1.2 * need / pace) || time >= soonest) continue
     soonest = time
-    // Once it is on its way it holds to its side for as long as it can still get there: a driver's hands wander.
-    const quick = !begun ? pace : ride.carried ? speed < CREEP ? GENTLY : OUT : brisk
-    const across = Math.abs(beside) < .15 * wide || to(-near).push <= quick * time
+    const across = Math.abs(beside) < .15 * wide || to(-near).push <= pace * time
     let side = across && mine ? ride.side : near
     // It looks at the footing once, as it sets off. Looking again at every step, on broken ground, it would dither.
     if (across && !begun && poor(side)) {
@@ -205,7 +202,9 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // The bubble lets go as soon as the goat can manage by itself. It has it over any ground it could not stand
   // on, there and back, and until it is down. Its own place it chose for itself.
   ride.idle = late ? 0 : ride.idle + dt
-  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05)) || (goat.field && Math.hypot(ride.x, ride.z) > .3 && poorFooting(ride.x, ride.z))
+  const away = Math.hypot(ride.x, ride.z) > .3
+  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && spread(ride.x, ride.z) > SETTLES)))
+    || (goat.field && away && poorFooting(ride.x, ride.z))
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
   const reach = (!pushed ? BACK * goat.pace * Math.sqrt(goat.scale) : ride.carried ? Math.min(top, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going) * dt
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
