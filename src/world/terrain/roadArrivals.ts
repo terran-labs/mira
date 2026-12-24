@@ -84,6 +84,8 @@ export interface RoadPlanStats {
   searches: number
   searchMs: number
   settled: number
+  /** The dearest search cost any laid road ends at: what a limit on the search must stay above. */
+  longestCost: number
   /** Time by stage of the roads pass and round of the planner, searches included. */
   ms: Record<string, number>
   /** When the last stage ended. */
@@ -96,7 +98,7 @@ export interface RoadPlanStats {
  */
 export function planLap(data: TerrainData, name?: string): void {
   const now = performance.now()
-  const stats = (data.roadPlanStats ??= { searches: 0, searchMs: 0, settled: 0, ms: {}, at: now })
+  const stats = (data.roadPlanStats ??= { searches: 0, searchMs: 0, settled: 0, longestCost: 0, ms: {}, at: now })
   if (name) stats.ms[name] = (stats.ms[name] ?? 0) + now - stats.at
   stats.at = now
 }
@@ -211,8 +213,8 @@ export function arrivingApproaches(
   // Where the lattice falls on the heights grid (a 2 or 4 m grid under an 8 m lattice) the
   // heights are read straight off it: the same values the sampler returns at a grid point, without
   // 65,000 calls made while this code is still cold. A world is built once, so cold is what counts.
-  // The fill is a function of its own so the engine optimises its loops within a few thousand
-  // turns. Left in the body of this very large function they ran unoptimised to the end.
+  // (The fill is a function of its own only to keep it apart. Splitting it out was tried as a way
+  // to make it faster cold and measured no faster, 24 December 2026.)
   const maxFootR = v.radius * (1 + v.gentleStretch) * (FOOT_RING + 0.12) + 14
   const pad = L.spawns[0]
   const fillLattice = () => {
@@ -551,13 +553,17 @@ export function arrivingApproaches(
     const line: { x: number; z: number }[] = endPoint ? [endPoint] : []
     for (let k = end; k >= 0; k = prev[k]) line.push(nodeXZ(k))
     line.push(start.vertex)
+    laidCost = dist[end]
     return build(line, endPoint ? endPoint.y : undefined, start.vertex.y, arrives)
   }
 
+  /** The search cost at the far end of the road last built, for the census. */
+  let laidCost = 0
   const roads: (Road | null)[] = anchors.map(() => null)
   /** Directions served by a loop laid from their neighbour. */
   const served = new Uint8Array(anchors.length)
   const accept = (index: number, road: Road) => {
+    if (laidCost > stats.longestCost) stats.longestCost = laidCost
     roads[index] = road
     mark(road.points, ROAD_CLEAR, nearRoad, index + 1)
     mark(road.points, LS * 0.75, onRoad, index + 1)
@@ -720,6 +726,7 @@ export function arrivingApproaches(
       line.push(starts[other]!.vertex, ...inward.reverse())
       for (let q = k; q >= 0; q = prev[q]) line.push(nodeXZ(q))
       line.push(starts[index]!.vertex)
+      laidCost = Math.max(dist[k], distB[k])
       const road = build(line, starts[other]!.vertex.y, starts[index]!.vertex.y, circuit ? 'circuit' : 'loop')
       if (!road) continue
       if (circuit) {

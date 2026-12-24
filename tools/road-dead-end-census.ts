@@ -170,11 +170,12 @@ for (const kind of kinds) {
     row.ramps += data.architectures?.length ?? 0
     const plan = data.roadPlanStats
     if (plan) {
-      const t = timings.get(kind) ?? { kind, worlds: 0, searches: 0, searchMs: 0, settledK: 0 } as Record<string, number | string>
+      const t = timings.get(kind) ?? { kind, worlds: 0, searches: 0, searchMs: 0, settledK: 0, longestCost: 0 } as Record<string, number | string>
       t.worlds = (t.worlds as number) + 1
       t.searches = (t.searches as number) + plan.searches
       t.searchMs = (t.searchMs as number) + plan.searchMs
       t.settledK = (t.settledK as number) + plan.settled / 1000
+      t.longestCost = Math.max(t.longestCost as number, plan.longestCost)
       for (const [name, ms] of Object.entries(plan.ms)) t[name] = ((t[name] as number) ?? 0) + ms
       timings.set(kind, t)
     }
@@ -251,8 +252,8 @@ if (!flag('--json')) {
   console.log(`\nSeeds: ${seeds.join(', ')}`)
   console.table(table)
   console.table(origins)
-  console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
-  console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' ? +(v / (t.worlds as number)).toFixed(1) : v]))))
+  console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
+  console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' && k !== 'longestCost' ? +(v / (t.worlds as number)).toFixed(1) : typeof v === 'number' ? Math.round(v) : v]))))
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
     console.table([...arrivals.values()].map(a => ({ ...a, servedPerWorld: +(a.served / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
