@@ -6,24 +6,30 @@
  * every run. Needs `npx vite build` in that checkout first.
  *
  *   node tools/lod-drive-clips.mjs --dir <built checkout> --out <folder> --tag before
- *     [--sizes desktop,phone] [--levels 3] [--stills] [--heading 1.2] [--speed 9] [--seconds 12]
- *     [--params '{"lod.fadeSeconds":0}'] [--port 5915] [--minutes 40]
+ *     [--shots grove,palm] [--sizes desktop,phone] [--levels 3] [--stills] [--line <file>]
+ *     [--speed 9] [--seconds 12] [--query webgl=1] [--params '{"lod.fadeSeconds":0}'] [--port 5915] [--minutes 40]
  *
- * Arriquis Tropic, seed 751482, from the owner's report of 24 December 2026: a Buggy near
- * (-344.4, -448.3), driving toward the grove. The heading is the open, drivable line with the
- * most plants ahead of it (printed, so a second run can be given the same one with --heading).
- * The Buggy is set down `back` metres short of the owner's spot and driven for `lead` seconds
- * first, so it is already holding its speed on frame 0.
+ * Arriquis Tropic, seed 751482, from the owner's report of 24 December 2026.
  *
- * Writes <tag>-grove-<size>-L<level>.mp4 (or numbered .png stills once a second with --stills)
- * and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on the
- * ground and hub heights (metres: their change is the suspension's travel); every sixth frame
- * the flora's own counts; and the pipelines built while filming, which should be none.
+ * grove: a Buggy near (-344.4, -448.3) driving toward the plants. Which way is found by driving:
+ *   lines from that spot and around it are rehearsed on a small page, most plants ahead first, and
+ *   the first the Buggy drives at speed from end to end is kept in <out>/line.json. Give a second
+ *   run that file with --line and it films the same drive. The Buggy is set down `back` metres
+ *   short and driven for `lead` seconds first, so it is at its speed on frame 0. A take that is
+ *   not, or that slows, is refused: three takes were lost to trunks before this.
+ * palm: the camera moves steadily toward one tree fern standing alone, from far to near, so the
+ *   plant passes every switch in the middle of the picture. Crop it to compare one plant.
+ *
+ * Writes <tag>-<shot>-<size>-L<level>.mp4 (or numbered .png stills once a second with --stills)
+ * and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on the ground
+ * and hub heights (metres: their change is the suspension's travel), or for palm the distance and,
+ * where the build has it, the plant's own level and fade; every sixth frame the flora's counts;
+ * and the pipelines built while filming, which should be none.
  */
 import { chromium } from 'playwright-core'
 import { WebSocketServer } from 'ws'
 import { spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pageHoldLook, placeAtStart } from './lib/cinema-look.mjs'
@@ -45,7 +51,10 @@ const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTM
 const SIZES = {
   desktop: { width: 1920, height: 1080, ratio: 1, touch: false },
   phone: { width: 390, height: 844, ratio: 2, touch: true },
+  palm: { width: 720, height: 900, ratio: 2, touch: false },
 }
+/** The palm shot: metres from the plant for one of size 1, metres a second, and the game's own field of view. */
+const PALM = { from: 112, to: 22, speed: 9, lead: 3, fov: 80 }
 const out = resolve(opt('out', '/tmp/mira-1015/clips')), dir = resolve(opt('dir', join(here, '..'))), tag = opt('tag', 'now')
 const port = Number(opt('port', 5915)), still = has('stills')
 await mkdir(out, { recursive: true })
@@ -85,9 +94,9 @@ async function settle({ quiet, max }) {
 }
 
 /**
- * In the page: the heading from AT with the most plants ahead on open ground. A plant counts
- * between 40 and 260 m away and within 14 degrees of the line; the ground must be dry and
- * gentle for `ahead` metres forward and `back` metres behind.
+ * In the page: every open line through `at`, with the plants ahead of it counted. A plant counts
+ * between 40 and 260 m away and within 14 degrees of the line; the ground must be dry and gentle
+ * for `ahead` metres forward and `back` metres behind, and no trunk may stand on it.
  */
 function aim({ at, back, ahead }) {
   const s = window.mira, t = s.terrain, sites = [...s.terrain.tropicFlora.getLayout().canopy, ...s.terrain.tropicFlora.getLayout().lagoon]
@@ -120,18 +129,45 @@ function aim({ at, back, ahead }) {
     }
     found.push({ heading: +heading.toFixed(4), plants, nearest: +nearest.toFixed(1), ahead: open(fx, fz, ahead), behind: open(-fx, -fz, back), clear: +Math.min(99, clear).toFixed(1) })
   }
-  const fit = found.filter((f) => f.ahead >= ahead && f.behind >= back && f.clear >= 2).sort((a, b) => b.plants - a.plants)
-  return { best: fit[0] ?? null, widest: found.filter((f) => f.ahead >= ahead && f.behind >= back).sort((a, b) => b.clear - a.clear).slice(0, 5), top: found.sort((a, b) => b.plants - a.plants).slice(0, 8), planted: sites.length }
+  return found.filter((f) => f.ahead >= ahead && f.behind >= back && f.clear >= 0.3).map((f) => ({ ...f, x: at.x, z: at.z }))
+}
+
+/** In the page: the tree fern that stands most alone, seen from the side with the clearest view of it. */
+function lonePalm({ near, from }) {
+  const s = window.mira, t = s.terrain, canopy = t.tropicFlora.getLayout().canopy, H = (x, z) => t.heightAt(x, z)
+  let best = null
+  canopy.forEach((site, index) => {
+    if (site.kind !== 'sunscroll' || site.scale < 0.9 || Math.hypot(site.x - near.x, site.z - near.z) > 700) return
+    const others = canopy.filter((o) => o !== site && Math.hypot(o.x - site.x, o.z - site.z) < from * site.scale + 40)
+    for (let k = 0; k < 24; k++) {
+      const a = k * Math.PI / 12, fx = Math.sin(a), fz = Math.cos(a), far = from * site.scale + 30
+      // Room beside the line of sight, wider at the plant, and no ground in the way or water under the camera.
+      let room = 99
+      for (const o of others) {
+        const dx = o.x - site.x, dz = o.z - site.z, along = dx * fx + dz * fz
+        if (along < -30 || along > far) continue
+        room = Math.min(room, Math.abs(dx * fz - dz * fx) - 5 * o.scale)
+      }
+      if (room < 1) continue
+      let open = true
+      for (let d = 5; d < far && open; d += 5) {
+        const x = site.x + fx * d, z = site.z + fz * d, h = H(x, z), liquid = t.liquidHeightAt?.(x, z)
+        if ((Number.isFinite(liquid) && liquid > h - 0.3) || h > site.y + 2.5 || h < site.y - 14) open = false
+      }
+      if (open && (!best || room > best.room)) best = { index, x: site.x, y: site.y, z: site.z, scale: site.scale, fx, fz, room: +room.toFixed(1) }
+    }
+  })
+  return best
 }
 
 /** In the page: the whole clip. Frames go to the sink as RGB; the trace comes back. */
-async function film({ scene, start, fps, seconds, epoch, hour, sink, still }) {
+async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm, rehearse }) {
   const s = window.mira, g = s.game, wall = window.__cinemaWall
   s.params.set('camera.mode', 0)
   await s.capture.begin({ epochMs: epoch, seed: 'mira-1015' })
   s.params.set('sun.timeOfDay', hour)
   window.__placeAtStart(s, start)
-  s.camera.snapBehind()
+  if (!palm) s.camera.snapBehind()
   const ext = g.input.external, dt = 1000 / fps, trace = []
   // Hold the scene's speed with the throttle, and the line with the wheel, as a driver would:
   // left alone the Buggy drifts metres off a 60 m run-up on a cross slope, and into a trunk
@@ -148,11 +184,35 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still }) {
     if (Math.abs(short) < 1.5) sum = clamp(sum + short * 0.4 / fps)
     ext.z = clamp(sum + short * 0.5)
   }
+  // The palm: a straight move at one speed, already under way at frame 0, looking at the plant's middle.
+  const V = g.camera.position.constructor
+  let at = -scene.lead
+  const dolly = () => {
+    at += 1 / fps
+    const d = scene.from * palm.scale - scene.speed * at, x = palm.x + palm.fx * d, z = palm.z + palm.fz * d
+    ext.brakes = true
+    s.camera.setCinematicPose(new V(x, s.terrain.heightAt(x, z) + 3, z), new V(palm.x, palm.y + 5.5 * palm.scale, palm.z), scene.fov)
+  }
+  const act = palm ? dolly : drive
   const waitBuilt = async () => {
     const t = wall()
     while (((g.performance.pipelinesFresh ?? 0) > 0 || (s.terrain.preparing?.size ?? 0) > 0 || s.terrain.ready === false) && wall() - t < 10000) await new Promise((ok) => setTimeout(ok, 15))
   }
-  for (let i = 0; i < scene.lead * fps; i++) { drive(); s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
+  if (rehearse) {
+    // No picture kept: is the Buggy at its speed by frame 0, and all the way to the last one?
+    let slowest = Infinity, i = 0
+    const total = (scene.lead + seconds) * fps
+    try {
+      for (; i < total; i++) {
+        drive(); s.capture.step(dt); if (i % 30 === 0) await waitBuilt()
+        const v = s.player.body.linvel(), speed = Math.hypot(v.x, v.y, v.z)
+        if (i >= scene.lead * fps) slowest = Math.min(slowest, speed)
+        if ((i > scene.lead * fps * 0.6 && speed < scene.speed * 0.5) || slowest < scene.speed * 0.85) break
+      }
+    } finally { for (const k of Object.keys(ext)) delete ext[k]; s.capture.end() }
+    return { clean: i >= total, stopped: +(i / fps).toFixed(1), slowest: Number.isFinite(slowest) ? +slowest.toFixed(2) : null }
+  }
+  for (let i = 0; i < scene.lead * fps; i++) { act(); s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
   const socket = new WebSocket(sink); socket.binaryType = 'arraybuffer'
   await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = () => fail(new Error('no sink')) })
   let ack = null; socket.onmessage = () => { const a = ack; ack = null; a?.() }
@@ -162,11 +222,16 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still }) {
   try {
     for (let i = 0; i < seconds * fps; i++) {
       const shoot = !still || i % fps === 0
-      drive()
+      act()
       if (!s.capture.step(dt, { grab: shoot })) throw new Error(`frame ${i} was not drawn`)
       built += g.performance.pipelinesFresh ?? 0
       const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +ext.z.toFixed(3),
         grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
+      if (palm) {
+        const c = g.camera.position, field = s.terrain.tropicFlora.fields?.[0]
+        row.distance = +Math.hypot(c.x - palm.x, c.y - palm.y, c.z - palm.z).toFixed(2)
+        if (field) { row.plantLevel = field.level[palm.index]; row.plantMix = +field.mix[palm.index].toFixed(3) }
+      }
       if (i % 6 === 0) {
         const p = s.player.body.translation(); row.at = [p.x, p.y, p.z].map((n) => +n.toFixed(2))
         row.flora = Object.fromEntries(Object.entries(s.terrain.tropicFlora.getStats()).filter(([, n]) => typeof n === 'number').map(([k, n]) => [k, +n.toFixed(2)]))
@@ -188,8 +253,16 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still }) {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] })
 let failed = 0
+let line = opt('line') !== undefined ? JSON.parse(await readFile(resolve(opt('line')), 'utf8')) : null
+const shots = String(opt('shots', 'grove')).split(','), levels = String(opt('levels', '3')).split(',').map(Number)
+const takes = [
+  ...(shots.includes('grove') && !line ? [{ shot: 'rehearsal', sizeName: 'rehearsal', levels: [0] }] : []),
+  ...(shots.includes('grove') ? String(opt('sizes', 'desktop,phone')).split(',').map((sizeName) => ({ shot: 'grove', sizeName, levels })) : []),
+  ...(shots.includes('palm') ? [{ shot: 'palm', sizeName: 'palm', levels }] : []),
+]
+SIZES.rehearsal = { width: 480, height: 270, ratio: 1, touch: false }
 try {
-  for (const sizeName of String(opt('sizes', 'desktop,phone')).split(',')) {
+  for (const { shot, sizeName, levels } of takes) {
     const size = SIZES[sizeName]
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch, ...(size.touch ? { userAgent: PHONE_AGENT } : {}) })
     await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now()
@@ -197,14 +270,14 @@ try {
       const built = window.__built = [], D = window.GPUDevice?.prototype
       for (const name of ['createRenderPipeline', 'createRenderPipelineAsync']) if (D?.[name]) { const make = D[name]; D[name] = function (d) { built.push(d.label); return make.call(this, d) } }
     })
-    for (const level of String(opt('levels', '3')).split(',').map(Number)) {
-      const clip = `${tag}-grove-${sizeName}-L${level}`, t0 = Date.now()
+    for (const level of levels) {
+      const clip = shot === 'grove' ? `${tag}-grove-${sizeName}-L${level}` : `${tag}-${shot}-L${level}`, t0 = Date.now()
       const w = size.width * size.ratio, h = size.height * size.ratio
       const page = await context.newPage(), errors = []
       page.on('pageerror', (e) => errors.push(e.message))
       page.on('console', (m) => { if (m.type() === 'error' || /validation|device lost/i.test(m.text())) errors.push(m.text().slice(0, 300)) })
       const room = `lod1015-${Date.now().toString(36)}-${sizeName}`
-      await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=archipelago&seed=${SEED}&vehicle=buggy&daydream=0&gfx=${level}&room=${room}`)
+      await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=archipelago&seed=${SEED}&vehicle=buggy&daydream=0&gfx=${level}&room=${room}${opt('query') ? `&${opt('query')}` : ''}`)
       try {
         await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 300000 })
         const held = await page.evaluate(pageHoldLook, { look: {
@@ -218,13 +291,28 @@ try {
         // Stand at the owner's spot first, so the layout around it is the one in play.
         await page.evaluate(({ at }) => window.__placeAtStart(window.mira, at), { at: AT })
         await page.evaluate(settle, { quiet: 10, max: 60000 })
-        const aimed = await page.evaluate(aim, { at: AT, back: SCENE.back + 8, ahead: SCENE.speed * SECONDS + 12 })
-        console.log(`${clip}: aim ${JSON.stringify(aimed)}`)
-        // Two metres clear of every trunk if a line offers it; otherwise the widest there is, and the take's own speed check decides.
-        const line = aimed.best ?? aimed.widest[0]
-        if (opt('heading') === undefined && !line) throw new Error('no open line toward the plants from here')
-        const heading = opt('heading') !== undefined ? Number(opt('heading')) : line.heading
-        const start = { x: AT.x + Math.sin(heading) * SCENE.back, z: AT.z + Math.cos(heading) * SCENE.back, heading }
+        const palm = shot === 'palm' ? await page.evaluate(lonePalm, { near: AT, from: PALM.from }) : null
+        if (shot === 'palm' && !palm) throw new Error('no tree fern stands alone near here')
+        if (palm) console.log(`${clip}: palm ${JSON.stringify(palm)}`)
+        if (shot === 'rehearsal') {
+          const spots = [AT, ...[0, 1, 2, 3, 4, 5].map((k) => ({ x: AT.x + Math.sin(k * Math.PI / 3) * 28, z: AT.z + Math.cos(k * Math.PI / 3) * 28 }))]
+          const lines = (await Promise.all(spots.map((at) => page.evaluate(aim, { at, back: SCENE.back + 8, ahead: SCENE.speed * SECONDS + 12 })))).flat().sort((a, b) => b.plants - a.plants).slice(0, 24)
+          for (const one of lines) {
+            const start = { x: one.x + Math.sin(one.heading) * SCENE.back, z: one.z + Math.cos(one.heading) * SCENE.back, heading: one.heading }
+            const r = await page.evaluate(film, { scene: SCENE, start, fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: 14, rehearse: true })
+            console.log(`rehearsal: ${JSON.stringify({ ...one, ...r })}`)
+            if (r.clean) { line = one; break }
+          }
+          if (!line) throw new Error(`none of ${lines.length} lines could be driven at speed`)
+          await writeFile(join(out, 'line.json'), JSON.stringify(line))
+          await page.close()
+          continue
+        }
+        if (shot === 'grove' && !line) throw new Error('no line was rehearsed')
+        const heading = palm ? Math.atan2(palm.fx, palm.fz) : line.heading
+        const start = palm ? { x: palm.x + palm.fx * (PALM.from * palm.scale + PALM.speed * PALM.lead + 14), z: palm.z + palm.fz * (PALM.from * palm.scale + PALM.speed * PALM.lead + 14), heading }
+          : { x: line.x + Math.sin(heading) * SCENE.back, z: line.z + Math.cos(heading) * SCENE.back, heading }
+        const seconds = palm ? Math.round((PALM.from - PALM.to) * palm.scale / PALM.speed) : SECONDS
         await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
         const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: w * h * 3 + 1024 })
         await new Promise((ok) => wss.once('listening', ok))
@@ -234,16 +322,16 @@ try {
         const ended = new Promise((ok) => ff.once('exit', ok))
         wss.on('connection', (ws) => ws.on('message', (data) => { const next = () => ws.send('ok'); ff.stdin.write(data) ? next() : ff.stdin.once('drain', next) }))
         try {
-          const r = await page.evaluate(film, { scene: SCENE, start, fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: Number(opt('hour', 14)), sink: `ws://127.0.0.1:${wss.address().port}`, still })
+          const r = await page.evaluate(film, { scene: palm ? PALM : SCENE, palm, start, fps: FPS, seconds, epoch: EPOCH, hour: Number(opt('hour', 14)), sink: `ws://127.0.0.1:${wss.address().port}`, still })
           ff.stdin.end(); const code = await ended
           const off = Math.max(...r.trace.filter((x) => x.at).map((x) => Math.abs((x.at[0] - start.x) * -Math.cos(heading) - (x.at[2] - start.z) * -Math.sin(heading))))
-          const report = { clip, code, profile, offLine: +off.toFixed(2), backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
+          const report = { clip, code, profile, ...(palm ? { palm } : { offLine: +off.toFixed(2) }), backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
             at: r.trace[0].at, firstSecond: firstSecond(r.trace), floraFirst: r.trace[0].flora, floraLast: r.trace.filter((x) => x.flora).at(-1).flora, errors: errors.splice(0) }
           console.log(JSON.stringify(report))
           // The filming rule: already under way on frame 0, at the scene's speed, and not slowing.
-          const [slow] = report.firstSecond.speed, last = r.trace.at(-1).speed
-          if (slow < SCENE.speed * 0.9 || last < SCENE.speed * 0.7) { failed++; console.log(`${clip} REFUSED: ${slow} m/s in the first second and ${last} m/s at the end, the scene asks for ${SCENE.speed}`) }
-          await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, aimed, trace: r.trace }))
+          const slowest = Math.min(...r.trace.map((x) => x.speed))
+          if (!palm && slowest < SCENE.speed * 0.8) { failed++; console.log(`${clip} REFUSED: ${slowest} m/s at its slowest, the scene asks for ${SCENE.speed}`) }
+          await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, line, trace: r.trace }))
         } finally { ff.stdin.end(); wss.close() }
       } catch (e) { failed++; console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }
       await page.close()
