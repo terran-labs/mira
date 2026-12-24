@@ -7,8 +7,9 @@
  *
  * Takes: `road` (the band from the nearest road that can see it), `portrait` (nanny and kid),
  * `billy` (side on), `detail` (the nanny at each of her three levels, from one camera), `bound` (a
- * clip of the band crossing its hill), `aside` (a clip of a buggy driving past) and `creep` (a clip of
- * a buggy at walking pace along a granite shelf, through the band that lives on it). Every take is
+ * clip of the band crossing its hill), `aside` (a clip of a buggy driving past), `creep` (a clip of
+ * a buggy at walking pace along a granite shelf, through the band that lives on it) and `weave` (the
+ * same shelf at twice the pace, weaving, then steered at whichever goat is nearest, to see one touched). Every take is
  * found in the band's own plan, and the room's clock starts just before it, so nothing is staged but
  * the buggy. The page's clock advances 1/60 s per drawn frame, so a clip moves as in 60 fps play
  * whatever the headless rate; clips are written as every second frame, for 30 fps.
@@ -20,7 +21,7 @@ import { chromium } from 'playwright-core'
 const [out = '/tmp/mira820-goats', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const SIZES = flag('sizes', 'desktop,phone').split(',')
-const TAKES = flag('takes', 'road,portrait,billy,detail,bound,aside,creep').split(',')
+const TAKES = flag('takes', 'road,portrait,billy,detail,bound,aside,creep,weave').split(',')
 const SEED = Number(flag('seed', 894493)), BAND = Number(flag('band', 0))
 const LEVEL = Number(flag('level', 4)), HOUR = Number(flag('hour', 10))
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
@@ -73,8 +74,8 @@ const install = async ([band, seconds]) => {
   }
   const look = (eye, target, fov) => { window.__afterFrame = () => s.camera.setCinematicPose(eye, target, fov); s.camera.setCinematicPose(eye, target, fov) }
   const t0 = 1_800_000_000
-  /** Walking pace, m/s. */
-  const CREEP = 1.6
+  /** Walking pace, and a careless driver's, m/s. */
+  const CREEP = 1.6, CARELESS = 3
   let start = t0, from = window.__frames
   setDayClock(() => start + (window.__frames - from) / 60)
   /** Start the room's clock so that `t` comes after `lead` seconds of running. */
@@ -141,7 +142,8 @@ const install = async ([band, seconds]) => {
       cue(t, lead); look(eye, all, 50)
       return { t, bounding: best, reach: round(reach), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
     }
-    if (name === 'creep') {
+    if (name === 'creep' || name === 'weave') {
+      const weaving = name === 'weave', pace = weaving ? CARELESS : CREEP
       const shelf = (s.terrain.data.graniteShelves ?? []).find(l => l.x === home.x && l.z === home.z)
       if (!shelf) throw Error(`band ${band} does not live on a shelf`)
       // The shelf's own line, from the way up to it onto the floor.
@@ -177,13 +179,20 @@ const install = async ([band, seconds]) => {
       window.goatDrive = () => {
         const [x, z] = onLine(from), [nx, nz] = onLine(from + 2), dx = (nx - x) / 2, dz = (nz - z) / 2
         s.player.teleport({ x, y: land(x, z) + .8, z }, Math.atan2(-dx, -dz))
-        s.player.body.setLinvel({ x: dx * CREEP, y: 0, z: dz * CREEP }, true)
+        s.player.body.setLinvel({ x: dx * pace, y: 0, z: dz * pace }, true)
         window.__drive = setInterval(() => {
           const p = s.player.body.translation(), q = s.player.body.rotation(), v = s.player.body.linvel()
-          const [tx, tz] = onLine(nearest(p).d + 4), gx = tx - p.x, gz = tz - p.z
-          const fx = -2 * (q.x * q.z + q.y * q.w), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+          const at = nearest(p).d, fx = -2 * (q.x * q.z + q.y * q.w), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+          let [tx, tz] = onLine(at + 4)
+          if (weaving) {
+            const [nx, nz] = onLine(at + 5), swing = 1.5 * Math.sin(at / 12 * 2 * Math.PI), goal = window.goatNow().goats
+              .map(({ at: [x, , z] }) => ({ x: x - p.x, z: z - p.z })).filter(g => g.x * fx + g.z * fz > 0)
+              .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]
+            if (goal && Math.hypot(goal.x, goal.z) < 8) { tx = p.x + goal.x; tz = p.z + goal.z } else [tx, tz] = [tx - (nz - tz) * swing, tz + (nx - tx) * swing]
+          }
+          const gx = tx - p.x, gz = tz - p.z
           s.game.input.external.x = Math.max(-1, Math.min(1, Math.atan2(fx * gz - fz * gx, fx * gx + fz * gz) / .5))
-          s.game.input.external.y = Math.max(-.3, Math.min(.6, .12 + (CREEP - Math.hypot(v.x, v.z)) * .5))
+          s.game.input.external.y = Math.max(-.3, Math.min(.6, .12 + (pace - Math.hypot(v.x, v.z)) * .5))
         }, 16)
       }
       return { t, inTheWay: spots.filter(q => q.gap < 2).length, gaps: spots.map(q => round(q.gap)), length: round(shelf.length), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
@@ -280,7 +289,7 @@ try {
       const entry = { size, name, level: LEVEL, hour: HOUR, world }
       report.push(entry)
       try {
-        const driven = name === 'aside' || name === 'creep', clip = driven || name === 'bound'
+        const driven = name === 'aside' || name === 'creep' || name === 'weave', clip = driven || name === 'bound'
         entry.take = await page.evaluate(([n, lead, phone]) => window.goatTake(n, lead, phone), [name, 3, phone])
         // The camera settles and the goats are about their business before anything is recorded.
         await ticks(page, 30); await veil(page)
@@ -298,9 +307,9 @@ try {
           const dir = `${out}/${size}-${name}`
           await mkdir(dir, { recursive: true })
           // The buggy is set down out of frame and is at speed before the first recorded frame.
-          if (driven) { await page.evaluate(() => window.goatDrive()); await ticks(page, name === 'creep' ? 120 : 66) } else await ticks(page, 90)
+          if (driven) { await page.evaluate(() => window.goatDrive()); await ticks(page, name === 'aside' ? 66 : name === 'creep' ? 120 : 60) } else await ticks(page, 90)
           entry.frames = []
-          const count = (name === 'creep' ? 22 : name === 'aside' ? 9 : SECONDS) * 30
+          const count = (name === 'creep' ? 22 : name === 'weave' ? 14 : name === 'aside' ? 9 : SECONDS) * 30
           for (let f = 0; f < count; f++) {
             await ticks(page, 2)
             entry.frames.push(await shot(page, `${dir}/f${String(f).padStart(3, '0')}.jpg`))
