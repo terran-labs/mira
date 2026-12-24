@@ -179,6 +179,17 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     })
     return d
   })().toVarying('vIceOutletDistance')
+  // Ice under a spring's roof lies in the cave's shade. Lit as open floe it showed through the
+  // mouth as a flat white disc, brighter than the snow outside (#819, Ice 7). `bounds.w` is where
+  // the roof begins along the outlet; zero on every other mesh.
+  const roofShade = Fn(() => {
+    const shade = float(0).toVar()
+    If(bounds.w.greaterThan(0), () => {
+      const along = dot(positionLocal.xz.sub(outlet.xy), outlet.zw)
+      shade.assign(smoothstep(bounds.w.sub(2), bounds.w.add(5), along))
+    })
+    return shade
+  })().toVarying('vIceRoofShade')
   // Pack all three crack scales and near grain into one Fn so saturated primary/secondary cracks
   // short-circuit finer crack scales that cannot win max().
   const cracksAndGrain = Fn(() => {
@@ -272,7 +283,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   })() as THREE.Node<'vec4'>).toVar()
   const cloudy = vec3(0.58, 0.72, 0.83).add(margin.z.mul(0.17))
   const packed = vec3(...SHORE_SNOW).add(margin.z.mul(0.105))
-  material.colorNode = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
+  material.colorNode = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y).mul(float(1).sub(roofShade.mul(0.7)))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
