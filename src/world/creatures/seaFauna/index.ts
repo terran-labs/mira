@@ -47,7 +47,7 @@ import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculp
 import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
-import { swimWhereabouts, type Whereabouts } from '../meet'
+import { MEET_NEAREST, swimWhereabouts, type Whereabouts } from '../meet'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { ReefDwellers } from './dwellers'
 import { DOLPHIN_POD, TURTLES, isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
@@ -63,7 +63,7 @@ export interface SeaFaunaHandle {
   dispose(): void
   /** The lagoon's plan as it stands, for tools, the lab and tests. */
   plan(): TropicSeaPlan
-  /** Where the pod's lead dolphin is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  /** Where the pod's lead dolphin, or the first turtle, is at room time `t`, for a visit that starts beside it (`meet.ts`). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels, and per fish per level. */
   triangles(): { animals: readonly number[]; fish: number[][]; eel: number[] }
@@ -476,11 +476,13 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   const handle: SeaFaunaHandle = {
     update,
     plan: current,
+    // The pod's lead, and the first of the turtles, each on the round it is drawn on.
     whereabouts(animal, t) {
       const p = current()
-      if (animal !== 'dolphin' || !p.dolphins.members.length) return undefined
-      const pose = podPose(p.dolphins, p.sea, 0, t, newSwimPose())
-      return swimWhereabouts(pose)
+      const round = animal === 'dolphin' ? p.dolphins : animal === 'turtle' ? p.turtles[0] : undefined
+      if (!round?.members.length) return undefined
+      // A dolphin is given a big swimmer's room; a turtle is small and slow, and is met from close by.
+      return swimWhereabouts(podPose(round, p.sea, 0, t, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : undefined)
     },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {

@@ -36,6 +36,8 @@ export interface Whereabouts {
    * it: the start is chosen beside that place, and out of the way between here and there.
    */
   later?: { x: number; y: number; z: number }
+  /** What the place is, when it is not simply where the animal stands now: for the console line. */
+  note?: string
 }
 
 /**
@@ -52,6 +54,7 @@ export const MEET = {
   yeti: { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
   'polar-bear': { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
   dolphin: { family: 'tropic-sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
+  turtle: { family: 'tropic-sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
   penguin: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
   seal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
   'arctic-fox': { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
