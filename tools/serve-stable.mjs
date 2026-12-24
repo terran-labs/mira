@@ -47,6 +47,9 @@ export async function serveStable({ dir, port, channel: namedChannel }) {
       if (req.method === 'POST' && pathname === '/e') { req.resume(); res.writeHead(204).end(); return; }
       if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
       if (pathname === '/ws') { res.writeHead(426).end('WebSocket upgrade required'); return; }
+      // Who is serving (tools/cinema.mjs, issue 619): a page can confirm it came from this process and
+      // not from another server that answered the same port on the other loopback address.
+      if (pathname === '/__served') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ pid: process.pid, root })); return; }
       // The lobby polls /presence (server/dev.ts and the Worker answer it). This one process has
       // no cross-room registry, so it says no rooms are reporting: the shape the client reads,
       // instead of a 404 that the smoke's "no page errors" check counts as a failure.
