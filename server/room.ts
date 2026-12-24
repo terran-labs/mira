@@ -3034,7 +3034,7 @@ export class Room {
 
   private kind(): RoomKind { return roomKind(this.name) }
   private moderator(p: Player): Moderator {
-    return { id: p.info.id, host: p.info.id === this.host, ...(p.info.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.info.bot ? { bot: true } : {}) }
+    return { id: p.info.id, host: p.info.id === this.host, ...(p.info.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.info.bot ? { bot: true } : {}), ...(p.info.id === this.builderId() ? { builder: true } : {}) }
   }
   /** May this player moderate anyone here (for the banish list): the rule against a plain stand-in. */
   private mayModerateHere(p: Player): boolean {

@@ -3259,7 +3259,7 @@ export class NetClient implements System {
     const me = this.players.get(this.id), target = this.players.get(targetId)
     if (!this.roomKind || !me || !target) return { ok: false, reason: 'unknown' }
     if (target.bot) return botManagement(this.isHost)
-    const who = (p: PlayerInfo) => ({ id: p.id, host: p.id === this.game.host, ...(p.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.bot ? { bot: true } : {}) })
+    const who = (p: PlayerInfo) => ({ id: p.id, host: p.id === this.game.host, ...(p.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.bot ? { bot: true } : {}), ...(p.id === this.game.builder ? { builder: true } : {}) })
     return canModerate(who(me), who(target), this.roomKind)
   }
   /** Mute for everyone (moderators); the personal "Mute for me" is chat.mute(id). */

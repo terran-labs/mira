@@ -29,6 +29,7 @@ export const WAY_REACH = 300
  * Steepest bank each vehicle drives up, as rise over run, measured on 90 m banks from 8 and 16 m of
  * run-up (24 December 2026). A vehicle with no entry is judged by the weakest climber, so it is
  * offered the control too readily and never too late. 0: it flies, and is never shut in.
+ * The tank is not offered to players (available.ts), and the two older buggies are built as this one.
  */
 const deg = (d: number): number => Math.tan(d * Math.PI / 180)
 const CLIMB: Readonly<Record<string, number>> = { buggy: deg(55), cyber: deg(55), rey: deg(55), omega: deg(50), hovercraft: deg(24), jet: 0 }

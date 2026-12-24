@@ -57,13 +57,14 @@ it('only whoever started the world moves what stands in it, and a refused move c
 
 it('a whole base takes the room of the many pieces it is made of, from the world and from a guest\'s share', () => {
   const host = join('Host'), sam = join('Sam')
-  open(host); settle(host, sam)
-  const base = (x: number, z = 0) => pad(x, z, 'base-star'), bases = (who: Client) => who.copy.pieces(KEY)?.length ?? 0
+  open(host); add(host, pad(0, -900)); settle(host, sam)
+  const base = (x: number, z = 0) => pad(x, z, 'base-star'), bases = (who: Client) => who.copy.pieces(KEY)!.filter(p => p.k === 'base-star').length
   const share = Math.floor(guestLimit('piece', buildGuestShare.value) / BUILD_BASE_WEIGHT)
   for (let i = 0; i < share + 2; i++) { add(sam, base(i * 200, 900)); settle(sam, host) }
   expect(bases(host)).toBe(share)
   expect(sam.copy.allowance('piece').used).toBe(share * BUILD_BASE_WEIGHT)
-  const most = Math.floor(BUILD_LIMITS.piece / BUILD_BASE_WEIGHT)
+  // The pad takes one, so the last base does not fit.
+  const most = Math.floor((BUILD_LIMITS.piece - 1) / BUILD_BASE_WEIGHT)
   for (let i = 0; i < most + 2; i++) { add(host, base(i * 200)); settle(host, sam) }
   for (const who of [host, sam, join('Late')]) expect(bases(who)).toBe(most)
 })
@@ -224,6 +225,9 @@ describe('what a guest may not do', () => {
     const refused = () => sam.peer.of('build-no').at(-1)?.why
     add(sam, pad(205)); settle(host, sam)
     expect(refused()).toBe('near')
+    // Trees may go round a vehicle they were told of, and never up through one they were not.
+    const plant = (v?: number[], k: 0 | 1 = 0) => { const was = sam.copy.scatter(KEY)!, n = sam.peer.of('build-no').length; sam.copy.push('c', KEY, [...was, { k, x: 215, z: 0, r: 30, d: 0.5, s: 7, ...(v ? { v } : {}) }], was); settle(host, sam); return sam.peer.of('build-no').length === n ? 'planted' : refused() }
+    expect([plant(), plant([260, 0]), plant([201, 1]), plant(undefined, 1)]).toEqual(['near', 'near', 'planted', 'planted'])
     // Past the world's edge the piece would stand on ground nobody can reach, though its number is one a build may hold.
     const edge = tileSize(1) / 2
     add(sam, pad(edge + 40)); settle(host, sam)

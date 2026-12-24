@@ -10,14 +10,20 @@
  * that can fail is no way out.
  */
 import * as THREE from 'three/webgpu'
+import { defineParam } from '../../shared/params'
 import type { RAPIER } from '../core/physics'
 
-/** Clearance over the ground it crosses, m. */
-const CLEAR = 5
-/** The most it speeds up or slows down, m/s². */
-const PUSH = 24
-/** Seconds a rise, and a crossing, are paced to take, and the speeds that pacing stays between, m/s. */
-const PACE = 2.2
+// Read once, at the press.
+export const liftClearance = defineParam<number>({
+  id: 'lift.clearance', label: 'Lift me out: height over the ground it crosses (m)', group: 'Build', scope: 'client', default: 5, min: 2, max: 20, step: 0.5,
+})
+export const liftPace = defineParam<number>({
+  id: 'lift.pace', label: 'Lift me out: time to rise, and to cross (s)', group: 'Build', scope: 'client', default: 2.2, min: 1, max: 8, step: 0.1,
+})
+export const liftPush = defineParam<number>({
+  id: 'lift.push', label: 'Lift me out: how hard it speeds up and slows down (m/s²)', group: 'Build', scope: 'client', default: 24, min: 8, max: 60, step: 1,
+})
+/** The speeds that pacing stays between, m/s. */
 const SLOWEST = 5
 const FASTEST = 45
 /** Speed it touches down at, m/s. */
@@ -27,9 +33,7 @@ const STALLED = 1.5
 
 export type LiftStep = 'lifting' | 'down' | 'blocked'
 
-const speedFor = (metres: number): number => Math.max(SLOWEST, Math.min(FASTEST, metres / PACE))
-/** The speed from which a stop within `metres` is still gentle. */
-const braking = (metres: number): number => Math.sqrt(Math.max(0, metres) * PUSH)
+const speedFor = (metres: number, pace: number): number => Math.max(SLOWEST, Math.min(FASTEST, metres / pace))
 
 const impulse = { x: 0, y: 0, z: 0 }
 const spin = { x: 0, y: 0, z: 0 }
@@ -41,6 +45,8 @@ export class LiftOut {
   private readonly over: number
   private readonly rise: number
   private readonly cross: number
+  private readonly clearance = liftClearance.value
+  private readonly push = liftPush.value
   private nearest = Infinity
   private stalled = 0
 
@@ -54,13 +60,16 @@ export class LiftOut {
     const dx = to.x - from.x, dz = to.z - from.z, far = Math.hypot(dx, dz)
     let high = Math.max(from.y - rest, ground(to.x, to.z))
     for (let d = 0; d < far; d += 2) high = Math.max(high, ground(from.x + dx * d / far, from.z + dz * d / far))
-    this.over = high + rest + CLEAR
-    this.rise = speedFor(this.over - from.y)
-    this.cross = speedFor(far)
+    this.over = high + rest + this.clearance
+    this.rise = speedFor(this.over - from.y, liftPace.value)
+    this.cross = speedFor(far, liftPace.value)
   }
 
   /** The world's seam was crossed: everything moved by a whole tile. */
   shift(dx: number, dz: number): void { this.to.x += dx; this.to.z += dz }
+
+  /** The speed from which a stop within `metres` is still gentle. */
+  private braking(metres: number): number { return Math.sqrt(Math.max(0, metres) * this.push) }
 
   /** One physics step: push the body the way it should be going. `gravity` is the pull on it, m/s² down. */
   step(body: RAPIER.RigidBody, mass: number, gravity: number, dt: number): LiftStep {
@@ -76,12 +85,12 @@ export class LiftOut {
     else if ((this.stalled += dt) > STALLED) return 'blocked'
 
     // Across only as fast as the height allows: nothing until it is nearly over the bank.
-    const clear = landing ? 1 : Math.max(0, Math.min(1, (p.y - this.over + CLEAR) / (CLEAR * 0.6)))
-    const along = Math.min(this.cross * clear, braking(far))
+    const clear = landing ? 1 : Math.max(0, Math.min(1, (p.y - this.over + this.clearance) / (this.clearance * 0.6)))
+    const along = Math.min(this.cross * clear, this.braking(far))
     const vx = far > 0.01 ? dx / far * along : 0, vz = far > 0.01 ? dz / far * along : 0
     const climb = this.over - p.y
-    const vy = landing ? -Math.min(this.rise, braking(p.y - floor - 0.25) * 0.7 + TOUCH) : Math.sign(climb) * Math.min(this.rise, braking(Math.abs(climb)))
-    const most = PUSH * dt
+    const vy = landing ? -Math.min(this.rise, this.braking(p.y - floor - 0.25) * 0.7 + TOUCH) : Math.sign(climb) * Math.min(this.rise, this.braking(Math.abs(climb)))
+    const most = this.push * dt
     impulse.x = mass * Math.max(-most, Math.min(most, vx - v.x))
     impulse.y = mass * (Math.max(-most, Math.min(most, vy - v.y)) + gravity * dt)
     impulse.z = mass * Math.max(-most, Math.min(most, vz - v.z))

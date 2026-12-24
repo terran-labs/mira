@@ -34,9 +34,9 @@ it('sets a floor clear of every hummock under it, wherever in it that is', () =>
   // Grass came up through the middle of a landing pad: the ground was read at its centre and round one ring only.
   for (const radius of [14, 26, 47]) for (let d = 0; d < radius * 0.95; d += 1.5) for (const turn of [0.2, 1.7, 4.1]) {
     const hx = Math.cos(turn) * d, hz = Math.sin(turn) * d
-    const hummock: Ground = (x, z) => 30 + Math.max(0, 1.6 * (1 - Math.hypot(x - hx, z - hz) / 7))
+    const hummock: Ground = (x, z) => 30 + 0.8 * (1 + Math.cos(Math.PI * Math.min(1, Math.hypot(x - hx, z - hz) / 7)))
     // The paving is a quarter of a metre above where a piece is set.
-    expect(seatHeight(0, 0, radius, false, hummock) + 0.25, `${radius} m, hummock ${d} m out`).toBeGreaterThan(30 + 1.6 * 0.75)
+    expect(seatHeight(0, 0, radius, false, hummock) + 0.25, `${radius} m, hummock ${d} m out`).toBeGreaterThanOrEqual(31.6)
   }
   expect(seatHeight(0, 0, 14, false, x => 30 + x * 0.1)).toBeCloseTo(31.33, 1)
 })

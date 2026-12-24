@@ -52,7 +52,8 @@ export function seatHeight(x: number, z: number, radius: number, whole: boolean,
     heights.sort((a, b) => a - b)
     return heights[Math.floor(heights.length * 0.7)]
   }
-  const reach = radius * 0.95, gap = Math.max(2.5, reach / 7), rings = Math.ceil(reach / gap)
+  // Closer together than the ground's own samples (4 m), so no hummock stands between two of them.
+  const reach = radius * 0.95, gap = 2.5, rings = Math.ceil(reach / gap)
   let top = surface(x, z)
   for (let ring = 1; ring <= rings; ring++) {
     const d = (reach * ring) / rings, round = Math.ceil((d * Math.PI * 2) / gap)

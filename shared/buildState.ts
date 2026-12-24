@@ -327,6 +327,11 @@ export const BUILD_REACH: Readonly<Record<string, number>> = {
 export const BUILD_SPAN_HALF = 4.8
 const ROAD_HALF = 8
 
+/** A vehicle this near where a stamp of trees says it stood is the one it means, m: trees keep 7 m off that place (scatter.ts VEHICLE_REACH). */
+const NAMED = 5
+/** How far past the brush its outermost tree still reaches a vehicle, m. */
+const TRUNK = 3
+
 interface Disc { x: number; z: number; r: number }
 /** The ground an item covers, as discs: one, or a row of them along a ramp or a road. */
 function discsOf(half: BuildHalf, item: unknown): Disc[] {
@@ -381,12 +386,20 @@ export interface GuestRules {
  *  - A piece keeps clear of other people's vehicles. Shaped ground only has to leave the ground they
  *    are on alone: a hill beside a parked vehicle moves nobody.
  *  - Nobody reshapes, floods or paves the ground under what somebody else built.
+ *  - Painted trees keep off the vehicles their stamp names, so everybody's under the brush must be named.
  */
 export function guestRefusal(half: BuildHalf, item: unknown, rules: GuestRules): 'size' | 'near' | 'owner' | null {
   if (half === 's' || half === 'c') if ((item as WireStamp)[3] > rules.brush) return 'size'
   // Everything build mode makes is inside the world's tile (a ramp by its first end).
   if (rules.size > 0 && discsOf(half, item).slice(0, 1).some(d => Math.max(Math.abs(d.x), Math.abs(d.z)) > rules.size / 2 + 0.1)) return 'size'
-  if (half === 'c') return null
+  if (half === 'c') {
+    const [kind, , , , , , ...named] = item as WireScatter
+    const clearOf = (v: { x: number; z: number }) => {
+      for (let i = 0; i + 1 < named.length; i += 2) if (Math.hypot(wrapDelta(named[i], v.x, rules.size), wrapDelta(named[i + 1], v.z, rules.size)) < NAMED) return true
+      return false
+    }
+    return kind === 0 && rules.vehicles.some(v => buildDistance(half, item, v.x, v.z, rules.size) < TRUNK && !clearOf(v)) ? 'near' : null
+  }
   const clear = half === 'p' ? rules.clearance : 0
   if (rules.vehicles.some(v => buildDistance(half, item, v.x, v.z, rules.size) < clear)) return 'near'
   if (half !== 'p' && rules.others.some(p => buildGap(half, item, 'p', p, rules.size) < 0)) return 'owner'

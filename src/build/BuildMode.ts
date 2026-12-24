@@ -1011,7 +1011,7 @@ export class BuildMode {
   private brushRule(x: number, z: number): string | null {
     if (this.brush.path === 'road') return this.guestRule('r', [x, z, x, z], !this.paths.drawing)
     if (this.brush.path) return this.guestRule('r', [x, z])
-    if ('scatter' in this.brush) return this.guestRule('c', scatterStamp(this.brush.scatter, x, z, this.brushWidth, 0, [], this.size))
+    if ('scatter' in this.brush) return this.guestRule('c', scatterStamp(this.brush.scatter, x, z, this.brushWidth, 0, this.drivers(), this.size))
     return this.guestRule('s', { t: this.brush.kind, x, z, r: this.brushWidth, a: 0 })
   }
 
