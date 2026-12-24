@@ -493,6 +493,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   and arrival effects. Later poses submit only the vehicles on that target. Pinning the
   level still permits this post change. Manual level changes use the settings veil
   (`src/core/Game.ts`, issue #408, 7 December 2026).
+- A manual level change requests everything the new level needs (the view, the reduced picture
+  Auto's first step selects, the vehicles and gear) and then waits for the compiler once. It is
+  given up at 45 seconds, or, while pipelines are still finishing, after 25 seconds in which none
+  has finished and at 90 seconds at the latest. A step Auto takes in play never raises a cover
+  (`src/core/Game.ts`, `src/ui/glassCoverGate.ts`, issue #929, 24 December 2026).
 - Covered entry allows 15 seconds without progress. It prepares nearby player and bot
   vehicles and their equipment first, followed by the current world and its arrival effects.
   Distant vehicle models and alternate quality settings follow. The budget after nearby

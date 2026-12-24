@@ -152,7 +152,7 @@ describe('core precompile, retire, LobbyWarm, deviceLoss, and Game lifecycle', (
     expect(() => vi.advanceTimersByTime(LOSS_CONFIRM_MS + 50)).not.toThrow()
   })
 
-  it('Game.prepareManualQuality stops after batch.ready() when aborted instead of running warmClimbLooks post-abort', async () => {
+  it('Game.prepareManualQuality requests every look before its one wait, and draws nothing when aborted during it', async () => {
     const game = Object.create(Game.prototype) as Game
     const g = game as unknown as Record<string, unknown>
     g.scene = new THREE.Scene()
@@ -198,16 +198,20 @@ describe('core precompile, retire, LobbyWarm, deviceLoss, and Game lifecycle', (
       const prep = game.prepareManualQuality(() => {}, controller.signal, p => phases.push(p))
       await readyCalled
       expect(batch.ready).toHaveBeenCalledTimes(1)
+      // The first and slowest wait already covers the vehicles: a second one would add its own time.
+      expect(warmClimbLooks).toHaveBeenCalledTimes(1)
+      const requested = batch.run.mock.calls.length
 
       // Abort while waiting on batch.ready().
       controller.abort()
       await prep
       const phasesAtAbort = phases.length
 
-      // Now let batch.ready() resolve: warmClimbLooks and further progress callbacks must NOT run.
+      // Now let batch.ready() resolve: no draw and no further progress callback may run.
       resolveReady()
       for (let i = 0; i < 12; i++) await Promise.resolve()
-      expect(warmClimbLooks).not.toHaveBeenCalled()
+      expect(batch.run.mock.calls.length).toBe(requested)
+      expect(batch.ready).toHaveBeenCalledTimes(1)
       expect(phases.length).toBe(phasesAtAbort)
     } finally {
       globalThis.requestAnimationFrame = origRaf

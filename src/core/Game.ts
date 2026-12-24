@@ -298,6 +298,12 @@ const INV_FIXED_DT = 1 / FIXED_DT
  * WebGL 2 at Ultra on a loaded machine has been measured needing more than 15 s.
  */
 export const MANUAL_PREPARE_SOFT_MS = 15_000, MANUAL_PREPARE_HARD_MS = 45_000
+/**
+ * A preparation still finishing pipelines at the hard bound is slow, not stuck: a hot Pixel 11 Pro
+ * was put back at Medium after 47 s with every pipeline of Cinematic built, and a second pick then
+ * took 3 s (#929). It goes on until nothing has finished for this long, or to the last bound.
+ */
+export const MANUAL_PREPARE_STALL_MS = 25_000, MANUAL_PREPARE_LAST_MS = 90_000
 
 // ES modules are all fetched before any of them runs, and this one runs once three, Rapier
 // and their dependencies have run. On the unbundled dev server the gap from navigation
@@ -1771,6 +1777,8 @@ export class Game {
   get isApplyingQuality(): boolean { return this.applyingQuality || this.settlingQuality }
   /** Manual quality changes given up at MANUAL_PREPARE_HARD_MS (evidence and tests). */
   manualQualityFallbacks = 0
+  /** When the manual preparation under way last finished a pipeline (performance.now()). */
+  private manualProgressAt = 0
 
   private manualVehicleLevels = new WeakMap<object, number>()
   private incompleteEntryLevel?: QualityLevel
@@ -1823,6 +1831,8 @@ export class Game {
     let applied = false
     // The level this change replaces, for falling back to if the new one cannot be prepared.
     const previous = this.quality.governor.level
+    const started = performance.now()
+    this.manualProgressAt = started
     this.holdPresentedWorldSize()
     this.applyingQuality = true
     try {
@@ -1845,13 +1855,19 @@ export class Game {
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
       // stopping the warm there lowered the veil with looks unbuilt, to compile in view. The veil
       // stays until the preparation (and the pipelines its batch already requested) has finished,
-      // up to MANUAL_PREPARE_HARD_MS; past that the level is not kept, and the previous one returns.
+      // up to MANUAL_PREPARE_HARD_MS; past that the level is not kept, and the previous one returns,
+      // unless pipelines are still finishing (MANUAL_PREPARE_STALL_MS).
       const work = Promise.race([prepare(), cancelled])
       let result = await withDeadline(work, MANUAL_PREPARE_SOFT_MS)
       if (!result.ok && result.reason === 'timeout' && !signal.aborted) {
         console.warn('Manual graphics preparation passed', MANUAL_PREPARE_SOFT_MS, 'ms; still preparing')
         progress('Preparing graphics')
         result = await withDeadline(work, MANUAL_PREPARE_HARD_MS - MANUAL_PREPARE_SOFT_MS)
+        while (!result.ok && result.reason === 'timeout' && !signal.aborted) {
+          const left = Math.min(this.manualProgressAt + MANUAL_PREPARE_STALL_MS, started + MANUAL_PREPARE_LAST_MS) - performance.now()
+          if (left <= 0) break
+          result = await withDeadline(work, left)
+        }
       }
       if (!result.ok && !signal.aborted) {
         console.warn('Manual graphics preparation', result.reason, onShadingTimeout ? '- vehicle shading' : applied ? '- returning to the previous level' : '')
@@ -1921,13 +1937,12 @@ export class Game {
     progress('Preparing visible surfaces')
     await frame()
     signal.throwIfAborted()
-    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
-    if (batch) {
-      batch.run(true, submit)
-      progress('Compiling graphics pipelines')
-      await batch.ready()
-      signal.throwIfAborted()
-    }
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene, () => { this.manualProgressAt = performance.now() })
+    // Where the backend has a batch, everything the level needs is requested first and waited for
+    // once, below. One wait after each part left the compiler idle behind the slowest shader: on a
+    // Pixel 11 Pro the terrain alone held the first wait for about 10 s while the reduced picture
+    // and the vehicles, another 20 s of waits, had not been asked for yet (#929).
+    if (batch) batch.run(true, submit)
     // A player enabling Liquid mid-drive missed entry's covered preset sweep.
     // Reserve the lower eligible presets before any automatic quality change can reveal them.
     const chain = this.postChain
@@ -1941,7 +1956,6 @@ export class Game {
         signal.throwIfAborted()
         await chain.warmCovered({ yieldFrame: async () => { await frame(); signal.throwIfAborted() },
           draw: () => { if (batch) batch.run(true, submit); else submit() } }, shed)
-        if (batch) { await batch.ready(); signal.throwIfAborted() }
       }
     }
     if (prepareGlass && chain?.warmCovered) {
@@ -1953,7 +1967,6 @@ export class Game {
             draw: () => { if (batch) batch.run(true, submit); else submit() } }, target)
         }
       }
-      if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
     // Every look of every bot kind and every parked player vehicle at the new level. This draws
     // only what is on screen now: a look no bot shows at this moment (another detail level, another
@@ -1962,11 +1975,12 @@ export class Game {
     // shading tier) when it first appears, in play.
     // Through the covered batch where the backend has one: each look's pipelines are requested
     // and compile in parallel (WebGPU, or WebGL with parallel shader compile), every pose in one
-    // frame, then one wait for them all. One look a frame where it has not.
+    // frame, and join the one wait below. One look a frame where it has not.
     for (const system of this.systems) {
       if (!system.warmClimbLooks) continue
       signal.throwIfAborted()
       progress('Preparing vehicles')
+      await frame()
       // Only the bot reserve owns drawReliefFleet. Stage its full manual sweep and
       // confirm each pose with a fresh set for the selected shading tier.
       if (shadingOnly && batch && system.drawReliefFleet) {
@@ -1987,10 +2001,13 @@ export class Game {
         draw: () => { if (batch) batch.run(true, submit); else submit() },
         yieldFrame: async () => { if (!batch) await frame(); signal.throwIfAborted() },
       })
-      signal.throwIfAborted()
-      if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
     signal.throwIfAborted()
+    if (batch) {
+      progress('Compiling graphics pipelines')
+      await batch.ready()
+      signal.throwIfAborted()
+    }
     progress('Drawing the new level')
     await frame()
     signal.throwIfAborted()

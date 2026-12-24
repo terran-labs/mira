@@ -7,7 +7,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import type { PublicRoomRow } from '../../shared/publicRooms'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { QualityController, vehicleShading } from '../../src/core/quality'
-import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
+import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_LAST_MS, MANUAL_PREPARE_SOFT_MS, MANUAL_PREPARE_STALL_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { worldName } from '../../src/world/worldName'
@@ -766,6 +766,27 @@ it('keeps the veil past the soft deadline until a slow preparation finishes, bui
   expect(setLevel).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(1000)
   expect(late()).toBe(0)
+})
+
+it.each(['finishes', 'stalls', 'never ends'])('gives a slow phone still finishing pipelines more time than the hard bound (%s)', async outcome => {
+  const { game, setLevel, change, release } = slowManualChange()
+  const compile = async (ms: number) => {
+    for (let spent = 0; spent < ms; spent += 5000) {
+      await vi.advanceTimersByTimeAsync(5000)
+      game.manualProgressAt = performance.now()
+    }
+  }
+  await compile(MANUAL_PREPARE_HARD_MS)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(game.applyingQuality).toBe(true)
+  if (outcome === 'finishes') release()
+  else if (outcome === 'stalls') await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_STALL_MS)
+  else await compile(MANUAL_PREPARE_LAST_MS - MANUAL_PREPARE_HARD_MS)
+  await vi.advanceTimersByTimeAsync(10)
+  await change
+  expect(game.manualQualityFallbacks).toBe(outcome === 'finishes' ? 0 : 1)
+  expect(setLevel).toHaveBeenCalledTimes(outcome === 'finishes' ? 0 : 1)
+  release()
 })
 
 it('returns to the previous level at the hard bound, building nothing after', async () => {
