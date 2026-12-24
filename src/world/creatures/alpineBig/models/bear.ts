@@ -37,11 +37,10 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     [poll.x + x * size, poll.y + y * size, 0, h * size, w * size]
   // The rump stands above the blades. The cub's deeper flank rounds into its cheek.
   body.loft([
-    [-.674,.675,0,.068,.079],[-.619,.66,0,.211,.195],[-.516,.655,0,.308,.258],
-    [-.398,.667,0,.346,.288],[-.287,.657,0,.342,.29],[-.158,.633,0,.325,.283],
-    [-.043,.616,0,cub ? .34 : .314,cub ? .301 : .267],[.082,.626,0,.304,.246],
-    [.196,.646,0,.316,.241],[.295,.657,0,.322,.249],[.387,.66,0,.298,.23],
-    [.461,.678,0,.246,.201],[.52,.698,0,.197,.172],
+    [-.674,.675,0,.068,.079],[-.656,.666,0,.143,.136],[-.619,.66,0,.211,.195],
+    [-.564,.652,0,.272,.232],[-.506,.655,0,.311,.262],[-.445,.661,0,.335,.28],
+    [-.37,.667,0,.346,.288],[-.249,.651,0,.336,.287],[-.06,.619,0,cub ? .34 : .314,cub ? .301 : .267],
+    [.105,.628,0,.304,.245],[.269,.657,0,.322,.249],[.407,.665,0,.29,.223],[.52,.698,0,.197,.172],
     face(-.064,-.045,.176,.157),face(.002,-.009,.155,.15),face(.055,.001,.139,.139),
     face(.106,-.007,.114,.116),face(.139,-.017,.088,.099),
     face(end*.68,-.034,.066,.084),face(end*.84,-.037,.061,.078),
@@ -54,7 +53,7 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     const throat = smooth(p.x,.31,.457) * (1 - smooth(Math.abs(p.x - .503 + .42 * Math.abs(p.z)), .015, .084)) * smooth(-h, .42, .99)
     const bridge = smooth(x, .093 + .044 * h, .185 + .039 * h)
     return mix(mix(mask, cinnamon, .43 * throat), mix(umber,cinnamon,.67 - .31 * h), bridge)
-  }, {rings:14, nearRings:22, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
+  }, {rings:14, nearRings:20, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
   const blink = lids(ctx, body, b, eyes, fur)
   hide.legs.forEach(({ socket, skin, elbow, wrist, pad: sole }, i) => {
     const { footX:x, footZ:z, fore } = bearLegs[i]
@@ -62,20 +61,27 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       [lerp(x, elbow.x, shift), y, z, h, w]
     const bulge = fore ? 1 : 1.055
     const broad = cub ? 1.09 : 1
+    const heel = fore ? .014 : .067
+    // The hock runs behind the ankle and the hind pad carries weight
+    // through a long heel. The toes still reach the same prints.
+    const foot = (y: number, shift: number, length: number, width: number) =>
+      [x+shift-heel*.5,y,z,length+heel*.5,width*broad]
     body.over(skin).limb(socket, [
-      row(.54,elbow.y-.041,.123*bulge,.108),row(.51,elbow.y-.073,.112*bulge,.102),
-      row(.39,lerp(elbow.y,wrist.y,.54),.098,.091),row(.18,wrist.y+.032,.089,.082),
-      row(.04,wrist.y,.081,.078),row(0,.166,.081,.078),row(0,.123,.085,.084),
-      [x+.017,.094,z,.105,.092*broad],[x+.027,.078,z,.115,.097*broad],
-      [x+.034,.062,z,.123,.099*broad],[x+.037,.048,z,.127,.099*broad],
-      [x+.038,.033,z,.128,.098*broad],[x+.04,.016,z,.122,.091*broad],[x+.041,.004,z,.103,.077*broad],
+      row(.54,elbow.y-.041,.123*bulge,.108),
+      row(.41,lerp(elbow.y,wrist.y,.51),.098,.091),
+      [x-.91*heel,wrist.y+.019,z,.091,.083],
+      [x-heel,wrist.y-.027,z,.081,.079],[x-.79*heel,.144,z,.083,.08],
+      foot(.106,.011,.099,.09),foot(.083,.026,.114,.096),
+      foot(.062,.034,.123,.099),foot(.048,.037,.127,.099),
+      foot(.033,.038,.128,.098),foot(.021,.04,.119,.092),
+      foot(.013,.041,.104,.081),foot(.01,.039,.083,.065),
     ], (p,h,f) => {
       const digit = Math.acos(h) * (10 / Math.PI)
       const front = (1 - smooth(digit,4,5)) * (1 - smooth(p.y,.038,.098))
       if (front) {
         const valley = .5 - .5*Math.cos(Math.PI*digit)
         p.y -= .004*valley*front*smooth(p.y,.014,.044)
-        const rounding = .021*(1-smooth(p.y,.004,.033)) + .031*smooth(p.y,.026,.088)
+        const rounding = .056*(1-smooth(p.y,.01,.034)) + .031*smooth(p.y,.026,.088)
         const arc = .169 - .0017*digit*digit - .006*valley - rounding
         p.x = lerp(p.x,x+arc,front)
         p.z = lerp(p.z,z+Math.sign(f)*.016*digit*broad,front)
@@ -84,14 +90,19 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       return mix(pad,guard,smooth(p.y,.006,.027))
     }, {rings:11, nearRings:20, steps:1, fixedUp:[1,0,0]})
     body.over(fixed(root, sole))
+    const palm = x + .013 - heel*.51
+    body.loft([[palm,.025,z,.087+heel*.5,.076],[palm,.008,z,.083+heel*.5,.069],
+      [palm,0,z,.064+heel*.46,.056]],pad,{rings:8,steps:1,fixedUp:[1,0,0],near:'only'})
     for (let toe = -2; toe <= 2; toe++) {
       const tip = x + .168 - .007 * toe * toe, lateral = z + toe * .032 * broad
+      body.loft([[tip-.078,.014,lateral,.009,.013],[tip-.05,.011,lateral,.011,.016],
+        [tip-.024,.017,lateral,.006,.009]],pad,{rings:5,steps:1,near:'only'})
       body.loft([[tip-.022,.043,lateral,.006],[tip+.008,.034,lateral,.005],[tip+.022,.015,lateral,.001]],
         pad, {rings:5,steps:1,near:'only'})
     }
   })
   finishCoat(ctx, body, {
-    hairs:[2570,480,0,0], length:.055, root:1.115, tip:1.25,
+    hairs:[2144,416,0,0], length:.055, root:1.115, tip:1.25,
     thick(p,n) {
       if (p.x > poll.x + .065 && p.y > poll.y - .038) return 0
       return smooth(p.y,.019,.049) * (.19 + .67 * (1 - Math.abs(n.z)) + 2.16 * (1 - smooth(p.y,.062,.153)))
@@ -99,14 +110,20 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     lie(p,n,random,along,hair) {
       const foot = 1 - smooth(p.y,.063,.208), face = smooth(p.x,poll.x-.084,poll.x+.134)
       const sleeve = 1 - smooth(p.y,.29,.56)
-      const wave = Math.sin(23*p.y + 33*p.x + 2*Math.sin(26*p.z))
-      along.set(-.96 + .69*sleeve + 1.14*foot + .22*wave, -.92 - .43*sleeve,
-        .24*Math.sin(27*p.z+1.6*wave) + .11*(random()-.5)).projectOnPlane(n).normalize()
-      const long = smooth(-n.y,.21,.94) + sleeve*smooth(-n.x,.15,.89)
-      hair.spread = .68
-      hair.lift = (.74 + .14*long)*(1-.43*foot)
-      const length = (.044+.023*long) * (1-.79*face) * (.69+.64*random())
-      return lerp(.016,length,1-foot)
+      const shoulder = (1-smooth(Math.abs(p.x-.31),.045,.22))*smooth(p.y,.38,.72)
+      const belly = smooth(-n.y,.24,.91)
+      const long = Math.max(belly,shoulder,.47*sleeve*smooth(-n.x,.15,.89))
+      // Nearby strands converge towards the same locks. Keep the flat
+      // hair over the spine short and spend the length below the shoulder.
+      const curl = Math.sin(28*p.y + 17*p.x + 3*Math.sin(19*p.z))
+      const part = Math.sin(61*p.z + 14*p.x + 1.6*curl)
+      const wave = Math.sin(58*p.y - 31*p.x + 1.5*part)
+      along.set(-1.12 + .74*sleeve + 1.27*foot + .16*curl,
+        -.58-.64*sleeve-.45*shoulder-.31*wave,-.35*part+.103*curl).projectOnPlane(n).normalize()
+      hair.spread = .82
+      hair.lift = (.51+.33*long)*(1-.46*foot)
+      const length = (.038+.031*long) * (1-.79*face) * (1+.24*curl+.19*wave+.12*(random()-.5))
+      return lerp(.015,length,1-foot)
     },
   })
   return blink
@@ -195,13 +212,9 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         let weight = 1-support[i]
         if (tuck) {
           weight = tuck
-          // On its flank a cub reaches past the shoulder and rump.
-          // Once on its back it tucks the legs and turns its pads up.
-          const stretch = Math.sin(roll)
-          const sweep = fore ? .144+.218*stretch : -.103-.23*stretch
-          target.set(hipX+sweep,-.47,z*1.38).applyAxisAngle(axis,roll)
-          target.y = Math.max(.15,target.y+.367)
-          turn.set(roll,.17*side*stretch,fore ? -.42 : .39,'XYZ')
+          target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
+          target.y = Math.max(.116,target.y + .358)
+          turn.set(roll,0,fore ? -.53 : .43,'XYZ')
           pole.z = side*.42
         } else if (fore) {
           target.set(.177,.898,z*1.23)
