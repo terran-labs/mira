@@ -15,7 +15,17 @@ export interface TouchDevice {
   coarse: boolean
   /** Some pointer is a mouse or trackpad: (any-pointer: fine). */
   fine: boolean
+  /** The page can capture a cursor. */
+  captures: boolean
 }
+
+/**
+ * Whether the screen is laid out for thumbs, as on a phone, or as a desktop. Asked once, at the start,
+ * so nothing already on screen moves when the player changes hands: only the thumb buttons come and go.
+ * A desktop opens and closes its panels by the cursor's capture, so a tablet that has none keeps the
+ * touch layout and its Controls button, whatever is plugged into it.
+ */
+export const thumbLayout = ({ available, coarse, fine, captures }: TouchDevice): boolean => available && (coarse || !fine || !captures)
 
 export function watchTouchInUse(target: EventTarget, device: TouchDevice, typing: () => boolean, change: (inUse: boolean) => void, signal: AbortSignal): boolean {
   let inUse = device.available && (device.coarse || !device.fine)

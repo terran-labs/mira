@@ -4,7 +4,7 @@ import type { GearControls, GearRack } from '../gear/Gear'
 import { params } from '../../shared/params'
 import { CAMERA_MODE, normalizeCameraMode } from '../core/cameraModes'
 import './touch-stick.css'
-import { watchTouchInUse } from './touchInUse'
+import { thumbLayout, watchTouchInUse } from './touchInUse'
 import { persistHandedness, touchCameraGestures, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
 import { CameraGestures } from './cameraGestures'
 import { AimTouches, TagStick, type TagMode, type Zone } from './tagStick'
@@ -195,15 +195,20 @@ export class TouchControls {
   private using = false
   /** The player is on the touchscreen now, not on a mouse or keys beside it (touchInUse.ts, #972). */
   get inUse(): boolean { return this.using }
+  /** The screen is laid out for thumbs. Decided at the start; it never follows `inUse`. */
+  readonly layout: boolean
 
   constructor(private readonly input: Input, parent: HTMLElement = document.body) {
     this.element.className = 'touch-controls'
     this.element.setAttribute('aria-label', 'Touch driving controls')
     this.element.hidden = true
+    const device = {
+      available: this.available, coarse: matchMedia('(pointer: coarse)').matches, fine: matchMedia('(any-pointer: fine)').matches,
+      captures: typeof this.element.requestPointerLock === 'function',
+    }
+    this.layout = thumbLayout(device)
     if (!this.available) return
-    this.using = watchTouchInUse(window, {
-      available: true, coarse: matchMedia('(pointer: coarse)').matches, fine: matchMedia('(any-pointer: fine)').matches,
-    }, () => input.typing, inUse => { this.using = inUse; this.enabled = this.active }, this.abort.signal)
+    this.setUsing(watchTouchInUse(window, device, () => input.typing, inUse => { this.setUsing(inUse); this.enabled = this.active }, this.abort.signal))
     // Every thumb button is the shared glass button (liquid-glass, shell.css), round; this file
     // and touch-stick.css set only its size, place and states.
     this.element.innerHTML = `<div class="touch-stick touch-float" aria-hidden="true"><span class="touch-knob"></span></div><div class="touch-stick-hint" hidden><span class="touch-stick-ghost"><span></span></span><span class="touch-stick-label">Drag on the left to drive</span></div><div class="touch-actions"><button type="button" class="liquid-glass glass-round" data-action="throttleUp" hidden>THR +</button><button type="button" class="liquid-glass glass-round" data-action="throttleDown" hidden>THR −</button><button type="button" class="liquid-glass glass-round" data-action="special" aria-pressed="false">WINGS</button><button type="button" class="liquid-glass glass-round" data-action="brakes">BRAKE</button><button type="button" class="liquid-glass glass-round" data-action="flip" aria-label="Flip upright" hidden>FLIP</button><button type="button" class="liquid-glass glass-round" data-action="zorb" aria-pressed="false">ZORB</button><button type="button" class="liquid-glass glass-round" data-action="letOut" hidden>LET OUT</button><button type="button" class="liquid-glass glass-round" data-action="letGo" hidden>LET GO</button><button type="button" class="liquid-glass glass-round touch-fire" data-action="fire">TAG</button></div><div class="touch-cancel" aria-hidden="true"><span>Cancel</span></div>`
@@ -688,6 +693,8 @@ export class TouchControls {
       if (hideSpecial) this.buttonReleasers?.get(special)?.()
     }
   }
+  /** The page carries it too: a finger driving on a desktop layout still needs the readouts (exploration.css). */
+  private setUsing(inUse: boolean): void { this.using = inUse; document.documentElement.toggleAttribute('data-touch-in-use', inUse) }
   set enabled(value: boolean) {
     this.active = value; this.element.hidden = !value || !this.using
     if (!value || !this.using) this.reset()
@@ -803,6 +810,7 @@ export class TouchControls {
     this.fadeTimer = 0
     delete document.documentElement.dataset.touchAim
     setTouchAiming(false)
+    this.setUsing(false)
     this.abort.abort()
     this.element.remove()
   }

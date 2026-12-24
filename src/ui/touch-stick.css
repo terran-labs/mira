@@ -38,6 +38,10 @@
    tablets: the hint steps aside while the card is up and comes back when it goes. */
 body:has(.mira-shell.is-playing .spawn-help:not([hidden])) .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; transition: opacity .3s ease-out, visibility 0s linear .3s; }
 .touch-controls .touch-stick-hint[hidden] { display: none; }
+/* A laptop's desktop layout keeps its larger minimap in the lower left (exploration.css) when a finger
+   takes over: the hint, and a left-handed player's thumb grid, stand above it. */
+.mira-shell:not(.has-touch) ~ .touch-controls { --map-top: calc(var(--edge-bottom) + 210px * .885); }
+.mira-shell:not(.has-touch) ~ .touch-controls[data-hand="left"] .touch-actions { bottom: calc(var(--map-top) + 12px); }
 .touch-controls .touch-stick-ghost {
   position: relative; width: 84px; height: 84px; border-radius: 50%;
   border: 1px dashed color-mix(in srgb, var(--s3-accent) 35%, transparent);
@@ -271,7 +275,7 @@ html[data-touch-aim="on"] .mira-shell.has-touch .focus-hud svg [data-reticle] { 
    the screen"). It stands on the thumb grid, one gap above TAG and WINGS and as wide as the two
    (the --thumb-* geometry above), a glass pill with its chevrons and the word Panels. While the
    panels show it fades out as they grow from it; the stack's own Close panels, at its foot,
-   brings play back (phone-panels.css). Touch is .has-touch (TouchControls.available), with no
+   brings play back (phone-panels.css). Touch is .has-touch (TouchControls.layout), with no
    size query, so no touch screen shows the rotated edge tab (exploration.css). A desktop
    without touch has no Panels control at all: its panels follow the cursor lock.
    Every rule starts with `html` to outrank the edge tab's and the themes' rules.

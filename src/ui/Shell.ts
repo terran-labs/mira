@@ -693,7 +693,7 @@ export class Shell implements System {
       leave: () => this.playerPanel.leave(),
       openId: () => this.playerPanel?.openId ?? null,
     })
-    this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
+    this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.layout)
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
     this.touch.tag = {
@@ -712,7 +712,9 @@ export class Shell implements System {
     // The gear drum at the centre-left edge, in both cursor states: the gear in hand, its
     // neighbours, and the controls that apply right now. On touch it adds buttons for the
     // gear's extra actions (the Grapple's Let out and Let go).
-    this.gearSelector = new GearSelector(this.element, () => this.gearSource(), { touch: this.touch.available, onSelect: () => this.audio.cue('click') })
+    this.gearSelector = new GearSelector(this.element, () => this.gearSource(), {
+      touch: this.touch.layout, thumbs: this.touch.available ? () => this.touch.inUse : undefined, onSelect: () => this.audio.cue('click'),
+    })
     // Under the drum, the driven vehicle's accessories (Zorb, wings, jet mode...), each with its
     // key and its state (src/vehicles/accessories.ts). Part of the left column, hud-column.css.
     this.accessories = new AccessoryControls(this.element, game.input, () => this.audio.cue('click'), this.abort.signal)
@@ -751,11 +753,11 @@ export class Shell implements System {
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
-      oneOpen: () => this.touch.available || this.mqCompact.matches,
+      oneOpen: () => this.touch.layout || this.mqCompact.matches,
       // Single-panel view applies to touch screens and compact desktop windows; phone motion/close X stay touch-only.
       closePanels: () => this.returnToDriving(),
-      singlePanel: () => this.touch.available || this.mqCompact.matches,
-      phonePanels: () => this.touch.available,
+      singlePanel: () => this.touch.layout || this.mqCompact.matches,
+      phonePanels: () => this.touch.layout,
       rememberOpen: 'mira.sidebar.open',
       // Under the Control tips switch: bring every tip back, for a player who wants them again.
       groupActions: group => {
@@ -766,7 +768,7 @@ export class Shell implements System {
         row.append(again); return row
       },
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
-      startOpen: this.touch.available || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
+      startOpen: this.touch.layout || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
       startClosed: true,
     })
     // The owner's rule, 15 November 2026: "Panels being open or closed should be a simple
@@ -1056,7 +1058,8 @@ export class Shell implements System {
     let outside: { id: number; x: number; y: number; at: number } | null = null
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
-    const panelsUp = () => this.touch.available && this.playing && this.inspector.open
+    // On a laptop's desktop layout a finger does the same; its mouse captures the cursor there instead (#972).
+    const panelsUp = () => (this.touch.layout || this.touch.inUse) && this.playing && this.inspector.open
     const beside = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return false
@@ -2780,6 +2783,8 @@ export class Shell implements System {
   private lastFocusLocked = false
   private syncPanels(): boolean {
     const wanted = this.panelsWanted
+    // A finger that takes over from the mouse finds the panels as the mouse left them (#972).
+    if (this.capturesCursor) this.touchPanels = wanted
     if (this.inspector.open !== wanted) {
       this.inspector.hideTooltip(); this.inspector.open = wanted
       if (!wanted) this.playerPanel?.close(false)
@@ -5449,7 +5454,7 @@ export class Shell implements System {
     }
     // Touch: the contextual help's slot under the drum, and under the controls card when that
     // stands in the same corner (an upright phone with control tips on), so the two never cross.
-    if (this.touch.available) {
+    if (this.touch.layout) {
       let top = vars['--gear-bottom'] ?? 84
       const card = visible(this.element.querySelector('.spawn-help')!), left = document.documentElement.dataset.touchHand === 'left'
       if (card && (left ? card.right > innerWidth - 240 : card.left < 240) && card.top < top + 120 && card.bottom > top - 10) top = card.bottom
@@ -5708,7 +5713,7 @@ export class Shell implements System {
    * column. The row fades while the cursor is captured; the help's Zorb prompt says it then.
    */
   private zorbControl(): HTMLElement | null {
-    return this.touch.available ? this.touch.element.querySelector<HTMLElement>('[data-action="zorb"]') : this.accessories.element.querySelector<HTMLElement>('.acc-row[data-id="zorb"]')
+    return this.touch.inUse ? this.touch.element.querySelector<HTMLElement>('[data-action="zorb"]') : this.accessories.element.querySelector<HTMLElement>('.acc-row[data-id="zorb"]')
   }
   private zorbCue: { on: boolean; el: HTMLElement | null } = { on: false, el: null }
   /**

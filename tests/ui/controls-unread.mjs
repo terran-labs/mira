@@ -8,13 +8,14 @@ const base = serverUrl('controls-unread')
 const capture = process.env.MIRA_CONTROLS_CAPTURE_DIR
 if (capture) await mkdir(capture, { recursive: true })
 
-// Desktop-sized touch hardware exposes Controls while still accepting mouse and keyboard.
+// A tablet the size of a desktop exposes Controls while still accepting mouse and keyboard. (A touchscreen
+// laptop, whose main pointer is its mouse, has the desktop layout and no such button: touch-laptop.mjs.)
 for (const mode of ['desktop', 'phone']) {
   const phone = mode === 'phone'
   const browser = await (phone ? webkit.launch() : chromium.launch({ channel: 'chrome' }))
   try {
     const context = await browser.newContext(phone ? devices['iPhone 14'] : {
-      viewport: { width: 1440, height: 1000 }, hasTouch: true,
+      viewport: { width: 1440, height: 1000 }, hasTouch: true, isMobile: true,
     })
     const page = await context.newPage()
     await page.goto(`${base}?autoplay=1&room=controls-unread-${mode}`, { timeout: 45000 })
