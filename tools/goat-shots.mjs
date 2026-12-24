@@ -92,6 +92,8 @@ const install = async ([band, seconds]) => {
           const near = goats.map(({ at }) => ({ at, off: Math.hypot(at[0] - buggy.at[0], at[2] - buggy.at[2]) })).sort((a, b) => a.off - b.off)[0]
           to.set(near.at[0], near.at[1] + .5, near.at[2])
         }
+        // Until the band's bodies are here they stand wherever they were last.
+        if (Math.hypot(to.x - target.x, to.z - target.z) > 15) to.copy(target)
         aim.lerp(to, one ? .06 : .03)
       }
       s.camera.setCinematicPose(eye, aim, fov)
@@ -333,7 +335,7 @@ try {
           const dir = `${out}/${size}-${name}`
           await mkdir(dir, { recursive: true })
           // The buggy is set down out of frame and is at speed before the first recorded frame.
-          if (driven) { await page.evaluate(() => window.goatDrive()); await ticks(page, name === 'aside' ? 66 : name === 'creep' ? 120 : 60) } else await ticks(page, 90)
+          if (driven) { await page.evaluate(() => window.goatDrive()); await ticks(page, name === 'aside' ? 66 : name === 'creep' ? 120 : name === 'touch' ? 210 : 60) } else await ticks(page, 90)
           entry.frames = []
           const count = (name === 'creep' ? 22 : name === 'weave' ? 14 : name === 'touch' ? 9 : name === 'aside' ? 9 : SECONDS) * 30
           for (let f = 0; f < count; f++) {
