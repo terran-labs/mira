@@ -64,7 +64,7 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { caveAccessAt, caveOwnRockAt, caveThresholdAt, daylightAt } from '../sky/terminatorNodes'
-import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette, springRunColour, springRunsAt, springThaw } from './caves/mouthBlend'
+import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette, setSpringMarks, springMarksAt, springThaw } from './caves/mouthBlend'
 import { caveMinimumRadiance, doorwayInside, ownRockGlow, setTerrainSkyHeight, sunOnPool } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
@@ -2984,8 +2984,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const withCaveMouthRoughness = (roughness: GroundNode): GroundNode =>
     mix(float(roughness), float(0.92), max(caveMouth.x, caveMouth.y).mul(caveMouthNatural()))
   const wrapPrePassOutputs = () => {
-    material.colorNode = skipInNormalsPrePass(withCaveMouthColour(material.colorNode), vec3(0.5))
-    material.roughnessNode = skipInNormalsPrePass(withCaveMouthRoughness(material.roughnessNode), float(1))
+    // What a spring has left on the walls of its mouth (#819) goes over the finished rock of every world:
+    // Alpine's granite has by now covered whatever the mouth's own blend put there.
+    const marked = springMarksAt(withCaveMouthColour(material.colorNode), p, caveThreshold, caveOwnRock,
+      smoothstep(0.3, 0.7, float(1).sub(vec3(surfaceNormal).y)).mul(caveMouthNatural())).toVar()
+    material.colorNode = skipInNormalsPrePass(marked.xyz, vec3(0.5))
+    material.roughnessNode = skipInNormalsPrePass(mix(withCaveMouthRoughness(material.roughnessNode), float(0.2), marked.w), float(1))
     material.emissiveNode = skipInNormalsPrePass(material.emissiveNode, vec3(0))
   }
   material.colorNode = buildColour()
@@ -3790,11 +3794,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.colorNode = mix(vec3(material.colorNode as GroundNode), rock.colour, amount)
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
-        // What a spring has left on the walls of its mouth (#819). Laid over the granite, which has just
-        // covered whatever the mouth's own blend put there.
-        const runs = springRunsAt(p, caveThreshold, caveOwnRock, smoothstep(0.3, 0.7, float(1).sub(vec3(surfaceNormal).y)).mul(caveMouthNatural())).toVar()
-        material.colorNode = springRunColour(vec3(material.colorNode as GroundNode).toVar(), runs)
-        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(0.2), runs.w.mul(0.85))
       }
       applyBank()
       surfaces.set(key, snapshot())
@@ -3963,6 +3962,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const c = nextGlacial ? paletteFor(groundLook) : original
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
       setMouthPalette(pal.rockDark.value, pal.rockLight.value, pal.darkRockA.value, pal.darkRockB.value)
+      setSpringMarks(currentLook)
       if (nextGlacial) {
         pal.shore.value.setHex(original.shore)
         pal.roadDark.value.setHex(original.roadDark)

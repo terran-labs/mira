@@ -19,6 +19,7 @@ import {
 } from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
+import { BROW_FERN, buildSpringGarden, SPRING_ROOTS, type SpringPlant } from './springGarden'
 import { buildTropicFloraLayout, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
 import {
   createTropicAtlasTexture,
@@ -28,11 +29,18 @@ import {
 } from './tropicMaterial'
 import { grow, species } from './tropicSpecies'
 
-type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
+type Site = TropicFloraLayout['canopy' | 'lagoon'][number] | SpringPlant
 type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
 const CELL = 32
+/** The plants of a spring's mouth (#819) are drawn this far, metres, and shrink away over the last part of it. */
+const SPRING_FAR = 260, SPRING_FADE = 70
+/** Most of any one of them drawn at once: a mouth has about fifty. */
+const SPRING_MOST = 260
+/** The land's material or the lagoon's, by species. */
+const materialOf = (kind: number) => (kind === 2 || kind === 3 ? 1 : 0)
+const UP = new THREE.Vector3(0, 1, 0)
 const empty = (): TropicFloraLayout => ({ canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 })
 const counts = () => ({
   activeHeroTrees: 0,
@@ -55,6 +63,7 @@ export class TropicFlora implements System {
   private batches: Batch[][] = []
   private warmMeshes: THREE.InstancedMesh[] = []
   private layout = empty()
+  private garden: SpringPlant[] = []
   private layoutPending = false
   private candidates: Candidate[] = []
   private cells = new Map<number, Candidate[]>()
@@ -179,6 +188,7 @@ export class TropicFlora implements System {
     this.materials = []
     this.batches = []
     this.layout = empty()
+    this.garden = []
     this.candidates = []
     this.cells.clear()
     this.visible = []
@@ -199,8 +209,8 @@ export class TropicFlora implements System {
         // The cheapest mesh costs 290 triangles. Even a single-species vista cannot
         // fill more slots than the frame budget allows.
         const cost = geometry.index!.count / 3
-        const capacity = Math.min(lod === 0 ? 16 : Infinity, Math.floor(this.budget() / cost))
-        const mesh = new THREE.InstancedMesh(geometry, this.materials[kind >> 1], capacity)
+        const capacity = Math.min(kind >= SPRING_ROOTS ? SPRING_MOST : lod === 0 ? 16 : Infinity, Math.floor(this.budget() / cost))
+        const mesh = new THREE.InstancedMesh(geometry, this.materials[materialOf(kind)], capacity)
         mesh.name = name + ' ' + tier
         mesh.frustumCulled = false
         mesh.receiveShadow = true
@@ -228,8 +238,11 @@ export class TropicFlora implements System {
     const half = size * 0.5
     this.cellsPerSide = Math.max(1, Math.round(size / CELL))
     this.cells.clear()
-    this.candidates = [...this.layout.canopy, ...this.layout.lagoon].map((site) => {
+    this.garden = buildSpringGarden(this.ground.data)
+    this.candidates = [...this.layout.canopy, ...this.garden, ...this.layout.lagoon].map((site) => {
       const item: Candidate = { site, position: new THREE.Vector3(), distance: 0, tilt: new THREE.Quaternion() }
+      // A fern on a ledge leans out with the rock, two thirds of the way.
+      if (site.variant === BROW_FERN && 'lean' in site) item.tilt.setFromUnitVectors(UP, this.scale.set(site.lean.x, site.lean.y + 0.5, site.lean.z).normalize())
       const key = this.cellKey(Math.floor((site.x + half) / CELL), Math.floor((site.z + half) / CELL))
       let bucket = this.cells.get(key)
       if (!bucket) this.cells.set(key, (bucket = []))
@@ -258,7 +271,7 @@ export class TropicFlora implements System {
             radius: 0.85 * site.scale,
             height: 6.2 * site.scale,
           })
-        } else if (sunscrollShape) {
+        } else if (sunscrollShape && site.kind === 'sunscroll') {
           springs.push({
             x: site.x,
             y: site.y,
@@ -335,6 +348,7 @@ export class TropicFlora implements System {
       active: !!this.atlas,
       canopyPlanted: this.layout.canopy.length,
       lagoonPlanted: this.layout.lagoon.length,
+      springPlanted: this.garden.length,
       coveCount: this.layout.coveCount,
       openCorridorShare: this.layout.openCorridorShare,
       atlasBytes: this.atlas?.bytes ?? 0,
@@ -390,7 +404,7 @@ export class TropicFlora implements System {
       if (!this.mobile) specs.push([0, true])
       for (const [kind, castShadow] of specs) {
         const geo = this.batches[kind][2].mesh.geometry
-        const mesh = new THREE.InstancedMesh(geo, this.materials[kind >> 1], 1)
+        const mesh = new THREE.InstancedMesh(geo, this.materials[materialOf(kind)], 1)
         mesh.name = kind < 2 ? 'Tropic canopy warm-up' : 'Tropic lagoon warm-up'
         mesh.visible = false
         mesh.frustumCulled = false
@@ -456,6 +470,7 @@ export class TropicFlora implements System {
     this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth)
     const treeFar = Math.min(this.drawDistance, (mobile ? 340 : 720) * detail)
     const waterFar = Math.min(this.drawDistance, (mobile ? 135 : 230) * detail)
+    const springFar = Math.min(this.drawDistance, SPRING_FAR * detail)
     const u = TROPIC_UNIFORMS
     u.eye.value.copy(camera.position)
     u.near.value = treeFar * 0.85
@@ -474,14 +489,16 @@ export class TropicFlora implements System {
         const land = 'y' in site
         const dx = wrapDelta(eye.x, site.x, size),
           dz = wrapDelta(eye.z, site.z, size)
-        const reach = land ? treeFar : waterFar
+        const small = site.variant >= SPRING_ROOTS
+        const reach = small ? springFar : land ? treeFar : waterFar
         if (dx * dx + dz * dz > reach * reach) continue
         position.set(eye.x + dx, land ? site.y : water, eye.z + dz)
         const d2 = position.distanceToSquared(eye)
         if (d2 > reach * reach) continue
         this.sphere.center.copy(position)
-        this.sphere.center.y += (land ? 6 : 0.5) * site.scale
-        this.sphere.radius = (land ? 12 : 2) * site.scale
+        const tall = 'tall' in site ? site.tall : 1
+        this.sphere.center.y += (small ? (site.variant === BROW_FERN ? 0.4 : -2 * tall) : land ? 6 : 0.5) * site.scale
+        this.sphere.radius = (small ? 3 + 2.2 * tall : land ? 12 : 2) * site.scale
         if (!this.frustum.intersectsSphere(this.sphere)) continue
         if (!land && water !== this.layoutSea && !hasLagoonDepth(this.ground, water, site.x, site.z, site.radius))
           continue
@@ -524,11 +541,15 @@ export class TropicFlora implements System {
       const tiers = this.batches[site.variant]
       reserve -= tiers[2].cost
       const available = this.budget() - total - reserve
-      const hero = distance < (land ? 39 : 24) * detail && heroes < (mobile ? 3 : 16)
-      const mid = distance < (land ? 108 : 68) * detail
+      // A spring's plants have their own steps, and take no tree's place among the nearest.
+      const small = site.variant >= SPRING_ROOTS
+      const hero = small ? !mobile && distance < 26 * detail : distance < (land ? 39 : 24) * detail && heroes < (mobile ? 3 : 16)
+      const mid = distance < (small ? 70 : land ? 108 : 68) * detail
       const lod = hero && tiers[0].cost <= available ? 0 : mid && tiers[1].cost <= available ? 1 : 2
-      if (!lod) heroes++
+      if (!lod && !small) heroes++
       const { mesh, cost } = tiers[lod]
+      if (small && mesh.count >= mesh.instanceMatrix.count) continue
+      const size = site.scale * (small ? 1 - THREE.MathUtils.smoothstep(distance, springFar - SPRING_FADE * detail, springFar) : 1)
       const slot = mesh.count++
       composeTiltedMatrix(
         this.matrix,
@@ -536,9 +557,9 @@ export class TropicFlora implements System {
         position.y,
         position.z,
         site.yaw,
-        site.scale,
-        site.scale,
-        site.scale,
+        size,
+        size * ('tall' in site ? site.tall : 1),
+        size,
         tilt,
       )
       mesh.setMatrixAt(slot, this.matrix)
@@ -549,7 +570,7 @@ export class TropicFlora implements System {
     for (const [kind, tiers] of this.batches.entries())
       for (const [lod, { mesh }] of tiers.entries()) {
         mesh.visible = mesh.count > 0
-        mesh.castShadow = !mobile && shadowQuality.value > 0 && kind < 2 && lod < 2
+        mesh.castShadow = !mobile && shadowQuality.value > 0 && materialOf(kind) === 0 && lod < 2
         if (!mesh.visible) continue
         draws++
         for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {

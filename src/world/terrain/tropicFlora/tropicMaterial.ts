@@ -162,7 +162,8 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   material.positionNode = Fn((_: unknown[], builder: any) => {
     const p = positionLocal.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
-    const hWeight = smoothstep(0.5, 6.2, positionGeometry.y)
+    // Up a trunk, or down a root that hangs from a spring's brow (#819).
+    const hWeight = smoothstep(0.5, 6.2, positionGeometry.y.abs())
     const frondReach = smoothstep(0.25, 3.6, positionGeometry.xz.length())
     const sway = hWeight.mul(mix(float(0.16), float(0.28).add(frondReach.mul(0.85)), leaf))
     const phase = wp.x.mul(0.23).add(wp.z.mul(0.19)).add(wp.y.mul(0.32))

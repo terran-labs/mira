@@ -65,7 +65,7 @@ function expectFiniteGeometry(g: THREE.BufferGeometry): void {
 }
 
 describe('Tropic procedural vegetation (#802)', () => {
-  it('keeps all four species finite and drawable within every tier budget', () => {
+  it('keeps every species finite and drawable within every tier budget', () => {
     species.forEach((name, kind) => {
       let previous = Infinity
       ;[14000, 3500, 550].forEach((limit, lod) => {

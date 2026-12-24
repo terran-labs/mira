@@ -142,7 +142,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
 
     expect(isGlacialWorld(data)).toBe(true)
     const placed = planGlacialFlora(sampler)
-    for (const kind of species) expect(placed.some((p) => p.kind === kind)).toBe(true)
+    // What hangs at a spring's mouth is placed by the cave (springIce.ts), not by this plan.
+    for (const kind of species.filter((k) => k !== 'icicles' && k !== 'icefall')) expect(placed.some((p) => p.kind === kind)).toBe(true)
     expect(GLACIAL_PAD_CLEAR).toBeGreaterThanOrEqual(38)
     const seaDatum = SEA_LEVEL
     const size = data.size

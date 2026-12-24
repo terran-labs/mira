@@ -63,7 +63,7 @@ class Surface {
   }
 }
 
-export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
+export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus', 'Spring Roots', 'Spring Vine', 'Brow Fern'] as const
 export function grow(kind: number, lod: number, seed = 802 + kind) {
   const s = new Surface(),
     rng = random(seed)
@@ -77,8 +77,10 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     width: number,
     color: number,
     tile: number,
+    across = q(6, 4, 2),
+    along = tile ? q(4, 2, 1) : q(13, 7, 4),
   ) {
-    s.patch(q(6, 4, 2), tile ? q(4, 2, 1) : q(13, 7, 4), tile, (u, t) => {
+    s.patch(across, along, tile, (u, t) => {
       const x = u * 2 - 1
       const p = o
         .clone()
@@ -258,6 +260,51 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         0.62,
         3,
       )
+    }
+  }
+  // What hangs over a spring's mouth and crowds its ledges (#819, springGarden.ts). The origin is where it
+  // holds on to the rock; roots and vines start a little way into it and hang about 4.1 m.
+  const fall = (i: number, r: number, length: number, sway: number): Path => (t) =>
+    radial(i * 2.4, r * (0.4 + 0.6 * Math.min(1, t * 5)), 0.5 - (length + 0.5) * t)
+      .add(radial(i * 1.7 + 3.4 * t, sway * t * (1 + 0.5 * sin(5 * t + i)), 0))
+  if (kind === 4) {
+    const n = q(15, 9, 5)
+    for (let i = 0; i < n; i++) {
+      const stout = i % 4 === 0, length = stout ? 3.5 + 0.6 * rng() : 1.3 + 2.8 * rng(), girth = stout ? 0.085 : 0.035 + 0.02 * rng()
+      const path = fall(i, 0.12 + 0.62 * rng(), length, 0.24)
+      s.tube(q(6, 4, 3), q(13, 6, 3), path, (t) => 0.007 + girth * (1 - t) ** 0.7 * (1 + 0.16 * sin(19 * t + i)), stout ? 0xb48c60 : 0x9c7c52)
+      // It splits toward the water, as roots do.
+      for (let k = 0; k < q(stout ? 4 : 2, stout ? 2 : 0, 0); k++) {
+        const from = 0.45 + 0.4 * rng(), o = path(from), l = (0.4 + 0.9 * rng()) * (1 - from) * 2.2, a = rng() * tau
+        s.tube(3, q(6, 3, 0), (t) => o.clone().add(radial(a, 0.24 * Math.sqrt(t), -l * t)), (t) => 0.004 + 0.02 * (1 - t), 0xc2a06e)
+      }
+    }
+  }
+  if (kind === 5) {
+    for (let i = 0; i < q(5, 4, 2); i++) {
+      const length = 2.1 + 2 * rng(), path = fall(i, 0.1 + 0.55 * rng(), length, 0.34)
+      s.tube(q(4, 3, 3), q(11, 6, 3), path, (t) => 0.02 - 0.014 * t, 0x55622e)
+      const leaves = q(Math.round(length * 4.4), Math.round(length * 2.6), 4)
+      for (let k = 0; k < leaves; k++) {
+        const t = (k + 0.7 * rng()) / leaves
+        spray(path(t), k * 2.4 + i, (0.62 + 0.36 * rng()) * q(1, 1.25, 2) * (1 - 0.35 * t), 0.12, 0.72, 0.25 * q(1, 1.25, 2),
+          [0x28683a, 0x3f7f33, 0x6a9a36][k % 3], 1, 2, q(3, 2, 1))
+      }
+    }
+  }
+  if (kind === 6) {
+    const n = q(21, 14, 8), root = new V(0, 0.05, 0)
+    for (let i = 0; i < n; i++) {
+      const t = i / n
+      spray(root, i * 2.4, 2.25 - 1.15 * t + 0.4 * rng(), 0.9 + 2.3 * t, 1.75 + 0.5 * rng(), 0.42 - 0.12 * t,
+        [0x1c6a3f, 0x2f8240, 0x5a9c38, 0x8fb53c][Math.floor(4 * t)], 0, q(4, 2, 2), q(8, 5, 3))
+    }
+    for (let j = 0; j < q(3, 1, 0); j++) {
+      const path = (t: number) => {
+        const b = Math.max(0, t - 0.55) * tau * 2.6, r = 0.16 * Math.exp(-b * 0.2)
+        return radial(j * 2.2 + 0.6, Math.min(t, 0.55) * 0.4 + 0.16 - r * cos(b), Math.min(t, 0.55) * (1.5 - 0.3 * j) + r * sin(b))
+      }
+      s.tube(q(5, 4, 3), q(26, 12, 6), path, (t) => 0.026 - 0.016 * t, 0xd6b23c, 0.1, 3)
     }
   }
   return s.geometry()

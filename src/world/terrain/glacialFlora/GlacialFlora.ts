@@ -20,6 +20,7 @@ import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas
 import { createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
+import { planSpringIce } from './springIce'
 
 const CELL = 32
 const STRIDE = 8
@@ -47,6 +48,8 @@ export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDi
     shadows: shadowLevel > 0,
   }
 }
+/** The kinds that hang from a spring's brow (#819), from this one on: near ones take no plant's place. */
+const SPRING_ICE = species.indexOf('icicles')
 export class GlacialFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
@@ -262,10 +265,15 @@ export class GlacialFlora implements System {
     }
   }
 
+  /** The plants, and what has frozen over the springs' mouths (#819), which nothing drives into. */
+  private plan(): PlacedGlacialPlant[] {
+    return [...planGlacialFlora(this.sampler), ...planSpringIce(this.sampler)]
+  }
+
   private plant(prebuiltPlaced?: PlacedGlacialPlant[], prebuiltVariants?: BuiltGlacialVariant[]): void {
     this.pending = false
     const data = this.sampler.data
-    this.placed = prebuiltPlaced ?? planGlacialFlora(this.sampler)
+    this.placed = prebuiltPlaced ?? this.plan()
     if (!this.placed.length) {
       this.clearInstances(true)
       return
@@ -323,7 +331,10 @@ export class GlacialFlora implements System {
           softBend: 0.75,
           tilt,
         })
-      } else {
+      } else if (p.kind === 'icefall') {
+        // A curtain that reaches the floor stands in the way like the rock it hangs from.
+        trunks.push({ x: p.x, y: p.y - p.height, z: p.z, radius: 0.55 * p.girth, height: p.height })
+      } else if (p.kind === 'chimes') {
         springs.push({
           x: p.x,
           y: p.y,
@@ -365,8 +376,8 @@ export class GlacialFlora implements System {
     variants.forEach((v, i) => {
       const n = counts[i]
       this.batches.push([
-        make(v.hero, Math.min(n, max.heroCount), v.kind + ' hero', true),
-        make(v.mid, Math.min(n, max.midCount), v.kind + ' mid', true),
+        make(v.hero, i >= SPRING_ICE ? n : Math.min(n, max.heroCount), v.kind + ' hero', true),
+        make(v.mid, i >= SPRING_ICE ? n : Math.min(n, max.midCount), v.kind + ' mid', true),
         make(v.far, n, v.kind + ' far', false),
       ])
     })
@@ -403,7 +414,7 @@ export class GlacialFlora implements System {
       await yieldFrame('Glacial flora')
       if (rev !== this.revision || this.disposed || this.stats.active) return
     }
-    const placed = planGlacialFlora(this.sampler)
+    const placed = this.plan()
     await yieldFrame('Glacial flora')
     if (rev !== this.revision || this.disposed || this.stats.active) return
     if (!placed.length) {
@@ -544,7 +555,8 @@ export class GlacialFlora implements System {
     for (const i of order) {
       const o = i * STRIDE,
         dist = this.dist[i]
-      const tier =
+      const hung = d[o + 7] >= SPRING_ICE
+      const tier = hung ? (!mobile && dist <= 18 ? 0 : dist <= view.midReach * 0.7 ? 1 : 2) :
         dist <= view.heroReach && stats.hero < view.heroCount
           ? 0
           : dist <= view.midReach && stats.mid < view.midCount
@@ -554,8 +566,8 @@ export class GlacialFlora implements System {
       const triangles = mesh.geometry.index!.count / 3
       if (stats.triangles + triangles > view.triangleBudget) break
       stats.triangles += triangles
-      if (tier === 0) stats.hero++
-      else if (tier === 1) stats.mid++
+      if (tier === 0) stats.hero += hung ? 0 : 1
+      else if (tier === 1) stats.mid += hung ? 0 : 1
       else stats.far++
       const slot = mesh.count++,
         t = d[o + 6]

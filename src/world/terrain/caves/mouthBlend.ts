@@ -131,44 +131,87 @@ export const springThaw = (threshold: N, own: N, mid: N, fine: N): N =>
   smoothstep(-10.5, -5.5, threshold.add(mid.mul(2.2)).add(fine.mul(0.9))).mul(mouthFieldNear(threshold)).mul(own)
 
 /**
- * What the water has left on the walls of an Alpine spring (#819, the owner: every cave its own place). It
- * seeps out over the brow and runs down the granite for years: a dark film where it still runs, a thin rust
- * beside it where the iron comes out, pale lime where it dries. Threads of water a hand's width across hang
- * straight down in groups, and thin out upward and to each side, by noise at world points, so no two mouths
- * are marked alike. Returns (dark film, rust, lime, wet), 0 to 1. Only on steep rock of the hill's `own`,
- * near the door.
+ * What a spring's water has left on the walls round it (#819, the owner: every cave its own place), one
+ * palette a world. Three marks: the `film` where water still runs, the `streak` beside it, and the `dry`
+ * crust where it stops. A colour multiplies the rock's own brightness, so its grain and cracks stay in it.
  */
-export const springRunsAt = (p: N, threshold: N, own: N, steep: N): N => Fn(() => {
-  const out = vec4(0).toVar()
-  const t = float(threshold).toVar(), on = float(float(own).mul(steep)).toVar()
+export interface SpringMarks {
+  film: readonly [r: number, g: number, b: number, amount: number]
+  streak: readonly [r: number, g: number, b: number, amount: number]
+  dry: readonly [r: number, g: number, b: number, amount: number]
+  /** How much more of the wall runs with water than on Alpine, how strongly broken its stone is close up, and how glossy the film is. */
+  spread: number
+  grit: number
+  gloss: number
+}
+/** By the world's look. A world without one (the Moon) keeps bare rock. */
+export const SPRING_MARKS: Readonly<Record<number, SpringMarks>> = {
+  // Fire: black glassy film, sulphur beside it, white silica.
+  0: { film: [0.42, 0.36, 0.33, 0.6], streak: [1.9, 1.5, 0.34, 0.6], dry: [1.1, 1.06, 0.98, 0.45], spread: 0, grit: 0.3, gloss: 0.85 },
+  // Desert: dark varnish and salt.
+  1: { film: [0.42, 0.33, 0.27, 0.72], streak: [0.78, 0.5, 0.34, 0.5], dry: [1.16, 1.12, 1.04, 0.62], spread: 0, grit: 0.35, gloss: 0.7 },
+  // Alpine: a dark film, thin rust where the iron comes out, pale lime.
+  2: { film: [0.4, 0.39, 0.34, 0.72], streak: [1.28, 0.8, 0.48, 0.62], dry: [1.02, 0.99, 0.92, 0.5], spread: 0, grit: 0, gloss: 0.85 },
+  // Tropic: black-green algae wherever it is wet, bright moss beside it, grey lichen.
+  3: { film: [0.24, 0.34, 0.16, 0.84], streak: [0.52, 0.86, 0.18, 0.86], dry: [0.92, 0.97, 0.84, 0.4], spread: 0.2, grit: 0.55, gloss: 0.8 },
+  // Ice: the water froze as it ran. Clear blue ice, then rime.
+  4: { film: [0.46, 0.8, 1.1, 0.82], streak: [0.8, 1.05, 1.24, 0.6], dry: [1.1, 1.14, 1.2, 0.7], spread: 0.24, grit: 0.2, gloss: 1 },
+  // Obsidian: teal copper on black.
+  5: { film: [0.4, 0.4, 0.48, 0.7], streak: [0.4, 1.3, 1.1, 0.55], dry: [0.86, 1.0, 1.04, 0.35], spread: 0, grit: 0.25, gloss: 1 },
+  // Badlands: desert varnish over red beds, and gypsum.
+  6: { film: [0.36, 0.26, 0.24, 0.76], streak: [1.3, 0.62, 0.36, 0.5], dry: [1.14, 1.08, 1.0, 0.55], spread: 0.06, grit: 0.3, gloss: 0.7 },
+  // Mire: peat stain and slime.
+  8: { film: [0.28, 0.26, 0.15, 0.84], streak: [0.56, 0.7, 0.2, 0.76], dry: [0.86, 0.86, 0.7, 0.3], spread: 0.2, grit: 0.45, gloss: 0.9 },
+  // Mars: dark brine and pale salts.
+  9: { film: [0.36, 0.28, 0.26, 0.72], streak: [1.24, 0.66, 0.42, 0.4], dry: [1.16, 1.06, 0.98, 0.62], spread: 0, grit: 0.3, gloss: 0.6 },
+}
+const marks = { film: new Vector4(), streak: new Vector4(), dry: new Vector4(), more: new Vector3() }
+const filmU: N = uniform(marks.film).setGroup(renderGroup)
+const streakU: N = uniform(marks.streak).setGroup(renderGroup)
+const dryU: N = uniform(marks.dry).setGroup(renderGroup)
+const moreU: N = uniform(marks.more).setGroup(renderGroup)
+/** Take a world's marks (material.ts, with the rest of its palette). */
+export function setSpringMarks(look: number): void {
+  const m = SPRING_MARKS[look] ?? { film: [1, 1, 1, 0], streak: [1, 1, 1, 0], dry: [1, 1, 1, 0], spread: 0, grit: 0, gloss: 0 } as SpringMarks
+  marks.film.set(...m.film); marks.streak.set(...m.streak); marks.dry.set(...m.dry)
+  marks.more.set(m.spread, m.grit, m.gloss)
+}
+
+/**
+ * Those marks laid on the rock's finished colour: (colour, how wet). The water seeps out over the brow and
+ * runs down for years. Threads of it a hand's width across hang straight down in groups, and thin out
+ * upward and to each side, by noise at world points, so no two mouths are marked alike. Only on steep rock
+ * of the hill's `own`, near the door; elsewhere it costs one compare.
+ */
+export const springMarksAt = (stone: N, p: N, threshold: N, own: N, steep: N): N => Fn(() => {
+  const rock: N = vec3(stone).toVar(), out: N = vec4(rock, 0).toVar()
+  const t = float(threshold).toVar(), on: N = float(own).mul(steep).toVar()
   If(on.greaterThan(0.01).and(t.greaterThan(-THRESHOLD_OUTSIDE + 0.05)), () => {
     const sway = fastNoise3(p.mul(vec3(0.31, 0.19, 0.31))).mul(0.45).toVar()
     // Where on the face water comes out at all: groups two to four metres wide.
     const group = fastNoise3(vec3(p.x.mul(0.27).add(sway.mul(0.4)), p.y.mul(0.02), p.z.mul(0.27)))
     // The threads in a group, two sizes, each long and straight. Their edges are ragged with the stone's grain.
-    const broad = fastNoise3(vec3(p.x.mul(1.5).add(sway), p.y.mul(0.045), p.z.mul(1.5).sub(sway)))
-    const fine = fastNoise3(vec3(p.x.mul(5.2).add(sway.mul(1.6)), p.y.mul(0.16), p.z.mul(5.2)))
-    const grit = fastNoise3(p.mul(vec3(7.3, 3.1, 7.3)))
+    const broad = fastNoise3(vec3(p.x.mul(1.5).add(sway), p.y.mul(0.045), p.z.mul(1.5).sub(sway))).toVar()
+    const fine = fastNoise3(vec3(p.x.mul(5.2).add(sway.mul(1.6)), p.y.mul(0.16), p.z.mul(5.2))).toVar()
+    const grit = fastNoise3(p.mul(vec3(7.3, 3.1, 7.3))).toVar()
     // Densest at the door. Upward only the strongest groups are left, and they thin out, never end at a line.
     const high = float(1).sub(smoothstep(-THRESHOLD_OUTSIDE, -1.5, t))
-    const run = group.mul(0.75).add(broad.mul(0.5)).add(fine.mul(0.34)).add(grit.mul(0.12)).sub(high.mul(0.62)).toVar()
-    const there = float(1).sub(smoothstep(7, THRESHOLD_OUTSIDE, t)).mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 3, t)).mul(on)
+    const run = group.mul(0.75).add(broad.mul(0.5)).add(fine.mul(0.34)).add(grit.mul(0.12)).sub(high.mul(0.62)).add(moreU.x).toVar()
+    const there = float(1).sub(smoothstep(7, THRESHOLD_OUTSIDE, t)).mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 3, t)).mul(on).toVar()
     const film = smoothstep(0.1, 0.62, run)
-    const rust = smoothstep(-0.1, 0.16, run).mul(float(1).sub(smoothstep(0.16, 0.5, run))).mul(smoothstep(-0.25, 0.3, broad.sub(fine.mul(0.4))))
-    const lime = smoothstep(0.12, 0.5, fastNoise3(p.mul(vec3(1.9, 0.3, 1.9)).add(31)).add(grit.mul(0.2)))
-      .mul(smoothstep(-0.34, -0.04, run)).mul(float(1).sub(smoothstep(0.02, 0.3, run)))
-    out.assign(vec4(film, rust, lime, smoothstep(0.3, 0.7, run)).mul(there))
+    const streak = smoothstep(-0.1, 0.16, run).mul(float(1).sub(smoothstep(0.16, 0.5, run))).mul(smoothstep(-0.25, 0.3, broad.sub(fine.mul(0.4))))
+    const crust = fastNoise3(p.mul(vec3(1.9, 0.3, 1.9)).add(31)).toVar()
+    const dry = smoothstep(0.12, 0.5, crust.add(grit.mul(0.2))).mul(smoothstep(-0.34, -0.04, run)).mul(float(1).sub(smoothstep(0.02, 0.3, run)))
+    // Worn stone close up: pits and a rough skin, where the world's own rock is smooth at this distance.
+    rock.mulAssign(float(1).add(grit.mul(0.55).add(fine.mul(crust).mul(0.9)).mul(moreU.y).mul(there)))
+    const lum = rock.r.mul(0.2126).add(rock.g.mul(0.7152)).add(rock.b.mul(0.0722)).add(0.01).toVar()
+    rock.assign(mix(rock, streakU.xyz.mul(lum), streak.mul(streakU.w).mul(there)))
+    rock.assign(mix(rock, dryU.xyz.mul(lum.mul(0.7).add(0.3)), dry.mul(dryU.w).mul(there)))
+    rock.assign(mix(rock, filmU.xyz.mul(lum), film.mul(filmU.w).mul(there)))
+    out.assign(vec4(rock, smoothstep(0.3, 0.7, run).mul(moreU.z).mul(there)))
   })
   return out
 })()
-
-/** Those marks laid on the stone's own colour: its grain and cracks stay in them. */
-export const springRunColour = (stone: N, runs: N): N => {
-  const lum = stone.r.mul(0.2126).add(stone.g.mul(0.7152)).add(stone.b.mul(0.0722)).add(0.01)
-  const rusted = mix(stone, vec3(1.28, 0.8, 0.48).mul(lum), runs.y.mul(0.62))
-  const limed = mix(rusted, vec3(1.02, 0.99, 0.92).mul(lum.mul(0.7).add(0.3)), runs.z.mul(0.5))
-  return mix(limed, vec3(0.4, 0.39, 0.34).mul(lum), runs.x.mul(0.72))
-}
 
 /** How damp the rock is by the mouth, 0 to `terrain.caveMouthStain`: under the brow and the first metres in. */
 export const mouthDamp = (threshold: N): N =>
