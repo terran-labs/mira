@@ -99,6 +99,8 @@ export interface FlashSwitches {
   gfx: number | undefined
   /** ?meet=<animal> (world/creatures/meet.ts): the visit starts beside it. As typed; main.ts checks the name. */
   meet?: string
+  /** ?start=X,Z,HEADING (world/creatures/meet.ts): the visit starts at that place. As typed; world/linkStart.ts reads it. */
+  start?: string
   diag: boolean
   webgl: boolean
 }
@@ -156,6 +158,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
+    start: q.get('start') || undefined,
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
     webgl: q.has('webgl'),
@@ -205,6 +208,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)
+  if (s.start !== undefined) out.push('start=' + s.start)
   if (s.diag) out.push('diag=1')
   if (s.webgl) out.push('webgl=1')
   return out

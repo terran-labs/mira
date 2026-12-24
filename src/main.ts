@@ -60,9 +60,8 @@ import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
-import { MEET_ANIMALS, MEET_BOAT, MEET_PLACES, meetAfloat, meetAnimal } from './world/creatures/meet'
-import { wrapDistance } from '../shared/wrap'
-import { LINK_HOUR, clockOf, linkHour, planetHourFor } from './world/linkStart'
+import { MEET_BOAT } from './world/creatures/meet'
+import { readLinkStart } from './world/linkStart'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
@@ -110,49 +109,21 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
-  // ?meet=<animal> (world/creatures/meet.ts): the first start of this visit is beside that animal
-  // and not on the pad, and a pose saved by an earlier visit is not restored over it. Read once
-  // here; the place is asked for once, at that start, when the room's clock is known.
-  const meetAsked = query.get('meet')
-  let meetWanted = meetAnimal(meetAsked)
-  if (meetAsked && !meetWanted) console.info(`[meet] "${meetAsked}" is not an animal this link knows (${[...MEET_ANIMALS, ...MEET_PLACES].join(', ')}); starting at the pad`)
-  const meeting = meetWanted !== undefined
+  // ?meet=<animal> and ?start=X,Z,HEADING (world/linkStart.ts): the first start of this visit is
+  // beside that animal or at that place and not on the pad, and a pose saved by an earlier visit
+  // is not restored over it. Read once here; the start is asked for once, at the first arrival,
+  // when the room's clock is known.
+  const linkStart = readLinkStart(query)
   // An animal of the water is met from a vehicle that floats, unless the link names its own.
-  if (meetWanted && meetAfloat(meetWanted) && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
-  const meetStart = () => {
-    const animal = meetWanted
-    if (!animal) return undefined
-    meetWanted = undefined
-    const kind = slot.current.kind, floats = kind === 'hovercraft' || kind === 'jet'
-    let start = terrain.meetStart?.(animal, floats)
-    if (!start) {
-      console.info(`[meet] no ${animal} lives in this world; starting at the pad`)
-      return undefined
-    }
-    // Daylight where the animal is (world/linkStart.ts): the visitor who opens the room sets the
-    // hour, as the sky card's slider would. Many animals keep the hours of the sun over their
-    // home, so the one asked for may be elsewhere at the new hour: it is asked again, and the
-    // second round settles the little the first one left.
+  if (linkStart.afloat && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
+  const arrivalStart = () => {
     const net = hostControls()
-    let light = '; the hour is left alone, this room was already running'
-    if ((!net || net.connected === false || net.isHost) && canEditWorld()) {
-      const wanted = linkHour(query.get('time')) ?? LINK_HOUR
-      for (let round = 0; round < 2; round++) {
-        params.set('sun.timeOfDay', planetHourFor(start.animal.x, terrain.wrapSize ?? terrain.size, wanted))
-        start = terrain.meetStart?.(animal, floats) ?? start
-      }
-      light = `; it is ${clockOf(wanted)} by the sun there`
-    }
-    const a = start.animal, where = `${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}, ${a.y.toFixed(0)} m up`
-    if (!('position' in start)) {
-      console.info(`[meet] ${where}; nowhere within reach of it that a ${kind} can start (${start.refused}); starting at the pad${light}`)
-      return undefined
-    }
-    const p = start.position
-    const off = wrapDistance(a.x, a.z, p.x, p.z, terrain.wrapSize ?? 0)
-    const above = p.y - a.y > 3 ? `, ${(p.y - a.y).toFixed(0)} m above it` : ''
-    console.info(`[meet] ${where}; starting ${off.toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}${above}${start.note ? ` (${start.note})` : ''}${light}`)
-    return start
+    return linkStart.take({
+      terrain, kind: slot.current.kind,
+      // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
+      opens: (!net || net.connected === false || net.isHost) && canEditWorld(),
+      setHour: hour => params.set('sun.timeOfDay', hour),
+    })
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
@@ -826,8 +797,8 @@ async function main(): Promise<void> {
         }
         universes.onWelcome()
       },
-      restoreArrivalPose: offline => !meeting && !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
-      arrivalStart: meetStart,
+      restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
+      arrivalStart,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
@@ -957,7 +928,7 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && !meeting && sessionResume?.restoreOnEntry(true)) {
+    if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
       shell.entryTint(saved?.colors)
       return
     }

@@ -111,8 +111,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { meetAtVent, meetBand, meetFind, meetRefused } from '../creatures/meet'
-import type { MeetRefusal, MeetStart } from '../Terrain'
+import { meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
+import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
@@ -2096,15 +2096,7 @@ export class ProceduralTerrain implements Terrain {
     }
     const asked = this.fauna?.whereabouts(animal, dayNow())
     if (!asked) return undefined
-    const up = new THREE.Vector3()
-    const found = meetFind(asked, {
-      heightAt: (x, z) => this.heightAt(x, z),
-      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava',
-      upAt: (x, z) => this.normalAt(x, z, up).y,
-      clear: this.faunaClear,
-      size: this.wrapSize,
-    }, floats)
+    const found = meetFind(asked, this.meetGround(), floats)
     if (!found) return undefined
     const { spot, animal: at } = found
     const why = meetRefused(found.refused)
@@ -2114,6 +2106,25 @@ export class ProceduralTerrain implements Terrain {
       : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : 'nothing level within 60 m, so the flattest footing in reach'}${why ? `: ${why}` : ''}`
     const note = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
+  }
+
+  /** What the start searches ask of this world: its own answers, nothing kept. */
+  private meetGround(): MeetGround {
+    const up = new THREE.Vector3()
+    return {
+      heightAt: (x, z) => this.heightAt(x, z),
+      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava',
+      upAt: (x, z) => this.normalAt(x, z, up).y,
+      clear: this.faunaClear,
+      size: this.wrapSize,
+    }
+  }
+
+  /** A start at a place a link asks for, or the nearest place to it a vehicle can be seated (`?start=`). */
+  startAt(place: { x: number; z: number; degrees?: number }, floats = false): StartPlace | undefined {
+    const spot = startNear(place, this.meetGround(), floats)
+    return spot && { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, moved: spot.moved, why: spot.why }
   }
 
   thermalVentSites() { return this.seabed.sites }

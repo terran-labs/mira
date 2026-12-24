@@ -10,13 +10,14 @@
  * path runs on with the room clock and is only brought back inside where it is drawn; and a goat
  * link that fell back to the pad because no level bench lay within 40 m of a ridge.
  */
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
   MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand, meetFind,
-  meetLink, meetRefused, meetSees, meetStartAt, meetSurface, meetWithin, planWhereabouts, swimWhereabouts,
+  headingOf, meetLink, meetRefused, meetSees, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -28,7 +29,9 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 import { params } from '../../shared/params'
-import { LINK_HOUR, clockOf, linkHour, planetHourFor } from '../../src/world/linkStart'
+import { namesItsOwnWorld } from '../../src/core/publicWorlds'
+import { LINK_HOUR, clockOf, linkHour, planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
+import type { MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
@@ -240,6 +243,116 @@ describe('the view', () => {
   })
 })
 
+/** A terrain that answers `?start=` from a ground, as the game's terrain does from its own. */
+const terrainOf = (ground: MeetGround, size: number): LinkWorld['terrain'] => ({
+  size, wrapSize: size,
+  startAt(place, floats) {
+    const spot = startNear(place, ground, floats)
+    return spot && { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, moved: spot.moved, why: spot.why }
+  },
+})
+
+describe('a start at a place', () => {
+  it('reads X,Z and X,Z,HEADING and nothing else, and writes the link it reads', () => {
+    expect(startAsked('574,-469,90')).toEqual({ x: 574, z: -469, degrees: 90 })
+    expect(startAsked(' 574 , -469 ')).toEqual({ x: 574, z: -469 })
+    for (const not of [null, '', '574', '574,', 'a,b', '1,2,north', '1,2,3,4']) expect(startAsked(not), String(not)).toBeUndefined()
+    const link = startLink('ice', 698755, 574, -469, 90)
+    expect(link).toBe('?planet=ice&seed=698755&start=574,-469,90')
+    expect(startAsked(new URLSearchParams(link.slice(1)).get('start'))).toEqual({ x: 574, z: -469, degrees: 90 })
+    expect(startLink('ice', 698755, 574.04, -469)).toBe('?planet=ice&seed=698755&start=574,-469')
+    // The compass on the map: 0 north is the game's heading 0, which faces -Z; 90 east faces +X.
+    expect(headingOf(0)).toBe(0)
+    expect(-Math.sin(headingOf(90))).toBeCloseTo(1)
+    expect(-Math.cos(headingOf(180))).toBeCloseTo(1)
+  })
+
+  it('is the asked place where a vehicle can be seated, and the nearest that will do where it cannot', () => {
+    const here = startNear({ x: 0, z: 0, degrees: 90 }, plain)!
+    expect(here).toMatchObject({ x: 0, y: 0, z: 0, moved: 0, heading: headingOf(90) })
+    // In the lake: a buggy is put ashore and told why; a hovercraft is seated on the water where it asked.
+    const ashore = startNear({ x: 30, z: 0 }, plain)!
+    expect(ashore.x).toBeLessThanOrEqual(15)
+    expect(ashore.moved).toBeLessThanOrEqual(16)
+    expect(ashore.why).toBe('water')
+    expect(startNear({ x: 30, z: 0 }, plain, true)).toMatchObject({ x: 30, y: -.2, z: 0, moved: 0 })
+    // Inside the rock: out of it, by the shortest way.
+    const out = startNear({ x: 0, z: 30 }, plain)!
+    expect(out.why).toBe('a rock or a tree')
+    expect(plain.clear!(out.x, out.z, 0)).toBe(true)
+    expect(out.moved).toBeLessThanOrEqual(9)
+    // Nowhere to stand for 130 m: no start, and the visit uses the pad.
+    expect(startNear({ x: 0, z: 0 }, { ...plain, lavaAt: () => true })).toBeUndefined()
+    expect(startNear({ x: NaN, z: 0 }, plain)).toBeUndefined()
+  })
+})
+
+describe('the link', () => {
+  const flat: MeetGround = { ...plain, heightAt: () => 0, liquidHeightAt: () => -Infinity, clear: undefined }
+  const world = (terrain: LinkWorld['terrain'], hours: number[] = [], opens = true): LinkWorld => ({ terrain, kind: 'buggy', opens, setHour: hour => hours.push(hour) })
+
+  it('does nothing at all when the link names no start', () => {
+    const link = readLinkStart(new URLSearchParams('planet=alpine&seed=894493'))
+    const saved = vi.fn(() => true), hours: number[] = []
+    expect(link.asks).toBe(false)
+    expect(link.afloat).toBe(false)
+    // A saved position is restored as it always was, and nothing is placed and no hour is set.
+    expect(link.orSaved(saved)).toBe(true)
+    expect(saved).toHaveBeenCalledTimes(1)
+    expect(link.take(world(terrainOf(flat, 2048), hours))).toBeUndefined()
+    expect(hours).toEqual([])
+  })
+
+  it('beats a saved position, is taken once, and sets the hour only for the visitor who opens the room', () => {
+    for (const asked of ['start=40,50,270', 'meet=goat']) {
+      const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true)
+      const link = readLinkStart(new URLSearchParams(asked), line => lines.push(line))
+      const goat: MeetStart = { position: new THREE.Vector3(10, 0, 0), heading: 1, animal: { x: 0, y: 0, z: 0 } }
+      const terrain = { ...terrainOf(flat, 2048), meetStart: () => goat }
+      expect(link.asks).toBe(true)
+      // Both arrival paths ask this before they restore: with a link they never restore.
+      expect(link.orSaved(saved)).toBe(false)
+      expect(saved).not.toHaveBeenCalled()
+      const start = link.take(world(terrain, hours))!
+      expect(start).toBeDefined()
+      expect(hours.length).toBeGreaterThan(0)
+      // Once: a rebuild or a later arrival is the game's own, and the game moves nobody.
+      expect(link.take(world(terrain, hours))).toBeUndefined()
+      expect(link.orSaved(saved)).toBe(false)
+      // Somebody joining a room that already runs is placed the same and changes no hour.
+      const guest: number[] = []
+      expect(readLinkStart(new URLSearchParams(asked), () => {}).take(world(terrain, guest, false))).toBeDefined()
+      expect(guest).toEqual([])
+      expect(lines.join(' ')).toContain('by the sun there')
+    }
+  })
+
+  it('lets the animal win when a link names both, and says so', () => {
+    const lines: string[] = []
+    const link = readLinkStart(new URLSearchParams('meet=goat&start=40,50'), line => lines.push(line))
+    const goat: MeetStart = { position: new THREE.Vector3(10, 0, 0), heading: 1, animal: { x: 0, y: 0, z: 0 } }
+    const startAt = vi.fn()
+    expect(link.take(world({ size: 2048, wrapSize: 2048, meetStart: () => goat, startAt }))).toBe(goat)
+    expect(startAt).not.toHaveBeenCalled()
+    expect(lines.join(' ')).toContain('the animal wins')
+  })
+
+  it('starts at the pad, and says why, for an animal that does not live here or a place that is not one', () => {
+    const lines: string[] = []
+    const moon = readLinkStart(new URLSearchParams('meet=goat'), line => lines.push(line))
+    expect(moon.take(world({ size: 2048, wrapSize: 2048, meetStart: () => undefined }))).toBeUndefined()
+    expect(lines.join(' ')).toContain('no goat lives in this world')
+    const typo = readLinkStart(new URLSearchParams('start=here'), line => lines.push(line))
+    expect(typo.asks).toBe(false)
+    expect(lines.join(' ')).toContain('is not a place')
+  })
+
+  it('opens a room of its own, so an old public room cannot put another world under the link', () => {
+    for (const animal of MEET_ANIMALS) expect(namesItsOwnWorld(new URLSearchParams(meetLink(animal).slice(1)), MEET[animal].seed), animal).toBe(true)
+    expect(namesItsOwnWorld(new URLSearchParams(startLink('ice', 698755, 574, -469, 90).slice(1)), 698755)).toBe(true)
+  })
+})
+
 describe('a world that repeats', () => {
   const size = 2048
   const tile: MeetGround = { ...plain, size, liquidHeightAt: () => -Infinity, heightAt: () => 0, clear: undefined }
@@ -306,6 +419,8 @@ describe('in the worlds the table names', () => {
     for (const [animal, one] of [['yeti', residents.yeti[0]], ['polar-bear', residents.bears[0]]] as const) {
       found.set(animal, { at: t => one && planWhereabouts(one.plan, one.group, one.index, t, one.ground), ground: glacial.ground })
     }
+    // The world of the Glacial glowing plants, for `?start=`.
+    found.set('glow', { at: () => undefined, ground: world('ice', 698755).ground })
     // The lagoon, planned as the game plans it, with the sea itself as the ground.
     applyPlanet(MEET.dolphin.planet, MEET.dolphin.seed)
     snapSeaLevel()
@@ -381,6 +496,26 @@ describe('in the worlds the table names', () => {
     } finally {
       applyPlanet('volcanic', 1)
       snapSeaLevel()
+    }
+  })
+
+  it('starts at the asked place and heading on two worlds, with a saved position waiting', () => {
+    // The Glacial glowing plants (the first thing the link was wanted for), and a bench beside the goats of Alpine.
+    const glow = { planet: 'ice', seed: 698755, x: 574, z: -469, degrees: 135, ground: found.get('glow')!.ground }
+    const bench = meetFind(goats[0].home.at(clocks[1])!, goats[0].home.ground)!.spot!
+    const ridge = { planet: 'alpine', seed: goats[0].seed, x: bench.x, z: bench.z, degrees: 300, ground: goats[0].home.ground }
+    for (const place of [glow, ridge]) {
+      const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true)
+      const link = readLinkStart(new URLSearchParams(startLink(place.planet, place.seed, place.x, place.z, place.degrees).slice(1)), line => lines.push(line))
+      expect(link.orSaved(saved)).toBe(false)
+      expect(saved).not.toHaveBeenCalled()
+      const size = place.ground.size!
+      const start = link.take({ terrain: terrainOf(place.ground, size), kind: 'buggy', opens: true, setHour: hour => hours.push(hour) })!
+      expect(start, lines.join(' ')).toBeDefined()
+      expect(wrapDistance(start.position.x, start.position.z, place.x, place.z, size), lines.join(' ')).toBeLessThanOrEqual(2)
+      expect(start.heading).toBe(headingOf(place.degrees))
+      expect(start.position.y).toBe(place.ground.heightAt(start.position.x, start.position.z))
+      expect(hours.length).toBe(1)
     }
   })
 
