@@ -339,6 +339,10 @@ export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })
 /** Metres above the sea over which the fog thins to a third: low pools it in valleys. */
 export const postVolumetricFogHeight = defineParam({ id: 'post.volumetricFogHeight', label: 'Volumetric fog height falloff (m)', group: g, scope: c, default: 200, min: 10, max: 600, step: 5 })
+/** Who draws the added mist (#954, world/weather/mistLayer.ts). Part of the post graph's key, so it is built behind the settings veil. */
+export const postMistMatch = defineParam<number>({ id: 'post.mistMatch', label: 'Added mist: 0 upper levels only, 1 every level, 2 none (preview)', group: g, scope: c, default: 0, min: 0, max: 2, step: 1, deferred: true })
+/** How much of the added mist the scene's fog draws at this level, with post.mistMatch 1. Levels own it (PRESET_TABLE). */
+export const postMistLevel = defineParam<number>({ id: 'post.mistLevel', label: 'Added mist this level draws', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postVolumetricFogDistance = defineParam({ id: 'post.volumetricFogDistance', label: 'Volumetric fog reach (m)', group: g, scope: c, default: 900, min: 100, max: 1000, step: 10 })
 /** Henyey-Greenstein g: 0 scatters evenly, toward 1 the beams gather round the sun and the rest of the sky stays clear. */
 export const postVolumetricFogAnisotropy = defineParam({ id: 'post.volumetricFogAnisotropy', label: 'Volumetric fog forward scattering (g)', group: g, scope: c, default: 0.62, min: 0, max: 0.9, step: 0.01 })

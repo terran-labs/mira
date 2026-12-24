@@ -290,6 +290,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
   // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
   'post.froxelSlices': [0, 0, 0, 0, 48, 64],
+  // The mist the scene's fog draws at each level (src/world/weather/mistLayer.ts, issue 954), read only with
+  // post.mistMatch 1. All of it everywhere: fog is equally thick at every level.
+  'post.mistLevel': [D, D, D, D, D, D],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Default is 1.

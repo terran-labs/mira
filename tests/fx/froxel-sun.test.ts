@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { Color, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Vector3, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
-import { float } from 'three/tsl'
+import { Color, DataTexture, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Vector2, Vector3, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { float, texture, uniform } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
 import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
@@ -135,3 +135,28 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
     } finally { fog.dispose() }
   },
 )
+
+// Bug this catches: the volume failing to build, and so the picture stopping, once the scene draws the mist (#954).
+it.each([
+  ['WGSL', 1, WGSLNodeBuilder], ['WGSL', 2, WGSLNodeBuilder], ['GLSL', 1, GLSLNodeBuilder], ['GLSL', 2, GLSLNodeBuilder],
+] as const)('builds the atlas shaders in %s over fog banks with post.mistMatch %s', (_lang, mistMatch, Builder) => {
+  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  renderer.hasCompatibility = () => false
+  const camera = new PerspectiveCamera(), map = new DataTexture(new Uint8Array(4), 1, 1)
+  const banks = {
+    map: texture(map), weights: uniform(new Vector2(0.01, 0.01)), invSize: uniform(1 / 2048), height: uniform(25), detail: uniform(2),
+    atCamera: uniform(new Vector3()), glow: uniform(1), bridge: uniform(0.005), invBridgeReach: uniform(0.01), bridgeAtCamera: uniform(0),
+  }
+  const fog = new FroxelFogNode(froxelGrid(32)!, camera, banks, { ...sunlight(), mistMatch })
+  try {
+    for (const key of ['injectMaterial', 'gatherMaterial'] as const) {
+      const builder = new Builder(new QuadMesh(fog[key]), renderer) as unknown as { scene: Scene; camera: PerspectiveCamera; build(): void; fragmentShader: string }
+      builder.scene = new Scene(); builder.camera = camera
+      expect(() => builder.build()).not.toThrow()
+      expect(builder.fragmentShader.length).toBeGreaterThan(0)
+    }
+  } finally { fog.dispose(); map.dispose() }
+})

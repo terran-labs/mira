@@ -26,6 +26,7 @@ import { defineParam, params } from '../../../shared/params'
 import { alpineRevisionParam, fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff, weatherAlpineValleyMist } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM } from './fogMap'
+import { sceneMistDensity } from './mistLayer'
 import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
@@ -101,11 +102,15 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
   return out.set(cachedAerialX, cachedAerialY, cachedAerialZ)
 }
 
-/** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
+/**
+ * The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. The mist
+ * every level shares is drawn by this layer too (mistLayer.ts, post.mistMatch 1; 0 otherwise).
+ */
 export function aerialDensityNow(): number {
+  const air = Math.max(0, atmosphereValue()), mist = sceneMistDensity(air)
   // The planet's own air stands in for this layer (weather.aerialScattering): never both.
-  if (aerialLive.on > 0) return 0
-  return AERIAL_DENSITY * aerial.value * Math.max(0, atmosphereValue()) * Math.min(1, fogLighting.densityScale)
+  if (aerialLive.on > 0) return mist
+  return AERIAL_DENSITY * aerial.value * air * Math.min(1, fogLighting.densityScale) + mist
 }
 
 /**
