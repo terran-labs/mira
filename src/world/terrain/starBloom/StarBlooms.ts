@@ -3,7 +3,9 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { forestOccupancy } from '../forest'
+import { laidOnce, madeGround, standing, type WaterIn } from '../madeGround'
 import { rng } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
@@ -15,8 +17,15 @@ import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
 
+/** The star blooms of a Mire world, on its ground as it now is (madeGround.ts). `grottos`: as mireSites takes them. */
+export function bloomSites(now: HeightSampler, water: WaterIn, grottos: readonly Site[]) {
+  const made = madeGround(now)
+  const laid = laidOnce(now, `blooms ${grottos.map(g => `${g.x},${g.z}`).join()}`, () => layBlooms(made, (x, z) => water(x, z, made.data), grottos))
+  return standing(now, water, laid, () => ({ radius: 3, up: .98, dry: -.7, road: ROAD_FLAT_HALF + 6, trees: 3 }))
+}
+
 /** Visual vegetation only. Reservations are local to this planting and never enter physics. */
-export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
+function layBlooms(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
   const { data } = sampler
   const sites: (Site & { y: number; yaw: number; scale: number; phase: number; response: number })[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
@@ -73,7 +82,7 @@ export function freeBloomSkin(skin: BloomSkin | undefined): void {
 }
 
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
-export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
+export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterIn,
   grottos: readonly Site[], paint = paintVeins, kept?: { skin?: BloomSkin }) {
   const sites = bloomSites(sampler, water, grottos)
   if (!sites.length) return null

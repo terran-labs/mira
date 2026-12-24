@@ -3,6 +3,7 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { archPierPositions } from '../archLayout'
 import { nearCavern } from '../caves/cavernLayout'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
+import { laidOnce, madeGround, standing, type WaterIn } from '../madeGround'
 import { hash2, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -66,11 +67,24 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
   return best
 }
 
+/** A Desert world's plants, on its ground as it now is (madeGround.ts). */
+export function buildDesertFloraLayout(
+  data: TerrainData,
+  now: HeightSampler,
+  water?: WaterIn,
+  wet?: (x: number, z: number, world: TerrainData) => boolean,
+): DesertFloraLayout {
+  const made = data.made ?? data
+  const laid = laidOnce(now, 'desert', () => layDesertFlora(made, madeGround(now), water && ((x, z) => water(x, z, made)), wet && ((x, z) => wet(x, z, made))))
+  if (made === data) return laid
+  return { ...laid, sites: standing(now, water ?? (() => 0), [...laid.sites], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR })) }
+}
+
 /**
  * Compute deterministic Desert vegetation groves and drivable-corridor plant sites.
  * Returns an empty layout immediately for any non-Desert biome (`look !== LOOK_DESERT`).
  */
-export function buildDesertFloraLayout(
+function layDesertFlora(
   data: TerrainData,
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,

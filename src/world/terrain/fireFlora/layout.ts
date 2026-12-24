@@ -1,7 +1,10 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
+import type { TerrainData } from '../generate'
+import { laidOnce, madeGround, standing, type WaterIn } from '../madeGround'
 import { rng, subSeed } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
@@ -17,8 +20,29 @@ export interface FireSite {
   yaw: number
 }
 
+const isTall = (kind: Species) => kind === 'araucaria' || kind === 'fern'
+const rootRadius = (kind: Species, scale: number) => scale * (isTall(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
+/** Every lava river's planned channel, as something to keep off. */
+const channels = (data: TerrainData): BankSources =>
+  ({ worldSize: data.size, discs: [], strips: data.lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })) })
+
+/** The plants of a Fire world, on its ground as it now is (madeGround.ts). The lava as drawn (`banks`) takes what stands in its way. */
+export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources): FireSite[] {
+  const made = madeGround(now), margin = Math.max(4, bankMarginNow()), hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+  const laid = laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data)))
+  const flows = now === made ? null : channels(now.data)
+  const clear = laid.filter((p) => {
+    const reach = margin + rootRadius(p.kind, p.scale)
+    return !bankAt(banks, p.x, p.z, reach, hit) && !(flows && bankAt(flows, p.x, p.z, reach, hit))
+  })
+  return standing(now, water, clear, (p) => {
+    const radius = rootRadius(p.kind, p.scale)
+    return { radius: margin + radius, up: isTall(p.kind) ? 0.85 : 0.93, dry: 1.3, road: ROAD_FLAT_HALF + radius + Math.max(3, now.data.cell * 0.75) }
+  })
+}
+
 /** Reservations are local to this layout. These plants never enter the physics forest. */
-export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources) {
+function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => number) {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
@@ -45,19 +69,15 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
   for (const river of lava.rivers) if (river.source) reserve(river.source, river.source.radius + margin)
   for (const pool of lava.pools) reserve(pool, pool.radius + margin)
   if (lava.lake) reserve(lava.lake, lava.lake.radius + margin)
-  const planned = {
-    worldSize: size,
-    discs: [],
-    strips: lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })),
-  }
+  const planned = channels(data)
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function plant(rawX: number, rawZ: number, kind: Species) {
     const x = wrapCoord(rawX, size),
       z = wrapCoord(rawZ, size)
-    const tall = kind === 'araucaria' || kind === 'fern'
+    const tall = isTall(kind)
     const scale = (tall ? 0.85 : 0.68) + random() * 0.52
-    const radius = scale * (tall ? 3 : kind === 'cycad' ? 1.65 : 1)
+    const radius = rootRadius(kind, scale)
     if (planted.overlaps(x, z, radius)) return
     const y = sampler.heightAt(x, z)
     if (!Number.isFinite(y) || y - liquid(x, z) < 1.3 || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
@@ -65,7 +85,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
       return
     const reach = margin + radius
-    if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return
+    if (bankAt(planned, x, z, reach, hit)) return
     // Check the entire root neighbourhood against the actual sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),

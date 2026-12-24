@@ -83,6 +83,7 @@ import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
+import { type WaterIn, madeGround } from './madeGround'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter, keepOutKey, scatterKey } from './scatter'
@@ -408,8 +409,6 @@ export class ProceduralTerrain implements Terrain {
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
     this.data = this.generate()
-    // Fire replaces the old snags and crystal props, including their tree colliders.
-    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     applyRealHoleOpenings(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
@@ -440,10 +439,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout(), undefined, this.bloomSkin)
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.openWaterIn, this.grottos.laid(), undefined, this.bloomSkin)
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -468,7 +464,7 @@ export class ProceduralTerrain implements Terrain {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
-        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world)
+        this.waterIn, this.volcanics.banks.current, this.sunDirScratch, game.world)
     }
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
@@ -653,14 +649,10 @@ export class ProceduralTerrain implements Terrain {
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
-    this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
+    this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, this.dryLineIn, (x, z, world) => this.dryLineIn(x, z, world) > this.groundIn(world).heightAt(x, z), true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
-      isFloraActive, () => this.grottos.layout(),
-      (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
-    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
+      isFloraActive, () => this.grottos.laid(), this.openWaterIn, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, this.dryLineIn, (x, z, world) => this.dryLineIn(x, z, world) > this.groundIn(world).heightAt(x, z)), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.outcroppings = game.add(new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true), 'Terrain outcroppings')
@@ -746,7 +738,9 @@ export class ProceduralTerrain implements Terrain {
       const t = performance.now()
       this.builtKey = ProceduralTerrain.key(this.seed, currentTerrainSettings())
       this.standing = ProceduralTerrain.groundKey(this.seed, currentTerrainSettings())
-      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
+      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut(), made: !this.holdsMade(this.seed, currentTerrainSettings()) })
+      if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
+      this.keepMade(data, currentTerrainSettings())
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
@@ -757,6 +751,22 @@ export class ProceduralTerrain implements Terrain {
     } finally {
       longFrames.end('terrain.generate', spanStart)
     }
+  }
+
+  /** The standing world with nothing shaped on it, and the world it is (madeGround.ts, #542): one, kept while its shaped self is here. */
+  private made: { key: string; data: TerrainData } | null = null
+  private static madeKey(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
+  private holdsMade(seed: number, settings: TerrainSettings): boolean { return this.made?.key === ProceduralTerrain.madeKey(seed, settings) }
+
+  /** Give a shaped world just adopted the unshaped one its scenery is laid on; an unshaped one is kept as its own. */
+  private keepMade(data: TerrainData, settings: TerrainSettings): void {
+    if (data.shaped && !data.made) {
+      if (this.made && this.holdsMade(data.seed, settings)) data.made = this.made.data
+      else { sealSeam(data.made = generateTerrain(data.seed, settings)); applyRealHoleOpenings(data.made) }
+    }
+    // Fire replaces the old snags and crystal props, including their tree colliders.
+    if (data.settings.look === 0) for (const world of data.made ? [data, data.made] : [data]) { world.trees = new Float32Array(0); delete world.treePlan }
+    this.made = { key: ProceduralTerrain.madeKey(data.seed, settings), data: data.made ?? data }
   }
 
   private summitHeight(): number {
@@ -1156,7 +1166,7 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt(), currentPaths(), currentScatter(), currentKeepOut()).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt(), currentPaths(), currentScatter(), currentKeepOut(), !this.holdsMade(seed, settings)).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
@@ -1304,6 +1314,7 @@ export class ProceduralTerrain implements Terrain {
         this.prepared.delete(key)
         this.data = ready.data
         this.standing = ground
+        this.keepMade(ready.data, settings)
         configureWorldWater(ready.data.size, this.seed)
         this.syncSurfBreaks(ready.data)
         this.lastSeamCorrection = ready.seam
@@ -1324,7 +1335,6 @@ export class ProceduralTerrain implements Terrain {
     }
     this.fireFlora?.dispose()
     this.fireFlora = null
-    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
@@ -1737,7 +1747,8 @@ export class ProceduralTerrain implements Terrain {
     const rawSea = seaLevel()
     const sea = Number.isFinite(rawSea) ? rawSea : 0
     this.surfBreaksSea = sea
-    this.activeSurfBreaks = placeSurfBreaks(data, sea)
+    // Breaks are picked over the whole sea: they stay where the made world has them (madeGround.ts).
+    this.activeSurfBreaks = placeSurfBreaks(data.made ?? data, sea)
     setActiveSurfBreaks(this.activeSurfBreaks, data.size)
   }
 
@@ -1964,6 +1975,38 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     if (this.data.caverns?.length) surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
     return surface
+  }
+
+  private groundIn(world: TerrainData): HeightSampler {
+    return world === this.data ? this.sampler : madeGround(this.sampler)
+  }
+  private madeRivers: { world: TerrainData; sea: number; lines: ReturnType<typeof waterRiverLines> } | null = null
+
+  /** The liquid at rest in the standing world or in the one it was made as: what plantings are laid by (madeGround.ts). No waves, so every player gets the same. */
+  private readonly waterIn: WaterIn = (x, z, world) => {
+    if (world === this.data) return this.restLevelAt(x, z)
+    const sea = this.seaHere(), ground = this.groundIn(world), wx = wrapCoord(x, world.size), wz = wrapCoord(z, world.size)
+    let rivers = this.madeRivers
+    if (rivers?.world !== world || rivers.sea !== sea) rivers = this.madeRivers = { world, sea, lines: waterRiverLines(world, ground, sea) }
+    const seated = Boolean(world.settings.riverSeating) && !world.settings.waterwaysV2
+    let surface = lavaSurfaceAt(world.lava, wx, wz, sea, rivers.lines, seated ? ground.heightAt(wx, wz) : undefined)
+    if (world.caves?.length) surface = springCavePoolSurfaceAt(world.caves, wx, wz, surface)
+    if (world.caverns?.length) surface = cavernMagmaPoolSurfaceAt(world.caverns, wx, wz, surface)
+    return surface
+  }
+
+  /** The same where a frozen sea counts as ground to stand on. */
+  private readonly dryLineIn: WaterIn = (x, z, world) => {
+    const level = this.waterIn(x, z, world)
+    return waterSeaFrozen.value && level <= this.seaHere() ? -Infinity : level
+  }
+
+  /** The same for what lives only in open water: no level at all under lava or ice. */
+  private readonly openWaterIn: WaterIn = (x, z, world) => {
+    const level = this.waterIn(x, z, world)
+    if (level <= this.groundIn(world).heightAt(x, z)) return level
+    const shut = level > this.seaHere() ? world.settings.kind === KIND_VOLCANIC : (worldSeaKind.value as number) === 0 || waterSeaFrozen.value
+    return shut ? NaN : level
   }
 
   private riversCacheSea = Number.NaN

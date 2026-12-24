@@ -13,6 +13,8 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import type { TerrainData } from '../generate'
+import type { WaterIn } from '../madeGround'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
 import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
@@ -75,8 +77,8 @@ export class BiomeFloraSystem implements System {
     world: RAPIER.World | undefined,
     private readonly sampler: HeightSampler,
     private readonly camera: T.Camera,
-    private readonly liquidTop?: (x: number, z: number) => number,
-    private readonly wet?: (x: number, z: number) => boolean,
+    private readonly liquidTop?: WaterIn,
+    private readonly wet?: (x: number, z: number, world: TerrainData) => boolean,
   ) {
     this.group.name = 'biome-flora'
     this.warmGroup.name = 'biome-flora-warm'

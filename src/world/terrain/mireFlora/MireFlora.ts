@@ -3,6 +3,7 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../sampler'
 import { LOOK_MIRE } from '../SucculentGroves'
+import type { WaterIn } from '../madeGround'
 import type { createGrove, GroveSkin, Site, Water } from './grove'
 
 /** Only the lifecycle hook loads at boot. A world change invalidates a pending import
@@ -18,7 +19,7 @@ export class MireFlora implements System {
   constructor(
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
     private entered: () => boolean, private grottos: () => readonly Site[],
-    private level: Water, private waves: Water, private sun: () => number,
+    private level: WaterIn, private waves: Water, private sun: () => number,
     private world?: RAPIER.World,
   ) {}
 
