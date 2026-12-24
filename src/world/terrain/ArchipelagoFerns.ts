@@ -21,66 +21,122 @@ import { stationaryHistory } from './chainSlots'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 
 /**
- * Procedural giant fern rosette geometry with two discrete LODs (#571).
+ * Procedural giant fern rosette geometry with two discrete LODs (#571, reshaped for #864).
  * Uses position, normal, and botanical vertex colour attributes (plus instanced matrix/colour
  * = 5 vertex buffers, strictly within WebGPU/mobile limits).
+ *
+ * Near: each frond is a rachis that rises, arches over and droops, carrying paired pinnae. A pinna
+ * is two half blades folded in a shallow V along its own midrib, swept toward the frond's tip,
+ * bowed up and then drooping at its point. The halves share no vertices across the fold, so the
+ * crease shades as a crease while each half shades smoothly along its length.
+ * Far: the same arch as one folded lance blade a frond, for stands past the near range.
+ * Budgets: 1,408 triangles near and at most 150 far, the counts this plant has always had.
  */
 export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
   const positions: number[] = []
   const colors: number[] = []
   const indices: number[] = []
-  const fronds = near ? 8 : 5
-  const pairs = near ? 11 : 5
+  type V3 = [number, number, number]
+  const add = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
+  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const unit = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
+  /** A vertex. `light` runs 0 at the mossy crown and midribs to 1 at sunlit blade edges and tips. */
+  const vertex = (p: V3, light: number): number => {
+    positions.push(p[0], p[1], p[2])
+    const g = Math.min(1, Math.max(0, light))
+    colors.push(0.58 + 0.44 * g, 0.72 + 0.40 * g, 0.50 + 0.34 * g)
+    return positions.length / 3 - 1
+  }
+  const at = (i: number): V3 => [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]
+  /** A triangle wound so its face normal sides with `up`, the leaf's upper surface. */
+  const tri = (a: number, b: number, c: number, up: V3) => {
+    const pa = at(a), n = cross(add(at(b), pa, -1), add(at(c), pa, -1))
+    if (dot(n, up) >= 0) indices.push(a, b, c)
+    else indices.push(a, c, b)
+  }
+  const fronds = near ? 8 : 6
+  const steps = near ? 10 : 6
+  const pairs = 13
   for (let f = 0; f < fronds; f++) {
-    const angle = (f * Math.PI * 2) / fronds
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const length = 1.85 + (f % 3) * 0.22
-    const point = (t: number, cross: number, along: number, lift: number, tipBoost = 0) => {
-      const reach = t * length + along
-      positions.push(
-        dx * reach - dz * cross,
-        Math.sin(t * 2.15) * 1.38 + 0.18 * t + lift,
-        dz * reach + dx * cross,
-      )
-      // Darker mossy stem at the crown transitioning to bright sunlit chartreuse-emerald blades.
-      const g = Math.min(1, t * 0.85 + tipBoost * 0.25)
-      colors.push(
-        0.58 + 0.44 * g,
-        0.72 + 0.40 * g,
-        0.50 + 0.34 * g,
-      )
+    // Two whorls: long outer fronds that arch right over, and shorter younger ones standing inside them.
+    const inner = f % 2 === 1
+    const angle = (f * Math.PI * 2) / fronds + (inner ? 0.21 : -0.06) + 0.11 * Math.sin(f * 2.4)
+    const out: V3 = [Math.cos(angle), 0, Math.sin(angle)]
+    const side: V3 = [-out[2], 0, out[0]]
+    const length = (inner ? 2.05 : 2.75) + (f % 3) * 0.2
+    const rise = inner ? 1.34 : 1.12, fall = inner ? -0.28 : -0.78
+    // The rachis, by integrating its elevation angle from `rise` at the crown down to `fall` at the tip.
+    const FINE = 40
+    const spine: { p: V3; t: V3; n: V3 }[] = []
+    let p: V3 = [0, 0, 0]
+    for (let i = 0; i <= FINE; i++) {
+      const u = i / FINE
+      const el = rise + (fall - rise) * Math.pow(u, 1.25)
+      const t: V3 = [out[0] * Math.cos(el), Math.sin(el), out[2] * Math.cos(el)]
+      spine.push({ p, t, n: unit(cross(side, t)) })
+      p = add(p, t, length / FINE)
     }
-    // A slim arched rachis with paired curved pinnae rolled above it.
-    for (let i = 0; i <= pairs; i++) {
-      const t = i / pairs, width = 0.048 * (1 - 0.85 * t)
-      const j = positions.length / 3
-      point(t, -width, 0, 0, 0)
-      point(t, width, 0, 0, 0)
-      if (i > 0) indices.push(j - 2, j, j - 1, j - 1, j, j + 1)
+    const frame = (u: number) => {
+      const x = Math.min(FINE - 1e-6, Math.max(0, u * FINE)), i = Math.floor(x), k = x - i
+      const a = spine[i], b = spine[i + 1]
+      return {
+        p: add(a.p, add(b.p, a.p, -1), k),
+        t: unit(add(a.t, add(b.t, a.t, -1), k)),
+        n: unit(add(a.n, add(b.n, a.n, -1), k)),
+      }
     }
-    for (let i = 1; i <= pairs; i++) {
-      const t = i / (pairs + 1)
-      const width = 0.54 * Math.sin(Math.PI * (0.12 + t * 0.87))
-      for (const side of [-1, 1]) {
-        const j = positions.length / 3
-        if (near) {
-          // A raised midrib and rounded edges give each pinna a curved botanical blade close up.
-          point(t, side * width * 0.43, 0.11, 0.088, 0.65)
-          point(t, 0, 0, 0, 0.1)
-          point(t, side * width * 0.33, -0.04, 0.045, 0.4)
-          point(t, side * width * 0.67, 0.02, 0.042, 0.75)
-          point(t, side * width * 0.92, 0.11, 0.024, 0.95)
-          point(t, side * width, 0.20 * (1 - t), 0.016, 1.0)
-          point(t, side * width * 0.72, 0.22, 0.026, 0.8)
-          point(t, side * width * 0.38, 0.19, 0.034, 0.45)
-          for (let k = 1; k <= 7; k++) indices.push(j, j + k, j + (k === 7 ? 1 : k + 1))
-          continue
+    if (!near) {
+      // One folded lance blade: a keel along the rachis and two edges raised off it.
+      const rows: number[][] = []
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps, fr = frame(u)
+        const half = 0.62 * Math.pow(Math.sin(Math.PI * (0.07 + 0.93 * u)), 0.8) * (1 - 0.25 * u)
+        const edge = (s: number) => add(add(fr.p, side, s * half), fr.n, half * 0.34)
+        // Each half keeps its own keel vertex so the fold shades as a fold.
+        rows.push([vertex(edge(-1), 0.55 + 0.45 * u), vertex(fr.p, 0.25 * u), vertex(edge(1), 0.55 + 0.45 * u), vertex(fr.p, 0.25 * u)])
+        if (i === 0) continue
+        const a = rows[i - 1], b = rows[i]
+        const upL = unit(add(fr.n, side, -0.34)), upR = unit(add(fr.n, side, 0.34))
+        tri(a[0], a[1], b[1], upL); tri(a[0], b[1], b[0], upL)
+        tri(a[3], a[2], b[2], upR); tri(a[3], b[2], b[3], upR)
+      }
+      continue
+    }
+    // A slim rachis ribbon, tapering to the tip.
+    let last: [number, number] | undefined
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps, fr = frame(u), w = 0.05 * (1 - 0.82 * u)
+      const row: [number, number] = [vertex(add(fr.p, side, -w), 0.1 * u), vertex(add(fr.p, side, w), 0.1 * u)]
+      if (last) { tri(last[0], row[0], last[1], fr.n); tri(last[1], row[0], row[1], fr.n) }
+      last = row
+    }
+    // Paired pinnae, longest two fifths of the way out, crowding and sweeping forward toward the tip.
+    for (let i = 0; i < pairs; i++) {
+      const u = 0.1 + 0.88 * (i + 0.5) / pairs
+      const fr = frame(u)
+      const reach = (inner ? 0.62 : 0.78) * Math.pow(Math.sin(Math.PI * (0.1 + 0.88 * u)), 0.75) * (1 - 0.3 * u) + 0.05
+      const sweep = 0.3 + 0.75 * u * u
+      const width = Math.min(0.105, 0.05 + reach * 0.11)
+      for (const s of [-1, 1]) {
+        // Along the pinna, across it in its own plane, and its upper side.
+        const d = unit([side[0] * s * Math.cos(sweep) + fr.t[0] * Math.sin(sweep), fr.t[1] * Math.sin(sweep), side[2] * s * Math.cos(sweep) + fr.t[2] * Math.sin(sweep)])
+        const lifted = unit(add(d, fr.n, 0.3))
+        const across = unit(cross(lifted, fr.n))
+        const upper = unit(cross(across, lifted))
+        const root = add(fr.p, side, s * 0.03)
+        const belly = add(add(root, lifted, reach * 0.52), upper, reach * 0.07)
+        // The point hangs: gravity, not the leaf's own frame, pulls it down.
+        const tip = add(add(add(root, lifted, reach), upper, -reach * 0.05), [0, -1, 0], reach * 0.2)
+        for (const h of [-1, 1]) {
+          const fold = unit(add(upper, across, -h * 0.42))
+          const m0 = vertex(root, 0.12 + 0.3 * u)
+          const m1 = vertex(belly, 0.4 + 0.3 * u)
+          const e0 = vertex(add(add(add(root, lifted, reach * 0.1), across, h * width * 0.55), upper, width * 0.23), 0.6 + 0.3 * u)
+          const e1 = vertex(add(add(belly, across, h * width), upper, width * 0.42), 0.82 + 0.18 * u)
+          const pt = vertex(tip, 1)
+          tri(m0, e0, e1, fold); tri(m0, e1, m1, fold); tri(m1, e1, pt, fold)
         }
-        point(t, 0, -0.05, 0, 0.1)
-        point(t, side * width * 0.45, 0.025, 0.072, 0.6)
-        point(t, side * width, 0.24 * (1 - t), 0.025, 1.0)
-        point(t, side * width * 0.46, 0.17, 0.016, 0.6)
-        indices.push(j, j + 1, j + 3, j + 1, j + 2, j + 3)
       }
     }
   }

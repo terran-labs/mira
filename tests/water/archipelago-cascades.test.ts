@@ -108,11 +108,20 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
   it('keeps the far fern a cheaper distinct mesh with finite vertices and <= 8 vertex buffers', () => {
     const near = buildFernGeometry(true), far = buildFernGeometry(false)
     expect(far.index!.count).toBeLessThan(near.index!.count)
+    // The fronds were reshaped at the triangle counts the plant already had (#864); a costlier fern is a bug.
+    expect(near.index!.count / 3).toBeLessThanOrEqual(1408)
+    expect(far.index!.count / 3).toBeLessThanOrEqual(150)
     for (const geo of [near, far]) {
       expect(Object.keys(geo.attributes).length + 2).toBeLessThanOrEqual(8)
       expect(Array.from(geo.getAttribute('position').array).every(Number.isFinite)).toBe(true)
       expect(Array.from(geo.getAttribute('normal').array).every(Number.isFinite)).toBe(true)
       expect(Array.from(geo.getAttribute('color').array).every(Number.isFinite)).toBe(true)
+      // Every vertex normal has length: a zero normal renders a black blade.
+      const n = geo.getAttribute('normal')
+      for (let i = 0; i < n.count; i++) expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeGreaterThan(0.99)
+      // No frond dips under the plant's root, where it would sink into the bank.
+      const p = geo.getAttribute('position')
+      for (let i = 0; i < p.count; i++) expect(p.getY(i)).toBeGreaterThanOrEqual(-0.05)
       geo.dispose()
     }
   })
