@@ -1475,6 +1475,8 @@ export class Game {
     // A share of the scene for this draw (see climbShares): the rest is hidden for its length.
     const unshared: THREE.Object3D[] = []
     if (parts.only) for (const unit of parts.units ?? this.scene.children) if (unit.visible && !parts.only.has(unit)) { unit.visible = false; unshared.push(unit) }
+    const preparing = this.preparingWorld
+    this.preparingWorld = true
     try {
       // Systems whose look depends on the level (particle octaves) switch now, not next update.
       if (parts.systems) for (const system of this.systems) system.prepareClimb?.()
@@ -1511,6 +1513,7 @@ export class Game {
       const fleet = parts.fleet ? this.systems.find(system => system.drawClimbFleet) : undefined
       if (fleet) fleet.drawClimbFleet!(submit); else submit()
     } finally {
+      this.preparingWorld = preparing
       for (const o of culled) o.frustumCulled = true
       for (const m of moved) { m.mesh.visible = false; m.mesh.frustumCulled = m.culled; m.mesh.position.copy(m.position); m.mesh.scale.copy(m.scale) }
       restorePrecompileDrawRanges(drawRanges)
@@ -1767,6 +1770,13 @@ export class Game {
   }
   private applyingQuality = false
   private settlingQuality = false
+  private preparingWorld = false
+  /**
+   * True while draws are made only to build shaders: a covered entry, a quality change behind its veil, a climb.
+   * Environment draws the sun's shadow maps for these even with the sun down. A dark entry otherwise left every
+   * caster's shadow shader to be built in play, as the light came back (#1046).
+   */
+  get preparingDraws(): boolean { return this.preparingWorld || this.applyingQuality }
   /** True while Game is applying or settling a quality change behind a covered veil. */
   get isApplyingQuality(): boolean { return this.applyingQuality || this.settlingQuality }
   /** Manual quality changes given up at MANUAL_PREPARE_HARD_MS (evidence and tests). */
@@ -2038,6 +2048,7 @@ export class Game {
       deadline = Math.min(hardDeadline, performance.now() + limit)
       if (label !== undefined) progress?.(label)
     }
+    this.preparingWorld = true
     try {
       const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
         hardDeadline = performance.now() + sceneryBudget
@@ -2054,6 +2065,7 @@ export class Game {
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
       } else this.incompleteEntryLevel = undefined
     } finally {
+      this.preparingWorld = false
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
