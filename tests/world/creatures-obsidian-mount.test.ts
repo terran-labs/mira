@@ -26,11 +26,12 @@ const obsidian = PLANETS.find(recipe => recipe.id === 'obsidian')!
 
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
-function build(seed: number) {
+/** The world is built with the room clock already at `at`, so the pack starts on that moment. */
+function build(seed: number, at = START) {
   const data = sharedTerrain(seed, settingsForRecipe(obsidian)), sampler = new HeightSampler(data)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   const game = { scene, camera, isPaused: false }
-  const clock = { now: START }
+  const clock = { now: at }
   setDayClock(() => clock.now)
   const fauna = createObsidianFauna({ data, game: game as unknown as Game, sampler, liquidHeightAt: () => 0 })
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
@@ -127,14 +128,14 @@ describe.each(SEEDS)('the Emberling pack drawn on Obsidian seed %i', seed => {
     if (Number.isNaN(t0)) return
     const leader = { x: poses[0].x, z: poses[0].z }
     let came = false
+    const tried: string[] = []
     for (let turn = 0; turn < 8 && !came; turn++) {
-      const world = build(seed)
+      const world = build(seed, t0)
       try {
         const a = turn * Math.PI / 4
         const guest = new THREE.Vector3(leader.x + 8 * Math.cos(a), 0, leader.z + 8 * Math.sin(a))
         guest.y = world.ground(guest.x, guest.z) + 1.4
         world.camera.position.copy(guest)
-        world.clock.now = t0
         const animals = world.roots()
         let seconds = 1
         const step = () => { world.fauna.update(seconds += .1); world.clock.now += .1 }
@@ -155,6 +156,7 @@ describe.each(SEEDS)('the Emberling pack drawn on Obsidian seed %i', seed => {
           }
         }
         came = nearest.every((d, m) => d < first[m] - .4)
+        tried.push(nearest.map((d, m) => (first[m] - d).toFixed(1)).join('/'))
         if (!came) continue
         // Just before the pack steps off, every one of them is standing exactly where it was.
         for (const [m, node] of animals.entries()) {
@@ -162,6 +164,6 @@ describe.each(SEEDS)('the Emberling pack drawn on Obsidian seed %i', seed => {
         }
       } finally { world.fauna.dispose() }
     }
-    expect(came, 'the whole pack came over from some side').toBe(true)
+    expect(came, `the whole pack came over from some side (metres closer per member, per side: ${tried.join(' ')})`).toBe(true)
   })
 })

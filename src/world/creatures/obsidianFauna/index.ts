@@ -119,12 +119,14 @@ function glowingCoat(mobile: boolean) {
   const palette = materials(mobile)
   palette.fur.name = 'Obsidian wildlife coat'
   palette.polished.name = 'Obsidian wildlife gloss'
-  const paint = attribute('color', 'vec3')
-  const high = max(max(paint.x, paint.y), paint.z), low = min(min(paint.x, paint.y), paint.z)
+  // TSL nodes are untyped here, as in the rest of the world's shaders.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const paint: any = attribute('color', 'vec3'), pulse: any = userData('glow', 'float')
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const high: any = max(max(paint.x, paint.y), paint.z), low: any = min(min(paint.x, paint.y), paint.z)
   // Vertex paint is linear: charcoal and iris plumage sit near 0.35, ember and magenta above 0.9.
   const accent = smoothstep(.62, .86, high.sub(low).div(high.max(.001)))
-  palette.fur.emissiveNode = skipInNormalsPrePass(
-    paint.mul(accent).mul(nightVisNode).mul(userData('glow', 'float')).mul(GLOW), vec3(0))
+  palette.fur.emissiveNode = skipInNormalsPrePass(paint.mul(accent).mul(nightVisNode).mul(pulse).mul(GLOW), vec3(0))
   return palette
 }
 
