@@ -20,6 +20,8 @@ type Point = readonly [number, number, number]
 
 /** Clear run kept beyond the foot of a ground ramp, so nothing is planted where a vehicle leaves it. */
 const RUN_OUT = 26
+/** Ground beyond an arrival pad's edge that stays open to bots, m: room for one to come alongside. */
+const PAD_YARD = 4
 
 const cache = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 const solids = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
@@ -102,7 +104,12 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   }
   if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, true)
   cache.set(base, discs)
-  solids.set(base, hard)
+  // A raised deck or road may reach over the edge of the arrival pad: the ground there is open.
+  const pad = discs.at(-1)!
+  solids.set(base, !plan.arrivalDisc ? hard : hard.flatMap(d => {
+    const r = Math.min(d.r, Math.hypot(d.x - pad.x, d.z - pad.z) - plan.arrivalDisc!.radius - PAD_YARD)
+    return r > 1 ? [{ x: d.x, z: d.z, r }] : []
+  }))
   return discs
 }
 
