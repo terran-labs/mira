@@ -47,7 +47,7 @@ describe('cave glow worms (#1003)', () => {
         const x = colony.positions[i * 3] + c.centreX, y = colony.positions[i * 3 + 1], z = colony.positions[i * 3 + 2] + c.centreZ
         toLocal(c, x, z, local)
         // Past the portal: a light in the mouth is one in daylight and a draught.
-        expect(local.s - c.portal, 'a glow worm sits well inside the portal').toBeGreaterThan(5)
+        expect(local.s - c.portal, 'a glow worm sits well inside the portal, past the rock a spring mouth reshapes (#819)').toBeGreaterThan(6)
         // Air a step out along the rock's normal and rock a step back: it hangs from a roof that is there.
         const nx = colony.normals[i * 3], ny = colony.normals[i * 3 + 1], nz = colony.normals[i * 3 + 2]
         const probe = (d: number): number => {

@@ -75,7 +75,11 @@ export const GLOW_WORM_MAX_MIRRORS = 2600
 export const NO_WATER = -1e9
 
 const CELL = 0.5
-/** Metres past the portal before the first light, and where a colony reaches full strength. */
+/**
+ * Metres past the portal before the first light, and where a colony reaches full strength.
+ * The first must stay above 6: the rock within about 6 m of a spring opening is reshaped after the
+ * cave field is computed (#819), so a place worked out from the field there can be off the rock.
+ */
 const MOUTH_BARE = 7
 const MOUTH_FULL = 24
 const WASH_CELL = 1.7
