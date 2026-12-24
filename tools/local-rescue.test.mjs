@@ -7,6 +7,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { placesToSkip } from './lib/lost-work.mjs'
 import { dueFiles, folderFor, heldBecause, holdsSecret, looksSecret, parseStatus, quickList, searched, sortFile } from './local-rescue.mjs'
 
 const TOOL = fileURLToPath(new URL('./local-rescue.mjs', import.meta.url))
@@ -445,7 +446,7 @@ test('backup saves the commits origin lacks, and a clone of origin gets them bac
   for (const name of ['fix/53-token', 'fix/54-on-token', 'fix/55-told', 'fix/56-wide', 'fix/57-packed']) {
     assert.match(row(first, name).bundleHeld, name === 'fix/57-packed' ? /cannot be searched for secrets/ : /looks like a secret/, name)
     assert.equal(row(first, name).bundledAt, null, name)
-    assert.match(first.stderr, new RegExp(`NOT SAVED  the commits of ${name}: `), name)
+    assert.match(first.stderr, new RegExp(`NOT SAVED  the \\d+ commits of ${name}: `), name)
   }
   for (const h of [token, onToken, told]) assert.ok(!bundles().some((f) => f.includes(h.slice(0, 9))))
   assert.ok(!(first.stdout + first.stderr + JSON.stringify(first.record)).includes(FAKE_TOKEN))
@@ -565,29 +566,81 @@ test('a place that may not be opened is counted and nothing else', () => {
   write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like); write('.runtime/notes.md', 'x\n', like)
   const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md')]
   for (const f of closed) chmodSync(f, 0o000)
-  const sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz')) : [])
 
-  // Without the list, or with a path in it that is not there, nobody knows what is closed.
-  const list = join(at, 'local-rescue-skip.txt')
-  rmSync(list)
-  assert.match(tool('--backup', '--files').stderr, /no files were saved, because the list of places/)
-  for (const wrong of [`${shut}-typo`, 'shut']) {
-    writeFileSync(list, `${wrong}\n`)
-    assert.match(tool('--backup', '--files').stderr, /no files were saved, because the list of places/, wrong)
-  }
-  assert.deepEqual(sent(), [])
-
-  writeFileSync(list, `# closed\n${shut}\n`)
-  const r = tool('--backup', '--files'), row = (path) => r.record.rows.find((x) => x.path === path)
+  // Bug: a listed path in the wrong case is there for a disk that ignores case, but it closed nothing. The
+  // same with a worktree that git knows by another case than the disk's.
+  const typed = existsSync(join(at, 'SHUT')) ? join(at, 'SHUT') : shut, empty = join(at, 'empty')
+  mkdirSync(empty)
+  writeFileSync(join(at, 'local-rescue-skip.txt'), `# closed\n${typed}\n${empty}\n`)
+  const known = join(at, 'repo', '.git', 'worktrees', 'shut', 'gitdir')
+  writeFileSync(known, readFileSync(known, 'utf8').replace('/shut/', typed === shut ? '/shut/' : '/Shut/'))
+  const r = tool('--backup', '--files'), row = (path) => r.record.rows.find((x) => x.path?.toLowerCase() === path.toLowerCase())
+  assert.match(r.stdout, /closed {2}.*\/empty {2}no uncommitted files seen in it/)
   assert.equal(r.status, 1)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
   for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
   assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md/))
-  assert.equal(row(shut).copiedAt, null)
+  assert.deepEqual([row(shut).closed, row(shut).copiedAt, row(like).closed], [true, null, false])
+  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 2])
+  // Bug: a worktree with nothing but closed files had no date, so work of today counted as old.
+  const [{ newestEdit, files }] = Object.values(row(shut).skipped.places)
+  assert.ok(files === 2 && Date.now() - Date.parse(newestEdit) < 600_000)
   assert.ok(row(like).copiedAt && row(join(at, 'repo')).copiedAt)
-  const inside = sent().flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n'))
-  assert.deepEqual(inside.sort(), ['new.ts', 'src/open.ts'])
+  const sent = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz'))
+  assert.deepEqual(sent.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')).sort(), ['new.ts', 'src/open.ts'])
   for (const f of closed) chmodSync(f, 0o600)
+})
+
+// Bug: every listing read the commits of a closed worktree, and they went to Nexus with a branch or tag that
+// carries them (24 December 2026). Here one of their files is gone from git, so whatever looks inside fails.
+test('commits of a closed worktree, and all that stands on them, are counted and never read or sent', () => {
+  const { at, repo, env, nexus, git, commit, write, tool, remote } = setUp('shut')
+  const shut = join(at, 'shut'), named = join(at, 'shut-branch'), onTop = join(at, 'on-top'), list = join(at, 'local-rescue-skip.txt')
+  const inShut = (...a) => execFileSync('git', ['-C', shut, ...a], { env, encoding: 'utf8' }).trim()
+  git('worktree', 'add', '-q', '--detach', shut)
+  for (const name of ['one', 'two']) { write(`${name}.ts`, `const ${name} = '${FAKE_TOKEN}'\n`, shut); inShut('add', '-A'); inShut('commit', '-qm', `use ${FAKE_TOKEN}`) }
+  const [second, first] = inShut('rev-list', '-2', 'HEAD').split('\n'), next = (message) => git('commit-tree', `${second}^{tree}`, '-p', second, '-m', message)
+  git('branch', 'fix/70-middle', first); git('branch', 'fix/71-carries', next('more')); git('tag', 'at-second', second); git('tag', 'carries-too', next('other'))
+  git('worktree', 'add', '-q', onTop, 'fix/71-carries'); write('one.ts', 'edited\n', onTop)
+  git('worktree', 'add', '-q', '-b', 'fix/73-theirs', named, first)
+  git('checkout', '-q', '-b', 'fix/72-open'); const open = commit('src/b.ts', 'x\n'); git('checkout', '-q', 'main')
+  const blob = git('rev-parse', `${first}:one.ts`), before = remote(), sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => /\.(bundle|tgz)$/.test(f)) : [])
+  rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)))
+
+  writeFileSync(list, `${shut}\n${named}\n`)
+  const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
+  assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
+  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held']].sort())
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 4, files: 1, bytes: 7 })
+  for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named].includes(r.path) ? null : 'it stands on commits of a closed place, so its own are only counted too'])
+
+  // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
+  for (const text of ['\n', `${shut}-typo\n`, 'shut\n']) { writeFileSync(list, text); assert.throws(() => placesToSkip(list), /nothing was read or sent/, text) }
+  rmSync(list)
+  for (const args of [[], ['--backup', '--commits'], ['--push', '--all']]) {
+    const refused = tool(...args)
+    assert.deepEqual([refused.status, refused.stdout, refused.record.ok, refused.record.goodAt, refused.record.rows], [1, '', false, good.record.goodAt, good.record.rows], String(args))
+    assert.match(refused.stderr, /^PROBLEM {2}nothing was read or sent, because the list of closed places could not be used/)
+  }
+  assert.deepEqual([sent(), remote()], [[], before])
+
+  writeFileSync(list, `${shut}\n${named}\n`)
+  const saved = tool('--backup')
+  assert.equal(saved.status, 1)
+  assert.doesNotMatch(saved.stderr, /PROBLEM/)
+  for (const line of [/the 2 commits of .*\/shut: a closed place/, /the 3 commits of .*\/on-top: it stands on commits of a closed place/, /the 1 commits of fix\/70-middle: it stands/, /the 3 commits of refs\/tags\/carries-too: it stands/, /1 files, 1 MB, in .*\/on-top: skipped by rule/]) assert.match(saved.stderr, line)
+  assert.deepEqual(sent().map((f) => f.slice(-16)), [`${open.slice(0, 9)}.bundle`])
+  tool('--push', '--all', '--only', 'fix/71-carries')
+  assert.deepEqual(remote(), before)
+  tool('--push', '--all')
+  assert.deepEqual(remote(), { ...before, 'fix/72-open': open })
+  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|73-theirs|${FAKE_TOKEN}`))))
+
+  // Bug: a closed worktree that lost its .git was no worktree any more, and its commits were open.
+  rmSync(join(shut, '.git'))
+  writeFileSync(list, `${shut}\n`)
+  const lost = tool()
+  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 4])
 })

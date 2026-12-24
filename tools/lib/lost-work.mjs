@@ -3,9 +3,9 @@
 // so it uses the SSH alias already configured here. It never asks for a password, never accepts a
 // new host key, and sends no credential.
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 const NEXUS = process.env.MIRA_NEXUS_HOST || 'nexus'
 export const SSH = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', NEXUS]
@@ -56,6 +56,26 @@ export function writeWhole(file, value) {
 export function readRecord(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
 }
+
+/**
+ * The closed places: the paths in local-rescue-skip.txt beside the record, one on a line. Nobody opens a
+ * file there or a commit of a worktree there. Throws when the list is missing, empty or names a path that is
+ * not there: a mistake must not open what it was meant to close. A list with only a # line closes nothing.
+ * This disk ignores upper and lower case, so every path is given as the disk itself spells it.
+ */
+export function placesToSkip(record) {
+  try {
+    const lines = readFileSync(join(dirname(record), 'local-rescue-skip.txt'), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean)
+    if (!lines.length) throw new Error('it is empty')
+    return lines.filter((l) => !l.startsWith('#')).map((path) => {
+      if (!isAbsolute(path)) throw new Error(`${path} is not a whole path`)
+      return realpathSync.native(path)
+    })
+  } catch (e) { throw new Error(`nothing was read or sent, because the list of closed places could not be used: ${e.message}`) }
+}
+
+/** The one of `places` that `path` lies in. Give the path as realpathSync.native() spells it. */
+export const placeOf = (path, places) => places.find((p) => path === p || path.startsWith(`${p}/`))
 
 /** `--name value` from the command line. */
 export function option(name, fallback = null, argv = process.argv) {
