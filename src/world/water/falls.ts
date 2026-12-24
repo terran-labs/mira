@@ -203,7 +203,7 @@ export const CONFLUENCE_RUN = 16
 /** Metres a water ribbon reaches out over the still water it enters, thinning to nothing. */
 export const CONFLUENCE_REACH = 9
 /** A river point this close above a still surface that covers it lies in that liquid, metres. */
-const IN_STILL = 0.3
+export const IN_STILL = 0.3
 
 /**
  * A draped river line with its confluence weights (issue 289): where a river runs into a lake,

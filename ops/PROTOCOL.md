@@ -58,7 +58,7 @@ Git and GitHub issues are the sole record of built work (never chat history or m
 
 Operating rules:
 - **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label tested revisions `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
-- **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
+- **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release (from the repository: `git show origin/release/beta-N:tools/unshipped-report.mjs > /tmp/unshipped-report.mjs`, then `node /tmp/unshipped-report.mjs`); resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
 - **Handoffs rebuild from the record:** list every unmerged branch and open issue with a branch and reconcile the checklist before reporting status.
 - **Stopped workers leave a trail:** record on each issue what was pushed, what was not, and where uncommitted work lives the same day.
 - **Reviews have an owner and a day:** review offered tips in the same session or put them on the checklist with a named owner. Accepted branches ride the next train; missing two trains is a fault to explain on the issue.
@@ -76,6 +76,8 @@ The release Mac has 12 cores (8 performance, 4 efficiency) and 3 heavy slots. Ov
   - Start any local server, run the check, and stop the server inside one job with time limits on every wait.
   - `MIRA_HEAVY_PRIORITY=1` is reserved for release-path jobs and owner-requested weekly video renders (either from the coordinator or weekly video thread, per request only, never default; release jobs still outrank film renders).
   - Default timeout is 30 minutes. Long production-tier suites or 30-cell performance matrices must raise `MIRA_HEAVY_TIMEOUT_S` (for example `3600` or `7200`).
+  - A Vitest run that names no test files, and `npm test`, take a heavy slot. Name the files to use a fast one.
+  - From a release's deploy to the end of its live checks no other heavy job starts. Typechecks and named unit tests keep going.
   - Report counts from actual result lines, never totals.
 
 ## 5. Integration, merging, acceptance, and channels

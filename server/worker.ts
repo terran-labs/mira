@@ -13,10 +13,10 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
-  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER,
+  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
   PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
@@ -171,6 +171,10 @@ interface Attachment {
   /** Client terrain-generation capabilities kept across hibernation wakes. */
   alpineRelief4?: true
   terrainRevision?: number
+  /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
+  release?: string
+  /** The release this socket's client said it runs, as the Worker passed it on (#836). */
+  rel?: string
 }
 
 function attachmentChannel(att: Attachment | null): Channel | undefined {
@@ -319,6 +323,25 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (playerId) headers.set(PLAYERS_TODAY_HEADER, playersTodayDigest(playerId))
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
     const asked = url.searchParams.get('room') ?? ''
+    // A client on another release than this deployment's is seated with its own release only
+    // (#836). This comes before every public-room rule: seats, overflow and created public
+    // worlds belong to the current release, and an off-release room is its release's only one.
+    headers.delete(RELEASE_HEADER)
+    // A client that names no release is a build from before this rule: a tab left open since,
+    // or an old pinned page. It is on some other release by definition, so it is seated with
+    // its own kind (UNNAMED_RELEASE) and never with the current release. A deployment that
+    // does not know its own release (a development server) has nothing to compare and seats
+    // everyone together.
+    const current = await ownVersion(req, env)
+    const theirs = releaseOf(url.searchParams.get('rel')) ?? UNNAMED_RELEASE
+    // On a public address, a deployment that cannot read its own release seats nobody: seating
+    // everyone together there would put two builds on one world. The client tries again.
+    if (!current && publicHost(url.hostname)) return busy()
+    // The room object is told both releases on every seat, and judges for itself (seatRefusal).
+    if (current) headers.set(RELEASE_HEADER, `${theirs} ${current}`)
+    if (current && theirs !== current) {
+      return env.ROOMS.get(env.ROOMS.idFromName(releaseRoomId(roomName(asked), theirs))).fetch(new Request(req, { headers }))
+    }
     const exactBase = exactPublicBase(asked)
     if (exactBase) {
       const exact = exactPublicRoom(asked)
@@ -498,6 +521,40 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
 }
 
 /**
+ * Every address but a development one. Named by what is local, not by Mira's domains: an older
+ * domain that still serves the game must be held to the same rule as mira.cc.
+ */
+export function publicHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
+  return !(host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.test'))
+}
+
+/**
+ * Whether a room object must turn a socket away over its release (#836), given what the Worker
+ * said (`claim`, null when it said nothing), the release this object itself runs (`mine`, null
+ * when it cannot tell) and the release this object already seats apart (`seated`, null for the
+ * room that holds the current release).
+ *
+ * The Worker routes, but the room is the judge. For a few seconds around a deploy a Worker still
+ * on the previous build calls its own release current: it would seat an old client in the
+ * current room, or a new client apart from its own release. A room object restarts on the new
+ * build at once, so it knows better, and refuses both. The client's ordinary reconnect then
+ * reaches a Worker that agrees.
+ */
+export function seatRefusal(claim: { theirs: string; current: string } | null, mine: string | null, seated: string | null, publicAddress: boolean): boolean {
+  if (!claim) return mine !== null && publicAddress // every Worker that knows its release says so
+  const apart = claim.theirs !== claim.current ? claim.theirs : null
+  if (seated !== null && apart !== seated) return true // this object seats one other release, and only that
+  if (mine === null) return false
+  return apart === null ? claim.theirs !== mine : claim.theirs === mine
+}
+
+function releaseFromHeader(value: string | null): { theirs: string; current: string } | null {
+  const [theirs, current] = (value ?? '').split(' ').map(releaseOf)
+  return theirs && current ? { theirs, current } : null
+}
+
+/**
  * The room a socket request reaching a room object is for. An overflow room's name comes only
  * from the Worker's header (which it strips from every caller); otherwise ?room=, slugged.
  */
@@ -511,11 +568,12 @@ function busy(): Response {
   return socketRefusal(CLOSE_BUSY, 'busy')
 }
 
-function socketRefusal(code: number, reason: string): Response {
+function socketRefusal(code: number, reason: string, say = true): Response {
   const pair = new WebSocketPair()
   const socket = pair[1] as HibernatingWebSocket & { accept(): void }
   socket.accept()
-  socket.send(JSON.stringify({ type: 'error', message: reason }))
+  // Unsaid for a refusal no client should show: older clients print an error they do not know.
+  if (say) socket.send(JSON.stringify({ type: 'error', message: reason }))
   socket.close(code, reason)
   return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
 }
@@ -829,7 +887,8 @@ async function frozenVersions(req: Request, env: Env): Promise<string[]> {
 /** This deployment's version, from its own build.json, read once per isolate (a failure is retried). */
 let own: Promise<string | null> | undefined
 function ownVersion(req: Request, env: Env): Promise<string | null> {
-  own ??= env.ASSETS.fetch(new Request(new URL('/build.json', req.url)))
+  // Every room socket asks now (#836), so a deployment with no assets at all must answer null, not throw.
+  own ??= Promise.resolve().then(() => env.ASSETS.fetch(new Request(new URL('/build.json', req.url))))
     .then(async (r) => (r.ok ? versionOf(((await r.json()) as { version?: string }).version ?? null) : null))
     .catch(() => null)
     .then((v) => { if (v === null) own = undefined; return v })
@@ -1011,6 +1070,10 @@ export class RoomDO {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
+      // Which release this object seats, when it is not the deployment's own (#836). Stored, not
+      // read from the sockets: the last report of an emptied room has no socket left to ask, and
+      // made under the plain name it would erase the current release's room from the counts.
+      this.release = (await state.storage.get<string>('release')) ?? null
     })
   }
 
@@ -1028,9 +1091,16 @@ export class RoomDO {
   private report(room: Room): void {
     const presence = room.presence(true)
     // The channel its players connected through (launch analytics' presence rows), if known.
-    const report = { room: room.name, ...presence, nameSeed: room.worldNameSeed, ...(this.channel ? { channel: this.channel } : {}) }
+    // An off-release room counts under its own key, so it never passes for the current
+    // release's room of the same name when public seats are handed out.
+    const report = { room: this.release ? releaseRoomId(room.name, this.release) : room.name, ...presence, nameSeed: room.worldNameSeed, ...(this.channel ? { channel: this.channel } : {}) }
     this.state.waitUntil(this.reporter.report(report, [presence.seed, report.nameSeed]))
   }
+
+  /** Set when this object seats another release than the deployment's (releaseRoomId). */
+  private release: string | null = null
+  /** The sockets already here have been checked against this object's own release, once it was known. */
+  private seatsChecked = false
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
@@ -1409,23 +1479,45 @@ export class RoomDO {
       } catch { /* The exact generated room requires authorization from the Worker. */ }
       if (!createdWorld) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
     }
+    // Same release, same room (#836): this object checks the seat the Worker chose (seatRefusal).
+    const claim = releaseFromHeader(req.headers.get(RELEASE_HEADER))
+    const mine = await ownVersion(req, this.env)
+    if (seatRefusal(claim, mine, this.release, publicHost(url.hostname))) {
+      logEvent('seat_refused', { room: name, theirs: claim?.theirs ?? null, said: claim?.current ?? null, mine })
+      return socketRefusal(CLOSE_RELEASE, 'release', false)
+    }
+    const release = claim && claim.theirs !== claim.current ? { theirs: claim.theirs, current: mine ?? claim.current } : null
     const room = this.ensureRoom(name, channel, createdWorld)
     const pair = new WebSocketPair()
     const server = pair[1]
     this.state.acceptWebSocket(server)
+    if (release && this.release !== release.theirs) {
+      this.release = release.theirs
+      this.state.waitUntil(this.state.storage.put('release', release.theirs))
+    }
+    // Anyone seated here while this object could not yet tell its own release is checked now.
+    if (mine && !this.seatsChecked) {
+      this.seatsChecked = true
+      for (const ws of this.state.getWebSockets()) {
+        if (ws === server) continue
+        const rel = (ws.deserializeAttachment() as Attachment | null)?.rel
+        if (rel !== undefined && rel !== (this.release ?? mine)) { try { ws.close(CLOSE_RELEASE, 'release') } catch { /* already gone */ } }
+      }
+    }
     const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
     const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
     server.serializeAttachment({
       room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
       ...(createdWorld ? { createdWorld } : {}), ...(pending ? { creationPending: true } : {}),
-      ...(pt ? { pt } : {}),
+      ...(pt ? { pt } : {}), ...(release ? { release: release.theirs } : {}), ...(claim ? { rel: claim.theirs } : {}),
     } satisfies Attachment)
     const geo = geoFromHeader(req.headers.get(GEO_HEADER))
     if (geo.channel) this.channel = geo.channel
     room.setGeo(this.peer(server), geo)
     room.setPlayersTodayKey(this.peer(server), pt)
     room.connect(this.peer(server), channel)
-    logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length })
+    if (release) server.send(JSON.stringify({ type: 'release', current: release.current }))
+    logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length, ...(release ? { release: release.theirs } : {}), ...(mine ? { judged: mine } : {}) })
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
   }
 
@@ -1735,7 +1827,7 @@ export class RoomDO {
           // the close completes: forget who it was.
           try {
             const att = ws.deserializeAttachment() as Attachment | null
-            if (att?.info) ws.serializeAttachment({ room: att.room, channel: attachmentChannel(att), at: att.at } satisfies Attachment)
+            if (att?.info) ws.serializeAttachment({ room: att.room, channel: attachmentChannel(att), at: att.at, ...(att.release ? { release: att.release } : {}), ...(att.rel ? { rel: att.rel } : {}) } satisfies Attachment)
           } catch {
             // No attachment API on this socket: nothing to forget.
           }

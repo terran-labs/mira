@@ -635,8 +635,9 @@ export class Materialize implements System {
       if(!look.active)continue
       const c=look.centre
       const surface=this.surfaceAt(c.x,c.y,c.z)
-      const distance=this.game.camera?this.game.camera.position.distanceTo(c):0
-      look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance)
+      const eye=this.game.camera?.position
+      const distance=eye?eye.distanceTo(c):0
+      look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance,eye)
     }
   }
 

@@ -90,9 +90,9 @@ describe('the room connection carries only the Worker\'s digest', () => {
     let seen: Request | null = null
     const env = {
       ROOMS: { idFromName: (n: string) => n, get: () => ({ fetch: async (r: Request) => { seen = r; return new Response(null, { status: 204 }) } }) },
-      ASSETS: { fetch: async () => new Response('') },
+      ASSETS: { fetch: async (r: Request) => new URL(r.url).pathname === '/build.json' ? Response.json({ version: 'v26.12.2302' }) : new Response('') },
     }
-    await worker.fetch(new Request('https://mira.cc/ws?room=private-test-room', { headers: { upgrade: 'websocket', ...headers } }), env as never)
+    await worker.fetch(new Request('https://mira.cc/ws?room=private-test-room&rel=26.12.2302', { headers: { upgrade: 'websocket', ...headers } }), env as never)
     return seen as Request | null
   }
 

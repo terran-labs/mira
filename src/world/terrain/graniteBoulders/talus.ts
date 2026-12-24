@@ -7,6 +7,8 @@ import { nearCavern } from '../caves/cavernLayout'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { hash2, rng } from '../noise'
 import { waterBodyAt } from '../../water/waterBody'
+import { nearestImage } from '../../../../shared/wrap'
+import { Euler, Quaternion, Vector3, type BufferGeometry } from 'three/webgpu'
 
 /** Build from the largest resting blocks inwards. Smaller pieces pack the
  * gaps and trail back towards the cliff. Only accepted fans reserve ground. */
@@ -90,4 +92,80 @@ export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: T
     fans++
   }
   return out
+}
+
+/** Where a cliff shell stands, as TerrainOutcroppings draws and collides it. */
+export type TalusWall = Pick<TerrainOutcropping, 'x' | 'y' | 'z' | 'sx' | 'sy' | 'sz' | 'yaw' | 'pitch' | 'roll'>
+
+/** The point a stone is judged by: its core, a third of the way up from its seat. */
+export const talusCore = (s: GraniteInstance) => ({ x: s.x, y: s.y + s.sy * 0.35, z: s.z })
+
+const GRID = 32
+
+/**
+ * Drop talus whose core lies inside a cliff (#821). A fan clears its own wall but was never
+ * checked against its neighbours, so some fans were planted inside the next cliff, where nobody
+ * sees them and their colliders sit buried. Planting runs unchanged and this filters after it:
+ * every stone that stays keeps its pose bit for bit, and no stone appears in open ground, so an
+ * existing world loses only stones buried in rock. `shell` is the finest cliff shell
+ * (buildButtress(0)), the same on every device, so every player keeps the same stones.
+ */
+export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonly TalusWall[], shell: BufferGeometry, size: number): GraniteInstance[] {
+  const pos = shell.getAttribute('position'), index = shell.index
+  const T = index ? index.count / 3 : pos.count / 3
+  const v = (t: number, k: number) => index ? index.getX(t * 3 + k) : t * 3 + k
+  // Bucket triangles by their footprint in the shell's own XZ, so a ray along local +Y meets
+  // only its cell's triangles. Parity of crossings: odd is inside. The shell's buried base is
+  // open, which a ray upward never needs.
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, reach = 0
+  for (let i = 0; i < pos.count; i++) {
+    x0 = Math.min(x0, pos.getX(i)); x1 = Math.max(x1, pos.getX(i))
+    z0 = Math.min(z0, pos.getZ(i)); z1 = Math.max(z1, pos.getZ(i))
+    reach = Math.max(reach, Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)))
+  }
+  const cw = (x1 - x0) / GRID || 1, ch = (z1 - z0) / GRID || 1
+  const cellOf = (x: number, z: number) => {
+    const i = Math.floor((x - x0) / cw), j = Math.floor((z - z0) / ch)
+    return i < 0 || j < 0 || i >= GRID || j >= GRID ? -1 : j * GRID + i
+  }
+  const cells: number[][] = Array.from({ length: GRID * GRID }, () => [])
+  for (let t = 0; t < T; t++) {
+    let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity
+    for (let k = 0; k < 3; k++) { const x = pos.getX(v(t, k)), z = pos.getZ(v(t, k)); a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z) }
+    for (let j = Math.max(0, Math.floor((c - z0) / ch)); j <= Math.min(GRID - 1, Math.floor((d - z0) / ch)); j++)
+      for (let i = Math.max(0, Math.floor((a - x0) / cw)); i <= Math.min(GRID - 1, Math.floor((b - x0) / cw)); i++) cells[j * GRID + i].push(t)
+  }
+  function crossings(x: number, y: number, z: number): number {
+    const cell = cellOf(x, z)
+    if (cell < 0) return 0
+    let n = 0
+    for (const t of cells[cell]) {
+      const ia = v(t, 0), ib = v(t, 1), ic = v(t, 2)
+      const ax = pos.getX(ia), az = pos.getZ(ia), bx = pos.getX(ib), bz = pos.getZ(ib), cx = pos.getX(ic), cz = pos.getZ(ic)
+      const det = (bx - ax) * (cz - az) - (cx - ax) * (bz - az)
+      if (Math.abs(det) < 1e-12) continue
+      const u = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / det
+      const w = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / det
+      if (u < 0 || w < 0 || u + w > 1) continue
+      if (pos.getY(ia) + u * (pos.getY(ib) - pos.getY(ia)) + w * (pos.getY(ic) - pos.getY(ia)) > y) n++
+    }
+    return n
+  }
+  const e = new Euler(), q = new Quaternion(), p = new Vector3()
+  const frames = walls.map(w => ({ w, inv: q.setFromEuler(e.set(w.pitch, w.yaw, w.roll, 'YXZ')).clone().invert(), r: reach * Math.max(w.sx, w.sy, w.sz) }))
+  // Three nearly coincident rays, two of which must agree, so a ray grazing an edge cannot flip it.
+  const nudge = [[0, 0], [0.0031, 0.0017], [-0.0019, 0.0029]]
+  return stones.filter(stone => {
+    const c = talusCore(stone)
+    for (const { w, inv, r } of frames) {
+      const wx = nearestImage(w.x, c.x, size), wz = nearestImage(w.z, c.z, size)
+      if ((c.x - wx) ** 2 + (c.y - w.y) ** 2 + (c.z - wz) ** 2 > r * r) continue
+      p.set(c.x - wx, c.y - w.y, c.z - wz).applyQuaternion(inv)
+      p.set(p.x / w.sx, p.y / w.sy, p.z / w.sz)
+      let odd = 0
+      for (const [dx, dz] of nudge) if (crossings(p.x + dx, p.y, p.z + dz) % 2) odd++
+      if (odd >= 2) return false
+    }
+    return true
+  })
 }

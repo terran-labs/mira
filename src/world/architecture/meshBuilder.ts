@@ -37,6 +37,7 @@ import {
   type OnionDomeSpec,
   type OverpassSpec,
   type PlinthSkirtSpec,
+  type RailGap,
   type RampSpec,
   type RoomSpec,
   type SkybridgeSpec,
@@ -129,6 +130,8 @@ class MeshCollector {
   private readonly guardIdx: number[] = []
   private readonly guardVertex = new Map<string, number>()
   readonly guards = new RouteGuards()
+  /** The openings the piece being built marks in its own rails (`railGaps`). */
+  railGaps?: readonly RailGap[]
   routeSurface = false
   readonly biosphereDomes: BiosphereDomeAnchor[] = []
   readonly clearance = new SupportClearance()
@@ -173,7 +176,7 @@ class MeshCollector {
     const magnitude = Math.hypot(outwardX, outwardZ)
     if (magnitude < 1e-6) return
     this.guards.edges.push({ from, to, owner: this.clearance.owner, height: Math.max(1.8, height), curb, glow, section,
-      outward: [outwardX / magnitude, outwardZ / magnitude] })
+      outward: [outwardX / magnitude, outwardZ / magnitude], openings: this.railGaps })
   }
 
   addGuardApproach(section: number, triangles: readonly (readonly V3[])[]): void {
@@ -2059,6 +2062,7 @@ function emitBasePrimitives(
   }
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
+    m.railGaps = 'railGaps' in prim ? prim.railGaps : undefined
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'room'
     m.collectFaces = collectFaces && prim.kind !== 'plinth'
     m.roadDepth = prim.kind === 'room' ? 0.7 : 'thickness' in prim ? prim.thickness : 0

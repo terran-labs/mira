@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { freeRetired, RETIRE_FRAMES, retiredCounts } from '../../src/core/retire'
+import type { PlasmaFx } from '../../src/gear/plasma/PlasmaFx'
 import { ImpactFx } from '../../src/gear/impact/ImpactFx'
 import { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
 import { SparkBatch } from '../../src/gear/impact/SparkBatch'
@@ -85,7 +86,7 @@ describe('gear GPU disposal, retire(), and world-switch reset lifecycle', () => 
     b.dispose()
   })
 
-  it('ImpactFx.reset() clears scorches, sparks, flash, debris, and ground light', () => {
+  it('ImpactFx.reset() clears scorches, sparks, plasma bursts and debris', () => {
     const game = makeFakeGame()
     const fx = new ImpactFx(game, () => ({ surfaceAt: () => 'rock' } as any))
     fx.impact(
@@ -99,26 +100,24 @@ describe('gear GPU disposal, retire(), and world-switch reset lifecycle', () => 
     const priv = fx as unknown as {
       sparks: SparkBatch
       scorch: ScorchMarks
-      flash: { mesh: THREE.Mesh; clock: { value: number } }
+      plasma: PlasmaFx
       debris: { mesh: THREE.Mesh; clock: { value: number } }
       light: { active: number }
     }
     expect(priv.sparks.mesh.visible).toBe(true)
     expect(priv.scorch.mesh.visible).toBe(true)
-    expect(priv.flash.mesh.visible).toBe(true)
-    expect(priv.light.active).toBeGreaterThan(0)
+    expect(priv.plasma.lifeCount).toBeGreaterThan(0)
 
-    const beforeClock = priv.flash.clock.value
+    const beforeClock = priv.debris.clock.value
     fx.reset()
 
     expect(priv.sparks.mesh.visible).toBe(false)
     expect(priv.sparks.emitted).toBe(0)
     expect(priv.scorch.mesh.visible).toBe(false)
     expect(priv.scorch.mesh.count).toBe(0)
-    expect(priv.flash.mesh.visible).toBe(false)
+    expect(priv.plasma.lifeCount).toBe(0)
     expect(priv.debris.mesh.visible).toBe(false)
-    expect(priv.flash.clock.value).toBeGreaterThan(beforeClock + 5)
-    expect(priv.debris.clock.value).toBe(priv.flash.clock.value)
+    expect(priv.debris.clock.value).toBeGreaterThan(beforeClock + 5)
     expect(priv.light.active).toBe(0)
 
     fx.dispose()
@@ -214,7 +213,7 @@ describe('gear GPU disposal, retire(), and world-switch reset lifecycle', () => 
     expect(() => rack.dispose()).not.toThrow()
   })
 
-  it('Lasers retires removed transient shot and glow meshes and clears state on reset()', () => {
+  it('Lasers clears shots and their plasma on reset() and leaves nothing in the scene on dispose()', () => {
     flushRetire()
     const game = makeFakeGame()
     const lasers = new Lasers(game, {
@@ -228,19 +227,19 @@ describe('gear GPU disposal, retire(), and world-switch reset lifecycle', () => 
     lasers.spawn(1, { id: 7, o: [0, 2, 0], d: [0, 0, -1], boost: 0, t: 10 }, 0)
     expect(lasers.count).toBe(1)
 
-    const shotMesh = (lasers as unknown as { shots: { mesh: THREE.Group }[] }).shots[0].mesh
-    const childDisposed = vi.fn()
-    shotMesh.children[0].addEventListener('dispose', childDisposed)
+    const { plasma } = lasers as unknown as { plasma: PlasmaFx }
+    expect(plasma.lifeCount).toBeGreaterThan(0)
+    lasers.update(1 / 60, 1)
+    expect(plasma.volumes.mesh.visible).toBe(true)
 
     lasers.reset()
     expect(lasers.count).toBe(0)
-    expect(retiredCounts().pending).toBeGreaterThan(0)
-
-    flushRetire()
-    expect(childDisposed).toHaveBeenCalledTimes(1)
+    expect(plasma.lifeCount).toBe(0)
+    expect(plasma.volumes.mesh.visible).toBe(false)
 
     lasers.dispose()
     flushRetire()
+    expect(plasma.volumes.mesh.parent).toBeNull()
   })
 
   it('Yoink retires LiftField near + beyond meshes on carry end and commits cleared wave edges', () => {

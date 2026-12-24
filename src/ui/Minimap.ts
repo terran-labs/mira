@@ -36,6 +36,8 @@ export interface MapEntity {
   /** Whoever is "it" in Tag. */
   it?: boolean
   zorbed?: boolean
+  /** The viewer hears this player speaking in room voice (#852): a ring in their colour. */
+  speaking?: boolean
   self?: boolean
 }
 /** Only filters the marker list the room already permits. */
@@ -372,7 +374,7 @@ export function markColor(hex: string | undefined): string {
 
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
-  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
+  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean; speaking: boolean
   feature?: TerrainLandmark['feature']
   landmark: LandmarkKind; tier: LandmarkTier
   color: string; shades: readonly string[]; accent: string
@@ -385,7 +387,7 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, speaking: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
@@ -612,7 +614,9 @@ export class Minimap {
       const existed = n < this.count
       const slot = this.slots[n] ?? (this.slots[n] = newSlot()); n++
       const zorbed = Boolean(entity.zorbed)
-      if (!existed || slot.zorbed !== zorbed) changed = true
+      const speaking = Boolean(entity.speaking)
+      if (!existed || slot.zorbed !== zorbed || slot.speaking !== speaking) changed = true
+      slot.speaking = speaking
       const kind = entity.kind ?? 'person'
       const landmark: LandmarkKind = entity.landmark ?? 'monument'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
@@ -1400,6 +1404,16 @@ export class Minimap {
       } else {
         this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
         if (s.it && mapTag.value) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
+      }
+      if (s.speaking && person) {
+        // Speaking in room voice: one ring in the player's own colour, clear of the Tag mark.
+        // A dark ring under the coloured one, so it stays findable on bright terrain at the map's
+        // true size on a phone (the first version was a single thin stroke and got lost there).
+        const ring = ((zorbed ? ZORB_DOT.person : ARROW.person) + 3.5) * m
+        ctx.beginPath(); ctx.arc(x, y, ring, 0, Math.PI * 2)
+        ctx.globalAlpha = inside * .45; ctx.strokeStyle = '#000'; ctx.lineWidth = 3.6 * this.px; ctx.stroke()
+        ctx.globalAlpha = inside; ctx.strokeStyle = s.color; ctx.lineWidth = 2.2 * this.px; ctx.stroke()
+        ctx.globalAlpha = 1
       }
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)

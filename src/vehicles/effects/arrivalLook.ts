@@ -54,6 +54,20 @@ const DEPART_RELEASE = .3
 const CANCEL_SECONDS = .25
 /** Beyond about 1 / FAR_SCALE metres (at size 1) the cloud and beam grow with distance. */
 const FAR_SCALE = 1 / 25
+/**
+ * Metres outside the column's wall over which it clears for a lens coming close (#831). The column
+ * stands on the vehicle's own axis, and a driver's eye can be inside it: the Buggy's is on the axis
+ * and Rey's 14 cm from it. Seen from inside, its two-sided wall is an opaque sheet of light on
+ * every side: the world washed out in Ride view through the hold and vanished at the release.
+ */
+const COLUMN_LENS_GAP = .15, COLUMN_LENS_CLEAR = .85
+/**
+ * How much of the light column a lens `d` metres from its axis sees: none within its wall and just
+ * outside it, all of it from COLUMN_LENS_CLEAR metres beyond the wall.
+ */
+export function columnShare(d: number, radius: number): number {
+  return Number.isFinite(d) ? ease((d - radius - COLUMN_LENS_GAP) / (COLUMN_LENS_CLEAR - COLUMN_LENS_GAP)) : 1
+}
 /** At most this many of the vehicle's meshes are drawn again as the silhouette. */
 const MAX_GHOSTS = 32
 const FLASH_SEGMENTS = 12
@@ -102,6 +116,8 @@ interface Uniforms {
   xrayFront: N
   /** 0 close up to 1 from about 60 m: how much the beam uses its long-range daytime look. */
   far: N
+  /** 1, easing to 0 as the camera enters the light column (columnShare). */
+  column: N
   flashStrength: N
   /** 1 octave on Medium/Mobile/Low/Minimal, 2 octaves + churn layer on Desktop High+. */
   octaves: N
@@ -115,6 +131,7 @@ export interface ArrivalState {
   front: number
   xrayFront: T.Vector2
   far: number
+  column: number
   flashStrength: number
   octaves: number
   accent: T.Color
@@ -166,6 +183,7 @@ export class ArrivalMaterials {
       front: uniform(0).onObjectUpdate(({ object }) => read(object)?.front ?? 0),
       xrayFront: uniform(DEFAULT_XRAY_FRONT).onObjectUpdate(({ object }) => read(object)?.xrayFront ?? DEFAULT_XRAY_FRONT),
       far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
+      column: uniform(1).onObjectUpdate(({ object }) => read(object)?.column ?? 1),
       flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
       octaves: uniform(1).onObjectUpdate(({ object }) => read(object)?.octaves ?? 1),
       accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
@@ -347,7 +365,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
   // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
   const vBeam: N = vec4(
-    u.progress.mul(.6).add(.15).add(flash),
+    u.progress.mul(.6).add(.15).add(flash).mul(u.column),
     daylight().mul(u.far),
     u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))),
     clamp(u.strength, 0, 1),
@@ -532,7 +550,7 @@ export class ArrivalLook {
     this.ownsMaterials = !shared
     const octaves = level < 2 ? 1 : 2
     this.state = {
-      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0, octaves,
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, column: 1, flashStrength: 0, octaves,
       accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
     this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.materials.volumeFor(octaves))
@@ -656,8 +674,8 @@ export class ArrivalLook {
     this.attachGhosts(vehicle.object, concealed)
   }
 
-  /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre. */
-  update(dt: number, progress: number, surface: number, size: number, intensity: number, distance = 0): void {
+  /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre; `eye` the camera, which the light column clears for. */
+  update(dt: number, progress: number, surface: number, size: number, intensity: number, distance = 0, eye?: T.Vector3): void {
     if (!this.active) return
     let strength = intensity
     if (this.cancelAge >= 0) {
@@ -703,6 +721,7 @@ export class ArrivalLook {
     this.beam.position.set(this.centre.x, surface, this.centre.z)
     const distant = this.state.far
     const beamW = (.45 + .15 * distant) * size * far
+    this.state.column = eye ? columnShare(Math.hypot(eye.x - this.centre.x, eye.z - this.centre.z), beamW) : 1
     this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
     // Pass 1 (0..scanInShare): vertical X-ray beam-down scan-in; Beat: complete X-ray suspended;
     // Pass 2 (solidStart..1): hotter bottom-to-top solidification scan revealing the solid vehicle (#538).
