@@ -95,6 +95,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'camera.maxArmLift': 'Highest vertical lift in metres the unified orbit camera uses to clear a hill or cliff before pulling smoothly inward along the arm.',
   'camera.roofMargin': 'Clearance in metres between the vehicle roof and the center aim reticle in unified orbit mode. Lower hugs the roof tighter and keeps tires higher in frame.',
   'camera.pillarStability': 'How gently the unified orbit camera eases past thin columns, posts, and railings instead of snapping inward toward the bumper.',
+  'audio.footsteps': 'How loud boots are on the ground when a rider walks or runs. The sound follows each planted step and changes with the surface: rock, sand, snow, ice, mud or shallow water. Zero turns footsteps off.',
+  'gfx.tyreMarks.bootprints': 'How strongly a rider on foot presses bootprints into the ground. Each planted step leaves one print in the ground\'s own colour, and prints fade with the tyre marks. Zero leaves none.',
   'audio.musicMuted': 'Silence the music while keeping vehicle, world, and voice audio on.',
   'gfx.quality': 'How much the game draws, in six levels from Minimal to Ultra. Choosing a level sets every graphics preference that belongs to it; you can fine-tune each one afterwards. With Auto on, the game moves between levels by itself to keep the picture smooth.',
   'gfx.profile': 'Which preset budgets back the six quality levels: Auto chooses Mobile on phones and tablets and Desktop on computers, or you can force Mobile or Desktop.',

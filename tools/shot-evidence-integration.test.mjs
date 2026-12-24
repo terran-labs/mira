@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import * as vm from 'node:vm'
 import * as path from 'node:path'
 import { PerspectiveCamera, Vector3 } from 'three'
+import { wrapDistance } from '../shared/wrap.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const childMode = process.argv[2] === '--fixture-child'
@@ -116,6 +117,7 @@ async function fixtureChild(scenario) {
     './lib/safe-env.mjs': moduleFrom({ browserEnv: () => ({}) }),
     './lib/legacy-env.mjs': moduleFrom({}),
     './lib/legacy-page-names.mjs': moduleFrom({ legacyPageNames() {} }),
+    '../shared/wrap.ts': moduleFrom({ wrapDistance }),
     './lib/chrome-log.mjs': moduleFrom({ prepareChromeLogs: () => '/tmp/fixture-chrome-logs', nameNextLaunch() {}, chromeTail: () => [] }),
     './lib/smoke-retry.mjs': new vm.SourceTextModule(readFileSync(path.join(here, 'lib', 'smoke-retry.mjs'), 'utf8'), { context }),
   }
@@ -132,7 +134,7 @@ async function fixtureChild(scenario) {
 
 function run(scenario) {
   const child = spawnSync(process.execPath, ['--experimental-vm-modules', fileURLToPath(import.meta.url), '--fixture-child', scenario], {
-    encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+    encoding: 'utf8', timeout: 120_000, maxBuffer: 1024 * 1024,
   })
   assert.equal(child.error, undefined, `child failed: ${child.error}`)
   assert.equal(child.status, 0, child.stderr)

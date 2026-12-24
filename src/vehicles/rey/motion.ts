@@ -77,6 +77,10 @@ class FootPose {
 /** Procedural poses for the existing two-joint legs. The rig retains mesh and secondary motion ownership. */
 export class ReyMotion {
   private readonly gait = new ReyFootGait()
+  /** Boots that have come down so far, for the footstep sound (#883). */
+  get footfalls(): number { return this.gait.footfalls }
+  /** Where the newest of them landed, for the print it leaves (#887). */
+  get footfall(): ReyFootGait['footfall'] { return this.gait.footfall }
   private readonly pose: ReyMotionPose = { gaitPhase: 0, boardBlend: 0, bankRad: 0, crouch: 0, grounded: false }
   private readonly leftFoot = new FootPose()
   private readonly rightFoot = new FootPose()
