@@ -16,7 +16,7 @@ export function prints() {
     const k = Math.floor(u-offset)+offset
     const start = Math.max(p.strides ? 0 : -Infinity,k+.23)
     const end = Math.min(n,k+.77)
-    const t = smooth(u,start,end)
+    const t = start < end ? smooth(u,start,end) : 0
     const distance = p.distance ?? 0, arc = p.arc ?? 0, turn = p.turn ?? 0
     const heading = (q: number) => turn*q - (arc ? Math.atan(Math.PI*arc*Math.sin(tau*q)/distance) : 0)
     const yaw = heading(u/n)

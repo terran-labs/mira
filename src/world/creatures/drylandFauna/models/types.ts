@@ -19,6 +19,10 @@ export interface Route {
   slopeX?: number
   slopeZ?: number
   spring?: number
+  gather?: number
+  push?: number
+  land?: number
+  flick?: number
 }
 
 export interface FennecPose extends Gaze, Route {
@@ -32,6 +36,7 @@ export interface FennecPose extends Gaze, Route {
 }
 
 export interface JerboaPose extends Gaze {
+  steer?: number
   hop: number
   phase: number
   upright: number

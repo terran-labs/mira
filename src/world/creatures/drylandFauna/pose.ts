@@ -22,9 +22,10 @@ export function newFrame() {
     x: 0, y: 0, z: 0, yaw: 0, tilt: 0,
     look: {
       yaw: 0, pitch: 0, blink: 0, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0,
-      hop: 0, phase: 0, upright: 0, groom: 0, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
+      hop: 0, phase: 0, steer: 0, upright: 0, groom: 0, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
       walk: 0, stand: 0, yip: 0, greet: 0,
       travel: 0, strides: 0, distance: 0, arc: 0, turn: 0, spring: 0, slopeX: 0, slopeZ: 0,
+      gather: 0, push: 0, land: 0, flick: 0,
     } satisfies FennecPose & JerboaPose & OwlPose & PrairieDogPose,
   }
 }
@@ -53,6 +54,7 @@ function bounce(site: DrylandPlan, t: number, awake: number, out: Frame) {
   const turn = ease((t-12)/2) - ease((t-28)/2)
   const moving = interval(leg,1.7,5,.3)
   p.hop = awake*moving
+  p.steer = p.hop*(back ? -1 : 1)*Math.sin(PI*hop)
   p.groom = awake*interval(leg,8,11,.5)
   p.upright = awake*(interval(leg,.2,1.7,.4)+interval(leg,5.1,7.9,.5)+interval(leg,13,15.9,.5))
   p.phase = TAU*(hop+3*Math.max(0,leg-7))
@@ -80,11 +82,15 @@ function fox(site: DrylandPlan, t: number, awake: number, out: Frame) {
   out.y += awake*.32*jump
   out.yaw -= awake*PI*(ease((t-18)/2)-ease((t-28)/2)) + Math.atan(PI/6*Math.sin(TAU*run))*awake
   p.spring = jump*awake
+  p.gather = awake*interval(t,6.69,7.16,.22)
+  p.push = awake*interval(t,7,7.39,.18)
+  p.land = awake*interval(t,7.41,8.07,.21)
+  p.flick = Math.sin(t*TAU*1.5)*Math.max(0,Math.cos(t*TAU*.5))**4
   if (awake && t>=3 && t<7) route(out,12,run,270*awake,45*awake)
   if (awake && t>=18 && t<20) route(out,6,ease((t-18)/2),0,0,-PI*awake)
   if (awake && t>=21 && t<26) route(out,18,home,410*awake)
   if (awake && t>=28 && t<30) route(out,6,ease((t-28)/2),0,0,PI*awake)
-  p.trot = awake*(interval(t,3,7.8,.6)+interval(t,21,26,.7))
+  p.trot = awake*(interval(t,3,7,.46)+interval(t,21,26,.7))
   p.dig = awake*interval(t,9,13,.7)
   p.sit = awake*(interval(t,.1,2.9,.7)+interval(t,13.5,18,.9))
   p.curl = 1-awake
@@ -103,7 +109,8 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
     out.yaw += PI*.5 + (t<16 ? -1 : 1)*PI*.5*interval(leg,5,10,.95)
     p.flight = ease((fly-.15)/.85)
     p.flap = Math.sin(TAU*6*t)
-    p.bob = interval(leg,1,3,.6)*(.5-.5*Math.cos(2*TAU*leg))
+    // One long look across the mound. Pause low before rising again.
+    p.bob = interval(leg,.9,3.2,.84)
     p.stretchLeft = interval(t,11,14,.9)
     p.stretchRight = interval(t,27,30,.9)
     return
@@ -124,10 +131,15 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
   locate(site,d*(distance+(now.reach-distance)*together),0,out)
   out.yaw += PI*.5 + d*PI*.5*facing
   p.walk = interval(t,7,10,.4)+interval(t,13,16,.4)
+  if (t>=5.8 && t<7) route(out,4,facing,0,0,d*PI*.5)
+  if (t>=7 && t<10) route(out,7,approaching,100*(distance-now.reach))
+  if (t>=13 && t<16) route(out,7,returning,-100*(distance-now.reach))
+  if (t>=16 && t<17.2) route(out,4,1-facing,0,0,-d*PI*.5)
   p.stride = 7*TAU*together
   p.greet = interval(t,9.25,13.75,.75)
   p.pitch = -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
-  p.yip = interval(t,23.5+d*.22,24.35+d*.22,.425)
+  const start = d<0 ? 23.28 : 24.07
+  p.yip = interval(t,start,start+.88,.44)
 }
 
 /** No integration or previous frame. Vehicle positions affect attention only. */
@@ -161,7 +173,8 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
     }
   }
   const pair = role === 'west' || role === 'east'
-  const free = pair ? 1-interval(t,5.2,17.8,.6) : 1
+  const exchange = pair ? interval(t,22.2,26.1,.81) : 0
+  const free = pair ? 1-interval(t,5.2,17.8,.6)-exchange : 1
   const attention = free*awake*ease((now.watch-Math.sqrt(best))/(now.watch*.65))
   const offset = role === 'west' ? -1 : role === 'east' ? 1 : role === 'owl' ? 2 : 0
   const scan = Math.sin(3*beat+offset)*.4 + Math.sin(7*beat-offset)*.12
@@ -169,6 +182,7 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
   p.yaw = free*awake*(scan*(1-attention)+attention*turn*.48)
   p.blink = 1-awake+awake*ease((Math.sin(9*beat+offset)-.994)/.006)
   if (pair) {
+    p.yaw += (role === 'west' ? 1 : -1)*exchange*1.39
     // Bring the lower nose up over the final few millimetres of sloping sand.
     const other = now.ground(2*site.x-out.x,2*site.z-out.z)
     out.y += p.greet*Math.max(0,other-out.y)
