@@ -63,6 +63,29 @@ const endText: Record<VoiceEndReason, string> = {
 
 type Speaker = NonNullable<ReturnType<GameAudio['attachSpeech']>>
 
+// Who is talking (#852), measured on this device from the speech it plays. Nothing is sent.
+/** Milliseconds between level reads. */
+const SPEAKING_POLL_MS = 80
+/** Mean square at or above which a heard voice counts as speech (0.02 RMS). */
+const SPEAKING_LEVEL = 0.02 * 0.02
+/** A speaker stays marked this long after the last loud read, so pauses between words do not flicker. */
+const SPEAKING_HOLD_MS = 350
+
+// Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
+// connection or a spell outside the world no longer ends that choice: voice starts again through
+// the ordinary start path when the same room and the world are back. The choice ends when the
+// player turns voice off, the host turns room voice off, the room is full or has no voice, the
+// browser refuses the microphone, or the player arrives in a different room (other people).
+/** Room endings worth another try; the rest are answers, not accidents. */
+const RETRY_ENDS: ReadonlySet<VoiceEndReason> = new Set(['error', 'reset', 'timeout'])
+/** Session failures worth another try: the connection, not the microphone permission. */
+const RETRY_FAILURES: ReadonlySet<string> = new Set(['Connection failed', 'Negotiation failed', 'Track ended'])
+/** Wait this long after a failure before trying again, times the attempt number. */
+const RETRY_DELAY_MS = 1_500
+/** Tries in a row before giving up; a session that stayed live this long starts the count again. */
+const RETRY_LIMIT = 4
+const RETRY_RESET_MS = 20_000
+
 export class VoiceControl {
   private readonly body = document.createElement('div')
   private readonly blurb = document.createElement('p')
@@ -82,9 +105,28 @@ export class VoiceControl {
   private readonly members = new Set<number>()
   private readonly speakers = new Map<number, Speaker>()
   private readonly pendingStreams = new Map<number, MediaStream>()
+  /** Players this listener can hear speaking right now. */
+  private readonly talking = new Set<number>()
+  private readonly lastSpeech = new Map<number, number>()
+  private nextLevels = 0
+  /** Roster rows by player, so a speaking mark toggles a class without rebuilding the list. */
+  private readonly rows = new Map<number, HTMLElement>()
   private connected = false
   private driving = false
   private starting = false
+  /** The player turned voice on in this room and has not turned it off (#853). */
+  private wanted = false
+  // What a return keeps (#853): the player's mute and their channel. A return must never open a
+  // microphone the player had muted, nor move them off the channel they chose. Both start afresh
+  // when the player turns voice on themselves.
+  private keptMute = false
+  private keptChannel: VoiceChannel = DEFAULT_VOICE_CHANNEL
+  private wantedRoom = ''
+  /** The room the socket is in now, as the welcome named it. */
+  private roomName = ''
+  private retries = 0
+  private retryAt = 0
+  private liveSince = 0
   private epoch = 0
   private message = ''
   private lastKey = -1
@@ -134,7 +176,10 @@ export class VoiceControl {
     hostRow.append(this.room)
     this.body.append(this.blurb, actions, this.channels, this.status, this.roster, hostRow, this.readout.element)
 
-    this.join.onclick = () => { if (this.session || this.starting) this.stop(true, 'player'); else void this.start() }
+    this.join.onclick = () => {
+      if (this.session || this.starting || this.wanted) { this.wanted = false; this.message = ''; this.stop(true, 'player') }
+      else void this.start()
+    }
     this.mic.onclick = () => this.toggleMute()
     this.chip.className = 'voice-chip'
     this.chip.hidden = true
@@ -151,9 +196,13 @@ export class VoiceControl {
 
   private get live(): boolean { return this.session?.state.status === 'live' }
 
-  /** The room offers voice and the socket is up. */
-  attach(): void {
+  /** The room offers voice and the socket is up. A different room ends the wish to be in voice: other people are there. */
+  attach(room = ''): void {
+    this.roomName = room
+    if (this.wanted && room !== this.wantedRoom) { this.wanted = false; this.message = '' }
     this.connected = true
+    this.retries = 0
+    this.retryAt = 0
     this.render()
   }
 
@@ -163,15 +212,19 @@ export class VoiceControl {
     this.stop(false, 'disconnected')
   }
 
-  /** Turn voice on: the microphone request starts in this tap's own stack. */
+  /** Turn voice on: the microphone request starts in this tap's own stack. Also the path back in after a drop. */
   async start(): Promise<void> {
     // Only in the world: voice ends on leaving it, so a tap before arrival would ask for the mic for nothing.
     if (!this.connected || !voiceOn.value || !this.driving || this.starting || this.session) return
     const epoch = ++this.epoch
     this.starting = true
     this.message = ''
+    // A return (the choice is still standing) keeps the mute and the channel; a fresh tap does not.
+    const returning = this.wanted
+    if (!returning) { this.keptMute = false; this.keptChannel = DEFAULT_VOICE_CHANNEL }
     try {
       const session = this.session = new VoiceSession({
+        muted: this.keptMute,
         listenOnly: this.host.switches.listenOnly,
         echoCancellation: this.host.switches.echoCancellation,
         relayOnly: this.host.switches.relayOnly,
@@ -181,7 +234,10 @@ export class VoiceControl {
         onState: state => {
           if (this.session !== session) return
           if (state.status === 'error' || (state.status === 'off' && state.ended)) {
-            this.message = state.ended ? endText[state.ended] : describeFailure(state.failure ?? 'UnknownError')
+            const again = this.wanted && (state.ended ? RETRY_ENDS.has(state.ended) : RETRY_FAILURES.has(state.failure ?? ''))
+            this.message = again ? 'Voice dropped. Reconnecting…' : state.ended ? endText[state.ended] : describeFailure(state.failure ?? 'UnknownError')
+            if (again) this.retryAt = performance.now() + RETRY_DELAY_MS
+            else this.wanted = false
             this.readout.setFailure(this.message)
             this.clear()
             // Ended: let go of the session so the player can turn voice on again.
@@ -203,8 +259,13 @@ export class VoiceControl {
       const ok = await enablePromise
       if (epoch !== this.epoch || !ok) return
       this.readout.afterCapture(session)
+      this.wanted = true
+      this.wantedRoom = this.roomName
+      this.liveSince = performance.now()
       this.sentMutes = ''
       this.sendMutes()
+      // The room starts everyone on the default channel: ask for the one the player had.
+      if (returning && this.keptChannel !== DEFAULT_VOICE_CHANNEL && !this.host.switches.listenOnly) this.host.send({ type: 'voice-channel', channel: this.keptChannel })
       try {
         await unlockPromise
         if (epoch !== this.epoch) return
@@ -217,11 +278,13 @@ export class VoiceControl {
       } catch (error) {
         if (epoch !== this.epoch) return
         this.message = `Game audio unavailable (${failureName(error)})`
+        this.wanted = false
         this.stop()
       }
     } catch (error) {
       if (epoch !== this.epoch) return
       this.message = describeFailure(failureName(error))
+      this.wanted = false
       this.stop()
     } finally {
       if (epoch === this.epoch) { this.starting = false; this.render() }
@@ -245,7 +308,7 @@ export class VoiceControl {
         return
       case 'voice-channel':
         if (!this.session) return
-        if (msg.from === this.self) this.channel = msg.channel
+        if (msg.from === this.self) this.channel = this.keptChannel = msg.channel
         else if (this.members.has(msg.from)) this.remoteChannels.set(msg.from, msg.channel)
         this.positionSpeakers()
         this.render()
@@ -257,13 +320,34 @@ export class VoiceControl {
   update(driving: boolean): void {
     if ((!driving || !voiceOn.value) && (this.session || this.starting)) {
       this.stop(true, driving ? 'room off' : 'not driving')
-      if (!driving) this.message = 'Voice turned off when you left the world.'
+      // The host's switch ends the choice; a spell outside the world only pauses it.
+      if (driving) this.wanted = false
+      else this.message = this.wanted ? 'Voice is paused outside the world and returns with you.' : 'Voice turned off when you left the world.'
     }
+    // The host turning room voice off ends the choice even while it is only waiting.
+    if (this.wanted && !voiceOn.value) { this.wanted = false; this.render() }
+    if (driving && !this.driving) { this.retries = 0; this.retryAt = 0 }
     this.driving = driving
+    this.rejoin(performance.now())
     this.readout.frame(driving, this.live)
     this.positionSpeakers()
+    this.readLevels(performance.now())
     const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     if (key !== this.lastKey) this.render()
+  }
+
+  /** Start again when the player's choice stands and the room and world are back; a few tries, then stop asking. */
+  private rejoin(now: number): void {
+    if (this.live && this.retries && now - this.liveSince > RETRY_RESET_MS) this.retries = 0
+    if (!this.wanted || this.session || this.starting || !this.connected || !this.driving || !voiceOn.value || now < this.retryAt) return
+    if (++this.retries > RETRY_LIMIT) {
+      this.wanted = false
+      this.message = 'Voice could not reconnect. Turn it on again to retry.'
+      this.render()
+      return
+    }
+    this.retryAt = now + RETRY_DELAY_MS * this.retries
+    void this.start()
   }
 
   /** The player's own id, so the channel echo can be told apart from others'. */
@@ -275,10 +359,36 @@ export class VoiceControl {
     if (this.session) this.render()
   }
 
+  /** True while this listener hears that player speaking. A muted or out-of-range player never is. */
+  isSpeaking(id: number): boolean { return this.talking.has(id) }
+
+  /** Anyone marked as speaking: lets per-frame callers skip their loops in a quiet room. */
+  get anySpeaking(): boolean { return this.talking.size > 0 }
+
+  private readLevels(now: number): void {
+    if (this.speakers.size === 0 && this.talking.size === 0) return
+    if (now < this.nextLevels) return
+    this.nextLevels = now + SPEAKING_POLL_MS
+    for (const [id, speaker] of this.speakers) {
+      const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
+      if (loud) this.lastSpeech.set(id, now)
+      const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
+      if (on !== this.talking.has(id)) this.setTalking(id, on)
+    }
+    for (const id of this.talking) if (!this.speakers.has(id)) this.setTalking(id, false)
+  }
+
+  private setTalking(id: number, on: boolean): void {
+    if (on) this.talking.add(id)
+    else { this.talking.delete(id); this.lastSpeech.delete(id) }
+    this.rows.get(id)?.classList.toggle('is-speaking', on)
+  }
+
   private toggleMute(): void {
     const s = this.session
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
     s.setMuted(!s.state.muted)
+    this.keptMute = s.state.muted
   }
 
   private sendMutes(): void {
@@ -322,14 +432,15 @@ export class VoiceControl {
     position()
     element.srcObject = stream
     void element.play().catch(() => {})
-    return { position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
+    // The comparison route bypasses Web Audio, so it has no meter: nobody is marked on it.
+    return { level: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
   }
 
   private summary(): string {
     const s = this.session?.state
     if (!this.connected) return ''
     if (!voiceOn.value) return 'Off in this room'
-    if (s?.status !== 'live') return 'Off'
+    if (s?.status !== 'live') return this.wanted ? 'Reconnecting' : 'Off'
     const others = this.members.size
     const who = others ? ` · ${others} other${others === 1 ? '' : 's'}` : ''
     if (this.host.switches.listenOnly) return `Listening${who}`
@@ -342,8 +453,10 @@ export class VoiceControl {
     const live = s?.status === 'live'
     const listen = this.host.switches.listenOnly
     const allowed = voiceOn.value
-    setText(this.join, live || this.starting ? 'Turn voice off' : listen ? 'Listen to voice' : 'Turn voice on')
-    this.join.disabled = !this.connected || (!live && (!allowed || !this.driving))
+    const on = live || this.starting || this.wanted
+    setText(this.join, on ? 'Turn voice off' : listen ? 'Listen to voice' : 'Turn voice on')
+    // While the choice stands the button always works, so the player can call it off from anywhere.
+    this.join.disabled = !on && (!this.connected || !allowed || !this.driving)
     this.join.classList.toggle('is-on', live)
     setAttr(this.join, 'aria-pressed', live ? 'true' : 'false')
     this.mic.hidden = !live || listen
@@ -359,7 +472,7 @@ export class VoiceControl {
       setAttr(button, 'aria-pressed', on ? 'true' : 'false')
     }
     let line = this.message
-    if (!this.connected) line = 'Voice is available once you are in a room.'
+    if (!this.connected) line = this.wanted ? this.message || 'Voice returns with the connection.' : 'Voice is available once you are in a room.'
     else if (!allowed && !live) line = 'The host has turned voice off in this room.'
     else if (!this.driving && !live && !this.starting) line = this.message || 'Voice is available once you are in the world.'
     else if (this.starting && s?.status === 'requesting') line = 'Asking for the microphone…'
@@ -388,6 +501,7 @@ export class VoiceControl {
       this.roster.dataset.key = ''
       this.roster.hidden = true
       this.roster.replaceChildren()
+      this.rows.clear()
       return
     }
     const ids = [...this.members].sort((a, b) => a - b)
@@ -401,8 +515,11 @@ export class VoiceControl {
     this.lastRosterKey = key
     this.roster.dataset.key = key
     this.roster.hidden = false
+    this.rows.clear()
     this.roster.replaceChildren(...ids.map(id => {
       const row = document.createElement('li')
+      this.rows.set(id, row)
+      row.classList.toggle('is-speaking', this.talking.has(id))
       const name = document.createElement('span')
       name.className = 'voice-name'
       name.textContent = this.host.name(id)
@@ -431,7 +548,7 @@ export class VoiceControl {
     this.starting = false
     const session = this.session
     this.session = undefined
-    if (!notify && had && !this.message) this.message = endText.reset
+    if (!notify && had && !this.message) this.message = this.wanted ? 'Voice dropped with the connection and returns with it.' : endText.reset
     if (session) session.dispose(notify)
     if (had) this.readout.afterLeave()
     this.clear()
@@ -445,9 +562,12 @@ export class VoiceControl {
     this.channel = DEFAULT_VOICE_CHANNEL
     for (const speaker of this.speakers.values()) speaker.dispose()
     this.speakers.clear()
+    for (const id of [...this.talking]) this.setTalking(id, false)
+    this.lastSpeech.clear()
   }
 
   dispose(): void {
+    this.wanted = false
     this.connected = false
     this.unsubscribe()
     window.removeEventListener('pagehide', this.pageExit)
