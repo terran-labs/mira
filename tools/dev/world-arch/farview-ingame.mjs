@@ -219,6 +219,9 @@ try {
       if (shown?.recipe !== pair.far) throw new Error(`the arch does not offer ${pair.far}: it shows ${JSON.stringify(shown)}`)
       row.destination = shown
 
+      // The far world loads meanwhile: its own frame is the last take and need not wait for it.
+      const farEntry = has('--no-game') ? null : enter(ctx, pair.far, row, shown.seed, true)
+      farEntry?.catch(() => {})
       const drive = (label, distance, tier, face) => take(label, async () => {
         await setTier(page, tier)
         const placed = await seat(page, distance, face)
@@ -262,8 +265,8 @@ try {
       })
 
       // The far world itself, from the same eye.
-      if (live25 && !has('--no-game')) await take(`game-${pair.far}-from-${pair.near}-25m`, async () => {
-        const far = await enter(ctx, pair.far, row, shown.seed, true)
+      if (live25 && farEntry) await take(`game-${pair.far}-from-${pair.near}-25m`, async () => {
+        const far = await farEntry
         try {
           const placed = await far.page.evaluate(({ eye, look, fov, picture }) => {
             const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, site = t.worldArchSite().pose, size = t.wrapSize ?? 0
