@@ -179,7 +179,7 @@ const FOLD_FORM_FROM = .5, FOLD_FORM_WHOLE = .92
  */
 export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
   // The primaries reach nearly to the tail's tip on a falcon and a little short of it on the broad wings.
-  const tip = Math.min(-.4, (plum.neck - .595) * (plum.tips.length ? .84 : .95))
+  const tip = Math.min(-.4, (plum.neck - .595) * (plum.tips.length ? .84 : .88))
   const anchor = part(ctx, body, 'Folded wings', (s, tier) => {
     for (const side of [-1, 1]) {
       // [x, y, z, half height, half thickness]: shoulder, coverts, secondaries, then the primaries' bundle.
@@ -197,7 +197,7 @@ export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
         const station = .08 + .9 * along
         // The upper edge is the wing's leading edge, the coverts; the lower its flight feathers.
         return plum.wing(station, .5 - .45 * top, 1).multiplyScalar(.9 + .1 * Math.cos(along * 40 + top * 3))
-      }, { axis: [0, side * .3, 1], rings: tier === 2 ? 4 : tier ? 4 : 8, steps: 1, grain: 1.1 })
+      }, { axis: [0, side * .3, 1], rings: tier === 2 ? 3 : tier ? 4 : 8, steps: 1, grain: 1.1 })
     }
   })
   return (p: BirdPose) => {
