@@ -17,6 +17,7 @@ import * as T from 'three/webgpu'
 import { Fn, float, normalGeometry, positionWorld } from 'three/tsl'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
+import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
 import { BED_BREAK, BED_LOOKS, FAULT_CRACK, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
@@ -300,6 +301,29 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
       } finally { ground.dispose() }
     })
   }
+
+  // Building the ground's shader mid-drive froze phones for over a second (#408).
+  it('sheds the broken beds on a level drop without building the ground again, and leaves them out of the next world', () => {
+    const saved = params.snapshot('all')
+    const level = (n: 3 | 4): void => {
+      params.set(qualityLevel.def.id, n)
+      for (const [id, value] of Object.entries(presetFor(n, 'mobile'))) if (params.get(id)) params.set(id, value)
+    }
+    params.set(qualityProfile.def.id, 1)
+    level(4)
+    const ground = createTerrainMaterial(), beds = (): boolean => ground.material.customProgramCacheKey().includes(':beds')
+    try {
+      ground.setLook(1, false, false, 1e6)
+      expect(beds()).toBe(true)
+      const { version, colorNode, normalNode } = ground.material
+      for (const n of [3, 4, 3] as const) {
+        level(n)
+        expect([ground.material.version, ground.material.colorNode === colorNode, ground.material.normalNode === normalNode]).toEqual([version, true, true])
+      }
+      ground.setLook(3, false, false, 1e6)
+      expect(beds()).toBe(false)
+    } finally { ground.dispose(); params.applySnapshot(saved) }
+  })
 
   it('leaves Mars, which has its own strata, alone', () => {
     turn(0)

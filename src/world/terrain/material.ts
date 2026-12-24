@@ -68,7 +68,7 @@ import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { levelNumber, presetCell, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -1134,6 +1134,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** (share of a parting's length that may open, fault or rock block size in metres). */
   const uBedSeam = uniform(new THREE.Vector2(1, 40))
   let bedBreakOn = false
+  /** 1 while the switch is on. A ground compiled with broken beds draws whole ones at 0, so a level that sheds them builds nothing. */
+  const uBedShow = uniform(1)
   /** Rock without sediment (the Moon) is drawn in broken blocks, never in beds: compiled apart, so neither pays for the other. */
   let bedBlocks = false
   /** The beds at this pixel, worked out once for every term that reads them (`bedMoveFn` or `rockBlocksFn`), or null where the breakup is compiled out. */
@@ -1142,14 +1144,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curBlock: GroundNode | null = null, curWide: GroundNode | null = null, curParting: GroundNode | null = null
   let bedLook = 0
   const applyBedBreak = (): void => {
-    const rock = geologyStyle(bedLook)
-    uBedBreak.value.set(dipSlope(rock.dip * terrainBedDip.value), rock.throw * terrainBedThrow.value, rock.joints * terrainBedJoints.value, bedLook * 7.31 + 1.7)
+    const rock = geologyStyle(bedLook), show = terrainBedBreakup.value > 0 ? 1 : 0
+    uBedShow.value = show
+    uBedBreak.value.set(dipSlope(rock.dip * terrainBedDip.value) * show, rock.throw * terrainBedThrow.value * show, rock.joints * terrainBedJoints.value * show, bedLook * 7.31 + 1.7)
     uBedSeam.value.set(rock.seam, rock.block)
   }
-  /** A bed term on rock steep enough to show its beds, `plain` anywhere else. What the branch needs is read before it. */
-  const onSteepRock = (plain: () => GroundNode, inputs: () => GroundNode[], work: (...read: GroundNode[]) => GroundNode): GroundNode => Fn(() => {
-    const out = plain().toVar(), read = inputs().map((node) => node.toVar())
-    If(max(terrainCliff, terrainSlope.sub(RIB_FROM)).greaterThan(0.001), () => { out.assign(work(...read)) })
+  /** A bed term on rock steep enough to show its beds, `plain` anywhere else and, unless it is `always` needed, while the switch is off. What the branch needs is read before it. */
+  const onSteepRock = (plain: () => GroundNode, inputs: () => GroundNode[], work: (...read: GroundNode[]) => GroundNode, always = false): GroundNode => Fn(() => {
+    const out = plain().toVar(), read = inputs().map((node) => node.toVar()), steep = max(terrainCliff, terrainSlope.sub(RIB_FROM)).greaterThan(0.001)
+    If(always ? steep : steep.and(uBedShow.greaterThan(0.5)), () => { out.assign(work(...read)) })
     return out
   })().toVar()
   const bedWarp = (): GroundNode => vec3(terrainMidSlow.z, terrainMidSlow.x, terrainMid)
@@ -1163,12 +1166,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return
     }
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
+    // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
     const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec3(surfaceNormal)],
-      (at, wave, foot, up) => bedMoveFn(at, p, uBedBreak, vec3(geologyRock.x, uBedSeam.y, foot), wave, up))
+      (at, wave, foot, up) => bedMoveFn(at, p, uBedBreak, vec3(geologyRock.x, uBedSeam.y, foot), wave, up), true)
     curWide = onSteepRock(() => vec2(0.5, 0), () => [vec4(bed), bedWarp(), worldFoot],
       (at, wave, foot) => bedWideFn(at, p, uBedBreak.w, vec3(geologyRock.x, uBedSeam.y, foot), wave))
     // Without near beds (a phone at Medium) the veins have no parting to share.
-    if (biomeVolcanicBands && geologyOn) curParting = onSteepRock(() => float(0), () => [vec4(bed), float(fine)], (at, grain) => partingOpenFn(packBedsFn(at.z, at.w).x, p, grain))
+    if (biomeVolcanicBands && geologyOn) curParting = onSteepRock(() => float(0), () => [vec4(bed), float(fine)], (at, grain) => partingOpenFn(packBedsFn(at.z, at.w).x, p, grain), true)
   }
   /** How whole the beds are: 1 right up to a fault's crack, none in the middle of it. */
   const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, core.y))
@@ -4002,7 +4006,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return
     }
     if (id === terrainBedDip.def.id || id === terrainBedThrow.def.id || id === terrainBedJoints.def.id) { applyBedBreak(); return }
-    if (id === terrainBedBreakup.def.id) { if (wantBedBreak() !== bedBreakOn) rebuild(); return }
+    if (id === terrainBedBreakup.def.id) {
+      // One-way session latch (#408), as for the geology above: a drop to a level without broken beds only sets the
+      // uniform, and the next world compiles without them. Switched off by hand, the ground is built as it was before them.
+      const level = presetCell(id, levelNumber(qualityLevel.value)) ?? terrainBedBreakup.def.default
+      const shed = bedBreakOn && terrainBedBreakup.value === 0 && level === 0
+      if (!shed && wantBedBreak() !== bedBreakOn) rebuild()
+      applyBedBreak()
+      return
+    }
     if (id === terrainCliffGeologyRelief.def.id) { uGeologyRelief.value = terrainCliffGeologyRelief.value; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; applyBlendAndSnow(); return }
     if (id === terrainScree.def.id) { uScree.value = terrainScree.value; return }
