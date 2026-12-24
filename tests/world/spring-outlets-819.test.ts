@@ -149,6 +149,12 @@ describe('a cave drawn as an object on the hill (#819)', () => {
         const iz = Math.round((source.z + data.size / 2) / data.cell)
         expect(gpuBed.get(iz * (data.resolution - 1) + ix)).toBeLessThan(source.surface)
       }
+      // No two mouths in one world are siblings: each is cut in different rock, and the openings
+      // that result differ by more than a player could miss (the owner, 23 December 2026).
+      for (const [i, a] of outlets.entries()) for (const b of outlets.slice(i + 1)) {
+        expect(Math.abs(a.springSurvey!.jointing - b.springSurvey!.jointing)).toBeGreaterThan(0.2)
+        expect(Math.abs(a.tunnelHeight - b.tunnelHeight) + Math.abs(a.tunnelHalf - b.tunnelHalf)).toBeGreaterThan(2.5)
+      }
       for (const c of outlets) {
         expect(c.realHole).toBe(true)
         // A lip cut with a different field from the lining leaves a daylight slit.
