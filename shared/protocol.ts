@@ -23,13 +23,13 @@ export const PROTOCOL_VERSION = 2
 /** The pitches a relayed horn may have, in Hz (#847). The game's own horns sit near the middle. */
 export const HORN_HZ_MIN = 200
 export const HORN_HZ_MAX = 1100
-/** The shortest and the longest a horn is heard by others in one press, ms (#1039): a whole toot, and then enough. */
+/** What a toot takes of its vehicle's minute, and the longest a horn is heard by others in one press, ms (#1039). */
 export const HORN_TOOT_MS = 240
 export const HORN_HOLD_MS = 10_000
-/** How long a horn was held, off the wire: a finite number of ms held to that range, or null for anything else. */
+/** How long a horn was held, off the wire: a finite number of ms up to that longest, or null for anything else. A tap is short: whoever plays it still sounds a whole toot. */
 export function cleanHornMs(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  return Math.round(Math.min(HORN_HOLD_MS, Math.max(HORN_TOOT_MS, value)))
+  return Math.round(Math.min(HORN_HOLD_MS, Math.max(0, value)))
 }
 /** A horn's pitch off the wire: a finite number held to the range, or null for anything else. */
 export function cleanHornHz(value: unknown): number | null {

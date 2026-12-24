@@ -1,7 +1,7 @@
 /** The horn on touch (#847, #1039): a finger on your own vehicle holds it; a drag, a pinch or a touch elsewhere does not. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DRAG_THRESHOLD } from '../../src/ui/TouchControls'
-import { HORN_PAIR_MS, HORN_REST_MS, HORN_TAP_MIN_RADIUS, HornTouch, onHornTarget } from '../../src/ui/hornTap'
+import { HORN_PAIR_MS, HORN_REST_MS, HORN_SLIDE, HORN_TAP_MIN_RADIUS, HornTouch, onHornTarget } from '../../src/ui/hornTap'
 
 describe('horn target', () => {
   // Bug caught: a distant vehicle a few pixels wide that no thumb can hit.
@@ -47,12 +47,13 @@ describe('a finger on the vehicle', () => {
     land(2); touch.lift(2, 200 + DRAG_THRESHOLD + 1, 400)
     expect(said).toEqual([])
   })
-  // Bug caught: a horn stuck on after the finger slid off to steer; and one cut off by the finger's own tremble.
-  it('goes on while it moves about the vehicle and ends when it slides off', () => {
+  // Bug caught: a thumb that rests on the vehicle, then steers, honking at the whole room while it
+  // does; and a horn cut off by the thumb's own tremble.
+  it('goes on through a tremble and ends when the finger begins to steer', () => {
     land(1); wait(500)
-    touch.move(1, 230, 410); touch.move(1, 203, 398)
+    touch.move(1, 200 + HORN_SLIDE - 2, 400); touch.move(1, 203, 398)
     expect(said).toEqual(['on'])
-    touch.move(1, 320, 400)
+    touch.move(1, 200 + HORN_SLIDE + 2, 400) // Still over the vehicle, 60 px wide.
     expect(said).toEqual(['on', 'off'])
     touch.move(1, 200, 400); touch.lift(1, 200, 400)
     expect(said).toHaveLength(2)

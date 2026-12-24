@@ -5,8 +5,9 @@
  *
  * The finger must land on the vehicle as drawn. Seen from inside the vehicle there is nothing to
  * land on, so the target is the middle of the view. A drag still steers, aims or swings the
- * camera as before: this only listens, it never takes the pointer or stops the event, and it
- * waits a moment to be sure that a finger landing on the vehicle is not the start of one.
+ * camera as before: this only listens, it never takes the pointer or stops the event. It waits a
+ * moment to be sure that a finger landing on the vehicle is not the start of a drag, and stops
+ * when a finger already honking becomes one.
  *
  * Each finger is followed by its own pointer id, so a thumb already steering does not stop
  * another finger honking, and a press on a button can never be mistaken for a touch that
@@ -17,6 +18,11 @@ import { DRAG_THRESHOLD } from './TouchControls'
 
 /** How long a finger must rest before the horn starts under it, ms. One that lifts sooner sounds a toot as it does. */
 export const HORN_REST_MS = 120
+/**
+ * How far a finger holding the horn may slide from where it landed, CSS px: a thumb rolls and
+ * trembles more than the DRAG_THRESHOLD that starts a drag, but one that goes further is steering.
+ */
+export const HORN_SLIDE = 24
 /** Two fingers landing within this of each other are one gesture, ms. */
 export const HORN_PAIR_MS = 300
 /** The least radius of the target on screen, CSS px: a far or small vehicle is still a thumb wide. */
@@ -56,10 +62,9 @@ export class HornTouch {
     this.timer = setTimeout(() => { this.sounding = true; this.horn(true) }, HORN_REST_MS)
   }
 
-  /** A finger moved. Before the horn has started that makes it a drag; after, only leaving the vehicle ends it. */
+  /** A finger moved: far enough, and it is steering or looking, not honking. */
   move(id: number, x: number, y: number): void {
-    if (id !== this.finger || Math.hypot(x - this.x, y - this.y) <= DRAG_THRESHOLD) return
-    if (!this.sounding || !this.onVehicle(x, y)) this.drop()
+    if (id === this.finger && Math.hypot(x - this.x, y - this.y) > (this.sounding ? HORN_SLIDE : DRAG_THRESHOLD)) this.drop()
   }
 
   /** A finger lifted, or was `cancelled`. */

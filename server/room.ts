@@ -273,7 +273,7 @@ interface Player {
   /** A Plasma Thunder charge the room has relayed and not yet seen end, and the server ms of its last relay. */
   charging?: boolean
   chargeAt?: number
-  /** The horns the room relayed for this player in the last minute, oldest first: server ms begun and ms sounded (#847, #1039). */
+  /** The horns the room relayed for this player in the last minute, oldest first: server ms begun and the ms it took of their minute (#847, #1039). */
   horns?: { at: number; ms: number }[]
   /** Live Pesters (Gear lane): shot id to server ms of launch. Capped at pester.max. */
   pesters: Map<number, number>
@@ -2474,12 +2474,17 @@ export class Room {
   }
   /** Who is holding a horn the room has relayed. */
   private readonly hornsHeld = new Set<Player>()
-  /** Tell the others a held horn is over, `ms` after it began: as its player says, or as long as the room heard it. */
+  /**
+   * Tell the others a held horn is over, `ms` after it began: as its player says, or as long as
+   * the room heard it. The minute is charged the longer of the two, so claiming less buys nothing.
+   */
   private endHorn(player: Player, ms: number | null = null): void {
     if (!this.hornsHeld.delete(player)) return
     const horns = player.horns!, horn = horns[horns.length - 1]
-    horn.ms = Math.min(hornLongest(horns, this.paramNumber(hornSecondsPerMinute.def) * 1000), ms ?? cleanHornMs(this.now() - horn.at)!)
-    this.broadcast({ type: 'horn', from: player.info.id, end: horn.ms }, this.peerOf(player))
+    const longest = hornLongest(horns, this.paramNumber(hornSecondsPerMinute.def) * 1000), heard = this.now() - horn.at
+    const end = Math.min(longest, ms ?? heard)
+    horn.ms = Math.min(longest, Math.max(HORN_TOOT_MS, end, heard))
+    this.broadcast({ type: 'horn', from: player.info.id, end }, this.peerOf(player))
   }
   /**
    * End the horns their players cannot or should not go on holding (#1039): held for as long as

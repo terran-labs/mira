@@ -148,11 +148,32 @@ describe('a horn held in a shared world', () => {
     drive(at, 60_000); r.receive(a, press)
     expect(horns(b).length).toBe(ends(b).length + 1)
   })
+  // Bug caught: a scripted client that holds for ten seconds, says it was nothing, and does it all minute.
+  it('charges the minute what the others heard, whatever the player says it was', () => {
+    const at = room(), { r, clock, a, b } = at
+    let sounded = 0
+    for (let i = 0; i < 8; i++) {
+      const before = horns(b).length, began = clock.now
+      r.receive(a, press)
+      // To the release, or to the room ending it first.
+      for (let held = 0; held < 9900 && ends(b).length < horns(b).length; held += 100) drive(at, 100)
+      if (horns(b).length > before) sounded += clock.now - began
+      r.receive(a, letGo(0)); drive(at, 200)
+    }
+    expect(sounded).toBeGreaterThan(HORN_MS_PER_MINUTE / 2)
+    expect(sounded).toBeLessThanOrEqual(HORN_MS_PER_MINUTE + 500)
+  })
+  // Bug caught: the others hearing a tap half as long again as the player who tapped it.
+  it('passes a tap on as short as it was', () => {
+    const at = room(), { r, a, b } = at
+    r.receive(a, press); drive(at, 100); r.receive(a, letGo(85))
+    expect(ends(b)).toEqual([85])
+  })
   it('takes a length that is not one as however long the room heard it', () => {
     const at = room(), { r, a, b } = at
     for (const bad of [null, 'long', {}]) { r.receive(a, press); drive(at, 700); r.receive(a, letGo(bad)); drive(at, 200) }
     expect(ends(b)).toEqual([700, 700, 700])
-    expect(cleanHornMs(-5)).toBe(HORN_TOOT_MS); expect(cleanHornMs(9e9)).toBe(HORN_HOLD_MS); expect(cleanHornMs(NaN)).toBeNull()
+    expect(cleanHornMs(-5)).toBe(0); expect(cleanHornMs(9e9)).toBe(HORN_HOLD_MS); expect(cleanHornMs(NaN)).toBeNull()
   })
   // Bug caught: a listener left with a horn from somebody who is gone, or whom they just muted.
   it('is heard from the vehicle only while there is one to hear', () => {
