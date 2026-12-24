@@ -55,6 +55,9 @@ export function coolingCells(): Cell[] {
   lattice[1][4] = { x: -1.03, z: 1.04 }
   lattice[1][5] = { x: 1.04, z: 0.96 }
   const field = lattice.flat()
+  // The short stump in the apron reaches past the three rows. Complete
+  // its outside edge so the two oblique bisectors cannot meet in a spike.
+  field.push({ x: -0.89, z: 3.25 }, { x: 0.81, z: 3.34 })
   // Heights above the local bed for two cooling fronts. The highest step
   // changes sides, and the rear joint disappears into the hill at the low end.
   const fronts = [
@@ -69,7 +72,7 @@ export function coolingCells(): Cell[] {
   }
   const cells = fronts.flatMap((heights, row) => heights.map(([low, high], i) =>
     cell(lattice[row + 1][i + 2], low, high, row === 2 || (row === 1 && i === 2))))
-  cells.push(cell(lattice[0][5], 0.52, 1.65, false))
+  cells.push(cell(lattice[0][5], 0.43, 1.18, false))
   return cells
 }
 

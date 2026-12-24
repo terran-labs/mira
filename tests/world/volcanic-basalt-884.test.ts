@@ -23,6 +23,10 @@ it('packs the cooling front along shared edges, including its irregular flank', 
   console.log('Cooling cells', sides)
   expect(sides).toContain(5)
   expect(sides.filter(n => n === 6).length).toBeGreaterThan(sides.length / 2)
+  // A missing outside neighbour once extruded a spike through the fallen drums.
+  for (const { centre, rim } of cells) for (const p of rim) {
+    expect(Math.hypot(p.x - centre.x, p.z - centre.z)).toBeLessThan(1.6)
+  }
   const key = (p: { x: number; z: number }) => [p.x.toFixed(5), p.z.toFixed(5)].join(',')
   const edges = cells.map(({ rim }) => rim.map((p, i) => [key(p), key(rim[(i + 1) % rim.length])]))
   for (const cell of edges) {
