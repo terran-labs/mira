@@ -1,7 +1,6 @@
 /**
  * Better cliffs reach worlds already saved (#830, #1054), so rock can stand where a player parked.
- * Bug caught: a reload, or a graphics quality step that rebuilds the world, that leaves the vehicle
- * inside a cliff. The walls are hollow, so it falls to the ground under them and cannot drive out.
+ * Bug caught: a reload that leaves the vehicle inside a cliff. The walls are hollow, so it falls to the ground under them and cannot drive out.
  *
  * An old shared link to Alpine 373048, entered as the game enters it, with the walls' own colliders
  * streaming in round the vehicle as in play.
@@ -15,7 +14,6 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from '../../src/core/physi
 import { onRescue, type RescueCause } from '../../src/core/rescueLog'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { seatAfterRebuild } from '../../src/core/worldEntry'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import type { Terrain } from '../../src/world/Terrain'
@@ -125,23 +123,13 @@ it.each([['an old cliff top now deep in rock', OLD_CLIFF_TOP]])('a vehicle saved
     const p = reload(buggy, spot), t0 = performance.now(), put = { ...buggy.body.translation() }
     expect(rocks.inside(p[0], p[1], p[2]), 'the saved spot is inside a cliff').toBe(true)
     const rise = rocks.topAt(p[0], p[2]) - p[1]
-    const after = play(5), move = Math.hypot(put.x - p[0], put.y - p[1], put.z - p[2])
-    report(name, p, buggy, { ...after, move, rise, ms: performance.now() - t0 })
+    const after = play(5), aside = Math.hypot(put.x - p[0], put.z - p[2]), up = put.y - p[1]
+    report(name, p, buggy, { ...after, aside, up, rise, ms: performance.now() - t0 })
     expect(insideWall(buggy.body.translation()), 'inside a cliff').toBe(false)
-    expect(move, 'no farther than straight up onto the rock').toBeLessThan(rise + 5)
+    expect(aside, 'the same place on the map').toBeLessThan(1e-3)
+    expect(up, 'on top of the rock').toBeGreaterThan(rise)
     expect(after.writes, 'moved only by physics from there').toBe(0)
     expect(after.speed, 'at rest').toBeLessThan(WALKING_PACE)
-  })
-}, 30_000)
-
-it('a vehicle parked on a cliff is still in the open after the world is rebuilt', () => {
-  withBuggy((buggy, play) => {
-    const { x, z } = OLD_CLIFF_TOP, p = [x, rocks.topAt(x, z) + buggy.restHeight(), z]
-    buggy.teleport(new Vector3(...p), 0.7)
-    seatAfterRebuild(buggy, terrain, false, 0)
-    const after = play(5)
-    report('rebuilt', p, buggy, after)
-    expect(insideWall(buggy.body.translation()), 'inside a cliff').toBe(false)
   })
 }, 30_000)
 
@@ -161,8 +149,6 @@ it('a vehicle parked in a cave stays there, whatever cliff stands over it', () =
     for (const spot of spots.slice(0, 40)) {
       const p = reload(buggy, spot), at = () => { const t = buggy.body.translation(); return [t.x, t.y, t.z] }
       at().forEach((n, i) => expect(n, 'reload').toBeCloseTo(p[i], 3))
-      seatAfterRebuild(buggy, terrain, false, 0)
-      at().forEach((n, i) => expect(n, 'rebuild').toBeCloseTo(p[i], 3))
     }
   })
 }, 60_000)

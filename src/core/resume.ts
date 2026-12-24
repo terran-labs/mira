@@ -9,7 +9,7 @@ import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
 import { headingOf, reseatPosition } from './worldEntry'
-import { clearOfCliffs } from '../world/terrain/cliffClearance'
+import { onTopOfCliffs } from '../world/terrain/cliffClearance'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
@@ -199,8 +199,8 @@ export class ResumeSession implements System {
       const heading = headingOf(q), at = { x: s.p[0], y: s.p[1], z: s.p[2] }
       // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
       const raised = groundRoseOver(s, o.terrain) ? reseatPosition(at, o.terrain, o.player.restHeight()) : null
-      // A cliff that has grown over the spot since (#830): the nearest place in the open, set down the same way.
-      const stood = clearOfCliffs(o.player.body, o.terrain, raised ?? at, raised ? null : q, heading, o.player.restHeight(), at) ?? raised
+      // A cliff that has grown over the spot since (#830) is ground too: on top of it, the same way.
+      const stood = onTopOfCliffs(o.player.body, o.terrain, raised ?? at, raised ? null : q, heading, o.player.restHeight()) ?? raised
       if (stood) {
         o.player.teleport(stood, heading)
       } else {
