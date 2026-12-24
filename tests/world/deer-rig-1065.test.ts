@@ -123,36 +123,39 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       }
       slope = 0
       expect(sample(1,0).distanceTo(grazing)).toBeLessThan(1e-7)
-      // Look straight at the outside of the right eye. The frontmost
-      // surface over the pupil changes from cornea to lid during a blink.
-      const face = root.getObjectByName('Poll')!
-      const gaze = root.getObjectByName('Gaze')!
-      const pupil = new THREE.Vector3(), hit = new THREE.Vector3()
+      // A lid covering only the pupil still lets a sliver of cornea show.
+      // Sample both sides of the lash line on both eyes.
+      const hit = new THREE.Vector3()
       const ray = new THREE.Ray(new THREE.Vector3(),new THREE.Vector3(0,0,-1))
       const corners = [new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]
-      const visible = (time: number) => {
+      const visible = (time: number, side: number, y: number) => {
         animate(time,{feed:0, alert:0, turn:0, pace:0, rest:0, stride:0})
         top.updateMatrixWorld(true)
-        const local = face.matrixWorld.clone().invert()
-        pupil.setFromMatrixPosition(gaze.matrixWorld).applyMatrix4(local)
-        ray.origin.copy(pupil).z = 1
+        const eye = root.getObjectByName(side < 0 ? 'Left orbit' : 'Right orbit')!
+        const local = eye.matrixWorld.clone().invert()
+        ray.origin.set(0,y,side)
+        ray.direction.set(0,0,-side)
         let surface = '', z = -Infinity
         for (const mesh of meshes) {
           if (!mesh.name.includes('near ')) continue
           const place = skinPlacer(mesh,local), indices = mesh.geometry.index!.array
           for (let i = 0; i < indices.length; i += 3) {
             for (let j = 0; j < 3; j++) place(indices[i+j],corners[j])
-            if (ray.intersectTriangle(corners[0],corners[1],corners[2],false,hit) && hit.z > z) {
-              surface = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(indices[i])].name
-              z = hit.z
+            if (ray.intersectTriangle(corners[0],corners[1],corners[2],false,hit) && hit.z*side > z) {
+              surface = mesh.name.includes('eyes and nose') ? 'cornea'
+                : mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(indices[i])].name
+              z = hit.z*side
             }
           }
         }
         return surface
       }
-      expect(visible(2.7)).toBe('Gaze')
-      expect(visible(0)).toBe('Eyelids')
-      expect(gaze.scale.toArray()).toEqual([1,1,1])
+      for (const s of [-1,1]) {
+        expect(visible(2.7,s,0)).toBe('cornea')
+        expect(visible(0,s,.014)).toMatch(/upper lid/)
+        expect(visible(0,s,0)).toMatch(/upper lid/)
+        expect(visible(0,s,-.018)).toMatch(/lower lid/)
+      }
       // Touchdown and liftoff for each foreleg, including the opposite
       // phases of the walk and trot. A blade leaning backwards causes a shelf.
       for (const gait of [spec.species.walk,spec.species.fast]) {
