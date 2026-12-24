@@ -3,7 +3,7 @@ import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { prints } from './prints'
-import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, trimSockets, V, whiskers } from './skeleton'
 import type { DrylandBuilder, FennecPose } from './types'
 
 export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
@@ -52,7 +52,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
     const tuft = mix(mix(dune,russet,stripe),milk,cream)
     return mix(mix(tuft,russet,.68*line),dark,smooth(-p.x,35.5,40.6))
   },{ sockets, fixedUp:[0,1,0], rings:11, nearRings:16, steps:2, grain,
-    shag:1.02,shagWidth:.53,shagDensity:.072 })
+    shag:1.16,shagWidth:.57,shagDensity:.098 })
   legs.forEach((l,i) => paw(fur,back,l,sockets[i],l.fore ? 2.49 : 3.19,3.45,dune,milk,true))
   fur.over(fixed(frame,head))
   for (const s of sides) {
@@ -63,7 +63,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
       [19.69,21.24,s*2.29,.08]],milk,{ rings:6, steps:2, near:'only', grain })
   }
   whiskers(fur,21.4,17.43,2,4.9)
-  fur.finish()
+  fur.finish(false,trimSockets)
   const muzzle = new Sculpt(ctx,head,'nose leather',true,fixed(frame,head))
   muzzle.loft([[8.1,-1.36,0,.53,.8],[8.9,-1.21,0,.92,1.37],[9.65,-1.28,0,.61,1.02],
     [9.85,-1.43,0,.17,.54]],dark,{ rings:9, steps:2, near:true })

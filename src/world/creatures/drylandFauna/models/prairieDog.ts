@@ -2,7 +2,7 @@ import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { prints } from './prints'
-import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, trimSockets, V, whiskers } from './skeleton'
 import type { DrylandBuilder, PrairieDogPose } from './types'
 
 export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
@@ -18,7 +18,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   const look = neckMotion(frame,chest,base,middle,head)
   const legs = [false,true].flatMap(front => sides.map(s =>
     leg(frame,front ? chest : pelvis,front,s,V(front ? 4.12 : .6,.3,s*(front ? 4.11 : 4.47)),
-      V(front ? 8.76 : -9.3,0,s*(front ? 4.12 : 4.6)),front ? 6.07 : 5.78,front ? 5.85 : 5.71,2.18)))
+      V(front ? 8.76 : -9.3,0,s*(front ? 4.12 : 4.6)),front ? 6.07 : 4.65,front ? 5.85 : 5.16,2.18)))
   const holes = legs.map(l => socket(l,l.fore ? 6.96 : -6.5,l.fore ? 5.17 : 4.15,
     l.fore ? 4.06 : 4.61,l.fore ? 2.8 : 4.03,l.fore ? 2.26 : 2.66))
   const back = strand(frame,pelvis,[
@@ -60,12 +60,12 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
       [17.78,14.37,s*3.01,.22]],oat,{ rings:7,steps:2,near:true,grain })
   }
   whiskers(fur,19.48,11.02,2.84,3.71)
-  fur.finish()
+  fur.finish(false,trimSockets)
   const leather = new Sculpt(ctx,head,'soft nose',true,fixed(frame,head))
   leather.loft([[7.14,-.56,0,.77,1.24],[7.99,-.48,0,.94,1.65],
     [8.61,-.42,0,.77,1.38],[8.87,-.45,0,.37,.7]],bark,{ rings:9, steps:2 })
   leather.finish()
-  const blink = eyes(ctx,frame,head,3.26,1.12,4.23,1.08)
+  const blink = eyes(ctx,frame,head,3.39,1.12,4.61,1.08)
   const stump = joint(pelvis,'tail root',-3.4,.64)
   const brush = joint(stump,'black tip',-4.18)
   const end = joint(brush,'tail tip',-4.93)
@@ -104,7 +104,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
           const reach = smooth(up,0,.87)
           x += reach*(shoulder.x+5.38-6.52*stretch-x)
           y += reach*(shoulder.y-.8+12.21*stretch-y)
-          l.plant(x,y,z,-.47*reach+2.34*stretch,ft.yaw,.68*reach,1.26*reach)
+          l.plant(x,y,z+l.side*(1.16*reach+3.15*stretch),-.47*reach+2.34*stretch,ft.yaw,.68*reach,1.26*reach)
         } else l.plant(x,y,z,-.28*stretch,ft.yaw)
       }
     },

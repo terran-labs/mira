@@ -1,7 +1,7 @@
 import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
-import { dark, eyes, grain, leg, limbSkin, milk, neckMotion, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, limbSkin, milk, neckMotion, skeleton, socket, trimSockets, V, whiskers } from './skeleton'
 import type { DrylandBuilder, JerboaPose } from './types'
 
 export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
@@ -70,8 +70,8 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
       [5.02,10.45,s*1.27,.1]],milk,{ rings:7,steps:2,near:'only',grain })
   }
   coat.oval([6.57,8.78,0],[.39,.32,.47],0x79443c,0,8,true)
-  coat.finish()
-  const blink = eyes(ctx,frame,head,1.38,.43,2.08,1.05,color(0x503434))
+  coat.finish(false,trimSockets)
+  const blink = eyes(ctx,frame,head,1.37,.43,1.94,.97,color(0x503434))
   const ears = sides.map(s => {
     const ear = joint(head,'ear',-.9,1.36,s*1.21)
     const pinna = new Sculpt(ctx,ear,'ear',false,strand(frame,head,[

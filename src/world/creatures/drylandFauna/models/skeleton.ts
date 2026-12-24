@@ -18,6 +18,26 @@ export const dark = color(0x261b20), milk = color(0xffedcf)
 const down = V(0,-1)
 const at = V(), pole = V(), turn = new T.Quaternion()
 
+/** Cutting a socket can leave complete rings of unused vertices inside
+ * the opening. They have no surface normal and would still be skinned
+ * for bounds. Keep the seam copies that are referenced by either side. */
+export function trimSockets(g: T.BufferGeometry) {
+  const index = g.index!.array
+  const slot = new Int32Array(g.attributes.position.count).fill(-1)
+  for (const i of index) slot[i] = 0
+  let count = 0
+  for (let i=0;i<slot.length;i++) if (slot[i]===0) slot[i] = count++
+  if (count===slot.length) return
+  for (let i=0;i<index.length;i++) index[i] = slot[index[i]]
+  for (const [name,attribute] of Object.entries(g.attributes)) {
+    const { array,itemSize,normalized } = attribute
+    for (let i=0;i<slot.length;i++) {
+      if (slot[i]>=0 && slot[i]!==i) array.copyWithin(slot[i]*itemSize,i*itemSize,(i+1)*itemSize)
+    }
+    g.setAttribute(name,new T.BufferAttribute(array.slice(0,count*itemSize),itemSize,normalized))
+  }
+}
+
 /** The sole is the foot's origin. Solve in the animal frame after moving
  * the spine, so the chest can sink between two stationary forepaws. */
 export function leg(frame: T.Group, parent: T.Group, fore: boolean, side: number,
