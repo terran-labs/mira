@@ -2317,8 +2317,20 @@ export class QualityController implements QualitySource {
   private apply(by: 'player' | 'governor' | 'start' = 'governor', covered = by !== 'governor') {
     const start = longFrames.start()
     longFrames.event('Quality apply: ' + by)
-    try { this.applySettings(by, covered) } finally { longFrames.end('Quality apply', start) }
+    const inPlay = by === 'governor' && !covered
+    if (inPlay) this.governorSteps++
+    try { this.applySettings(by, covered) } finally {
+      if (inPlay) this.governorSteps--
+      longFrames.end('Quality apply', start)
+    }
   }
+  private governorSteps = 0
+  /**
+   * True while the Auto governor is writing a step's settings in play, with nothing covering the
+   * game. A listener that sees a parameter change now must not raise a cover for it: the player
+   * did not ask for this change (the glass cover over a taauScale step, 24 December 2026).
+   */
+  get governorStepInPlay(): boolean { return this.governorSteps > 0 }
 
   private warmedVehicleShading = new Set<number>()
   /** Record a vehicle shading tier compiled behind cover so uncovered Auto drops may safely use it (#408). */
