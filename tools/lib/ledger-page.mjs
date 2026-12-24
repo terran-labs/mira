@@ -1,6 +1,6 @@
 // The lost work ledger as one page (tools/lost-work-ledger.mjs, #1063): no requests, readable on a
 // phone, red first. The page works out its own age when it is opened, so a stale one says so.
-import { age, backlogText, DEFAULTS, olderText, waitsText, when } from './ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, olderText, shutText, waitsText, when } from './ledger-judge.mjs'
 
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
@@ -41,7 +41,7 @@ function byIssue(rows) {
 
 export function page(data) {
   const now = Date.parse(data.at), stops = new Set(data.stoppers)
-  const of = (level) => data.rows.filter((r) => r.level === level)
+  const of = (level) => data.rows.filter((r) => r.level === level && !r.closed) // closed work has one line, without a name
   const fold = (title, note, rows, open = false) => (rows.length ? `<details${open ? ' open' : ''}><summary>${esc(title)} <span class="n">${rows.length}</span></summary>${note ? `<p class="dim">${esc(note)}</p>` : ''}${byIssue(rows).map((group) => card(group, now)).join('\n')}</details>` : '')
   const red = of('red')
   const asks = data.asks ?? [], unanswered = asks.filter((a) => a.level === 'red')
@@ -70,6 +70,7 @@ summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color
 <p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
 ${data.backlog ? `<p class="problem" id="backlog">${esc(backlogText(data.backlog))}</p>` : ''}
 ${data.older ? `<p class="problem" id="older">${esc(olderText(data.older))}</p>` : ''}
+${data.shut ? `<p class="dim" id="shut">${esc(shutText(data.shut))}</p>` : ''}
 <p id="trees" class="${data.treesAt && now - data.treesAt <= DEFAULTS.treesMs ? 'dim' : 'problem'}">${esc(trees)}</p>
 ${data.nexusAt === undefined ? '' : `<p class="${data.nexusAt && now - data.nexusAt <= DEFAULTS.nexusMs ? 'dim' : 'problem'}">${esc(jobs)}</p>`}
 ${unanswered.length ? `<p>${unanswered.length} of his requests have no answer or nobody on them: see the end of this page.</p>` : ''}

@@ -157,7 +157,7 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   assert.deepEqual([shut({ files: 0, untracked: 4, newestEdit: null, copiedAt: null })[0].newestEdit, shut({ unpushed: 1, lastCommitAt: iso(NOW - 9 * H), newestEdit: null })[0].newestEdit], [NOW, null])
   // What git ignores is named, a few and a count, and holds no row open.
   const ignores = only({ worktrees: worktreesFrom(file({}, { skipped: { ignored: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], secretLike: [] } }), NOW).map((w) => ({ ...w, issue: 11 })) })
-  assert.deepEqual([ignores.level, ignores.notes], ['done', ['Ignored by git, so not copied: a, b, c, d, e and 2 more.']])
+  assert.deepEqual([ignores.level, ignores.notes], ['done', ['Ignored by git, so not copied: a, b, c, d, e, 2 more.']])
   assert.equal(worktreesFrom(null, NOW), null)
   // Bug: a branch made to keep a worktree's commit listed the same work twice. One without a worktree still counts.
   const both = file({}, { head: 'a'.repeat(40) }), kept = (head) => ({ ...both.rows[0], path: null, branch: 'keep/11-thing', head })
@@ -329,7 +329,8 @@ const runs = (cmd, args, options) => new Promise((done) => execFile(cmd, args, o
 /** A small checkout with one of each fault, a fake GitHub and a fake Vorteo; `ledger(...flags)` runs the real tool on it. */
 function fakeRecord(dir) {
   const bin = join(dir, 'bin'), repo = join(dir, 'repo'), origin = join(dir, 'origin.git'), host = join(dir, 'host'), out = join(dir, 'out'), log = join(dir, 'log')
-  for (const d of [bin, join(repo, 'release-notes'), join(host, 'agents/repo'), join(host, 'schedules')]) mkdirSync(d, { recursive: true })
+  for (const d of [bin, out, join(repo, 'release-notes'), join(host, 'agents/repo'), join(host, 'schedules')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(out, 'local-rescue-skip.txt'), '')
   const old = new Date(Date.now() - 5 * H).toISOString()
   const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old,
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
@@ -435,6 +436,40 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.match(data().problems.map((p) => p.text).join(), /1 branches are gone from GitHub and still count here. Run git fetch origin --prune/)
     // A page from a run that walked the worktrees itself does not know every branch, so no start is taken from it.
     rmSync(file); rmSync(join(out, 'local-rescue.json')); await ledger(); assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
+  }))
+
+  // The coordinator's rule of 24 December: nobody opens these, not even to compare. The page counts them and names nothing.
+  test('work in a closed place is counted, never opened, never red and never named', inFolder(async ({ git, ledger, data, out, dir, repo }) => {
+    const ago = (hours) => new Date(Date.now() - hours * H).toISOString(), list = join(out, 'local-rescue-skip.txt'), record = join(out, 'local-rescue.json')
+    const places = ['today', 'older'].map((name) => { mkdirSync(join(dir, `secret-${name}`)); return join(dir, `secret-${name}`) })
+    writeFileSync(list, `# held\n${places.join('\n')}\n`)
+    // Its file is not in this repository. A git that opened the commit, or compared another with it, would fail, and nothing would be compared.
+    const tree = execFileSync('git', ['mktree', '--missing'], { cwd: repo, input: `100644 blob ${'e'.repeat(40)}\tsecret-file\n`, encoding: 'utf8' }).trim()
+    const made = (from, parent, subject) => git('commit-tree', from, '-p', parent, '-m', subject)
+    const held = made(tree, 'main', 'secret-subject'), above = ['one', 'two'].map((n) => made('main^{tree}', held, `secret-${n}`)), copy = made('origin/fix/11-no-label^{tree}', 'main', 'the same change')
+    const row = (path, branch, head, hours, over) => ({ path, branch, head, unpushed: 1, files: 1, untracked: 0, newestEdit: ago(hours), lastCommitAt: ago(hours), ...over })
+    const rows = [row(places[0], 'secret-a', held, 5), row(places[1], 'secret-b', held, 200), row(null, 'secret-c', above[0], 30, { files: 0, unpushed: 2 }), row('/wt/open', 'secret-d', above[1], 30, { unpushed: 2, skipped: { ignored: [places[1], 'cache'] } }), row(null, 'keep/16-copy', copy, 30, { files: 0 })]
+    writeFileSync(record, JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: places[0], why: 'secret-why' }] }))
+    const html = () => readFileSync(join(out, 'ledger.html'), 'utf8'), disk = () => data().rows.filter((r) => r.key.startsWith('disk:')), line = () => /id="shut">([^<]*)/.exec(html())[1]
+    await ledger('--no-walk')
+    // The two places and the branch on their commits. The open worktree has a row for its own file, and none of the commits.
+    assert.deepEqual(disk().map((r) => `${r.level} ${r.closed ?? 'open'}`).sort(), ['red open', 'watch true', 'watch true', 'watch true'])
+    assert.deepEqual(data().stoppers.filter((k) => k.startsWith('disk:')), ['disk:/wt/open'])
+    const mixed = disk().find((r) => !r.closed)
+    assert.deepEqual([mixed.reasons[0].text, mixed.branch], ['On this disk only: 1 changed file not committed.', null]); assert.match(mixed.next, /^Push nothing from here/)
+    assert.deepEqual(mixed.notes, ['It stands on commits of a closed place, which are only counted.', 'Ignored by git, so not copied: cache, 1 more.'])
+    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 2 files that GitHub does not have.')
+    assert.doesNotMatch(html(), /secret-/)
+    assert.equal((await ledger('--start')).status, 0)
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(out, 'start.json'), 'utf8')).rows), ['disk:/wt/open'])
+    // A run that reads the worktrees itself keeps to the same list, and without the list it reads none.
+    rmSync(record); rmSync(places[0], { recursive: true }); git('worktree', 'add', '-q', '--no-checkout', '--detach', places[0], held); await ledger()
+    assert.deepEqual([data().looked.from, line()], ['walk', 'Held on purpose, only counted, and no part of the rule: 2 closed places with 1 commit and 0 files that GitHub does not have.'])
+    assert.doesNotMatch(html(), /secret-/)
+    rmSync(list); await ledger()
+    assert.equal(data().looked.from, 'memory'); assert.match(data().problems.map((p) => p.text).join(), /No commit on this disk was compared with GitHub: local-rescue-skip\.txt/)
+    // A place that is gone from the disk is a typing error until somebody says otherwise, and the page does not say which.
+    writeFileSync(list, join(dir, 'secret-gone')); await ledger(); assert.match(html(), /names a place that is not there/); assert.doesNotMatch(html(), /secret-/)
   }))
 
   test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old, bin, repo }) => {

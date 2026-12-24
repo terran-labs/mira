@@ -29,6 +29,10 @@
  * deadlines, account allowance, and the files nexus-collector.json and local-rescue.json that two
  * sibling tools leave in the same folder. tools/lib/ledger-judge.mjs decides what is red.
  *
+ * Work in the places that local-rescue-skip.txt names, a private list in the same folder, is held on purpose
+ * (the coordinator, 24 December 2026): no commit and no file of it is opened, and the page gives its counts and
+ * no name. Without the list no commit of this disk is opened and no worktree is read.
+ *
  * The page also lists what the owner asked for in the last week and what became of each
  * (tools/lib/ledger-asks.mjs). Those rows are counted on their own and do not stop new work.
  *
@@ -47,8 +51,9 @@ import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { readHidden, rememberHidden } from './lib/hidden-failures.mjs'
-import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, triage, when } from './lib/ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, shutText, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
+import { placeOf, placesToSkip } from './lib/lost-work.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
 const exec = promisify(execFile)
@@ -123,9 +128,10 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
     // Places the rescue counts and never opens. Their newest file dates a row that nothing else dates. Beside a commit
     // it does not: notes that are written all day would keep a lost commit looking new.
     const places = Object.entries(r.skipped?.places ?? {}), noted = Math.max(0, ...places.map(([, n]) => time(n.newestEdit) ?? 0))
-    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited ?? ((!r.unpushed && noted) || null), closed: places.map(([place, n]) => ({ place, files: n.files })),
+    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited ?? ((!r.unpushed && noted) || null), closed: Boolean(r.closed), places: places.map(([place, n]) => ({ place, files: n.files })),
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
-      ignored: { some: (r.skipped?.ignored ?? []).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
+      // A whole path here is a closed place. It counts, and its name stays off the page.
+      ignored: { some: (r.skipped?.ignored ?? []).filter((p) => !p.startsWith('/')).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
       pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, backedUp: backedUp({ ...r, copied }) }
   })
 }
@@ -150,30 +156,36 @@ async function patchIds(cwd, args) {
  * For each of `heads`, the commits it holds that are on no branch of GitHub and have work of their own, read once
  * for all of them. `patch` says what that work is: git's patch id, or for a merge with lines that are in neither
  * parent, a conflict somebody resolved by hand, its tree. A clean merge, or a commit that changes nothing, has none.
+ * `shut` are the heads of closed places. A head that stands on one of their commits is closed too, because its own
+ * work shows as a difference to theirs: `all` still lists its commits, and git opens none of them.
  */
-async function looseWork(root, heads) {
-  if (!heads.length) return () => []
-  const loose = new Map((await run('git', ['--no-optional-locks', 'log', '--format=%H %ct %P', ...heads, '--not', '--remotes=origin'], { cwd: root })).trim().split('\n').filter(Boolean)
+async function looseWork(root, heads, shut = []) {
+  if (!heads.length && !shut.length) return () => ({ closed: false, all: [], commits: [] })
+  const loose = new Map((await run('git', ['--no-optional-locks', 'log', '--format=%H %ct %P', ...heads, ...shut, '--not', '--remotes=origin'], { cwd: root })).trim().split('\n').filter(Boolean)
     .map((l) => { const [commit, at, ...from] = l.split(' '); return [commit, { at: Number(at) * 1000, from }] }))
-  for (const line of (await patchIds(root, [...heads, '--not', '--remotes=origin'])).trim().split('\n').filter(Boolean)) {
+  const reach = (head) => {
+    const own = new Set(), queue = [head]
+    while (queue.length) { const c = queue.pop(); if (loose.has(c) && !own.has(c)) { own.add(c); queue.push(...loose.get(c).from) } }
+    return [...own]
+  }
+  const closed = new Set(shut.flatMap(reach)), stands = (head) => reach(head).some((c) => closed.has(c)), open = heads.filter((h) => !stands(h))
+  const all = (head) => reach(head).map((c) => loose.get(c)), read = (head) => ({ closed: stands(head), all: all(head), commits: all(head).filter((c) => c.patch) })
+  if (!open.length) return read
+  for (const line of (await patchIds(root, [...open, '--not', '--remotes=origin'])).trim().split('\n').filter(Boolean)) {
     const [patch, commit] = line.split(' ')
     if (loose.has(commit)) loose.get(commit).patch = patch
   }
   let merge = null
-  for (const line of (await run('git', ['--no-optional-locks', 'log', '--merges', '--cc', '--no-ext-diff', '--no-textconv', '--format=commit %H %T', ...heads, '--not', '--remotes=origin'], { cwd: root })).split('\n')) {
+  for (const line of (await run('git', ['--no-optional-locks', 'log', '--merges', '--cc', '--no-ext-diff', '--no-textconv', '--format=commit %H %T', ...open, '--not', '--remotes=origin'], { cwd: root })).split('\n')) {
     const [, commit, tree] = /^commit ([0-9a-f]{40}) ([0-9a-f]{40})$/.exec(line) ?? []
     if (commit) merge = { commit, tree }
     else if (line.startsWith('diff --') && loose.has(merge?.commit)) loose.get(merge.commit).patch = `tree ${merge.tree}`
   }
-  return (head) => {
-    const own = new Set(), queue = [head]
-    while (queue.length) { const c = queue.pop(); if (loose.has(c) && !own.has(c)) { own.add(c); queue.push(...loose.get(c).from) } }
-    return [...own].map((c) => loose.get(c)).filter((c) => c.patch)
-  }
+  return read
 }
 
-/** Worktrees touched in the last week that hold commits on no remote branch, or edits to tracked files. */
-async function walkWorktrees(root, common, always) {
+/** Worktrees touched in the last week that hold commits on no remote branch, or edits to tracked files. `shut` says which are closed. */
+async function walkWorktrees(root, common, always, shut) {
   const git = (cwd, ...args) => run('git', ['--no-optional-locks', ...args], { cwd })
   const trees = (await git(root, 'worktree', 'list', '--porcelain')).split('\n\n').filter(Boolean).map((block) => {
     const get = (key) => block.split('\n').find((l) => l.startsWith(`${key} `))?.slice(key.length + 1) ?? null
@@ -186,14 +198,14 @@ async function walkWorktrees(root, common, always) {
     moved.set(readFileSync(join(common, 'worktrees', name, 'gitdir'), 'utf8').trim().replace(/\/\.git$/, ''), at)
   } catch { /* a worktree being made or removed */ }
   const recent = trees.filter((t) => t.path === root || Date.now() - (moved.get(t.path) ?? 0) < WEEK || always.has(t.path))
-  const own = await looseWork(root, [...new Set(recent.map((t) => t.head))])
+  const heads = (which) => [...new Set(recent.filter((t) => shut(t.path) === which).map((t) => t.head))], own = await looseWork(root, heads(false), heads(true))
   const rows = await pool(recent, async (tree) => {
     let files = []
-    try { files = (await git(tree.path, '-c', 'core.preloadIndex=false', 'status', '--porcelain', '--untracked-files=no')).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, '')) } catch { /* removed while we looked */ }
-    const commits = own(tree.head)
+    if (!shut(tree.path)) try { files = (await git(tree.path, '-c', 'core.preloadIndex=false', 'status', '--porcelain', '--untracked-files=no')).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, '')) } catch { /* removed while we looked */ }
+    const { closed, all, commits: open } = own(tree.head), commits = closed ? all : open
     if (!files.length && !commits.length) return null
     const edited = files.map((f) => { try { return statSync(join(tree.path, f)).mtimeMs } catch { return 0 } })
-    return { ...tree, files: files.length, newestEdit: Math.max(0, ...edited) || null, unpushed: commits.length, patches: commits.map((c) => c.patch), newestCommit: Math.max(0, ...commits.map((c) => c.at)) || null }
+    return { ...tree, files: files.length, newestEdit: Math.max(0, ...edited) || null, unpushed: commits.length, closed, patches: closed ? null : commits.map((c) => c.patch), newestCommit: Math.max(0, ...commits.map((c) => c.at)) || null }
   })
   return { from: 'walk', at: Date.now(), rows: rows.filter(Boolean), looked: recent.length, total: trees.length }
 }
@@ -274,9 +286,15 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   const fromRescue = noWalk && rescuedAt < (memory.treesAt ?? 0) ? null : worktreesFrom(rescue, now, noWalk ? Infinity : undefined)
   // The week goes back from the page the rule started with, and stays there: a row never leaves by growing old.
   const listed = (w) => Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) > (start?.page ?? now) - WEEK
+  // The places somebody closed on purpose. The rescue marks their rows too, but a record from before a place was closed has no mark.
+  const places = await part('the closed places', false, async () => {
+    // What went wrong may name such a place, and the page may not.
+    try { return placesToSkip(root, join(out, 'local-rescue.json')).filter((p) => p !== join(root, '.runtime')) } catch { throw new Error('No commit on this disk was compared with GitHub: local-rescue-skip.txt, the list of closed places beside this page, is missing or names a place that is not there.') }
+  })
+  const shut = (path) => Boolean(places && placeOf(path, places))
   const walked = part('the worktrees', false, async () => (fromRescue ? { from: 'rescue', at: rescuedAt, rows: fromRescue.map((w) => ({ ...w, old: !listed(w) })) }
-    : noWalk ? { from: 'memory', at: memory.treesAt ?? null, rows: memory.treesAt ? memory.worktrees ?? [] : [] }
-    : walkWorktrees(root, common, new Set([...agents.filter((a) => !a.archivedAt).map((a) => a.cwd), ...(memory.worktrees ?? []).filter((w) => !w.old).map((w) => w.path)]))))
+    : noWalk || !places ? { from: 'memory', at: memory.treesAt ?? null, rows: memory.treesAt ? memory.worktrees ?? [] : [] }
+    : walkWorktrees(root, common, new Set([...agents.filter((a) => !a.archivedAt).map((a) => a.cwd), ...(memory.worktrees ?? []).filter((w) => !w.old).map((w) => w.path)]), shut)))
 
   // Quotations found once are remembered, so later runs read only the issues that changed since.
   const asked = part("the owner's requests", false, async () => {
@@ -292,8 +310,9 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   if (await behind) problems.push({ source: 'GitHub', text: `${await behind}. Run git fetch origin --prune, then this again.` })
   for (const [name, file] of [['The Nexus collector', collector], ['The local rescue', rescue]]) {
     const good = time(file?.goodAt ?? file?.at)
-    if (file?.notWorktrees?.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${file.notWorktrees.map((w) => w.path ?? w).join(', ')}.` })
-    if (file?.unreadable?.length) problems.push({ source: name, text: `These worktrees could not be read, so work in them is not on this page: ${file.unreadable.map((w) => `${w.path} (${w.why})`).join(', ')}.` })
+    const [gone, unread] = [file?.notWorktrees, file?.unreadable].map((list) => (list ?? []).filter((w) => !shut(w.path ?? w)))
+    if (gone.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${gone.map((w) => w.path ?? w).join(', ')}.` })
+    if (unread.length) problems.push({ source: name, text: `These worktrees could not be read, so work in them is not on this page: ${unread.map((w) => `${w.path} (${w.why})`).join(', ')}.` })
     // How old the worktree check is has a line of its own on the page: it waits for a quiet Mac.
     if (file && (!file.ok || (file !== rescue && now - good > 2 * 3_600_000))) problems.push({ source: name, text: `${name} last worked ${good ? `${age(now - good)} ago` : 'at an unknown time'}${file.problem ? `: ${file.problem}` : '.'}` })
   }
@@ -331,10 +350,19 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   record.treesAt = found.at
   record.firstAt = memory.firstAt ?? now // where a page that has never read them counts from
   // The rescue counts commits, and an older check may list some that have been pushed since: read them again here.
-  if (found.from !== 'walk') try {
-    const own = await looseWork(root, [...new Set(found.rows.filter((w) => w.unpushed && w.head).map((w) => w.head))])
-    for (const w of found.rows) if (w.unpushed && w.head) w.patches = own(w.head).map((c) => c.patch)
+  for (const w of found.rows) if (shut(w.path)) w.closed = true
+  const holds = (w) => w.head && (w.unpushed || w.onClosed), headsOf = (which) => [...new Set(found.rows.filter((w) => holds(w) && which(w)).map((w) => w.head))]
+  if (found.from !== 'walk' && places) try {
+    const own = await looseWork(root, headsOf((w) => !w.closed), headsOf((w) => w.closed))
+    for (const w of found.rows) if (holds(w) && !w.closed) { const { closed, commits } = own(w.head); if (closed) w.closed = true; else w.patches = commits.map((c) => c.patch) }
   } catch { /* a commit that is gone from this checkout: the rows stay as they were */ }
+  const held = found.rows.filter((w) => w.closed), heads = headsOf((w) => w.closed || w.onClosed), counted = held.length || places?.length
+  let commits = 0
+  if (heads.length) try { commits = Number(await run('git', ['rev-list', '--count', ...heads, '--not', '--remotes=origin'], { cwd: root })) } catch { commits = held.reduce((n, w) => n + w.unpushed, 0) }
+  // A worktree that is open itself and only stands on closed commits: its files are ordinary work, with a row like any other.
+  const mixed = held.filter((w) => places && w.path.startsWith('/') && !shut(w.path) && (w.files || w.untracked))
+  for (const w of mixed) Object.assign(w, { closed: false, onClosed: true, branch: null, pushedTo: null, bundled: null, bundleHeld: null, patches: null, newestCommit: null })
+  record.shut = counted ? { places: places?.length ?? held.filter((w) => w.path.startsWith('/')).length, commits, files: held.filter((w) => w.closed).reduce((n, w) => n + (w.files ?? 0) + (w.untracked ?? 0), 0) } : null
   // A commit rebased or picked onto any branch on GitHub is not on one disk only: its patch is there.
   let onGitHub = new Set()
   try {
@@ -343,14 +371,14 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   } catch { /* every local commit counts */ }
   const all = found.rows.map(({ patches, ...w }) => {
     const issue = (w.branch && issueOf(w.branch)) || (w.path.startsWith('/') ? issueOf(`x/${w.path.split('/').at(-1)}`) : null)
-    const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
+    const left = { ...w, unpushed: w.onClosed ? 0 : patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
     return { ...left, backedUp: backedUp(left), issue, title: titles.get(issue) ?? '' }
   })
   // New files alone hold no row, but in a worktree nobody has touched for a week nobody else will count them.
-  const scrap = (w) => w.old && !w.unpushed && !w.files && w.untracked > 0, scraps = all.filter((w) => scrap(w) && !w.copied)
+  const scrap = (w) => w.old && !w.closed && !w.unpushed && !w.files && w.untracked > 0, scraps = all.filter((w) => scrap(w) && !w.copied)
   record.scraps = scraps.length ? { trees: scraps.length, files: scraps.reduce((n, w) => n + w.untracked, 0) } : null
   record.worktrees = all.filter((w) => (w.unpushed || w.files || w.untracked) && !scrap(w))
-  const byBranch = new Map((record.worktrees ?? []).filter((w) => w.branch && !w.old).map((w) => [w.branch, w.path]))
+  const byBranch = new Map((record.worktrees ?? []).filter((w) => w.branch && !w.old && !w.closed).map((w) => [w.branch, w.path]))
   for (const b of record.branches ?? []) b.path = byBranch.get(b.branch.replace(/^origin\//, ''))
   record.asked = await asked
   return record
@@ -441,13 +469,14 @@ async function main(argv) {
   }
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
-  const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, counts: verdict.counts,
+  const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, shut: record.shut, counts: verdict.counts,
     problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
     memory: { firstAt: record.firstAt, nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)
   console.log(verdict.headline)
   if (verdict.backlog) console.log(backlogText(verdict.backlog))
   if (verdict.older) console.log(olderText(verdict.older))
+  if (record.shut) console.log(shutText(record.shut))
   for (const p of record.problems) console.log(`Could not see everything: ${p.source}: ${p.text}`)
   for (const a of actions) console.log(a)
   console.log(record.treesAt ? `Worktrees last checked ${age(Date.now() - record.treesAt)} ago${Date.now() - record.treesAt > DEFAULTS.treesMs ? ': too long' : ''}` : 'Worktrees have never been checked')
