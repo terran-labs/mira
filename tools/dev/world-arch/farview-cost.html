@@ -228,10 +228,10 @@ async function run() {
     stand(8)
     await sleep(2500)
     const { HeldScene } = await import('/src/world/arch/heldScene.ts')
-    const parts = [view.dome, view.sheet, view.ground, view.fine, view.deck, view.standing], domeSize = view.dome.scale.x
-    // Nothing of this world is drawn behind the picture but its sky, and not even that where the far scene itself is in the frame.
-    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || o.material?.name === 'sky-dome')
-    const instead = new HeldScene(game.scene, o => parts.includes(o))
+    const parts = [view.sheet, view.ground, view.fine, view.deck, view.standing], sky = o => o.material?.name === 'sky-dome'
+    // Nothing of this world is drawn behind the picture but its sky. That stays where the far scene itself is in the frame, which has none of its own: the new world's costs the same.
+    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || sky(o))
+    const instead = new HeldScene(game.scene, o => parts.includes(o) || sky(o))
     // The far scene lies round the middle of its own world. A set camera pose is moved to the tile the
     // player is on, so for that case the camera is put there by hand, for the length of the draw.
     const eye = game.camera, from = new V(), turned = eye.quaternion.clone()
@@ -255,10 +255,8 @@ async function run() {
     const straight = on => {
       off(on)
       for (const part of parts) (on ? game.scene : view.scene).add(part)
-      view.dome.scale.setScalar(on ? game.camera.far * 0.5 : domeSize)
       if (!on) { farEye = null; return }
       const y = view.site.pose.p[1] - ARCH_OPENING_HEIGHT / 2 + 3, ahead = view.farN
-      view.dome.position.set(0, y, 0)
       view.sheet.position.x = view.sheet.position.z = 0
       farEye = { at: new V(0, y, 0), to: new V(ahead.x * 2, y, ahead.z * 2) }
     }
@@ -350,8 +348,8 @@ async function run() {
 
   // Held whichever form is showing.
   let vertices = 0
-  for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet, view.dome]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }
-  let tables = 0
+  for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }
+  let tables = view.puffs.width * view.puffs.height
   for (const t of [view.skyTex, view.depthTex, view.gradeTex]) tables += t.image?.data?.byteLength ?? 0
   report.shared = { vertices, tables, generationMs: view.stats.generationMs, sliced: view.stats.sliced }
   say(`SHARED by all three: ${mb(vertices)} of ground and shapes, ${mb(tables)} of tables; the far world took ${view.stats.generationMs.toFixed(0)} ms to make ${view.stats.sliced ? 'in slices on the main thread' : 'in its worker'}`)

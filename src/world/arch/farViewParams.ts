@@ -50,8 +50,6 @@ export const archFarPaint = defineParam({
 /** How much larger each way the one-sample picture is than the one it is smoothed down to. */
 export const FAR_PAINT_GROW = 1.4
 
-/** The painted sky behind the layers, pixels, and half the angle it spans across, as a tangent: 60 degrees. */
-export const FAR_PICTURE_WIDTH = 1024, FAR_PICTURE_HEIGHT = 768, FAR_WIDE_TAN = Math.tan(Math.PI / 3)
 /** The tallest layer's rows: what each slice is painted through. */
 export const FAR_PAINT_ROWS = Math.max(...FAR_LAYERS.map(l => l.rows))
 /** Samples a pixel when the layers are painted and in the low rate and live pictures. */
@@ -67,11 +65,11 @@ export function farViewTier(value: number = archFarView.value): FarViewTier {
 }
 
 /**
- * Bytes of GPU memory the far view's picture holds at a tier. Painted: the three layers and the sky
- * behind them. Low rate and live: the shown colour, and the many-sample colour and depth behind it.
+ * Bytes of GPU memory the far view's picture holds at a tier. Painted: the three layers.
+ * Low rate and live: the shown colour, and the many-sample colour and depth behind it.
  */
 export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): number {
-  if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * FAR_LAYERS_BYTES + FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * 4
+  if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * FAR_LAYERS_BYTES
   const w = FAR_PLANE_WIDTH[tier], h = Math.round(w / openingAspect)
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }

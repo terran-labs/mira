@@ -364,6 +364,7 @@ describe('world arch held view', () => {
     const renderer = {
       coordinateSystem: WebGPUCoordinateSystem, toneMappingExposure: 1, autoClear: true,
       getRenderTarget: () => null, setRenderTarget: () => {}, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, render: () => {},
+      getClearColor: () => {}, getClearAlpha: () => 1, setClearColor: () => {},
     }
     const view = new FarView({ renderer: renderer as unknown as WebGPURenderer, tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
     const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
