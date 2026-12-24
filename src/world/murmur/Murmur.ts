@@ -204,9 +204,9 @@ export class Murmur {
       .add(flutter0.sub(flutter(back1)).mul(held.mul(0.5)))
       .add((this.velocity as N).mul((this.come as N).mul(HEADING_STEP)))
       .add(vec3(1e-4, 0, 0))
-    const forward = normalize(heading)
-    const right = normalize(cross(forward, vec3(0, 1, 0)).add(vec3(0, 0, 1e-4)))
-    const up = cross(right, forward)
+    const forward: N = normalize(heading)
+    const right: N = normalize(cross(forward, vec3(0, 1, 0)).add(vec3(0, 0, 1e-4)))
+    const up: N = cross(right, forward)
 
     const beat = wave(mix((this.flap as N).x, (this.flap as N).y, step(0.5, b.z)).add(b.z.mul(7.3)))
     const span: N = this.span, own: N = positionGeometry
