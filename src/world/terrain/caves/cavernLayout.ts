@@ -18,12 +18,12 @@
  */
 import { type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { smoothstep, subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, planDistance, toLocal, toWorld,
+  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -129,7 +129,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 48 : r.width * 0.5 + 34
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 36)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 36)) return false
@@ -678,11 +678,15 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   const isOutlet = isSpringOutlet(c)
   const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
   const pitEdge = isOutlet ? 6 : PIT_EDGE
-  for (let iz = iz0; iz <= iz1; iz++) {
+  // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
+  const near = planReachBoxes(c, CAVERN_REACH)
+  const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
+  for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
-    for (let ix = ix0; ix <= ix1; ix++) {
+    for (let ix = jx0; ix <= jx1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
+      if (outsidePlanReach(near, local.s, local.t)) continue
       const d = planDistance(c, local.s, local.t)
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix

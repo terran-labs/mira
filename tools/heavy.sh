@@ -10,10 +10,13 @@
 # group only, with the slot freed and a line in heavy.log in the slot folder.
 #
 # A fast lane (MIRA_HEAVY_FAST_SLOTS, default 2) handles browser-free typecheck and unit
-# runs (tsc, npm run typecheck, vitest, npm run test:tools, node --test, python3 *.test.py)
-# without queuing behind the main browser/build slots (MIRA_HEAVY_SLOTS, default 3). Set
+# runs (tsc, npm run typecheck, vitest with its test files named, npm run test:tools,
+# node --test, python3 *.test.py) without queuing behind the main browser/build slots
+# (MIRA_HEAVY_SLOTS, default 3). A vitest run that names no files, and npm test, are the full
+# suite and take a heavy slot. Set
 # MIRA_HEAVY_LANE=fast or MIRA_HEAVY_LANE=heavy (or MIRA_HEAVY_FAST=1) to override. Fast
-# jobs still pause for a release waiting at its gate hold.
+# jobs still pause for a release waiting at its gate hold, and keep running through its quiet
+# phase (deploy, smoke test, public check), when no other heavy job starts (tools/heavy.py).
 #
 # Every job takes a slot, even when the machine is idle. Letting all lanes skip the
 # semaphore below a load threshold caused a simultaneous restart to launch an entire
