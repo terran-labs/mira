@@ -18,7 +18,7 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Beta:** typecheck, the unit suite, a short works-at-all check on the beta address (loads,
   enter a world, drive, two players), and the new feature's own checks.
 - **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
-  `node tools/browser-checks.mjs`), the nothing-built-in-play probe, the GL error probe on WebGL 2, the per-frame
+  `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and a report of the same probe at Ultra, about two minutes), the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
   on the exact beta build.
 
@@ -38,7 +38,8 @@ never change).
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
    `release-notes/betas.tsv` (version, milestone, commit, time, frozen id; commit it with the
-   beta's record). Production is
+   beta's record). Last, it checks room voice between two players on the live beta. A failure
+   there prints `VOICE CHECK FAILED` and leaves the beta up: pass it on with the version. Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
 2. **Promote.** Before asking for the owner's words, the coordinator runs

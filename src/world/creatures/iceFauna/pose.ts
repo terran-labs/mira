@@ -4,7 +4,7 @@
  * Pure functions of the plan, the world and `t` (the shown room clock), so two players see the same
  * penguin on the same step. Trigonometry lives here, never in the plan.
  */
-import type { FoxPose, PenguinPose, SealPose } from './models/types'
+import { SEAL_THROW, type FoxPose, type PenguinPose, type SealPose, type WhalePose } from './models/types'
 import {
   FOX_TROT, PENGUIN_SLIDE, PENGUIN_WALK, routeAt, type FoxRound, type IceWorld, type PenguinFile, type SealMember,
 } from './plan'
@@ -24,8 +24,12 @@ export const newPenguinPose = (): PenguinPose => ({
   kickPhase: 0, kick: 0, bill: 0, display: 0,
 })
 export const newSealPose = (): SealPose => ({
-  headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, bend: 0, strokePhase: 0, stroke: 0, arch: 0, foreL: 0, foreR: 0,
-  scratch: 0, yawn: 0,
+  headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, bend: 0, strokePhase: 0, stroke: 0, arch: 0, hump: 0, humpPhase: 0,
+  foreL: 0, foreR: 0, scratch: 0, yawn: 0,
+})
+export const newWhalePose = (): WhalePose => ({
+  headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, strokePhase: 0, stroke: 0, bend: 0, arch: 0, flipperL: 0, flipperR: 0,
+  melon: 0, purse: 0, blowhole: 0,
 })
 export const newFoxPose = (): FoxPose => ({
   headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, stride: 0, gait: 0, crouch: 0, pounce: 0, curl: 0,
@@ -233,6 +237,10 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
   body.act = 'mill'
 }
 
+// The hitch between a seal's two spots: a pause to turn, four humps, a rest lying flat as if
+// reconsidering the whole idea, four more, and the rest of its quarter minute to settle.
+const HITCH_HUMPS = 8, HUMP_SECONDS = 1.1, HITCH_LEAD = 1.2, HITCH_REST = 2.4
+
 /** A seal's lounging round at time t: lie, roll over, scratch, arch, yawn, doze; now and then hitch to its other spot. */
 export function sealAt(seal: SealMember, index: number, world: IceWorld, t: number, body: IceBody, pose: SealPose): void {
   const u = wrap(t + seal.offset, seal.period * 2)
@@ -244,12 +252,24 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
   const from = atB ? seal.a : seal.b, to = atB ? seal.b : seal.a
   const hf = atB ? seal.ha : seal.hb, ht = atB ? seal.hb : seal.ha
   pose.blink = blinkAt(t, index * 1.7)
-  pose.stroke = 0; pose.strokePhase = 0; pose.bend = 0; pose.arch = 0; pose.foreL = 0; pose.foreR = 0; pose.scratch = 0; pose.yawn = 0
+  pose.stroke = 0; pose.strokePhase = 0; pose.bend = 0; pose.arch = 0; pose.hump = 0; pose.humpPhase = 0; pose.foreL = 0; pose.foreR = 0; pose.scratch = 0; pose.yawn = 0
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   body.roll = 0
   if (local < hitch) {
-    // A galumph: the body humps and the seal inches along, a few metres in a quarter minute.
-    const k = ease(local / hitch)
+    // A galumph, a few metres in a quarter minute. The seal moves only while a hump throws its
+    // chest forward and stands still while its hips gather, so nothing slides. Where it is in
+    // the hitch is a function of the time alone: so many humps done, and how far into this one.
+    const batch = HITCH_HUMPS / 2 * HUMP_SECONDS, restAt = HITCH_LEAD + batch, again = restAt + HITCH_REST
+    let done = 0, turn = 0, humping = false, rest = -1
+    if (local < HITCH_LEAD) done = 0
+    else if (local < restAt) { const q = (local - HITCH_LEAD) / HUMP_SECONDS; done = Math.floor(q); turn = q - done; humping = true }
+    else if (local < again) { done = HITCH_HUMPS / 2; rest = (local - restAt) / HITCH_REST }
+    else if (local < again + batch) {
+      const q = (local - again) / HUMP_SECONDS, n = Math.floor(q)
+      done = HITCH_HUMPS / 2 + n; turn = q - n; humping = true
+    } else done = HITCH_HUMPS
+    const thrown = humping ? ease((turn - SEAL_THROW[0]) / (SEAL_THROW[1] - SEAL_THROW[0])) : 0
+    const k = (done + thrown) / HITCH_HUMPS
     const dx = to[0] - from[0], dz = to[1] - from[1], d = Math.sqrt(dx * dx + dz * dz) || 1
     body.x = from[0] + dx * k; body.z = from[1] + dz * k
     body.y = world.ground(body.x, body.z)
@@ -258,9 +278,20 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     const hz = dz / d * settle + (local < hitch / 2 ? hf[1] : ht[1]) * (1 - settle)
     body.yaw = yawOf(hx, hz)
     body.pitch = 0
-    pose.arch = 0.35 * settle * Math.max(0, Math.sin(local * 2.4))
-    pose.bend = 0.15 * settle * Math.sin(local * 1.2)
-    pose.headPitch = -0.2 * settle
+    if (humping) {
+      // The second four are a little less convinced than the first.
+      pose.hump = done < HITCH_HUMPS / 2 ? 1 : 0.85
+      pose.humpPhase = turn * Math.PI * 2
+      pose.bend = 0.1 * settle * Math.sin(turn * Math.PI * 2)
+      pose.headPitch = -0.15 * settle
+    } else if (rest >= 0) {
+      // Flat out, chin on the ice, eyes shut, breathing. Then one look to the side, and on.
+      const lie = Math.sin(rest * Math.PI)
+      pose.headPitch = 0.12 * lie
+      pose.arch = 0.05 * lie * Math.max(0, Math.sin(rest * Math.PI * 4))
+      pose.blink = Math.max(pose.blink, ease(rest / 0.2) * (1 - ease((rest - 0.5) / 0.15)))
+      pose.headYaw = 0.45 * ease((rest - 0.6) / 0.15) * (1 - ease((rest - 0.85) / 0.15)) * (index % 2 ? 1 : -1)
+    }
     body.act = 'hitch'
     return
   }

@@ -632,6 +632,8 @@ async function main(): Promise<void> {
         permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
       if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
+      // A wave asked for in the last vehicle is not carried into this one (#889).
+      game.input.takeWave()
       return next
     } catch (error) {
       console.error('swapVehicle', error)

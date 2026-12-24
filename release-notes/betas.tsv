@@ -573,3 +573,5 @@ v26.12.2309	m-beta-train-v26.12.2309	8e58040d2	2026-12-23 15:47 PST	20261223-154
 v26.12.2310	m-beta-train-v26.12.2310	8f78534d9	2026-12-23 18:24 PST	20261223-182053-8f78534d9	d6e5faa0fdc7e56ec512bd7bc1a504aa521cb94681edc9c2df94769f973e49ce
 v26.12.2311	m-beta-train-v26.12.2311	a21f5a768	2026-12-23 19:53 PST	20261223-194006-a21f5a768	ff59647ba19f811431daef03bc3d52dbb32b644bae3f8edb81dac41e1598b292
 v26.12.2312	m-beta-train-v26.12.2312	c9d67ee2b	2026-12-23 20:34 PST	20261223-202954-c9d67ee2b	c8d74c18cb665b62058cf151e40b1df2cae1e675adbb0bc05bcc85191fdd5725
+# release/beta-3532 (d433ee76c), 2026-12-23: never shipped. It held earlier versions of the wave (#889) and speaking marks (#852) that review sent back. Rebuilt as release/beta-3533, which carries v26.12.2313; the 3532 branch was deleted from the remote.
+v26.12.2313	m-beta-train-v26.12.2313	f68fc3fda	2026-12-23 22:55 PST	20261223-225135-f68fc3fda	f6be3f882e7b052b5ca3bd48eb1693104c11412654efc54e4f0aa423ba44ee3b

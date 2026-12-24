@@ -5,6 +5,8 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import {
   buildFox, buildPenguin, buildSeal, buildBeluga, buildNarwhal, type IceBuilder, type IceHeadPose,
 } from '../../src/world/creatures/iceFauna/models'
+import { newBody, newSealPose, sealAt } from '../../src/world/creatures/iceFauna/pose'
+import type { IceWorld, SealMember } from '../../src/world/creatures/iceFauna/plan'
 
 function checkSurface(mesh: THREE.BufferGeometry, fur: boolean) {
   const { position, normal, color, uv } = mesh.attributes
@@ -129,10 +131,50 @@ function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutr
 const look = {headYaw:0,headPitch:0,headRoll:0,blink:0}
 animal('Penguin',buildPenguin,{...look,prone:0,stride:0,gait:0,flap:0,flipperSpread:0,
   kickPhase:0,kick:0,bill:0,display:0},9,[2500,1000,300])
-animal('Seal',buildSeal,{...look,bend:0,strokePhase:0,stroke:0,arch:0,foreL:0,foreR:0,
+animal('Seal',buildSeal,{...look,bend:0,strokePhase:0,stroke:0,arch:0,hump:0,humpPhase:0,foreL:0,foreR:0,
   scratch:0,yawn:0},9,[8000,3500,1200])
 animal('Fox',buildFox,{...look,stride:0,gait:0,crouch:0,pounce:0,curl:0,tailLift:0,tailSway:0,
   ears:0,playBow:0},14,[6000,2500,400])
 const whale = {...look,strokePhase:0,stroke:0,bend:0,arch:0,flipperL:0,flipperR:0,melon:0,purse:0,blowhole:0}
 animal('Beluga',buildBeluga,whale,11,[9000,4000,1200])
 animal('Narwhal',buildNarwhal,whale,10,[9000,4000,1200])
+
+// The hitch used to pulse the lounging arch, which lifts chest and tail together: the seal rocked
+// on one point of its belly like a boat while it slid along at a steady ease. A seal that floats,
+// sinks into the ice or slides backward is what this would catch.
+it('Seal hitches along on its chest or its hips and never slides backward', () => {
+  const palette = materials(false)
+  const { model, root } = buildSeal({ palette, mobile: false, random: randomStream(3) })
+  root.position.y = model.stand
+  const seal: SealMember = { scale: 1, a: [5,0], b: [0,0], ha: [1,0], hb: [1,0], period: 60, offset: 0 }
+  const world: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+  const body = newBody(), pose = newSealPose(), v = new THREE.Vector3()
+  const parts: THREE.Mesh[] = []
+  root.traverse(node => {
+    if (node instanceof THREE.Mesh && (node.name === 'Silver dapple' || node.name === 'Hindquarters')) parts.push(node)
+  })
+  expect(parts).toHaveLength(2)
+  let before = -Infinity, humped = 0
+  // The hitch is the first 14 seconds of the round, from spot b to spot a along +X.
+  for (let step = 0; step < 280; step++) {
+    const t = step * 0.05
+    sealAt(seal,0,world,t,body,pose)
+    expect(body.act).toBe('hitch')
+    expect(body.x).toBeGreaterThanOrEqual(before)
+    before = body.x
+    humped = Math.max(humped,pose.hump)
+    model.pose(pose,t)
+    root.updateMatrixWorld(true)
+    let low = Infinity
+    for (const mesh of parts) {
+      const position = mesh.geometry.attributes.position
+      for (let i = 0; i < position.count; i++) {
+        low = Math.min(low,v.fromBufferAttribute(position,i).applyMatrix4(mesh.parent!.matrixWorld).y)
+      }
+    }
+    expect(Math.abs(low),'lowest point at ' + t.toFixed(2) + ' s').toBeLessThan(.03)
+  }
+  expect(humped).toBe(1)
+  expect(before).toBeCloseTo(5,6)
+  palette.dispose()
+})
