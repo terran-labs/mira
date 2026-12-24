@@ -152,6 +152,12 @@ function hullContactsTrunk(
   return ex * ex + ez * ez < cr * cr
 }
 
+/**
+ * The slowest average pace, metres a second, at which a bot still counts as threading a grove: a
+ * brisk jog, about half a Buggy's cruising speed among trees. Slower than this it is dithering.
+ */
+const GROVE_PACE = 3.5
+
 function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
   const data = alpineData(seed)
   const sampler = new HeightSampler(data)
@@ -199,7 +205,10 @@ function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
     const hitTrunks = new Set<number>()
     let contactFrames = 0
     let minGoalDist = Infinity
-    for (let step = 0; step < 1300; step++) {
+    // Time to cross, not a lap record: the corridor's length at GROVE_PACE. Trunks have their drawn
+    // thickness (#1011), so some gaps between them are closed to a hull and the bot goes round.
+    const steps = Math.ceil(Math.hypot(corridor.goalX - corridor.startX, corridor.goalZ - corridor.startZ) / GROVE_PACE / DT)
+    for (let step = 0; step < steps; step++) {
       mind.step(DT, buggy.input)
       buggy.fixedUpdate(DT)
       world.step()

@@ -57,6 +57,8 @@ export class SolidObstacleGrid {
     zs: Float32Array,
     radii: Float32Array,
     count: number,
+    /** How many of the entries, counted from the first, are tree trunks; the rest are rocks. */
+    private readonly trunks = 0,
   ) {
     this.count = count
     this.xs = xs
@@ -97,16 +99,18 @@ export class SolidObstacleGrid {
   }
 
   /**
-   * Invoke `visit(ox, oz, radius)` for every solid obstacle within `queryRadius + radius`
-   * of `(x, z)`, passing the obstacle's nearest wrapped image `(ox, oz)`. Zero allocations.
+   * Invoke `visit(ox, oz, radius, trunk)` for every solid obstacle within `queryRadius + radius`
+   * of `(x, z)`, passing the obstacle's nearest wrapped image `(ox, oz)` and whether it is a tree
+   * trunk (its radius is its drawn bark, issue 1011) or a rock. Zero allocations.
    */
   forEachNear(
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, trunk?: boolean) => void,
   ): void {
     if (this.count === 0) return
+    const trunks = this.trunks
     const cells = this.cells
     const inv = this.invCellSize
     const half = this.halfWorld
@@ -146,7 +150,7 @@ export class SolidObstacleGrid {
           if (dz > half || dz < -half) dz = wrapDelta(z, zs[i], size)
           if (dz > reach || dz < -reach) continue
           if (dx * dx + dz * dz <= reach * reach) {
-            visit(x + dx, z + dz, r)
+            visit(x + dx, z + dz, r, i < trunks)
           }
         }
       }
@@ -190,6 +194,7 @@ export function buildSolidObstacleGrid(
     radii[n] = r
     n++
   }
+  const trunkCount = n
 
   for (let l = 0; l < extraObstacleLists.length; l++) {
     const extraObstacles = extraObstacleLists[l]
@@ -204,5 +209,5 @@ export function buildSolidObstacleGrid(
     }
   }
 
-  return new SolidObstacleGrid(data.size, xs, zs, radii, n)
+  return new SolidObstacleGrid(data.size, xs, zs, radii, n, trunkCount)
 }
