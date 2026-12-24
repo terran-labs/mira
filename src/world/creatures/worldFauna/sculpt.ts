@@ -4,6 +4,7 @@ import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
 import type { FaunaBatch } from './batch'
+import { useCoatLight } from './coatLight'
 import { grip, restOf, type Hold, type Shares } from './skin'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color
@@ -160,6 +161,7 @@ export function materials(mobile: boolean) {
     bumpMap: mobile ? null : map, bumpScale: .00043,
   }), mobile)
   useRoughEnvironment(fur)
+  useCoatLight(fur)
   const polished = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
