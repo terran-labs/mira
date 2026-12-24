@@ -63,7 +63,9 @@ scope.onmessage = event => {
   const paths = parsePaths(event.data.paths)
   try {
     const start = performance.now()
-    const data = generateTerrain(seed, settings, { ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter, ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) } : {}) })
+    // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
+    const working = (stage: string) => scope.postMessage({ key, progress: stage })
+    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter, ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) } : {}) })
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
@@ -72,6 +74,7 @@ scope.onmessage = event => {
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
     // only the chunks: the main thread asks again.
     let rtin = null
+    working('openings')
     if (rtinLevels?.length) {
       try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
     }

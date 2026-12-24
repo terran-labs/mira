@@ -150,6 +150,10 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
+  // Blur behind the interface glass while playing (src/ui/hudFrost.ts, issue 810): the owner, "disable it
+  // on all layers below high". Read by the stylesheets and by the shader glass; a uniform there, so a
+  // change of level builds nothing.
+  'gfx.glassBlur': [false, false, false, D, D, D],
   // Other vehicles in full detail within this many metres (src/vehicles/skins/mergeStatic.ts):
   // weak levels keep 30, capable ones see full detail further out. Higher levels set by measurement.
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
@@ -159,6 +163,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
   'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
+  // Share of the light volumes gear plasma throws on the world (src/gear/plasma/PlasmaLights.ts, issue
+  // 825). Each reads the frame's depth, so none at Minimal and Low, where soft ground discs stand in.
+  'fx.plasma.lightDetail': [0, 0, 0.35, 0.6, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
   'water.spray': [false, true, true, true, true, true],
