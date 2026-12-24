@@ -31,7 +31,8 @@ const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (K
 // The pose the owner photographed on 23 December (Alpine 894493).
 // The grey patch right of the arch above the cascade (#875), same world.
 const PATCH_875 = { eye: [165, 77, -577], aim: [140, 84, -584], player: [300, 200, -400] }
-const OWNER = { eye: [-241.6, 25.6, -721.2], angles: [-2.88, -0.65], player: [-235.4, 21.7, -713.2] }
+// His camera position, aimed at the outlet he was looking at (X -208.70, Z -694.14).
+const OWNER = { eye: [-241.6, 25.6, -721.2], aim: [-208.7, 34, -694.14], player: [-400, 200, -900] }
 
 const messages = [], frames = []
 const ticks = async (page, n) => {
