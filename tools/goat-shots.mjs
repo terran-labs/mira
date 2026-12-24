@@ -5,7 +5,8 @@
  *   tools/heavy.sh node tools/goat-shots.mjs /tmp/out [--sizes=desktop,phone] [--takes=road,portrait,...]
  *     [--seed=894493] [--band=0] [--level=4] [--hour=10]
  *
- * Takes: `road` (the band from the nearest road that can see it), `portrait` (nanny and kid),
+ * Takes: `valley` (the band from the nearest ground well below it that can see all four), `zoom` (the
+ * same through a long lens), `ledge` (all four on their perch, with the drop beside them), `road` (the band from the nearest road that can see it), `portrait` (nanny and kid),
  * `billy` (side on), `detail` (the nanny at each of her three levels, from one camera), `bound` (a
  * clip of the band crossing its hill), `aside` (a clip of a buggy driving past), `creep` (a clip of
  * a buggy at walking pace along a granite shelf, through the band that lives on it) and `weave` (the
@@ -133,6 +134,37 @@ const install = async ([band, seconds]) => {
       eye ??= camera(all, 24, 1.9, Math.atan2(home.z - all.z, home.x - all.x))
       cue(t + 2, lead); look(eye, all, phone ? 62 : 44)
       return { t, fromRoad: found, dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
+    }
+    if (name === 'valley' || name === 'zoom') {
+      const t = when(k => standing(k).every(v => v > 8)), all = middle(at(t)); all.y += .5
+      const each = poses.map(p => new V(p.x, p.y + .5, p.z))
+      let eye, best = Infinity
+      for (let d = 40; d <= 200; d += 8) for (let k = 0; k < 48; k++) {
+        const a = k * Math.PI / 24, x = all.x + Math.cos(a) * d, z = all.z + Math.sin(a) * d, e = new V(x, land(x, z) + 1.9, z), off = e.distanceTo(all)
+        if (all.y - e.y < 35 || off >= best) continue
+        if (each.every(p => sight(e, p) > .05)) { best = off; eye = e }
+      }
+      if (!eye) throw Error('nowhere below them sees all four')
+      const fov = name === 'zoom' ? (phone ? 24 : 12) * 60 / best : phone ? 62 : 44
+      cue(t + 2, lead); look(eye, all, fov)
+      return { t, dist: round(best), below: round(all.y - eye.y), fov: round(fov), eye: spot(eye), at: spot(all) }
+    }
+    if (name === 'ledge') {
+      const t = when(k => standing(k).every(v => v > 8)), all = middle(at(t)); all.y += .4
+      const each = poses.map(p => new V(p.x, p.y + .5, p.z)), reach = Math.max(...each.map(p => p.distanceTo(all)))
+      let eye, best = -Infinity
+      for (let k = 0; k < 48; k++) for (const dist of [reach + 4, reach + 7]) for (const up of [1.2, 2.5, 4]) {
+        const a = k * Math.PI / 24, x = all.x + Math.cos(a) * dist * wide, z = all.z + Math.sin(a) * dist * wide, e = new V(x, land(x, z) + up, z)
+        if (Math.abs(e.y - all.y) > .6 * dist) continue
+        const seen = each.filter(p => sight(e, p) > .05).length
+        // The further the land falls away behind them, the better it shows where they live.
+        const fall = all.y - land(all.x - Math.cos(a) * 45, all.z - Math.sin(a) * 45)
+        const score = seen * 100 + Math.min(40, fall) - 4 * Math.abs(e.y - all.y - 1)
+        if (score > best) { best = score; eye = e }
+      }
+      if (!eye) throw Error('no place to stand near them')
+      cue(t + 2, lead); look(eye, all, phone ? 58 : 46)
+      return { t, dist: round(eye.distanceTo(all)), seen: Math.floor(best / 100), eye: spot(eye), at: spot(all) }
     }
     if (name === 'portrait') {
       let t = t0, best = Infinity
