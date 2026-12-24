@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
 import { levelsForProfile } from '../../src/core/quality'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as sky from '../../src/world/yetiCamp/sky/sunset'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { roomSeconds } from '../../src/core/clock'
@@ -208,6 +209,45 @@ describe('Glacial residents (#1012)', () => {
       expect(mouth.distanceTo(frozen)).toBeLessThan(1e-5)
     } finally {
       family?.dispose()
+      setDayClock(roomSeconds)
+    }
+  })
+
+  it('falls quiet and turns toward the sunset without swivelling the planted feet', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { group } = yeti
+    const { parking, hearth, seats } = gathering
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(parking.x, hearth.y + 2, parking.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    // Use the same instant twice. Only the bearing changes, so a moved
+    // foot cannot be an ordinary step or the end of the settling motion.
+    setDayClock(() => group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase)
+    const watch = vi.spyOn(sky, 'createSunsetWatch')
+    const side = new THREE.Vector3(-seats[0].hz, 0, seats[0].hx)
+    const soles: THREE.Vector3[] = []
+    try {
+      for (const sign of [-1, 1]) {
+        watch.mockReturnValue(() => ({ x: sign * side.x, z: sign * side.z, weight: 1, alignment: 0 }))
+        const family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+          data, sampler, liquidHeightAt: () => 0 })
+        try {
+          expect(family.speech).toBeUndefined()
+          const elder = game.scene.getObjectByName('Yeti elder')!
+          elder.updateWorldMatrix(true, true)
+          const head = elder.getObjectByName('Skull')!
+          const facing = new THREE.Vector3(1, 0, 0).transformDirection(head.matrixWorld)
+          expect(sign * facing.dot(side)).toBeGreaterThan(0)
+          for (const [index, name] of ['Left sole', 'Right sole'].entries()) {
+            const at = elder.getObjectByName(name)!.getWorldPosition(new THREE.Vector3())
+            if (sign < 0) soles.push(at)
+            else expect(at.distanceTo(soles[index])).toBeLessThan(.001)
+          }
+        } finally { family.dispose() }
+      }
+    } finally {
+      watch.mockRestore()
       setDayClock(roomSeconds)
     }
   })

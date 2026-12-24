@@ -27,6 +27,7 @@ import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '..
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
+import { createSunsetWatch } from '../../yetiCamp/sky/sunset'
 import { freezeMatrix } from '../../staticMatrix'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -144,6 +145,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, ctx.bare)
   const residents = new Residents(plans, sampler, wrapSize)
   const gathering = plans.gathering
+  const watch = gathering && createSunsetWatch(gathering, { size: data.size, heightAt: land })
   const exchange = gathering ? createYetiSpeechCue() : undefined
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
@@ -351,6 +353,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       one.free = down === 0
       look.huddle *= smooth(down, .94, 1)
     }
+    let reach = .7
     if (look.cue) {
       context.carrying = y.carries && down < 1
       context.steppingAside = !!one.trip
@@ -363,9 +366,17 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
         look.alert = Math.max(look.alert, cue.sit)
+        const sun = context.sunset
+        if (sun && seated && warmth <= .02 && !wave && !one.trip && !context.carrying && !context.visiting) {
+          // Leave the full bearing to followGaze so a sunset behind the
+          // watcher stays on the same shoulder. Fade the reachable arc once.
+          turn = Math.atan2(-sun.z, sun.x) - pose.yaw
+          const arc = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)))
+          reach = Math.min(reach, arc) * sun.weight
+        }
       }
     }
-    attend(look, turn, .7)
+    attend(look, turn, reach)
     y.posture(pose, one.member, look, one.ground)
     b.shade.position.y = .05 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
@@ -438,6 +449,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     }
     for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
     if (!anyNear) {
+      context.sunset = undefined
       context.speech = undefined
       if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
       else for (const b of bodies) b.root.visible = false
@@ -468,8 +480,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (!frozen && offset[0].near) plans.syncCamp?.()
     if (offset[0].near && gathering && exchange && plans.yeti) {
       context.hour = hourWhere(plans.yeti.x, data.size, shown)
-      context.speech = yetiSpeechAt(gathering.seed, shown + gathering.phase, exchange)
-    } else context.speech = undefined
+      const sunset = watch?.(shown)
+      context.sunset = sunset && sunset.weight > 0 ? sunset : undefined
+      context.speech = context.sunset ? undefined : yetiSpeechAt(gathering.seed, shown + gathering.phase, exchange)
+    } else {
+      context.sunset = context.speech = undefined
+    }
     if (offset[0].near) for (const b of bodies) {
       if (!b.yeti || !b.one) continue
       b.pose = b.one.pose
