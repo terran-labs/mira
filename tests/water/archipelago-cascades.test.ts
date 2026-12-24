@@ -151,8 +151,9 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(firstStand.visible).toBe(true)
     expect(desktopMeshes[1].visible).toBe(false)
 
-    // Well past the near shape's reach: both shapes for the hand-over, then the far one alone.
-    camera.position.set(origX + 2 * FERN_LOD.reaches()[0], 40, origZ)
+    // Past the near shape's reach for the stand's nearest and biggest fern, in this camera's narrow
+    // view: both shapes for the hand-over, then the far one alone.
+    camera.position.set(origX + 3 * FERN_LOD.reaches()[0], 40, origZ)
     desktopFerns.update()
     desktopFerns.update(0.1)
     expect(firstStand.visible).toBe(true)
