@@ -112,17 +112,17 @@ const position = (bone: THREE.Object3D, root: THREE.Group) => {
 // The short low belly and almost uninterrupted round back of the young are their own profile.
 const adultBody = [
   [-.99, .79, .92, .055], [-.96, .68, 1.034, .159], [-.89, .58, 1.141, .24],
-  [-.78, .525, 1.222, .307], [-.65, .49, 1.265, .347], [-.53, .474, 1.276, .354],
-  [-.41, .455, 1.269, .348], [-.29, .43, 1.257, .338], [-.17, .411, 1.251, .337],
-  [-.02, .394, 1.249, .351], [.14, .394, 1.251, .362], [.26, .4, 1.255, .36],
-  [.37, .417, 1.258, .351], [.47, .445, 1.257, .338], [.555, .49, 1.248, .313],
+  [-.78, .525, 1.222, .307], [-.65, .49, 1.274, .347], [-.53, .474, 1.293, .354],
+  [-.41, .455, 1.278, .348], [-.29, .43, 1.251, .338], [-.17, .411, 1.227, .328],
+  [-.02, .394, 1.212, .327], [.14, .394, 1.216, .334], [.26, .4, 1.247, .348],
+  [.37, .417, 1.271, .357], [.47, .445, 1.273, .351], [.555, .49, 1.252, .323],
 ]
 const cubBody = [
   [-.88, .69, .80, .054], [-.85, .56, .92, .159], [-.79, .464, 1.002, .234],
-  [-.69, .404, 1.071, .297], [-.57, .364, 1.10, .338], [-.46, .351, 1.11, .345],
-  [-.35, .329, 1.102, .34], [-.24, .31, 1.086, .333], [-.13, .286, 1.079, .339],
-  [.005, .272, 1.075, .35], [.115, .273, 1.076, .349], [.205, .284, 1.079, .338],
-  [.295, .31, 1.084, .321], [.39, .356, 1.08, .302], [.456, .406, 1.067, .28],
+  [-.69, .404, 1.071, .297], [-.57, .364, 1.102, .338], [-.46, .351, 1.116, .345],
+  [-.35, .329, 1.105, .34], [-.24, .31, 1.081, .333], [-.13, .286, 1.066, .332],
+  [.005, .272, 1.052, .335], [.115, .273, 1.058, .339], [.205, .284, 1.08, .341],
+  [.295, .31, 1.097, .338], [.39, .356, 1.092, .313], [.456, .406, 1.067, .28],
 ]
 
 /** Short blunt muzzle in the young. Use the same landmarks for the coat, nose, mouth and sniff target. */
@@ -192,7 +192,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
   const dx = elbow.x - x, low = elbow.y - wrist.y
   const thick = b.leg * (fore ? 1 : 1.065)
   const paw = b.paw, wide = paw * (b.cub && fore ? 1.12 : 1)
-  const rear = fore ? .107 : .159, toe = .194 * paw
+  const rear = fore ? .107 : .159, toe = .226 * paw
   const row = (offset: number, y: number, a: number, w: number, outside = 1) =>
     [x + dx * offset, y - (b.cub ? .066 * smooth(y, wrist.y, elbow.y) : 0), z * outside, a * thick, w * thick]
   const pad = (y: number, heel: number, front: number, width: number) =>
@@ -206,33 +206,37 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
     row(.56, elbow.y - low * .18, .152, .127, .98),
     row(.57, elbow.y - low * .23, .145, .121, .994),
     row(.55, elbow.y - .3 * low, .137, .117), row(.41, elbow.y - .46 * low, .124, .111),
-    row(.27, elbow.y - .65 * low, .111, .104), row(.13, elbow.y - .82 * low, .102, .098),
-    row(.05, wrist.y + .031, .096, .095), row(.01, wrist.y, .092, .092),
-    row(.015, wrist.y - .038, .09, .091), row(.02, ankle + .064, .093, .093),
-    pad(ankle + .03, .098 * paw, .126 * paw, .107), pad(ankle, rear * .96 * paw, toe * .89, .122),
-    pad(.052, rear * paw, toe, .126), pad(.021, rear * .95 * paw, toe, .118),
-    pad(.004, rear * .78 * paw, toe * .92, .094),
+    row(.27, elbow.y - .65 * low, .12, .113), row(.13, elbow.y - .82 * low, .115, .112),
+    row(.05, wrist.y + .031, .112, .111), row(.01, wrist.y, .11, .112),
+    row(.015, wrist.y - .038, .111, .116), row(.02, ankle + .064, .114, .12),
+    pad(ankle + .03, .111 * paw, .164 * paw, .133), pad(ankle, rear * 1.04 * paw, toe * .91, .144),
+    pad(.06, rear * 1.027 * paw, toe, .146), pad(.033, rear * .96 * paw, toe, .144),
+    pad(.015, rear * .83 * paw, toe * .96, .133), pad(.004, rear * .61 * paw, toe * .83, .108),
   ], (p, h, f, t) => {
+    // Four shallow valleys across a continuous pad. Five crowns on the
+    // front arc share their normals and hair all the way to the sole.
+    const digit = Math.acos(h) * (10 / Math.PI)
+    const front = (1 - smooth(digit, 4, 5)) * (1 - smooth(p.y, .057, .125))
+    if (front) {
+      const valley = .5 - .5 * Math.cos(Math.PI * digit)
+      p.y -= .006 * valley * front * smooth(p.y, .017, .054)
+      const rounding = .034 * (1 - smooth(p.y, .004, .038))
+      const arc = .231 - .0023*digit*digit - .01*valley - rounding
+      p.x = THREE.MathUtils.lerp(p.x, x + paw*arc, front)
+      p.z = THREE.MathUtils.lerp(p.z, z + Math.sign(f)*.023*digit*wide, front)
+    }
     const light = .39 + .39 * f * side + .15 * h
     const fur = mix(mix(b.shade, b.coat, light + .22), b.deep, .38 * (1 - light) + .32 * smooth(t, .84, 1))
     return mix(skin, fur, smooth(p.y, .014, .033))
-  }, { rings: 10, nearRings: 11, steps: 2, fixedUp: [1, 0, 0] })
+  }, { rings: 10, nearRings: 20, steps: 1, fixedUp: [1, 0, 0] })
 
-  // Five rounded toes break the fore edge. Only the tips of the claws are hard.
-  for (let i = -2; i <= 2; i++) {
-    const tip = x + toe + (.046 - .01 * i * i) * paw
-    const center = z + i * .047 * wide
-    body.loft([[tip - .094 * paw, .054, center * .96, .03, .032 * wide],
-      [tip - .044 * paw, .046, center, .045, .032 * wide],
-      [tip - .014 * paw, .035, center, .03, .023 * wide],
-      [tip, .029, center, .012, .009 * wide]],
-    (p, h) => mix(skin, mix(b.deep, b.coat, .78 * smooth(h, -.82, .75)), smooth(p.y, .006, .02)), { rings: 5, steps: 1, near: true })
-  }
+  // Only the short tips clear the guard hairs.
   body.over(fixed(root, foot))
   for (let i = -2; i <= 2; i++) {
-    const tip = x + toe + (.046 - .01 * i * i) * paw, center = z + i * .047 * wide
-    body.loft([[tip - .013, .043, center, .0034], [tip + .008, .035, center, .0034],
-      [tip + .015, .022, center, .0009]], 0x413933, { rings: 5, steps: 1, near: 'only' })
+    const tip = x + (.228 - .0092 * i * i) * paw
+    const center = z + i * .045 * wide
+    body.loft([[tip - .018, .048, center, .006], [tip + .008, .038, center, .0049],
+      [tip + .015, .021, center, .0011]], 0x382e29, { rings: 5, steps: 1, near: 'only' })
   }
 }
 
@@ -324,13 +328,14 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
       const { x, y } = p, z = Math.abs(p.z)
       const cheek = Math.max(0, x - poll.x + .02), paw = Math.max(0, .19 - y)
       const flank = Math.max(0, y - .36)
+      const blade = 1 - smooth(Math.abs(x - (b.cub ? .325 : .424)), .038, .264)
       const curl = Math.sin(16 * x + 24 * y + 9 * z)
       const wave = Math.sin(51 * x - 22 * y + 27 * z + 2 * curl)
       const tuft = Math.sin(119 * x - 43 * y + 54 * z + 2.4 * wave)
       // Let the undercoat show between the locks. Keep fine, low contrast
       // strokes over the face and shorten them again over the paws.
       const down = -2.34 * y - 1.69 * x + 2.08 * z + 6 * paw - 7 * cheek
-      const across = x - .31 * y - .89 * flank * flank + .49 * z + .019 * curl + .009 * wave
+      const across = x - .31 * y - .89 * flank * flank + .49 * z + .043 * blade * flank + .019 * curl + .009 * wave
       uv.set(down + .06 * wave, 4.95 * across + .041 * tuft)
       const fur = smooth(y, .037, .21) * (1 - smooth(x, poll.x - .09, poll.x + .17))
       shade.multiplyScalar(1 + (level ? .046 : .078) * fur * (.64 * wave + .36 * tuft))
@@ -342,10 +347,10 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
         const eye = Math.hypot(x - .161, y - .038)
         return (1 - smooth(x, .275, .32)) * smooth(eye, .032 * eyeSize(b), .057 * eyeSize(b)) * (.46 + .49 * face)
       }
-      const mask = smooth(p.y, .045, .19)
+      const mask = smooth(p.y, .024, .054)
       // Spend the close coat where it breaks the outline in profile.
       const edge = smooth(Math.abs(n.z), .18, .94)
-      return mask * (.08 + (1 - edge) ** 2)
+      return mask * (.08 + (1 - edge) ** 2 + 1.46 * (1 - smooth(p.y, .11, .245)))
     },
     lie(p, n, random, along, hair) {
       const crown = smooth(n.y, .36, .92)
@@ -362,16 +367,22 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
       const curl = Math.sin(22 * p.z - 14 * p.y + 1.6 * wave)
       along.set(-.83 - .22 * crown + .49 * lower + .24 * wave + .14 * (random() - .5),
         -.89 - .36 * lower, .37 * crown * n.z + .28 * curl + .14 * (random() - .5))
+      const blade = (1 - smooth(Math.abs(p.x - (b.cub ? .325 : .424)), .038, .264)) * (1 - lower)
+      along.x += .34 * blade
+      along.y -= .21 * blade
+      const cuff = 1 - smooth(p.y, .125, .315)
+      along.x += (1.17 * smooth(n.x, -.27, .15) + .1) * cuff
+      along.y -= .83 * cuff
       along.addScaledVector(n, -along.dot(n)).normalize()
       hair.spread = (ctx.mobile ? .74 : .86) * (1 - .17 * fringe)
       hair.flare = .13 * fringe
-      hair.lift = (.81 + .13 * fringe) * (1 - .21 * head)
-      const fall = 1 + lower * (.12 + .21 * fore) + .37 * fringe + .22 * b.ruff * ruff
-      const short = (.14 + .86 * smooth(p.y, .06, .32)) * (1 - .82 * head)
+      hair.lift = (.81 + .13 * fringe) * (1 - .21 * head) * (1 - .52 * cuff)
+      const fall = 1 + lower * (.12 + .21 * fore) + .16 * blade + .37 * fringe + .22 * b.ruff * ruff
+      const short = (.28 + .72 * smooth(p.y, .15, .404)) * (1 - .82 * head)
       const variation = .67 + .66 * random()
       const cheeks = smooth(p.x, poll.x - .072, poll.x + .095)
       const facialHair = .012 + .019 * belly + .008 * Math.abs(n.z)
-      return THREE.MathUtils.lerp(Math.min(.134, length * fall * variation) * short, facialHair * variation, cheeks)
+      return THREE.MathUtils.lerp(Math.min(.134, length * fall * variation) * short * (1 - .39*cuff), facialHair * variation, cheeks)
     },
   })
 }
