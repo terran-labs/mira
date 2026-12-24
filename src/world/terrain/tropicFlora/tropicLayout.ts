@@ -48,6 +48,29 @@ export interface TropicFloraLayout {
 /** Extract a uniform [0, 1) float from the low 16 bits of a hash (safe after right-shifting). */
 const frac16 = (bits: number): number => (bits & 0xffff) / 65536
 
+const CELL = 11.5
+const POOL_MARGIN = 4.5
+const canopySeed = (data: TerrainData) => subSeed(data.seed, 8021)
+const canopyAxis = (half: number, cell: number, bits: number) => -half + (cell + .16 + .68 * frac16(bits)) * CELL
+
+/** The ferns are planted before the canopy. Reserve the possible trunks beside a
+ * crown without growing the whole forest again or depending on the current tide. */
+export function nearCanopyTrunk(data: TerrainData, pool: { x: number; z: number; radius: number },
+  x: number, z: number, radius: number): boolean {
+  const half = data.size / 2, n = Math.max(8, Math.floor(data.size / CELL))
+  const seed = canopySeed(data)
+  // Even the largest fig has a trunk radius of .85 times its scale (at most 1.2).
+  const keep = radius + 1.02
+  const ix = Math.floor((x + half) / CELL), iz = Math.floor((z + half) / CELL)
+  for (let j = iz - 1; j <= iz + 1; j++) for (let i = ix - 1; i <= ix + 1; i++) {
+    const cx = (i + n) % n, cz = (j + n) % n, h = hash2(cx, cz, seed)
+    const tx = canopyAxis(half, cx, h), tz = canopyAxis(half, cz, h >>> 16)
+    if (Math.hypot(wrapDelta(tx, x, data.size), wrapDelta(tz, z, data.size)) >= keep) continue
+    if (Math.hypot(wrapDelta(tx, pool.x, data.size), wrapDelta(tz, pool.z, data.size)) >= pool.radius + POOL_MARGIN) return true
+  }
+  return false
+}
+
 /** Minimum clearance kept open around every spawn pad, road, space base, and crab colony. */
 export const TROPIC_SPAWN_CLEAR = Math.max(SPAWN_BLEND_RADIUS + 8, 26)
 export const TROPIC_ROAD_CLEAR = Math.max(14, ROAD_FLAT_HALF + 7)
@@ -109,7 +132,7 @@ export function buildTropicFloraLayout(
   }
 
   // Reserve inland cascade pools & river channels
-  const pools = data.lava.pools.map((p) => ({ x: p.x, z: p.z, r2: (p.radius + 4.5) * (p.radius + 4.5) }))
+  const pools = data.lava.pools.map((p) => ({ x: p.x, z: p.z, r2: (p.radius + POOL_MARGIN) * (p.radius + POOL_MARGIN) }))
   const rivers = data.lava.rivers
   const spawns = data.layout.spawns
 
@@ -140,10 +163,9 @@ export function buildTropicFloraLayout(
   //    Generous non-collider drive-through corridors + lush memorable island groves
   // ---------------------------------------------------------------------------
   const canopy: TropicCanopySite[] = []
-  const gridSeed = subSeed(data.seed, 8021)
+  const gridSeed = canopySeed(data)
   const maskSeed = subSeed(data.seed, 8022)
-  const cell = 11.5
-  const cells = Math.max(8, Math.floor(worldSize / cell))
+  const cells = Math.max(8, Math.floor(worldSize / CELL))
   const normal = { x: 0, y: 1, z: 0 }
 
   let eligibleLandCells = 0
@@ -156,8 +178,8 @@ export function buildTropicFloraLayout(
   for (let cz = 0; cz < cells; cz++) {
     for (let cx = 0; cx < cells; cx++) {
       const h = hash2(cx, cz, gridSeed)
-      const x = -half + (cx + 0.16 + 0.68 * frac16(h)) * cell
-      const z = -half + (cz + 0.16 + 0.68 * frac16(h >>> 16)) * cell
+      const x = canopyAxis(half, cx, h)
+      const z = canopyAxis(half, cz, h >>> 16)
       const y = sampler.heightAt(x, z)
       if (y < sea + 0.95 || y > sea + 44) continue
       const dx = wrapDelta(x, home.x, worldSize)
@@ -174,8 +196,8 @@ export function buildTropicFloraLayout(
     const h = c.h
     const h2 = hash2(c.cx, c.cz, gridSeed + 13)
     const h3 = hash2(c.cx, c.cz, gridSeed + 29)
-    const x = -half + (c.cx + 0.16 + 0.68 * frac16(h)) * cell
-    const z = -half + (c.cz + 0.16 + 0.68 * frac16(h >>> 16)) * cell
+    const x = canopyAxis(half, c.cx, h)
+    const z = canopyAxis(half, c.cz, h >>> 16)
     const y = sampler.heightAt(x, z)
 
     if (sampler.normalAt(x, z, normal).y < 0.8) continue

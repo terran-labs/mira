@@ -40,9 +40,17 @@ function axis(f: typeof fronds[number], t: number) {
  * The five hanging tips and the blades beside them are the parts nearest the bank. */
 export const CROWN_RADIUS = 2.18
 export const bankProbes = fronds.filter(f => !f.young).flatMap(f => {
-  const blade = axis(f, .86)
-  const side = new THREE.Vector3(-Math.sin(f.angle), 0, Math.cos(f.angle))
-  return [axis(f, 1), axis(f, .96), blade.clone().addScaledVector(side, .28), blade.addScaledVector(side, -.28)]
+  // A narrow ledge can pass between the hanging tip and the foot. Feel for
+  // it under the arch as well as at both edges of the drooping leaflets.
+  const probes = [axis(f, 1), axis(f, .96), axis(f, .27)]
+  for (const t of [.52, .76, .9]) {
+    const a = f.angle + f.sweep * t, width = t < .7 ? .49 : t < .85 ? .37 : .22
+    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a))
+    const blade = axis(f, t)
+    blade.y -= .1 + Math.abs(f.roll) * width * t
+    probes.push(blade.clone().addScaledVector(side, width), blade.addScaledVector(side, -width))
+  }
+  return probes
 })
 
 /** All levels share the stem curve, leaflet positions and tips. Each blade is a strip

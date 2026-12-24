@@ -22,6 +22,7 @@ import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
+import { nearCanopyTrunk } from './tropicFlora/tropicLayout'
 import { blendU, rootMixNode, useAdaptiveRoughEnvironment, usePlantLighting } from './vegBlend'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
@@ -129,6 +130,7 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
         CROWN_RADIUS * (scale + q.scale))) continue
       // Never in a cave's mouth or lane (#705), nor under a spring hood's vault (#724).
       if (nearEnclosurePlan(data, x, z, 6, y)) continue
+      if (nearCanopyTrunk(data, pool, x, z, CROWN_RADIUS * scale)) continue
       const yaw = next() * Math.PI * 2
       const height = scale * (.93 + .07 * Math.cos(yaw * 3 + scale))
       // Lean away from the stone rim. The ground normal points out of the bank.
