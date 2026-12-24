@@ -199,7 +199,7 @@ export class TropicFlora implements System {
     this.batches = species.map((name, kind) =>
       ['hero', 'mid', 'far'].map((tier, lod) => {
         const geometry = grow(kind, lod)
-        // The cheapest mesh costs 290 triangles. Even a single-species vista cannot
+        // Even the cheapest mesh costs hundreds of triangles. Even a single-species vista cannot
         // fill more slots than the frame budget allows.
         const cost = geometry.index!.count / 3
         const capacity = Math.min(lod === 0 ? 16 : Infinity, Math.floor(this.budget() / cost))
