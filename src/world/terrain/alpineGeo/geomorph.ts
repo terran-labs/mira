@@ -320,7 +320,7 @@ export const GLACIATED = {
   // the trees on 22 of 72 bearings; at 200 and 1.3, 28 (the ground that ships: 28), the south and
   // west both faces 190 m tall within 400 m.
   homePeak: 200,
-  homeSpread: 1.3,
+  homeSpread: 1.7,
   homeWall: 360,
   valeGrade: 0.05,
   peakSteep: 0.7,
