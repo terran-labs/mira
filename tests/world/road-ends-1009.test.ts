@@ -11,16 +11,21 @@
  * That covers the run-in and landing strips of jump ramps and overlooks too: a ramp is not placed
  * where its strip's open end would be shut in (architectureLayout.ts).
  *
- * The summit road is held harder. Its end is a turnout (roadArrivals.ts, summitTurnout), and a
- * turnout is a named place, so it would pass the two rules above by existing. Here it must have
- * been laid, not refused, and the ground at it must not be shut in: the same reach, at the same
- * 30 degrees, that calls any other end walled.
+ * The summit road is held to what makes a summit a place (the spur off the landing used to run
+ * 120 m along a ledge and stop at a wall). A mountain top is a terminal bench, so the reach that
+ * judges other ends does not apply; what does is that the place was laid and not refused, is
+ * level, has room for the longest wheeled vehicle to turn, and has the ground falling away over
+ * an unbroken quarter of the horizon. Read from the finished world, so a later pass that buries
+ * or tilts it fails here too. A summit place is a named place to the classifier and would pass
+ * the two rules above by existing, which is why it has its own.
  */
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
 import { roadEnds } from '../../src/world/terrain/roadEnds'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 // One seed a kind (the world the owner reported) keeps the file under ten seconds; the census
@@ -39,9 +44,13 @@ describe('road ends (#1009)', () => {
         expect(ends.filter(end => end.walled).map(at)).toEqual([])
         expect(ends.filter(end => end.arrives && !end.joins && !end.destination).map(at)).toEqual([])
         if (!data.layout.massif) continue
-        expect(data.roadSummit?.refused ?? (data.roadSummit ? null : 'no summit turnout'), `${planet.id} seed ${seed} summit turnout`).toBeNull()
-        const spur = data.roads.findIndex(road => road.kind === 'rim')
-        expect(ends.filter(end => end.road === spur && end.which === 'end' && end.shut).map(at)).toEqual([])
+        const where = `${planet.id} seed ${seed} summit`
+        expect(data.roadSummit?.refused ?? (data.roadSummit ? null : 'no summit place'), where).toBeNull()
+        const sampler = new HeightSampler(data)
+        const held = summitHeld(data, (x, z) => sampler.heightAt(x, z))!
+        expect(held.relief, `${where}: level`).toBeLessThanOrEqual(1)
+        expect(held.radius, `${where}: room to turn`).toBeGreaterThanOrEqual(SUMMIT_RADIUS_LEAST)
+        expect(held.view, `${where}: view`).toBeGreaterThanOrEqual(SUMMIT_VIEW)
       }
     })
   }

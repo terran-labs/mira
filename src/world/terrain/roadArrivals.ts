@@ -63,19 +63,21 @@ export interface RoadTurnout {
 }
 
 /**
- * The place the summit road ends at. On a refusal (`refused` says why) no turnout is laid, the
- * spur stays as it was and the figures are those of the most level spot that was tried.
+ * The place the summit road ends at. On a refusal (`refused` says which check the landing failed)
+ * nothing is laid there and the spur stays as it always was.
  */
 export interface RoadSummit {
   x: number
   y: number
   z: number
   radius: number
-  /** Highest less lowest natural ground under the disc, metres: twice the cut it takes to level. */
+  /** Where it stands: at the spur's end, back along the spur, or at the landing with no spur laid. */
+  where: 'end' | 'spur' | 'landing'
+  /** The cut and fill it takes to level, metres: highest less lowest natural ground under the disc. */
   relief: number
   /** The widest unbroken share of the circumference from which the ground falls away, 0 to 1. */
   view: number
-  /** Spur left unlaid beyond the turnout, metres (0 when the turnout is at the spur's end). */
+  /** Spur left unlaid beyond a turnout on the spur, metres. */
   cut: number
   refused?: string
 }
@@ -146,8 +148,16 @@ declare module './generate' {
     roadRefusals?: RoadRefusal[]
     /** Viewpoint turnouts at road ends (roadArrivals.ts). */
     roadTurnouts?: RoadTurnout[]
-    /** The turnout at the end of the summit road, or why there is none (roadArrivals.ts). */
+    /** The place the summit road ends at, or why there is none (roadArrivals.ts). */
     roadSummit?: RoadSummit
+    /**
+     * The summit rim line: the spur off the summit landing as the planner draws it, whether or
+     * not it is laid as a road. With the classic roads it is the laid 'rim' road itself. With
+     * roads that arrive the laid road may stop short of it or not exist (roadSummit says), and
+     * this stays whole, so passes that take their bearings from the line (the Alpine ascent and
+     * valley) read the same line either way. Never painted, never driven from this field.
+     */
+    summitRim?: Road
     /** What the ramp placer's own check made of each strip it laid (architectureLayout.ts). */
     roadApronChecks?: RoadApronCheck[]
     /** Crossings too steep for a road, for a pass that eases them (roadArrivals.ts). */
@@ -177,14 +187,15 @@ const TURNOUT_RADIUS = 16
  * reversing at all. At the creep lock (29 degrees, rears turned against the fronts) it is tighter.
  * Worked from the steering limits, not driven.
  */
-const SUMMIT_RADIUS_LEAST = 12
-/** The most natural relief a summit turnout may level: a cut and a fill of 3 m at its edges. */
-const SUMMIT_RELIEF = 6
+export const SUMMIT_RADIUS_LEAST = 12
+/** The most natural relief a summit place may level: a cut and a fill of 3 m at its edges. */
+export const SUMMIT_RELIEF = 6
 /** The summit turnout stands at least this far along the spur from the landing, metres. */
 const SUMMIT_ARC_LEAST = 24
 /** Bearings the ground round a summit turnout is read on, and how many in a row make a view. */
 const SUMMIT_BEARINGS = 24
-const SUMMIT_VIEW = 6
+/** The share of the circumference that must be open, unbroken, for a summit place to have a view. */
+export const SUMMIT_VIEW = 0.25
 /** A meadow: this share of the lattice within MEADOW_REACH steps is gentle ground the road reaches. */
 const MEADOW_REACH = 12
 const MEADOW_SHARE = 0.6
@@ -242,108 +253,142 @@ export function gradeTurnouts(data: TerrainData): void {
   }
 }
 
-/**
- * The end of the summit road (#1009). The spur off the summit landing used to stop wherever its
- * curve ran out. With roads that arrive it ends in a turnout: level, with room to turn round, and
- * open to the view. The ground decides where, by one rule on every kind:
- *
- *   level   the natural ground under the disc varies by no more than SUMMIT_RELIEF, so levelling
- *           it at its mean cuts and fills by half that and builds no wall of its own;
- *   view    over at least a quarter of the circumference, unbroken, the ground 12 m and 24 m
- *           beyond the disc's edge lies below it;
- *   clear   the disc and its shoulder stay off the crater, and the disc off the climb, whose
- *           last stretch below the landing it would otherwise level into a step;
- *   reach   the spur can come to the disc's level within the grade a road may have.
- *
- * Tried in this order, and the first that passes is taken: at the spur's end (the end itself and
- * eight spots round it, the most level first), then back along the spur toward the landing (the
- * disc centred on the road, and the spur beyond it not laid), then the same again with the
- * smaller disc. `spur` holds the natural ground heights; the points returned are the road to lay
- * and `endY` the level its end is pinned to. Where nothing passes the spur is returned whole, no
- * turnout is laid, and data.roadSummit and data.roadRefusals say what the best spot lacked.
- */
-export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoint[], climb: Road): { points: RoadPoint[]; endY?: number } {
-  const v = data.layout.volcano
-  const n = spur.length, end = spur[n - 1], startY = spur[0].y
-  const arc = new Float64Array(n)
-  for (let i = 1; i < n; i++) arc[i] = arc[i - 1] + Math.sqrt(sq(spur[i].x - spur[i - 1].x) + sq(spur[i].z - spur[i - 1].z))
+/** What the ground makes of a disc: its mean height, its relief, and how much of the horizon is open. */
+function readDisc(heightAt: (x: number, z: number) => number, x: number, z: number, radius: number, inner = 1): { y: number; relief: number; view: number } {
   // Bearings by repeated rotation through 15 degrees: no trigonometry at run time.
   const C15 = 0.9659258262890683, S15 = 0.25881904510252074
-  const bx = new Float64Array(SUMMIT_BEARINGS), bz = new Float64Array(SUMMIT_BEARINGS)
-  for (let d = 0, x = 1, z = 0; d < SUMMIT_BEARINGS; d++) {
-    bx[d] = x; bz[d] = z
-    const nx = x * C15 - z * S15
-    z = x * S15 + z * C15
-    x = nx
-  }
-  interface Spot { x: number; y: number; z: number; radius: number; relief: number; view: number; index: number; why?: string }
-  const read = (x: number, z: number, radius: number, index: number): Spot => {
-    let sum = s.heightAt(x, z), low = sum, high = sum, count = 1
-    for (let ring = 1; ring <= 3; ring++) for (let d = 0; d < SUMMIT_BEARINGS; d++) {
-      const y = s.heightAt(x + bx[d] * radius * ring / 3, z + bz[d] * radius * ring / 3)
+  let sum = heightAt(x, z), low = sum, high = sum, count = 1
+  let bx = 1, bz = 0
+  const beyond: number[] = []
+  for (let d = 0; d < SUMMIT_BEARINGS; d++) {
+    for (let ring = 1; ring <= 3; ring++) {
+      const y = heightAt(x + bx * radius * inner * ring / 3, z + bz * radius * inner * ring / 3)
       sum += y; count++
       if (y < low) low = y
       if (y > high) high = y
     }
-    const y = sum / count
-    // The widest unbroken run of bearings on which the ground beyond the edge lies below the disc.
-    let run = 0, widest = 0
-    for (let d = 0; d < 2 * SUMMIT_BEARINGS && widest < SUMMIT_BEARINGS; d++) {
-      const k = d % SUMMIT_BEARINGS
-      const open = s.heightAt(x + bx[k] * (radius + 12), z + bz[k] * (radius + 12)) < y - 1
-        && s.heightAt(x + bx[k] * (radius + 24), z + bz[k] * (radius + 24)) < y - 1
-      run = open ? run + 1 : 0
-      if (run > widest) widest = run
-    }
-    const spot: Spot = { x, y, z, radius, relief: high - low, view: Math.min(1, widest / SUMMIT_BEARINGS), index }
+    beyond.push(heightAt(x + bx * (radius + 12), z + bz * (radius + 12)), heightAt(x + bx * (radius + 24), z + bz * (radius + 24)))
+    const nx = bx * C15 - bz * S15
+    bz = bx * S15 + bz * C15
+    bx = nx
+  }
+  const y = sum / count
+  // The widest unbroken run of bearings on which the ground beyond the edge lies below the disc.
+  let run = 0, widest = 0
+  for (let d = 0; d < 2 * SUMMIT_BEARINGS && widest < SUMMIT_BEARINGS; d++) {
+    const k = d % SUMMIT_BEARINGS
+    run = beyond[2 * k] < y - 1 && beyond[2 * k + 1] < y - 1 ? run + 1 : 0
+    if (run > widest) widest = run
+  }
+  return { y, relief: high - low, view: Math.min(1, widest / SUMMIT_BEARINGS) }
+}
+
+/**
+ * The summit place as it stands on a finished world, for the test and the census: how level the
+ * disc is (relief across its inner 85%, clear of the blended edge), how much room it has, and
+ * how much of the horizon falls away from it. Null where the world laid none.
+ */
+export function summitHeld(data: TerrainData, heightAt: (x: number, z: number) => number): { relief: number; radius: number; view: number } | null {
+  const place = data.roadSummit
+  if (!place || place.refused) return null
+  const now = readDisc(heightAt, place.x, place.z, place.radius, 0.85)
+  return { relief: now.relief, radius: place.radius, view: now.view }
+}
+
+/**
+ * The end of the summit road (#1009). The spur off the summit landing used to stop wherever its
+ * curve ran out: on a steep mountain, 120 m along a ledge to a wall. With roads that arrive the
+ * summit road ends at a place: level, with room to turn round, and open to the view. The ground
+ * decides where, by one rule on every kind:
+ *
+ *   level   the natural ground under the disc varies by no more than SUMMIT_RELIEF, so levelling
+ *           it cuts and fills by about half that and builds no wall of its own;
+ *   room    a disc of 16 m radius, or 12 m where 16 finds no ground (SUMMIT_RADIUS_LEAST);
+ *   view    over at least a quarter of the circumference, unbroken, the ground 12 m and 24 m
+ *           beyond the disc's edge lies below it.
+ *
+ * Tried in this order, and the first that passes is taken:
+ *
+ *   end      at the spur's end: the end itself and eight spots round it, the most level first;
+ *   spur     back along the spur toward the landing, the disc centred on the road and the spur
+ *            beyond it not laid. These two must also stay off the crater and off the climb, whose
+ *            last stretch a disc would level into a step, and within a road's grade of the landing;
+ *   landing  at the landing itself, where the climb tops out, at the climb's own height. The spur
+ *            is then not laid at all: a road that climbs to a level place with a view and stops
+ *            has arrived (the lead, 24 December 2026, after 89 of 120 worlds had no level ground
+ *            anywhere along the spur).
+ *
+ * `spur` holds the natural ground heights from the landing out. Returned: the spur points to lay
+ * (none when the place is the landing) and the level their end is pinned to. Where even the
+ * landing fails, nothing is returned to lay in its place: the caller lays the spur as it always
+ * was, and data.roadSummit and data.roadRefusals say which check the landing failed.
+ */
+export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoint[], climb: Road): { points: RoadPoint[]; endY?: number } {
+  const v = data.layout.volcano
+  const heightAt = (x: number, z: number) => s.heightAt(x, z)
+  const n = spur.length, end = spur[n - 1], startY = spur[0].y
+  const arc = new Float64Array(n)
+  for (let i = 1; i < n; i++) arc[i] = arc[i - 1] + Math.sqrt(sq(spur[i].x - spur[i - 1].x) + sq(spur[i].z - spur[i - 1].z))
+  interface Spot { x: number; y: number; z: number; radius: number; relief: number; view: number; index: number; why?: string }
+  const read = (x: number, z: number, radius: number, index: number): Spot => {
+    const spot: Spot = { x, z, radius, index, ...readDisc(heightAt, x, z, radius) }
     const offCrater = Math.sqrt(sq(x - v.x) + sq(z - v.z)) - v.calderaRadius
     let offClimb = Infinity
     for (const p of climb.points) offClimb = Math.min(offClimb, sq(p.x - x) + sq(p.z - z))
     if (offCrater < radius + ROAD_SHOULDER) spot.why = 'on the crater'
     else if (offClimb < sq(radius + ROAD_FLAT_HALF)) spot.why = 'on the climb'
     else if (spot.relief > SUMMIT_RELIEF) spot.why = 'no level ground'
-    else if (widest < SUMMIT_VIEW) spot.why = 'no view'
-    else if (Math.abs(y - startY) > MAX_GRADE * 0.8 * arc[index]) spot.why = 'too steep to reach'
+    else if (spot.view < SUMMIT_VIEW) spot.why = 'no view'
+    else if (Math.abs(spot.y - startY) > MAX_GRADE * 0.8 * arc[index]) spot.why = 'too steep to reach'
     return spot
   }
-  /** The most level spot seen that is off the crater: what a refusal reports. */
-  let nearest: Spot | null = null
   const better = (a: Spot, b: Spot | null) => !b || a.relief < b.relief || (a.relief === b.relief && a.view > b.view)
-  const note = (spot: Spot) => { if (spot.why !== 'on the crater' && spot.why !== 'on the climb' && better(spot, nearest)) nearest = spot }
-  let chosen: Spot | null = null
+  const lay = (spot: Spot, where: RoadSummit['where']) => {
+    data.roadSummit = { x: spot.x, y: spot.y, z: spot.z, radius: spot.radius, relief: spot.relief, view: spot.view, where, cut: arc[n - 1] - arc[spot.index] }
+    ;(data.roadTurnouts ??= []).push({ x: spot.x, y: spot.y, z: spot.z, radius: spot.radius })
+  }
+  // Eight compass bearings as (x, z): z is x a quarter turn on.
+  const bearing = [1, 0.7071067811865476, 0, -0.7071067811865476, -1, -0.7071067811865476, 0, 0.7071067811865476]
   for (const radius of [TURNOUT_RADIUS, SUMMIT_RADIUS_LEAST]) {
     // At the end: the road's last point stays inside the disc.
-    for (let d = -1; d < SUMMIT_BEARINGS; d += 3) {
-      const off = d < 0 ? 0 : radius * 0.75
-      const spot = read(end.x + (d < 0 ? 0 : bx[d]) * off, end.z + (d < 0 ? 0 : bz[d]) * off, radius, n - 1)
-      note(spot)
-      if (!spot.why && better(spot, chosen)) chosen = spot
+    const spots = [read(end.x, end.z, radius, n - 1)]
+    for (let d = 0; d < 8; d++) spots.push(read(end.x + bearing[d] * radius * 0.75, end.z + bearing[(d + 6) % 8] * radius * 0.75, radius, n - 1))
+    const fit = spots.filter(spot => !spot.why).sort((a, b) => a.relief - b.relief || b.view - a.view)[0]
+    if (fit) {
+      lay(fit, 'end')
+      return { points: spur, endY: fit.y }
     }
     // Back along the spur, nearest the end first.
-    for (let i = n - 3; !chosen && i > 0 && arc[i] >= SUMMIT_ARC_LEAST; i -= 2) {
+    for (let i = n - 3; i > 0 && arc[i] >= SUMMIT_ARC_LEAST; i -= 2) {
       const spot = read(spur[i].x, spur[i].z, radius, i)
-      note(spot)
-      if (!spot.why) chosen = spot
+      if (spot.why) continue
+      lay(spot, 'spur')
+      return { points: spur.slice(0, i + 1), endY: spot.y }
     }
-    if (chosen) break
   }
-  const spot: Spot | null = chosen ?? nearest
-  if (!spot) {
-    // Every spot tried stood on the crater or the climb.
-    data.roadSummit = { x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS, relief: 0, view: 0, cut: 0, refused: 'on the crater' }
-    ;(data.roadRefusals ??= []).push({ index: 0, reachable: 0, furthest: 0, why: 'summit turnout: on the crater' })
-    return { points: spur }
+  // The landing. The disc stands just beyond the top of the climb, along the way the spur sets
+  // out, so the climb runs into its edge and is not levelled; its height is the climb's own.
+  const failed: Spot[] = []
+  for (const radius of [TURNOUT_RADIUS, SUMMIT_RADIUS_LEAST]) {
+    let i = 0
+    while (i < n - 1 && arc[i] < radius - 6) i++
+    const spot: Spot = { x: spur[i].x, z: spur[i].z, radius, index: n - 1, ...readDisc(heightAt, spur[i].x, spur[i].z, radius) }
+    // Levelled at the climb's height, not the ground's mean, so the worst cut or fill grows by
+    // however far the two stand apart.
+    spot.relief += Math.abs(spot.y - startY)
+    spot.y = startY
+    if (spot.relief > SUMMIT_RELIEF) spot.why = 'no level ground'
+    else if (spot.view < SUMMIT_VIEW) spot.why = 'no view'
+    if (!spot.why) {
+      lay(spot, 'landing')
+      return { points: [] }
+    }
+    failed.push(spot)
   }
-  data.roadSummit = {
-    x: spot.x, y: spot.y, z: spot.z, radius: spot.radius, relief: spot.relief, view: spot.view,
-    cut: arc[n - 1] - arc[spot.index], ...(!chosen && { refused: spot.why ?? 'on the crater' }),
-  }
-  if (!chosen) {
-    ;(data.roadRefusals ??= []).push({ index: 0, reachable: 0, furthest: 0, why: `summit turnout: ${spot.why}` })
-    return { points: spur }
-  }
-  ;(data.roadTurnouts ??= []).push({ x: spot.x, y: spot.y, z: spot.z, radius: spot.radius })
-  return { points: spur.slice(0, spot.index + 1), endY: spot.y }
+  const spot = failed.sort((a, b) => (better(a, b) ? -1 : 1))[0]
+  data.roadSummit = { x: spot.x, y: spot.y, z: spot.z, radius: spot.radius, relief: spot.relief, view: spot.view, where: 'landing', cut: 0, refused: spot.why }
+  ;(data.roadRefusals ??= []).push({ index: 0, reachable: 0, furthest: 0, why: `summit landing: ${spot.why}` })
+  return { points: spur }
 }
 
 /**

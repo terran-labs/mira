@@ -1379,15 +1379,16 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   points = [{ ...last }]
   const side = turns % 2 === 0 ? 1 : -1
   curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
-  if (roadArrivalsOn(data)) {
-    // The spur ends at a turnout the ground can hold, or is laid as it always was (#1009).
-    const place = summitTurnout(data, s, points, main)
-    points = place.points
-    profile(points, false, last.y, place.endY)
-  } else {
-    profile(points, false, last.y)
+  // The spur as it has always been drawn. With roads that arrive the summit road ends at a place
+  // the ground can hold (#1009): on this spur, short of its end, or at the landing with no spur.
+  const place = roadArrivalsOn(data) ? summitTurnout(data, s, points.map(p => ({ ...p })), main) : null
+  profile(points, false, last.y)
+  let rim: Road | null = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
+  data.summitRim = rim
+  if (place && data.roadSummit && !data.roadSummit.refused) {
+    profile(place.points, false, last.y, place.endY)
+    rim = place.points.length >= 2 ? { ...rim, points: place.points } : null
   }
-  const rim: Road = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
 
   // Open the foot road and remove any approach that would cross the outflow.
   // The upstream road keeps the established road kinds for map and bot routing.
@@ -1414,7 +1415,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   }
   const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
   planLap(data, 'hill roads')
-  return [main, rim, foot, ...approaches, ...hills]
+  return [main, ...(rim ? [rim] : []), foot, ...approaches, ...hills]
 }
 
 /** Cut daylight above the switchback and spread fill below it. The road paint
@@ -1541,6 +1542,7 @@ export const roadsPass: TerrainPass = {
     if (!laid) planLap(data, 'classic approaches')
     const hills = hillRoads(data, s, foot, approaches, main, laid)
     planLap(data, 'hill roads')
+    data.summitRim = rim
     data.roads = [main, rim, foot, ...approaches, ...hills]
     flattenRoads(data, data.roads)
     planLap(data, 'flatten')

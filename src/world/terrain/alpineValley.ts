@@ -58,7 +58,7 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   const plains = data.roads.filter(road => road.kind === 'plain')
   const foot = plains.reduce<Road | undefined>((best, road) => !best || road.points.length > best.points.length ? road : best, undefined)
   const climb = data.roads.find(road => road.kind === 'volcano')
-  const rim = data.roads.find(road => road.kind === 'rim')
+  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   if (!foot || !climb || !rim) return []
   const start = { x, y: new HeightSampler(data).heightAt(x, z), z }
   const approach = plains.filter(road => road !== foot && road.surface !== 'causeway')
@@ -94,7 +94,7 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
 export function alpineValleyRoute(data: TerrainData): RoadPoint[] {
   const approach = alpineValleyApproach(data)
   if (!approach.length) return []
-  const rim = data.roads.find(road => road.kind === 'rim')
+  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   return [...approach, ...(rim?.points.slice(1) ?? [])]
     .filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > 0.5)
 }

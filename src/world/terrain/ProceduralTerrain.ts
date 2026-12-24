@@ -1996,7 +1996,7 @@ export class ProceduralTerrain implements Terrain {
   /** Caldera centre, the rim ring road (radius and mean height) and the lava lake. */
   summit(): TerrainSummit | null {
     const v = this.data.layout.volcano
-    const rim = this.data.roads.find((r) => r.kind === 'rim')
+    const rim = this.data.summitRim ?? this.data.roads.find((r) => r.kind === 'rim')
     let rimHeight = 0
     const landing = this.data.layout.massif ? rim?.points[0] : undefined
     if (landing) {

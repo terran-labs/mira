@@ -44,8 +44,9 @@
  * wall), liquid blue, roads in red, turnouts as rings, each of the seven directions drawn from
  * the foot ring and numbered, and a cross on every road end the census calls a dead end.
  *
- * With --arrive it also prints the summit turnout per kind (where it stands along the spur, the
- * ground it levels, its view, and whether the ground at it is shut in at 30 degrees), and for
+ * With --arrive it also prints the summit place per kind (at the spur's end, back along the spur,
+ * or at the landing with no spur laid; the ground it levels and its view when chosen; and how
+ * level and open it reads on the finished world, which is what the test holds), and for
  * every walled apron what the ramp placer's own check said when it laid the strip and what the
  * same check says on the finished world: "open then, walled now" is ground a later pass moved,
  * "open then, open now" is a check that differs from the classifier, "walled then" is a placer
@@ -62,6 +63,7 @@ import { params } from '../shared/params'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { applyPlanet, PLANETS } from '../src/world/planets'
 import { generateTerrain, SEA_LEVEL, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
+import { SUMMIT_VIEW, summitHeld } from '../src/world/terrain/roadArrivals'
 import { pocketFlood, roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
@@ -162,7 +164,7 @@ const worst: string[] = []
 const origins: Record<string, string | number>[] = []
 const timings = new Map<string, Record<string, number | string>>()
 const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; circuit: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
-const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; movedBack: number; cutM: number; small: number; refused: number; shut: number; relief: number; view: number }>()
+const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; onSpur: number; cutM: number; atLanding: number; small: number; refused: number; landingNoLevel: number; landingNoView: number; relief: number; view: number; finishedNotLevel: number; finishedNoView: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
@@ -217,23 +219,28 @@ for (const kind of kinds) {
     if (mapDir) writeMap(kind, seed, data, sea, ends)
     const summit = data.roadSummit
     if (summit) {
-      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, movedBack: 0, cutM: 0, small: 0, refused: 0, shut: 0, relief: 0, view: 0 }
+      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, onSpur: 0, cutM: 0, atLanding: 0, small: 0, refused: 0, landingNoLevel: 0, landingNoView: 0, relief: 0, view: 0, finishedNotLevel: 0, finishedNoView: 0 }
       t.worlds++
       t.relief += summit.relief
       t.view += summit.view
-      if (summit.refused) t.refused++
-      else {
+      const sampler = new HeightSampler(data)
+      const held = summitHeld(data, (x, z) => sampler.heightAt(x, z))
+      if (summit.refused) {
+        t.refused++
+        if (summit.refused === 'no level ground') t.landingNoLevel++
+        else t.landingNoView++
+      } else {
         t.laid++
-        if (summit.cut > 0) { t.movedBack++; t.cutM += summit.cut } else t.atEnd++
+        if (summit.where === 'end') t.atEnd++
+        else if (summit.where === 'spur') { t.onSpur++; t.cutM += summit.cut } else t.atLanding++
         if (summit.radius < 16) t.small++
+        if (held && held.relief > 1) t.finishedNotLevel++
+        if (held && held.view < SUMMIT_VIEW) t.finishedNoView++
       }
-      const spur = data.roads.findIndex(r => r.kind === 'rim')
-      const end = ends.find(e => e.road === spur && e.which === 'end')
-      if (end?.shut) t.shut++
       summits.set(kind, t)
       if (!flag('--json')) {
-        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'REFUSED (' + summit.refused + '), most level spot tried' : 'turnout'} at x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, relief ${summit.relief.toFixed(1)} m, view ${(summit.view * 100).toFixed(0)}% of the circumference, ${round(summit.cut)} m of spur not laid` +
-          (end ? `; the end reaches ${(end.area / 10000).toFixed(2)} ha (${(end.areaSteep / 10000).toFixed(2)} ha at 30 degrees), ground 40 to 80 m off stands ${end.wall.toFixed(1)} m over it${end.shut ? ', SHUT IN' : ''}` : ''))
+        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'REFUSED (landing: ' + summit.refused + ')' : summit.where === 'landing' ? 'at the landing, no spur laid' : summit.where === 'spur' ? `on the spur, ${round(summit.cut)} m of it not laid` : 'at the spur end'}: x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, cut and fill ${summit.relief.toFixed(1)} m, view ${(summit.view * 100).toFixed(0)}% when chosen` +
+          (held ? `; on the finished world relief ${held.relief.toFixed(1)} m, view ${(held.view * 100).toFixed(0)}%` : ''))
       }
     }
     // A walled apron: was it the placer's check, or the ground after it?
@@ -296,8 +303,8 @@ if (!flag('--json')) {
   console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
   console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' && k !== 'longestCost' ? +(v / (t.worlds as number)).toFixed(1) : typeof v === 'number' ? Math.round(v) : v]))))
   if (summits.size) {
-    console.log('The summit turnout. atEnd: at the spur\'s end. movedBack: back along the spur, with meanCutM of spur not laid. small: the 12 m disc. refused: none laid, the spur left as it was. shut: the ground at the end is a pocket at 30 degrees with no shore (the reach rule, whatever is laid there). relief and view are means, of the turnout or of the most level spot tried.')
-    console.table([...summits.values()].map(t => ({ ...t, cutM: undefined, meanCutM: t.movedBack ? Math.round(t.cutM / t.movedBack) : 0, relief: +(t.relief / t.worlds).toFixed(1), view: +(t.view / t.worlds).toFixed(2) })))
+    console.log('The summit place. atEnd: at the spur\'s end. onSpur: back along the spur, with meanCutM of spur not laid. atLanding: at the landing, no spur laid. small: the 12 m disc. refused: the landing failed too and the spur is laid as it was, by the check it failed. relief (cut and fill, m) and view (share of the circumference) are means as chosen, or of the failed landing. finishedNotLevel and finishedNoView: laid places that read over 1 m out of level, or under a quarter open, on the finished world: what the test fails on.')
+    console.table([...summits.values()].map(({ cutM, ...t }) => ({ ...t, meanCutM: t.onSpur ? Math.round(cutM / t.onSpur) : 0, relief: +(t.relief / t.worlds).toFixed(1), view: +(t.view / t.worlds).toFixed(2) })))
   }
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')

@@ -180,7 +180,7 @@ function revealSpur(anchor: RoadPoint, prior: RoadPoint, lake: LavaPool, run: nu
 }
 
 function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lakes: readonly LavaPool[]) {
-  const rim = data.roads.find(road => road.kind === 'rim')
+  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   if (!rim || !lakes.length || !approach.length) return
   const join = nearest(rim.points, approach[approach.length - 1])
   const leg = rimLegs(rim, join).sort((a, b) => b.length - a.length)[0]
@@ -267,7 +267,7 @@ function planReveal(data: TerrainData, sampler: HeightSampler, approach: RoadPoi
 }
 
 function planCrest(data: TerrainData, sampler: HeightSampler, approach: RoadPoint[], lake: LavaPool | null) {
-  const rim = data.roads.find(road => road.kind === 'rim')
+  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   if (!rim || rim.points.length < 2) return null
   const arrive = approach[approach.length - 1]
   const join = nearest(rim.points, arrive)
@@ -535,7 +535,7 @@ function forwardRunoutDistance(x: number, z: number, end: Point, fx: number, fz:
  * ridge its own earlier departure and wrap it west around the spine's turn. */
 function addSurveyedShoulder(data: TerrainData, sampler: HeightSampler, region: AlpineAscentRegion, preserve: (p: Point) => boolean) {
   const spine = region.branches.find(branch => branch.id === 'spine')
-  const rim = data.roads.find(road => road.kind === 'rim')
+  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   if (!spine || !rim || rim === region.road) return
   // The main route leaves the stock rim here. Start the west arm at the same
   // splice, where the stock rim and lookout spur already share the roadbed.
