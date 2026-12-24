@@ -32,7 +32,7 @@ import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
-import { ROAD_ENVELOPE } from '../../src/world/terrain/alpineGeo/shelves'
+import { ROAD_ENVELOPE, SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -116,6 +116,33 @@ describe('granite shelves (#820)', () => {
     const without = generateTerrain(4, off, { passes: [shapePass, alpineGeomorphPass] })
     expect(terrainChecksum(withPass)).toBe(terrainChecksum(without))
     expect(withPass.graniteShelves).toBeUndefined()
+  })
+
+  // Bug caught: a cut wall that ends in mid air under steeper ground (review N1: seed 894493 at
+  // x 748 z -548 dropped 38 m beside untouched ground, 4242 at (152, 516) 40 m). Wherever a carved cell
+  // meets one the pass left alone, the step between them may not exceed what the hill already had
+  // there or the pass's own limit (SHELVES.maxStep, the wall's rise across one and a half cells),
+  // whichever is greater.
+  it('leaves no new step against untouched ground', () => {
+    const limit = SHELVES.maxStep + 0.01
+    for (const seed of SEEDS) {
+      const on = world(seed), off = generateTerrain(seed, alpine(seed, 0))
+      const n = on.resolution, m = n - 1, a = on.heights, b = off.heights
+      expect(on.cell).toBe(4)
+      const at = (h: Float32Array, i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
+      let worst = 0, where = ''
+      for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+        if (Math.abs(at(a, i, j) - at(b, i, j)) < 0.01) continue
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (Math.abs(at(a, i + di, j + dj) - at(b, i + di, j + dj)) >= 0.01) continue
+          const step = Math.abs(at(a, i, j) - at(a, i + di, j + dj))
+          const before = Math.abs(at(b, i, j) - at(b, i + di, j + dj))
+          const over = step - Math.max(before, limit)
+          if (over > worst) { worst = over; where = `cell (${i}, ${j}): ${step.toFixed(1)} m, was ${before.toFixed(1)} m` }
+        }
+      }
+      expect(worst, `seed ${seed} ${where}`).toBe(0)
+    }
   })
 
   it('is finite, seamless and repeatable', () => {
