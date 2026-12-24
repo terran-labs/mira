@@ -316,18 +316,23 @@ async function readRecord({ root, out, state, memory, start }) {
   const told = rescue?.closed, marked = Boolean(places && told?.places === places.length && statSync(join(out, 'local-rescue-skip.txt')).ctimeMs < record.treesAt)
   if (rescued && places && !marked) problems.push({ source: 'the closed places', text: 'No commit on this disk was compared with GitHub: the worktrees have not been read since the list of closed places was made or changed.' })
   record.shut = places?.length || told?.places ? { places: places?.length ?? told.places, ...(marked && { commits: told.commits, files: told.files, copies: told.copies ?? 0, withCopies: told.withCopies ?? 0, fileCopies: told.fileCopies ?? 0 }) } : null
+  record.compared = marked
+  const uncompared = (error) => {
+    record.compared = false
+    problems.push({ source: 'the comparison', text: `Not every commit on this disk could be compared with GitHub, so a red row may be work that is there under another id: ${why(error)}.` })
+  }
   // The rescue counts commits, and some may have been pushed since: read them again here.
   const loose = marked ? found.filter((w) => w.unpushed && w.head && !w.closed) : []
   try {
     const own = await looseWork(root, [...new Set(loose.map((w) => w.head))])
     for (const w of loose) w.patches = own(w.head).map((c) => c.patch)
-  } catch { /* a commit that is gone from this checkout: the rows stay as they were */ }
+  } catch (error) { uncompared(error) } // such as a commit that is gone from this checkout: the rows stay as they were
   // A commit rebased or picked onto any branch on GitHub is not on one disk only: its patch is there.
   let onGitHub = new Set()
   try {
     onGitHub = new Set(readFileSync(patchFile, 'utf8').split('\n')); rmSync(patchFile)
     for (const tree of (await run('git', ['log', '--format=tree %T', '--remotes=origin'], { cwd: root })).split('\n')) onGitHub.add(tree)
-  } catch { /* every local commit counts */ }
+  } catch (error) { if (record.branches) uncompared(error); else record.compared = false } // every local commit counts; why the branches failed is on the page
   const all = found.map(({ patches, ...w }) => {
     const issue = (w.branch && issueOf(w.branch)) || (w.path.startsWith('/') ? issueOf(`x/${w.path.split('/').at(-1)}`) : null)
     const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
@@ -393,8 +398,9 @@ async function main(argv) {
   if (flag('--start')) {
     if (existsSync(startFile)) { console.log(`The rule started ${when(time(JSON.parse(readFileSync(startFile, 'utf8')).at))}. That stays.`); return 0 }
     const last = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, 'utf8')) : {}
-    // A run that walked the worktrees itself does not know the branches without one.
+    // This is written once and excuses what is red now, so both have to be true: the worktrees were read, and what they hold was compared.
     if (!last.treesAt) { console.error('The last page does not show everything that is on this disk only, so nobody can say what was there before. Run: tools/ledger-job.sh run'); return 1 }
+    if (!last.compared) { console.error('The last page did not compare the commits on this disk with GitHub, so nobody can say which of them are lost. The page says why. Put that right, let the rescue read the worktrees again, and run: tools/ledger-job.sh run'); return 1 }
     const at = Date.now(), red = new Set(last.rows.filter((r) => r.level === 'red').map((r) => r.key))
     const rows = Object.fromEntries(last.worktrees.filter((w) => red.has(diskKey(w))).map((w) => [diskKey(w), { head: w.head }]))
     writeWhole(startFile, JSON.stringify({ version: 1, at: new Date(at).toISOString(), until: new Date(at + DEFAULTS.backlogMs).toISOString(), page: last.at, rows }, null, 1))
@@ -429,7 +435,7 @@ async function main(argv) {
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, shut: record.shut, counts: verdict.counts,
-    problems: record.problems, actions, beta: record.beta, treesAt: record.treesAt, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
+    problems: record.problems, actions, beta: record.beta, treesAt: record.treesAt, compared: record.compared, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
     memory: { firstAt: record.firstAt, nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)
   console.log(verdict.headline)

@@ -161,6 +161,7 @@ test('the local rescue file counts once it has worked, and an edit after the cop
   assert.deepEqual([theirs({ copiedAt: null }).next, theirs().notes], ['Nothing: what is left there must not be committed.', ['2 files here are copies of files of a closed place, never copied.']])
   // Beside files that were copied they are easily overlooked: the row is not done.
   assert.deepEqual([theirs({ files: 5 }).level, theirs({ files: 5 }).notes.length], ['watch', 1])
+  assert.deepEqual([theirs({ files: 5 }), theirs()].map((r) => r.reasons[0].text.split(/, copied| not/)[0]), ['3 files', 'On this disk only: 2 changed files'])
   const mixed = theirs({ files: 5, copiedAt: null })
   assert.deepEqual([mixed.level, mixed.next], ['red', 'Ask the coordinator before anybody commits from /wt/11: 2 of its files must not leave this Mac.'])
   assert.equal(only({ worktrees: shut({ files: 6, copiedAt: null }) }).next, 'Commit and push from /wt/11, or drop it. 4 of its files must stay out of the commit.')
@@ -438,6 +439,12 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     git('push', '-q', 'origin', `${sides[0]}:refs/heads/fix/17-mine`, `${sides[1]}:refs/heads/fix/17-theirs`)
     const kept = (branch, head) => ({ ...copy, branch, head })
     const rows = [copy, kept('keep/17-resolved', merged('both')), kept('keep/17-clean', merged('mine')), row('/wt/scraps', 200, { files: 0, untracked: 4 }), { ...copy, path: '/wt/copy', lastCommitAt: ago(200), untracked: 3, newestEdit: ago(200) }, row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' }]
+    // Bug: a page that had compared nothing could begin it too, and work that is on GitHub under another id was excused for good.
+    const page = () => data().problems.map((p) => p.text).join()
+    for (const [found, over, said] of [[rows, { closed: undefined }, /No commit on this disk was compared/], [[kept('keep/16-gone', 'd'.repeat(40))], {}, /Not every commit on this disk could be compared/]]) {
+      leave(found, over); await ledger(); assert.match(page(), said)
+      assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
+    }
     rescued(...rows); await ledger()
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:') && r.level === 'red').map((r) => `${r.path} ${r.issue} ${r.backlog}`).sort()
     assert.deepEqual([disk(), data().older], [['(no worktree) keep/17-resolved 17 null', '/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: { trees: 2, files: 7 } }]) // the new files beside commits that turn out to be copies, too
