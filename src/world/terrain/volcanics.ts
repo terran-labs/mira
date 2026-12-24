@@ -42,7 +42,7 @@ import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
-import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
+import { type RiverDrop, lavaSurfaceAt, riverGrown, riverHalfAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
@@ -423,6 +423,21 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
   const span = interior.div(interior.add(uv().x.abs()).max(0.4))
   ice.opacityNode = smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost)))
   return ice
+}
+
+/** How far the liquid reaches either side of each point: to its banks, and thinned over a headwater. */
+function drawnHalfWidths(
+  ground: Ground, r: TerrainData['lava']['rivers'][number], line: readonly { x: number; y: number; z: number }[],
+  stillAt: (x: number, z: number) => number, bedSupport = false,
+): ContainedHalfWidth[] {
+  const halves = computeContainedHalfWidths(ground, line, r.width * 0.5, stillAt, bedSupport)
+  if (r.headwater) for (const [i, p] of line.entries()) {
+    const most = riverHalfAt(r, p.x, p.z)
+    if (most >= r.width * 0.5) continue
+    halves[i].left = Math.min(halves[i].left, most)
+    halves[i].right = Math.min(halves[i].right, most)
+  }
+  return halves
 }
 
 function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boolean, v2: boolean, item: PendingWaterRiver): THREE.BufferGeometry {
@@ -849,7 +864,7 @@ export class Volcanics implements System {
           alongSurface: true,
           bankTucked: true,
           skirt: 1.25,
-          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, stillAt),
+          halfWidths: drawnHalfWidths(p.ground, r, riverLine, stillAt),
         })
         : buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, {
           seat: seatLevel(r, stillAt),
@@ -1157,7 +1172,8 @@ export class Volcanics implements System {
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
-        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade)
+        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade,
+          r.headwater ? (x, z) => riverHalfAt(r, x, z) : undefined)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
         const riverBlendAt = r.tributary
@@ -1177,7 +1193,7 @@ export class Volcanics implements System {
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
         const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
         const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
-          halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
+          halfWidths: v2 ? drawnHalfWidths(ground, r, riverLine, riverBlendAt, true) : undefined }
         if (defer) {
           pendingRivers.push(item)
         } else {
@@ -1193,7 +1209,8 @@ export class Volcanics implements System {
           if (liquidSheet) this.addMesh(liquidSheet, this.fallMaterial, false, stillSpacing, FALL_OVER_RIVER, false)
           if (liquidSheet !== sheet) sheet.dispose()
         }
-        drawn.push({ ...pieces, width: r.width })
+        // A trickle raises no mist, however steep.
+        drawn.push({ ...pieces, drops: pieces.drops.filter(d => riverGrown(r, pieces.points[d.start].x, pieces.points[d.start].z) > 0.45), width: r.width })
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
       }
       setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
@@ -1301,7 +1318,7 @@ export class Volcanics implements System {
             alongSurface: true,
             bankTucked: true,
             skirt: 1.25,
-            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt),
+            halfWidths: drawnHalfWidths(ground, r, riverLine, stillAt),
           })
           : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), minY: hotSeaLevel, alongSurface: true })
         clearCascadeBed(ribbon, v2, r.width * 0.5)

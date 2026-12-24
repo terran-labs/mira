@@ -37,6 +37,7 @@ import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
+import { leadHeadwaters } from './headwater'
 import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -115,6 +116,8 @@ export interface LavaRiver {
   width: number
   /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
   source?: LavaPool
+  /** Metres from its first point over which a river grows from a trickle (headwater.ts, #819). */
+  headwater?: number
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -129,6 +132,23 @@ export interface LavaRiver {
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
+}
+
+/** Half width of a trickle where it leaves the ground, and how deep it stands there, metres. */
+const HEAD_HALF = 0.45
+const HEAD_DEPTH = 0.15
+
+/** How much of itself a river is at (x, z): 1, except over a headwater, where it grows from 0. */
+export function riverGrown(r: { headwater?: number; points: readonly { x: number; z: number }[] }, x: number, z: number): number {
+  if (!r.headwater) return 1
+  const d = Math.sqrt(sq(x - r.points[0].x) + sq(z - r.points[0].z)) / r.headwater
+  return d >= 1 ? 1 : d ** 0.8
+}
+
+/** Half the width of a river's liquid at (x, z). Drawing (volcanics.ts) and floating (below) both read it. */
+export function riverHalfAt(r: Pick<LavaRiver, 'headwater' | 'points' | 'width'>, x: number, z: number): number {
+  const full = r.width * 0.5
+  return r.headwater ? HEAD_HALF + (full - HEAD_HALF) * riverGrown(r, x, z) : full
 }
 
 export interface LavaFeatures {
@@ -171,6 +191,8 @@ export const RIVER_LAVA_DEPTH = 1.4
  */
 export const RIVER_DRAPE_DEPTH = 1.7
 const RIVER_STEP = 6
+/** Metres over which a river grows from a trickle to its full width (#819). */
+const HEADWATER = 150
 /** Shorter stretches between roads are not worth a river. */
 const MIN_RIVER_LENGTH = 72
 /** Minimum distance from a river centreline to a road centreline. */
@@ -186,6 +208,8 @@ interface Planned {
   tributary?: boolean
   endSurface?: number
   lakeRadius?: number
+  /** LavaRiver.headwater. */
+  headwater?: number
 }
 
 /** Follow the breached flank, choosing a coastal outlet beyond the foot when
@@ -898,7 +922,11 @@ function carveRiverChannelV2(
     const surface = a.y + (b.y - a.y) * t
     const segPos = seg + t
     const estuary = r.seaMouth && segPos >= estuaryStart ? smoothstep(estuaryStart, pts.length - 1, segPos) : 0
-    if (d <= SCORCH_RADIUS) scorch(data, i, d)
+    // Over a headwater (#819) the cut shrinks with the stream: `thin` is 0 for any grown river.
+    const thin = r.headwater ? 1 - riverGrown(r, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t) : 0
+    // The hill above the first point is the hill's own. Cutting it back left a round bowl there.
+    if (r.headwater && seg === 0 && t === 0 && d > cell * 0.62) continue
+    if (d <= SCORCH_RADIUS) scorch(data, i, d + thin * 12)
 
     const ix = i % n
     const iz = (i - ix) / n
@@ -911,12 +939,13 @@ function carveRiverChannelV2(
 
     const onRoad = fording ? smoothstep(FORD_HALF + 6, FORD_HALF, data.roadDist[i]) : 0
     const roadProtect = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
-    const localWetHalf = wetHalf * (1 + 0.35 * estuary)
+    // No bed can be cut narrower than the terrain grid can hold.
+    const localWetHalf = thin > 0 ? Math.max(cell * 0.62, riverHalfAt(r, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) : wetHalf * (1 + 0.35 * estuary)
     const localCrestOuter = localWetHalf + Math.max(5.5, cell * 1.45)
 
     // 1. Recessed channel bed & gentle V-canyon carve through ridges/saddles.
-    const floor = RIVER_LAVA_DEPTH + (FORD_DEPTH - RIVER_LAVA_DEPTH) * onRoad
-    const slopeShoulder = Math.min(4, cell) * smoothstep(0.25, 0.85, slope) * (1 - onRoad)
+    const floor = RIVER_LAVA_DEPTH + (FORD_DEPTH - RIVER_LAVA_DEPTH) * onRoad - thin * (RIVER_LAVA_DEPTH - HEAD_DEPTH)
+    const slopeShoulder = Math.min(4, cell) * smoothstep(0.25, 0.85, slope) * (1 - onRoad) * (1 - thin * 0.5)
     const flatShoulder = Math.max(2.0, localWetHalf * 0.55, slopeShoulder, CHANNEL_HALF * onRoad)
     const out = d > flatShoulder ? (d - flatShoulder) / Math.max(1, localWetHalf) : 0
     const headMask = smoothstep(0.5, 3, seg)
@@ -934,9 +963,9 @@ function carveRiverChannelV2(
       }
     } else if (h[i] > surface + 1.6) {
       // Natural ~30 deg V-canyon slope when breaching a hillside saddle.
-      const canyonTarget = surface + 0.25 + (d - localWetHalf) * 0.58
+      const canyonTarget = surface + 0.25 + (d - localWetHalf) * (0.58 + thin * 0.9)
       if (canyonTarget < h[i]) {
-        const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach, d))
+        const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach - thin * 24, d))
         h[i] += (canyonTarget - h[i]) * wCut
       }
     }
@@ -974,7 +1003,7 @@ function carveRiverChannelV2(
     if (containMask <= 0) { finishSeam(); continue }
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
-    const bankCrest = surface + 1.2 + 0.35 * bankNoise
+    const bankCrest = surface + 1.2 + 0.35 * bankNoise - thin * (1 + 0.35 * bankNoise)
     const deficit = alpineBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
 
@@ -1027,7 +1056,9 @@ export const lavaPass: TerrainPass = {
       }
     }
 
-    for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
+    const plans = v2 ? planRiversV2(data, s, lake) : planRivers(data, s)
+    if (v2 && data.settings.springRevision === 1) leadHeadwaters(data, plans, ROAD_CLEARANCE, RIVER_STEP, HEADWATER)
+    for (const plan of plans) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       const end = pts[pts.length - 1]
@@ -1090,7 +1121,8 @@ export const lavaPass: TerrainPass = {
         } else {
           // Toward a road the channel shallows, so the water arrives level with the road and
           // crosses it as a ford instead of in a trench.
-          target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
+          const sunk = (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * (plan.headwater ? 0.12 + 0.88 * riverGrown({ headwater: plan.headwater, points: pts }, p.x, p.z) : 1)
+          target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + sunk)
           if (fording) {
             // The nearest point of any fordable road, and the road's height there.
             // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
@@ -1111,7 +1143,7 @@ export const lavaPass: TerrainPass = {
             // Over the road the water lies level with the road it crosses; the carve then
             // lowers the road by FORD_DEPTH under it.
             if (near < FORD_HALF) target = roadY - RIVER_LAVA_DEPTH
-            else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
+            else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + sunk * smoothstep(FORD_HALF, FORD_HALF + 20, near))
           }
         }
         bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
@@ -1139,6 +1171,7 @@ export const lavaPass: TerrainPass = {
         overflow: plan.overflow,
         seaMouth: plan.seaMouth,
         tributary: plan.tributary,
+        ...(plan.headwater ? { headwater: plan.headwater } : {}),
         bounds: { minX, maxX, minZ, maxZ },
       })
       if (plan.seaMouth && plan.overflow) outflow = rivers[rivers.length - 1]
@@ -1691,7 +1724,7 @@ export function lavaSurfaceAt(
     const source = r.source
     if (source && source.surface > y && sq(x - source.x) + sq(z - source.z) < sq(source.radius)) y = source.surface
     const b = r.bounds
-    const w = r.width * 0.5
+    const w = riverHalfAt(r, x, z)
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
     if (rivers) {
       let sy = riverStripAt(rivers[ri], w, x, z)
@@ -1773,7 +1806,7 @@ export function liquidFlowAt(
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
     const b = r.bounds
-    const w = r.width * 0.5
+    const w = riverHalfAt(r, x, z)
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
     const index = compileRiverPoints(r.points)
     const segCount = index.segCount

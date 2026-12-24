@@ -2061,6 +2061,10 @@ export class ProceduralTerrain implements Terrain {
         out.push({ x: c.x, z: c.z, kind: 'cavern', feature, passage: c, color })
       }
     }
+    for (const r of this.data.lava.rivers) {
+      const head = r.points[0]
+      if (r.headwater && head) out.push({ x: head.x, z: head.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
+    }
     // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
     for (const p of this.data.lava.pools) {
       if (p.hotSpring) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
