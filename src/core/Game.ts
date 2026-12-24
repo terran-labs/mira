@@ -1946,6 +1946,19 @@ export class Game {
     // A player enabling Liquid mid-drive missed entry's covered preset sweep.
     // Reserve the lower eligible presets before any automatic quality change can reveal them.
     const chain = this.postChain
+    // Auto's first step down from this level fades post effects out, which selects this level's
+    // shed graph. Entry prepares it (warmEntry's post pre-targets); a level chosen in settings must
+    // too, or that step builds the graph in play, and without glass.
+    if (chain?.warmCovered && this.quality.governor.auto) {
+      const level = this.quality.governor.level
+      const shed = this.quality.renderPreset(level, true, true)
+      if (chain.coveredVariantKey?.(shed) !== chain.coveredVariantKey?.(this.quality.renderPreset(level, true))) {
+        signal.throwIfAborted()
+        await chain.warmCovered({ yieldFrame: async () => { await frame(); signal.throwIfAborted() },
+          draw: () => { if (batch) batch.run(true, submit); else submit() } }, shed)
+        if (batch) { await batch.ready(); signal.throwIfAborted() }
+      }
+    }
     if (prepareGlass && chain?.warmCovered) {
       for (let level = this.quality.governor.level - 1; level >= 2; level--) {
         const preset = this.quality.renderPreset(level as QualityLevel, true)
