@@ -46,7 +46,7 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
     m.z.mul(delta.x).add(m.w.mul(delta.z)),
   ))
   const p = positionWorld.sub(vec3(offset.x, 0, offset.y)).toVar()
-  const { sample, bake, bakeShade } = contactTable(p)
+  const { sample, lit, setFaces, bake, bakeShade } = contactTable(p)
   const height = p.y.sub(sample.x)
   const wall = select(meadow, smoothstep(0, lap, height), smoothstep(0, 10, height)).toVar()
   const ground = vec3(sample.y.negate(), 1, sample.z.negate()).normalize()
@@ -82,5 +82,22 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(n).floor, vec3(0))
   material.normalNode = surface.normal
   applyCurve(material)
-  return { material, bakeContacts: bake, bakeContactShade: bakeShade, syncTerrain(data) { summit.value = zoneTop(data) } }
+  // The shade above belongs to the crease at the foot and is gone 10 m up. The sky that far land hides (weather/skyReach.ts)
+  // is not: without this a slab close to the hillside darkens and the one beside it, standing further out, does not. It is a
+  // second shader, built only when the light map is first switched on: with it off, this file's own above is what draws.
+  const plain = material.aoNode
+  let withSky: THREE.MeshStandardNodeMaterial['aoNode'] = null, carried = false
+  const carrySky = (on: boolean) => {
+    if (on === carried) return false
+    carried = on
+    if (on && !withSky) {
+      const here = lit()
+      withSky = skipInNormalsPrePass(mix(float(1), mix(here.y, here.x, float(1).sub(wall)), cavityOn), float(1))
+    }
+    material.aoNode = on ? withSky : plain
+    material.needsUpdate = true
+    setFaces(on)
+    return true
+  }
+  return { material, bakeContacts: bake, bakeContactShade: bakeShade, carrySky, syncTerrain(data) { summit.value = zoneTop(data) } }
 }

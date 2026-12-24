@@ -26,6 +26,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import type { HeightSampler } from './sampler'
 import { type CavityField, cachedShade } from './cavity'
+import { wideSkyOn } from '../weather/skyReach'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
@@ -71,6 +72,8 @@ export interface OutcropMaterialBundle {
   bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): void
   /** The baked shade of those contacts alone, when only that has changed. */
   bakeContactShade?(sampler: HeightSampler, items: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<void, () => void>
+  /** Changes to the shader that carries the wider sky up the faces, or back. True if it was the other one: the next draw compiles. */
+  carrySky?(on: boolean): boolean
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -262,6 +265,12 @@ export class TerrainOutcroppings implements System {
   }
 
   /**
+   * Draw the cliffs with or without the wider sky on their faces. It compiles, so only while a cover hides the world. On:
+   * before `relight` writes the shares. Off: after it has taken them out. In between, either shader draws the same light.
+   */
+  carrySky(on: boolean): boolean { return this.contacts?.bundle.carrySky?.(on) ?? false }
+
+  /**
    * The land's baked shade has changed (weather/skyReach.ts): the cliffs' feet carry a copy, which would show as a seam.
    * Bakes it to one side, in steps, and returns the commit that puts it in.
    */
@@ -305,6 +314,7 @@ export class TerrainOutcroppings implements System {
     const variants = hasVariants ? assets.variants! : null
     const shellOf = (it: TerrainOutcropping) => it.variant && variants ? variants[0] : geometries[0]
     matBundle.syncTerrain?.(data)
+    matBundle.carrySky?.(wideSkyOn())
     matBundle.bakeContacts?.(this.sampler, items, geometries[0], variants?.[0])
     if (matBundle.bakeContactShade) this.contacts = { data, items, shell: geometries[0], variantShell: variants?.[0], bundle: matBundle, shade: cachedShade(data) }
     if (procedural) this.cliffView = new CliffView()
