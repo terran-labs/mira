@@ -18,6 +18,12 @@ import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE, type TerrainSettings } from '../settings'
 import { alpineGeomorph, GLACIATED } from './geomorph'
 
+/** The glaciated range's named landforms, for whatever dresses or routes over them. */
+export interface AlpineLandforms {
+  /** Armchair hollows at the foot of the rock: a floor the Buggy can stand on, a headwall behind it. */
+  cirques: { x: number; z: number; radius: number; floorY: number }[]
+}
+
 /** Clear ground round each arrival pad, metres: the same as the #807 pass. */
 const PAD_CLEAR = 60
 
@@ -62,6 +68,16 @@ export const alpineGlaciatedPass: TerrainPass = {
     // The horn has its own climbing road and ring, planned on its own shape: it is lowered by its
     // height setting (generate.ts terrainGenerationSettings), not carved here.
     const keep = [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }]
-    alpineGeomorph(data, { seed: data.seed, pads: data.layout.spawns, padClear: PAD_CLEAR, keep, timings: data.timings }, glaciatedTuning(s))
+    const made = alpineGeomorph(data, { seed: data.seed, pads: data.layout.spawns, padClear: PAD_CLEAR, keep, timings: data.timings }, glaciatedTuning(s))
+    if (!made) return
+    // What was built, for the passes and lanes that dress it: each cirque with its floor as the
+    // finished ground has it.
+    const half = data.size / 2, last = data.resolution - 1
+    data.alpineLandforms = {
+      cirques: made.cirques.map(c => {
+        const i = Math.min(last, Math.max(0, Math.round((c.x + half) / data.cell))), j = Math.min(last, Math.max(0, Math.round((c.z + half) / data.cell)))
+        return { x: c.x, z: c.z, radius: c.radius, floorY: data.heights[j * data.resolution + i] }
+      }),
+    }
   },
 }

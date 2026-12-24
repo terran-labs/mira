@@ -27,7 +27,8 @@ const looks = opt('looks', 'b,a,c,today').split(',')
 const port = Number(opt('port', '5233'))
 const hour = Number(opt('hour', '10.5'))
 const VIEW = { desktop: { width: 1280, height: 720, level: 4 }, phone: { width: 915, height: 412, level: 2 } }
-const PHONE_UA = 'Mozilla/5.0 (Linux; Android 16; SM-F981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+// A narrow window is not a phone: src/core/device.ts classes a page as a phone by its user agent alone.
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const givenUrl = opt('url', '')
 /** The looks, as world settings over a fresh Alpine world. */
 const LOOKS = {
@@ -140,6 +141,10 @@ try {
         ms: Math.round(d.timings.alpineGlaciated ?? d.timings.alpineGeomorph ?? 0), top: +d.layout.summitHeight.toFixed(1), backend: window.mira.game.backend,
       }
     })
+    // A phone take that is not on the phone's quality profile is a desktop frame at phone size: refuse it.
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (size === 'phone' && profile !== 'mobile') throw new Error(`phone take resolved the '${profile}' quality profile, not 'mobile'`)
+    world.profile = profile
     await page.evaluate(helpers)
     await page.evaluate(({ level, hour }) => {
       const { params, game } = window.mira

@@ -31,7 +31,6 @@
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
 import { pperlin, smoothstep, subSeed } from '../noise'
-import { glaciate } from './glaciate'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
 export interface GeomorphGrid {
@@ -148,27 +147,14 @@ export const GEOMORPH = {
    * cover passes massLevel. */
   massClose: 32,
   massLevel: 0.5,
-  /** How far ridges are rounded before the ice comes (0 none): the old rolling upland that cirques
-   * then bite into, leaving gentle shoulders and high ground between sharp headwalls. */
-  upland: 0,
-  /** Equilibrium line as a share of the summit: snow gathers above it, ice melts below. */
-  iceLine: 0.42,
-  /** Ice thickness (m) of a glacier fed by iceCatchment m^2, and bed wear (m) per step under it. */
-  iceThickness: 46,
-  iceCatchment: 90000,
-  iceWear: 2.2,
-  /** Steps per ice age (two are run: a thick early one, then valley ice inside its trough). */
-  iceSteps: 10,
-  /** Melt below the line as a multiple of snowfall above it, cells the ice floods sideways, and bed polish. */
-  iceMelt: 1.6,
-  iceReach: 5,
-  icePolish: 0.6,
 } as const
 
 /**
- * The glaciated range's tuning (#1009), over GEOMORPH. Broad uplift on a wider base, lower summits,
- * loose rock at 35 degrees and the hardest beds near 58, folded strata, light crest sharpening and
- * shallow gullies: relief at long wavelength, where the #807 values packed it into needles.
+ * The glaciated range's tuning (#1009), over GEOMORPH. The range is drawn, not eroded into being:
+ * a broad alp by distance in from the valley floor, rock peaks on it where the crag world's summits
+ * cluster, cirques and bedded benches cut into the rock. Only the 8 m stream and scree steps then
+ * run, to gully and settle it. The 32 m and 16 m stream stages are off: measured, each one cut the
+ * ground a Buggy can stand on and gave every slope the same angle.
  */
 export const GLACIATED = {
   glaciate: 1,
@@ -179,7 +165,6 @@ export const GLACIATED = {
   massLevel: 0.3,
   peakSteep: 0.7,
   lowWear: 0.25,
-  upland: 0.35,
   upliftRadius: 96,
   footprintReach: 56,
   upliftShare: 0.15,
@@ -206,6 +191,20 @@ export const GLACIATED = {
   sharpen: 0.5,
   gullyDepth: 0.06,
 } as const
+
+/**
+ * Where a point stands in the rock's bedding, 0 to 1 up through one bed: the hard band that stands
+ * as a cliff is 0.55 to 0.97, and in the glaciated range (mode 2) a bench's tread lies on top of it,
+ * from 0 to benchTread. The same phase talus() and the bench cut read, for anything that dresses or
+ * builds on the beds (shelves, ledges, goat paths). x and z in world metres, y the ground's height.
+ */
+export function bedPhase(seed: number, size: number, x: number, z: number, y: number, mode: 1 | 2): number {
+  const bandHeight = mode === 2 ? GLACIATED.bandHeight : GEOMORPH.bandHeight
+  const warp = mode === 2 ? GLACIATED.strataWarp : GEOMORPH.strataWarp
+  const cells = mode === 2 ? GLACIATED.strataCells : GEOMORPH.strataCells
+  const band = y / bandHeight + warp * pperlin((x + size / 2) / size * cells, (z + size / 2) / size * cells, subSeed(seed, 8071), cells, cells)
+  return band - Math.floor(band)
+}
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
 
@@ -1405,14 +1404,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     floors.push(downsample(floors[l - 1], fineN >> (l - 1)))
     targets.push(downsample(targets[l - 1], fineN >> (l - 1)))
   }
-  const topNewAt = (h: Float64Array, f: Float64Array) => {
-    let top = 0
-    for (let k = 0; k < h.length; k++) if (h[k] - f[k] > top) top = h[k] - f[k]
-    return top
-  }
   let relief: Float64Array | null = null
   let fH: Float64Array = source
-  let iceCover: Float64Array | null = null, iceN = 0
   for (let level = 0; T.streamPower && level < levels.length; level++) {
     const { factor, steps } = levels[level]
     // The glaciated range is shaped by its profile: a level it asks no steps of is not run, so the
@@ -1450,50 +1443,6 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       for (let k = 0; k < wearScale.length; k++) wearScale[k] = T.lowWear + (1 - T.lowWear) * smoothstep(0.4 * T.summit, 0.8 * T.summit, lTarget[k])
     }
     evolve(h, lFloor, uplift, repose, fixed, n, c, steps, T, relSnow(lFloor), seed + level, wearScale)
-    if (T.glaciate && factor === 2) {
-      // The ice ages, on the 16 m lattice: rivers have cut the valleys, ice now widens them.
-      if (T.upland > 0) {
-        // First the long quiet before the ice: crests weather down into a rolling upland. Only
-        // ground above its surroundings is lowered, so the valleys keep their lines.
-        const soft = blur(h, n, 2, 2)
-        for (let k = 0; k < h.length; k++) if (!fixed[k] && soft[k] < h[k]) h[k] += T.upland * (soft[k] - h[k])
-      }
-      const hard = new Float64Array(n * n)
-      for (let k = 0; k < hard.length; k++) hard[k] = fixed[k] ? 0 : clamp((repose[k] / c - T.screeTalus) / talusSpan, 0, 1)
-      let lo = Infinity
-      for (let k = 0; k < lFloor.length; k++) if (lFloor[k] < lo) lo = lFloor[k]
-      const line = lo + T.iceLine * topTarget
-      const before = timings ? Float64Array.from(h) : null
-      const ice = glaciate(h, lFloor, fixed, hard, n, c, {
-        stages: [
-          { ela: line - 0.12 * topTarget, thickness: 1.6 * T.iceThickness, wear: T.iceWear, iterations: T.iceSteps },
-          { ela: line, thickness: T.iceThickness, wear: 0.8 * T.iceWear, iterations: T.iceSteps },
-        ],
-        balanceSpan: 0.3 * topTarget, melt: T.iceMelt, fluxRef: T.iceCatchment,
-        lateralSlope: 0.04, lateralReach: T.iceReach, hardResist: 0.5,
-        screeTan: T.screeTalus, cliffTan: T.cliffTalus, polish: T.icePolish,
-      })
-      iceCover = ice.cover
-      iceN = n
-      if (timings && before) {
-        // Reported beside the timings (tools/alpine-landform-stats.ts): how much ground the ice
-        // covered and how far it wore it. Numbers for tuning, not times.
-        let active = 0, iced = 0, worn = 0, deepest = 0
-        for (let k = 0; k < h.length; k++) {
-          if (fixed[k]) continue
-          active++
-          if (ice.cover[k] > 2) iced++
-          const d = before[k] - h[k]
-          if (d > 0) worn += d
-          if (d > deepest) deepest = d
-        }
-        timings['ice.coverPct'] = 100 * iced / (active || 1)
-        timings['ice.meanWearM'] = worn / (active || 1)
-        timings['ice.deepestWearM'] = deepest
-        timings['ice.lineM'] = line
-        timings['ice.reliefBeforeM'] = topNewAt(h, lFloor)
-      }
-    }
     relief = new Float64Array(n * n)
     for (let k = 0; k < h.length; k++) relief[k] = h[k] - lFloor[k]
     fH = h
@@ -1530,7 +1479,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const v = r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r)
     newRelief[k] = v > 0 ? v : 0
   }
-  // The glaciated range grows its own scree from the ice model's rockfall, so it takes no painted apron.
+  // The glaciated range's alps are its footslopes: it takes no painted apron.
   const apron = T.glaciate ? new Float64Array(fineCount) : apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
   for (let k = 0; k < fineCount; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
   lap('apron')
@@ -1687,5 +1636,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
   lap('compose')
-  return { fineN, floor, relief: newRelief, iceCover, iceN }
+  return {
+    fineN, floor, relief: newRelief,
+    /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */
+    cirques: cirques.map(c => ({ x: c.i * fineCell - size / 2, z: c.j * fineCell - size / 2, radius: c.radius })),
+  }
 }

@@ -43,7 +43,7 @@ import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
-import { alpineGlaciatedPass, glaciatedRange, hornHeightFor } from './alpineGeo/landformPass'
+import { alpineGlaciatedPass, glaciatedRange, hornHeightFor, type AlpineLandforms } from './alpineGeo/landformPass'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -350,6 +350,8 @@ export interface TerrainData {
   waterBodies?: WaterBody[]
   /** A landlocked world's lakes and tarns (inlandLakes.ts), also among its pools. */
   inlandLakes?: InlandLake[]
+  /** The glaciated Alpine range's cirques (alpineGeo/landformPass.ts, #1009). Absent on every other world. */
+  alpineLandforms?: AlpineLandforms
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
