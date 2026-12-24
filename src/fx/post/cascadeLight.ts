@@ -8,15 +8,18 @@
  *
  * So shade found in a map is checked. The map's depth says how far off the thing casting it stands.
  * The place on the flat world whose flat line meets, at that distance, what the drawn line from here
- * meets there is looked up instead (`drawnPlace`). If that is lit, so is the mist. If it is shaded by
- * something at the same distance, the shade is real. If the looks run out while each still finds
- * another thing at another distance, none was shown to stand on the drawn line, and the mist is lit:
- * in open air under a far summit that is what happens, and the scraps of false shade there each
- * counted as a beam's edge (froxelSun.ts `keptGlow`) and drew white patches. The check only runs
+ * meets there is looked up instead (`drawnPlace`). If that is lit, so is the mist. The check only runs
  * where a map says shade, only takes shade away, and fades out over the last metres above the land,
  * where mist lies in the shadow the ground wears.
  *
- * WebGL 2 cannot read the depth of a map it compares against, so there the map's answer stands.
+ * The looks can run out while each still finds another thing at another distance. A map keeps only the
+ * surface nearest the sun, so that happens behind real rocks at dusk as well as in open air under a
+ * far summit. Such mist is drawn in shade, which keeps the dusk's shafts sharp. But only shade two
+ * looks agree on counts as the edge of a beam (froxelSun.ts `keptGlow`): the unproven scraps in open
+ * air each lifted a whole sight line to full glow and drew white patches beside the summit.
+ *
+ * WebGL 2 cannot read the depth of a map it compares against, so there the map's answer stands, and
+ * none of its shade is proven.
  */
 import type { Matrix4, Vector4 } from 'three/webgpu'
 import { Break, If, Loop, acos, clamp, cos, dot, float, floor, inverseSqrt, ivec2, max, mix, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
@@ -31,7 +34,7 @@ const EDGE = 0.01
 const LOOKS = 3
 /** Something nearer than this along the light, metres, casts the same shadow drawn or flat. */
 const NEAR = 8
-/** Two looks this close together, metres, met the same thing: the shade is real. */
+/** Two looks this close together, metres, met the same thing: the shade is proven. */
 const SAME = 6
 
 export interface CascadeSlot {
@@ -64,20 +67,20 @@ export function drawnPlace(p: P3, light: P3, far: number, cam: { x: number; z: n
   return { x: cam.x + qx * arc - light.x * far, y: length - R - light.y * far, z: cam.z + qz * arc - light.z * far }
 }
 /**
- * `cascadeLight`'s looks, for one place: `far` is the metres from a place to what a map says shades
- * it, or null where the map says lit.
+ * `cascadeLight`'s looks, for one place: whether its mist is drawn in shade, and whether that shade is
+ * proven. `far` is the metres from a place to what a map says shades it, or null where it says lit.
  */
-export function holdsShade(p: P3, light: P3, far: (at: P3) => number | null, cam: { x: number; z: number }, R: number): boolean {
+export function looksAt(p: P3, light: P3, far: (at: P3) => number | null, cam: { x: number; z: number }, R: number): { shaded: boolean; proven: boolean } {
   let at = p
   for (let i = 0; i < LOOKS; i++) {
     const t = far(at)
-    if (t === null) return false
-    if (t < NEAR) return true
+    if (t === null) return { shaded: false, proven: false }
+    if (t < NEAR) return { shaded: true, proven: true }
     const next = drawnPlace(p, light, t, cam, R)
-    if (Math.hypot(next.x - at.x, next.y - at.y, next.z - at.z) < SAME) return true
+    if (Math.hypot(next.x - at.x, next.y - at.y, next.z - at.z) < SAME) return { shaded: true, proven: true }
     at = next
   }
-  return false
+  return { shaded: true, proven: false }
 }
 const drawnPlaceNode = (p: N, light: N, far: N): N => {
   const R = curveRadiusNode as N, cam = (curveStateNode as N).xy
@@ -92,8 +95,9 @@ const drawnPlaceNode = (p: N, light: N, far: N): N => {
 }
 
 /**
- * Share of the direct light the shadow maps let through to a place of the flat world. `count` is how
- * many slots are live, `land` the ground's height under the place, if known.
+ * Share of the direct light the shadow maps let through to a place of the flat world: x to light the
+ * mist by, y the same with unproven shade left out, for what counts as a beam's edge. `count` is how
+ * many slots are live, `land` how much of the check applies there (`overLand`), if the land is known.
  */
 export function cascadeLight(
   world: N, slots: readonly CascadeSlot[], count: N,
@@ -135,9 +139,8 @@ export function cascadeLight(
       looked.addAssign(1)
     }
   })
-  // The looks ran out with nothing shown to stand on the drawn line (`holdsShade`).
-  if (webgpu) lit.assign(max(lit, step(LOOKS - 0.5, looked)))
-  return lit
+  // `looked` reaches LOOKS only where they ran out (`looksAt`).
+  return vec2(lit, webgpu ? max(lit, step(LOOKS - 0.5, looked)) : 1)
 }
 
 /** How much of the check applies `above` metres over the land: none on it, all of it past `clear` and a half. */

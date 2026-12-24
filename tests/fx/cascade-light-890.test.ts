@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Matrix4, OrthographicCamera, Vector3, Vector4, WebGPUCoordinateSystem } from 'three/webgpu'
-import { cascadeAxis, drawnPlace, holdsShade } from '../../src/fx/post/cascadeLight'
+import { cascadeAxis, drawnPlace, looksAt } from '../../src/fx/post/cascadeLight'
 import { curveRadius } from '../../src/world/curve'
 
 const R = curveRadius(2048, 0.75), CAM = { x: 470, z: -280 }
@@ -40,14 +40,15 @@ describe('sun shadow maps in drawn mist (#890)', () => {
     expect(Math.hypot(near.x - CAM.x - 5, near.y - 70, near.z - CAM.z)).toBeLessThan(1)
   })
 
-  it('counts shade only where the looks agree on what casts it', () => {
+  it('calls shade proven only where the looks agree on what casts it', () => {
     const sun = light(34, 0), mist = new Vector3(CAM.x + 200, 110, CAM.z)
     // What the real maps held over the summit: a caster at another distance at every look.
     const seen = [239, 355, 443]
-    expect(holdsShade(mist, sun, () => seen.shift() ?? 500, CAM, R)).toBe(false)
-    expect(holdsShade(mist, sun, () => 120, CAM, R)).toBe(true) // the same thing, wherever it looks
-    expect(holdsShade(mist, sun, () => 4, CAM, R)).toBe(true) // a rock beside it
-    expect(holdsShade(mist, sun, () => null, CAM, R)).toBe(false)
+    expect(looksAt(mist, sun, () => seen.shift() ?? 500, CAM, R)).toEqual({ shaded: true, proven: false })
+    const far = [239, null] // lit where the drawn line really passes
+    expect(looksAt(mist, sun, () => far.shift() ?? null, CAM, R)).toEqual({ shaded: false, proven: false })
+    expect(looksAt(mist, sun, () => 120, CAM, R)).toEqual({ shaded: true, proven: true }) // the same thing, wherever it looks
+    expect(looksAt(mist, sun, () => 4, CAM, R)).toEqual({ shaded: true, proven: true }) // a rock beside it
   })
 
   it('reads the distance to what casts a shadow from the map, in both depth directions', () => {

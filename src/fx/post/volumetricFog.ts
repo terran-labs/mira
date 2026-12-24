@@ -558,7 +558,8 @@ export function volumetricFog(
             })
           })
         })
-        const lit = float(1).toVar()
+        // `proven`: the light with only the shade that counts as a beam's edge (cascadeLight.ts).
+        const lit = float(1).toVar(), proven = float(1).toVar()
         If(hasShadow, () => {
           if (shade) {
             // The shadow's top now, between the last two sweeps: the shafts move with the ground's shadow (terrainShade.ts).
@@ -580,11 +581,14 @@ export function volumetricFog(
             })
           }
           // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
+          proven.assign(lit)
           If(lit.greaterThan(0.001), () => {
-            lit.mulAssign(cascadeLight(world, cascadeSlots, count, {
+            const through = cascadeLight(world, cascadeSlots, count, {
               reversedDepth: inputs.reversedDepth, webgpu: isWebGPU, hasCompare,
               land: air ? () => overLand(world.y.sub(air.land(world)), MIST_GROUND) : undefined,
-            }))
+            }).toVar()
+            lit.mulAssign(through.x)
+            proven.mulAssign(through.y)
           })
         })
         const alpha = float(0).toVar()
@@ -636,7 +640,7 @@ export function volumetricFog(
         })
         const glowing = alpha.mul(shafts).add(hazeGlow).mul(transmission).toVar()
         glowLit.addAssign(glowing.mul(lit))
-        glowAll.addAssign(glowing)
+        glowAll.addAssign(glowing.mul(lit.add(proven.oneMinus())))
         // Only what is in shadow counts toward the dark ray and the trough.
         If(lit.lessThan(0.999), () => {
           const outside = float(1).toVar()
