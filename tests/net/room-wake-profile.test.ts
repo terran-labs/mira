@@ -14,6 +14,7 @@ import { Room, type Peer } from '../../server/room'
 import { RoomDO } from '../../server/worker'
 import { encodeState, PROTOCOL_VERSION, type PlayerInfo } from '../../shared/protocol'
 import { emptyInputLike } from './helpers'
+import { knownPlayers } from './known-players'
 
 const hello = (name: string, extra: object = {}) =>
   JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: { 'game.rejoin': true }, kind: 'buggy', ...extra })
@@ -76,8 +77,8 @@ describe('a room woken from sleep with sockets open', () => {
     const woken = makeObject([a, b], store)
     await settle()
     woken.webSocketMessage(b as never, hello('B'))
-    const players = b.last('welcome')!.players as PlayerInfo[]
-    const seen = players.find((p) => p.name === 'A')
+    // A welcome too large for one message is followed by the others as profiles: read both.
+    const seen = knownPlayers(b.sent as never).find((p) => p.name === 'A')
     expect(seen).toMatchObject({ kind: 'jet', colors: ['#112233', '#445566'] })
   })
 
