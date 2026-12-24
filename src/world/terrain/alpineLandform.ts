@@ -101,7 +101,7 @@ export function alpineReservedSites(data: TerrainData): { discs: Disc[]; rivers:
   return { discs, rivers }
 }
 
-function reservedLand(data: TerrainData, launch: Point, reach: number) {
+export function reservedLand(data: TerrainData, launch: Point, reach: number) {
   const discs: Disc[] = [], channels: Channel[] = []
   // Use the nearest image of each site, even if the edit footprint is clipped
   // at the edge to preserve the seam's original samples.

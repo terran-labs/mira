@@ -31,6 +31,7 @@
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
 import { pperlin, smoothstep, subSeed } from '../noise'
+import { troughLedges } from './wallRelief'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
 export interface GeomorphGrid {
@@ -116,18 +117,72 @@ export const GEOMORPH = {
    * as a share of the summit zone's. */
   peakSteep: 0,
   lowWear: 1,
+  /**
+   * The angle of repose (tangent) the rock of a glaciated peak's face holds, hard bed or not. 0: a
+   * face is loose rock like any other slope and settles to scree, which is what turned every
+   * headwall under half the summit height into a smooth 20 to 35 degree bank of grass.
+   */
+  faceTalus: 0,
   /** The glaciated range's profile in from the valley floor to the crest. The alp is the outer
-   * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres; the peak stands
-   * on it, its height rising as the peakPower of the way up it. Where the alp is stepped, not an
-   * even ramp, a footslope and a bank take these shares of its width and of its height. */
+   * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres. Where the alp is
+   * stepped, not an even ramp, a footslope and a bank take these shares of its width and of its height. */
   alpShare: 0.56,
   alpGrade: 0.17,
   alpMax: 48,
-  peakPower: 1.5,
-  /** The share of the crag field's summit height at which a peak's rock begins. */
-  peakFoot: 0.3,
-  /** How far a peak's rock falls away between its ridge lines (0 a dome, 1 to nothing). */
+  /**
+   * The rock of a peak is a roof over the massif's core: it rises from the alp's inner edge with
+   * the distance in, so its crest is the massif's own middle line, an arete along a long massif and
+   * a horn on a round one. wallGrade is the steepest mean grade (tangent) a face may take, which
+   * holds a narrow massif to a low peak. headwallShare of the way up the face is the headwall, taking
+   * headwallLift of the height; the upper face above it is gentler.
+   */
+  wallGrade: 1.3,
+  headwallShare: 0.35,
+  headwallLift: 0.5,
+  /** How deep the couloirs between a face's ribs are cut, as a share of the face (0 a plain roof). */
   arete: 0,
+  /**
+   * The trough wall (m, 0 none): a glacier leaves a valley with a flat floor and rock walls, and the
+   * alp is the shoulder on top of them. Without it the range was a grass ramp from the floor to
+   * rock half a massif away, and from the valley the convex shoulder hid every face: the player
+   * stood on the pad and saw trees. The wall stands troughGrade steep (tangent) on the share of
+   * the range's edge that is not a gap (troughGaps, 0 walled all round to 1 none), and the gaps
+   * between are the ramps a Buggy climbs to the shelf.
+   */
+  trough: 0,
+  troughGrade: 1.6,
+  /** Maximum tread width in metres at unit grade, zero for no bedding. */
+  troughLedge: 0,
+  /** Mean elevation of the dipping bed in world metres, independent of the local wall height. */
+  troughBed: 29,
+  /** Vertical separation of successive resistant beds in metres. */
+  troughPitch: 15,
+  /** Peak to trough displacement in plan, metres from bay to buttress. */
+  troughSpur: 0,
+  /** Lab only. Print changed cell counts globally and within 64 m of the probe in x and z. */
+  troughReport: 0,
+  troughProbeX: 0,
+  troughProbeZ: 0,
+  troughGaps: 0.4,
+  /** How much further in the grass runs at a gap, as a share of the massif's width. */
+  gapReach: 0,
+  /** Narrow ramps through the wall in place of broad gaps (0 broad gaps): half the width of the
+   * band of the gap noise about zero that is left unwalled. */
+  troughRamp: 0,
+  /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
+  troughOver: 0,
+  /**
+   * The glaciated range's rock keeps this share of the crag world's own relief: the crag field less
+   * its blur over cragRadius metres, added on the rock roof. The drawn profile
+   * alone is a tent, and from the pad a tent reads as a dome; the crags' towers and notches are
+   * what made the old skyline a mountain's. 0 leaves the profile as drawn.
+   */
+  crag: 0,
+  cragRadius: 48,
+  /** How far up a peak (0 its foot, 1 the summit height) the crag relief starts; it is full a quarter higher. Low on the rock it roughens the shelves a Buggy drives. */
+  cragFrom: 0,
+  /** How quickly a ramp's side becomes wall, in the gap noise's own units. */
+  troughEdge: 0.06,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -161,9 +216,16 @@ export const GLACIATED = {
   summit: 170,
   massive: 0.55,
   footEase: 0.5,
-  massClose: 160,
+  // 220, not 160: at 160 seed 894493's range near the pad was split into humps too narrow to carry
+  // a face (rock in sight on 10 of 72 bearings from its pad, 8.8 percent reached; at 220, 31 and 22).
+  massClose: 220,
+  // The peaks keep the crag world's towers from a third of the way up: lower, measured, it took
+  // four points off the ground a Buggy stands on; from the pad the far range reads as peaks, not domes.
+  crag: 1,
+  cragFrom: 0.3,
   massLevel: 0.3,
   peakSteep: 0.7,
+  faceTalus: 1.3,
   lowWear: 0.25,
   upliftRadius: 96,
   footprintReach: 56,
@@ -179,11 +241,22 @@ export const GLACIATED = {
   cirque: 0.6,
   bench: 1,
   alpShare: 0.5,
-  peakPower: 1.2,
-  peakFoot: 0.22,
-  arete: 0.4,
+  // A shelf a Buggy climbs to at 14 degrees, up to 70 m over the valley, with faces above it that
+  // may stand steeper than 50 degrees in the mean; and a wall on most of the range's edge. Measured
+  // from the arrival pad of seed 349433 against rock in sight over the trees and ground reached.
+  alpGrade: 0.25,
+  alpMax: 70,
+  wallGrade: 1.8,
+  // Walled nearly all round, with a ramp through it every couple of hundred metres: measured on
+  // seed 349433, 43 of 72 bearings from the pad show rock over the trees (today's crags: 56) and
+  // 18.8 percent of the ground over 15 m is reached. Broad gaps reached more and showed far less.
+  troughRamp: 0.12,
+  arete: 0.3,
+  trough: 70,
+  troughLedge: 8,
+  troughSpur: 26,
   screeTalus: 0.7,
-  cliffTalus: 1.6,
+  cliffTalus: 2.2,
   bandHeight: 52,
   strataWarp: 1.4,
   strataCells: 3,
@@ -1095,6 +1168,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   if (!(topBroad > 1)) return null
   const gain = T.glaciate ? T.summit / topBroad : 0.82 * topSource / topBroad
   const target = new Float64Array(fineCount)
+  /** The glaciated range only: 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
+  const zoneT = new Float32Array(T.glaciate ? fineCount : 0)
+  const ledges = T.glaciate && T.troughGrade > 0 && (T.troughLedge > 0 || T.troughSpur > 0 || T.troughReport)
+    ? troughLedges(fineN, cell, subSeed(options.seed, 10091), T)
+    : null
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
@@ -1102,6 +1180,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const inside = new Float64Array(fineCount)
   for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
+  const cragMid = T.glaciate && T.crag > 0 ? blur(excess, fineN, Math.max(1, Math.round(T.cragRadius / fineCell)), 2) : null
   if (T.glaciate) {
     // The #807 uplift rises to full height across the crag mask's edge, a few tens of metres, so a
     // range is born as a wall whatever erodes it afterwards (measured: 31 to 35 degrees at every
@@ -1194,34 +1273,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     }
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
-    /** 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
-    const zoneT = new Float32Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
-    // The crag field's height where the range's tallest summit stands, read outside the horn's disc
-    // (the horn is three times any other crag and would leave the range with no peaks at all).
-    let peakRef = 0
-    for (let j = 0; j < fineN; j++) {
-      const z = j * fineCell - size / 2
-      for (let i = 0; i < fineN; i++) {
-        const v = broad[j * fineN + i]
-        if (!(v > peakRef)) continue
-        const x = i * fineCell - size / 2
-        let kept = false
-        for (const o of options.keep ?? []) {
-          let dx = x - o.x, dz = z - o.z
-          dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
-          if (dx * dx + dz * dz < (o.radius + 120) * (o.radius + 120)) { kept = true; break }
-        }
-        if (!kept) peakRef = v
-      }
-    }
-    const invPeakRef = peakRef > 1 ? 1 / peakRef : 0
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
         const k = j * fineN + i
         const d = dist[k] >= FAR ? 0 : dist[k]
-        const wHere = width[k] > d ? width[k] : d
+        // The massif's width here: the smoothed crest distance, but never less than this cell's own
+        // crest, or every cell near a top would read as the top and the peak would be a table.
+        const wHere = width[k] > crest[k] ? width[k] : crest[k]
         if (!(d > 0) || !(wHere > 1)) { target[k] = 0; continue }
         const xN = (i * fineCell) / size
         const spur = 1 + T.spur * pperlin(xN * 14, zN * 14, pSeed + 5, 14, 14)
@@ -1234,7 +1294,19 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // The alp. A massif this world has room for is a few hundred metres from edge to crest, and
         // 12 degrees over 250 m is 53 m: a shoulder higher than its width allows can only be ringed
         // by a wall. So the alp's height is what its own width lets a Buggy climb.
-        let t3 = T.alpShare * (1 + 0.3 * wide)
+        // Where the range's edge is walled and where it is a gap. In a gap the grass runs far up
+        // into the massif, a side valley's ramp between the rock on either hand: that is the way a
+        // Buggy gets onto the shelves, and with the rock this far out there is no other.
+        let walled = 0
+        if (T.trough > 0) {
+          const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
+          // Either broad gaps (a share of the edge is unwalled), or narrow ramps: the wall runs
+          // nearly all the way round and a ramp climbs through it wherever the noise crosses zero,
+          // so a massif keeps its face from the valley and a Buggy still finds a way up every
+          // couple of hundred metres.
+          walled = T.troughRamp > 0 ? smoothstep(T.troughRamp, T.troughRamp + T.troughEdge, gap < 0 ? -gap : gap) : smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+        }
+        let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
         let alp = T.alpGrade * t3 * wHere
         if (alp > T.alpMax) alp = T.alpMax
@@ -1247,31 +1319,87 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const ramp = smoothstep(-0.25, 0.2, tall)
         let y = alp * (stepped + (along - stepped) * ramp)
         if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
-        // The peaks stand where the crag world's own summits cluster: its crag field, blurred, is a
-        // few ridges and tops to each massif, where the distance in from the valley would give one
-        // cone at the middle. Rock begins where that field passes peakFoot of its height and rises
-        // as the peakPower of the rest; it keeps off the outer alp, which stays open ground.
-        const crag = broad[k] * invPeakRef
-        let q = (crag - T.peakFoot) / (1 - T.peakFoot)
-        q = q < 0 ? 0 : q > 1 ? 1 : q
-        q *= smoothstep(0.35 * t3, 0.9 * t3, t)
-        // The blurred crag field alone is a dome. Ridge lines across it make it a peak: the rock
-        // stands full height along them and falls away between, so tops are crests and horns with
-        // faces between them, which the cirques then bite into.
-        if (q > 0 && T.arete > 0) {
-          const fold = pperlin(xN * 18, zN * 18, pSeed + 7, 18, 18) + 0.5 * pperlin(xN * 37, zN * 37, pSeed + 8, 37, 37)
-          const off = fold < 0 ? -fold : fold
-          q *= 1 - T.arete * (off > 0.55 ? 1 : off / 0.55)
+        // The trough wall: from a scree foot a little way in, up to the shelf in one face. Its
+        // height and where it starts vary along the range, so it is buttresses and bays and not an
+        // offset of the valley's edge, and where the gaps are the plain ramp above stands.
+        let wallRock = 0
+        if (T.trough > 0) {
+          if (walled > 0) {
+            const bay = pperlin(xN * 19, zN * 19, pSeed + 13, 19, 19)
+            // Buttresses 50 m or so apart stand forward and taller than the bays between them, so
+            // the lip is a broken skyline and the face is not one ruled plane.
+            const rib = pperlin(xN * 41, zN * 41, pSeed + 14, 41, 41)
+            // The wall stands to the height of the alp's own inner edge and no higher, so its top
+            // is the same shelf a gap's ramp arrives at: drive up a gap, turn along the range, and
+            // you are on the lip of the wall. (Taller than that, measured: a wall nothing climbs,
+            // and a lip corrugated by its own buttresses, 0.3 percent of the high ground reached.)
+            let high = T.trough * (0.8 + 0.4 * tall)
+            if (high > alp + T.troughOver) high = alp + T.troughOver
+            // A massif too narrow to carry a wall has none: under about 20 m it was a grey band
+            // painted round a grass hump, rock showing with no relief under it.
+            const stands = smoothstep(12, 22, high)
+            if (high < 6) high = 6
+            const foot = 16 + 16 * bay - 14 * rib
+            const up = (t * wHere - foot) * T.troughGrade / high
+            const s = up <= 0 ? 0 : up >= 1 ? 1 : up
+            const wall = high * s
+            if (wall > y) {
+              y += (wall - y) * walled * stands
+              // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
+              wallRock = walled * stands * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
+              if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.mark(k, i, j, high, dist)
+            }
+          }
         }
-        if (q > 0) y += (T.summit - alp) * Math.pow(q, T.peakPower)
+        // The rock. It is a roof over the core of the massif: height by the distance in past the
+        // alp's inner edge, so the crest runs along the massif's middle line and every flank is a
+        // face that stands on open alp. An earlier draw placed rock where the crag world's blurred
+        // summit field was high: that gave a few lumps on a plain of meadow, each fading out through
+        // a skirt of low rock painted on grass. Here a face starts at full grade from its first metre.
+        let q = 0
+        if (t > t3) {
+          let u = (t - t3) / (1 - t3)
+          // Ribs and the couloirs between them, deepest at the foot of the face, none at the crest.
+          if (T.arete > 0) {
+            const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
+            const off = fold < 0 ? -fold : fold
+            u *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * u)
+          }
+          // How tall this massif's peak stands: the summit height, less on some massifs than others,
+          // and never more than its core's width lets a face carry.
+          let peak = (T.summit - (y > alp ? y : alp)) * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
+          const most = T.wallGrade * (1 - t3) * wHere
+          if (peak > most) peak = most
+          const a = T.headwallShare, b = T.headwallLift
+          const rise = u < a ? b * u / a : b + (1 - b) * (u - a) / (1 - a)
+          y += peak * rise
+          q = peak * rise / (T.summit - alp)
+          // A cirque can be cut at the foot of the rock.
+          if (u > 0.02 && u < 0.14) headSite[k] = 1
+        }
+        if (cragMid) {
+          // On the roof only. On the trough wall it dug the face away (pictured: the wall in front
+          // of the pad fell to a grass bank with grey painted on it). A notch takes half what a
+          // tower adds, and no tower passes the summit height, or the pass's closing rescale
+          // shrinks the whole range to fit one spike.
+          const w = smoothstep(T.cragFrom, T.cragFrom + 0.25, q)
+          if (w > 0) {
+            let d = T.crag * (excess[k] - cragMid[k]) * w
+            if (d < 0) d *= 0.5
+            if (y + d > T.summit) d = y < T.summit ? T.summit - y : 0
+            y += d < -0.3 * y ? -0.3 * y : d
+          }
+        }
         target[k] = y
-        // A cirque can be cut at the foot of the rock.
-        if (q > 0.04 && q < 0.16) headSite[k] = 1
-        zoneT[k] = 1 + q
+        zoneT[k] = 1 + (q > 0.2 * wallRock ? q : 0.2 * wallRock)
       }
     }
+    // Smooth the drawn profile's seams, but not the rock's relief: the higher on a peak, the less.
     const shaped = blur(target, fineN, 1, 2)
-    for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
+    for (let k = 0; k < fineCount; k++) {
+      const keep = smoothstep(1.03, 1.2, zoneT[k])
+      target[k] = shaped[k] + (target[k] - shaped[k]) * keep
+    }
     if (T.bench > 0) {
       // Benches. The rock is bedded, and the beds are folded (talus() below reads the same phase),
       // so the top of a hard bed is a surface that climbs across a face at the bed's dip. Cutting
@@ -1377,7 +1505,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const ease = 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
           // High rock is frost-shattered and bare: it stands steeper than anything below it.
           const high = T.peakSteep * smoothstep(0.5 * T.summit, 0.85 * T.summit, h[k] - base[k])
-          out[k] = ((T.screeTalus + talusSpan * beds) * ease + high) * c
+          let slope = (T.screeTalus + talusSpan * beds) * ease + high
+          // The rock of a face stands. Its lowest part does not: there the loose angle holds, so
+          // scree gathers along the foot of a wall and the meadow never meets rock on a ruled line.
+          if (T.faceTalus > 0 && n === fineN) {
+            const rock = smoothstep(1.03, 1.14, zoneT[k])
+            const face = T.faceTalus + (T.cliffTalus > T.faceTalus ? (T.cliffTalus - T.faceTalus) * beds : 0) + high
+            if (face > slope) slope += (face - slope) * rock
+          }
+          out[k] = slope * c
           continue
         }
         out[k] = (T.screeTalus + talusSpan * hard) * c
@@ -1627,15 +1763,17 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const original = heights[k]
       const fineRelief = original - sourceUp[u]
       const posRel = relU > 0 ? relU : 0
-      const carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
+      let carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
       const weight = pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
+      if (ledges) carved = ledges.shape(i, j, floorUp[u], carved, reliefUp, original, weight)
       heights[k] = Math.fround(original + (carved - original) * weight)
     }
   }
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
   lap('compose')
+  ledges?.audit?.print()
   return {
     fineN, floor, relief: newRelief,
     /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */

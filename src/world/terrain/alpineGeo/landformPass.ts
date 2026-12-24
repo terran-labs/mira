@@ -22,7 +22,24 @@ import { alpineGeomorph, GLACIATED } from './geomorph'
 export interface AlpineLandforms {
   /** Armchair hollows at the foot of the rock: a floor the Buggy can stand on, a headwall behind it. */
   cirques: { x: number; z: number; radius: number; floorY: number }[]
+  /**
+   * The height the elevation zones are measured against (elevationZones.ts zoneTop), metres. Above
+   * the real summits on purpose: forest on the lower alps, meadow on the upper, bare rock above
+   * them and snow only on the highest third of the peaks.
+   */
+  zoneTop: number
+  /** The ground as the range left it, before roads: read and dropped by the road banks pass (roadBanks.ts). */
+  ground?: Float32Array
 }
+
+/**
+ * The zones' reference height over the valley floor, as a multiple of the summit height setting.
+ * With the bands' fixed shares (ZONE_BANDS: tree limit 0.37, snow 0.42) and summits that stand about
+ * 1.1 times the setting, this puts the tree limit near 0.6 of a summit and the snow line near 0.7.
+ */
+const ZONE_REACH = 1.75
+/** The same snow line for everything that reads terrain.snowLine against the layout's summit. */
+const SNOW_SHARE = 0.42
 
 /** Clear ground round each arrival pad, metres: the same as the #807 pass. */
 const PAD_CLEAR = 60
@@ -53,9 +70,13 @@ export function glaciatedTuning(s: RangeSettings) {
   return {
     ...GLACIATED,
     summit: summitOf(s),
-    // More rock: a peak's rock begins lower on the crag field, and more of its foot is cut into cirques.
-    peakFoot: 0.36 - 0.26 * rock,
+    // More rock: the faces begin further out on the massif, and more of their foot is cut into cirques.
+    // (At half the massif's width in grass, measured from the air and from the arrival pad, the
+    // range was a green plain with a few horns stood on it. A quarter is a range with shelves.)
+    alpShare: 0.5 - 0.2 * rock,
     cirque: 0.25 + 0.65 * rock,
+    // And the valley's walls stand taller.
+    trough: 40 + 60 * rock,
   }
 }
 
@@ -73,7 +94,16 @@ export const alpineGlaciatedPass: TerrainPass = {
     // What was built, for the passes and lanes that dress it: each cirque with its floor as the
     // finished ground has it.
     const half = data.size / 2, last = data.resolution - 1
+    const pad = data.layout.spawns[0]
+    const padI = Math.min(last, Math.max(0, Math.round((pad.x + half) / data.cell))), padJ = Math.min(last, Math.max(0, Math.round((pad.z + half) / data.cell)))
+    const zoneTop = data.heights[padJ * data.resolution + padI] + summitOf(s) * ZONE_REACH
+    // The map, the boulders, cold water and the ice read the snow line as a share of the layout's
+    // summit, which on this range is the horn's setting and not the scale of the mountains: restate
+    // it so they agree with the zones. A world with no snow (2) keeps none.
+    if (s.snowLine < 2 && data.layout.summitHeight > 1) data.settings = { ...s, snowLine: Math.min(1.95, zoneTop * SNOW_SHARE / data.layout.summitHeight) }
     data.alpineLandforms = {
+      zoneTop,
+      ground: Float32Array.from(data.heights),
       cirques: made.cirques.map(c => {
         const i = Math.min(last, Math.max(0, Math.round((c.x + half) / data.cell))), j = Math.min(last, Math.max(0, Math.round((c.z + half) / data.cell)))
         return { x: c.x, z: c.z, radius: c.radius, floorY: data.heights[j * data.resolution + i] }

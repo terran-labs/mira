@@ -33,13 +33,19 @@ const givenUrl = opt('url', '')
 /** The looks, as world settings over a fresh Alpine world. */
 const LOOKS = {
   today: 'terrain.alpineGeomorph=1',
-  a: 'terrain.alpineGeomorph=2,terrain.alpineSummit=210,terrain.alpineRock=0.85',
-  b: 'terrain.alpineGeomorph=2,terrain.alpineSummit=170,terrain.alpineRock=0.5',
-  c: 'terrain.alpineGeomorph=2,terrain.alpineSummit=135,terrain.alpineRock=0.15',
+  a: 'terrain.alpineGeomorph=2,terrain.alpineSummit=230,terrain.alpineRock=0.85',
+  b: 'terrain.alpineGeomorph=2,terrain.alpineSummit=200,terrain.alpineRock=0.5',
+  c: 'terrain.alpineGeomorph=2,terrain.alpineSummit=170,terrain.alpineRock=0.15',
 }
 /** Eye, the way it looks (x, z) and its pitch, and the field of view. */
 const POSES = {
   buggy: { eye: [-624, 19, 579], dir: [0.562, -0.827], pitch: 0.1, fov: 62 },
+  // From the arrival pad of seed 349433 at a driver's eye height, four ways: what the player has of
+  // the range on arriving, trees and all. (An earlier pose stood in a pond hollow and showed none.)
+  padN: { eye: [-460.5, 0, 31.4], dir: [0, -1], pitch: 0.1, fov: 70 },
+  padE: { eye: [-460.5, 0, 31.4], dir: [1, 0], pitch: 0.1, fov: 70 },
+  padS: { eye: [-460.5, 0, 31.4], dir: [0, 1], pitch: 0.1, fov: 70 },
+  padW: { eye: [-460.5, 0, 31.4], dir: [-1, 0], pitch: 0.1, fov: 70 },
   jet: { eye: [-170, 313, -465], dir: [0.81, 0.59], pitch: -0.3, fov: 70 },
   air: { eye: [-950, 430, 950], dir: [0.63, -0.77], pitch: -0.33, fov: 70 },
 }
@@ -117,6 +123,26 @@ const helpers = () => {
   }
 }
 
+/**
+ * Hold the sky at a local solar hour for the camera's position. The sky is drawn for where the camera
+ * stands on the planet (Environment.ts: the room's hour plus the camera's longitude), so setting
+ * sun.timeOfDay alone gave night frames from a morning setting. Throws when the hour cannot be reached.
+ */
+const holdLocalHour = async (page, want) => {
+  let local = NaN
+  for (let pass = 0; pass < 6; pass++) {
+    local = await page.evaluate(async () => (await import('/src/world/sky/localHour.ts')).localSolarHour.value)
+    const off = ((want - local + 36) % 24) - 12
+    if (Math.abs(off) < 0.1) return +local.toFixed(2)
+    await page.evaluate(off => {
+      const { params } = window.mira
+      params.set('sun.timeOfDay', (((Number(params.get('sun.timeOfDay').value) + off) % 24) + 24) % 24)
+    }, off)
+    await ticks(page, 30)
+  }
+  throw new Error(`the sky's local hour is ${local}, not ${want}`)
+}
+
 const report = []
 /** The alp pose of each seed, planned in the first look captured. */
 const alps = {}
@@ -160,12 +186,15 @@ try {
     if (!(key in alps)) alps[key] = await page.evaluate(() => window.planAlp())
     for (const [name, p] of [['arrival', null], ...Object.entries(POSES), ...(alps[key] ? [['alp', alps[key]]] : [])]) {
       const pose = p ? await page.evaluate(p => window.pose(p), p) : 'chase'
-      // The camera eases to its pose, the ground refines round it and the exposure settles.
-      await ticks(page, p ? 240 : 30)
+      // The camera eases to its pose, then the sky is set for where it stands, the ground refines
+      // round it and the exposure settles.
+      await ticks(page, 30)
+      const localHour = await holdLocalHour(page, hour)
+      await ticks(page, p ? 240 : 60)
       const file = `${name}-seed${seed}-${size}-${look}.png`
       await page.screenshot({ path: `${out}/${file}` })
       const level = await page.evaluate(() => window.mira.game.quality.governor.level)
-      const row = { file, seed, size, look, level, hour, world, pose, errors: errors.splice(0) }
+      const row = { file, seed, size, look, level, hour: localHour, world, pose, errors: errors.splice(0) }
       report.push(row)
       console.log(JSON.stringify(row))
     }

@@ -174,6 +174,42 @@ for (const view of flags.filter(f => f.startsWith('--view='))) {
   await panorama(`${name}-seed${seed}-${tag}.png`, { x, y: Math.max(y, height(x, z) + 2.2), z }, dx, dz, pitch, 70)
 }
 const pad = data.layout.spawns[0]
+// What the player sees on arrival (#1009): four looks from the pad at a driver's eye height. A range
+// that only reads from the air is not one the player has.
+if (flags.includes('--pad')) {
+  console.log(`pad: ${pad.x.toFixed(1)},${pad.z.toFixed(1)} ground ${height(pad.x, pad.z).toFixed(1)}`)
+  // Rock in sight from the pad, as a number. The pad stands in trees: about 15 m tall and 60 m off,
+  // they hide whatever stands under 14 degrees. So for each of 72 bearings, walk outward, keep the
+  // skyline so far, and note the highest steep ground (over 35 degrees) that is on or near that
+  // skyline and over the trees. The share of bearings with any is what a driver sees of the range.
+  {
+    const eye = height(pad.x, pad.z) + 3, trees = Math.tan(14 * Math.PI / 180), steep = Math.tan(35 * Math.PI / 180)
+    let seen = 0
+    const byQuarter = [0, 0, 0, 0]
+    // Stature: how high the skyline stands, in degrees, per bearing. Rock in sight says a wall is
+    // there; this says whether it reads as a mountain or a bank.
+    const skies: number[] = []
+    for (let a = 0; a < 72; a++) {
+      const dx = Math.sin(a / 72 * Math.PI * 2), dz = -Math.cos(a / 72 * Math.PI * 2)
+      let sky = -Infinity, rock = -Infinity
+      for (let r = 24; r <= 900; r += 6) {
+        const x = pad.x + dx * r, z = pad.z + dz * r
+        const y = height(x, z), e = (y - eye) / r
+        const g = Math.hypot(height(x + 4, z) - height(x - 4, z), height(x, z + 4) - height(x, z - 4)) / 8
+        if (g > steep && e >= sky - 0.01 && e > rock) rock = e
+        if (e > sky) sky = e
+      }
+      if (rock > trees) { seen++; byQuarter[Math.floor(((a + 9) % 72) / 18)]++ }
+      skies.push(Math.atan(sky) * 180 / Math.PI)
+    }
+    skies.sort((p, q) => p - q)
+    console.log(`padsky: skyline degrees median ${skies[36].toFixed(1)}, upper quarter ${skies[54].toFixed(1)}, top ${skies[71].toFixed(1)}`)
+    console.log(`padrock: ${seen} of 72 bearings show rock over the trees; by quarter n ${byQuarter[0]} e ${byQuarter[1]} s ${byQuarter[2]} w ${byQuarter[3]} (of 18 each)`)
+  }
+  for (const [name, dx, dz] of [['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]] as const) {
+    await panorama(`pad-${name}-seed${seed}-${tag}.png`, { x: pad.x, y: height(pad.x, pad.z) + 3, z: pad.z }, dx, dz, 0.1, 70)
+  }
+}
 
 // Shape measurements over mountain ground (above 120 m).
 let count = 0, steep35 = 0, steep50 = 0, crestCurv = 0, crestCells = 0, sumSlope = 0
