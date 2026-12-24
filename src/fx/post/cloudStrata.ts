@@ -40,6 +40,7 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHaze
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
 import { nightClouds } from '../../world/weather/params'
 import { neutralWeatherTexture } from '../../world/weather/weatherMap'
+import { sharedTurn } from '../../world/weather/weatherStateNodes'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
@@ -686,7 +687,9 @@ export function cloudVolumeStrata(
   const noise = (point: N, period: N, invPeriod: N) => fastPeriodicNoise3(point, vec2(period), vec2(invPeriod), noiseFp32 as N)
 
   const billowed = (n: N): N => abs(n.mul(2).sub(1))
-  const evolve: N = time.mul(speed).mul(300)
+  // With weather.shared the noise turns over on the room's clock, the same for every player (#954). Look 2 alone: the
+  // room's turn wraps where the baked volumes repeat, and look 1's lattice noise does not repeat there and would jump.
+  const paged: N = time.mul(speed).mul(300), evolve: N = atlasLook ? sharedTurn(paged) : paged
   const square: N = vec2(cells, cells)
   const invSquare: N = vec2(invCells, invCells)
   const square2: N = square.mul(2), invSquare2: N = invSquare.mul(0.5)
