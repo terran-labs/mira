@@ -1,6 +1,14 @@
 import * as T from 'three/webgpu'
 import { buildOmegaWheel } from './stockMovingParts'
 
+const take = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('study1065') : null
+// Reuse the stock twin spokes' allowance. Only the metal inside the bead changes.
+const heavyProfiles = {
+  1: { count: 6, stations: 3, width: .078, sweep: .18, dish: -.024, split: false },
+  2: { count: 4, stations: 4, width: .116, sweep: 0, dish: .018, split: false },
+  3: { count: 5, stations: 2, width: .045, sweep: -.21, dish: 0, split: true },
+}
+
 /** Authored Behemoth tire and beadlock; only the shoulder lugs break the smooth tire silhouette. */
 export function buildBehemothWheel() {
   const r = 0.645,
@@ -24,7 +32,7 @@ export function buildBehemothWheel() {
           (0.6 * 180) / Math.PI,
         )
       }
-  })
+  }, take === '1' || take === '2' || take === '3' ? heavyProfiles[take] : undefined)
 }
 
 let shared: T.Group | undefined
