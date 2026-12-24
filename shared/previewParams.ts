@@ -458,7 +458,7 @@ export const massifStyle = defineParam<number>({
 })
 
 export const volcanicBasalt = defineParam<number>({
-  id: 'terrain.volcanicBasalt', label: 'Volcanic basalt columns',
+  id: 'terrain.volcanicBasalt', label: 'Volcanic basalt rubble',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 

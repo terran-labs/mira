@@ -5,7 +5,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { outdoorMinimum } from './alpineCliffs/surface'
-import { BASALT_GRADE, buildBasaltSite, MAX_SITES } from './basaltColumns'
+import { buildBasaltSite, MAX_SITES } from './basaltColumns'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { hash2, subSeed } from './noise'
@@ -43,72 +43,86 @@ function enabled(data: TerrainData) {
   return data.settings.look === LOOK_KALRAITH && (data.settings.volcanicBasalt ?? 0) > 0
 }
 
+/** Trace the face in both directions, correcting the next station back to
+ * the starting contour. Reject ridges too short to expose a whole flow. */
+function scarp(sampler: HeightSampler, x: number, z: number) {
+  const h = (u: number, v: number) => sampler.heightAt(u, v)
+  const dx = h(x - 4, z) - h(x + 4, z), dz = h(x, z - 4) - h(x, z + 4)
+  const grade = Math.hypot(dx, dz) / 8
+  if (grade < 1.19) return
+  const u = dx / (8 * grade), v = dz / (8 * grade), y = h(x, z)
+  if (y < 10 || h(x - 4 * u, z - 4 * v) - h(x + 4 * u, z + 4 * v) < 9.6) return
+  for (const side of [-1, 1]) {
+    let a = x, b = z
+    for (let j = 0; j < 4; j++) {
+      a += 4 * v * side
+      b -= 4 * u * side
+      const step = (h(a, b) - y) / grade
+      if (Math.abs(step) > 2.4) return
+      a += u * step
+      b += v * step
+      if (Math.abs(h(a, b) - y) > 1.2 || h(a - 4 * u, b - 4 * v) - h(a + 4 * u, b + 4 * v) < 8) return
+    }
+  }
+  return { u, v, y }
+}
+
 function plant(data: TerrainData, sampler: HeightSampler) {
   const sites: TerrainOutcropping[] = []
   if (!enabled(data)) return sites
   const seed = subSeed(data.seed, 884)
   const normal = { x: 0, y: 1, z: 0 }
-  for (let i = 0; i < 10000 && sites.length < MAX_SITES; i++) {
+  const h = (x: number, z: number) => sampler.heightAt(x, z)
+  // Only the debris adds collision. The cliff itself is the original terrain.
+  for (let i = 0; i < 16000 && sites.length < MAX_SITES; i++) {
     const unit = (stream: number) => hash2(i, stream, seed) / 0x100000000
-    const x = (unit(1) - 0.5) * data.size, z = (unit(2) - 0.5) * data.size
-    const y = sampler.heightAndNormalAt(x, z, normal)
-    if (y < 18 || normal.y < 0.73 || normal.y > 0.905) continue
-    // A small strike across the contour sinks the left flank. The grade,
-    // strike and aspect ratio determine the exposed length and depth.
-    const yaw = Math.atan2(normal.x, normal.z) - (0.035 + unit(8) * 0.145)
-    const sx = 2.1 + unit(3) * 1.1, sz = sx * (0.78 + unit(4) * 0.34)
-    const grade = Math.hypot(normal.x, normal.z) / normal.y
-    const sy = grade * sz / BASALT_GRADE
-    const radius = 12 * Math.max(sx, sz)
-    if (!clearSite(data, x, z, radius, sites)) continue
-    // Match the slope with the vertical scale. Reject hung drums and exposed
-    // skirts on concave ground instead of levelling the player's terrain.
-    const c = Math.cos(yaw), s = Math.sin(yaw)
-    const ground = (u: number, v: number) => sampler.heightAt(x + c * u * sx + s * v * sz,
-      z - s * u * sx + c * v * sz)
-    // Keep the placement probes stable as the talus itself varies by site.
-    const strike = unit(5) < 0.28 ? unit(6) * 0.071 : 0
-    const root = y - 0.22 * sy
-    if ([{ x: -3.1, z: 3.19 }, { x: -1.98, z: 3.98 }].some(d => {
-      const centre = root - d.z * grade * sz + d.x * sx * Math.sin(strike) + 0.12 * sy
-      const exposed = centre - ground(d.x, d.z)
-      return exposed > 0.26 * sy || exposed < -0.52 * sy
-    })) continue
-    let footMinY = y, footMaxY = y
-    for (const u of [-10.8, -7.2, -3.6, 0, 3.6, 7.2, 10.8]) {
-      for (const v of [-4.5, -1.5, 1.5, 4.9]) {
-        const bed = ground(u, v)
-        footMinY = Math.min(footMinY, bed)
-        footMaxY = Math.max(footMaxY, bed)
+    const a = (unit(1) - 0.5) * data.size, b = (unit(2) - 0.5) * data.size
+    const face = scarp(sampler, a, b)
+    if (!face) continue
+    const { u, v } = face
+    for (let d = 6; d <= 38; d += 2) {
+      const x = a + u * d, z = b + v * d
+      const y = sampler.heightAndNormalAt(x, z, normal)
+      if (y < 3) break
+      if (face.y - y < 6) continue
+      if (normal.y < 0.9) continue
+      if (h(x - 5 * u, z - 5 * v) - y < 2.3) break
+      const radius = 13
+      if (!clearSite(data, x, z, radius, sites)) break
+      let footMinY = y, footMaxY = y
+      for (let along = -10; along <= 10; along += 2) {
+        for (let down = -4; down <= 6; down += 2) {
+          const bed = h(x + v * along + u * down, z - u * along + v * down)
+          footMinY = Math.min(footMinY, bed)
+          footMaxY = Math.max(footMaxY, bed)
+        }
       }
+      if (footMinY < 1) break
+      sites.push({ x, y, z, sx: 1, sy: 1, sz: 1, radius, yaw: Math.atan2(u, v),
+        pitch: 0, roll: 0, archetype: 0, solid: true, footMinY, footMaxY,
+        skirtBottomY: footMinY - 2, topY: footMaxY + 2 })
+      break
     }
-    const skirtBottomY = root - 7 * sy - Math.abs(strike) * radius
-    if (footMinY < Math.max(2, skirtBottomY + 2 * sy)) continue
-    if (ground(-9, 0) < y || ground(0, -4) < y + 1.7 * sy) continue
-    sites.push({ x, y: root, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0, archetype: 0,
-      solid: true, footMinY, footMaxY, skirtBottomY: Math.min(skirtBottomY, root - 10 * sy), topY: Math.max(footMaxY + 2, y + sy * 11) })
   }
   return sites
 }
 
 function createMaterial(mobile: boolean) {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 })
-  material.name = 'Weathered columnar basalt'
+  material.name = 'Fallen basalt drums'
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
   const joint = attribute('basaltStone', 'vec3')
   const p = shadeAt(positionWorld)
   const streaks = fastNoise3(p.mul(vec3(1.6, 0.092, 1.6))).toVar()
   const grain = fastFractalNoise3(p.mul(3.25), mobile ? 1 : 2, 2.24, 0.56).toVar()
-  const basalt = mix(color(0x060b13), color(0x1a2b3b),
+  const basalt = mix(color(0x100f11), color(paletteFor(LOOK_KALRAITH).rockDark).mul(0.34),
     grain.mul(0.22).add(streaks.mul(0.24)).add(0.48).clamp())
   const hairline = smoothstep(0.008, 0.044, streaks.add(grain.mul(0.09)).abs()).mul(0.3).add(0.7)
-  const seam = attribute('basaltSeam', 'vec2')
-  const shade = smoothstep(1.62, 1.97, seam.dot(seam)).mul(-0.52).add(1)
   const dark = smoothstep(45, 170, positionView.length()).mul(-0.5).add(1)
-  const rock = basalt.mul(joint.x).mul(hairline).mul(shade).mul(dark)
+  const rock = basalt.mul(joint.x).mul(hairline).mul(dark)
   // Match the host soil just above the cut. Keep a charcoal centre on low rubble.
-  const band = joint.z.mul(-0.39).add(0.55)
+  const band = joint.z.mul(0.68).add(0.035)
   const contact = smoothstep(0, band, joint.y.add(grain.mul(0.08))).oneMinus()
   const soil = color(paletteFor(LOOK_KALRAITH).groundDark).mul(streaks.mul(0.19).add(0.55))
   const stone = mix(rock, soil, contact.mul(0.72))
@@ -131,7 +145,7 @@ export const VOLCANIC_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'volcanic-basalt',
   buttresses: 'single',
   groupName: 'volcanic-basalt-outcroppings',
-  meshPrefix: 'basalt-colonnade',
+  meshPrefix: 'basalt-rubble',
   matches: enabled,
   plant,
   // The shared cache owns only the material. All vertices depend on the terrain.
