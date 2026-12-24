@@ -15,7 +15,7 @@ const ring = (at: number, high: number, over: number, gap = 0) => (x: number, z:
   return r < at ? 0 : r < at + over ? high * (r - at) / over : r < at + over + 12 ? high : Math.max(0, high * (1 - (r - at - over - 12) / over))
 }
 const land = (ground: WayGround['ground'], shaped: WayGround['shaped'], rest: Partial<WayGround> = {}): WayGround => ({ origin: 0, ground, shaped, ...rest })
-function look(g: WayGround, climb = climbOf('buggy'), clear = everywhere, x = 1.5, z = -2.2): Pocket | null {
+function look(g: WayGround, climb = climbOf('buggy'), clear: (x: number, z: number) => boolean = everywhere, x = 1.5, z = -2.2): Pocket | null {
   const it = lookOut(g, x, g.ground(x, z), z, climb, clear)
   for (;;) { const s = it.next(); if (s.done) return s.value }
 }
@@ -72,7 +72,7 @@ describe('who is offered a lift out', () => {
   it('nobody who can leave by a ramp, and somebody walled in by what was built', () => {
     const walls = ring(24, 40, 8)
     const ramp = { floor: (x: number, z: number, top: number) => { const y = x > 8 && x < 100 && Math.abs(z) < 5 ? Math.min(42, (x - 8) * 0.45) : -Infinity; return y <= top ? y : -Infinity } }
-    // The ramp climbs through the bank to its crest and over: the crest is 42 m up at most.
+    // A built ramp runs through a cutting in the bank and over its crest.
     expect(look(land((x, z) => (Math.abs(z) < 5 && x > 0 ? Math.min(walls(x, z), Math.max(0, (x - 8) * 0.45 - 1)) : walls(x, z)), everywhere, ramp))).toBeNull()
     const hall = (ax: number, _ay: number, az: number, bx: number, _by: number, bz: number) => (Math.hypot(ax, az) < 20) !== (Math.hypot(bx, bz) < 20)
     expect(look(land(() => 0, nowhere, { wall: hall }))).not.toBeNull()
