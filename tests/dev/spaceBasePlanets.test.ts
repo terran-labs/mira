@@ -64,7 +64,10 @@ describe('Space Bases planet visits', () => {
     // passing alone, so it has the same headroom as the suite's other world-generation tests.
   }, 60_000)
 
-  it.each(basePlanets)('finds a district with dry ground beneath the Buggy on $label', ({ biome }) => {
+  // Mars and Obsidian are off the lobby but still open from saves and links, and each has its
+  // own roof. Their roofs are held to the same lane rule as the seven lobby gardens.
+  const roofed = [...basePlanets, ...otherBaseWorlds.filter(p => p.biome === 'ares' || p.biome === 'obsidian')]
+  it.each(roofed)('finds a district with dry ground beneath the Buggy on $label', ({ biome }) => {
     const { seed, archetype } = featuredBase(biome)
     const terrain = spaceBaseBiome(biome, seed)
     const site = spaceBaseSite(terrain.data, archetype, terrain.sea)
