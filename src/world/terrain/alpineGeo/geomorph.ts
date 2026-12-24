@@ -158,6 +158,8 @@ export const GEOMORPH = {
   troughRamp: 0,
   /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
   troughOver: 0,
+  /** How quickly a ramp's side becomes wall, in the gap noise's own units. */
+  troughEdge: 0.06,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -1264,7 +1266,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           // nearly all the way round and a ramp climbs through it wherever the noise crosses zero,
           // so a massif keeps its face from the valley and a Buggy still finds a way up every
           // couple of hundred metres.
-          walled = T.troughRamp > 0 ? smoothstep(T.troughRamp, 3 * T.troughRamp, gap < 0 ? -gap : gap) : smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+          walled = T.troughRamp > 0 ? smoothstep(T.troughRamp, T.troughRamp + T.troughEdge, gap < 0 ? -gap : gap) : smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
