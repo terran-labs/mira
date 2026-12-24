@@ -17,7 +17,7 @@ import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
-  besideTurnRoom, centreline, deriveOpeningParams, floorAt, planDistance, toLocal, toWorld,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -241,12 +241,16 @@ function verifyCarveSafety(
 
   const minLakeSq = lakeClearR * lakeClearR
   const local = { s: 0, t: 0 }
-  for (let iz = iz0; iz <= iz1; iz++) {
+  // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
+  const near = planReachBoxes(c, CAVERN_REACH)
+  const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
+  for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
     const row = iz * n
-    for (let ix = ix0; ix <= ix1; ix++) {
+    for (let ix = jx0; ix <= jx1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
+      if (outsidePlanReach(near, local.s, local.t)) continue
       if (planDistance(c, local.s, local.t) >= CAVERN_REACH) continue
       if (data.roadDist[row + ix] < MIN_CARVED_ROAD_DIST) return false
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
