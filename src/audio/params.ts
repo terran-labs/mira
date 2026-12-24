@@ -75,6 +75,8 @@ export const hrtf = defineParam({ id: 'audio.hrtf', label: 'Head-related spatial
 /** The panning model `hrtf` asks for. */
 export const panningModel = (): PanningModelType => hrtf.value ? 'HRTF' : 'equalpower'
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
+/** Name the world's composition once when its music comes in (#848). */
+export const nowPlayingTitle = defineParam({ id: 'audio.nowPlaying', label: 'Show the music\'s title', group: 'Audio', scope: 'client', default: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })
 export const engineRange = defineParam({ id: 'audio.engineRange', label: 'Engine pitch range', group: 'Audio', scope: 'client', default: 95, min: 20, max: 180, step: 1 })

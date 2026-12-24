@@ -71,7 +71,7 @@ import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
+import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, nowPlayingTitle, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
@@ -691,6 +691,20 @@ export class GameAudio implements System {
   private get silenced(): boolean { return muted.value || masterVolume.value <= 0 }
   /** The music is off: after its fade the score and all its instruments are taken down. */
   private get musicSilenced(): boolean { return musicMuted.value || musicVolume.value <= 0 }
+  /**
+   * Called with a world composition's title when it becomes audible (#848): once on entering a
+   * themed world with music on, and again if the music is switched back on there. Never in the lobby.
+   */
+  onNowPlaying?: (title: string) => void
+  private announcedTitle: string | null = null
+  /** The composition the player can hear now, or null. */
+  get nowPlaying(): string | null { return this.announcedTitle }
+  private syncNowPlaying(): void {
+    const title = this.enabled && !this.silenced && !this.musicSilenced ? this.score?.worldTitle ?? null : null
+    if (title === this.announcedTitle) return
+    this.announcedTitle = title
+    if (title && nowPlayingTitle.value) this.onNowPlaying?.(title)
+  }
   /** True while the clock is stopped because sound is muted (not paused). */
   private hushed = false
   private hushTimer?: ReturnType<typeof setTimeout>
@@ -1476,6 +1490,7 @@ export class GameAudio implements System {
     heard.clearance = 0; heard.altitude = 0; heard.submerged = 0
     heard.lava = 0; heard.convoy = this.convoy; heard.relief = this.relief; heard.wind = 0; heard.air = 1
     this.score?.update(heard, now)
+    this.announcedTitle = null
   }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
@@ -1656,6 +1671,7 @@ export class GameAudio implements System {
     heard.air=transmission
     heard.biome=biome
     this.score?.update(heard,now)
+    this.syncNowPlaying()
     let submergeDepth: number
     if (this.score) {
       submergeDepth = this.score.mood.depth
