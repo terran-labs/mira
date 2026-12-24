@@ -620,6 +620,8 @@ async function main(): Promise<void> {
    * pilot), and, once a room is joined, networking, which lets go of the player's gear, rebinds
    * the tag marker, pad guard and lava rescue, and announces the new kind to the room.
    */
+  /** Remote players already shown once, by id: only a later change of vehicle is a switch (#923). */
+  const shownRemotes = new Set<string>()
   const swapVehicle = (kind: VehicleKind, config = 0): Vehicle | null => {
     const previous = slot.current
     try {
@@ -748,17 +750,21 @@ async function main(): Promise<void> {
       },
       // The sender owns the hold; snapshots carry its motion. This is cosmetic only.
       // Immediate replicas already have their arrival sound from the network.
-      // A person's truck plays its lamp welcome for those nearby (#923); a bot's never does.
       onRemoteArrival: vehicle => {
-        const arrival = materialize.begin(vehicle, { hold: false, silent: true })
-        if (!vehicle.botDriven) welcomeLamps(vehicle, arrival)
+        shownRemotes.add(vehicle.id)
+        void materialize.begin(vehicle, { hold: false, silent: true })
       },
+      // A person who switches into a truck plays its lamp welcome for those nearby (#923). A bot's
+      // never does, and nor does anyone's first showing: that is also everyone already in the room
+      // when this player joins, who may be driving at night and must not go dark.
       onRemoteVehicleChanged: vehicle => {
         const arrival = materialize.begin(vehicle, { hold: false })
-        if (!vehicle.botDriven) welcomeLamps(vehicle, arrival)
+        const switched = shownRemotes.has(vehicle.id)
+        shownRemotes.add(vehicle.id)
+        if (switched && !vehicle.botDriven) welcomeLamps(vehicle, arrival)
       },
       // A player or bot who leaves goes in the arrival cloud played in reverse.
-      onRemoteVehicleLeaving: vehicle => materialize.depart(vehicle),
+      onRemoteVehicleLeaving: vehicle => { shownRemotes.delete(vehicle.id); return materialize.depart(vehicle) },
       cancelRemoteDeparture: vehicle => materialize.cancel(vehicle),
       // The Players card's host line, ejection, and the moderators' banish list (src/ui/players).
       onHostChange: id => shell.announceHost(connection.displayName(id), id === connection.id,
