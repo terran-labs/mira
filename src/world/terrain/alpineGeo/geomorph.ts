@@ -190,6 +190,13 @@ export const GEOMORPH = {
   padGateWidth: 55,
   padGateReach: 600,
   /**
+   * Side valleys out of the kept disc's meadow (the horn's ring), this many, evenly round it from a
+   * seeded bearing; 0 for none. The pad gates alone left 2 seeds of 9 with nothing reached off the
+   * road: a lake had been dug across the one gate. The ring meadow joins every pad, so a way out
+   * of it every few hundred metres is a way up for all of them whatever is built on one.
+   */
+  keepGates: 0,
+  /**
    * The grade of a ramp through the trough wall (tangent), 0 for the alp's own. The alp climbs at
    * alpGrade, 14 degrees, which is the most a Buggy stands on: drawn at that, smoothed and settled,
    * a ramp came out over the limit as often as under it, and on seed 894493 the only way up from
@@ -286,6 +293,7 @@ export const GLACIATED = {
   rampGrade: 0.17,
   // And one side valley beside every pad, whatever the noise did (see padGate).
   padGate: 250,
+  keepGates: 6,
   arete: 0.3,
   trough: 70,
   troughLedge: 8,
@@ -1313,6 +1321,22 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // Each gate is a line from the range's edge straight in: from the pad, the nearest point of a
     // set lies along the set's own normal, so the line runs square to the wall.
     const gates: { x: number; z: number; ux: number; uz: number; length: number }[] = []
+    if (T.trough > 0 && T.keepGates > 0) {
+      const count = Math.round(T.keepGates)
+      for (const o of options.keep ?? []) {
+        const turn = (subSeed(options.seed, 1013) % 3600) / 3600 * Math.PI * 2
+        for (let g = 0; g < count; g++) {
+          const a = turn + (g / count) * Math.PI * 2
+          const ux = Math.cos(a), uz = Math.sin(a)
+          // The massif's width a few cells past the meadow's edge (the edge is o.radius + 80 out).
+          const out = o.radius + 80 + 3 * fineCell
+          const k = wrapIndex(Math.round((o.z + uz * out + size / 2) / fineCell), fineN) * fineN + wrapIndex(Math.round((o.x + ux * out + size / 2) / fineCell), fineN)
+          const here = width[k] > crest[k] ? width[k] : crest[k]
+          if (!(here > 0)) continue
+          gates.push({ x: o.x + ux * (o.radius + 80), z: o.z + uz * (o.radius + 80), ux, uz, length: 0.85 * here })
+        }
+      }
+    }
     if (T.trough > 0 && T.padGate > 0) {
       const reach = Math.ceil(T.padGateReach / fineCell)
       for (const pad of options.pads) {
@@ -1400,8 +1424,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const t1 = T.footShare, t2 = t1 + T.wallShare
         const h1 = T.footRise, h2 = h1 + T.wallRise
         const stepped = along < t1 ? h1 * along / t1 : along < t2 ? h1 + (h2 - h1) * (along - t1) / (t2 - t1) : h2 + (1 - h2) * (along - t2) / (1 - t2)
+        // A gap is always the even ramp: a bank across it would shut the way it is there to be.
         let ramp = smoothstep(-0.25, 0.2, tall)
-        if (gapHere > ramp) ramp = gapHere
+        if (T.trough > 0 && 1 - walled > ramp) ramp = 1 - walled
         let y = alp * (stepped + (along - stepped) * ramp)
         if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
         // The trough wall: from a scree foot a little way in, up to the shelf in one face. Its
