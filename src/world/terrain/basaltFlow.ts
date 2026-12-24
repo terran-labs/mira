@@ -3,7 +3,7 @@
  * existing bedStateFn result and pixel footprint, even inside divergent branches.
  * The terrain owns rock cover, distance fade and the undisturbed ground height.
  */
-import { Fn, float, floor, fract, mix, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, float, floor, fract, mix, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode as N } from './material'
 
 export interface BasaltFlowInput {
@@ -30,42 +30,48 @@ const makeFlow = (mobile: boolean) => Fn(([p, n, state, foot]: [N, N, N, N]) => 
   const line: N = float(1).sub(smoothstep(0.05, 0.16, foot)).toVar()
   const bevel: N = float(1).sub(smoothstep(0.024, 0.062, foot)).toVar()
   const broad: N = float(1).sub(smoothstep(0.21, 0.55, foot)).toVar()
-  // Project along both horizontal axes. The surface normal favours the
-  // tangent one, so rounding a corner never switches texture coordinates.
-  const weight: N = smoothstep(-0.27, 0.27, n.z.abs().sub(n.x.abs())).toVar()
-  const cut = (axis: N, seed: N): N => {
-    const lean: N = sin(axis.mul(0.17).add(seed)).mul(0.078).add(0.035)
-    const u: N = axis.add(slant.mul(lean)).mul(1 / 1.5).toVar()
-    const cell: N = floor(u).toVar()
-    const jitter: N = sin(cell.mul(17.437).add(seed)).mul(0.35)
-    const d: N = fract(u).sub(0.5).mul(1.5).sub(jitter).toVar()
-    const dist: N = d.abs().toVar()
-    const plate: N = cell.add(d.greaterThanEqual(0).toFloat()).toVar()
-    const pick: N = fract(plate.mul(0.381966).add(seed)).toVar()
-    const local: N = fract(pick.mul(pick.add(3.71)).mul(9.17)).toVar()
-    const base: N = smoothstep(local.mul(0.14), local.mul(0.14).add(0.23), level)
-    const rim: N = level.oneMinus().toVar()
-    const mask: N = base.mul(smoothstep(0, pick.mul(0.12).add(0.09), rim)).toVar()
-    const groove: N = smoothstep(0.026, 0.11, dist).oneMinus().mul(line).toVar()
-    const facet: N = smoothstep(0.045, 0.27, dist).oneMinus().toVar()
-    const tilt: N = d.sign().mul(facet).mul(bevel).mul(0.64)
-      .add(local.sub(0.5).mul(0.24).mul(broad)).mul(mask)
-    const body: N = local.mul(0.24).add(0.32).mul(broad)
-    if (mobile) return vec3(body.add(groove.mul(0.46)).mul(mask), tilt, 0)
-    // Each shaft has its own joint spacing and phase. Narrow splinters
-    // cut across the grain only in the ragged upper part of the flow.
-    const crown: N = smoothstep(local.mul(0.17).add(0.59), 0.94, level).toVar()
-    const cross: N = fract(slant.mul(pick.mul(0.34).add(0.38))
-      .add(local.mul(7.3)).add(u.sub(plate).mul(pick.sub(0.5)).mul(0.28))).sub(0.5).abs()
-    const split: N = fract(u.mul(3.375).add(slant.mul(local.add(0.55)))).sub(0.5).abs()
-    const chips: N = smoothstep(0.012, 0.056, cross).oneMinus().mul(0.32)
-      .add(smoothstep(0.025, 0.17, split).oneMinus().mul(crown).mul(0.43))
-      .mul(float(1).sub(smoothstep(0.024, 0.095, foot))).toVar()
-    const dark: N = body.add(groove.mul(0.45)).add(chips).min(0.93).mul(mask)
-    return vec3(dark, tilt, groove.mul(0.09).add(chips.mul(0.12)).sub(0.045).mul(mask))
-  }
-  const x: N = cut(p.x, phase).toVar(), z: N = cut(p.z, phase.add(1.53)).toVar()
-  return vec4(mix(z.x, x.x, weight), weight.mul(x.y), weight.oneMinus().mul(z.y), mix(z.z, x.z, weight)).mul(steep)
+  // Blending two projections draws crossed joints on a diagonal face.
+  // Snap the strike to the nearest eighth turn, hiding only the cuts
+  // at the switch. The bed continues around the bend.
+  const bearing: N = n.x.abs().sub(n.z.abs()).div(n.x.abs().add(n.z.abs()).max(0.001)).toVar()
+  const boundary = Math.SQRT2 - 1
+  const axis: N = select(bearing.lessThan(0), vec2(1, 0), vec2(0, 1))
+  const diagonal: N = vec2(1, n.x.mul(n.z).sign().negate()).mul(Math.SQRT1_2)
+  const strike: N = select(bearing.abs().lessThan(boundary), diagonal, axis).toVar()
+  const cuts: N = smoothstep(0, 0.095, bearing.abs().sub(boundary).abs()).toVar()
+  const across: N = p.xz.dot(strike).toVar()
+  const lean: N = sin(across.mul(0.17).add(phase)).mul(0.078).add(0.035)
+  const u: N = across.add(slant.mul(lean)).mul(1 / 1.5).toVar()
+  const cell: N = floor(u).toVar()
+  const jitter: N = sin(cell.mul(17.437).add(phase)).mul(0.35)
+  const d: N = fract(u).sub(0.5).mul(1.5).sub(jitter).toVar()
+  const dist: N = d.abs().toVar()
+  const plate: N = cell.add(d.greaterThanEqual(0).toFloat()).toVar()
+  const pick: N = fract(plate.mul(0.381966).add(phase)).toVar()
+  const local: N = fract(pick.mul(pick.add(3.71)).mul(9.17)).toVar()
+  const base: N = smoothstep(local.mul(0.14), local.mul(0.14).add(0.23), level)
+  const rim: N = level.oneMinus().toVar()
+  const mask: N = base.mul(smoothstep(0, pick.mul(0.12).add(0.09), rim)).toVar()
+  const groove: N = smoothstep(0.026, 0.11, dist).oneMinus().mul(line).toVar()
+  const facet: N = smoothstep(0.045, 0.27, dist).oneMinus().toVar()
+  const tilt: N = d.sign().mul(facet).mul(bevel).mul(0.64)
+    .add(local.sub(0.5).mul(0.24).mul(broad)).mul(mask)
+  const body: N = local.mul(0.24).add(0.32).mul(broad)
+  const shade: N = broad.mul(0.44).mul(smoothstep(0.04, 0.28, level)).mul(smoothstep(0, 0.15, rim))
+  const slope: N = strike.mul(tilt).mul(cuts).toVar()
+  const packResult = (tone: N, rough: N) => vec4(mix(shade, tone, cuts), slope.x, slope.y, rough.mul(cuts)).mul(steep)
+  if (mobile) return packResult(body.add(groove.mul(0.46)).mul(mask), float(0))
+  // Each shaft has its own joint spacing and phase. Narrow splinters
+  // cut across the grain only in the ragged upper part of the flow.
+  const crown: N = smoothstep(local.mul(0.17).add(0.59), 0.94, level).toVar()
+  const cross: N = fract(slant.mul(pick.mul(0.34).add(0.38))
+    .add(local.mul(7.3)).add(u.sub(plate).mul(pick.sub(0.5)).mul(0.28))).sub(0.5).abs()
+  const split: N = fract(u.mul(2.4).add(slant.mul(local.sub(0.48)).mul(2.7)).add(pick)).sub(0.5).abs()
+  const chips: N = smoothstep(0.012, 0.056, cross).oneMinus().mul(0.32)
+    .add(smoothstep(0.025, 0.17, split).oneMinus().mul(crown).mul(0.43))
+    .mul(float(1).sub(smoothstep(0.024, 0.095, foot))).toVar()
+  const dark: N = body.add(groove.mul(0.45)).add(chips).min(0.93).mul(mask)
+  return packResult(dark, groove.mul(0.09).add(chips.mul(0.12)).sub(0.045).mul(mask))
 }, { p: 'vec3', n: 'vec3', state: 'vec4', foot: 'float', return: 'vec4' })
 
 const fullFlow = makeFlow(false)
