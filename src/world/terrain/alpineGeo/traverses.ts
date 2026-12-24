@@ -90,6 +90,10 @@ export const BENCH_TRAVERSES = {
    * 11 degrees, enough to climb at routeGrade across a face up to about 1.
    */
   routeMove: 5,
+  /** Smoothing passes over the searched line, and where through a bend its grade is read: 1 on the tread's
+   *  edges and middle (the roads branch's wheel line fault), 0 on the middle only. */
+  routeSmooth: 2,
+  routeWheel: 1,
   /** Trace step (m) and the sharpest turn per step (cosine). */
   step: 2,
   turnCos: 0.9,
@@ -564,7 +568,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     const cnt = line.length / 2
     const lx = new Float64Array(cnt), lz = new Float64Array(cnt)
     for (let a = 0; a < cnt; a++) { lx[a] = line[2 * (cnt - 1 - a)]; lz[a] = line[2 * (cnt - 1 - a) + 1] }
-    for (let pass = 0; pass < 2; pass++) for (let a = 1; a < cnt - 1; a++) {
+    for (let pass = 0; pass < T.routeSmooth; pass++) for (let a = 1; a < cnt - 1; a++) {
       lx[a] = (lx[a - 1] + 2 * lx[a] + lx[a + 1]) / 4; lz[a] = (lz[a - 1] + 2 * lz[a] + lz[a + 1]) / 4
     }
     const px: number[] = [lx[0]], pz: number[] = [lz[0]]
@@ -596,7 +600,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     fl[0] = ground[0]
     for (let a = 1; a < m; a++) {
       let d: number = T.step
-      for (const o of [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip]) {
+      for (const o of T.routeWheel ? [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip] : [w[a] / 2 - T.lip]) {
         d = Math.min(d, Math.hypot(px[a] + nx[a] * o - px[a - 1] - nx[a - 1] * o, pz[a] + nz[a] * o - pz[a - 1] - nz[a - 1] * o))
       }
       // Up to the ground where it rises, within the grade; over a dip the floor holds its height while the fill
@@ -611,7 +615,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     const stepD = new Float64Array(m)
     for (let a = 1; a < m; a++) {
       let d: number = T.step
-      for (const o of [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip]) {
+      for (const o of T.routeWheel ? [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip] : [w[a] / 2 - T.lip]) {
         d = Math.min(d, Math.hypot(px[a] + nx[a] * o - px[a - 1] - nx[a - 1] * o, pz[a] + nz[a] * o - pz[a - 1] - nz[a - 1] * o))
       }
       stepD[a] = d
