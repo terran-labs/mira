@@ -28,17 +28,27 @@ function run(cmd, args) {
   })
 }
 
+/**
+ * The filming tools' tests (cinema.mjs and its parts) run on their own, `npm run test:cinema`, and
+ * not in a release: no player touches a filming tool, so a fault in one must not hold a beta (#933).
+ * Run them after changing anything under tools/ whose name starts with cinema.
+ */
+const isCinema = (file) => /(^|\/)cinema[^/]*\//.test(file) || /(^|\/)cinema[^/]*\.test\.mjs$/.test(file)
+const cinemaOnly = process.argv.includes('--cinema')
+
 const nodeTests = [
   ...globSync('tools/*.test.mjs', { cwd: REPO }),
   ...globSync('tools/*/*.test.mjs', { cwd: REPO }),
   ...globSync('.github/scripts/*.test.mjs', { cwd: REPO }),
-].sort()
+].filter((file) => isCinema(file) === cinemaOnly).sort()
 
-const results = await Promise.all([
-  run(process.execPath, ['--test', ...nodeTests]),
-  run('python3', ['tools/heavy.test.py']),
-  run('python3', ['tools/class_a_toolkit.test.py']),
-])
+const results = await Promise.all(cinemaOnly
+  ? [run(process.execPath, ['--test', ...nodeTests])]
+  : [
+      run(process.execPath, ['--test', ...nodeTests]),
+      run('python3', ['tools/heavy.test.py']),
+      run('python3', ['tools/class_a_toolkit.test.py']),
+    ])
 
 let exitCode = 0
 for (const r of results) {

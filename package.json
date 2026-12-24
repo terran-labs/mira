@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run && npm run test:tools",
     "test:tools": "node tools/run-tool-tests.mjs",
+    "test:cinema": "node tools/run-tool-tests.mjs --cinema",
     "server": "tsx server/dev.ts"
   },
   "dependencies": {
