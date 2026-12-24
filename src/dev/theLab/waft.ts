@@ -13,8 +13,8 @@ import type { Exhibit, Model, View } from './types'
 const SEED = 1098
 /** Where Rey stands, metres: beside it seen from ahead, and behind it seen from its side, so neither hides the other. */
 const REY = new THREE.Vector3(-1.9, 0, -1.5)
-/** What is left round both of them, metres. It is watched this often, for this long, before it is framed, seconds. */
-const ROUND = .15, LOOKS = 28, WATCHED = 28
+/** What is left round both of them, metres. It is watched this often, for this long, before it is framed, seconds: its sleeves trail in no step with its rounds. */
+const ROUND = .25, LOOKS = 56, WATCHED = 84
 /** A long lens, so that Rey, a little farther off, is not drawn smaller. */
 const LENS = 6
 const FRONT: View = { yaw: 0, pitch: .07, lens: LENS }, PROFILE: View = { ...FRONT, yaw: Math.PI / 2 }
@@ -49,15 +49,22 @@ export function standWaft(camera: THREE.Object3D): Model {
   const remake = () => { study.dispose(); make() }
   make()
 
-  const stands = boundsOf(rey.object), frame = stands.clone()
-  let tall = 0
-  for (let n = 0; n < LOOKS; n++) {
-    t = n * WATCHED / LOOKS
+  const stands = boundsOf(rey.object), waft = boundsOf(study.root.getObjectByName('Waft')!), tall = waft.max.y - waft.min.y
+  /** What the picture holds, whichever moment is shown. One mantle is wider than the other. */
+  const frames = new Map<Bell, THREE.Box3>()
+  const frame = () => {
+    const known = frames.get(bell)
+    if (known) return known
+    const box = stands.clone(), was = { chosen, t }
+    chosen = ''
+    for (let n = 0; n < LOOKS; n++) { t = n * WATCHED / LOOKS; pose(); box.union(boundsOf(study.root, 5)) }
+    ;({ chosen, t } = was)
     pose()
-    frame.union(boundsOf(study.root, 3))
-    if (n) continue
-    const waft = boundsOf(study.root.getObjectByName('Waft')!)
-    tall = waft.max.y - waft.min.y
+    box.expandByScalar(ROUND)
+    // The floor is where the picture ends.
+    box.min.y = 0
+    frames.set(bell, box)
+    return box
   }
   t = AT_WORK
   pose()
@@ -69,16 +76,14 @@ export function standWaft(camera: THREE.Object3D): Model {
     { id: 'hands', label: 'Its hands at work', view: { yaw: ASIDE, pitch: ABOVE, lens: 30, at: hands.divideScalar(2).add(new THREE.Vector3(0, OVER, 0)), across: ACROSS } },
   ]
   t = 0
-  frame.expandByScalar(ROUND)
-  // The floor is where the picture ends.
-  frame.min.y = 0
   pose()
-  const middle = frame.getCenter(new THREE.Vector3()), patch = new Patch(.75 * frame.getSize(new THREE.Vector3()).length(), () => 0)
+  const middle = frame().getCenter(new THREE.Vector3()), patch = new Patch(.75 * frame().getSize(new THREE.Vector3()).length(), () => 0)
   patch.lay(middle.x, 0, middle.z)
   object.add(patch.mesh)
 
   return {
-    object, frame, dry: true,
+    object, dry: true,
+    get frame() { return frame() },
     caption: `Waft ${tall.toFixed(1)} m from its fingertips to its crown, Rey ${stands.max.y.toFixed(1)} m`,
     get view() { return views.find(({ id }) => id === view)?.view },
     get daylight() { return light === 'day' ? .9 : 0 },
