@@ -8,6 +8,7 @@
 //   node tools/unshipped-report.mjs --untracked only branches not accounted for by beta or an open-issue state label
 //   node tools/unshipped-report.mjs --all      include branches already cleanly in the live beta and non-main lanes
 //   node tools/unshipped-report.mjs --json     machine-readable
+//     --patches=<file>  also save every patch identity read, for tools/lost-work-ledger.mjs
 //
 // A branch is accounted for when its issue is open and carries one of TRACKED_LABELS, or when it is
 // already in the live beta: since v26.12.1200 every beta ships from a release branch and main moves
@@ -16,7 +17,7 @@
 // ON release/beta-N, NOT LIVE YET: that branch carries the previous beta's record until it ships.
 // Branches whose issue is closed, missing, or unlabelled are the ones a coordinator must resolve.
 import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { realpathSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
@@ -218,11 +219,11 @@ try {
 
 const refs = run('git', [
   'for-each-ref', '--no-merged=origin/main',
-  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(subject)',
+  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(objectname)\t%(committerdate:unix)\t%(subject)',
   'refs/remotes/origin',
 ]).trim().split('\n').filter(Boolean).map((line) => {
-  const [branch, tip, date, subject] = line.split('\t')
-  return { branch, tip, date, subject }
+  const [branch, tip, date, sha, at, ...subject] = line.split('\t')
+  return { branch, tip, date, sha, at: Number(at), subject: subject.join('\t') }
 }).filter((r) => r.branch !== 'origin/HEAD' && (args.has('--all') || !NOT_FOR_MAIN.test(r.branch)))
 
 // One request for every issue, open and closed, instead of one per branch.
@@ -254,20 +255,52 @@ if (liveBeta && isBetaLedgerRef(liveBeta.ref)) {
 }
 const baseRef = releaseRef ?? liveTarget ?? 'origin/main'
 
+// Every commit these branches and the beta reach, read twice: once for its parents, once for the
+// identity of its patch (what `git cherry` compares). Asking `git cherry` and `git rev-list` about each
+// branch walked the same thousands of commits hundreds of times: 95 s here on 24 December 2026 (#1063).
+const reach = [baseRef, liveTarget, ...refs.map((r) => r.sha)].filter(Boolean).join('\n') + '\n'
+const read = (command) => execFileSync('/bin/sh', ['-c', command], { input: reach, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['pipe', 'pipe', 'ignore'] })
+  .trim().split('\n').filter(Boolean).map((line) => line.split(' '))
+const parents = new Map(read('git rev-list --parents --stdin').map(([commit, ...from]) => [commit, from]))
+const patches = new Map(read('git log --no-merges --no-ext-diff --no-textconv --format="commit %H" -p --stdin | git patch-id --stable').map(([id, commit]) => [commit, id]))
+const save = process.argv.find((a) => a.startsWith('--patches='))
+if (save) writeFileSync(save.slice('--patches='.length), [...new Set(patches.values())].join('\n'))
+
+/** `tip` and every ancestor of it, without entering `stop`. */
+function ancestors(tip, stop = new Set()) {
+  const seen = new Set(), queue = [tip]
+  while (queue.length) {
+    const commit = queue.pop()
+    if (seen.has(commit) || stop.has(commit) || !parents.has(commit)) continue
+    seen.add(commit)
+    queue.push(...parents.get(commit))
+  }
+  return seen
+}
+const patchesOf = (commits) => [...commits].filter((c) => parents.get(c).length < 2).map((c) => patches.get(c))
+const reachOf = (rev) => ancestors(run('git', ['rev-parse', `${rev}^{commit}`]).trim())
+
 /** A test for "target already has this branch": its tip is an ancestor, or every commit is there by patch. */
 function holds(target) {
   if (!target) return () => false
-  const merged = new Set()
-  try {
-    for (const ref of run('git', ['for-each-ref', '--merged', target, '--format=%(refname:short)', 'refs/remotes/origin']).trim().split('\n')) merged.add(ref)
-  } catch { /* fall through to the patch check */ }
-  return ({ branch, tip }) => {
-    if (merged.has(branch)) return true
-    try { return !run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+  const inTarget = reachOf(target), everThere = new Set(patchesOf(inTarget))
+  return ({ tip, sha }) => {
+    if (inTarget.has(sha)) return true
+    const own = patchesOf(ancestors(sha, inTarget))
+    // Git gives some commits no patch identity (nothing but a mode change, say): it answers those itself.
+    if (own.includes(undefined)) {
+      try { return !run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+    }
+    if (!own.every((id) => everThere.has(id))) return false
+    // As in `git cherry`, only a commit the branch lacks counts: a patch put back after a revert is
+    // not mistaken for the one that was reverted.
+    const inBranch = ancestors(sha), theirs = new Set(patchesOf([...inTarget].filter((c) => !inBranch.has(c))))
+    return own.every((id) => theirs.has(id))
   }
 }
 const isLive = holds(liveTarget)
 const isOnRelease = holds(releaseRef)
+const inBase = reachOf(baseRef)
 
 const rows = refs.map((r) => {
   const number = issueOf(r.branch)
@@ -275,7 +308,7 @@ const rows = refs.map((r) => {
   const labels = issue ? issue.labels.map((l) => l.name) : []
   const beta = isLive(r) ? liveBeta.version : null
   const next = !beta && isOnRelease(r) ? releaseRef.replace(/^origin\//, '') : null
-  const ahead = beta || next ? 0 : Number(run('git', ['rev-list', '--count', `${baseRef}..${r.branch}`]).trim())
+  const ahead = beta || next ? 0 : ancestors(r.sha, inBase).size
   const { state, tracked } = stateOf(number, issue ? { state: issue.state, labels } : null, beta, issues.size > 0, next)
   return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, state, tracked }
 }).sort((a, b) => Number(a.tracked) - Number(b.tracked) || b.date.localeCompare(a.date))

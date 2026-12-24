@@ -1,0 +1,242 @@
+// Decides which rows of the lost work ledger are red (tools/lost-work-ledger.mjs, #1063). Pure: it is
+// given the record that was read and returns rows, so every rule here is tested without git, GitHub
+// or Vorteo. All times are milliseconds.
+//
+// The question asked of a thread is never "is it idle" but "what will wake it, and when". On
+// 24 December 2026 two builders sat idle after a successful turn, looking healthy, for five hours.
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+export const DEFAULTS = Object.freeze({
+  quietMs: 30 * MINUTE, // a thread that stopped this recently is not lost yet
+  freshMs: HOUR, // work this new may still be on one disk only
+  stopMs: 2 * HOUR, // red for longer than this stops new work (the owner, 24 December 2026)
+  spentPercent: 99.5,
+  usageMs: 2 * HOUR, // an account reading older than this says nothing
+  coordinatorChildren: 40, // a thread with this many live children hands work out, it does not do it
+  coordinatorIssues: 12, // so does one whose open checklist names more issues than this
+  jobsMs: 15 * MINUTE, // how long a result may wait to be read
+})
+
+/** Issue numbers written as #123 in a text. */
+export const issuesIn = (text) => [...new Set([...String(text ?? '').matchAll(/#(\d{1,4})\b/g)].map((m) => Number(m[1])))]
+
+const clock = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+export const when = (at) => (at ? clock.format(at) : 'an unknown time')
+export function age(ms) {
+  if (!(ms >= 0)) return 'unknown'
+  if (ms < HOUR) return `${Math.max(1, Math.round(ms / MINUTE))} min`
+  if (ms < 48 * HOUR) return `${Math.round(ms / HOUR)} h`
+  return `${Math.round(ms / HOUR / 24)} days`
+}
+
+/** The allowance a thread has used up, or null. Readings that are missing or old answer null. */
+export function spentScope(thread, accounts, now, options = DEFAULTS) {
+  for (const { scope, percent, at } of accounts?.[thread.account] ?? []) {
+    if (now - at > options.usageMs || percent < options.spentPercent) continue
+    const model = /_model_(.+)$/.exec(scope)?.[1]
+    if (!model || String(thread.model ?? '').includes(model)) return model ? `${model} allowance` : 'allowance'
+  }
+  return null
+}
+
+/**
+ * What will make this thread work again: { kind, at, text }. kind is 'now' (a turn is running), 'timer'
+ * (a time is known), 'event' (something will happen, no time known), 'unknown' (Vorteo's record could
+ * not be understood) or 'none'.
+ */
+export function wakeOf(thread, record, seen = new Set()) {
+  if (thread.status === 'running') return { kind: 'now', at: record.now, text: 'working now' }
+  if (seen.has(thread.id)) return { kind: 'none', text: 'waits on a thread that waits on it' }
+  seen.add(thread.id)
+  const wakes = []
+  if (thread.heartbeat) wakes.push({ kind: 'timer', at: thread.heartbeat.next, text: `its reminder at ${when(thread.heartbeat.next)}` })
+  for (const task of thread.tasks ?? []) {
+    if (task.status !== 'blocked' || !task.wake) continue
+    if (task.wake.kind === 'deadline') { if (task.wake.at > record.now) wakes.push({ kind: 'timer', at: task.wake.at, text: `a deadline at ${when(task.wake.at)}` }) }
+    else if (/^github_/.test(task.wake.kind)) wakes.push({ kind: 'event', text: 'a check or pull request on GitHub' })
+    else return { kind: 'unknown', text: `wake unknown: Vorteo wrote a condition this tool does not know (${task.wake.kind})` }
+  }
+  if (thread.question) wakes.push({ kind: 'event', owner: true, text: 'the owner answering its open question' })
+  for (const id of thread.watches ?? []) {
+    const child = record.threads.find((t) => t.id === id)
+    if (!child || child.archived) continue
+    const wake = wakeOf(child, record, seen)
+    // Five threads waited on 24 December for a thread that had itself stopped: that is not a wake.
+    if (wake.kind !== 'none' && wake.kind !== 'unknown') wakes.push({ kind: 'event', text: `"${child.title}" finishing (${wake.text})` })
+  }
+  for (const job of record.jobs ?? []) {
+    if (job.thread === thread.id && (job.state === 'waiting' || job.state === 'running')) wakes.push({ kind: 'event', text: `Nexus job ${job.job}, ${job.state}` })
+  }
+  wakes.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))
+  return wakes[0] ?? { kind: 'none', text: 'nothing is due to wake it' }
+}
+
+/** The threads that hold an issue: named in the title, else on the open checklist of someone who builds. */
+export function ownersOf({ issue, path }, record, options = DEFAULTS) {
+  const live = record.threads.filter((t) => !t.archived)
+  const here = path ? live.filter((t) => t.cwd === path) : []
+  if (issue === null || issue === undefined) return here
+  const titled = live.filter((t) => t.titleIssues.includes(issue))
+  const owners = [...new Set([...here, ...titled])]
+  if (owners.length) return owners
+  return live.filter((t) => t.taskIssues.includes(issue) && t.taskIssues.length <= options.coordinatorIssues && t.children < options.coordinatorChildren)
+}
+
+/** The stopped or working thread whose journal names a branch most: a clue to who had it, never proof. */
+export function traceOf(branch, record, options = DEFAULTS) {
+  let best = null
+  for (const t of record.threads) {
+    if (t.archived || !t.journal || t.children >= options.coordinatorChildren) continue
+    const times = t.journal.split(branch).length - 1
+    if (times && (!best || times > best.times)) best = { t, times }
+  }
+  return best?.t ?? null
+}
+
+/**
+ * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs }
+ *   A part that could not be read is null, and is named in `record.problems` as { source, text }.
+ * @returns { headline, stopped, stoppers, rows, counts }
+ */
+export function judge(record, overrides = {}) {
+  const options = { ...DEFAULTS, ...overrides }
+  const { now, beta } = record
+  const rows = []
+  const add = (row) => rows.push({ issue: null, title: '', branch: null, tip: null, at: null, reasons: [], who: [], next: '', since: null, notes: [], ...row })
+  const known = record.threads !== null && record.threads !== undefined
+  const threads = known ? record : { ...record, threads: [] }
+
+  const describe = (t) => {
+    const wake = wakeOf(t, threads)
+    const spent = t.status === 'running' ? null : spentScope(t, record.accounts, now, options)
+    return { id: t.id, title: t.title, status: t.status, last: t.last, wake, spent, titled: true }
+  }
+  /** Whether anybody works on something: the owners, the level it earns, and why. */
+  const attention = (what, tipAt) => {
+    if (!known) return { level: 'red', who: [], why: 'Wake unknown: this run could not read the threads.', since: null }
+    const owners = ownersOf(what, threads, options)
+    const who = owners.map((t) => ({ ...describe(t), titled: t.titleIssues.includes(what.issue) })).sort((a, b) => (b.last ?? 0) - (a.last ?? 0))
+    const lastAt = Math.max(0, ...who.map((w) => w.last ?? 0))
+    const since = Math.max(lastAt, tipAt ?? 0) || null
+    const good = who.find((w) => w.wake.kind === 'now') ?? who.find((w) => ['timer', 'event'].includes(w.wake.kind) && !w.spent)
+    if (good) return { level: good.wake.owner ? 'owner' : 'ok', who, why: good.wake.kind === 'now' ? 'Being worked on now.' : `Next: ${good.wake.text}.`, since }
+    if (who.some((w) => w.wake.kind === 'unknown')) return { level: 'red', who, why: 'Wake unknown: Vorteo wrote something this tool does not understand.', since }
+    if (!who.length) {
+      const trace = what.branch ? traceOf(what.branch, threads, options) : null
+      if (!trace) return { level: 'red', who, why: 'No thread has this issue.', since }
+      const seen = describe(trace), alive = ['now', 'timer', 'event'].includes(seen.wake.kind) && !seen.spent
+      return { level: alive ? 'watch' : 'red', who: [{ ...seen, titled: false }], since: Math.max(tipAt ?? 0, alive ? 0 : trace.last ?? 0) || null,
+        why: alive ? `No thread has this issue. "${trace.title}" names the branch in its journal, and may have it.` : `No thread has this issue. "${trace.title}" last named the branch in its journal, and nothing is due to wake it.` }
+    }
+    const [last] = who
+    if (last.spent) return { level: 'red', who, why: `Its thread is out of ${last.spent}, so nothing can wake it${last.wake.kind === 'none' ? '' : `, not even ${last.wake.text}`}.`, since }
+    if (last.last && now - last.last < options.quietMs) return { level: 'watch', who, why: `Its thread stopped ${age(now - last.last)} ago and nothing is due to wake it.`, since }
+    return { level: 'red', who, why: `Its thread stopped ${last.last ? `${age(now - last.last)} ago` : 'at an unknown time'} and nothing is due to wake it.`, since }
+  }
+
+  // Accepted tips: one ref each (tools/accepted.mjs).
+  const acceptedIssues = new Set()
+  for (const a of record.accepted ?? []) {
+    if (a.issue !== null) acceptedIssues.add(a.issue)
+    const branch = record.branches?.find((b) => b.branch === `origin/${a.branch}`)
+    const row = { key: `accepted:${a.branch}`, issue: a.issue, title: branch?.title ?? '', branch: a.branch, tip: a.sha.slice(0, 9), at: branch?.at ?? null }
+    if (branch && branch.sha !== a.sha) row.notes = [`The branch has moved since you accepted it: it is at ${branch.tip}, you accepted ${row.tip}.`]
+    if (a.onBeta) add({ ...row, level: 'done', reasons: [{ kind: 'accepted', text: `Accepted, and on ${beta.version}.` }], next: `git push origin --delete refs/accepted/${a.branch}` })
+    else if (a.inTrain) add({ ...row, level: 'ok', reasons: [{ kind: 'accepted', text: `Accepted, and in ${beta.train} for the next beta.` }] })
+    else {
+      // Accepted after the newest beta left is not a missed train. The ref has no date, so this goes by
+      // when the ledger first saw it, or by a tip newer than the beta; without either, it is missed.
+      const after = beta?.at && Math.max(a.seenAt ?? 0, branch?.sha === a.sha ? branch.at : 0) > beta.at
+      add({ ...row, level: after ? 'watch' : 'red', since: beta?.at ?? null, reasons: [{ kind: 'accepted-left', text: after ? 'Accepted since the newest beta. It rides the next one.' : `Accepted, and not on the newest beta${beta ? `, ${beta.version}` : ''}.` }], next: `Merge ${row.tip} into the next train, or leave it behind by name: Left-behind: ${a.branch} (why)` })
+    }
+  }
+
+  for (const b of record.branches ?? []) {
+    const name = b.branch.replace(/^origin\//, '')
+    const row = { key: `branch:${name}`, issue: b.issue, title: b.title, branch: name, tip: b.tip, at: b.at, ahead: b.ahead }
+    if (b.beta || b.next) {
+      const stale = b.beta && /ISSUE SAYS/.test(b.state)
+      if (stale || b.next) add({ ...row, level: 'done', reasons: [{ kind: 'shipped', text: stale ? `On ${b.beta}, but the issue still says built-unshipped.` : `Merged into ${b.next}, not live yet.` }] })
+      continue
+    }
+    if (record.accepted?.some((a) => a.branch === name)) continue // judged above
+    if (name.startsWith('preview/')) { add({ ...row, issue: null, level: 'parked', reasons: [{ kind: 'preview', text: 'A preview build. Its parts are judged on their own branches.' }] }); continue }
+    const on = attention({ issue: b.issue, path: b.path, branch: name }, b.at)
+    row.who = on.who
+    const jobs = (record.jobs ?? []).filter((j) => j.branch === name && j.state !== 'replaced').sort((x, y) => (y.endedAt ?? now) - (x.endedAt ?? now))
+    row.notes = [b.issue !== null && b.named === false && 'The issue never names this branch or its tip.', jobs[0] && `Nexus: job ${jobs[0].job} ${jobs[0].state}${jobs[0].endedAt ? ` ${age(now - jobs[0].endedAt)} ago` : ''}${jobs.length > 1 ? `, and ${jobs.length - 1} more` : ''}.`].filter(Boolean)
+    if (!b.tracked) {
+      const text = { 'OPEN, NO STATE LABEL': 'Commits, and no state label on the issue.', 'NO ISSUE IN NAME': 'Commits, and no issue number in the branch name.', 'ISSUE NOT FOUND': 'Commits, and the issue it names does not exist.', 'ISSUE CLOSED, BRANCH UNMERGED': 'The issue is closed, and these commits are not on the beta.' }[b.state] ?? `Commits, and no state (${b.state}).`
+      add({ ...row, level: 'red', since: b.at, reasons: [{ kind: 'no-state', text }, ...(on.level === 'red' ? [{ kind: 'nobody', text: on.why }] : [])], notes: [...row.notes, ...(on.level === 'red' ? [] : [on.why])], next: b.state === 'OPEN, NO STATE LABEL' ? `gh issue edit ${b.issue} --add-label built-unshipped` : 'Say on an issue what this is, or drop the branch.' })
+    } else if (b.labels.includes('ready-to-merge')) {
+      if (acceptedIssues.has(b.issue)) add({ ...row, level: 'watch', reasons: [{ kind: 'accepted-other', text: 'Another branch of this issue is the accepted one.' }] })
+      else add({ ...row, level: 'red', since: b.at, reasons: [{ kind: 'accepted-unnamed', text: 'Accepted, tip not named.' }], next: `git push origin ${b.sha}:refs/accepted/${name}` })
+    } else if (b.labels.includes('needs-owner')) add({ ...row, level: 'owner', reasons: [{ kind: 'owner', text: 'Waits on the owner.' }], notes: [...row.notes, on.why] })
+    else if (b.labels.includes('later')) add({ ...row, level: 'parked', reasons: [{ kind: 'parked', text: 'Parked on purpose: labelled later.' }] })
+    else if (on.level === 'red') add({ ...row, level: 'red', since: on.since, reasons: [{ kind: 'nobody', text: on.why }], next: on.who.length ? `Wake or reassign ${on.who[0].id.slice(0, 8)}, or label the issue later.` : 'Give it a builder, or label the issue later.' })
+    else add({ ...row, level: on.level, since: on.since, reasons: [{ kind: 'worked', text: on.why }] })
+  }
+
+  for (const t of threads.threads) {
+    if (t.archived) continue
+    for (const task of t.tasks ?? []) {
+      if (task.status !== 'blocked' || task.wake?.kind !== 'deadline' || task.wake.at > now) continue
+      const who = describe(t), ongoing = ['now', 'timer', 'event'].includes(who.wake.kind) && !who.spent
+      add({ key: `hold:${t.id}:${task.id}`, issue: t.titleIssues[0] ?? null, title: t.title, at: t.last, who: [who], level: ongoing ? 'watch' : 'red', since: task.wake.at,
+        reasons: [{ kind: 'hold-over', text: `Its hold ended ${when(task.wake.at)} and "${task.text}" is still blocked.` }], notes: ongoing ? [`Next: ${who.wake.text}.`] : [], next: `Wake ${t.id.slice(0, 8)}, or give the hold a new end.` })
+    }
+  }
+
+  for (const w of record.worktrees ?? []) {
+    if (!w.unpushed && !w.files) continue
+    const at = Math.max(w.unpushed ? w.newestCommit ?? 0 : 0, w.files ? w.newestEdit ?? 0 : 0) || null
+    const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`].filter(Boolean).join(' and ')
+    const level = w.backedUp ? 'done' : at && now - at < options.freshMs ? 'watch' : 'red'
+    add({ key: `disk:${w.path}`, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
+      reasons: [{ kind: 'one-disk', text: w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }],
+      next: w.unpushed && w.branch ? `git -C ${w.path} push origin HEAD:refs/heads/${w.branch}` : `Commit and push from ${w.path}, or drop it.` })
+  }
+
+  // A result nobody has looked at: the job ended, and its thread has neither worked since nor will.
+  for (const job of record.jobs ?? []) {
+    const t = job.endedAt && job.state !== 'replaced' && threads.threads.find((x) => x.id === job.thread && !x.archived)
+    if (!t || (t.last ?? 0) > job.endedAt || now - job.endedAt < options.jobsMs) continue
+    const who = describe(t)
+    if (['now', 'timer', 'event'].includes(who.wake.kind) && !who.spent) continue
+    add({ key: `job:${job.job}`, issue: job.issue ?? t.titleIssues[0] ?? null, title: t.title, branch: job.branch ?? null, at: job.endedAt, since: job.endedAt, who: [who], level: 'red', reasons: [{ kind: 'job-untold', text: `Nexus job ${job.job} ${job.state}, and its thread has not worked since.` }], next: `Tell ${t.id.slice(0, 8)}.` })
+  }
+
+  const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }
+  rows.sort((a, b) => order[a.level] - order[b.level] || (b.at ?? 0) - (a.at ?? 0))
+  const red = rows.filter((r) => r.level === 'red')
+  const stoppers = red.filter((r) => r.since && now - r.since > options.stopMs)
+  const blind = (record.problems ?? []).filter((p) => p.blind)
+  const counts = Object.fromEntries(Object.keys(order).map((level) => [level, rows.filter((r) => r.level === level).length]))
+  // A run that could not see is never a green light.
+  const headline = blind.length ? `New work is stopped: this run could not read ${blind.map((p) => p.source).join(' or ')}`
+    : stoppers.length ? `New work is stopped: ${stoppers.length} row${stoppers.length > 1 ? 's' : ''} red for more than two hours`
+      : 'New work may start'
+  return { headline, stopped: blind.length > 0 || stoppers.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts }
+}
+
+/**
+ * The stopped builders one message may help, newest first, at most `limit`. Never a thread that is
+ * working, has a wake or a hold, is out of allowance, or was already told about this tip.
+ */
+export function nudgesFor(rows, { now, nudged = {}, limit = 3, days = 7 }) {
+  const chosen = [], taken = new Set()
+  for (const row of rows) {
+    if (row.level !== 'red' || !row.branch || !row.key.startsWith('branch:') || row.reasons.some((r) => r.kind === 'accepted-unnamed')) continue
+    if (`${row.branch}@${row.tip}` in nudged || now - row.at > days * 24 * HOUR) continue
+    const who = row.who.find((w) => w.titled && ['idle', 'closed'].includes(w.status))
+    if (!who || who.wake.kind !== 'none' || who.spent || !who.last || now - who.last < DEFAULTS.quietMs || now - who.last > days * 24 * HOUR || taken.has(who.id)) continue
+    taken.add(who.id)
+    chosen.push({ row, who })
+    if (chosen.length === limit) break
+  }
+  return chosen
+}
+
+/** Issues whose only fault is a missing state label, for --label. */
+export const labelsFor = (rows) => [...new Set(rows.filter((r) => r.ahead > 0 && r.issue && r.reasons.some((x) => x.kind === 'no-state' && /no state label/.test(x.text))).map((r) => r.issue))]

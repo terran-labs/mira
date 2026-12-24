@@ -1,0 +1,73 @@
+// The lost work ledger as one page (tools/lost-work-ledger.mjs, #1063): no requests, readable on a
+// phone, red first. The page works out its own age when it is opened, so a stale one says so.
+import { age, when } from './ledger-judge.mjs'
+
+const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+const SECTIONS = [
+  ['watch', 'Watch', 'Not lost yet.'],
+  ['owner', 'Waiting on the owner', ''],
+  ['ok', 'In hand', 'Somebody is working, or something is due to wake them.'],
+  ['parked', 'Parked on purpose', 'Labelled later.'],
+  ['done', 'Shipped, copied or on the next train', 'Only tidying is left.'],
+]
+
+const command = (text) => (/^(git|gh|node) /.test(text) ? `<code>${esc(text)}</code>` : esc(text))
+const thread = (w) => `<li>${esc(w.title)} <span class="dim">${esc(w.id.slice(0, 8))}, ${esc(w.status)}, last turn ${esc(when(w.last))}${w.spent ? `, out of ${esc(w.spent)}` : ''}</span></li>`
+
+/** One card for an issue: everything this section says about it, the threads that have it once. */
+function card(rows, now) {
+  const [first] = rows, who = [...new Map(rows.flatMap((r) => r.who).map((w) => [w.id, w])).values()].slice(0, 4)
+  return `<article class="${first.level}">
+<h3>${first.issue ? `#${first.issue} ` : ''}${esc(rows.find((r) => r.title)?.title || first.branch || first.path || '')}</h3>
+${rows.map((r) => `<div class="row">${r.reasons.map((x) => `<p class="why">${esc(x.text)}</p>`).join('')}
+${r.branch || r.path ? `<p class="dim">${esc([r.branch && `${r.branch}${r.tip ? ` at ${r.tip}` : ''}`, r.path, r.at && `${age(now - r.at)} old`, r.ahead && `${r.ahead} commit${r.ahead > 1 ? 's' : ''}`].filter(Boolean).join(', '))}</p>` : ''}
+${r.notes?.length ? `<p>${r.notes.map(esc).join(' ')}</p>` : ''}${r.next ? `<p class="next">${command(r.next)}</p>` : ''}</div>`).join('\n')}
+${who.length ? `<ul>${who.map(thread).join('')}</ul>` : ''}
+</article>`
+}
+
+/** Rows gathered by issue, in the order the first of each appears. */
+function byIssue(rows) {
+  const groups = new Map()
+  for (const row of rows) { const key = row.issue ?? row.key; groups.has(key) ? groups.get(key).push(row) : groups.set(key, [row]) }
+  return [...groups.values()]
+}
+
+export function page(data) {
+  const now = Date.parse(data.at), stops = new Set(data.stoppers)
+  const of = (level) => data.rows.filter((r) => r.level === level)
+  const fold = (title, note, rows, open = false) => (rows.length ? `<details${open ? ' open' : ''}><summary>${esc(title)} <span class="n">${rows.length}</span></summary>${note ? `<p class="dim">${esc(note)}</p>` : ''}${byIssue(rows).map((group) => card(group, now)).join('\n')}</details>` : '')
+  const red = of('red')
+  const spent = Object.entries(data.accounts ?? {}).flatMap(([account, scopes]) => scopes.filter((s) => s.percent >= 85 && now - s.at < 7_200_000).map((s) => `${account.replace(/-account-(\w{8})[\w-]*/, ' $1')} ${s.scope.replaceAll('_', ' ')} ${Math.round(s.percent)}%`))
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Lost work ledger</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f2;--card:#fff;--ink:#1c1b19;--dim:#6b6760;--line:#dedad2;--red:#b3261e;--amber:#8a5a00;--ok:#2d6a3e}
+@media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#201e1b;--ink:#eeeae2;--dim:#a29c91;--line:#37342f;--red:#ff8a80;--amber:#f0b95a;--ok:#86cf9a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px 16px 64px}h1{font-size:1.5rem;line-height:1.2;margin:.2em 0}h1.no{color:var(--red)}h1.yes{color:var(--ok)}
+h2{font-size:1.15rem;margin:1.6em 0 .4em}h3{font-size:1rem;line-height:1.3;margin:0 0 .3em}p{margin:.25em 0}ul{margin:.3em 0;padding-left:1.1em}
+article{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:8px;padding:12px 14px;margin:10px 0;overflow-wrap:anywhere}
+article.red{border-left-color:var(--red)}article.watch,article.owner{border-left-color:var(--amber)}article.ok,article.done{border-left-color:var(--ok)}
+.dim{color:var(--dim);font-size:.88rem}.why{font-weight:600}.row+.row{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.next code{display:block;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:.82rem;white-space:pre-wrap;user-select:all}
+summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color:var(--dim);font-weight:400}.problem{border:1px solid var(--red);border-radius:8px;padding:10px 12px;margin:10px 0}
+#old{display:none}
+</style></head><body><main>
+<p class="problem" id="old"></p>
+<h1 class="${data.stopped ? 'no' : 'yes'}">${esc(data.headline)}</h1>
+<p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
+${data.problems.map((p) => `<p class="problem">${esc(p.text)}</p>`).join('\n')}
+${data.actions.length ? `<h2>Done by this run</h2><ul>${data.actions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+${fold('Red for more than two hours', 'These stop new work. Give each one a builder, ship it, label its issue later to park it, or drop it.', red.filter((r) => stops.has(r.key)), true)}
+${fold('Red, more recent', '', red.filter((r) => !stops.has(r.key)), true)}
+${SECTIONS.map(([level, title, note]) => fold(title, note, of(level))).join('\n')}
+<h2>What this run looked at</h2>
+<p class="dim">${data.looked?.rescue ? 'Worktrees: as the local rescue found them.' : data.looked ? `Worktrees: ${data.looked.looked} of ${data.looked.total}, those with a commit or checkout in the last week or a thread in them. New files nobody added are not counted.` : 'Worktrees: not read.'}
+${spent.length ? ` Accounts at 85 percent or more: ${esc(spent.join('; '))}.` : ''} A pause written only as a sentence cannot be read: it shows as nothing due to wake the thread.</p>
+</main><script>
+var m=Math.round((Date.now()-${now})/60000);if(m>120){var o=document.getElementById('old');o.style.display='block';o.textContent='This page is '+(m<2880?Math.round(m/60)+' hours':Math.round(m/1440)+' days')+' old. The run that rebuilds it has stopped.'}
+</script></body></html>
+`
+}

@@ -1,0 +1,216 @@
+// The lost work ledger (#1063): each kind of red row, what counts as a wake, and that a plain run changes nothing.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { issuesIn, judge, labelsFor, nudgesFor } from './lib/ledger-judge.mjs'
+import { page } from './lib/ledger-page.mjs'
+import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
+
+const NOW = Date.parse('2026-12-24T18:41:00Z'), H = 3_600_000
+const branch = (over = {}) => ({ branch: 'origin/fix/11-thing', sha: 'a'.repeat(40), tip: 'aaaaaaaaa', at: NOW - 6 * H, issue: 11, title: 'A thing', labels: ['built-unshipped'], state: 'built-unshipped', tracked: true, beta: null, next: null, ahead: 2, ...over })
+const thread = (over = {}) => ({ id: 'builder-1', title: '#11 A thing', status: 'idle', archived: false, last: NOW - 5 * H, cwd: '/repo', account: 'acct', model: 'claude-opus-5-6', tasks: [], titleIssues: issuesIn(over.title ?? '#11 A thing'), taskIssues: [], children: 0, heartbeat: null, question: false, watches: [], ...over })
+const record = (over = {}) => ({ now: NOW, problems: [], beta: { version: 'v26.12.2402', at: NOW - H, train: 'release/beta-3537' }, branches: [], accepted: [], worktrees: [], threads: [], accounts: {}, jobs: [], ...over })
+const only = (over) => { const { rows } = judge(record(over)); assert.equal(rows.length, 1, JSON.stringify(rows)); return rows[0] }
+const kinds = (row) => row.reasons.map((r) => r.kind)
+
+test('red: a branch with commits and no state label', () => {
+  const row = only({ branches: [branch({ labels: [], state: 'OPEN, NO STATE LABEL', tracked: false })], threads: [thread({ status: 'running' })] })
+  assert.equal(row.level, 'red')
+  assert.deepEqual(kinds(row), ['no-state'])
+  assert.deepEqual(labelsFor([row]), [11])
+})
+
+// Bug: #1008 sat idle after a successful turn, labelled, for hours, and every check called it healthy.
+test('red: a labelled branch whose thread is idle with nothing due to wake it, and what does count as a wake', () => {
+  const level = (over, more = {}) => only({ branches: [branch()], threads: [thread(over), ...(more.others ?? [])], ...more.record }).level
+  assert.equal(level({}), 'red')
+  assert.equal(level({ status: 'closed' }), 'red')
+  assert.equal(only({ branches: [branch()] }).reasons[0].text, 'No thread has this issue.')
+  assert.equal(level({ last: NOW - H / 6 }), 'watch')
+  assert.equal(level({ status: 'running' }), 'ok')
+  assert.equal(level({ heartbeat: { next: NOW + H } }), 'ok')
+  const held = (at, kind = 'deadline') => ({ tasks: [{ id: 't', text: 'Hold', status: 'blocked', wake: { kind, at } }] })
+  assert.equal(level(held(NOW + H)), 'ok')
+  assert.equal(level({ question: true }), 'owner')
+  assert.match(only({ branches: [branch()], threads: [thread(held(null, 'moonrise'))] }).reasons[0].text, /Wake unknown/)
+  // Waiting for a thread that has itself stopped is not a wake; waiting for a working one is.
+  const child = (status) => thread({ id: 'child', title: 'Helper', titleIssues: [], status })
+  assert.equal(level({ watches: ['child'] }, { others: [child('closed')] }), 'red')
+  assert.equal(level({ watches: ['child'] }, { others: [child('running')] }), 'ok')
+  // A reminder on an account with nothing left wakes nobody.
+  const spent = { record: { accounts: { acct: [{ scope: 'weekly_model_opus', percent: 100, at: NOW }] } } }
+  assert.equal(level({ heartbeat: { next: NOW + H } }, spent), 'red')
+  assert.equal(level({ heartbeat: { next: NOW + H }, model: 'claude-fable-5-2' }, spent), 'ok')
+})
+
+test('a coordinator that lists every issue is nobody working on them', () => {
+  assert.equal(only({ branches: [branch()], threads: [thread({ title: 'Factory', titleIssues: [], taskIssues: [11], children: 150, status: 'running' })] }).level, 'red')
+  assert.equal(only({ branches: [branch()], threads: [thread({ title: 'A lead', titleIssues: [], taskIssues: [11], status: 'running' })] }).level, 'ok')
+})
+
+// Bug: #943, #933 and #920 were accepted in chat and missed three or four betas.
+test('red: an accepted tip that is not on the newest beta, and one whose tip was never named', () => {
+  const accepted = (over) => ({ branch: 'fix/11-thing', sha: 'a'.repeat(40), issue: 11, seenAt: null, onBeta: false, inTrain: false, ...over })
+  const b = branch({ labels: ['ready-to-merge'], state: 'ready-to-merge' })
+  assert.deepEqual([only({ branches: [b], accepted: [accepted()] })].map((r) => [r.level, ...kinds(r)]), [['red', 'accepted-left']])
+  assert.equal(only({ branches: [b], accepted: [accepted({ seenAt: NOW - H / 2 })] }).level, 'watch')
+  assert.equal(only({ branches: [b], accepted: [accepted({ inTrain: true })] }).level, 'ok')
+  assert.equal(only({ branches: [b], accepted: [accepted({ onBeta: true })] }).level, 'done')
+  assert.match(only({ branches: [branch({ sha: 'b'.repeat(40), tip: 'bbbbbbbbb' })], accepted: [accepted()] }).notes[0], /moved since you accepted it/)
+  const unnamed = only({ branches: [b] })
+  assert.deepEqual([unnamed.level, ...kinds(unnamed)], ['red', 'accepted-unnamed'])
+  assert.equal(unnamed.next, `git push origin ${'a'.repeat(40)}:refs/accepted/fix/11-thing`)
+})
+
+// Bug: 18 threads waited for a stand-down to be lifted, and nothing said its time had passed.
+test('red: a hold past its end, unless the thread is awake again', () => {
+  const over = { tasks: [{ id: 't', text: 'Wait for the go', status: 'blocked', wake: { kind: 'deadline', at: NOW - 3 * H } }] }
+  const row = only({ threads: [thread(over)] })
+  assert.deepEqual([row.level, ...kinds(row)], ['red', 'hold-over'])
+  assert.equal(only({ threads: [thread({ ...over, status: 'running' })] }).level, 'watch')
+})
+
+test('red: work on one disk only, until it is an hour old at most or copied', () => {
+  const tree = (over) => ({ path: '/wt/11', branch: 'fix/11-thing', head: 'c'.repeat(40), unpushed: 2, newestCommit: NOW - 3 * H, files: 0, newestEdit: null, issue: 11, backedUp: null, ...over })
+  const row = only({ worktrees: [tree()] })
+  assert.deepEqual([row.level, ...kinds(row)], ['red', 'one-disk'])
+  assert.equal(only({ worktrees: [tree({ unpushed: 0, files: 3, newestEdit: NOW - 3 * H })] }).level, 'red')
+  assert.equal(only({ worktrees: [tree({ newestCommit: NOW - H / 2 })] }).level, 'watch')
+  assert.equal(only({ worktrees: [tree({ backedUp: 'pushed to rescue/11' })] }).level, 'done')
+})
+
+test('the local rescue file is believed only while it is fresh, and an edit after the copy is not backed up', () => {
+  const iso = (at) => new Date(at).toISOString()
+  const file = (over, row) => ({ version: 1, at: iso(NOW), goodAt: iso(NOW - H / 2), ok: true, rows: [{ path: '/wt/11', branch: null, head: 'c', unpushed: 0, pushedTo: null, files: 2, newestEdit: iso(NOW - 2 * H), copiedTo: 'private', copiedAt: iso(NOW - H), ...row }], ...over })
+  assert.match(worktreesFrom(file(), NOW)[0].backedUp, /copied/)
+  assert.equal(worktreesFrom(file({}, { newestEdit: iso(NOW) }), NOW)[0].backedUp, null)
+  assert.equal(worktreesFrom(file({}, { unpushed: 1 }), NOW)[0].backedUp, null)
+  assert.equal(worktreesFrom(file({ goodAt: iso(NOW - 3 * H) }), NOW), null)
+  assert.equal(worktreesFrom(null, NOW), null)
+})
+
+test('red: a finished Nexus job whose thread has not worked since', () => {
+  const job = { job: 'j1', thread: 'builder-1', state: 'passed', endedAt: NOW - H, issue: 11, branch: null }
+  assert.deepEqual(kinds(only({ threads: [thread()], jobs: [job] })), ['job-untold'])
+  assert.equal(judge(record({ threads: [thread({ last: NOW - H / 2 })], jobs: [job] })).rows.length, 0)
+  assert.equal(judge(record({ threads: [thread()], jobs: [{ ...job, state: 'replaced' }] })).rows.length, 0)
+})
+
+test('lost work stops new work after two hours, and a run that could not see never says go', () => {
+  const verdict = (over) => judge(record(over))
+  assert.equal(verdict({}).headline, 'New work may start')
+  assert.equal(verdict({ branches: [branch({ at: NOW - H })], threads: [thread({ last: NOW - H })] }).headline, 'New work may start')
+  assert.equal(verdict({ branches: [branch()], threads: [thread()] }).headline, 'New work is stopped: 1 row red for more than two hours')
+  assert.equal(verdict({ branches: [branch({ labels: ['built-unshipped', 'later'] })] }).stopped, false)
+  const blind = verdict({ threads: null, branches: [branch()], problems: [{ source: 'the threads', blind: true, text: 'x' }] })
+  assert.equal(blind.headline, 'New work is stopped: this run could not read the threads')
+  assert.match(blind.rows[0].reasons[0].text, /Wake unknown/)
+})
+
+test('a nudge goes once per tip, to at most three stopped builders, never to one that is held or spent', () => {
+  const many = [11, 12, 13, 14, 15].map((n) => ({ b: branch({ branch: `origin/fix/${n}-x`, issue: n, at: NOW - n * H }), t: thread({ id: `t${n}`, title: `#${n} x` }) }))
+  const rows = (over = {}) => judge(record({ branches: many.map((m) => m.b), threads: many.map((m) => m.t), ...over })).rows
+  const ids = (list, more) => nudgesFor(list, { now: NOW, ...more }).map((n) => n.who.id)
+  assert.deepEqual(ids(rows()), ['t11', 't12', 't13'])
+  assert.deepEqual(ids(rows(), { nudged: { [`fix/11-x@${branch().tip}`]: '' } }), ['t12', 't13', 't14'])
+  const held = thread({ id: 't11', title: '#11 x', tasks: [{ id: 't', text: 'Hold', status: 'blocked', wake: { kind: 'deadline', at: NOW + H } }] })
+  assert.ok(!ids(rows({ threads: [held, ...many.slice(1).map((m) => m.t)] })).includes('t11'))
+  assert.deepEqual(ids(rows({ accounts: { acct: [{ scope: 'weekly', percent: 100, at: NOW }] } })), [])
+})
+
+test("Vorteo's records changing shape is an error, not an empty list", () => {
+  const good = { id: 'a', title: '#11 x', lastStatus: 'closed', lastActivityAt: '2026-12-24T10:00:00Z', cwd: '/repo', provider: 'acct', tasks: [] }
+  const read = (records, schedules = []) => threadsFrom({ list: [], records, schedules, watches: [], inRepo: () => true })
+  assert.equal(read([good])[0].status, 'closed')
+  assert.throws(() => read([{ ...good, lastActivityAt: undefined, lastTurn: 5 }]), /not in the shape/)
+  assert.throws(() => read([]), /not in the shape/)
+  assert.throws(() => read([good], [{ state: 'on' }]), /not in the shape/)
+})
+
+// The record of 24 December at 10:30 AM, as public facts: #1008 labelled and idle, #1030 unlabelled and closed.
+test('the morning that started this: #1008 and #1030 are red', () => {
+  const judged = (branches, threads) => { const { rows } = judge(record({ branches, threads })); return (n) => rows.find((r) => r.issue === n && r.branch) }
+  const row = judged([branch({ branch: 'origin/fix/1008-new-world-always-opens', issue: 1008, tip: '2fc0e8ed7' }), branch({ branch: 'origin/fix/1030-lobby-vertical-balance', issue: 1030, tip: '0ddaa6da6', labels: [], state: 'OPEN, NO STATE LABEL', tracked: false })],
+    [thread({ id: 'x', title: '#1008', last: null }), thread({ id: 'y', title: '#1030', status: 'closed', last: null })])
+  assert.deepEqual([row(1008).level, ...kinds(row(1008))], ['red', 'nobody'])
+  assert.deepEqual([row(1030).level, ...kinds(row(1030))], ['red', 'no-state', 'nobody'])
+})
+
+const SAVED = process.env.MIRA_LEDGER_RECORD ?? '/tmp/lost-work-audit'
+test('the same, from the whole saved record', { skip: existsSync(join(SAVED, 'remote-rows.json')) ? false : 'the private record is only on the Mac that saved it' }, () => {
+  const read = (name) => JSON.parse(readFileSync(join(SAVED, name), 'utf8'))
+  const labels = new Map(read('issues.json').map((i) => [i.number, i.labels.map((l) => l.name)]))
+  const branches = read('remote-rows.json').filter((r) => r.st === 'UNSHIPPED').map((r) => {
+    const own = labels.get(r.issue) ?? [], state = own.filter((l) => ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later'].includes(l))
+    return branch({ branch: `origin/${r.branch}`, sha: r.tip, tip: r.tip, at: r.date * 1000, issue: r.issue, title: r.title, labels: own, state: state.join(',') || 'OPEN, NO STATE LABEL', tracked: state.length > 0, ahead: r.ahead })
+  })
+  const threads = read('threads.json').map((t) => thread({ id: t.id, title: t.name, status: t.status, last: null }))
+  const { rows, stopped } = judge(record({ branches, threads }))
+  for (const n of [1008, 1030]) assert.equal(rows.find((r) => r.issue === n)?.level, 'red', `#${n}`)
+  assert.equal(stopped, true)
+})
+
+test('the page asks the network for nothing, escapes what it quotes, and opens with the answer', () => {
+  const verdict = judge(record({ branches: [branch({ title: '<script>alert(1)</script>' })], threads: [thread()] }))
+  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, ...verdict })
+  assert.ok(!html.includes('<script>alert'))
+  assert.doesNotMatch(html, /\b(?:src|href)=|url\(|@import|fetch\(/)
+  assert.ok(html.indexOf('New work is stopped: 1 row red') < html.indexOf('<article'))
+})
+
+// Bug this guards: a tool on a timer that edits GitHub or messages threads without being asked to.
+test('a whole run on a small fake record: it finds the red rows, and changes nothing unless told to', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mira-ledger-')))
+  try {
+    const bin = join(dir, 'bin'), repo = join(dir, 'repo'), origin = join(dir, 'origin.git'), host = join(dir, 'host'), out = join(dir, 'out'), log = join(dir, 'log')
+    for (const d of [bin, join(repo, 'release-notes'), join(host, 'agents/repo'), join(host, 'schedules')]) mkdirSync(d, { recursive: true })
+    const old = new Date(Date.now() - 5 * H).toISOString()
+    const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old,
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
+    const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    const commit = (file) => { writeFileSync(join(repo, file), file); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
+    git('init', '-q', '-b', 'main'); git('init', '-q', '--bare', origin); git('remote', 'add', 'origin', origin)
+    const base = commit('game')
+    writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2402\ttag\t${base}\t${old}\n`)
+    git('add', '-A'); git('commit', '-qm', 'record'); git('push', '-q', 'origin', 'main', 'main:release/beta-3537')
+    for (const name of ['fix/11-no-label', 'fix/12-nobody', 'fix/13-accepted']) { git('checkout', '-q', '-b', name, 'main'); commit(name.replace('/', '-')); git('push', '-q', 'origin', name) }
+    git('push', '-q', 'origin', 'fix/13-accepted:refs/accepted/fix/13-accepted')
+    git('checkout', '-q', '-b', 'fix/14-this-disk', 'main'); commit('only-here')
+    writeFileSync(join(repo, 'game'), 'edited'); utimesSync(join(repo, 'game'), new Date(old), new Date(old))
+    const issue = (number, ...labels) => ({ number, state: 'OPEN', title: `Thing ${number}`, labels: ['graphics', ...labels].map((name) => ({ name })) })
+    const agent = (n, over) => ({ id: `agent-${n}`, title: `#${n} thing`, lastStatus: 'closed', lastActivityAt: old, cwd: repo, provider: 'acct', config: {}, tasks: [], ...over })
+    const agents = [agent(11), agent(12), agent(13, { tasks: [{ id: 'h', text: 'Wait', status: 'blocked', wakeCondition: { kind: 'deadline', at: old } }] })]
+    for (const a of agents) writeFileSync(join(host, 'agents/repo', `${a.id}.json`), JSON.stringify(a))
+    const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$FAKE_LOG"\n${body}\n`, { mode: 0o755 })
+    fake('gh', `case "$1 $2" in "issue list") echo '${JSON.stringify([issue(11), issue(12, 'built-unshipped'), issue(13, 'ready-to-merge'), issue(14)])}' ;; "api graphql") echo '{"data":{"repository":{"i11":{"body":"","comments":{"nodes":[]}},"i12":{"body":"on fix/12-nobody","comments":{"nodes":[]}},"i13":null}}}' ;; esac`)
+    fake('paseo', `case "$1" in ls) echo '${JSON.stringify(agents.map((a) => ({ id: a.id, status: 'closed' })))}' ;; inspect) echo '{"Status":"closed"}' ;; esac`)
+    const ledger = (...flags) => spawnSync(process.execPath, [fileURLToPath(new URL('./lost-work-ledger.mjs', import.meta.url)), '--out', out, '--host-state', host, ...flags], { cwd: repo, env, encoding: 'utf8' })
+    const data = () => JSON.parse(readFileSync(join(out, 'ledger.json'), 'utf8'))
+    const refs = () => execFileSync('git', ['for-each-ref'], { cwd: origin, encoding: 'utf8' })
+
+    const before = refs(), plain = ledger()
+    assert.equal(plain.status, 0, plain.stderr)
+    const red = data().rows.filter((r) => r.level === 'red').map((r) => `${r.issue} ${kinds(r)[0]}`).sort()
+    assert.deepEqual(red, ['11 no-state', '12 nobody', '13 accepted-left', '13 hold-over', '14 one-disk'], plain.stdout + plain.stderr)
+    assert.match(plain.stdout, /^New work is stopped: 5 rows red/)
+    assert.deepEqual(data().rows.find((r) => r.issue === 11).notes, ['The issue never names this branch or its tip.'])
+    assert.match(readFileSync(join(out, 'ledger.html'), 'utf8'), /Thing 12/)
+    assert.equal(readFileSync(join(out, '.gitignore'), 'utf8'), '*\n')
+    const writes = () => readFileSync(log, 'utf8').split('\n').filter((l) => /^(gh issue (?!list)|gh api (?!graphql)|paseo (?!ls|inspect))/.test(l))
+    assert.deepEqual(writes(), [])
+    assert.equal(refs(), before)
+
+    assert.equal(ledger('--gate').status, 3)
+    ledger('--label', '--nudge')
+    const sent = writes()
+    assert.deepEqual(sent.filter((l) => l.startsWith('gh')), ['gh issue edit 11 --add-label built-unshipped'])
+    assert.deepEqual(sent.filter((l) => l.startsWith('paseo')).map((l) => l.split(' ').slice(0, 6).join(' ')).sort(), ['paseo send agent-11 --behavior steer --no-wait', 'paseo send agent-12 --behavior steer --no-wait'])
+    ledger('--nudge')
+    assert.equal(writes().filter((l) => l.startsWith('paseo')).length, 2, 'once per tip')
+    assert.equal(refs(), before)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
