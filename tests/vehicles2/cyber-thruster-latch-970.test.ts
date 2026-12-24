@@ -5,6 +5,8 @@
  * - Gamepad Y started a burn that releasing Y never ended. Space is a hold on this truck, but the
  *   pad's Y only flipped the Space toggle on its press, so the truck kept boosting until the tank
  *   ran dry and never refilled.
+ * - A menu opened with Y held left the burn running behind it, since the pad is not read while a
+ *   menu is open.
  * - In the Zorb, holding and releasing Space hopped twice. The truck's own "Space was released"
  *   write cleared the toggle the ball counts presses on, and the ball read that as a second press.
  */
@@ -68,6 +70,29 @@ describe('Cyber Standard thrusters stop when the control is let go (#970)', () =
     frames(400)
     expect(v.thrusterMode).toBe('off')
     expect(v.thrusterFuel).toBeGreaterThan(burning)
+    v.dispose()
+  })
+
+  it('opening a menu with gamepad Y held ends the burn, as it does for Space', () => {
+    const { v, input, frames } = spawnStandard()
+    const y = { pressed: false, value: 0 }
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [{ connected: true, axes: [0, 0, 0, 0], buttons: { 3: y } }],
+    })
+    frames(120)
+    y.pressed = true; y.value = 1
+    frames(25)
+    expect(v.thrusterMode).not.toBe('off')
+
+    input.suspended = true
+    frames(5)
+    expect(input.state.special).toBe(false)
+    expect(v.thrusterMode).toBe('off')
+    // Y is still down when the menu closes: it was let go, so only a fresh press burns again.
+    input.suspended = false
+    frames(5)
+    expect(v.thrusterMode).toBe('off')
     v.dispose()
   })
 
