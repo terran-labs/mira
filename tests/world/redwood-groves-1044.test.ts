@@ -5,7 +5,16 @@
  * tools/forest-kinds-map.ts, not held here.
  */
 import { afterAll, describe, expect, it } from 'vitest'
+import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { wrapDelta } from '../../shared/wrap'
+import type { Game } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
+import { FIXED_DT, createWorld, initPhysics } from '../../src/core/physics'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import type { Terrain } from '../../src/world/Terrain'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
+import { Trees } from '../../src/world/terrain/trees'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -85,6 +94,61 @@ describe('Redwood groves (#1044)', () => {
         const along = (REDWOOD_LOG.rootAt + (REDWOOD_LOG.half - REDWOOD_LOG.rootAt) * k / 8) * s
         expect(roadEdge(data, t[i] + heading[0] * along, t[i + 2] + heading[1] * along)).toBeGreaterThan(REDWOOD_LOG.rootRadius * s)
       }
+    }
+  })
+
+  // The owner, 24 December 2026: new trees are planted in saved worlds too, so a saved pose can lie
+  // inside a trunk. Nothing but physics may move the player (AGENTS.md): the trunk must push the buggy
+  // out without throwing it, onto ground it can drive off from.
+  it('pushes a buggy that wakes inside the widest trunk out, unhurt and able to drive off', async () => {
+    await initPhysics()
+    const { data } = world()
+    const t = data.trees
+    let widest = -1
+    for (let i = 0; i < t.length; i += TREE_STRIDE) if (t[i + 4] === SPECIES.redwood && (widest < 0 || t[i + 3] > t[widest + 3])) widest = i
+    const tx = t[widest], tz = t[widest + 2], foot = SceneryCatalog.redwood.foot.radius * t[widest + 3] * 1.15
+    const sampler = new HeightSampler(data)
+    const sim = createWorld(9.81)
+    createTerrainCollider(sim, data, tx, tz)
+    const scene = new Scene()
+    const trees = new Trees(scene, sampler, new PerspectiveCamera(), sim)
+    const terrain = {
+      size: data.size, wrapSize: data.size,
+      heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+      normalAt: (x: number, z: number, out: Vector3) => sampler.normalAt(x, z, out),
+      spawnPoint: () => ({ position: new Vector3(tx, sampler.heightAt(tx, tz) + 1.2, tz), heading: 0 }),
+      dispose() {},
+    } as unknown as Terrain
+    const game = { world: sim, scene, tick: 0, input: { state: emptyInput() } } as unknown as Game
+    const buggy = new MiraBuggy(game, terrain, new Vector3(tx, sampler.heightAt(tx, tz) + 1.2, tz), 0)
+    try {
+      trees.syncColliders(tx, tz)
+      sim.step()
+      const off = () => { const p = buggy.body.translation(); return Math.hypot(wrapDelta(tx, p.x, data.size), wrapDelta(tz, p.z, data.size)) }
+      let fastest = 0, highest = -Infinity, outAt = -1
+      const steps = Math.round(5 / FIXED_DT)
+      for (let i = 0; i < steps; i++) {
+        buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT)
+        const p = buggy.body.translation(), v = buggy.body.linvel()
+        expect(Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)).toBe(true)
+        fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z))
+        highest = Math.max(highest, p.y - sampler.heightAt(p.x, p.z))
+        if (outAt < 0 && off() > foot) outAt = (i + 1) * FIXED_DT
+      }
+      const rested = off(), restSpeed = Math.hypot(buggy.body.linvel().x, buggy.body.linvel().y, buggy.body.linvel().z)
+      // Then the driver's throttle, three seconds.
+      buggy.input.y = 1
+      for (let i = 0; i < Math.round(3 / FIXED_DT); i++) { buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT) }
+      const driven = off()
+      console.info(`[1044 trunk] widest giant scale ${t[widest + 3].toFixed(2)}, foot radius ${foot.toFixed(2)} m: out of the foot after ${outAt.toFixed(2)} s, `
+        + `fastest ${fastest.toFixed(1)} m/s, highest ${highest.toFixed(2)} m over the ground, at rest ${rested.toFixed(2)} m from the trunk's centre at ${restSpeed.toFixed(2)} m/s, `
+        + `${driven.toFixed(2)} m from it after 3 s of throttle`)
+      expect(rested, 'left the trunk').toBeGreaterThan(foot)
+      expect(Math.abs(driven - rested), 'drove off').toBeGreaterThan(1)
+    } finally {
+      buggy.dispose()
+      trees.dispose()
+      sim.free()
     }
   })
 })
