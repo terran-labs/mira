@@ -60,7 +60,7 @@ export const skyNightAuroraSurge = defineParam({
 })
 
 /**
- * How many times more often shooting stars appear at the peak of a Meteor Shower night
+ * How many times more often meteors appear at the peak of a Meteor Shower night
  * (skyMath.ts, meteorSlotChance). Each one keeps its ordinary faint, fading look (#199).
  */
 export const skyNightMeteorBurst = defineParam({

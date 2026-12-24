@@ -75,7 +75,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightMeteorChance': 'How often a night brings a meteor shower. 0 never, 1 every night. Desert sees a few more and Mire fewer.',
   'sky.nightAuroraChance': 'Adds nights with an aurora beyond the ones this world\'s weather already brings. 0 adds none, 1 is every night.',
   'sky.nightAuroraSurge': 'How much brighter an aurora grows in the middle of the night.',
-  'sky.nightMeteorBurst': 'How many times more often shooting stars appear at the height of a meteor shower.',
+  'sky.nightMeteorBurst': 'How many times more often meteors appear at the height of a shower.',
   'sky.nightPredawnMist': 'How much the mist thickens before sunrise. 0 leaves the morning clear.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
