@@ -208,6 +208,17 @@ describe('public search', () => {
 })
 
 describe('how a room of another release is counted', () => {
+  // Bug this guards against (#893): the lobby showed four players on Alpine, two of them on an
+  // older release in a room of their own. A player entered and found two. The release tool's
+  // count must still see all four, since a deploy disconnects every one of them.
+  it('stays out of the lobby count per world and in the count read before a release', () => {
+    const registry = new RoomRegistry()
+    registry.report('public-alpine', 2, 100, 'alpine', 2)
+    registry.report(releaseRoomId('public-alpine', OLDER), 2, 100, 'alpine', 2)
+    expect(registry.presence(100).byRecipe).toMatchObject([{ recipeId: 'alpine', rooms: 1, players: 2, active: 2 }])
+    expect(registry.totals(100)).toEqual({ rooms: 2, players: 4 })
+  })
+
   // Bug this guards against: a room object that slept and woke as its last player left had
   // nothing in memory saying which release it seated. Its closing report went out under the
   // plain room name with nobody in it, and wiped the current release's room from the lobby count.
