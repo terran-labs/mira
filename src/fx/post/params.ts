@@ -224,6 +224,10 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 /** Billow detail added after the march, at the frame's resolution (#859, cloudBillow.ts). 0 is the clouds as they were. */
 export const postCloudBillowEdge = defineParam({ id: 'post.cloudBillowEdge', label: 'Cloud billows: carved outline (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
+/** Issue 859: each shape cell rounds off into its own head toward the top of the deck (0 as now). In the march, no extra read. */
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud billows: domed heads (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/** Issue 859: the cloud surface pushed out and in by a finer copy of its own cell noise (0 as now). In the march, one more volume read a view sample. */
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud billows: lumps on the surface (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 export const postCloudBillowBody = defineParam({ id: 'post.cloudBillowBody', label: 'Cloud billows: heads and creases inside (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })

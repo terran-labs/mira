@@ -2,7 +2,7 @@
 // holes into solid cloud, far detail left on to sparkle, and a non-finite number reaching the shader.
 import { expect, it } from 'vitest'
 import { BILLOW_FADE_FROM, BILLOW_FADE_TO, billowCellMetres, billowFade, billowOpacity, cloudBillowUniforms, cloudBillowWanted, updateCloudBillow } from '../../src/fx/post/cloudBillow'
-import { postCloudBillowBody, postCloudBillowEdge } from '../../src/fx/post/params'
+import { postCloudBillowBody, postCloudBillowDomes, postCloudBillowEdge, postCloudBillowLumps } from '../../src/fx/post/params'
 import { presetFor } from '../../src/core/quality'
 
 const frame = { base: 300, thickness: 160, worldSize: 2048, cells: 40, driftX: 3, driftZ: -2, speed: 1 }
@@ -10,10 +10,14 @@ const frame = { base: 300, thickness: 160, worldSize: 2048, cells: 40, driftX: 3
 it('is off by default at every level, on desktop and phone, and then asks for nothing', () => {
   expect(postCloudBillowEdge.def.default).toBe(0)
   expect(postCloudBillowBody.def.default).toBe(0)
+  expect(postCloudBillowDomes.def.default).toBe(0)
+  expect(postCloudBillowLumps.def.default).toBe(0)
   for (const profile of ['desktop', 'mobile'] as const) for (let level = 0; level <= 5; level++) {
     const preset = presetFor(level as 0, profile) as Record<string, unknown>
     expect(preset['post.cloudBillowEdge'] ?? 0).toBe(0)
     expect(preset['post.cloudBillowBody'] ?? 0).toBe(0)
+    expect(preset['post.cloudBillowDomes'] ?? 0).toBe(0)
+    expect(preset['post.cloudBillowLumps'] ?? 0).toBe(0)
   }
   expect(cloudBillowWanted()).toBe(false)
   updateCloudBillow(frame)

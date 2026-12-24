@@ -52,7 +52,7 @@ import {
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
-  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
+  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds, postCloudBillowDomes, postCloudBillowLumps,
 } from './params'
 
 type N = any
@@ -107,6 +107,8 @@ const ANVIL_COVER = 0.3
 const BASE_SHADE = 0.65
 /** How far the cell noise cuts creases into the shape, and what the kind's profile takes off toward its top. */
 const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
+/** #859: the most the dome and lump settings add to what a sample needs to be cloud, and how much finer the lumps are than the shape. */
+export const DOME_CUT = 0.5, LUMP_CUT = 0.35, LUMP_TILES = 3
 /** Light a base takes from the sunlit cloud above it, as a share of the sun; and its ground bounce. */
 const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
 /**
@@ -752,6 +754,8 @@ export function cloudVolumeStrata(
   const footprint = live(() => options.reduced ? postCloudDetailFootprint.value : 0)
   const smoothing = options.reduced ? live(() => postCloudUpsample.value) : null
   const weatherAmount = live(() => Math.max(0, Math.min(1, postCloudWeather.value)))
+  const billowDomes = live(() => Math.max(0, Math.min(1, Number(postCloudBillowDomes.value) || 0)))
+  const billowLumps = live(() => Math.max(0, Math.min(1, Number(postCloudBillowLumps.value) || 0)))
   const octave = live(() => octaveShare(postCloudMultiScatter.value))
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
@@ -805,7 +809,7 @@ export function cloudVolumeStrata(
       // The map is fixed to the ground, centred on the origin as the terrain is.
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
-      const sampleAfterColumn = (need: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
+      const sampleAfterColumn = (needIn: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
         const moved = vec2(0, 0).toVar()
         If(warp.greaterThan(0.0001), () => {
           const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
@@ -819,6 +823,23 @@ export function cloudVolumeStrata(
         const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
+        // #859: two ways to put billow structure into the shape itself, both 0 by default.
+        // Domes: higher in its column a cloud survives only near the middle of a shape cell, so each cell
+        // rounds off into its own head over a base that stays where it was. No extra read, and the shadow
+        // taps take it too, so the heads shade each other.
+        const need = float(needIn).toVar()
+        If(billowDomes.greaterThan(0.001), () => {
+          need.addAssign(billowDomes.mul(DOME_CUT).mul(w).mul(w).mul(float(1).sub(shape.g)))
+        })
+        // Lumps: the shape's own cell noise read again three times finer, pushing the surface out and in by
+        // a few tens of metres. Coarse enough for the reduced march to resolve, so it does not fade with
+        // distance as the fine wisps do. One more volume read on a view sample; shadow taps leave it out.
+        if (!coarse) {
+          If(billowLumps.greaterThan(0.001), () => {
+            const finer = shapeNode.sample(place.mul(LUMP_TILES).add(vec3(0.37, 0.11, 0.73))).level(float(0))
+            need.addAssign(float(0.5).sub(dot(finer.gba, OCTAVE_WEIGHTS)).mul(billowLumps).mul(LUMP_CUT))
+          })
+        }
         if (useF16) {
           const dense = (cloudAtlasShapeF16({
             shape, needIn: need, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
