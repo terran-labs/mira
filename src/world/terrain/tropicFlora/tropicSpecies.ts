@@ -117,7 +117,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     color: number,
     tile: number,
   ) {
-    s.patch(q(6, 4, 2), tile ? q(4, 2, 1) : q(13, 7, 4), tile, (u, t) => {
+    // Keep a rib down the middle of each blade. On the fig, spend the
+    // middle mesh on the lengthwise arch and the full set of leaves.
+    const across = tile ? q(6, 2, 2) : q(6, 4, 2)
+    const along = tile ? q(4, 3, 1) : q(13, 7, 4)
+    s.patch(across, along, tile, (u, t) => {
       const x = u * 2 - 1
       const p = o
         .clone()
@@ -132,11 +136,12 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
     // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
     s.fit = false
+    // The whole stack of scars stays in register up to the crown (#1015).
     if (lod < 2)
-      for (let j = 0; j < q(38, 14, 0); j++) {
+      for (let j = 0; j < 38; j++) {
         const t = 0.05 + j * 0.024
         s.tube(
-          q(9, 6, 0),
+          9,
           2,
           (u) => stem(t + u * 0.008),
           (u) => 0.35 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9 + 0.05 * sin(u * PI),
@@ -144,15 +149,13 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         )
       }
     const head = stem(1)
-    // The mid and far crowns are the hero's own fronds with some left out, never a second
-    // arrangement: every level draws the random stream as the hero does, mid keeps three
-    // fronds in four and far every other one, and far's are among mid's. A tree changing
-    // level then loses or gains fronds where it stands; it does not become another tree (#1015).
+    // The upright front fronds must survive the first switch. Only the
+    // far crown skips blades, after drawing their lengths (#1015).
     for (let i = 0; i < 24; i++) {
       const t = i / 24,
         a = i * 2.4,
         l = 5.4 + rng() * 1.5 - 3.4 * t ** 3
-      if (lod === 1 ? i % 4 === 3 : lod === 2 && i % 2 === 1) continue
+      if (lod === 2 && i % 2 === 1) continue
       spray(
         head,
         a,
@@ -176,7 +179,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
             radial(a, Math.min(t, 0.48) * 3 + 0.76 - r * cos(b), Math.min(t, 0.48) * (10 - j * 1.6) + r * sin(b)),
           )
       }
-      s.tube(q(8, 5, 3), q(46, 21, 11), path, (t) => 0.115 - 0.07 * t, 0xffb228, 0.22, 3)
+      s.tube(q(8, 5, 3), q(46, 19, 11), path, (t) => 0.115 - 0.07 * t, 0xffb228, 0.22, 3)
     }
   }
   if (kind === 1) {
@@ -189,19 +192,20 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       (t) => 0.64 + 1.2 * (1 - t) ** 4,
       bark,
     )
-    for (let i = 0; i < q(10, 8, 5); i++) {
+    for (let i = 0; i < 10; i++) {
+      const visible = lod < 2 || i < 5
       const a = i * 2.4,
         r = 4 + rng() * 1.7,
         h = 5.4 + rng() * 1.6
       const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
-      s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
+      if (visible) s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
       // Every level spends the random stream exactly as the hero does and only skips the
       // parts it leaves out, so one tree's boughs and roots stand in the same place at
       // every distance (#1013). Keep each draw outside the patch callbacks.
       for (let j = 0; j < 3; j++) {
         const o = branch(0.9 - 0.22 * j)
         const lean = 0.35 + rng() * 1.8
-        if (j >= q(3, 2, 1)) continue
+        if (!visible || j >= q(3, 2, 1)) continue
         s.tube(
           q(6, 4, 3),
           // Four rings is the fewest that hold a root's two flares and its thin shaft (#1013).
@@ -220,10 +224,10 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       for (let k = 0; k < 4; k++) {
         const p = branch(0.66 + rng() * 0.32),
           l = 1.3 + rng() * 3
-        if (k >= q(4, 2, 0)) continue
+        if (!visible || k >= q(4, 2, 0)) continue
         s.tube(
           3,
-          4,
+          q(4, 2, 0),
           (t) => p.clone().add(radial(a + 0.8, 0.26 * sin(5 * t), -l * t)),
           (t) => 0.04 - 0.036 * t,
           0x91804b,
@@ -231,9 +235,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       }
       for (let k = 0; k < 16; k++) {
         const reach = 2.6 + rng() * 1.55
-        if (k >= q(16, 12, 7)) continue
+        // Each leaf keeps its height, arch and colour. The far shape
+        // samples every tier of the same crown, including the top.
+        if (!visible || (lod === 2 && k % 2 === 0)) continue
         const p = branch(1),
-          t = k / q(16, 12, 7)
+          t = k / 16
         p.y += t * 1.6
         spray(
           p,

@@ -80,6 +80,42 @@ describe('Tropic procedural vegetation (#802)', () => {
     })
   })
 
+  it('keeps the same crown and fern scars through the first fade (#1015)', () => {
+    // One outer corner per frond captures its reach, height and colour even
+    // when the number of strips inside it changes. Leaves use the lower atlas
+    // row. A bark patch starts at the same UV as the trunk's first vertex.
+    function landmarks(kind: number, level: number) {
+      const g = grow(kind, level)
+      const { position, color, uv } = g.attributes
+      const leaves = new Set<string>(), scars = new Set<number>()
+      let right = 0, tip = 0
+      for (let i = 0; i < uv.count; i++) {
+        if (uv.getY(i) >= 0.5) continue
+        right = Math.max(right, uv.getX(i))
+        tip = Math.max(tip, uv.getY(i))
+      }
+      for (let i = 1; i < uv.count; i++) {
+        if (uv.getX(i) === right && uv.getY(i) === tip) {
+          const p = new THREE.Vector3().fromBufferAttribute(position, i)
+          const c = new THREE.Color().fromBufferAttribute(color, i)
+          leaves.add([...p.toArray(), ...c.toArray()].join(','))
+        }
+        if (kind === 0 && uv.getX(i) === uv.getX(0) && uv.getY(i) === uv.getY(0)) scars.add(position.getY(i))
+      }
+      g.dispose()
+      return { leaves, scars }
+    }
+    for (const kind of [0, 1]) {
+      const near = landmarks(kind, 0)
+      expect(near.leaves.size).toBeGreaterThan(0)
+      if (kind === 0) expect(near.scars.size).toBeGreaterThan(0)
+      expect(landmarks(kind, 1), species[kind]).toEqual(near)
+      const far = landmarks(kind, 2)
+      expect(far.leaves.size).toBeGreaterThan(0)
+      for (const leaf of far.leaves) expect(near.leaves.has(leaf), species[kind]).toBe(true)
+    }
+  })
+
   it('points every stem normal out of its stem, so bark is lit and hazed from the side it faces (#1013)', () => {
     species.forEach((name, kind) => {
       for (const lod of [0, 1, 2]) {
