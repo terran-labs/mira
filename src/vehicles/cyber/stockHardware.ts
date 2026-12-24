@@ -3,6 +3,8 @@ import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSo
 import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
+import { roadStudy } from './standardStudy'
+import { sweptSpokes } from '../skins/spokes'
 
 const tau = Math.PI * 2
 type Pair = readonly [number, number]
@@ -342,6 +344,17 @@ export function buildCyberWheel(hw: number, rim: number, finish: (spin: StockPar
 export function aeroWheel() {
   const rim = 0.258
   return buildCyberWheel(0.152, rim, (spin, face, lathe) => {
+    if (roadStudy) {
+      for (const sections of sweptSpokes(rim, face, roadStudy)) spin.rings('CyberAlloy', sections, 28)
+      // One machined face, a recessed hex drive, and a narrow bright return.
+      lathe('CyberAlloy', [[0, face - .051], [.067, face - .041], [.076, face - .013],
+        [.059, face + .005], [.033, face + .005], [.028, face - .002], [0, face - .002]], 12)
+      lathe('CyberRotor', [[.022, face - .002], [.028, face + .003], [.026, face + .005],
+        [.021, face + .002]], 6)
+      lathe('CyberRotor', [[.239, face - .007], [.248, face - .012],
+        [.249, face - .003], [.242, face]], 32)
+      return
+    }
     const bladeRotation = new T.Quaternion().setFromEuler(new T.Euler(0, 0.08, 0.14, 'ZYX'))
     for (let j = 0; j < 7; j++) {
       const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (tau * j) / 7)
