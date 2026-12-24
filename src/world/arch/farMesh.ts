@@ -87,6 +87,19 @@ export function farOpeningTop(x: number): number {
   return ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_RISE + FAR_OPENING_RISE * Math.sqrt(1 - u * u)
 }
 
+/**
+ * How far the sheet that shows the far view overshoots the opening all round, metres. The sheet's
+ * edge is straight between its columns, so cut exactly it would fall inside the monolith's true
+ * curve and let the near sky through a sliver. It stands mid depth in the stone, which hides the extra.
+ */
+export const FAR_OPENING_MARGIN = 0.4
+
+/** Height of the sheet's top edge above the opening's centre at `x`: the opening's own curve, pushed out by the margin. */
+export function farSheetTop(x: number): number {
+  const u = Math.min(1, Math.abs(x) / (ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN))
+  return ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_RISE + (FAR_OPENING_RISE + FAR_OPENING_MARGIN) * Math.sqrt(1 - u * u)
+}
+
 export interface FarOpening {
   /** In the arch's own frame: x right, y up from the opening's centre, z 0. */
   positions: Float32Array
@@ -95,15 +108,15 @@ export interface FarOpening {
   indices: Uint16Array
 }
 
-/** The opening as a grid that can open out to the whole screen. */
+/** The sheet in the opening (the opening and its margin) as a grid that can open out to the whole screen. */
 export function buildFarOpening(columns = 24, rows = 12): FarOpening {
   const cols = columns + 1, rws = rows + 1
   const positions = new Float32Array(cols * rws * 3), square = new Float32Array(cols * rws * 2), indices = new Uint16Array(columns * rows * 6)
   for (let j = 0; j < rws; j++) for (let i = 0; i < cols; i++) {
     const s = (i / columns) * 2 - 1, t = (j / rows) * 2 - 1, v = j * cols + i
-    const x = s * ARCH_OPENING_WIDTH / 2, foot = -ARCH_OPENING_HEIGHT / 2
+    const x = s * (ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN), foot = -ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_MARGIN
     positions[v * 3] = x
-    positions[v * 3 + 1] = foot + (t + 1) / 2 * (farOpeningTop(x) - foot)
+    positions[v * 3 + 1] = foot + (t + 1) / 2 * (farSheetTop(x) - foot)
     square[v * 2] = s; square[v * 2 + 1] = t
   }
   let o = 0

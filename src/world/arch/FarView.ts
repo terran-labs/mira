@@ -39,7 +39,7 @@ import {
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
-import { FAR_MESH_SIDE, FAR_OPENING_RISE, buildFarMesh, buildFarOpening, emptyFarMesh, farMeshIndices, type FarMesh } from './farMesh'
+import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, FAR_OPENING_RISE, buildFarMesh, buildFarOpening, emptyFarMesh, farMeshIndices, type FarMesh } from './farMesh'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farHeightAt, farRecipe, farSky, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
@@ -58,6 +58,8 @@ const FAR_PLANE = 60000
 /** Milliseconds of generation a frame may spend where there is no worker. */
 const SLICE_MS = 3
 const W = ARCH_OPENING_WIDTH, H = ARCH_OPENING_HEIGHT
+/** The picture's window: the opening and the margin the sheet overshoots it by, so no sight line through the sheet falls outside the picture. */
+const WW = W + FAR_OPENING_MARGIN * 2, HH = H + FAR_OPENING_MARGIN * 2
 
 /** The far scene's colours are stored as sqrt(c / (1 + c)): light well over 1 (the sun) in eight bits. */
 const encodeFar = (c: N): N => sqrt(c.div(c.add(1)))
@@ -120,7 +122,7 @@ export class FarView {
   private cube: THREE.CubeRenderTarget | null = null
   private cubeCam: THREE.CubeCamera | null = null
   private plane: THREE.RenderTarget | null = null
-  private readonly windowCam = new WindowCamera(60, W / H, 1, FAR_PLANE)
+  private readonly windowCam = new WindowCamera(60, WW / HH, 1, FAR_PLANE)
   private material: THREE.NodeMaterial | null = null
 
   private dest: ArchDestination | null = null
@@ -176,10 +178,10 @@ export class FarView {
   private readonly uGlow: N = uniform(new THREE.Color())
   private readonly uGain: N = uniform(1)
   private readonly uAlpha: N = uniform(1)
-  private readonly uWin: N = uniform(new THREE.Vector2(1 / W, 1 / H))
+  private readonly uWin: N = uniform(new THREE.Vector2(1 / WW, 1 / HH))
 
   private readonly frustum = new THREE.Frustum()
-  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(W, H) / 2)
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(WW, HH) / 2)
   private readonly m4 = new THREE.Matrix4()
   private readonly v = new THREE.Vector3()
   private readonly v2 = new THREE.Vector3()
@@ -251,7 +253,7 @@ export class FarView {
   get ready(): boolean { return this.dest !== null && this.worldKey === keyOf(this.dest, this.site) }
 
   /** The tier in use and the bytes of GPU memory its picture takes. */
-  get targetBytes(): number { return farViewTargetBytes(this.tier, W / H) }
+  get targetBytes(): number { return farViewTargetBytes(this.tier, WW / HH) }
 
   /**
    * The world to show and where its arch stands there. Cheap: nothing is generated until a player
@@ -355,8 +357,8 @@ export class FarView {
     cam.quaternion.setFromRotationMatrix(this.m4)
     cam.updateMatrixWorld()
     const s = 1 + fill * FILL_WINDOW
-    cam.setWindow(-W / 2 * s - a, W / 2 * s - a, H / 2 * s - b, -H / 2 * s - b, depth)
-    this.uWin.value.set(1 / (W * s), 1 / (H * s))
+    cam.setWindow(-WW / 2 * s - a, WW / 2 * s - a, HH / 2 * s - b, -HH / 2 * s - b, depth)
+    this.uWin.value.set(1 / (WW * s), 1 / (HH * s))
     this.draw(() => {
       this.renderer.setRenderTarget(this.plane)
       this.renderer.render(this.scene, cam)
@@ -578,7 +580,7 @@ export class FarView {
     if (!this.cube || !this.cubeCam) return
     this.cubeCam.position.copy(this.farP)
     this.cubeCam.updateMatrixWorld()
-    this.draw(() => { this.cubeCam!.update(this.renderer as unknown as THREE.WebGLRenderer, this.scene) })
+    this.draw(() => { this.cubeCam!.update(this.renderer as never, this.scene) })
     this.stats.paints++
     this.paintDirty = false
   }
@@ -593,7 +595,7 @@ export class FarView {
       this.cube.texture.minFilter = this.cube.texture.magFilter = THREE.LinearFilter
       this.cubeCam = new THREE.CubeCamera(0.5, FAR_PLANE, this.cube)
     } else {
-      const w = FAR_PLANE_WIDTH[this.tier], h = Math.round(w * H / W)
+      const w = FAR_PLANE_WIDTH[this.tier], h = Math.round(w * HH / WW)
       this.plane = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: 0 })
       this.plane.texture.minFilter = this.plane.texture.magFilter = THREE.LinearFilter
     }
@@ -732,7 +734,7 @@ export class FarView {
     const nearZ = webgpu ? (reversed ? 1 : 0) : -1
     const square = attribute('farSquare', 'vec2')
     const open = smoothstep(0, 1, this.uFill)
-    m.vertexNode = mix(modelViewProjection, vec4(square.x, square.y, nearZ, 1), open)
+    m.vertexNode = (mix as N)(modelViewProjection, vec4(square.x, square.y, nearZ, 1), open)
     const cube = this.cube, plane = this.plane
     m.colorNode = Fn(() => {
       // The sight line: to this point of the opening while it stands in its frame (the flat world's

@@ -10,7 +10,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { presetCell } from '../../src/core/quality'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
-import { FAR_MESH_SIDE, buildFarMesh, buildFarOpening, farOpeningTop } from '../../src/world/arch/farMesh'
+import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 
@@ -91,14 +91,25 @@ describe('world arch far world', () => {
 })
 
 describe('world arch opening and tiers', () => {
-  it('keeps the opening inside its box, so the far view never shows outside the frame', () => {
+  it('covers the whole opening and stays inside the stone round it', () => {
     const o = buildFarOpening()
     for (let i = 0; i < o.positions.length; i += 3) {
-      expect(Math.abs(o.positions[i])).toBeLessThanOrEqual(ARCH_OPENING_WIDTH / 2 + 1e-6)
-      expect(Math.abs(o.positions[i + 1])).toBeLessThanOrEqual(ARCH_OPENING_HEIGHT / 2 + 1e-6)
+      expect(Math.abs(o.positions[i])).toBeLessThanOrEqual(ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN + 1e-6)
+      expect(Math.abs(o.positions[i + 1])).toBeLessThanOrEqual(ARCH_OPENING_HEIGHT / 2 + FAR_OPENING_MARGIN + 1e-6)
       expect(o.positions[i + 2]).toBe(0)
     }
     expect(farOpeningTop(0)).toBeCloseTo(ARCH_OPENING_HEIGHT / 2, 6)
+    // The sheet's straight edge between two columns never falls inside the opening's true curve: no sliver of the near sky.
+    const cols = 24, half = ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN
+    for (let i = 0; i < cols; i++) {
+      const x0 = (i / cols * 2 - 1) * half, x1 = ((i + 1) / cols * 2 - 1) * half
+      for (let k = 0; k <= 8; k++) {
+        const x = x0 + (x1 - x0) * k / 8
+        if (Math.abs(x) > ARCH_OPENING_WIDTH / 2) continue
+        const chord = farSheetTop(x0) + (farSheetTop(x1) - farSheetTop(x0)) * k / 8
+        expect(chord).toBeGreaterThan(farOpeningTop(x))
+      }
+    }
     expect(Math.max(...o.indices)).toBeLessThan(o.positions.length / 3)
   })
 
