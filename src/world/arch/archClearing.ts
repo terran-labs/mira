@@ -36,8 +36,8 @@ export function archFootprintRadius(site: ArchSite): number {
 }
 /** Clear approach in front of the arch, metres. */
 export const ARCH_APPROACH = 60
-/** Clear run-out behind the far face, metres. */
-export const ARCH_RUNOUT = 40
+/** Clear run-out behind the far face, metres: as long as the approach, since the door is used from both sides. */
+export const ARCH_RUNOUT = 60
 /** Half the width of the corridor kept clear through the arch, metres. */
 export const ARCH_CORRIDOR_HALF_WIDTH = 8
 /**
@@ -45,8 +45,8 @@ export const ARCH_CORRIDOR_HALF_WIDTH = 8
  * has to be seen: with an even strip the first Alpine frames had a birch across the doorway.
  */
 export const ARCH_APPROACH_FLARE = 0.25
-/** Half the width kept clear at `along` metres in front of the opening (behind it: the plain corridor). */
-const corridorHalfWidthAt = (along: number): number => ARCH_CORRIDOR_HALF_WIDTH + ARCH_APPROACH_FLARE * Math.min(ARCH_APPROACH, Math.max(0, along))
+/** Half the width kept clear at `along` metres from the opening, on either side of it. */
+const corridorHalfWidthAt = (along: number): number => ARCH_CORRIDOR_HALF_WIDTH + ARCH_APPROACH_FLARE * Math.min(ARCH_APPROACH, Math.abs(along))
 
 const DISC_STEP = 8
 const DISC_RADIUS = 9

@@ -8,8 +8,13 @@
  * workers and the room server.
  *
  * Frame convention, the same as the gateway gun's (`src/gear/portal/portalMath.ts`): `p` is the
- * centre of the opening, `n` is the unit normal pointing OUT of the front face (the side a
- * driver approaches from and the side an arriving vehicle leaves by), `up` is the opening's up.
+ * centre of the opening, `n` is the unit normal pointing OUT of the front face (the side toward
+ * the landing, which a new arrival approaches from), `up` is the opening's up.
+ *
+ * The arch is a door in a wall, open both ways, and a driver goes straight on through it: in at
+ * the front of one arch is out at the back of the other, heading inland. `archFacePose` gives
+ * the face a driver is on and `archExitPose` the face they come out of; the crossing and the
+ * far view use those two poses and nothing else, so what is seen is where the driver goes.
  */
 import type { PortalPose, Vec3Tuple } from '../../gear/portal/portalMath'
 
@@ -67,6 +72,21 @@ export interface ArchSite {
   readonly groundY: number
   /** True when the footing stands in liquid and the monolith needs its causeway. */
   readonly wet: boolean
+}
+
+/** The arch as seen from one side: the site's own pose from the front, turned about from the back. */
+export function archFacePose(pose: PortalPose, front: boolean): PortalPose {
+  return front ? pose : { p: pose.p, n: [-pose.n[0], -pose.n[1], -pose.n[2]], up: pose.up }
+}
+
+/**
+ * The face of the far arch a driver comes out of, its `n` pointing the way they leave. In at the
+ * front, out at the back: landings stand near the rim and face inland, so the front looks out
+ * over the rim at almost nothing (24 December 2026: outlook 0 to 0.4 at every site measured) and
+ * the back looks at the country an arrival is meant to see.
+ */
+export function archExitPose(far: PortalPose, enteredFront: boolean): PortalPose {
+  return archFacePose(far, !enteredFront)
 }
 
 /** The two floor plates that step the destination, in the arch's own frame (right, up, n), metres. */

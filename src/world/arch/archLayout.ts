@@ -17,8 +17,9 @@
  *    within its length), 60 m of clear approach in front and 40 m of run-out behind;
  *    among those, the more level the better;
  *  - no crest between the landing and the plinth, so the whole arch stands in view from its own
- *    approach, and an outlook: hills, cliffs or open sea standing over the horizon in front of
- *    it, because that is the picture the arch gives every other world of this one;
+ *    approach, and an outlook inland: hills, cliffs or open sea standing over the horizon beyond
+ *    it as the landing faces it, because that is the picture the arch gives every other world of
+ *    this one, and the way a driver comes out (`archExitPose`);
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
  *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
  *    causeway. It is never under the surface of water or lava.
@@ -173,8 +174,10 @@ export interface ArchSiteSearch {
   readonly dirZ: number
   /** Metres of ground standing over the sight line from the approach to the plinth's front edge; 0 when none does. */
   readonly crest: number
-  /** 0 bare horizon to 1 hills right across: what the arch looks out on, and what other worlds see through theirs. */
+  /** 0 bare horizon to 1 hills right across: inland, the way a driver comes out and other worlds see through theirs. */
   readonly outlook: number
+  /** The same back over the landing: what is seen through the far side of the door. For reports. */
+  readonly outlookBack: number
 }
 
 const sq = (v: number) => v * v
@@ -287,20 +290,20 @@ interface Candidate {
 }
 
 /**
- * How far the ground stands over the sight lines from the approach to the front edge of the deck,
- * metres. Seen from the landing and from the start of the corridor, to the middle of the edge and
- * near each end: a dune over any of them hides the plinth or half of it.
+ * How far the ground stands over the sight lines from an approach to the near edge of the deck,
+ * metres: from each distance in `froms` along (nx, nz), to the middle of the edge and near each
+ * end. A dune over any of them hides the plinth or half of it.
  */
-function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, dist: number): number {
+function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, edge: number, froms: readonly number[]): number {
   const rx = -nz, rz = nx
   let crest = 0
-  for (const from of [dist, ARCH_APPROACH]) {
+  for (const from of froms) {
     const ex = x + nx * from, ez = z + nz * from
     const eye = g.heightAt(ex, ez) + APPROACH_EYE
     for (const side of [-0.75, 0, 0.75]) {
       const u = side * ARCH_DECK_HALF_WIDTH
-      const tx = x + nx * ARCH_DECK_FRONT + rx * u, tz = z + nz * ARCH_DECK_FRONT + rz * u
-      const steps = Math.ceil((from - ARCH_DECK_FRONT) / STEP)
+      const tx = x + nx * edge + rx * u, tz = z + nz * edge + rz * u
+      const steps = Math.ceil((from - edge) / STEP)
       for (let i = 1; i < steps; i++) {
         const t = i / steps
         const over = g.heightAt(ex + (tx - ex) * t, ez + (tz - ez) * t) - (eye + (sill - eye) * t)
@@ -312,7 +315,7 @@ function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, 
 }
 
 /**
- * What stands over the horizon in front of the arch, 0 to 1, on the round planet as it is drawn. An
+ * What stands over the horizon from the arch along (nx, nz), 0 to 1, on the round planet as it is drawn. An
  * arch on a bare rise looks out on sky: on a world this small, level ground is under the horizon
  * within a hundred metres.
  */
@@ -503,8 +506,9 @@ function consider(
     return Infinity
   }
   if (tally && inFront) tally.counts.ok = (tally.counts.ok ?? 0) + 1
-  const crest = crestOver(g, x, z, nx, nz, sill, dist)
-  const outlook = outlookFrom(g, x, z, nx, nz, sill)
+  // From the landing's side, and from the side a driver comes out on and turns back to.
+  const crest = Math.max(crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, [dist, ARCH_APPROACH]), crestOver(g, x, z, -nx, -nz, sill, ARCH_DECK_BACK, [ARCH_RUNOUT]))
+  const outlook = outlookFrom(g, x, z, -nx, -nz, sill)
   const score = penalty
     + crest * CREST_COST
     + (1 - outlook) * OUTLOOK_COST
@@ -587,7 +591,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */
