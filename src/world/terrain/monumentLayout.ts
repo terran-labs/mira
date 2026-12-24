@@ -9,7 +9,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { normalize2, withinPolyline } from './raster'
 import { applyRouteSurfaces, monumentRoadGround, planMonumentApproach } from './architectureLayout'
-import { MONUMENT_ROAD_PROBE, monumentRoadPlanner, type MonumentRoadNote, type MonumentRoadPlanner } from './monumentRoad'
+import { monumentRoadPlanner, type MonumentRoadNote, type MonumentRoadPlanner } from './monumentRoad'
 import { roadArrivalsOn } from './roadArrivals'
 import type { Road } from './roads'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
@@ -275,27 +275,23 @@ export const monumentPass: TerrainPass = {
     // approaches' limits, and a site is a site only if such a road reaches it (#1009). The straight
     // approach cut its own slot 29 to 191 m deep on eight of twelve shipped Alpine worlds.
     //
-    // Which site: the one the straight approach would have been cut to, where a routed road
-    // reaches it, so a monument stays where it stood wherever the ground allows. Where none does
-    // (seven of twelve shipped Alpine worlds: no road within the grade and side slope limits climbs
-    // to it at any length), the candidates are tried best first: the placer's preferred band in its
-    // seeded order, then the rest by score. The placer's own order outside the band is its seeded
-    // tie break, which is no order of merit, and taking the first site with a road in that order
-    // put monuments on dull ground near the pad (seed 123456: relief 44 m at 553 m, against 147 m
-    // at 913 m best first; the lead's run of 24 December 2026).
+    // Which site: relief first. The placer's preferred band (the sites within 0.75 of its best
+    // score) is tried by the relief round each site, highest first, then the rest by score, and
+    // the first with a road is the site. The band's own order is a seeded tie break, there to vary
+    // which good site wins, and it is no order of merit: on glaciated ground its first pick is
+    // often a low site on a trough floor. The site a straight approach would be cut to has no say:
+    // trying it first kept the monument where it stood on some worlds only, which made the rule
+    // turn on which ground a world has, and the straight approach goes with the classic roads
+    // (ruled 24 December 2026). Measured on the twelve census seeds that day, mean relief round the
+    // monument: shipped Alpine 138 m against 99 m classic, the second glaciated look 86 m against
+    // 60 m, with a road on every world.
     const routed = !!needsApproach && roadArrivalsOn(data)
     // (Cast, not annotated: both are set inside pickFrom, which the checker does not follow.)
     let planner = null as MonumentRoadPlanner | null
     let road = null as Road | null
     /** Set when no candidate on the world has a road: the monument then stands without one. */
     let roadless = false
-    /** Set while a routed world looks for the site a straight approach would be cut to. */
-    let straight = false
-    /** Where that site stood in the placer's order, and the site itself once it is refused a road. */
-    let straightTier = -1, straightRank = 0
-    let refused = null as { x: number; z: number } | null
-    const probe = MONUMENT_ROAD_PROBE.rule
-    const note: MonumentRoadNote = { road: -1, passed: 0, why: {}, mouth: 0, tier: -1, rank: 0, first: false, tries: [] }
+    const note: MonumentRoadNote = { road: -1, passed: 0, why: {}, mouth: 0, tier: -1, rank: 0, tries: [] }
     type Tier = (typeof tiers)[number]
     const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
       const passing: ScoredCandidate[] = []
@@ -355,22 +351,16 @@ export const monumentPass: TerrainPass = {
       if (needsApproach && !roadless) {
         // Honour the usual seeded ordering within the preferred band. If the
         // first site is offshore, try the next dry, reachable clearing.
-        // A routed road's sites are tried best first outside the band (see `routed` above).
-        // (The probe is a tool's, '' in every build: monumentRoad.ts.)
-        const byRoad = routed && !straight
-        const bestFirst = byRoad && probe !== 'placer'
-        const byRelief = byRoad && (probe === 'band by relief' || probe === 'relief first')
+        // A routed road's sites: the band by relief, the rest by score (see `routed` above).
+        const band = (c: ScoredCandidate) => c.baseScore >= maxBase - 0.75
         const ranked = passing.sort((a, b) =>
-          Number(b.baseScore >= maxBase - 0.75) - Number(a.baseScore >= maxBase - 0.75) ||
-          (byRelief && a.baseScore >= maxBase - 0.75 ? b.relief - a.relief : 0) ||
-          (bestFirst && a.baseScore < maxBase - 0.75 ? b.baseScore - a.baseScore : 0) ||
+          Number(band(b)) - Number(band(a)) ||
+          (routed ? (band(a) ? b.relief - a.relief : b.baseScore - a.baseScore) : 0) ||
           b.tieBreak - a.tieBreak)
         picked = null
         for (let rank = 1; rank <= ranked.length; rank++) {
           const site = ranked[rank - 1]
-          if (byRoad) {
-            // (Already tried, as the straight approach's site, and it has no road.)
-            if (refused && site.x === refused.x && site.z === refused.z) continue
+          if (routed) {
             planner ??= monumentRoadPlanner(data, s, monumentRoadGround(data))
             road = planner.to({ x: site.x, y: site.y, z: site.z, radius })
             if (road) { note.mouth = planner.mouth; note.tier = tiers.indexOf(tier); note.rank = rank; picked = site; break }
@@ -380,7 +370,7 @@ export const monumentPass: TerrainPass = {
             continue
           }
           approach = planMonumentApproach(data, s, { ...site, radius })
-          if (approach) { picked = site; straightTier = tiers.indexOf(tier); straightRank = rank; break }
+          if (approach) { picked = site; break }
         }
       }
       if (!picked) return null
@@ -430,39 +420,12 @@ export const monumentPass: TerrainPass = {
     }
     return best
     }
-    let best: MonumentPlacement | null = null
-    if (!routed) best = place()
-    else {
-      if (probe !== 'placer' && probe !== 'relief first') {
-        // The site a straight approach would be cut to, tried before every other.
-        const original = { scale, radius, monHeight }
-        straight = true
-        const site = place()
-        straight = false
-        approach = undefined
-        if (site) {
-          planner ??= monumentRoadPlanner(data, s, monumentRoadGround(data))
-          road = planner.to({ x: site.x, y: site.y, z: site.z, radius })
-          if (road) {
-            best = site
-            note.mouth = planner.mouth; note.tier = straightTier; note.rank = straightRank; note.first = true
-          } else {
-            refused = { x: site.x, z: site.z }
-            note.passed++
-            note.why[planner.why] = (note.why[planner.why] ?? 0) + 1
-            note.tries.push({ x: site.x, z: site.z, tier: straightTier, rank: straightRank, why: planner.why })
-            // (The placer may have shrunk the monument to seat it there: not for another site.)
-            ;({ scale, radius, monHeight } = original)
-          }
-        }
-      }
-      if (!best) best = place()
-      // No candidate has a road within the limits: the monument still stands, where it would on a
-      // kind with no approach, and nothing is cut to reach it.
-      if (!best) {
-        roadless = true
-        best = place()
-      }
+    let best = place()
+    // No candidate has a road within the limits: the monument still stands, where it would on a
+    // kind with no approach, and nothing is cut to reach it.
+    if (!best && routed) {
+      roadless = true
+      best = place()
     }
     data.monument = best
     applyRouteSurfaces(data, s, approach, road)

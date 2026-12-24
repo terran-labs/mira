@@ -8,45 +8,45 @@
  * moved to a duller place is a cost. This prints both sites and both roads for each world, so
  * the move and what it buys can be read side by side.
  *
- * Each world is built as far as the monument pass, five times:
- *   classic       roads that arrive off: the straight approach.
- *   placer order  the routed rule as first built: the first site with a road in the placer's own
- *                 order (preferred band, then its seeded tie break). Kept for the comparison; no
- *                 build uses it.
- *   as built      the routed rule: the site a straight approach would be cut to, where a routed
- *                 road reaches it; where none does, the candidates best first (the preferred band
- *                 in its seeded order, then the rest by score).
- *   band by relief
- *                 as built, but the preferred band is tried by the relief round each site,
- *                 highest first. The band's seeded order is there to vary which good site wins,
- *                 and on glaciated ground its first pick is often a low site on a trough floor.
- *   relief first  the same order with no site tried ahead of it. Where the straight approach's
- *                 pick has a road it is taken before any order is consulted, so "band by relief"
- *                 moves only the worlds where that pick was refused; this row shows what the
- *                 order alone would choose.
- * Two rules with a longer road (two and four times the length limit, the classic site first) were
- * measured on 24 December 2026 and dropped: no classic site on shipped ground was refused for
- * length, and their two rows were identical.
+ * Each world is built as far as the monument pass, twice:
+ *   classic            roads that arrive off: the straight approach.
+ *   roads that arrive  the routed road, its site chosen relief first: the placer's preferred band
+ *                      tried by the relief round each site, highest first, then the rest by score.
+ * Other site rules were measured with this tool on 24 December 2026 and dropped: the placer's own
+ * seeded order (dull ground near the pad), the straight approach's pick tried first (it kept the
+ * monument where it stood on some worlds only, and on glaciated ground that pick is often a low
+ * site on a trough floor), and a longer road at two and four times the length limit (no classic
+ * site on shipped ground was refused for length).
  *
  * One line a world. The classic site with the relief round it (the higher of the rise and the
  * fall on rings 65 m and 135 m out: what the placer scores as drama), its height, its distance
- * from the arrival pad, and its road's length and the monument pass's own deepest cut on its
- * centre line. Then for each routed rule: the same site or MOVED n m; where the site taken stood
+ * from the arrival pad, whether its top can be seen from the pad, and its road's length and the
+ * monument pass's own deepest cut on its centre line. Then with roads that arrive: the same site
+ * or MOVED n m; where the site taken stood
  * in the order it was found by (tier 0 is the placer's strictest rules, rank 1 is tried first);
  * its relief, height and distance from the pad; the road's length, the pass's own deepest cut and
  * fill on the centre line (the ground just before the pass against the ground just after, read
  * every metre), the steepest 4 m on the centre line or 6 m either side, how winding it is (length
  * over the straight line from its start to the site) and its hairpins (stretches that turn
- * through more than 120 degrees within 80 m); and what became of the classic site under that
- * rule: taken, or why it has no road, or never tried.
+ * through more than 120 degrees within 80 m); and what became of the classic site: taken,
+ * or why it has no road, or never tried.
  * NO ROAD: no candidate had a road, and the monument stands without one.
  *
- * Then a table, one row a rule: how many worlds keep the classic site, the mean move, mean
- * relief, mean height and mean distance from the pad (over the worlds with a monument), the
- * roads' worst figures, and what refused the classic site where it was refused.
+ * Seen from the pad: a ray from the arrival pad to the monument's top over the height field as
+ * the monument pass leaves it, on the planet as it is drawn (a sphere of radius
+ * size / (2 sqrt(pi) curve) at world.curve's default 0.75, so ground falls away with distance).
+ * Read twice, from a driver's eye 2 m over the pad and from the 6 m the placer takes for the
+ * camera at a pad. The placer keeps the monument over the horizon from the first pad on purpose
+ * wherever it can (monumentHorizonDistance: its four strictest tiers refuse a site nearer than
+ * the horizon), so HIDDEN is the placer's intent on most worlds and no fault of the road.
+ *
+ * Then a table, one row a build: how many worlds keep the classic site, the mean move, mean
+ * relief, mean height and mean distance from the pad (over the worlds with a monument), how many
+ * tops can be seen from the pad, the roads' worst figures, and what refused the classic site
+ * where it was refused.
  *
  * --steps adds a line a world saying where each road's steepest 4 m stands and on which line.
- * --tries adds, for each routed rule, the count of tries passed over by reason.
+ * --tries adds the count of sites tried and passed over, by reason.
  *
  * A report, not a check. The check is tests/world/monument-road-slot-1009.test.ts.
  *
@@ -58,9 +58,10 @@
  *                                                             set world settings after the recipe
  */
 import { params } from '../shared/params'
+import { wrapCoord, wrapDelta } from '../shared/wrap'
 import { applyPlanet, PLANETS } from '../src/world/planets'
 import { defaultPasses, generateTerrain, type TerrainData } from '../src/world/terrain/generate'
-import { MONUMENT_ROAD_PROBE } from '../src/world/terrain/monumentRoad'
+import { ARCHETYPE_MAX_HEIGHT } from '../src/world/terrain/monumentLayout'
 import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
 import type { Road } from '../src/world/terrain/roads'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -76,11 +77,12 @@ const kinds = PLANETS.map(p => p.id).filter(id => only.includes(id))
 const round = (v: number) => Math.round(v)
 const LIMIT = 9
 
-interface Rule { name: string; rule: (typeof MONUMENT_ROAD_PROBE)['rule'] }
-const RULES: Rule[] = [
-  { name: 'placer order', rule: 'placer' }, { name: 'as built', rule: '' },
-  { name: 'band by relief', rule: 'band by relief' }, { name: 'relief first', rule: 'relief first' },
-]
+/** The routed build's name in every line and row. */
+const ARRIVE = 'roads that arrive'
+/** world.curve's default (src/world/curve.ts, read here by value: that module draws, this tool does not). */
+const CURVE = 0.75
+/** A driver's eye over the pad, and the camera height the placer's horizon rule takes there. */
+const EYE = 2, CAMERA = 6
 
 interface Built {
   data: TerrainData
@@ -91,10 +93,9 @@ interface Built {
   road: Road | null
 }
 
-/** One world as far as the monument pass: classic (`rule` null) or routed under a rule. */
-function build(seed: number, rule: Rule | null): Built | null {
-  const settings = { ...currentTerrainSettings(), roadArrivals: rule ? 1 : 0 }
-  MONUMENT_ROAD_PROBE.rule = rule?.rule ?? ''
+/** One world as far as the monument pass, classic or with roads that arrive. */
+function build(seed: number, arrive: boolean): Built | null {
+  const settings = { ...currentTerrainSettings(), roadArrivals: arrive ? 1 : 0 }
   const all = defaultPasses()
   const stop = all.findIndex(pass => pass.name === 'monument')
   if (stop < 0) return null
@@ -109,7 +110,6 @@ function build(seed: number, rule: Rule | null): Built | null {
       },
     })),
   })
-  MONUMENT_ROAD_PROBE.rule = ''
   if (!before || !beside) return null
   return { data, before, beside, road: data.roads.length > roads ? data.roads[data.roads.length - 1] : null }
 }
@@ -190,11 +190,41 @@ function relief(data: TerrainData, x: number, z: number, y: number): number {
   return Math.max(high - y, y - low)
 }
 
-interface Row { kind: string; rule: string; worlds: number; monuments: number; keepClassicSite: number; straightPick: number; meanMoveM: number; meanReliefM: number; meanHeightM: number; meanPadM: number; roads: number; noRoad: number; meanLengthM: number; overLimit: number; deepestCutM: number; deepestFillM: number; worstStepDeg: number; mostHairpins: number; flatsMoved: number; classicSiteRefusedFor: string }
+/**
+ * Whether the monument's top can be seen from the arrival pad, `eye` metres over it: null where
+ * it can, else what stands in the way. The ray is drawn in its own vertical plane through the
+ * planet's centre, where a point `d` metres along the ground at height `h` stands at
+ * ((R + h) sin(d / R), (R + h) cos(d / R) - R).
+ */
+function hidden(data: TerrainData, eye: number): string | null {
+  const m = data.monument, pad = data.layout.spawns[0]
+  if (!m || !pad) return null
+  const size = data.size, R = size / (2 * Math.sqrt(Math.PI) * CURVE)
+  const dx = wrapDelta(pad.x, m.x, size), dz = wrapDelta(pad.z, m.z, size)
+  const dist = Math.hypot(dx, dz)
+  if (dist < 8) return null
+  if (dist / R >= Math.PI / 2) return 'round the planet'
+  const at = (d: number, h: number) => ({ u: (R + h) * Math.sin(d / R), v: (R + h) * Math.cos(d / R) - R })
+  const ground = (d: number) => read(data, data.heights, wrapCoord(pad.x + dx / dist * d, size), wrapCoord(pad.z + dz / dist * d, size))
+  const from = at(0, ground(0) + eye)
+  const to = at(dist, m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale)
+  const over = (p: { u: number; v: number }) => p.v - (from.v + (to.v - from.v) * (p.u - from.u) / (to.u - from.u))
+  // The ground that stands highest over the ray, and whether a bare planet would hide the top alone.
+  let worst = 0, where = 0, height = 0, curve = false
+  for (let d = 4; d < dist - m.radius; d += 4) {
+    const h = ground(d), by = over(at(d, h))
+    if (by > worst) { worst = by; where = d; height = h }
+    if (over(at(d, 0)) > 0) curve = true
+  }
+  if (worst <= 0) return null
+  return `ground ${round(where)} m out at ${round(height)} m, ${round(worst)} m over the ray${curve ? ', and the planet\'s curve alone' : ''}`
+}
+
+interface Row { kind: string; rule: string; worlds: number; monuments: number; keepClassicSite: number; meanMoveM: number; meanReliefM: number; meanHeightM: number; meanPadM: number; topSeenFromPad: number; topSeenByCamera: number; roads: number; noRoad: number; meanLengthM: number; overLimit: number; deepestCutM: number; deepestFillM: number; worstStepDeg: number; mostHairpins: number; flatsMoved: number; classicSiteRefusedFor: string }
 const table: Row[] = []
 for (const kind of kinds) {
-  const blank = (rule: string): Row & { moved: number; refused: Record<string, number> } => ({ kind, rule, worlds: 0, monuments: 0, keepClassicSite: 0, straightPick: 0, meanMoveM: 0, meanReliefM: 0, meanHeightM: 0, meanPadM: 0, roads: 0, noRoad: 0, meanLengthM: 0, overLimit: 0, deepestCutM: 0, deepestFillM: 0, worstStepDeg: 0, mostHairpins: 0, flatsMoved: 0, classicSiteRefusedFor: '', moved: 0, refused: {} })
-  const rows = [blank('classic'), ...RULES.map(rule => blank(rule.name))]
+  const blank = (rule: string): Row & { moved: number; refused: Record<string, number> } => ({ kind, rule, worlds: 0, monuments: 0, keepClassicSite: 0, meanMoveM: 0, meanReliefM: 0, meanHeightM: 0, meanPadM: 0, topSeenFromPad: 0, topSeenByCamera: 0, roads: 0, noRoad: 0, meanLengthM: 0, overLimit: 0, deepestCutM: 0, deepestFillM: 0, worstStepDeg: 0, mostHairpins: 0, flatsMoved: 0, classicSiteRefusedFor: '', moved: 0, refused: {} })
+  const rows = [blank('classic'), blank(ARRIVE)]
   const tally = (row: (typeof rows)[number], b: Built, f: RoadFigures | null) => {
     row.worlds++
     const m = b.data.monument
@@ -204,6 +234,8 @@ for (const kind of kinds) {
       row.meanReliefM += relief(b.data, m.x, m.z, m.y)
       row.meanHeightM += m.y
       row.meanPadM += Math.hypot(m.x - pad.x, m.z - pad.z)
+      if (!hidden(b.data, EYE)) row.topSeenFromPad++
+      if (!hidden(b.data, CAMERA)) row.topSeenByCamera++
     }
     if (!f) return
     row.roads++
@@ -219,7 +251,9 @@ for (const kind of kinds) {
     const m = data.monument
     if (!m) return 'NO MONUMENT'
     const pad = data.layout.spawns[0]
-    return `relief ${round(relief(data, m.x, m.z, m.y))} m, at ${round(m.y)} m, ${round(Math.hypot(m.x - pad.x, m.z - pad.z))} m from the pad`
+    const eye = hidden(data, EYE), camera = hidden(data, CAMERA)
+    const seen = !eye ? 'its top SEEN from the pad' : `its top HIDDEN from the pad by ${eye}${camera ? '' : ' (seen from the camera 6 m up)'}`
+    return `relief ${round(relief(data, m.x, m.z, m.y))} m, at ${round(m.y)} m, ${round(Math.hypot(m.x - pad.x, m.z - pad.z))} m from the pad, ${seen}`
   }
   const roadOf = (f: RoadFigures | null): string => f
     ? `road ${f.length} m, cut ${f.cut.toFixed(1)} fill ${f.fill.toFixed(1)} m${f.cut > LIMIT || f.fill > LIMIT ? ' OVER THE LIMIT' : ''}, steepest ${f.step.toFixed(1)} degrees, winding ${f.winding.toFixed(2)}, hairpins ${f.hairpins}${f.flats ? `, FLATS MOVED ${f.flats}` : ''}`
@@ -227,7 +261,7 @@ for (const kind of kinds) {
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     for (const [id, value] of sets) params.set(id, value)
-    const classic = build(seed, null)
+    const classic = build(seed, false)
     if (!classic) { console.log(`${kind} seed ${seed}: this world has no monument pass`); continue }
     const a = classic.data.monument
     const fa = measure(classic)
@@ -236,27 +270,27 @@ for (const kind of kinds) {
     let line = `${kind} seed ${seed} | classic: ${a ? `x ${round(a.x)} z ${round(a.z)}, ` : ''}${place(classic.data)}, ${roadOf(fa)}`
     const steps = [`classic ${fa ? fa.stepAt : 'no road'}`]
     const tries: string[] = []
-    RULES.forEach((rule, index) => {
-      const routed = build(seed, rule)
-      if (!routed) return
-      const row = rows[index + 1]
+    const routed = build(seed, true)
+    if (routed) {
+      const row = rows[1]
       const b = routed.data.monument, note = routed.data.monumentRoad
       const fb = measure(routed)
       tally(row, routed, fb)
-      if (!note) { line += ` | ${rule.name}: roads that arrive did not apply to this world`; return }
-      if (note.road < 0) row.noRoad++
-      const moved = a && b ? Math.hypot(a.x - b.x, a.z - b.z) : 0
-      if (a && b && moved <= 1) row.keepClassicSite++
-      if (moved > 1) { row.moved++; row.meanMoveM += moved }
-      // What became of the classic site under this rule.
-      const tried = a ? note.tries.find(t => Math.hypot(t.x - a.x, t.z - a.z) < 1) : undefined
-      if (note.first) row.straightPick++
-      const fate = !a ? '' : moved <= 1 && b ? '' : tried ? `; classic site (tier ${tried.tier} rank ${tried.rank}) refused: ${tried.why}` : note.first ? '; the straight approach picks this site beside the roads that arrive, not the classic one' : '; classic site never tried'
-      if (tried && moved > 1) row.refused[tried.why] = (row.refused[tried.why] ?? 0) + 1
-      line += ` | ${rule.name}: ${note.road < 0 ? 'NO ROAD, ' : ''}${!b ? 'NO MONUMENT' : moved > 1 ? `MOVED ${round(moved)} m to tier ${note.tier} rank ${note.rank}, ${place(routed.data)}` : 'the classic site'}, ${roadOf(fb)}${fate}`
-      steps.push(`${rule.name} ${fb ? fb.stepAt : 'no road'}`)
-      tries.push(`${rule.name}: ${note.passed} tries passed over${note.passed ? ' (' + Object.entries(note.why).map(([reason, count]) => `${count} ${reason}`).join(', ') + ')' : ''}`)
-    })
+      if (!note) line += ` | ${ARRIVE}: did not apply to this world`
+      else {
+        if (note.road < 0) row.noRoad++
+        const moved = a && b ? Math.hypot(a.x - b.x, a.z - b.z) : 0
+        if (a && b && moved <= 1) row.keepClassicSite++
+        if (moved > 1) { row.moved++; row.meanMoveM += moved }
+        // What became of the classic site.
+        const tried = a ? note.tries.find(t => Math.hypot(t.x - a.x, t.z - a.z) < 1) : undefined
+        const fate = !a ? '' : moved <= 1 && b ? '' : tried ? `; classic site (tier ${tried.tier} rank ${tried.rank}) refused: ${tried.why}` : '; classic site never tried'
+        if (tried && moved > 1) row.refused[tried.why] = (row.refused[tried.why] ?? 0) + 1
+        line += ` | ${ARRIVE}: ${note.road < 0 ? 'NO ROAD, ' : ''}${!b ? 'NO MONUMENT' : moved > 1 ? `MOVED ${round(moved)} m to tier ${note.tier} rank ${note.rank}, ${place(routed.data)}` : 'the classic site'}, ${roadOf(fb)}${fate}`
+        steps.push(`${ARRIVE} ${fb ? fb.stepAt : 'no road'}`)
+        tries.push(`${note.passed} sites passed over${note.passed ? ' (' + Object.entries(note.why).map(([reason, count]) => `${count} ${reason}`).join(', ') + ')' : ''}`)
+      }
+    }
     console.log(line)
     if (flag('--steps')) console.log(`${kind} seed ${seed} steepest 4 m | ${steps.join(' | ')}`)
     if (flag('--tries')) console.log(`${kind} seed ${seed} tries | ${tries.join(' | ')}`)
@@ -275,5 +309,5 @@ for (const kind of kinds) {
   }
 }
 console.log(`\nSeeds: ${seeds.join(', ')}${sets.length ? '. Settings: ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}`)
-console.log(`One row a rule. keepClassicSite: worlds whose monument stands where the classic placer put it. straightPick: worlds where the site taken is the straight approach's own pick beside the roads that arrive, taken before any order was consulted (it is the classic site only where keepClassicSite counts it). meanMoveM: over the worlds where it moved. meanReliefM, meanHeightM and meanPadM: the relief round the site as the placer scores it, its height and its distance from the arrival pad, mean over the worlds with a monument: a routed rule that is markedly lower on relief than the classic row is what the move costs in setting. noRoad: no candidate site had a road within the limits, so the monument stands without one. overLimit: roads the monument pass cut or filled over ${LIMIT} m on their own centre line. classicSiteRefusedFor: on the worlds where the monument moved, why the classic site had no road ("no road within the grade and side slope limits reaches it" is ground no road of any length climbs to; "longer than a monument road may be" is the length limit alone). The placer's score is remoteness from the pads (up to 3.0), relief (up to 1.1), height (up to 0.75, falling off over 140 m), the outer island (0.55) and flatness (up to 0.9), so best first can prefer a far, flat site to a dramatic one.`)
+console.log(`One row a build. keepClassicSite: worlds whose monument stands where the classic placer put it. meanMoveM: over the worlds where it moved. meanReliefM, meanHeightM and meanPadM: the relief round the site as the placer scores it, its height and its distance from the arrival pad, mean over the worlds with a monument: a routed row markedly lower on relief than the classic row is what the move costs in setting. topSeenFromPad and topSeenByCamera: worlds where a ray from 2 m and from 6 m over the arrival pad reaches the monument's top over the ground and the planet's curve (the placer hides the monument over the horizon from the first pad on purpose where it can, so a low count is its intent). noRoad: no candidate site had a road within the limits, so the monument stands without one. overLimit: roads the monument pass cut or filled over ${LIMIT} m on their own centre line. classicSiteRefusedFor: on the worlds where the monument moved, why the classic site had no road ("no road within the grade and side slope limits reaches it" is ground no road of any length climbs to; "longer than a monument road may be" is the length limit alone). The placer's score is remoteness from the pads (up to 3.0), relief (up to 1.1), height (up to 0.75, falling off over 140 m), the outer island (0.55) and flatness (up to 0.9), so the sites outside the preferred band, tried by score, can put a far, flat site ahead of a dramatic one.`)
 console.table(table)

@@ -49,25 +49,9 @@ export interface MonumentRoadNote {
    */
   tier: number
   rank: number
-  /** True where the site taken is the one a straight approach would have been cut to. */
-  first: boolean
   /** Every site tried and passed over, in order, with its tier, its rank there and why it has no road. */
   tries: { x: number; z: number; tier: number; rank: number; why: string }[]
 }
-
-/**
- * For tools/monument-road-sites.ts only, to print what other site rules would give. No build
- * writes this; '' is the rule as built.
- *  - 'placer': the first site with a road in the placer's own order, with no site tried ahead
- *    of the rest and the sites outside the preferred band in their seeded order (the rule as
- *    first built, 24 December 2026: it moved the monument on nine of twelve shipped Alpine
- *    worlds, to duller ground on several).
- *  - 'band by relief': as built, but the preferred band is tried by the relief round each site,
- *    highest first, not in its seeded order.
- *  - 'relief first': the same order, and no site is tried ahead of it: the straight approach's
- *    own pick has no say.
- */
-export const MONUMENT_ROAD_PROBE = { rule: '' as '' | 'placer' | 'band by relief' | 'relief first' }
 
 declare module './generate' {
   interface TerrainData {
