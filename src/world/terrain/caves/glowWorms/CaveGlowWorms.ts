@@ -31,7 +31,7 @@ import {
   GLOW_WORM_LOOKS, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK, KIND_WASH,
   applyGlowWormLook, createGlowWormMaterial, glowWormQuad, glowWormUniforms,
 } from './material'
-import { type GlowWormColony, cavernHostsGlowWorms, planGlowWormSteps } from './plan'
+import { type GlowWormColony, NO_WATER, cavernHostsGlowWorms, planGlowWormSteps } from './plan'
 
 const P = { group: 'Caves', scope: 'client' } as const
 /** The one setting: which glow worms a cave holds. The same default on beta and production. */
@@ -73,6 +73,7 @@ interface Colony {
   silk: THREE.Mesh | null
   mirrors: THREE.Mesh | null
   count: number
+  plan: GlowWormColony
   lastSeen: number
 }
 
@@ -138,6 +139,37 @@ export class CaveGlowWorms implements System {
       mirrors: c.mirrors && c.mirrors.visible ? (c.mirrors.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
       washes: c.washes ? (c.washes.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
     }))
+  }
+
+  /**
+   * For capture tools: where each built colony's lights are in the world. The middle of the
+   * lights, the densest knot of them, how high the roof is there and the water under them.
+   */
+  survey(): { cavern: CavernPlacement; lights: number; middle: [number, number, number]; knot: [number, number, number]; water: number | null }[] {
+    return [...this.colonies.values()].map(c => {
+      const p = c.plan.positions, d = c.plan.data, n = c.count
+      const ox = c.group.position.x, oz = c.group.position.z
+      let mx = 0, my = 0, mz = 0, water: number | null = null
+      for (let i = 0; i < n; i++) {
+        mx += p[i * 3]; my += p[i * 3 + 1]; mz += p[i * 3 + 2]
+        if (d[i * 4 + 3] > NO_WATER / 2) water = d[i * 4 + 3]
+      }
+      // The densest knot: the light with the most neighbours within a metre, from a sample.
+      let best = 0, bestN = -1
+      for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 160))) {
+        let near = 0
+        for (let j = 0; j < n; j += 3) {
+          const dx = p[i * 3] - p[j * 3], dy = p[i * 3 + 1] - p[j * 3 + 1], dz = p[i * 3 + 2] - p[j * 3 + 2]
+          if (dx * dx + dy * dy + dz * dz < 1) near++
+        }
+        if (near > bestN) { bestN = near; best = i }
+      }
+      return {
+        cavern: c.cavern, lights: n, water,
+        middle: [ox + mx / n, my / n, oz + mz / n],
+        knot: [ox + p[best * 3], p[best * 3 + 1], oz + p[best * 3 + 2]],
+      }
+    })
   }
 
   /** Caverns of this world that can hold a colony. */
@@ -309,7 +341,7 @@ export class CaveGlowWorms implements System {
     this.group.add(group)
     group.updateMatrixWorld(true)
     markStaticCurveTree(this.group)
-    this.colonies.set(cavern, { cavern, group, lights, washes, silk, mirrors, count: plan.count, lastSeen: this.frame })
+    this.colonies.set(cavern, { cavern, group, lights, washes, silk, mirrors, count: plan.count, plan, lastSeen: this.frame })
     if (this.colonies.size > COLONY_CAP) {
       let oldest: Colony | null = null
       for (const c of this.colonies.values()) if (c.cavern !== cavern && (!oldest || c.lastSeen < oldest.lastSeen)) oldest = c
