@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { BEAR_FAMILIES, bearSlide, type BearMember } from '../../src/world/creatures/glacialFauna/bearFamily'
-import { bearLookAtRest, polarBear, type BearLook } from '../../src/world/creatures/glacialFauna/polarBear'
+import { BEAR_LOOK_COUNT, bearLookAtRest, polarBear, type BearLook } from '../../src/world/creatures/glacialFauna/polarBear'
 import { turnOnSpot, type CreatureLeg } from '../../src/world/creatures/plan'
 import { newCreaturePose, settlePose, standPose, walkPose, type CreatureGround } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
@@ -35,43 +35,44 @@ function build(info: BearMember, mobile = false, variant = 0) {
 }
 
 describe('Glacial polar bears', () => {
-  it('keeps four valid bone slots per vertex, with blends through spine, neck and limb roots at every distance', () => {
-    for (const mobile of [false, true]) for (const info of BEAR_FAMILIES.flat()) {
-      const { meshes, batch, dispose } = build(info, mobile)
-      expect(meshes.length).toBeGreaterThan(0)
-      const bones = meshes[0].skeleton.bones
-      expect(bones.length).toBeLessThanOrEqual(32)
-      console.info(info.name, mobile ? 'mobile' : 'desktop', batch.triangles, bones.length, meshes.map(m => m.geometry.attributes.position.count))
-      for (const mesh of meshes) {
-        const { skinWeight: w, skinIndex: slot } = mesh.geometry.attributes
-        const blended = new Set<string>()
-        for (let i = 0; i < w.count; i++) {
-          let sum = 0
-          for (let k = 0; k < 4; k++) {
-            const bone = bones[slot.getComponent(i, k)], share = w.getComponent(i, k)
-            if (!bone || !(share >= 0 && share <= 1)) throw new Error('Invalid joint in ' + mesh.name)
-            sum += share
-            if (share > .01 && share < .99) blended.add(bone.name)
+  it.each(Array.from({ length: BEAR_LOOK_COUNT }, (_, i) => i))(
+    'keeps skin bound through the spine, neck and limb roots at every distance for look %i', variant => {
+      for (const mobile of [false, true]) for (const info of BEAR_FAMILIES.flat()) {
+        const { meshes, batch, dispose } = build(info, mobile, variant)
+        expect(meshes.length).toBeGreaterThan(0)
+        const bones = meshes[0].skeleton.bones
+        expect(bones.length).toBeLessThanOrEqual(32)
+        console.info(info.name, variant, mobile ? 'mobile' : 'desktop', batch.triangles, bones.length, meshes.map(m => m.geometry.attributes.position.count))
+        for (const mesh of meshes) {
+          const { skinWeight: w, skinIndex: slot } = mesh.geometry.attributes
+          const blended = new Set<string>()
+          for (let i = 0; i < w.count; i++) {
+            let sum = 0
+            for (let k = 0; k < 4; k++) {
+              const bone = bones[slot.getComponent(i, k)], share = w.getComponent(i, k)
+              if (!bone || !(share >= 0 && share <= 1)) throw new Error('Invalid joint in ' + mesh.name)
+              sum += share
+              if (share > .01 && share < .99) blended.add(bone.name)
+            }
+            if (!(Math.abs(sum - 1) < 1e-5)) throw new Error('Unbound skin in ' + mesh.name)
           }
-          if (!(Math.abs(sum - 1) < 1e-5)) throw new Error('Unbound skin in ' + mesh.name)
-        }
-        // A single edge spanning a change of rigid joints leaves a hard crease in a bend.
-        const edges = mesh.geometry.index!.array
-        for (let j = 0; j < edges.length; j++) {
-          const a = edges[j], b = edges[j % 3 === 2 ? j - 2 : j + 1]
-          if (w.getX(a) === 1 && w.getX(b) === 1 && slot.getX(a) !== slot.getX(b)) {
-            throw new Error(mesh.name + ' rigid seam between ' + bones[slot.getX(a)].name + ' and ' + bones[slot.getX(b)].name)
+          // A single edge spanning a change of rigid joints leaves a hard crease in a bend.
+          const edges = mesh.geometry.index!.array
+          for (let j = 0; j < edges.length; j++) {
+            const a = edges[j], b = edges[j % 3 === 2 ? j - 2 : j + 1]
+            if (w.getX(a) === 1 && w.getX(b) === 1 && slot.getX(a) !== slot.getX(b)) {
+              throw new Error(mesh.name + ' rigid seam between ' + bones[slot.getX(a)].name + ' and ' + bones[slot.getX(b)].name)
+            }
+          }
+          if (mesh.name.endsWith('coat')) for (const bone of bones) {
+            if (/Pelvis|Loin|Chest|[Nn]eck|Poll|blade|thigh|upper arm/.test(bone.name)) {
+              expect(blended.has(bone.name), mesh.name + ' ' + bone.name).toBe(true)
+            }
           }
         }
-        if (mesh.name.endsWith('coat')) for (const bone of bones) {
-          if (/Pelvis|Loin|Chest|[Nn]eck|Poll|blade|thigh|upper arm/.test(bone.name)) {
-            expect(blended.has(bone.name), mesh.name + ' ' + bone.name).toBe(true)
-          }
-        }
+        dispose()
       }
-      dispose()
-    }
-  })
+    })
 
   it('keeps weight over fixed supports while reaching, sniffing and sitting across a slope', () => {
     const slope = (x: number, z: number) => .12 * x + .17 * z
