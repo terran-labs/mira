@@ -28,7 +28,7 @@ import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role }
 
 const watch = defineParam({
   id: 'fauna.drylands.watch', label: 'Drylands curiosity distance (m)', group: 'World: Animals',
-  scope: 'world', default: 14, min: 4, max: 30, step: .5,
+  scope: 'client', default: 14, min: 4, max: 30, step: .5,
 })
 const names = {
   sentinel: 'Prairie dog sentinel', west: 'Prairie dog west', east: 'Prairie dog east',
