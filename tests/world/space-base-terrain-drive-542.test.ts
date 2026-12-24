@@ -58,7 +58,8 @@ function worlds(): World[] {
     if (seeds) { for (const seed of seeds) out.push(world(planet, seed)); continue }
     for (const seed of [1, 2, 3]) {
       const w = world(planet, seed)
-      if ((w.data.spaceBases ?? []).length) { out.push(w); break }
+      // A planet with no base on any of the three still goes in, so its test can say so.
+      if ((w.data.spaceBases ?? []).length || seed === 3) { out.push(w); break }
     }
   }
   return out
