@@ -38,7 +38,7 @@ export const isBadlandsSea = (data: Pick<TerrainData, 'settings'>): boolean => l
  */
 export const SAND_GRAZERS: PodOptions = {
   stream: 30, members: 2, minDepth: 5, cruise: 1.1, mill: 0.35, stops: 3,
-  breathEvery: 240, breathFor: 7, cruiseDepth: 3.2, leaps: 0, spyHops: 0, restFor: 200, stopDepth: 16, body: 1.3,
+  breathEvery: 240, breathFor: 7, cruiseDepth: 3.2, leaps: 0, spyHops: 0, restFor: 200, stopDepth: 16, body: 1.6,
 }
 /** Deepest bed the grazers go down to feed on, metres under the surface (the lead's ruling, 23 December 2026). */
 export const GRAZE_BED = 30

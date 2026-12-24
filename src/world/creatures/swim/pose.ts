@@ -114,7 +114,7 @@ export const LEAP_PITCH = 0.8
 export const REST_TURN = 5
 /** How far under the surface line a body sleeping afloat hangs. */
 export const FLOAT_UNDER = 0.1
-const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
+const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }
 
 /** Where the pod's middle is at `t`, corners rounded. */
 export function podCentreAt(plan: PodPlan, t: number, out: { x: number; z: number }): void {
@@ -263,11 +263,8 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
       mood = 'leaping'
     } else {
       const r = smooth(u / 0.25) * smooth((1 - u) / 0.25)
-      // Stand where it began, and catch the pod up as it lies down again.
-      const t0 = t - (tc - e.start)
-      podCentreAt(plan, t0, held)
-      x += (held.x - centre.x) * r
-      z += (held.z - centre.z) * r
+      // It keeps its place in the pod as it stands: the pod only idles along while it mills, and
+      // one that stopped dead would have the swimmers behind it in its own lane swim through it.
       y += (sea.sea - 0.25 - y) * r
       upright = r
       breath = 0

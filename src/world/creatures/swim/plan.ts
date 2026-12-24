@@ -263,6 +263,27 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
   // One closed circuit: mill an octagon at each stop, then travel to the next.
   const points: number[] = [], speeds: number[] = [], milling: number[] = [], resting: number[] = [], waits: number[] = []
   const restFor = options.restFor ?? 0
+  // The routes first: each octagon is entered and left where it already runs the way the pod
+  // is going, so the path has no hairpin. (It used to run from the last corner in to the stop's
+  // middle and out again, sometimes straight back on itself, and a pod following its own path
+  // met itself there.)
+  const routes: Float64Array[] = []
+  for (let k = 0; k < stops.length && stops.length > 1; k++) {
+    const here = stops[k], next = stops[(k + 1) % stops.length]
+    const route = routeBetween(grid, sea.size, here[0], here[1], next[0], next[1])
+    if (!route || route.length < 4) return empty()
+    routes.push(route)
+  }
+  // The corner of the octagon whose stretch (arriving at it, or leaving it) runs most nearly along (dx, dz).
+  const cornerAlong = (dx: number, dz: number, turn: number, leaving: boolean): number => {
+    let best = 0, most = -Infinity
+    for (let c = 0; c < 8; c++) {
+      const from = OCT[(((leaving ? c : c - turn) % 8) + 8) % 8], to = OCT[(((leaving ? c + turn : c) % 8) + 8) % 8]
+      const along = (to[0] - from[0]) * dx + (to[1] - from[1]) * dz
+      if (along > most) { most = along; best = c }
+    }
+    return best
+  }
   let ox = 0, oz = 0
   const stopVertex: number[] = []
   for (let k = 0; k < stops.length; k++) {
@@ -270,7 +291,15 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
     stopVertex.push(points.length / 2)
     const r = grid.cell * (0.28 + 0.14 * draw(seed, k, 5))
     const turn = draw(seed, k, 6) < 0.5 ? 1 : -1
-    const first = Math.floor(draw(seed, k, 7) * 8)
+    let first = Math.floor(draw(seed, k, 7) * 8), round = 8
+    if (routes.length) {
+      const before = routes[(k + routes.length - 1) % routes.length], after = routes[k]
+      const n = before.length
+      first = cornerAlong(before[n - 2] - before[n - 4], before[n - 1] - before[n - 3], turn, true)
+      const last = cornerAlong(after[2] - after[0], after[3] - after[1], turn, false)
+      // Once right round, then on to the corner it leaves by.
+      round = 8 + ((((last - first) * turn) % 8) + 8) % 8
+    }
     // Where on the round it settles: half way if the bed there is clear, else the nearest corner
     // that is. A stop with no bed fit to lie on (a lagoon whose shelves are too narrow or too
     // deep) still has its rest: the animal sleeps afloat at the surface, half way round.
@@ -280,11 +309,11 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
       if (!restOk || restOk(here[0] + cx * r, here[1] + cz * r)) { restAt = v; break }
     }
     if (restAt < 0) { restAt = 4; restKind = 2 }
-    for (let v = 0; v <= 8; v++) {
+    for (let v = 0; v <= round; v++) {
       const [cx, cz] = OCT[(((first + turn * v) % 8) + 8) % 8]
       points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
-      speeds.push(v < 8 ? options.mill : options.cruise)
-      milling.push(v < 8 ? 1 : 0)
+      speeds.push(v < round ? options.mill : options.cruise)
+      milling.push(v < round ? 1 : 0)
       resting.push(0); waits.push(0)
       if (restFor > 0 && v === restAt) {
         // Settle: the same point again, with the rest as the wait between the two.
@@ -294,12 +323,11 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
         speeds.push(options.mill); milling.push(1); resting.push(0); waits.push(0)
       }
     }
-    const next = stops[(k + 1) % stops.length]
-    if (stops.length > 1) {
-      const route = routeBetween(grid, sea.size, here[0], here[1], next[0], next[1])
-      if (!route) return empty()
-      // The route starts on this stop's centre and ends on the next (or an image of it).
-      for (let v = 0; v + 1 < route.length / 2; v++) {
+    if (routes.length) {
+      const next = stops[(k + 1) % stops.length], route = routes[k]
+      // The route runs from this stop's middle to the next one's (or an image of it). Both ends
+      // are left out: the octagons stand in for them.
+      for (let v = 1; v + 1 < route.length / 2; v++) {
         points.push(route[v * 2] + ox, route[v * 2 + 1] + oz)
         speeds.push(options.cruise)
         milling.push(0); resting.push(0); waits.push(0)
@@ -317,13 +345,16 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
   const groups = Math.max(1, Math.ceil(options.members / 3))
   for (let m = 0; m < options.members; m++) {
     const row = Math.floor((m + 1) / 2), side = m === 0 ? 0 : m % 2 ? 1 : -1
-    // A vee, each row a body length behind the last and three quarters of one further out, so
-    // no two members can overlap whatever their drift (the first frames had one dolphin's beak
-    // through another's belly). `MEMBER_DRIFT` in the pose is the drift this leaves room for.
+    // Two lanes either side of the leader, in echelon: the next member along is always in the
+    // other lane, two thirds of a body length further back, so the one ahead in its own lane is
+    // a body length and a third away. The lanes are close to the path, well inside the bend of
+    // any corner, so they never cross (the first frames had one dolphin's beak through another's
+    // belly, and wider lanes crossed at corners). `MEMBER_DRIFT` in the pose is the drift this
+    // leaves room for.
     members.push({
       scale: 0.8 + 0.3 * draw(seed, m, 11),
-      right: side * body * (0.7 + 0.75 * row + 0.2 * draw(seed, m, 12)),
-      back: body * (1.3 * row + (row ? 0.3 * draw(seed, m, 13) : 0)),
+      right: side * body * (0.55 + 0.08 * draw(seed, m, 12)),
+      back: m ? body * (0.65 * m + 0.65 + 0.1 * (draw(seed, m, 13) - 0.5)) : 0,
       down: 0.5 * draw(seed, m, 14) + 0.25 * row,
       group: m % groups,
       breathLag: (m % groups) * (1.4 + 0.5 * draw(seed, m % groups, 15)),
