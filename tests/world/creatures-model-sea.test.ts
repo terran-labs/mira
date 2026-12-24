@@ -2,7 +2,9 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
-import { dolphinJoints, dolphinSkin } from '../../src/world/creatures/seaFauna/models'
+import {
+  dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH,
+} from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
 type Parts = Record<string, THREE.Object3D>
@@ -77,4 +79,41 @@ it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mob
   const skin = dolphinSkin(ctx, joints)
   check('Spinner', ctx.batch, joints, skin, ['chest','head','tail1','tail2','fluke','flipperL','flipperR'], [9000,4000,1200])
   ctx.palette.dispose()
+})
+
+it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to tail bend', species => {
+  const totals = []
+  for (const level of [0,1,2] as const) {
+    const mesh = reefFishGeometry(species, level)
+    const n = inspect(mesh)
+    totals.push(n)
+    expect(n).toBeLessThanOrEqual([300,120,40][level])
+    expect(Object.keys(mesh.attributes).sort()).toEqual(['color','normal','position','uv'])
+    expect(mesh.groups).toHaveLength(0)
+    const { position, uv } = mesh.attributes
+    const xs = new Set<number>(), edges = new Map<number, number>()
+    const index = mesh.getIndex()!.array
+    for (let i = 0; i < index.length; i++) {
+      const a = index[i], b = index[i % 3 === 2 ? i - 2 : i + 1]
+      const edge = a * position.count + b
+      edges.set(edge, (edges.get(edge) ?? 0) + 1)
+    }
+    for (const [edge, n] of edges) {
+      const a = Math.floor(edge / position.count), b = edge % position.count
+      if (n !== 1 || edges.get(b * position.count + a) !== 1) throw Error('Open or doubled fin')
+    }
+    const length = REEF_FISH_LENGTH[species]
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i)
+      xs.add(x)
+      expect(uv.getX(i)).toBeCloseTo(.5 - x / length, 6)
+      expect(uv.getY(i)).toBeGreaterThanOrEqual(0)
+      expect(uv.getY(i)).toBeLessThanOrEqual(1)
+    }
+    expect(xs.size).toBeGreaterThanOrEqual(level === 0 ? 6 : 4)
+    expect(Math.max(...xs)).toBeCloseTo(length / 2, 6)
+    expect(Math.min(...xs)).toBeCloseTo(-length / 2, 6)
+    mesh.dispose()
+  }
+  console.info('Reef fish', species, totals)
 })
