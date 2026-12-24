@@ -65,11 +65,11 @@ function willowLean(sampler: { heightAt(x: number, z: number): number }, x: numb
   return g < 0.3 ? null : { x: -gx / g, z: -gz / g }
 }
 
-/** The share of bank trees planted as broadleaves in a forestKinds world: riparianShare's default, fixed because planting is collision. */
+/** The share of bank trees planted as broadleaves where the kind of forest plants them (#1044): riparianShare's default, fixed because planting is collision. */
 const PLANTED_BANK_SHARE = 0.68
 
 /**
- * Bank trees for worlds made with terrain.forestKinds (#1044): the same choice riparianKindFor makes
+ * Bank trees on the multi-lake Alpine landform (#1044): the same choice riparianKindFor makes
  * when a tree is drawn, made once when it is planted, so the tree's species says what it is and its
  * collider and drawn stem agree. Lake banks as before, and stream banks too: `streamEdge` is the
  * distance to the nearest stream's edge in metres (Infinity when none is near). Fixed numbers and

@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, forestKinds, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -205,8 +205,6 @@ export interface TerrainSettings {
   alpineRevision?: number
   /** 1: stream-power and glacial geomorphology over the Alpine mountains (#807, alpineGeomorph.ts). */
   alpineGeomorph?: number
-  /** 1: redwood groves, pine parkland and aspen clones by the ground (#1044, forestKinds.ts). */
-  forestKinds?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -273,7 +271,6 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineRelief,
   alpineRevision: alpineRevisionParam,
   alpineGeomorph,
-  forestKinds,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -353,7 +350,6 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineRelief: alpineRelief.def.default,
     alpineRevision: alpineRevisionParam.def.default,
     alpineGeomorph: alpineGeomorph.def.default,
-    forestKinds: forestKinds.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -400,7 +396,6 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineRelief: alpineRelief.value,
     alpineRevision: alpineRevisionParam.value,
     alpineGeomorph: alpineGeomorph.value,
-    forestKinds: forestKinds.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,

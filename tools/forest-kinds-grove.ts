@@ -17,7 +17,7 @@ import { wrapDelta } from '../shared/wrap'
 const seed = Number(process.argv[2]), index = Number(process.argv[3] ?? 0), out = process.argv[4]
 applyPlanet('alpine', seed, { fresh: true, nameSeed: 1 })
 snapSeaLevel()
-const data = generateTerrain(seed, { ...currentTerrainSettings(), forestKinds: 1 })
+const data = generateTerrain(seed, currentTerrainSettings())
 const s = new HeightSampler(data)
 const grove = forestKindsOf(data).groves[index]
 const size = data.size, t = data.trees
@@ -59,7 +59,7 @@ for (const r of data.roads) for (let i = 0; i + 1 < r.points.length; i++) {
 const pad = data.layout.spawns[0]
 const at = (x: number, z: number) => ({ x: r1(x), y: r1(s.heightAt(x, z)), z: r1(z) })
 const result = {
-  seed, link: `alpine.${seed}`, setting: 'terrain.forestKinds=1',
+  seed, link: `alpine.${seed}`,
   grove: { ...at(grove.x, grove.z), radius: r1(grove.radius), padGrove: !!grove.pad, trees: trees.length, giants: giants.length },
   giantsMiddle: at(cx, cz),
   arrivalPad: { ...at(pad.x, pad.z), metresFromGrove: r1(Math.hypot(wrapDelta(pad.x, grove.x, size), wrapDelta(pad.z, grove.z, size))) },

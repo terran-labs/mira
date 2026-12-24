@@ -508,16 +508,6 @@ export const alpineGeomorph = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
-/**
- * Kinds of forest across Alpine (#1044). 1 plants redwood groves, pine parkland and aspen clones
- * beside the fir and hemlock wood, each on the ground that suits it (forestKinds.ts). Trees are
- * collision, so it is a world setting: 0 keeps every tree of a saved or shared world where it was.
- */
-export const forestKinds = defineParam<number>({
-  id: 'terrain.forestKinds', label: 'Kinds of forest (#1044)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
-})
-
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({

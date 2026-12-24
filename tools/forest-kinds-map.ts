@@ -1,10 +1,11 @@
 /**
- * Forest maps for #1044: a fresh Alpine world from above, today's planting beside the kinds of forest,
- * every tree a dot at its true crown size, with a table of what was planted.
+ * Forest maps for #1044: a fresh Alpine world from above with its kinds of forest, every tree a dot
+ * at its true crown size, a closer sheet of each redwood grove, and a table of what was planted.
  *
- *   npx tsx tools/forest-kinds-map.ts <outDir> <seed> [<seed> ...]
+ *   npx tsx tools/forest-kinds-map.ts <outDir> <seed>[:<planted hectares before>] ...
  *
- * One world takes about five seconds on one thread. It reports and never judges.
+ * The hectares before, from an earlier report, give the change in planted ground. One world takes
+ * about five seconds on one thread. It reports and never judges.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import sharp from 'sharp'
@@ -15,16 +16,17 @@ import { generateTerrain, type TerrainData } from '../src/world/terrain/generate
 import { freshwaterLakesOf } from '../src/world/terrain/forestLayout'
 import { SPECIES, TREE_STRIDE } from '../src/world/terrain/forest'
 import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
-import { FOREST_KIND, REDWOOD_FLARE_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, forestKindWeights, forestKindsOf } from '../src/world/terrain/forestKinds'
+import { FOREST_KIND, PINE_CROWN_RADIUS, REDWOOD_FLARE_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, forestKindWeights, forestKindsOf, newKindWeights } from '../src/world/terrain/forestKinds'
 import { wrapDelta } from '../shared/wrap'
 
 const [outDir, ...seedArgs] = process.argv.slice(2)
-const seeds = seedArgs.map(Number).filter(Number.isFinite)
+const seeds = seedArgs.map(a => Number(a.split(':')[0])).filter(Number.isFinite)
+const plantedBefore = new Map(seedArgs.filter(a => a.includes(':')).map(a => [Number(a.split(':')[0]), Number(a.split(':')[1])] as const))
 if (!outDir || !seeds.length) { console.error('usage: forest-kinds-map.ts <outDir> <seed>...'); process.exit(1) }
 mkdirSync(outDir, { recursive: true })
 
 /** Metres per pixel. */
-const MPP = 1.6
+const WORLD_MPP = 1.6
 /** Crown radius in metres at scale 1, by species, and the map colour. */
 const LOOK: Record<number, { crown: number; rgb: [number, number, number]; kind: number }> = {
   [SPECIES.alpineFir]: { crown: 3.4, rgb: [22, 92, 44], kind: FOREST_KIND.firHemlock },
@@ -32,8 +34,8 @@ const LOOK: Record<number, { crown: number; rgb: [number, number, number]; kind:
   [SPECIES.broadleaf]: { crown: 3.8, rgb: [60, 200, 215], kind: FOREST_KIND.bank },
   [SPECIES.alpineKrum]: { crown: 2.2, rgb: [150, 80, 215], kind: FOREST_KIND.treeline },
   [SPECIES.bush]: { crown: 1.2, rgb: [60, 200, 215], kind: FOREST_KIND.bank },
-  [SPECIES.redwood]: { crown: 7.5, rgb: [170, 40, 28], kind: FOREST_KIND.redwood },
-  [SPECIES.redwoodYoung]: { crown: 4.5, rgb: [215, 80, 60], kind: FOREST_KIND.redwood },
+  [SPECIES.redwood]: { crown: 9.0, rgb: [170, 40, 28], kind: FOREST_KIND.redwood },
+  [SPECIES.redwoodYoung]: { crown: 6.5, rgb: [215, 80, 60], kind: FOREST_KIND.redwood },
   [SPECIES.alpinePine]: { crown: 3.6, rgb: [235, 135, 20], kind: FOREST_KIND.pine },
   [SPECIES.aspen]: { crown: 2.6, rgb: [250, 215, 0], kind: FOREST_KIND.aspen },
   [SPECIES.cottonwood]: { crown: 4.0, rgb: [60, 200, 215], kind: FOREST_KIND.bank },
@@ -41,10 +43,10 @@ const LOOK: Record<number, { crown: number; rgb: [number, number, number]; kind:
 }
 const KIND_NAMES = ['open', 'redwood', 'fir+hemlock', 'pine', 'aspen', 'bank', 'treeline']
 
-function build(seed: number, forestKinds: number): { data: TerrainData; forestMs: number; totalMs: number } {
+function build(seed: number): { data: TerrainData; forestMs: number; totalMs: number } {
   applyPlanet('alpine', seed, { fresh: true, nameSeed: 1 })
   snapSeaLevel()
-  const settings = { ...currentTerrainSettings(), forestKinds }
+  const settings = currentTerrainSettings()
   // Processor time, not the clock: a busy machine moves it far less.
   const before = process.cpuUsage()
   const data = generateTerrain(seed, settings)
@@ -52,8 +54,11 @@ function build(seed: number, forestKinds: number): { data: TerrainData; forestMs
   return { data, forestMs: data.timings.forest as number, totalMs: (used.user + used.system) / 1000 }
 }
 
-function render(data: TerrainData, withKinds: boolean): Buffer {
-  const size = data.size, half = size / 2, w = Math.round(size / MPP)
+/** A square of the world from above: the whole of it, or `span` metres about a point at `mpp` metres a pixel. */
+function render(data: TerrainData, view?: { x: number; z: number; span: number; mpp: number }): Buffer {
+  const size = data.size, half = size / 2
+  const MPP = view?.mpp ?? WORLD_MPP, span = view?.span ?? size, vx = view?.x ?? 0, vz = view?.z ?? 0
+  const w = Math.round(span / MPP)
   const px = Buffer.alloc(w * w * 3)
   const res = data.resolution, period = res - 1
   const hAt = (x: number, z: number): number => {
@@ -63,12 +68,12 @@ function render(data: TerrainData, withKinds: boolean): Buffer {
     return (g(ix, iz) * (1 - tx) + g(ix + 1, iz) * tx) * (1 - tz) + (g(ix, iz + 1) * (1 - tx) + g(ix + 1, iz + 1) * tx) * tz
   }
   const lakes = freshwaterLakesOf(data)
-  const tint = withKinds ? forestKindsOf(data) : undefined
-  const tw = { redwood: 0, aspen: 0, pine: 0 }
+  const tint = forestKindsOf(data)
+  const tw = newKindWeights()
   let top = 1
   for (let i = 0; i < data.heights.length; i++) if (data.heights[i] > top) top = data.heights[i]
   for (let pz = 0; pz < w; pz++) for (let pxl = 0; pxl < w; pxl++) {
-    const x = -half + (pxl + 0.5) * MPP, z = -half + (pz + 0.5) * MPP
+    const x = vx - span / 2 + (pxl + 0.5) * MPP, z = vz - span / 2 + (pz + 0.5) * MPP
     const y = hAt(x, z)
     const gx = (hAt(x + 3, z) - hAt(x - 3, z)) / 6, gz = (hAt(x, z + 3) - hAt(x, z - 3)) / 6
     // Light from the north west, as on a printed map.
@@ -82,14 +87,15 @@ function render(data: TerrainData, withKinds: boolean): Buffer {
       const u = (e - ramp[k][0]) / (ramp[k + 1][0] - ramp[k][0])
       r = ramp[k][1] + (ramp[k + 1][1] - ramp[k][1]) * u; g = ramp[k][2] + (ramp[k + 1][2] - ramp[k][2]) * u; b = ramp[k][3] + (ramp[k + 1][3] - ramp[k][3]) * u
     }
-    if (tint) {
+    {
       // The kind of forest the ground would hold, as a wash under the trees.
       forestKindWeights(tint, x, z, tw)
       const wash = (rgb: number[], a: number) => { r += (rgb[0] - r) * a; g += (rgb[1] - g) * a; b += (rgb[2] - b) * a }
       wash([255, 170, 60], 0.32 * tw.pine * (1 - tw.redwood) * (1 - tw.aspen)); wash([225, 70, 50], 0.3 * tw.redwood); wash([250, 230, 40], 0.4 * tw.aspen)
     }
     r *= shade; g *= shade; b *= shade
-    const i = Math.round((z + half) / data.cell) * res + Math.round((x + half) / data.cell)
+    const wrap = (v: number) => ((Math.round((v + half) / data.cell) % period) + period) % period
+    const i = wrap(z) * res + wrap(x)
     if (data.roadDist[i] < ROAD_FLAT_HALF) { r = 120; g = 96; b = 84 }
     for (const lake of lakes) {
       const dx = wrapDelta(lake.x, x, size), dz = wrapDelta(lake.z, z, size)
@@ -99,12 +105,13 @@ function render(data: TerrainData, withKinds: boolean): Buffer {
     px[o] = Math.min(255, r); px[o + 1] = Math.min(255, g); px[o + 2] = Math.min(255, b)
   }
   const disc = (x: number, z: number, radius: number, rgb: readonly [number, number, number], ring = 0) => {
-    const cx = (x + half) / MPP, cz = (z + half) / MPP, rp = Math.max(0.6, radius / MPP), reach = Math.ceil(rp) + 1
+    const cx = (wrapDelta(vx, x, size) + span / 2) / MPP, cz = (wrapDelta(vz, z, size) + span / 2) / MPP, rp = Math.max(0.6, radius / MPP), reach = Math.ceil(rp) + 1
     for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
       const ix = Math.floor(cx) + dx, iz = Math.floor(cz) + dz
       const d = Math.hypot(ix + 0.5 - cx, iz + 0.5 - cz)
       if (d > rp || (ring && d < rp - ring)) continue
-      const o = ((((iz % w) + w) % w) * w + (((ix % w) + w) % w)) * 3
+      if (ix < 0 || iz < 0 || ix >= w || iz >= w) continue
+      const o = (iz * w + ix) * 3
       px[o] = rgb[0]; px[o + 1] = rgb[1]; px[o + 2] = rgb[2]
     }
   }
@@ -112,6 +119,7 @@ function render(data: TerrainData, withKinds: boolean): Buffer {
     for (let i = 0; i + 1 < river.points.length; i++) {
       const a = river.points[i], dx = wrapDelta(a.x, river.points[i + 1].x, size), dz = wrapDelta(a.z, river.points[i + 1].z, size)
       const steps = Math.ceil(Math.hypot(dx, dz) / MPP)
+      if (Math.abs(wrapDelta(vx, a.x, size)) > span || Math.abs(wrapDelta(vz, a.z, size)) > span) continue
       for (let k = 0; k <= steps; k++) disc(a.x + dx * k / steps, a.z + dz * k / steps, Math.max(2.4, river.width / 2), [50, 100, 220])
     }
   }
@@ -122,15 +130,16 @@ function render(data: TerrainData, withKinds: boolean): Buffer {
     const i = k * TREE_STRIDE, look = LOOK[t[i + 4]]
     if (!look) continue
     // A bank tree takes the bank's colour whatever its species: an aspen outside every clone is one.
-    const bankAspen = t[i + 4] === SPECIES.aspen && tint && !(forestKindWeights(tint, t[i], t[i + 2], tw).aspen > 0.02)
+    const bankAspen = t[i + 4] === SPECIES.aspen && !(forestKindWeights(tint, t[i], t[i + 2], tw).aspen > 0.02)
     disc(t[i], t[i + 2], look.crown * t[i + 3], bankAspen ? [60, 200, 215] : look.rgb)
     if (t[i + 4] === SPECIES.redwood) disc(t[i], t[i + 2], REDWOOD_FLARE_RADIUS * t[i + 3], [60, 12, 8])
     if (t[i + 4] === SPECIES.redwoodYoung) disc(t[i], t[i + 2], REDWOOD_YOUNG_FOOT_RADIUS * t[i + 3], [60, 12, 8])
   }
   for (const pad of data.layout.spawns) { disc(pad.x, pad.z, 30, [255, 0, 200], 3); disc(pad.x, pad.z, 5, [255, 0, 200]) }
-  if (withKinds) {
-    const kinds = forestKindsOf(data)
-    for (const grove of kinds.groves) disc(grove.x, grove.z, grove.radius, grove.pad ? [255, 0, 200] : [255, 255, 255], 1.7)
+  {
+    const kinds = tint
+    for (const grove of kinds.groves) disc(grove.x, grove.z, grove.radius, grove.pad ? [255, 0, 200] : grove.forest ? [255, 230, 60] : [255, 255, 255], 1.7)
+    for (const stump of kinds.stumps) disc(stump.x, stump.z, stump.radius, [250, 235, 200])
     for (const park of kinds.parks) disc(park.x, park.z, park.radius, [235, 135, 20], 1.7)
   }
   return px
@@ -139,8 +148,8 @@ function render(data: TerrainData, withKinds: boolean): Buffer {
 function stats(data: TerrainData) {
   const size = data.size, half = size / 2, cell = 2, n = Math.round(size / cell)
   const t = data.trees
-  const kinds = data.settings.forestKinds === 1 ? forestKindsOf(data) : undefined
-  const w = { redwood: 0, aspen: 0, pine: 0 }
+  const kinds = forestKindsOf(data)
+  const w = newKindWeights()
   const trees = new Array(7).fill(0), masks = Array.from({ length: 7 }, () => new Uint8Array(n * n))
   const all = new Uint8Array(n * n)
   const paint = (mask: Uint8Array, x: number, z: number, r: number) => {
@@ -170,40 +179,62 @@ function stats(data: TerrainData) {
     const d = Math.hypot(wrapDelta(redwoods[a].x, redwoods[b].x, size), wrapDelta(redwoods[a].z, redwoods[b].z, size)) - redwoods[a].flare - redwoods[b].flare
     if (d < gap) gap = d
   }
+  // Pines: the tightest pair, as a multiple of the sum of their crown radii.
+  const pinesAt: { x: number; z: number; crown: number }[] = []
+  for (let i = 0; i < t.length; i += TREE_STRIDE) if (t[i + 4] === SPECIES.alpinePine) pinesAt.push({ x: t[i], z: t[i + 2], crown: PINE_CROWN_RADIUS * t[i + 3] })
+  let pineGap = Infinity
+  for (let a = 0; a < pinesAt.length; a++) for (let b = a + 1; b < pinesAt.length; b++) {
+    const d = Math.hypot(wrapDelta(pinesAt[a].x, pinesAt[b].x, size), wrapDelta(pinesAt[a].z, pinesAt[b].z, size)) / (pinesAt[a].crown + pinesAt[b].crown)
+    if (d < pineGap) pineGap = d
+  }
+  // The avenue: giants whose foot stands within 12 m of a road's verge, and the nearest foot to any verge.
+  let avenue = 0, verge = Infinity
+  for (let i = 0; i < t.length; i += TREE_STRIDE) {
+    if (t[i + 4] !== SPECIES.redwood) continue
+    let best = Infinity
+    for (const road of data.roads) {
+      const pts = road.points, count = road.closed ? pts.length : pts.length - 1
+      for (let k = 0; k < count; k++) {
+        const a = pts[k], b = pts[(k + 1) % pts.length]
+        const dx = wrapDelta(a.x, b.x, size), dz = wrapDelta(a.z, b.z, size), px = wrapDelta(a.x, t[i], size), pz = wrapDelta(a.z, t[i + 2], size)
+        const u = Math.max(0, Math.min(1, (px * dx + pz * dz) / (dx * dx + dz * dz || 1)))
+        best = Math.min(best, Math.hypot(px - dx * u, pz - dz * u) - road.width / 2 - REDWOOD_FLARE_RADIUS * t[i + 3])
+      }
+    }
+    if (best < 12) avenue++
+    verge = Math.min(verge, best)
+  }
   const pad = data.layout.spawns[0]
   let nearestTree = Infinity
   for (const r of redwoods) nearestTree = Math.min(nearestTree, Math.hypot(wrapDelta(pad.x, r.x, size), wrapDelta(pad.z, r.z, size)))
   const groves = (kinds?.groves ?? []).map(g => {
     const count = g.trees ?? 0
-    return { x: Math.round(g.x), z: Math.round(g.z), radius: Math.round(g.radius), score: +g.score.toFixed(2), pad: !!g.pad, forced: !!g.forced, trees: count,
+    return { x: Math.round(g.x), z: Math.round(g.z), radius: Math.round(g.radius), score: +g.score.toFixed(2), pad: !!g.pad, forced: !!g.forced, forest: !!g.forest, trees: count,
       fromPad: Math.round(Math.hypot(wrapDelta(pad.x, g.x, size), wrapDelta(pad.z, g.z, size))) }
   })
   const clones = (kinds?.clones ?? []).map(c => c.trees ?? 0)
   const prospects = String(kinds?.prospects.groves.length ?? 0)
-  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: kinds?.parks.length ?? 0 }
+  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, stumps: kinds?.stumps.length ?? 0 }
 }
 
-// One throwaway build so the first world's timings are not the engine warming up.
-build(seeds[0], 1)
 const report: string[] = []
 for (const seed of seeds) {
-  const before = build(seed, 0), after = build(seed, 1)
-  const w = Math.round(before.data.size / MPP)
-  const left = render(before.data, false), right = render(after.data, true)
-  const both = Buffer.alloc(w * 2 * w * 3)
-  for (let row = 0; row < w; row++) {
-    left.copy(both, row * w * 2 * 3, row * w * 3, (row + 1) * w * 3)
-    right.copy(both, (row * w * 2 + w) * 3, row * w * 3, (row + 1) * w * 3)
+  const made = build(seed)
+  const w = Math.round(made.data.size / WORLD_MPP)
+  await sharp(render(made.data), { raw: { width: w, height: w, channels: 3 } }).jpeg({ quality: 90 }).toFile(`${outDir}/alpine-${seed}-kinds.jpg`)
+  const b = stats(made.data)
+  // Each grove closer, at 0.4 m a pixel, so single trunks, the avenue and the rings can be judged.
+  for (let k = 0; k < b.groves.length; k++) {
+    const g = b.groves[k], span = Math.max(360, Math.round(g.radius * 2.7)), mpp = 0.4, side = Math.round(span / mpp)
+    await sharp(render(made.data, { x: g.x, z: g.z, span, mpp }), { raw: { width: side, height: side, channels: 3 } }).jpeg({ quality: 86 }).toFile(`${outDir}/alpine-${seed}-grove${k}.jpg`)
   }
-  await sharp(both, { raw: { width: w * 2, height: w, channels: 3 } }).jpeg({ quality: 88 }).toFile(`${outDir}/alpine-${seed}.jpg`)
-  await sharp(right, { raw: { width: w, height: w, channels: 3 } }).jpeg({ quality: 90 }).toFile(`${outDir}/alpine-${seed}-kinds.jpg`)
-  const a = stats(before.data), b = stats(after.data)
-  const lines = [`## Alpine ${seed}`, '', '| Kind | Trees today | Trees new | Hectares today | Hectares new |', '|---|---|---|---|---|']
-  for (let k = 1; k < 7; k++) lines.push(`| ${KIND_NAMES[k]} | ${a.trees[k]} | ${b.trees[k]} | ${a.ha[k].toFixed(2)} | ${b.ha[k].toFixed(2)} |`)
-  lines.push(`| all | ${a.total} | ${b.total} | ${a.planted.toFixed(2)} | ${b.planted.toFixed(2)} (${((b.planted / a.planted - 1) * 100).toFixed(1)}%) |`, '')
-  lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
-  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}). Forced pine parks ${b.parks}. Grove sites surveyed: ${b.prospects}.`)
-  lines.push(`Whole world build, processor time: ${before.totalMs.toFixed(0)} ms today, ${after.totalMs.toFixed(0)} ms new. Forest pass on the clock: ${before.forestMs.toFixed(0)} and ${after.forestMs.toFixed(0)} ms.`, '')
+  const before = plantedBefore.get(seed)
+  const lines = [`## Alpine ${seed}`, '', '| Kind | Trees | Hectares |', '|---|---|---|']
+  for (let k = 1; k < 7; k++) lines.push(`| ${KIND_NAMES[k]} | ${b.trees[k]} | ${b.ha[k].toFixed(2)} |`)
+  lines.push(`| all | ${b.total} | ${b.planted.toFixed(2)}${before ? ` (${((b.planted / before - 1) * 100).toFixed(1)}% on ${before.toFixed(2)} before)` : ''} |`, '')
+  lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forest ? ' [forest]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
+  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}); tightest pair of pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Grove sites surveyed: ${b.prospects}.`)
+  lines.push(`Whole world build, processor time ${made.totalMs.toFixed(0)} ms; forest pass on the clock ${made.forestMs.toFixed(0)} ms (not a quiet measurement).`, '')
   report.push(lines.join('\n'))
   console.log(lines.join('\n'))
 }

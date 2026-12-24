@@ -41,7 +41,7 @@ export const REDWOOD_CROWN_RADIUS = 9.5
 export const REDWOOD_FLARE_RADIUS = 3.1
 export const REDWOOD_SCALE_MIN = 0.55
 export const REDWOOD_SCALE_MAX = 1.25
-export const REDWOOD_YOUNG_CROWN_RADIUS = 4.5
+export const REDWOOD_YOUNG_CROWN_RADIUS = 6.5
 /** Radius of a young redwood's foot at scale 1, with the widest girth. */
 export const REDWOOD_YOUNG_FOOT_RADIUS = 1.3
 export const REDWOOD_YOUNG_SCALE_MIN = 0.4
@@ -50,6 +50,19 @@ export const REDWOOD_YOUNG_SCALE_MAX = 0.75
 export const GROVE_LEAST_TREES = 14
 export const CLONE_LEAST_STEMS = 14
 export const GROVES_MOST = 3
+/** The fullest site grows into a forest: this nominal radius, reaching about 170 m on ground that suits it. */
+export const FOREST_RADIUS = 150
+/** The pad's grove holds at least this many redwoods, young ones filling in where giants are few. */
+export const PAD_GROVE_LEAST_TREES = 40
+/** An old stump at a ring's heart, and the clear ground between it and any trunk: a buggy passes. */
+export const STUMP_RADIUS = 2.5
+export const STUMP_GAP = 4
+/** Pines stand this many times the sum of their crown radii apart, in parks of 15 to 40. */
+export const PINE_CROWN_RADIUS = 3.6
+export const PINE_GAP = 1.3
+export const PARK_LEAST_PINES = 15
+export const PARK_MOST_PINES = 40
+export const PARKS_MOST = 8
 /** Groves stand this far apart, centre to centre, so they are spread over the world. */
 export const GROVE_SPREAD = 420
 export const CLONES_MOST = 9
@@ -63,7 +76,7 @@ export const ASPEN_CROWN_RADIUS = 2.6
 
 /** A pad's grove lies between these distances of the arrival pad: out of its clearing, a short drive away. */
 const PAD_GROVE_NEAR = 95
-const PAD_GROVE_FAR = 380
+const PAD_GROVE_FAR = 160
 
 export interface KindPatch {
   x: number
@@ -78,6 +91,10 @@ export interface KindPatch {
   forced?: boolean
   /** Trees the forest pass stood in it. */
   trees?: number
+  /** The one grove grown into a forest. */
+  forest?: boolean
+  /** The radius the survey gave it, kept so a second forest pass on the same world starts from it. */
+  radius0?: number
 }
 
 export interface ForestKinds {
@@ -92,15 +109,21 @@ export interface ForestKinds {
   /** Per cell: wetness from the nearest lake or stream, and the low gentle gate redwoods need. */
   readonly wet: Float32Array
   readonly lowFlat: Float32Array
-  /** Every site surveyed for a grove and a clone, best first (the pad's grove leads). */
-  readonly prospects: { groves: KindPatch[]; clones: KindPatch[] }
+  /** Per cell, 0..1: gentle and smooth ground, without the crags a 4 m sample shows. */
+  readonly even: Float32Array
+  /** Per cell, 0.3..1.2: how the fir and hemlock wood thickens on north faces and higher ground. */
+  readonly fir: Float32Array
+  /** Every site surveyed for a grove, a clone and a pine park, best first (the pad's groves lead). */
+  readonly prospects: { groves: KindPatch[]; clones: KindPatch[]; parks: KindPatch[] }
   /**
    * The groves and clones the world has: the prospects where trees can really stand, set by the
    * forest pass (forest.ts) once it has tried each against the ground and its clearances.
    */
   groves: KindPatch[]
   clones: KindPatch[]
-  readonly parks: KindPatch[]
+  parks: KindPatch[]
+  /** Old stumps at the hearts of the rings that stood, for the drawing. */
+  stumps: { x: number; z: number; radius: number }[]
 }
 
 export interface KindWeights {
@@ -108,9 +131,13 @@ export interface KindWeights {
   redwood: number
   /** 0..1 inside an aspen clone. */
   aspen: number
-  /** 0..1 share of the upland wood that is pine parkland here. */
+  /** 0..1 inside a pine park. */
   pine: number
+  /** 0.3..1.2: the fir and hemlock wood's own density here, thick on north faces and higher ground. */
+  fir: number
 }
+
+export const newKindWeights = (): KindWeights => ({ redwood: 0, aspen: 0, pine: 0, fir: 1 })
 
 const clamp01 = (v: number) => v < 0 ? 0 : v > 1 ? 1 : v
 const unit10 = (bits: number) => (bits & 1023) / 1023
@@ -196,6 +223,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
 
   const redwood = new Float32Array(cells), pine = new Float32Array(cells), aspen = new Float32Array(cells)
   const wetOut = new Float32Array(cells), lowFlat = new Float32Array(cells)
+  const even = new Float32Array(cells), fir = new Float32Array(cells)
   const at = (ix: number, iz: number) => h[wrapN(iz) * n + wrapN(ix)]
   const at2 = (ix: number, iz: number) => h[(((iz % n) + n) % n) * n + (((ix % n) + n) % n)]
   const driftPeriod = Math.max(2, Math.round(size / 420)), driftK = driftPeriod / size
@@ -215,6 +243,14 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     const far = (at2(ix + 10, iz) + at2(ix - 10, iz) + at2(ix, iz + 10) + at2(ix, iz - 10)
       + at2(ix + 7, iz + 7) + at2(ix - 7, iz + 7) + at2(ix + 7, iz - 7) + at2(ix - 7, iz - 7)) / 8
     const valley = smoothstep(6, 34, far - y)
+    // Crags: how far the 4 m samples inside the cell stray from what the broad slope explains.
+    let lo = Infinity, hi = -Infinity
+    for (let oz = -6; oz <= 6; oz += 4) for (let ox = -6; ox <= 6; ox += 4) {
+      const v = heightAt(x + ox, z + oz)
+      if (v < lo) lo = v
+      if (v > hi) hi = v
+    }
+    const rough = smoothstep(1.2, 4.5, hi - lo - slope * 17)
     const e = y / top
     const rise = y - level[c]
     const wet = dist[c] > 1e8 ? 0 : (1 - smoothstep(30, 200, dist[c])) * (1 - smoothstep(6, 28, rise))
@@ -227,6 +263,10 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     const sunny = smoothstep(0.02, 0.15, south), shady = smoothstep(0.02, 0.15, -south)
     wetOut[c] = wet
     lowFlat[c] = low * gentle
+    even[c] = (1 - smoothstep(0.08, 0.26, slope)) * (1 - rough)
+    // Fir and hemlock are the cool wood: full on north faces and up the mountain, thin on low sunny ground.
+    const high = smoothstep(0.08, 0.2, e)
+    fir[c] = Math.min(1.2, Math.max(0.3, 0.62 + 0.55 * shady + 0.3 * high - 0.4 * sunny * (1 - 0.6 * high)))
     redwood[c] = clamp01(low * gentle * Math.max(wet, 0.7 * valley, 0.45 * hollow) * (0.82 + 0.3 * driftA))
     // Pine wants it dry and bright: a south face, or a rib the wind keeps open.
     const dry = 1 - smoothstep(0.12, 0.5, moist)
@@ -235,12 +275,13 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
       * (0.5 + 0.5 * Math.max(sunny, 0.6 * rib) - 0.45 * shady) * (0.75 + 0.85 * driftB + 0.3 * patch))
     // Aspen wants a bench: gentle, some water in the ground but not the lake's own flat, and light.
     const damp = smoothstep(0.05, 0.35, moist) * (1 - smoothstep(0.8, 0.98, wet))
-    aspen[c] = clamp01((0.3 + 0.7 * damp) * (1 - smoothstep(0.08, 0.26, slope)) * smoothstep(0.03, 0.07, e) * (1 - smoothstep(0.2, 0.3, e))
+    aspen[c] = clamp01((0.3 + 0.7 * damp) * even[c] * smoothstep(0.03, 0.07, e) * (1 - smoothstep(0.2, 0.3, e))
       * (0.5 + 0.5 * sunny) * (1 - 0.5 * shady) * (0.75 + 0.5 * patch - 0.25 * driftA))
   }
 
-  const kinds: ForestKinds = { size, n, top, seed, redwood, pine, aspen, wet: wetOut, lowFlat, prospects: { groves: [], clones: [] }, groves: [], clones: [], parks: [] }
-  chooseSites(data, kinds, h)
+  const kinds: ForestKinds = { size, n, top, seed, redwood, pine, aspen, wet: wetOut, lowFlat, even, fir,
+    prospects: { groves: [], clones: [], parks: [] }, groves: [], clones: [], parks: [], stumps: [] }
+  chooseSites(data, kinds)
   return kinds
 }
 
@@ -266,7 +307,7 @@ function boxMean(field: Float32Array, n: number, r: number): Float32Array {
   return out
 }
 
-function chooseSites(data: TerrainData, kinds: ForestKinds, h: Float32Array): void {
+function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   const { size, n, seed } = kinds
   const half = size * 0.5, g = size / n
   const cx = (i: number) => -half + ((i % n) + 0.5) * g
@@ -305,37 +346,31 @@ function chooseSites(data: TerrainData, kinds: ForestKinds, h: Float32Array): vo
     return out
   }
 
-  // Prospects for redwood groves: the pad's first, then the best of the rest of the world. The forest
-  // pass keeps those where trees can really stand.
+  // Prospects for redwood groves: up to three round the pad, then the best of the rest of the world.
+  // The forest pass keeps those where trees can really stand.
   const grove = boxMean(kinds.redwood, n, 3)
   const pad = data.layout.spawns[0]
-  const groves = kinds.prospects.groves, clones = kinds.prospects.clones
+  const { groves, clones, parks } = kinds.prospects
   const groveRadius = (cell: number, score: number) => 66 + 58 * clamp01(score / 0.6) * (0.75 + 0.25 * unit10(hash2(cell, 3, seed)))
   if (pad) {
-    const near = pick(grove, 1, 0, 0, [], (x, z) => {
+    for (const near of pick(grove, 3, 0.05, 70, [], (x, z) => {
       const d = apart(x, z, pad.x, pad.z)
-      return d < PAD_GROVE_NEAR || d > PAD_GROVE_FAR ? 0 : 1 - 0.35 * (d - PAD_GROVE_NEAR) / (PAD_GROVE_FAR - PAD_GROVE_NEAR)
-    })[0]
-    if (near) groves.push({ x: cx(near.cell), z: cz(near.cell), radius: groveRadius(near.cell, near.score), score: near.score, pad: true })
+      return d < PAD_GROVE_NEAR || d > PAD_GROVE_FAR ? 0 : 1 - 0.25 * (d - PAD_GROVE_NEAR) / (PAD_GROVE_FAR - PAD_GROVE_NEAR)
+    })) groves.push({ x: cx(near.cell), z: cz(near.cell), radius: groveRadius(near.cell, near.score), score: near.score, pad: true })
   }
   for (const s of pick(grove, 6, 0.06, 230, groves)) {
     groves.push({ x: cx(s.cell), z: cz(s.cell), radius: groveRadius(s.cell, s.score), score: s.score })
   }
-  // Prospects for aspen clones: many small ones, off the redwoods.
+  // Prospects for pine parks: loose parks with clear grass between them.
+  for (const s of pick(boxMean(kinds.pine, n, 2), 14, 0.22, 150, groves)) {
+    parks.push({ x: cx(s.cell), z: cz(s.cell), radius: 38 + 24 * unit10(hash2(s.cell, 7, seed)), score: s.score })
+  }
+  // Prospects for aspen clones: many small ones, off the redwoods and the pines.
   const bench = boxMean(kinds.aspen, n, 1)
-  for (const s of pick(bench, 15, 0.1, 105, groves)) {
+  for (const s of pick(bench, 30, 0.1, 90, [...groves, ...parks])) {
     clones.push({ x: cx(s.cell), z: cz(s.cell), radius: 18 + 20 * unit10(hash2(s.cell, 5, seed)), score: s.score })
   }
-  kinds.groves = groves.slice(); kinds.clones = clones.slice()
-
-  // Pine parkland comes from the field itself. A world whose dry south faces are too few gets one
-  // park at its best site, so every world has the kind.
-  let pineCells = 0
-  for (let c = 0; c < kinds.pine.length; c++) if (kinds.pine[c] > 0.42 && h[c] > 1) pineCells++
-  if (pineCells * g * g < 30000) {
-    const s = pick(boxMean(kinds.pine, n, 3), 1, 0, 60, groves)[0]
-    if (s) kinds.parks.push({ x: cx(s.cell), z: cz(s.cell), radius: 95, score: s.score, forced: true })
-  }
+  kinds.groves = groves.slice(); kinds.clones = clones.slice(); kinds.parks = parks.slice()
 }
 
 /** Bilinear sample of a survey field at a world point, wrapping. */
@@ -372,7 +407,8 @@ export function forestKindWeights(kinds: ForestKinds, x: number, z: number, out:
     if (dx * dx + dz * dz > far * far) continue
     if (ragged === 2) ragged = pperlin(x * k, z * k, kinds.seed + 41, raggedPeriod, raggedPeriod)
     // A grove holds to low gentle ground: it does not climb the valley's wall.
-    const w = patchWeight(kinds, grove, x, z, sample(kinds, kinds.redwood, x, z), ragged, 0.9, 0.32)
+    // A forest is drawn more by its radius and less by the ground than a grove, so it stays one body.
+    const w = patchWeight(kinds, grove, x, z, sample(kinds, kinds.redwood, x, z), ragged, grove.forest ? 0.45 : 0.9, grove.forest ? 0.22 : 0.32)
       * smoothstep(0.04, 0.22, sample(kinds, kinds.lowFlat, x, z))
     if (w > out.redwood) out.redwood = w
   }
@@ -383,17 +419,20 @@ export function forestKindWeights(kinds: ForestKinds, x: number, z: number, out:
     const w = patchWeight(kinds, clone, x, z, sample(kinds, kinds.aspen, x, z), ragged, 0.35, 0.45)
     if (w > out.aspen) out.aspen = w
   }
-  let pine = smoothstep(0.3, 0.5, sample(kinds, kinds.pine, x, z))
+  let pine = 0
   for (const park of kinds.parks) {
+    const dx = wrapDelta(park.x, x, size), dz = wrapDelta(park.z, z, size), far = park.radius * 1.9
+    if (dx * dx + dz * dz > far * far) continue
     if (ragged === 2) ragged = pperlin(x * k, z * k, kinds.seed + 41, raggedPeriod, raggedPeriod)
-    const w = patchWeight(kinds, park, x, z, sample(kinds, kinds.pine, x, z), ragged, 0.6, 0.35)
+    const w = patchWeight(kinds, park, x, z, sample(kinds, kinds.pine, x, z), ragged, 0.5, 0.4)
     if (w > pine) pine = w
   }
   out.pine = pine
+  out.fir = sample(kinds, kinds.fir, x, z)
   return out
 }
 
-const scratch: KindWeights = { redwood: 0, aspen: 0, pine: 0 }
+const scratch = newKindWeights()
 
 /**
  * Which kind of forest belongs at a point, and how strongly (0..1). Across a boundary the strengths
@@ -406,7 +445,7 @@ export function forestKindAt(data: TerrainData, x: number, z: number): { kind: F
   if (w.redwood >= 0.5) return { kind: FOREST_KIND.redwood, strength: w.redwood }
   if (w.aspen >= 0.5) return { kind: FOREST_KIND.aspen, strength: w.aspen }
   const rest = (1 - w.redwood) * (1 - w.aspen)
-  return w.pine >= 0.5 ? { kind: FOREST_KIND.pine, strength: w.pine * rest } : { kind: FOREST_KIND.firHemlock, strength: (1 - w.pine) * rest }
+  return w.pine >= 0.5 ? { kind: FOREST_KIND.pine, strength: w.pine * rest } : { kind: FOREST_KIND.firHemlock, strength: Math.min(1, w.fir) * (1 - w.pine) * rest }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -423,16 +462,18 @@ const RING5 = [[1, 0], [0.30901699437494745, 0.9510565162951535], [-0.8090169943
   [-0.8090169943749475, -0.5877852522924731], [0.30901699437494745, -0.9510565162951535]] as const
 
 /**
- * Candidate redwoods for the world's groves, in two parts: rings and giants, then young trees. Giants stand on a
- * loose triangular lattice about 20 m apart; about one heart cell in ten grows a ring of young trees
- * round an old stump instead; young trees fill in knots. The forest pass still checks each against the ground and its
- * clearances, and against the trunk gap, in this order.
+ * Candidate redwoods for the world's groves. `giants`: rings first, then giants on a loose triangular
+ * lattice about 20 m apart; about one heart cell in ten grows a ring of young trees round an old
+ * stump instead. `young`: young trees in knots between the giants and out along the edge. `fill`:
+ * more young trees for one grove that holds too few. The forest pass checks each against the
+ * ground, its clearances and the trunk gap, in the order given.
  */
-export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young'): { trees: PlannedTree[]; rings: RedwoodRing[] } {
+export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young' | 'fill', only?: KindPatch): { ringed: PlannedTree[]; singles: PlannedTree[]; rings: RedwoodRing[] } {
   const size = kinds.size, half = size * 0.5
   const seed = kinds.seed + 101
-  const w: KindWeights = { redwood: 0, aspen: 0, pine: 0 }
-  const giants: PlannedTree[] = [], young: PlannedTree[] = [], ringed: PlannedTree[] = [], rings: RedwoodRing[] = []
+  const w = newKindWeights()
+  const singles: PlannedTree[] = [], ringed: PlannedTree[] = [], rings: RedwoodRing[] = []
+  const groves = only ? [only] : kinds.groves
   /** Walk a jittered triangular lattice of `spacing` over the cells a grove can reach. */
   const lattice = (spacing: number, jitter: number, salt: number, each: (x: number, z: number, weight: number, h: number, h2: number) => void) => {
     const cols = Math.max(2, Math.round(size / spacing)), dx = size / cols
@@ -442,7 +483,7 @@ export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young'):
       const x = -half + (col + (row & 1 ? 0.5 : 0) + 0.5 + jitter * (unit10(h) - 0.5)) * dx
       const z = -half + (row + 0.5 + jitter * 1.1 * (unit10(h >>> 10) - 0.5)) * dz
       let near = false
-      for (const grove of kinds.groves) {
+      for (const grove of groves) {
         const ox = wrapDelta(grove.x, x, size), oz = wrapDelta(grove.z, z, size), far = grove.radius * 2.2
         if (ox * ox + oz * oz < far * far) { near = true; break }
       }
@@ -451,11 +492,12 @@ export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young'):
       if (weight > 0) each(x, z, weight, h, hash2(col, row, seed + salt + 1))
     }
   }
+  const youngScale = (h2: number) => REDWOOD_YOUNG_SCALE_MIN + (REDWOOD_YOUNG_SCALE_MAX - REDWOOD_YOUNG_SCALE_MIN) * unit10(h2 >>> 10)
   // Giants: loose enough that no row or column shows from above; the trunk gap is checked tree by tree.
   if (part === 'giants') lattice(REDWOOD_SPACING, 0.5, 0, (x, z, weight, h, h2) => {
     if (weight > 0.8 && (h2 & 0xff) < 24) {
-      // A ring of young trees round an old stump: four 8 to 8.6 m out, or five 9.5 to 10 m out, so
-      // the gap between any two of their slim feet still passes a vehicle.
+      // A ring of young trees round an old stump: four 8 to 8.6 m out, or five 9.5 to 10 m out, so the
+      // gap between any two of their slim feet still passes a vehicle, and a buggy passes the stump.
       const five = ((h2 >>> 8) & 3) === 0
       const radius = five ? 9.5 + 0.5 * unit10(h2 >>> 10) : 8 + 0.6 * unit10(h2 >>> 10)
       const dirs = five ? RING5 : RING4[(h2 >>> 20) & 1]
@@ -470,7 +512,7 @@ export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young'):
     // Giants hold the heart and thin toward the edge, with a few old monarchs among them.
     if (unit10(h >>> 20) >= 0.94 * smoothstep(0.25, 0.7, weight)) return
     const u = unit10(h2 >>> 10), heart = smoothstep(0.3, 0.9, weight)
-    giants.push({ x, z, scale: Math.min(REDWOOD_SCALE_MAX, 0.62 + 0.2 * heart + 0.43 * u * u), ring: -1 })
+    singles.push({ x, z, scale: Math.min(REDWOOD_SCALE_MAX, 0.62 + 0.2 * heart + 0.43 * u * u), ring: -1 })
   })
   // Young trees: a closer lattice, kept in knots, standing in the gaps the giants leave and carrying
   // the grove's edge out among the firs across its last 20 to 40 m.
@@ -479,36 +521,63 @@ export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young'):
     const knot = smoothstep(-0.05, 0.3, pperlin(x * knotK, z * knotK, seed + 9, knotPeriod, knotPeriod))
     const edge = 1 - smoothstep(0.45, 0.95, weight)
     if (unit10(h >>> 20) >= smoothstep(0.02, 0.4, weight) * (0.05 + 0.7 * knot * knot + 0.28 * edge)) return
-    young.push({ x, z, scale: REDWOOD_YOUNG_SCALE_MIN + (REDWOOD_YOUNG_SCALE_MAX - REDWOOD_YOUNG_SCALE_MIN) * unit10(h2 >>> 10), ring: -1, young: true })
+    singles.push({ x, z, scale: youngScale(h2), ring: -1, young: true })
   })
-  return { trees: [...ringed, ...giants, ...young], rings }
+  // Fill: every cell of another lattice, heart first, for the pass to take as many as it needs.
+  if (part === 'fill') {
+    const filled: { tree: PlannedTree; weight: number; tie: number }[] = []
+    lattice(12, 0.8, 13, (x, z, weight, h, h2) => { filled.push({ tree: { x, z, scale: youngScale(h2), ring: -1, young: true }, weight, tie: h }) })
+    filled.sort((a, b) => b.weight - a.weight || a.tie - b.tie)
+    for (const f of filled) singles.push(f.tree)
+  }
+  return { ringed, singles, rings }
 }
 
-/** Candidate aspen stems: a close jittered lattice inside each clone. */
-export function aspenCandidates(kinds: ForestKinds): PlannedTree[] {
+/** A close jittered lattice inside each patch, in cell order whatever order the patches came in. */
+function patchLattice(kinds: ForestKinds, patches: readonly KindPatch[], spacing: number, reach: number, seed: number,
+  each: (x: number, z: number, patch: KindPatch, h: number, h2: number) => void): void {
   const size = kinds.size, half = size * 0.5
-  const cols = Math.max(2, Math.round(size / ASPEN_SPACING)), step = size / cols
-  const seed = kinds.seed + 131
-  const w: KindWeights = { redwood: 0, aspen: 0, pine: 0 }
-  const out: PlannedTree[] = []
-  const done = new Set<number>()
-  for (const clone of kinds.clones) {
-    const reach = Math.ceil(clone.radius * 1.7 / step)
-    const c0 = Math.floor((clone.x + half) / step), r0 = Math.floor((clone.z + half) / step)
-    for (let dr = -reach; dr <= reach; dr++) for (let dc = -reach; dc <= reach; dc++) {
+  const cols = Math.max(2, Math.round(size / spacing)), step = size / cols
+  const cellsOf = new Map<number, KindPatch>()
+  for (const patch of patches) {
+    const span = Math.ceil(patch.radius * reach / step)
+    const c0 = Math.floor((patch.x + half) / step), r0 = Math.floor((patch.z + half) / step)
+    for (let dr = -span; dr <= span; dr++) for (let dc = -span; dc <= span; dc++) {
       const col = (((c0 + dc) % cols) + cols) % cols, row = (((r0 + dr) % cols) + cols) % cols
-      const key = row * cols + col
-      if (done.has(key)) continue
-      done.add(key)
-      const h = hash2(col, row, seed)
-      const x = -half + (col + 0.15 + 0.7 * unit10(h)) * step, z = -half + (row + 0.15 + 0.7 * unit10(h >>> 10)) * step
-      const weight = forestKindWeights(kinds, x, z, w).aspen
-      if (unit10(h >>> 20) >= 0.86 * weight) continue
-      // Stems of one clone are one age: sizes within a clone stay close, smaller at its edge.
-      const age = unit10(hash2(Math.round(clone.x), Math.round(clone.z), seed + 1))
-      out.push({ x, z, scale: (0.5 + 0.22 * age) * (0.82 + 0.18 * weight) + 0.08 * unit10(hash2(col, row, seed + 2)), ring: -1 })
+      if (!cellsOf.has(row * cols + col)) cellsOf.set(row * cols + col, patch)
     }
   }
-  // Cell order, so the planting does not depend on the order the clones were chosen in.
-  return out.sort((a, b) => a.z - b.z || a.x - b.x)
+  for (const key of [...cellsOf.keys()].sort((a, b) => a - b)) {
+    const col = key % cols, row = (key - col) / cols
+    const h = hash2(col, row, seed)
+    each(-half + (col + 0.15 + 0.7 * unit10(h)) * step, -half + (row + 0.15 + 0.7 * unit10(h >>> 10)) * step, cellsOf.get(key)!, h, hash2(col, row, seed + 2))
+  }
+}
+
+/** Candidate aspen stems: close, one age to a clone, smaller at its edge. */
+export function aspenCandidates(kinds: ForestKinds): PlannedTree[] {
+  const seed = kinds.seed + 131
+  const w = newKindWeights()
+  const out: PlannedTree[] = []
+  patchLattice(kinds, kinds.clones, ASPEN_SPACING, 1.7, seed, (x, z, clone, h, h2) => {
+    const weight = forestKindWeights(kinds, x, z, w).aspen
+    if (unit10(h >>> 20) >= 0.86 * weight) return
+    const age = unit10(hash2(Math.round(clone.x), Math.round(clone.z), seed + 1))
+    out.push({ x, z, scale: (0.5 + 0.22 * age) * (0.82 + 0.18 * weight) + 0.08 * unit10(h2), ring: -1 })
+  })
+  return out
+}
+
+/** Candidate pines for the parks: the forest pass keeps those that stand the pine gap apart. */
+export function pineCandidates(kinds: ForestKinds): PlannedTree[] {
+  const seed = kinds.seed + 151
+  const w = newKindWeights()
+  const out: PlannedTree[] = []
+  patchLattice(kinds, kinds.parks, 9, 1.9, seed, (x, z, _park, h, h2) => {
+    const weight = forestKindWeights(kinds, x, z, w).pine
+    if (unit10(h >>> 20) >= 0.9 * smoothstep(0.05, 0.5, weight)) return
+    const u = unit10(h2)
+    out.push({ x, z, scale: 0.85 + 0.65 * u * u, ring: -1 })
+  })
+  return out
 }
