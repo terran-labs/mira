@@ -175,6 +175,8 @@ const wrist = new THREE.Quaternion(), short = new THREE.Vector3(), held = new TH
  * walking. To leave a stance, start from where `placeOf(limb.foot, root, ...)` says the foot is and move the goal.
  */
 export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Object3D }, root: THREE.Object3D, spec: LimbSpec, goal: LimbGoal): number {
+  // A goal that is nowhere leaves the limb as it was, and out of the bones.
+  if (!Number.isFinite(goal.at.x + goal.at.y + goal.at.z + goal.turn.x + goal.turn.y + goal.turn.z + goal.turn.w)) return Infinity
   const long = spec.cannon ?? 0, chained = limb.upper.parent !== root
   placeOf(limb.upper, root, hip)
   seat.copy(limb.upper.position)

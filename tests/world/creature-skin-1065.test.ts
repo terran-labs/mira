@@ -419,6 +419,10 @@ describe('a limb that is not walking', () => {
     LEGS.forEach((_, i) => { at.feet[i].y = 0 })
     at.y = 0; one.rig.tread = undefined
     applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+    placeOf(foot, one.root, place)
+    expect(solveLimb(one.legs[0], one.root, spec, { at: V(NaN, 0), turn: turn.clone(), pole: V(-1, 0, 0) })).toBe(Infinity)
+    placeOf(foot, one.root, start)
+    expect(start).toEqual(place)
     // On its toe, then in the air: the toe stays where it is asked and the heel is free.
     const toe = V(.06, 0, 0), up = start.clone().add(V(.1, .15))
     expect(solveLimb(one.legs[0], one.root, spec, { at: up, turn: padTurn(V(.5, 1), V(1, 0), new THREE.Quaternion()), pad: toe, pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
