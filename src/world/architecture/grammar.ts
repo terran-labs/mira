@@ -521,6 +521,11 @@ export interface SpaceBasePlan {
   readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
   readonly scaleVehiclePose: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number }
+  /**
+   * Join level, overlapping decks into one floor with one outer rim (deckFuse.ts). Set only on
+   * bases a player builds: a plan without it is meshed exactly as it always was.
+   */
+  readonly fuseDecks?: boolean
 }
 
 export interface ClearanceIssue {
