@@ -1,0 +1,63 @@
+/** The one material all of Obsidian's native plants wear (issue #864). */
+import * as T from 'three/webgpu'
+import {
+  Fn, attribute, cameraPosition, float, length, mix, modelWorldMatrix, normalViewGeometry,
+  positionLocal, positionPrevious, positionViewDirection, positionWorld, sin, smoothstep, uniform, vec2, vec3, vec4,
+} from 'three/tsl'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { applyCurve } from '../../curve'
+import { stationaryHistory } from '../chainSlots'
+
+/** Metres over which the reeds' ember rings fade out, before a ring is smaller than a pixel. */
+const EMBER_FROM = 28, EMBER_TO = 85
+
+export function obsidianSurface(worldSize: number) {
+  /** The wind: its direction, how far it bends a plant, and where its slow wave has got to (radians). */
+  const windDir = uniform(new T.Vector2(1, 0)), windBend = uniform(0.4), windPhase = uniform(0)
+  /** 0 by day, 1 after dark. */
+  const night = uniform(0)
+  const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
+  material.name = 'Obsidian native plants'
+  if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+  const flesh = attribute('flesh', 'vec4')
+
+  // Whole waves across the world, so a plant does not jump as the player crosses the world's seam.
+  const wave = (perMetre: number) => 2 * Math.PI * Math.round(perMetre * worldSize / (2 * Math.PI)) / worldSize
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  material.positionNode = Fn((_: unknown[], builder: any) => {
+    // After instancing, so in the world's own axes.
+    const p = positionLocal.toVar()
+    const at = modelWorldMatrix.mul(vec4(p, 1)).xyz
+    const phase = at.x.mul(wave(0.19)).add(at.z.mul(wave(0.15)))
+    // Both terms come round together, so the phase can wrap without a jump.
+    const gust = sin(windPhase.sub(phase)).mul(0.55).add(sin(windPhase.mul(3).sub(phase.mul(2)).add(1.3)).mul(0.2)).add(0.45)
+    const cross = sin(windPhase.mul(2).add(phase)).mul(0.22)
+    const push = vec2(windDir.x.mul(gust).sub(windDir.y.mul(cross)), windDir.y.mul(gust).add(windDir.x.mul(cross)))
+      .mul(flesh.x.mul(windBend))
+    p.x.addAssign(push.x)
+    p.z.addAssign(push.y)
+    p.y.subAssign(length(push).mul(0.22))
+    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+    return p
+  })()
+
+  // The shapes' normals already face outward from the plant on both sides of every leaf.
+  material.normalNode = normalViewGeometry
+  const away = length(positionWorld.sub(cameraPosition))
+  const calm = smoothstep(20, 90, away)
+  const edge = float(1).sub(normalViewGeometry.dot(positionViewDirection).abs()).clamp().pow(2)
+  // Edges take a paler, warmer share of the plant's own colour. It is lit like the rest of it, so it
+  // reads against black ground by day and goes dark with it at night.
+  const pigment = attribute('pigment', 'vec3')
+  material.colorNode = mix(pigment, pigment.mul(1.35).add(vec3(0.09, 0.065, 0.075)), edge.mul(flesh.w))
+  // Silver is a broad brushed sheen, and settles to a matte grey with distance so nothing glitters.
+  const sheen = flesh.z.mul(float(1).sub(calm))
+  material.metalnessNode = sheen.mul(0.38)
+  material.roughnessNode = float(0.82).sub(sheen.mul(0.34))
+  const ember = flesh.y.mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
+  material.emissiveNode = vec3(1, 0.23, 0.075).mul(ember.mul(0.5))
+
+  Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+  applyCurve(material, 'instance')
+  return { material, windDir, windBend, windPhase, night }
+}

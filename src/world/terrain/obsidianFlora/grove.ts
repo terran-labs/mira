@@ -1,0 +1,189 @@
+/** Obsidian's native plants as drawn (issue #864): five shapes, three levels of detail each, all instanced. */
+import * as T from 'three/webgpu'
+import { nearestImage } from '../../../../shared/wrap'
+import { obsidianFloraBudget, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
+import { terminatorLive } from '../../sky/terminator'
+import { seaLevel } from '../../seaLevel'
+import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
+import type { HeightSampler } from '../sampler'
+import { growPlant, type Tier } from './plants'
+import { OBSIDIAN_KINDS, obsidianPlantSites, type ObsidianKind, type ObsidianSite } from './sites'
+import { obsidianSurface } from './surface'
+
+/**
+ * Every batch holds the same number of plants. Three writes that number into the vertex shader, so
+ * one size means one pipeline for all fifteen, and the one hidden warm-up draw prepares them all.
+ */
+const CAPACITY = 512
+/** How far each kind is drawn, and where its near and middle shapes end, as shares of the draw distance. */
+const RANGE: Record<ObsidianKind, { reach: number; near: number; middle: number }> = {
+  spire: { reach: 1.5, near: 0.17, middle: 0.6 },
+  globe: { reach: 1, near: 0.12, middle: 0.4 },
+  reed: { reach: 1.05, near: 0.11, middle: 0.36 },
+  fern: { reach: 0.75, near: 0.08, middle: 0.24 },
+  moss: { reach: 0.8, near: 0.08, middle: 0.22 },
+}
+const CELL = 32
+/** The nearby list is made again each time the camera has moved this far. */
+const RELIST = 4
+
+interface Item { site: ObsidianSite; matrix: T.Matrix4; tint: T.Color; kind: number; far: number }
+interface Near { item: Item; x: number; z: number; d: number }
+
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+/** A plant's own shade: lighter or darker, and a little toward gold or toward violet. */
+function shade(site: ObsidianSite): T.Color {
+  const light = 0.84 + 0.32 * site.tint, warm = ((site.tint * 7.31) % 1 - 0.5) * 0.16
+  return new T.Color(light * (1 + warm), light, light * (1 - warm))
+}
+
+/** Turn, lean and stretch, at the plant's own place. Moss lies on its slope; the rest stand up from it. */
+function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
+  const up = new T.Vector3(0, 1, 0), slope = sampler.normalAt(site.x, site.z, new T.Vector3())
+  const share = site.kind === 'moss' ? 1 : site.kind === 'fern' ? 0.6 : site.kind === 'reed' ? 0.1 : 0.25
+  slope.lerp(up, 1 - share)
+  slope.x += site.leanX; slope.z += site.leanZ
+  const turn = new T.Quaternion().setFromUnitVectors(up, slope.normalize())
+    .multiply(new T.Quaternion().setFromAxisAngle(up, site.yaw))
+  return new T.Matrix4().compose(new T.Vector3(site.x, site.y - 0.03 * site.scale, site.z), turn,
+    new T.Vector3(site.scale, site.scale * site.tall, site.scale))
+}
+
+export function createObsidianGrove(scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[]) {
+  const sites = obsidianPlantSites(sampler.data, sampler, grottos)
+  if (!sites.length) return null
+  const size = sampler.data.size, half = size / 2
+  const skin = obsidianSurface(size)
+  const group = new T.Group()
+  group.name = 'obsidian-flora'
+  scene.add(group)
+
+  const batch = (geometry: T.BufferGeometry, name: string) => {
+    const mesh = new T.InstancedMesh(geometry, skin.material, CAPACITY)
+    mesh.name = name
+    mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+    mesh.setColorAt(0, new T.Color(1, 1, 1))
+    mesh.instanceColor!.setUsage(T.StreamDrawUsage)
+    mesh.frustumCulled = false
+    mesh.receiveShadow = true
+    mesh.count = 0
+    mesh.visible = false
+    group.add(mesh)
+    return { mesh, cost: geometry.index!.count / 3, held: [] as (Near | undefined)[], count: 0, dirty: false }
+  }
+  const batches = OBSIDIAN_KINDS.map(kind => ([0, 1, 2] as Tier[]).map(tier =>
+    batch(growPlant(kind, tier), `Obsidian ${kind} ${['near', 'middle', 'far'][tier]}`)))
+  const all = batches.flat()
+
+  const across = Math.max(1, Math.floor(size / CELL)), cell = size / across
+  const cells: Item[][] = Array.from({ length: across * across }, () => [])
+  const wrapCell = (i: number) => ((i % across) + across) % across
+  for (const site of sites) {
+    cells[wrapCell(Math.floor((site.z + half) / cell)) * across + wrapCell(Math.floor((site.x + half) / cell))].push({
+      site, matrix: pose(site, sampler), tint: shade(site), kind: OBSIDIAN_KINDS.indexOf(site.kind), far: RANGE[site.kind].reach,
+    })
+  }
+
+  const near: Near[] = []
+  const listed = { x: NaN, z: NaN, reach: -1 }
+  const relist = (eye: T.Vector3, reach: number) => {
+    listed.x = eye.x; listed.z = eye.z; listed.reach = reach
+    near.length = 0
+    const furthest = reach * 1.5 + RELIST, span = Math.ceil(furthest / cell), whole = span * 2 + 1 >= across
+    const cx = whole ? 0 : Math.floor((eye.x + half) / cell) - span, cz = whole ? 0 : Math.floor((eye.z + half) / cell) - span
+    const n = whole ? across : span * 2 + 1
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      for (const item of cells[wrapCell(cz + j) * across + wrapCell(cx + i)]) {
+        const x = nearestImage(item.site.x, eye.x, size), z = nearestImage(item.site.z, eye.z, size)
+        const d = Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2)
+        if (d < reach * item.far + RELIST) near.push({ item, x, z, d })
+      }
+    }
+    near.sort((a, b) => a.d - b.d)
+  }
+
+  const forward = new T.Vector3(), matrix = new T.Matrix4(), scale = new T.Matrix4()
+  const warm = batch(batches[4][2].mesh.geometry, 'Obsidian flora warm-up').mesh
+
+  return {
+    sites, skin, group,
+    /** Triangles and draws of the last update. */
+    stats() {
+      let triangles = 0, draws = 0
+      for (const b of all) if (b.count) { triangles += b.count * b.cost; draws++ }
+      return { triangles, draws }
+    },
+    *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
+      camera.getWorldDirection(forward).multiplyScalar(4).add(camera.position)
+      warm.setMatrixAt(0, matrix.makeScale(0.001, 0.001, 0.001).setPosition(forward))
+      warm.instanceMatrix.needsUpdate = true
+      warm.count = 1
+      yield warm
+    },
+    update(dt: number, camera: T.PerspectiveCamera) {
+      // A paused game passes no time: the wind and the light hold exactly where they were.
+      if (dt > 0) {
+        const heading = prevailingWindHeading(), strength = prevailingWindStrength()
+        skin.windDir.value.set(Math.cos(heading), Math.sin(heading))
+        skin.windBend.value = 0.3 + 1.1 * strength
+        skin.windPhase.value = (skin.windPhase.value + dt * (0.8 + 0.9 * strength)) % (Math.PI * 2)
+        skin.night.value = 1 - smooth(-0.08, 0.16, terminatorLive.sun[1])
+      }
+      const eye = camera.position, reach = obsidianFloraReach.value, sea = seaLevel()
+      if (reach !== listed.reach || !((eye.x - listed.x) ** 2 + (eye.z - listed.z) ** 2 < RELIST * RELIST)) relist(eye, reach)
+
+      // Leave out what lies outside the view, judged on the level so the planet's curve cannot hide a
+      // plant that is in it. Looking well up or down, nothing is left out.
+      camera.getWorldDirection(forward)
+      const level = Math.sqrt(forward.x * forward.x + forward.z * forward.z), cull = level > 0.93 && camera.isPerspectiveCamera
+      const fx = forward.x / (level || 1), fz = forward.z / (level || 1)
+      const tall = Math.tan(camera.fov * Math.PI / 360) / (camera.zoom || 1)
+      const wide = cull ? 1.25 * tall * Math.sqrt(1 + camera.aspect * camera.aspect) : 0
+
+      for (const b of all) b.count = 0
+      let left = obsidianFloraBudget.value
+      for (const plant of near) {
+        const { item } = plant, dx = plant.x - eye.x, dz = plant.z - eye.z
+        if (cull) {
+          const ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx)
+          if (ahead < -5 || side > Math.max(0, ahead) * wide + 7) continue
+        }
+        // A sea raised over a plant hides it.
+        if (item.site.y < sea) continue
+        const flat = Math.sqrt(dx * dx + dz * dz), dy = item.site.y - eye.y, d = Math.sqrt(flat * flat + dy * dy)
+        const last = reach * item.far
+        if (d >= last) continue
+        const range = RANGE[item.site.kind], tiers = batches[item.kind]
+        let tier = d < reach * range.near ? 0 : d < reach * range.middle ? 1 : 2
+        // Near plants choose first. Keep a third of the budget for the shapes further off.
+        while (tier < 2 && left - tiers[tier].cost < obsidianFloraBudget.value * (tier ? 0.2 : 0.34)) tier++
+        const b = tiers[tier]
+        if (left < b.cost) break
+        if (b.count >= CAPACITY) continue
+        left -= b.cost
+        // The outer edge grows in out of the ground instead of appearing.
+        const grown = 1 - smooth(last * 0.84, last, d), slot = b.count++
+        if (b.held[slot] === plant && grown >= 1) continue
+        b.held[slot] = grown >= 1 ? plant : undefined
+        matrix.copy(item.matrix)
+        if (grown < 1) matrix.multiply(scale.makeScale(grown, grown, grown))
+        matrix.elements[12] = plant.x; matrix.elements[14] = plant.z
+        b.mesh.setMatrixAt(slot, matrix)
+        b.mesh.setColorAt(slot, item.tint)
+        b.dirty = true
+      }
+      for (const b of all) {
+        b.mesh.count = b.count
+        b.mesh.visible = b.count > 0
+        if (b.dirty) { b.mesh.instanceMatrix.needsUpdate = true; b.mesh.instanceColor!.needsUpdate = true; b.dirty = false }
+      }
+    },
+    dispose() {
+      group.removeFromParent()
+      warm.dispose()
+      for (const { mesh } of all) { mesh.dispose(); mesh.geometry.dispose() }
+      skin.material.dispose()
+    },
+  }
+}

@@ -341,6 +341,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
   'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
   'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
+  // Obsidian's native plants (issue 864, src/world/terrain/obsidianFlora/): how far and how many triangles.
+  'flora.obsidianReach': [60, 80, 110, 140, 170, 200],
+  'flora.obsidianBudget': [12000, 25000, 45000, 90000, 130000, 180000],
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
@@ -444,6 +447,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
+  'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)
