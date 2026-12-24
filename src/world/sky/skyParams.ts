@@ -63,7 +63,7 @@ export const skyViewLut = defineParam({ id: 'sky.viewLut', label: 'Sky-View LUT 
  * own noise clouds; 1 two taps lit flat; 2 the same with shaded bases and a silver rim; 3 three taps
  * with depth through the slab. A look the owner has not picked yet, so 0, the same on beta and production.
  */
-export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label: 'Painted cloud deck: 0 dome clouds, 1 flat, 2 shaded, 3 depth, desktop only (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 3, step: 1, deferred: true })
+export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label: 'Painted cloud deck: 0 dome clouds, 1 flat, 2 shaded, 3 depth (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 3, step: 1, deferred: true })
 /** How soft the painted deck's cloud edges are, in the shape noise's own units: the march softens a long step the same way. */
 export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness', label: 'Painted cloud deck edge softness', group: 'Graphics', scope: 'client', default: 0.1, min: 0, max: 0.3, step: 0.01 })
 /**

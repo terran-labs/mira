@@ -15,7 +15,7 @@
  *   1  one tap on the column's one weather read, lit flat: the phone's look, two texture reads a cloud
  *      pixel and one a clear one. It gives up depth through the column and its own shading.
  *   2  two taps and one tap toward the sun: shaded bases, bright sunward heads, a silver rim
- *   3  three taps, each with its own tap toward the sun: depth through the slab. Desktop only.
+ *   3  three taps, each with its own tap toward the sun: depth through the slab. Too dear for a phone.
  *
  * What the march has and this does not: the fine detail noise that eats a cloud's edge into
  * wisps, more than three samples along a sight line, and the march's own haze mix (the dome's
@@ -38,7 +38,6 @@ import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
   select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { resolvedQualityProfile } from '../../core/quality'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { bakedCloudAtlas, blankCloudVolume, cloudAtlas } from '../../fx/post/cloudAtlas'
 import {
@@ -428,12 +427,12 @@ export interface PaintedDeck {
 export function paintedDeckBuilt(): boolean { return paintedDeckLook() > 0 }
 /**
  * The look graphs built now paint, 0 for none. Each look is its own shader: look 1 holds one shape tap,
- * look 3 its thirteen, and neither carries the other's code. Look 3 does not fit a phone's frame (thirteen
- * taps a cloud pixel), so the phone profile builds look 2 in its place: a choice by profile, never by level.
+ * look 3 its thirteen, and neither carries the other's code. The look asked for is the look built, on
+ * every device: look 3 does not fit a phone's frame (thirteen taps a cloud pixel), and keeping it off a
+ * phone is the job of the phone's preset row when the selector has one, never of this builder.
  */
 export function paintedDeckLook(): 0 | 1 | 2 | 3 {
-  const look = Math.max(0, Math.min(3, Math.round(skyPaintedDeck.value))) as 0 | 1 | 2 | 3
-  return look === 3 && resolvedQualityProfile() === 'mobile' ? 2 : look
+  return Math.max(0, Math.min(3, Math.round(skyPaintedDeck.value))) as 0 | 1 | 2 | 3
 }
 /**
  * The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged.
