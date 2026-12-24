@@ -3,6 +3,8 @@
  *
  *   node tools/dev/world-arch/farview-capture.mjs <out-dir> [--only name1,name2]
  *
+ * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
+ *
  * Starts the dev server, records its process id, takes the frames, and stops that process.
  * Writes <out-dir>/<name>-<size>.png and <out-dir>/results.json (timings, counters and page errors
  * for each frame). Every wait has a limit.
@@ -12,7 +14,9 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-const out = path.resolve(process.argv[2] ?? 'farview-frames')
+// On Nexus the capture runner starts the dev server and names the output folder.
+const nexusUrl = process.env.NEXUS_URL
+const out = path.resolve(process.env.NEXUS_OUT ?? process.argv[2] ?? 'farview-frames')
 const onlyAt = process.argv.indexOf('--only')
 const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
 const port = 5600 + Math.floor(Math.random() * 300)
@@ -47,22 +51,24 @@ const SHOTS = [
 ].filter(s => !only || only.includes(s.name))
 const SIZES = [{ label: 'desktop', width: 1280, height: 800 }, { label: 'phone', width: 390, height: 844 }]
 
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
-const serverPid = server.pid
+const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
+const serverPid = server?.pid
 let serverLog = ''
-server.stdout.on('data', d => { serverLog += d })
-server.stderr.on('data', d => { serverLog += d })
+server?.stdout.on('data', d => { serverLog += d })
+server?.stderr.on('data', d => { serverLog += d })
 const results = { port, serverPid, frames: [], failures: [] }
 let browser
 try {
-  const base = `http://127.0.0.1:${port}/src/world/arch/farViewHarness.html`
+  const base = `${nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`}/src/world/arch/farViewHarness.html`
   const deadline = Date.now() + 60000
   for (;;) {
     try { if ((await fetch(base)).ok) break } catch { /* not up yet */ }
     if (Date.now() > deadline) throw new Error('dev server did not start in 60 s:\n' + serverLog)
     await new Promise(r => setTimeout(r, 400))
   }
-  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
+  // Chrome: over CDP at $NEXUS_CDP if set, else the binary at $NEXUS_CHROME or $CHROME_PATH, else the installed Chrome.
+  const chromePath = process.env.NEXUS_CHROME ?? process.env.CHROME_PATH
+  browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
   for (const size of SIZES) {
     const phone = size.label === 'phone'
     const ctx = await browser.newContext(phone ? { viewport: size, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: size })
