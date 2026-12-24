@@ -222,7 +222,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[])
       if (!clearAt(x, z, y, trunk)) continue
       if (trunks.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)) continue
       trunks.register({ x, z, radius: trunk, clearance: 0, category: 'tree' })
-      plants.push([x, y, z, scale, kind.species, PAINTED_SLOT + (hash2(gx, gz, stamp.s + 4) % 40000)])
+      plants.push([x, y, z, scale, kind.species, PAINTED_SLOT + ((hash2(gx, gz, stamp.s + 4) >>> 0) % 40000)])
       changed = true
     }
   }
