@@ -47,7 +47,7 @@ const SECRET_FILE = /^\.env(\.|$)|^\.dev\.vars|^creator-links|^\.netrc$|^\.npmrc
 const SECRET_WORD = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'password', 'passwords', 'passwd', 'passphrase', 'apikey', 'apikeys', 'keychain'])
 const KEY_HOLDER = new Set(['', '.txt', '.json', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.plist', '.csv', '.log', '.xml'])
 
-// Written so that git grep -E and JavaScript both read it.
+// Written so that git grep -P, git grep -E and JavaScript all read it.
 const SECRET_TEXT = 'creator=[A-Za-z0-9_-]{32}|-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-(ant|proj)-[A-Za-z0-9_-]{20}|AKIA[0-9A-Z]{16}'
   + '|xox[baprs]-[A-Za-z0-9-]{20}|AIza[0-9A-Za-z_-]{35}|(TOKEN|SECRET|API_KEY|PASSWORD)["\']? *[:=] *["\']?[A-Za-z0-9_-]{32}'
 export const holdsSecret = (text) => new RegExp(SECRET_TEXT).test(text)
@@ -108,7 +108,7 @@ export function parseCommits(text) {
       const [meta, path] = line.split('\t')
       const fields = meta.split(' ')
       const blob = fields.at(-2) // the last hash before the status is the result, for a merge too
-      if (!/^0+$/.test(blob)) now.adds.push({ blob, path })
+      if (!/^0+$/.test(blob)) now.adds.push({ blob, path: path.replace(/^"|"$/g, '') }) // git quotes odd names
     }
   }
   return commits
@@ -233,7 +233,7 @@ async function survey(main, only, index) {
   const refs = async (where, strip) => new Map((await git(main, ['for-each-ref', `--format=%(refname:lstrip=${strip})%09%(objectname)`, where])).split('\n').filter(Boolean).map((l) => l.split('\t')))
   const [heads, remote] = [await refs('refs/heads', 2), await refs('refs/remotes/origin', 3)]
   const loose = [...new Set(worktrees.filter((w) => !w.branch && w.head).map((w) => w.head))]
-  const log = await git(main, ['log', '--stdin', '--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames'], { input: ['--branches', ...loose, '--not', '--remotes', ''].join('\n') })
+  const log = await git(main, ['-c', 'core.quotePath=false', 'log', '--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames', '--branches', ...loose, '--not', '--remotes'])
   const commits = parseCommits(log)
   const blobs = [...new Set([...commits.values()].flatMap((c) => c.adds.map((a) => a.blob)))]
   const sizes = new Map((await git(main, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], { input: blobs.join('\n') + '\n' })).split('\n').filter((l) => /^\w+ \d+$/.test(l)).map((l) => l.split(' ')).map(([b, n]) => [b, Number(n)]))
@@ -249,14 +249,16 @@ async function survey(main, only, index) {
       const own = await readFiles(w.path, paths)
       read.set(w.path, { startedAt, ...own })
       index.readAt[w.path] = startedAt
-    } catch (e) { problems.push(e.message) }
+    } catch (e) { if (existsSync(join(w.path, '.git'))) problems.push(e.message) } // else a builder removed it just now
   })
   index.held = [...new Set([...index.held.filter((p) => !read.has(p) && paths.has(p + '/')), ...[...read].filter(([, o]) => o.changed.length || o.untracked.length || o.deleted.length).map(([p]) => p)])]
   for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) delete index.readAt[p]
 
   // Only the names of blobs that match come back, never their text.
-  const suspects = await run('git', ['-C', main, 'grep', '-l', '-I', '-E', '-e', SECRET_TEXT, ...blobs], { limitMs: 120_000 })
-  if (blobs.length && suspects.code > 1) throw new Error(`the unpushed files could not be checked for secrets: ${suspects.err.split('\n')[0]}`)
+  const look = (kind) => run('git', ['-C', main, 'grep', '-l', '-I', kind, '-e', SECRET_TEXT, ...blobs], { limitMs: 180_000 })
+  let suspects = blobs.length ? await look('-P') : { code: 0, out: '' } // 6 s against 33 for -E over 3,436 files, but not every git is built with it
+  if (suspects.code > 1) suspects = await look('-E')
+  if (suspects.code > 1) throw new Error(`the unpushed files could not be checked for secrets: ${suspects.err.split('\n')[0]}`)
   const secretBlobs = new Set(suspects.out.split('\n').filter(Boolean))
   const options = { now: Date.now() / 1000, all: process.argv.includes('--all') }
   const rows = []
@@ -295,7 +297,7 @@ async function push(rows, main) {
   let refused = 0
   for (const row of rows.filter((r) => r.push === 'ready')) {
     // The inspected commit under the branch's own name. Without a plus sign the remote refuses anything but new commits on top.
-    const r = await run('git', ['-C', main, 'push', '--porcelain', 'origin', `${row.head}:refs/heads/${row.branch}`], { limitMs: 180_000 })
+    const r = await run('git', ['-C', main, 'push', '--porcelain', 'origin', `${row.head}:refs/heads/${row.branch}`], { limitMs: 180_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     console.log(`${r.code ? 'NOT PUSHED' : 'pushed'}  ${row.branch}  ${row.head.slice(0, 9)}  ${row.unpushed} commits${r.code ? `  ${r.err.split('\n')[0]}` : ''}`)
     refused = r.code ? refused + 1 : 0
     if (r.code) problems.push(`${row.branch} was not pushed`)
