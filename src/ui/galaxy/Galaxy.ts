@@ -4062,8 +4062,11 @@ export class Galaxy {
         // fast machine the stages play out over the flight, on a slow one they wait for the work.
         const making = makingNow()
         const real = making && making.key === this.watching ? making.made : 1
-        const want = Math.min(real, smootherstep((t - 0.05) / 0.58))
-        this.madeShown = Math.max(this.madeShown, mix(this.madeShown, want, 1 - Math.exp(-9 * Math.max(0, this.step))))
+        // The stages wait for the view to come round to the world's lit side and close on it
+        // (about a third of the way in), and are done before the streaks cover it: on film the
+        // earlier, longer ramp spent itself on a small disc seen from its night side.
+        const want = Math.min(real, smootherstep((t - 0.30) / 0.26))
+        this.madeShown = Math.max(this.madeShown, mix(this.madeShown, want, 1 - Math.exp(-14 * Math.max(0, this.step))))
         if (want >= 1 && this.madeShown > 0.999) this.madeShown = 1
       }
       // Smear in proportion to how fast the view is closing: the change in log distance per second.
