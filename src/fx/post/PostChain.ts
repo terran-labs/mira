@@ -76,6 +76,7 @@ import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
+import { CloudHandover } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -639,6 +640,10 @@ export class PostChain {
   builds = 0
   /** Camera discontinuities and covered draws that discarded active temporal history. */
   historyResets = 0
+  /** The fade between the dome's clouds and the march across a level step (#954, cloudHandover.ts). */
+  readonly cloudHandover = new CloudHandover()
+  /** Times the march had to leave the picture in one frame while it still showed: a cut the fade could not cover. */
+  cloudHandoverCuts = 0
   /** The tier the last frame used, for checks and the lab. */
   tier: PostTier = 'off'
 
@@ -976,6 +981,7 @@ export class PostChain {
         this.built = null
         if (previous) this.retire(previous)
         this.setGraphEffectsActive(false)
+        this.cloudHandover.reset()
       } else if (this.built || this.standby.size) {
         this.clearGraphs()
       }
@@ -1107,12 +1113,30 @@ export class PostChain {
     const shedOfEffects = !effects && tier === 'base' && P.postOn.value && drawsEffects(qualityTier)
     // Covered draws still warm the volume. Fair daylight affects only the live draw,
     // leaving the prepared graph and the tier's cloud preference untouched.
-    const volumeShare = this.covered || P.postCloudLook.value <= 0 ? 1 : 1 - (this.sun.clouds?.fairDomeShare ?? 0)
-    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0 && volumeShare > 0
-    // Clears cloud, fog and anti-aliasing history together (#824), so cloudsWanted must not flicker.
-    // volumeShare is safe today only because Environment always reports a fair dome share of 0: a share
-    // hovering near 1 would cross zero here and blink the whole picture each time. Fade it, never gate on it.
-    if (this.updateCloudPasses(b, cloudsWanted)) this.hasPrev = false
+    const fairShare = this.covered || P.postCloudLook.value <= 0 ? 1 : 1 - (this.sun.clouds?.fairDomeShare ?? 0)
+    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0 && fairShare > 0
+    // The handover (#954): when the level stops or starts asking for the march, its passes stay drawn while
+    // its share of the cloud picture fades and the dome takes the rest. The passes are never gated on the
+    // share itself: turning them on or off clears history, so a share hovering at an end would blink (#824).
+    const newWorld = b.worldRevision !== this.worldRevision
+    // Not on a cleared picture history alone: a swap to another graph clears it and the fade must carry on.
+    const snap = this.covered || newWorld
+    const shownBefore = this.cloudHandover.share
+    const handover = this.cloudHandover.step({
+      wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: (performance.now() - this.lastAt) / 1000,
+      seconds: P.postCloudHandover.value, snap,
+    })
+    const volumeShare = fairShare * handover.share
+    if (this.updateCloudPasses(b, handover.draw)) {
+      // Within a fade the passes start and stop at a share of 0, where nothing on screen changes: only the
+      // march's own history starts again. Anywhere else the picture changed, and every history goes.
+      const quiet = !snap && P.postCloudHandover.value > 0 && shownBefore < 0.02 && handover.share < 0.02
+      if (quiet) b.cloudHistory?.resetHistory()
+      else {
+        if (!snap && !handover.draw && shownBefore >= 0.02) this.cloudHandoverCuts++
+        this.hasPrev = false
+      }
+    }
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
     const lens = cameraMediumFor(camera)
@@ -1818,10 +1842,15 @@ export class PostChain {
     if (graph.froxelFog || graph.cloudHistory || graph.temporalNode) this.historyResets++
   }
 
+  /** Whether this graph can draw the march at all: it has the passes and the world has cloud. */
+  private cloudsDrawable(graph: Built): boolean {
+    const clouds = this.sun.clouds
+    return graph.cloudPasses.length > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+  }
+
   /** World conditions and live post settings choose which passes draw, independently of their shared scene, MRT and lighting context. */
   private updateCloudPasses(graph: Built, cloudsWanted = true): boolean {
-    const clouds = this.sun.clouds
-    const active = cloudsWanted && graph.cloudPasses.length > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+    const active = cloudsWanted && this.cloudsDrawable(graph)
     const changed = graph.worldRevision !== this.worldRevision || graph.clouds !== active
     graph.worldRevision = this.worldRevision
     graph.clouds = active
@@ -1863,6 +1892,7 @@ export class PostChain {
     this.rideOverlay.releaseTarget()
     this.glass?.release()
     this.setGraphEffectsActive(false)
+    this.cloudHandover.reset()
     const warm = this.warmGraph
     this.warmGraph = undefined
     if (warm && warm !== this.built && !this.standby.has(warm.key)) this.disposeGraph(warm)

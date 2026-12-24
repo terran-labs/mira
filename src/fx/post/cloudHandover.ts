@@ -44,12 +44,15 @@ export class CloudHandover {
   private progress = 0
   private warm = 0
   private drawing = false
+  /** Nothing has been drawn yet, or everything was released: the first frame goes straight to its end. */
+  private fresh = true
   private readonly state: CloudHandoverState = { draw: false, share: 0, resumed: false }
 
   /** One live frame. The returned object is reused: read it before the next call. */
   step(frame: CloudHandoverFrame): CloudHandoverState {
     const s = this.state
-    const instant = frame.snap || !(frame.seconds > 0)
+    const instant = frame.snap || this.fresh || !(frame.seconds > 0)
+    this.fresh = false
     if (!frame.able) {
       // The graph cannot draw the march (a graph without its passes, or a world without cloud): the dome
       // has the whole sky, at once. Where that follows a level step it is a cut, and PostChain counts it.
@@ -77,6 +80,15 @@ export class CloudHandover {
     s.share = draw ? this.progress * this.progress * (3 - 2 * this.progress) : 0
     this.drawing = draw
     return s
+  }
+
+  /** Forget the fade: nothing is drawn (post off, Minimal, graphs released). The next frame goes straight to its end. */
+  reset(): void {
+    this.progress = 0
+    this.warm = 0
+    this.drawing = false
+    this.fresh = true
+    this.state.draw = false; this.state.share = 0; this.state.resumed = false
   }
 
   /** The march's share as of the last frame. */

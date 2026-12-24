@@ -890,9 +890,12 @@ export function createEnvironment(
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
+  // #954: while the march is still drawn through a handover to the dome it keeps the fine map it was reading.
+  // Without this the step below the march rebuilt the map coarse on the step frame, under the fading cloud.
+  let marchReadsMap = false
   const weatherMap = createWeatherMap(
     _terrain,
-    () => weatherMapTargetCells(postClouds.value, weatherCloudShadows.value, skyLimbShafts.value),
+    () => weatherMapTargetCells(Math.max(postClouds.value, Number(marchReadsMap)), weatherCloudShadows.value, skyLimbShafts.value),
   )
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
@@ -900,6 +903,8 @@ export function createEnvironment(
   /** The post chain is drawing some volumetric cloud. */
   let volumetricClouds = false
   let cloudVolumeShare = 1, fairDomeShare = 0
+  /** The last cloud shadow setting above 0, for the handover below the march (#954). */
+  let heldCloudShadows = 0
   const cloudShadowFrame: CloudShadowFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
@@ -937,7 +942,11 @@ export function createEnvironment(
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
     const lowDeckShare = cloudVolumeShare
-    f.setting = weatherCloudShadows.value * lowDeckShare
+    // #954: a step below the march takes weather.cloudShadows to 0 on the step frame. While the march is
+    // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
+    if (weatherCloudShadows.value > 0) heldCloudShadows = weatherCloudShadows.value
+    const marchLeaving = volumetricClouds && postClouds.value <= 0
+    f.setting = (marchLeaving ? heldCloudShadows : weatherCloudShadows.value) * lowDeckShare
     if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
@@ -1138,7 +1147,7 @@ export function createEnvironment(
     cloudSky.glacialSheets = 0
     fairDomeShare = 0
     sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
-    sky.cloudGlacialSheets.value = volumetricClouds
+    sky.cloudGlacialSheets.value = volumetricClouds && cloudVolumeShare >= 1
       ? 0
       : sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
@@ -2066,13 +2075,15 @@ export function createEnvironment(
     setVolumetricCloudsActive(active, volumeShare = Number(active)) {
       sky.cloudLayerVisible = !active
       sky.cloudDomeBlend = 1 - volumeShare
-      sky.cloudGlacialSheets.value = active
+      // #954: the dome's sheets belong to the dome's clouds, so they show whenever the dome has a share.
+      sky.cloudGlacialSheets.value = active && volumeShare >= 1
         ? 0
         : sierraCloudSheets(cloudSky.glacialDaylight ?? 0, clouds.coverage, clouds.density, storminess.value)
       const nextShare = active ? volumeShare : 1
       if (active === volumetricClouds && nextShare === cloudVolumeShare) return
       volumetricClouds = active
       cloudVolumeShare = nextShare
+      marchReadsMap = active
       syncCloudShadow()
     },
     horizonColor,
