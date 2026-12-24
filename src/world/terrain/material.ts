@@ -2961,9 +2961,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // a little darker where it turns down into shade.
             const band = smoothstep(-0.4, 0.4, e).mul(float(1).sub(smoothstep(1.2, 3.6, e.add(n2.mul(0.8))))).toVar()
             const talus = band.mul(riser).mul(smoothstep(-0.2, 0.25, n1.add(0.25)))
-            const lip = band.mul(float(1).sub(riser)).mul(smoothstep(-0.3, 0.3, n1.add(0.35)))
+            // The lip stays narrow: below a ledge the ground falls steeply, so a wide band would smear grit
+            // metres down the face (round 5).
+            const lipBand = smoothstep(-0.4, 0.4, e).mul(float(1).sub(smoothstep(0.4, 1.8, e.add(n2.mul(0.5)))))
+            const lip = lipBand.mul(float(1).sub(riser)).mul(smoothstep(-0.3, 0.3, n1.add(0.35)))
             out.assign(mix(out, scree, talus.mul(amount)))
-            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.72), lip.mul(amount)))
+            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.8), lip.mul(amount).mul(0.75)))
             // Bare crests: gentle ground ringed by steep rock keeps its granite, with grit in the hollows.
             const crest = smoothstep(0.1, 0.9, bench.y.add(n1.mul(0.35)).add(n2.mul(0.1))).mul(float(1).sub(tread))
             out.assign(mix(out, mix(granite, scree, smoothstep(0.1, 0.5, n2).mul(0.35)), crest.mul(amount)))

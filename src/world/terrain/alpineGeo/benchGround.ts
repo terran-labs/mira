@@ -27,7 +27,7 @@ export const BENCH_RANGE = 8
 /** How far from a gentle cell the steep rock that makes it a crest may be (m). */
 const CREST_REACH = 8
 /** Gradient (rise over run) below which a cell is gentle enough to grow a meadow. */
-const CREST_GENTLE = 0.3
+const CREST_GENTLE = 0.35
 
 export interface BenchGrid {
   size: number
@@ -121,7 +121,7 @@ function bake(grid: BenchGrid): BenchGround | null {
           if (g > steep) steep = g
         }
       }
-      const crest = Math.min(1, Math.max(0, (steep - 0.7) / 0.4))
+      const crest = Math.min(1, Math.max(0, (steep - 0.55) / 0.35))
       data[4 * at + 1] = Math.round(crest * crest * (3 - 2 * crest) * 255)
     }
   }
