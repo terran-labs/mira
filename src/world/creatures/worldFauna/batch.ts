@@ -160,7 +160,7 @@ function plan(animal: Animal): Footprint {
   const mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
   THREE.Object3D.prototype.updateMatrixWorld.call(animal.root, true) // shown or not
   const inverse = animal.root.matrixWorld.clone().invert()
-  return footprintOf(mesh.geometry.index!.array, skinPlacer(mesh, inverse))
+  return footprintOf(mesh.geometry.index!.array, skinPlacer(mesh, inverse), !!animal.root.userData.stance)
 }
 
 /**
@@ -303,7 +303,7 @@ export class FaunaBatch {
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
     if (ground && this.animals.length) {
-      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery ? undefined : plan(a)), ground, !shadows)
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery || a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
       top.add(this.shade.mesh)
     }
   }

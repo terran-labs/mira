@@ -1,6 +1,7 @@
 /**
  * Issue 833. What a player would see as a bug: an animal seen across the edge of the map is missing,
- * with only its shade on the grass, because its coat is drawn one whole world away from it.
+ * with only its shade on the grass, because its coat is drawn one whole world away from it. Or the other
+ * way round: one with no shade, which seems to hover on a phone, where an animal casts no other shadow.
  */
 import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -42,12 +43,26 @@ it('draws every animal where it stands, on this side of the map edge and across 
       })
     expect(new Set(animals.map(a => a.root)).size, 'more than the three deer').toBeGreaterThan(3)
     const home = scene.getObjectByName('Mule deer doe')!.getWorldPosition(new THREE.Vector3())
-    const at = new THREE.Vector3()
+    const at = new THREE.Vector3(), shades = scene.getObjectsByProperty('name', 'Animal ground shade') as THREE.InstancedMesh[]
+    const laid = new THREE.Matrix4(), middle = new THREE.Vector3()
     let seconds = 0
     for (const [tx, tz] of [[0, 0], [1, 0], [0, -1], [-1, 1]]) {
       camera.position.set(home.x + tx * data.size, home.y + 5, home.z + tz * data.size)
       fauna.update(seconds += .1)
       scene.updateMatrixWorld()
+      const patches: THREE.Vector3[] = []
+      for (const shade of shades) if (shade.visible) for (let i = 0; i < shade.count; i++) {
+        shade.getMatrixAt(i, laid)
+        if (laid.determinant() !== 0) patches.push(middle.setFromMatrixPosition(laid).clone())
+      }
+      let shaded = 0
+      for (const root of new Set(animals.map(a => a.root))) {
+        if (!root.visible || !root.parent!.visible || root.userData.afloat) continue
+        shaded++
+        root.getWorldPosition(at)
+        expect(patches.some(p => p.distanceTo(at) < .6), `${root.name}, ${tx},${tz} tiles over: its shade under it`).toBe(true)
+      }
+      expect(shaded, `animals on their feet, ${tx},${tz} tiles over`).toBeGreaterThan(2)
       // An animal out of sight keeps its bones as they were until it is shown again (#1019). Show them all: the
       // ones that were hidden while the herd moved across the edge must come with it.
       for (const { root } of animals) root.visible = true
