@@ -93,10 +93,10 @@ describe('who is offered a lift out', () => {
 
 describe('keeping the offer true', () => {
   function play(ground: () => WayGround) {
-    const state = { v: { x: 0, y: 0, z: 0, speed: 0, climb: climbOf('buggy') } as { x: number; y: number; z: number; speed: number; climb: number } | null, version: 1, touched: true, looks: 0 }
+    const state = { v: { x: 0, y: 0, z: 0, speed: 0, climb: climbOf('buggy') } as { x: number; y: number; z: number; speed: number; climb: number } | null, version: 1, touched: true, looks: 0, clear: everywhere as (x: number, z: number) => boolean }
     const way = new WayOut({
       vehicle: () => state.v, version: () => state.version, touched: () => state.touched,
-      ground: () => { state.looks++; return ground() }, clear: everywhere,
+      ground: () => { state.looks++; return ground() }, clear: (x, z) => state.clear(x, z),
     })
     return { state, way, run(seconds: number) { for (let t = 0; t < seconds; t += 1 / 60) way.update(1 / 60) } }
   }
@@ -124,6 +124,18 @@ describe('keeping the offer true', () => {
     state.v = { ...state.v!, x: way.pocket!.x, z: way.pocket!.z }
     run(0.1)
     expect(way.pocket).toBeNull()
+  })
+
+  it('never sets anybody down on whoever has parked there since: it finds another place', () => {
+    const { state, way, run } = play(() => land(ring(24, 40, 8), everywhere))
+    run(4)
+    const taken = way.pocket!
+    state.clear = (x, z) => Math.hypot(x - taken.x, z - taken.z) > 8
+    run(0.1)
+    expect(way.pocket).toBeNull()
+    run(8)
+    expect(way.pocket).not.toBeNull()
+    expect(Math.hypot(way.pocket!.x - taken.x, way.pocket!.z - taken.z)).toBeGreaterThan(8)
   })
 
   it('looks at nothing in a world nobody has shaped, or while the player drives', () => {

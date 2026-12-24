@@ -20,7 +20,7 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  */
 import { params, worldGravity, type ParamValue } from '../../../shared/params'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
-import { canEditWorld, resetWorld } from '../worldPermissions'
+import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
@@ -2133,7 +2133,7 @@ export class Inspector {
         const label = button.querySelector('span') ?? button
         if (!this.armed) { label.textContent = 'Confirm'; button.classList.add('is-warning'); this.armed = setTimeout(() => { this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning') }, 4000); break }
         clearTimeout(this.armed); this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning')
-        this.say(resetWorld() ? 'World reset to its defaults.' : 'The host has locked this world.'); break
+        this.say(resetWorld() ? 'World reset to its defaults.' : resetRefusal()); break
       }
     }
   }

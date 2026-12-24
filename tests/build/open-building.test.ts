@@ -144,6 +144,26 @@ describe('what a guest may not do', () => {
     expect(xs(sam)).toEqual([0])
   })
 
+  it('wipe the build with Reset world, though anybody may reset a world nothing stands in', () => {
+    const host = join('Host'), sam = join('Sam')
+    open(host)
+    add(host, pad(0)); settle(host, sam)
+    add(sam, pad(100)); settle(host, sam)
+    // Sam's own piece among them, and the sliders unlocked: still not theirs to clear.
+    say(sam, { type: 'reset' }); settle(host, sam)
+    expect(host.peer.of('reset')).toEqual([])
+    expect(xs(host)).toEqual([0, 100])
+    expect(xs(join('Late'))).toEqual([0, 100])
+    say(host, { type: 'reset' }); settle(host, sam)
+    expect(host.peer.of('reset').length).toBe(1)
+    expect(join('Later').welcome.buildWorld).toBeUndefined()
+    // Nothing stands now, so the room's usual rule holds. Who may build is still not a guest's to change.
+    open(host)
+    say(sam, { type: 'reset' }); settle(host, sam)
+    expect(host.peer.of('reset').length).toBe(2)
+    expect(join('Last').welcome.params[buildEveryone.def.id]).toBe(true)
+  })
+
   it('fill the world, alone or between them, and whoever started it can still build', () => {
     const host = join('Host'), most = guestLimit('piece', buildGuestShare.value)
     open(host)

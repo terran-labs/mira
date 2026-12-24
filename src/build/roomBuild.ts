@@ -142,6 +142,8 @@ export class RoomBuild {
   get mayEdit(): boolean { return this.link !== null && this.link.me() !== 0 && (this.isBuilder || buildEveryone.value) }
   /** False while whoever started this world is not in the room. */
   get builderHere(): boolean { return this.link !== null && this.link.builder() !== 0 }
+  /** Whether anybody's work stands in this room. */
+  get stands(): boolean { return BUILD_HALVES.some(half => this.halves[half].rows.length > 0) }
   /** The world the room holds a build for, if any. */
   get heldWorld(): string | null { return this.world }
 

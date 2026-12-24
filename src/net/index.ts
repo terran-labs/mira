@@ -1163,10 +1163,11 @@ export class NetClient implements System {
    * "Reset world to defaults" for the menu: every shared (world) parameter back to its default,
    * for everyone in the room, and a fresh round. Allowed when `canEditWorld` is (host, or
    * anyone while sliders are unlocked). Offline it resets this client's own world.
-   * Returns false when not allowed.
+   * Returns false when not allowed. While something is built in the room, only whoever started
+   * the world may (#542): the reset would take the ground from under it.
    */
   resetWorld(): boolean {
-    if (!this.canEditWorld) return false
+    if (!this.canEditWorld || (this.connected && roomBuild.stands && !roomBuild.isBuilder)) return false
     if (this.connected) {
       this.send({ type: 'reset' })
     } else {

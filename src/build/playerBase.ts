@@ -663,7 +663,7 @@ export class PlacementCache {
     const oyaw = spanOnly ? 0 : origin.r
     const toLocal = (x: number, y: number, z: number): [number, number, number] => {
       const c = Math.cos(oyaw), s = Math.sin(oyaw)
-      const dx = x - ox, dz = z - oz
+      const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
       return [dx * c - dz * s, y - oy, dx * s + dz * c]
     }
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
@@ -681,14 +681,14 @@ export class PlacementCache {
           const k = pieceKind(p.k)!
           if (k.form === 'span') {
             primitives.push(spanPrimitive(p, toLocal))
-            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(x - ox, z - oz) + RAMP.halfWidth + 2)
+            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(tileDelta(x, ox), tileDelta(z, oz)) + RAMP.halfWidth + 2)
             return
           }
           const s = pieceScale(p)
           const made = k.make!({ s, seed: Math.imul(seedOf(p) + 1, 2654435761) >>> 0, palette, depth: depths[i], grounded: p.g === 1 })
           const [lx, ly, lz] = toLocal(p.x, p.y, p.z)
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
-          reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
+          reach = Math.max(reach, Math.hypot(tileDelta(p.x, ox), tileDelta(p.z, oz)) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
         primitives = openRails(primitives)
         const plan: SpaceBasePlan = {

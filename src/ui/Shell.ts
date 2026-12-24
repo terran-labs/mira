@@ -111,7 +111,7 @@ import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/
 import { InviteView, inviteUrl } from './InviteView'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
 import { markedText } from './playerMarks'
-import { canEditWorld, canManageBots, hostControls, resetWorld } from './worldPermissions'
+import { canEditWorld, canManageBots, hostControls, resetRefusal, resetWorld } from './worldPermissions'
 import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
@@ -1317,7 +1317,7 @@ export class Shell implements System {
         reset.textContent = hostControls() ? 'Press again to reset for everyone' : 'Press again to reset this world'
         reset.classList.add('is-confirming'); resetArmed = setTimeout(disarm, 4000); return
       }
-      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : 'Sliders locked by host.', { key: 'world-reset' })
+      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : resetRefusal(), { key: 'world-reset' })
     }, { signal })
     signal.addEventListener('abort', () => clearTimeout(resetArmed))
     this.switches.set('host-lock', this.bindField(this.hostControls.querySelector('.host-lock')!, signal))

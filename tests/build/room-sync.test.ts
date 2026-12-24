@@ -9,8 +9,8 @@
  *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUILD_META_KEY, BUILD_STORE_KEYS, buildHalfKey, Room } from '../../server/room'
-import { MAX_NAME_LENGTH } from '../../shared/protocol'
+import { BUILD_META_KEY, BUILD_STORE_KEYS, IDLE_RESET_MS, buildHalfKey, Room } from '../../server/room'
+import { MAX_NAME_LENGTH, encodeState } from '../../shared/protocol'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import {
   BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_AUTHORS, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
@@ -151,7 +151,8 @@ describe('a room carries its host\'s build', () => {
     for (const emptied of [false, true]) {
       room = new Room('t', { now: () => clock })
       const token = 'owner-token-0123456789abcdef', owner = join('Owner', true, token), guest = join('Guest', true, 'guest-token-0123456789abcdef')
-      if (emptied) { owner.copy.push('p', KEY, pieces(2)); owner.pump(); owner.copy.push('p', KEY, []) }
+      // Something stood here once, and its builder took it all away again before leaving.
+      if (emptied) for (const [q, d] of [[1, pieces(2)], [2, []]] as const) room.receive(owner.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q, i: 0, n: 1, d }))
       room.disconnect(owner.peer)
       guest.pump()
       // Their place is kept for a dropped connection, and the world with it.
@@ -166,6 +167,26 @@ describe('a room carries its host\'s build', () => {
       expect(join('Late').copy.pieces(KEY)!.length).toBe(3)
       // Whoever left comes back to a world that is somebody else's now.
       expect(join('Owner', true, token).copy.mayEdit).toBe(false)
+    }
+  })
+
+  it('is still there, and still its builder\'s, after their tab has been hidden longer than an idle world is kept', () => {
+    for (const built of [true, false]) {
+      room = new Room('t', { now: () => clock })
+      const owner = join('Owner')
+      if (built) owner.copy.push('p', KEY, pieces(3))
+      for (let t = 0; t < IDLE_RESET_MS * 2; t += 1000) {
+        clock += 1000
+        room.receive(owner.peer, encodeState({ id: owner.welcome.id, t: 1, p: [0, 41, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0 }, speed: 0, paused: true } as never))
+        room.tick()
+      }
+      // A hidden tab with nothing built holds the world for nobody, as before.
+      expect(owner.peer.of('reset').length > 0, `built ${built}`).toBe(!built)
+      if (!built) continue
+      const stranger = join('Stranger')
+      expect(stranger.copy.pieces(KEY)!.length).toBe(3)
+      expect(stranger.copy.mayEdit).toBe(false)
+      expect(owner.copy.mayEdit).toBe(true)
     }
   })
 

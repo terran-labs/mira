@@ -37,7 +37,7 @@ import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
-import { WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
+import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { landInPlay } from './build/landStore'
 import { pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
@@ -1239,6 +1239,11 @@ async function main(): Promise<void> {
   let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
   const offGround = terrain.onRegenerate?.(() => { groundChanges++ })
   const surfaceAt = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  const solidNear = (x: number, z: number): boolean => {
+    let hit = false
+    terrain.forEachSolidObstacleNear?.(x, z, STAND, () => { hit = true })
+    return hit
+  }
   const wayOut = new WayOut({
     vehicle: () => {
       const v = slot.current
@@ -1252,10 +1257,10 @@ async function main(): Promise<void> {
       passage = terrain.builtPassage?.() ?? null
       return { origin: (terrain.wrapSize ?? 0) / -2 % WAY_CELL, ground: surfaceAt, shaped: (x, z) => build.shapedAt(x, z), ...passage }
     },
-    // Dry ground with nothing built over it, and nobody there.
+    // Dry ground with nothing built over it, no trunk or boulder on it, and nobody there.
     clear: (x, z) => surfaceAt(x, z) === terrain.heightAt(x, z)
       && !((passage?.floor(x, z, terrain.heightAt(x, z) + 40) ?? -Infinity) > -Infinity)
-      && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8),
+      && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
   })
   game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
   Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })

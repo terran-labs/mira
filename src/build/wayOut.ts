@@ -144,7 +144,7 @@ export interface Pocket { readonly x: number; readonly z: number; holds(x: numbe
 const RING = 6
 const GENTLE = 0.3
 /** A vehicle needs this much level ground round it, m. */
-const STAND = 4
+export const STAND = 4
 
 /**
  * Look for a way out, a little at a time: each `next` does a small piece of the work. Ends with
@@ -220,7 +220,8 @@ export class WayOut {
       this.wait = 0
       if (!v || !(v.climb > 0)) { this.stood = 0; return }
     }
-    if (this.pocket && !this.pocket.holds(v.x, v.z)) this.pocket = null
+    // The place to be set down is asked about again until the button is pressed: somebody may have parked there since.
+    if (this.pocket && (!this.pocket.holds(v.x, v.z) || !this.host.clear(this.pocket.x, this.pocket.z))) this.pocket = null
     this.stood = v.speed < STANDING ? this.stood + dt : 0
     this.wait -= dt
     if (!this.look) {

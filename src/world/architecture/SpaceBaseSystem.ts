@@ -118,6 +118,8 @@ interface BaseEntry {
   placement: SpaceBasePlacement
   /** Every reading of the ground its shape was made from: x, z and the height found there, one after another. */
   readonly footing: number[]
+  /** The colour of its own glass. The first of the world's bases gives all of them theirs. */
+  readonly glass: string
   readonly isArrival: boolean
   /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
   readonly player: boolean
@@ -559,6 +561,7 @@ export class SpaceBaseSystem implements System {
     const put = (p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean, kept?: BaseEntry): void => {
       if (!kept) { this.buildEntry(p, i, isArrival, player); return }
       kept.placement = p
+      if (i === 0 && !player) this.glassTint.value.set(kept.glass)
       this.entries.push(kept)
     }
     placements.forEach((p, i) => put(p, i, p === arrival, false, stood[i]))
@@ -732,6 +735,7 @@ export class SpaceBaseSystem implements System {
     this.entries.push({
       placement: p,
       footing,
+      glass: plan.palette.glass,
       isArrival,
       player,
       root,
