@@ -245,3 +245,20 @@ describe('paths are for solo worlds until rooms carry them', () => {
     expect(pathsInPlay('test:1:1', 4)).toBe(NO_PATHS)
   })
 })
+
+describe('player passes in order (#542)', () => {
+  it('lays player roads after the sculpting on a pipeline with no road pass of its own (the glacial basin)', async () => {
+    const { playerPasses } = await import('../../src/world/terrain/generate')
+    const { sierraBasinPass } = await import('../../src/world/terrain/glacialBasin')
+    const { cliffShelterPass } = await import('../../src/world/terrain/caves/cliffShelter')
+    const { forestPass } = await import('../../src/world/terrain/forest')
+    const names = playerPasses([sierraBasinPass, cliffShelterPass, forestPass], {
+      sculpt: [{ t: 0, x: 0, z: 0, r: 20, a: 4 }],
+      paths: { v: 1, r: [[0, 0, 80, 0]], s: [] },
+      scatter: [{ k: 0, x: 0, z: 0, r: 20, d: 1, s: 1 }],
+    }).map(p => p.name)
+    expect(names.indexOf('sculpt')).toBeGreaterThanOrEqual(0)
+    expect(names.indexOf('player-roads')).toBeGreaterThan(names.indexOf('sculpt'))
+    expect(names.at(-1)).toBe('scatter')
+  })
+})
