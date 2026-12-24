@@ -52,6 +52,7 @@ import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
 import { bedLight, waterCaustics } from './caustics'
 import { directWaterDistance } from './directOptics'
+import { type Steps, finishSteps } from '../../core/steps'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterLakeStreaks, waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
@@ -2187,7 +2188,16 @@ function tuckRiverEdge(
  * `flowSpeed` (m/s from Manning's formula, as the physics uses) and `slope` (fall over run).
  * The river is resampled every RIVER_STEP metres so the surface follows steep drops.
  */
-export function buildRiverSurface(
+export function buildRiverSurface(...args: Parameters<typeof riverSurfaceSteps>): THREE.BufferGeometry {
+  return finishSteps(riverSurfaceSteps(...args))
+}
+
+/** Cross sections laid, or lake vertices placed, between two places the work may stop for the frame. */
+const SECTIONS_PER_STEP = 24
+const VERTICES_PER_STEP = 256
+
+/** `buildRiverSurface` in steps, for a surface replaced in play (#1034). */
+export function* riverSurfaceSteps(
   ground: { heightAt(x: number, z: number): number },
   /** `blend` and `fade` are the confluence weights (falls.ts confluenceLine): 0 and 1 if absent. */
   points: readonly { x: number; y: number; z: number; blend?: number; fade?: number }[],
@@ -2220,7 +2230,7 @@ export function buildRiverSurface(
     /** Optional per-point contained wet half-widths matching `points.length` (`bankTucked` mode). */
     halfWidths?: readonly { left: number; right: number }[]
   } = {},
-): THREE.BufferGeometry {
+): Steps<THREE.BufferGeometry> {
   const banks = options.waterBanks
   const bankTucked = Boolean(options.bankTucked)
   const skirtW = bankTucked ? (options.skirt ?? 1.25) : RIVER_SKIRT
@@ -2320,6 +2330,7 @@ export function buildRiverSurface(
   let distance = 0, vi = 0, ii = 0
   const invWidth = 1 / width
   for (let i = 0; i < pathLen; i++) {
+    if (i % SECTIONS_PER_STEP === 0) yield
     const p = path[i]
     const prev = path[i > 0 ? i - 1 : 0]
     const next = path[i + 1 < pathLen ? i + 1 : pathLen - 1]
@@ -2482,7 +2493,12 @@ export function buildRiverSurface(
  * where on the rim: everywhere but where a river crosses it (falls.ts riverCrossing), whose bed
  * is under the surface by design and whose ribbon meets the disc there at its level.
  */
-export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity): THREE.BufferGeometry {
+export function buildStillSurface(...args: Parameters<typeof stillSurfaceSteps>): THREE.BufferGeometry {
+  return finishSteps(stillSurfaceSteps(...args))
+}
+
+/** `buildStillSurface` in steps, for a surface replaced in play (#1034). */
+export function* stillSurfaceSteps(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity): Steps<THREE.BufferGeometry> {
   // Vertex count is about pi r^2 / s^2.
   const s = Math.max(spacing, Math.sqrt((Math.PI * radius * radius) / MAX_STILL_VERTICES))
   const rings = Math.max(2, Math.ceil(radius / s))
@@ -2499,6 +2515,7 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
     const stepA = (Math.PI * 2) / n
     const isOuter = r === rings && !!lip
     for (let i = 0; i < n; i++) {
+      if (vertCount % VERTICES_PER_STEP === 0) yield
       const a = i * stepA
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr
       const g = ground.heightAt(px, pz)
@@ -2519,6 +2536,7 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
     }
     previous = ring
   }
+  yield
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))

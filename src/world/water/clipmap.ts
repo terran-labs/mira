@@ -24,6 +24,7 @@
 import * as THREE from 'three/webgpu'
 import { clamp, float, fract, positionGeometry, uniform, vec2 } from 'three/tsl'
 import { retire } from '../../core/retire'
+import { type Steps, finishSteps } from '../../core/steps'
 import { resolvedQualityProfile } from '../../core/quality'
 import { IceShore, iceShoreAttribute } from '../terrain/iceShore'
 import type { HeightSampler } from '../terrain/sampler'
@@ -61,6 +62,13 @@ export const MOBILE_CLIPMAP_LAYOUTS: readonly ClipmapLayout[] = [
 export function clipmapLayoutFor(level: number): ClipmapLayout {
   const table = resolvedQualityProfile() === 'mobile' ? MOBILE_CLIPMAP_LAYOUTS : CLIPMAP_LAYOUTS
   return table[Math.max(0, Math.min(5, Math.round(level)))]
+}
+
+/** The most rings this level or any below it draws: what `Clipmap` keeps, so a step down needs no new mesh. */
+export function clipmapRingsUpTo(level: number): number {
+  let rings = 0
+  for (let l = 0; l <= Math.max(0, Math.min(5, Math.round(level))); l++) rings = Math.max(rings, clipmapLayoutFor(l).levels)
+  return rings
 }
 
 /** Distance from the camera to the outer edge of the outermost ring, metres. */
@@ -173,19 +181,22 @@ export function clipmapNodes() {
   return { cell, local, world, fadeCell, morph }
 }
 
+/** [level][variant]: variant = (ox + 1) * 3 + (oz + 1). Level 0 has one. */
+export interface PreparedRings { layout: ClipmapLayout; geometries: THREE.BufferGeometry[][] }
+
 /**
  * The meshes. One per level, sharing a vertex buffer, each swapping between nine index
  * buffers as the finer level's square moves inside it. `update` re-centres on the camera.
  */
 export class Clipmap {
   readonly group = new THREE.Group()
-  readonly layout: ClipmapLayout
+  layout!: ClipmapLayout
   private readonly meshes: THREE.Mesh[] = []
   /** [level][variant]: variant = (ox + 1) * 3 + (oz + 1). Level 0 has one. */
-  private readonly geometries: THREE.BufferGeometry[][] = []
-  private readonly lastSnapX: Float64Array
-  private readonly lastSnapZ: Float64Array
-  private readonly lastSnapY: Float64Array
+  private geometries: THREE.BufferGeometry[][] = []
+  private lastSnapX!: Float64Array
+  private lastSnapZ!: Float64Array
+  private lastSnapY!: Float64Array
   private _material: THREE.Material
   private _renderOrder = 0
   private lastMinGround: ((cx: number, cz: number, halfExtent: number) => number) | undefined
@@ -231,13 +242,17 @@ export class Clipmap {
     out.needsUpdate = true
   }
 
-  constructor(layout: ClipmapLayout, material: THREE.Material) {
-    this.layout = layout
+  constructor(layout: ClipmapLayout, material: THREE.Material, private readonly ringsKept = 0) {
     this._material = material
     this.group.name = 'liquid-clipmap'
-    this.lastSnapX = new Float64Array(layout.levels).fill(Number.NaN)
-    this.lastSnapZ = new Float64Array(layout.levels).fill(Number.NaN)
-    this.lastSnapY = new Float64Array(layout.levels).fill(Number.NaN)
+    this.take(finishSteps(Clipmap.prepare(layout)))
+  }
+
+  /**
+   * A layout's geometry, made in steps. Every ring shares one vertex buffer and nine index buffers:
+   * only the ring's bounds differ.
+   */
+  static *prepare(layout: ClipmapLayout): Steps<PreparedRings> {
     const positions = gridPositions(layout.cells)
     // Shared settled-water vertex attributes (~108 KB total across all clipmap rings and hole
     // variants) so Ocean, horizon apron, and Inland water share one vertex layout and one 166 KB
@@ -250,17 +265,19 @@ export class Clipmap {
     const zero2 = new THREE.BufferAttribute(new Float32Array(vCount * 2), 2)
     const ones2 = new THREE.BufferAttribute(new Float32Array(vCount * 2).fill(1), 2)
     const far1 = new THREE.BufferAttribute(new Float32Array(vCount).fill(1e4), 1)
-    const reach = clipmapReach(layout)
-    const halfCells = layout.cells * 0.5
-    const invHalf = 2 / layout.cells
-    const cullLimit = reach * 0.125
-    let cell = layout.base
+    const index = (ox: number, oz: number, hole: boolean) => {
+      // Never more than 65 x 65 vertices.
+      return new THREE.BufferAttribute(new Uint16Array(clipmapIndices(layout.cells, ox, oz, hole)), 1)
+    }
+    yield
+    const whole = index(-1, -1, false), holed: THREE.BufferAttribute[] = []
+    for (let v = 0; v < 9; v++) { yield; holed.push(index(((v / 3) | 0) - 1, (v % 3) - 1, true)) }
+    yield
+    const geometries: THREE.BufferGeometry[][] = []
     for (let l = 0; l < layout.levels; l++) {
       const variants: THREE.BufferGeometry[] = []
-      const halfExtent = halfCells * cell
-      const radius = halfExtent * 1.5 + 10
-      const variantCount = l === 0 ? 1 : 9
-      for (let v = 0; v < variantCount; v++) {
+      const radius = layout.cells * 0.5 * layout.base * 2 ** l * 1.5 + 10
+      for (const indices of l === 0 ? [whole] : holed) {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position', positions)
         geometry.setAttribute('uv', zero2)
@@ -269,22 +286,56 @@ export class Clipmap {
         geometry.setAttribute('churn', churnZero)
         geometry.setAttribute('edge', far1)
         geometry.setAttribute('confluence', ones2)
-        geometry.setIndex(clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
+        geometry.setIndex(indices)
         // Displacement is in the vertex shader: give culling a sphere round the whole level.
         geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius)
         variants.push(geometry)
       }
-      this.geometries.push(variants)
-      const mesh = new THREE.Mesh(variants[0], material)
-      mesh.userData.clipmap = { cell, half: halfCells, invHalf } satisfies LevelData
-      // Outer levels are as big as the world: never culled.
-      mesh.frustumCulled = halfExtent < cullLimit
-      mesh.name = `liquid-clipmap-${l}`
-      this.meshes.push(mesh)
-      this.group.add(mesh)
-      cell *= 2
+      geometries.push(variants)
     }
+    return { layout, geometries }
   }
+
+  /**
+   * Wear another layout on the meshes there are. The renderer keeps what it holds for each mesh, its
+   * shader included; a new mesh made it look the shader up again, and sometimes build it, in view (#1034).
+   * The caller re-centres it (`update`) before the next draw.
+   */
+  take({ layout, geometries }: PreparedRings): void {
+    const old = this.geometries
+    this.layout = layout
+    this.geometries = geometries
+    this.lastSnapX = new Float64Array(layout.levels).fill(Number.NaN)
+    this.lastSnapZ = new Float64Array(layout.levels).fill(Number.NaN)
+    this.lastSnapY = new Float64Array(layout.levels).fill(Number.NaN)
+    this.lastInX = this.lastInZ = this.lastInY = Number.NaN
+    const cullLimit = clipmapReach(layout) * 0.125
+    const halfCells = layout.cells * 0.5, invHalf = 2 / layout.cells
+    for (let l = 0; l < Math.max(layout.levels, this.ringsKept, this.meshes.length); l++) {
+      const at = Math.min(l, layout.levels - 1), cell = layout.base * 2 ** at
+      let mesh = this.meshes[l]
+      if (mesh) mesh.geometry = geometries[at][0]
+      else {
+        mesh = new THREE.Mesh(geometries[at][0], this._material)
+        mesh.name = `liquid-clipmap-${l}`
+        mesh.renderOrder = this._renderOrder
+        mesh.userData.clipmap = {}
+        this.meshes.push(mesh)
+        this.group.add(mesh)
+      }
+      // Changed in place: the material's per-object uniform holds on to this record.
+      Object.assign(mesh.userData.clipmap, { cell, half: halfCells, invHalf } satisfies LevelData)
+      // Outer levels are as big as the world: never culled.
+      mesh.frustumCulled = halfCells * cell < cullLimit
+      mesh.visible = l < layout.levels
+    }
+    for (const variants of old) for (const g of variants) g.dispose()
+    const ice = this.iceGround
+    if (ice) { this.iceGround = undefined; this.setIceGround(ice) }
+  }
+
+  /** Rings this layout has no use for but a lower level's has, to be drawn once behind a cover (`ringsKept`). */
+  get spareRings(): readonly THREE.Mesh[] { return this.meshes.slice(this.layout.levels) }
 
   get renderOrder(): number {
     return this._renderOrder
