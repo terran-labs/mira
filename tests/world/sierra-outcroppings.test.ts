@@ -12,7 +12,7 @@
  *    Medium, and clean WGSL validation (phone and desktop granite, f32 & f16).
  *  - Far-side solid outcroppings are indexed into `SolidObstacleGrid` for bots & Daydream.
  */
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
@@ -244,18 +244,25 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
       expect(foundFar).toBe(true)
 
       // Validate the WGSL of the granite the walls draw with, on phone and desktop, f32 and f16.
-      for (const mobile of [true, false]) for (const f16 of [false, true]) {
-        shaderF16Enabled.value = f16
-        const bundle = ALPINE_OUTCROP_RECIPE.createMaterial(mobile)
-        const geo = ALPINE_OUTCROP_RECIPE.buildGeometry(3, mobile)
-        try {
-          const testMesh = new THREE.InstancedMesh(geo, bundle.material, 2)
-          expect(validateShaderMesh(testMesh), `mobile=${mobile} f16=${f16}`).toEqual([])
-        } finally {
-          geo.dispose()
-          bundle.material.dispose()
+      // The walls' own attributes fill WebGPU's 8 vertex buffers, so three keeps the instance matrices
+      // in a uniform instead. The checker still counts them as a buffer, hence 9. An offline builder
+      // has no device to ask how large that uniform may be.
+      const limit = vi.spyOn(THREE.NodeBuilder.prototype as THREE.NodeBuilder & { getUniformBufferLimit(): number }, 'getUniformBufferLimit').mockReturnValue(65536)
+      try {
+        for (const mobile of [true, false]) for (const f16 of [false, true]) {
+          shaderF16Enabled.value = f16
+          const bundle = ALPINE_OUTCROP_RECIPE.createMaterial(mobile)
+          const geo = ALPINE_OUTCROP_RECIPE.buildGeometry(3, mobile)
+          try {
+            expect(Object.keys(geo.attributes).length, 'vertex buffers').toBeLessThanOrEqual(8)
+            const testMesh = new THREE.InstancedMesh(geo, bundle.material, 2)
+            expect(validateShaderMesh(testMesh, { maxVertexBuffers: 9 }), `mobile=${mobile} f16=${f16}`).toEqual([])
+          } finally {
+            geo.dispose()
+            bundle.material.dispose()
+          }
         }
-      }
+      } finally { limit.mockRestore() }
     } finally {
       system.dispose()
       shaderF16Enabled.value = prevF16
