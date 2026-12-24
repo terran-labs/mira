@@ -57,10 +57,11 @@ holds the line and since when. The fast lane is the other exception: a `run`
 that asks for 900 s or less (--limit, default 900) may start while the cores are busy, as long as the load is at or
 below its limit and no cost run is waiting for the box. There it is held to 300 s, and one that needs longer goes
 back to its place in the line. Join your checks with && in one job, as long as the whole stays under 300 s: each job
-sets up its own worktree, and the lane takes two jobs at a time.
+sets up its own worktree, and the lane takes two jobs at a time. A run that starts several programs side by side, with
+a lone & in its command or in a shell script it calls, does not enter: it holds too much memory.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
-import fcntl, json, os, re, shutil, signal, subprocess, sys, tarfile, time
+import fcntl, functools, json, os, re, shutil, signal, subprocess, sys, tarfile, time
 from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
@@ -105,6 +106,8 @@ FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 2)
 FAST_MORE_LOAD = os.cpu_count()
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
+# What starts several programs side by side has no place in the lane: a lone & (not && and not 2>&1), xargs -P, parallel.
+SIDE_BY_SIDE = re.compile(r'(?<![&>|<\\])&(?![&>\d])|\bxargs\b[^\n;|]*\s-P|\bparallel\b')
 DAY_S = 24 * 3600
 SESSIONS = int(os.environ.get('NEXUS_SESSIONS') or 24)  # ssh sessions our account may hold before `wait` refuses one more
 SESSION_LOOK_S = float(os.environ.get('NEXUS_SESSION_LOOK_S') or 30)  # how often a wait looks whether its connection is still there
@@ -408,7 +411,8 @@ def add(kind, args, by=None, base=False, here=False, away=False):
     if kind == 'cost' and args[2] == 'pending':
         args[2] = jid
     if kind == 'run' and not may_be_fast(job):
-        print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane', file=sys.stderr)
+        print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane' if asks(job) > FAST_ASKS_S
+              else f'{several(job)} starts several programs side by side, so this run waits in the ordinary line. With && between them and no lone & it could take the fast lane', file=sys.stderr)
     if away:
         print('this capture waits for another Mac and never starts here. ' + (' '.join(f"{h.upper()}: {note_of(h).get('say') or 'ready'}" for h in hosts() if time.time() - note_of(h).get('seen', 0) < 180) or 'None is taking jobs now'), file=sys.stderr)
     put(WAITING / f'{jid}.json', job)
@@ -819,7 +823,36 @@ def most(job):
 
 
 def may_be_fast(job):
-    return job['type'] == 'run' and not job.get('slow') and asks(job) <= FAST_ASKS_S
+    return job['type'] == 'run' and not job.get('slow') and asks(job) <= FAST_ASKS_S and not several(job)
+
+
+def several(job):
+    """What in a run starts several programs side by side: its command, or a shell script the command names, or one
+    that script names. '' when nothing does. On 24 December 2026 such runs held 6.8 GiB, and no other short run held
+    more than 3. It reads shell scripts only: one packed in an archive, or a Node script that starts several, passes."""
+    args = job['args']
+    at = args.index('--') if '--' in args else len(args) - 1
+    return starts_several(args[0], tuple(args[i + 1] for i in range(at - 1) if args[i] == '--with'), ' '.join(args[at + 1:]))
+
+
+@functools.lru_cache(maxsize=None)  # the worker asks for every waiting run every two seconds
+def starts_several(commit, given, command):
+    todo, seen = [('its command', command)], set()
+    while todo:
+        where, text = todo.pop(0)
+        text = '\n'.join(l for l in text.splitlines() if not l.lstrip().startswith('#'))
+        if SIDE_BY_SIDE.search(text):
+            return where
+        for name in re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.sh\b', text):
+            if name in seen or len(seen) > 20:
+                continue
+            seen.add(name)
+            path = Path(next((g for g in given if Path(g).name == Path(name).name), re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)))
+            if path.is_absolute():
+                todo.append((name, path.read_text(errors='replace') if path.is_file() else ''))
+            else:
+                todo.append((name, git('show', f'{commit}:{os.path.normpath(name)}')))
+    return ''
 
 
 def slot_kind(job):

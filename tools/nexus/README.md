@@ -167,6 +167,11 @@ it, how many wait for it and how long the oldest has waited.
 The lane holds each run to 300 s. One that is still going then is stopped and goes back to its place in the
 ordinary line, with the limit it asked for, and does not enter again. Its test runs use four workers, so a
 run in the lane takes about two cores, at the lowest priority there is. Give a long simulation `--limit 1500` and it never enters.
+What is running when the load rises finishes: the lane stops nothing but a run that passes its 300 s.
+
+A run that starts several programs side by side, with a lone `&`, `xargs -P` or `parallel` in its command or in a
+shell script it calls, waits in the ordinary line. On 24 December 2026 such runs held up to 6.8 GiB, the others
+at most 3. `add` says so when it happens.
 
 **Join your checks with `&&` in one job**, as long as the whole stays under 300 s. Each job sets up its own
 worktree, and the lane takes two jobs at a time, so eight checks sent as eight jobs wait in line eight times:
