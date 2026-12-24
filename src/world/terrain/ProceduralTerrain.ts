@@ -2280,8 +2280,9 @@ export class ProceduralTerrain implements Terrain {
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
-    const note = spot.by === 'near' ? undefined
+    const far = spot.by === 'near' ? undefined
       : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : 'nothing level within 60 m, so the flattest footing in reach'}${why ? `: ${why}` : ''}`
+    const note = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
   }
 

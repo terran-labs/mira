@@ -33,7 +33,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
-import { planWhereabouts } from '../meet'
+import { MEET_BIG, planWhereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -636,7 +636,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   // The elder at the head of the family's file, and the first bear there is: the mother, where she has a home.
   const meet = (animal: string, t: number) => {
     const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
-    return one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
+    const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
+    // Big animals: met from a little further off, so the whole of one is in the picture.
+    return at && { ...at, keep: MEET_BIG }
   }
   return {
     update, dispose, residents, plans, triangles: batch.triangles, whereabouts: meet,
