@@ -163,6 +163,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Desktop 4 -> 3 -> 2 -> 1 while sleeping every disabled RTT pass', () => {
+    // The cloud fade is a preview and off by default: this test holds what a step does with it on (#954).
+    setParam('post.cloudHandover', 0.6)
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
@@ -308,6 +310,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Mobile 4 -> 3 -> 2 -> 1 and Mobile 3 -> 2 -> 1 with live TAAU scaling and full RTT sleep', () => {
+    // As on desktop: the cloud fade on, which is off by default while it is a preview (#954).
+    setParam('post.cloudHandover', 0.6)
     const renderer = makeRenderer(551, 1144)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)

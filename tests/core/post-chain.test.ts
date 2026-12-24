@@ -578,6 +578,8 @@ describe('covered post graphs', () => {
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
       [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
       [P.postFroxelFog, 1], [P.postFroxelSlices, 48],
+      // The cloud fade is a preview and off by default: this test holds the passes through it (#954).
+      [P.postCloudHandover, 0.6],
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value

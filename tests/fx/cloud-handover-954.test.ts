@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting } from '../../src/fx/post/cloudHandover'
-import { postCloudHandover, postClouds } from '../../src/fx/post/params'
+import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../../src/fx/post/cloudHandover'
+import { postClouds } from '../../src/fx/post/params'
 
 // A graphics level step must never show as a cut in the clouds (#954). These hold what a player would
 // see as one: a pass switched off while it still shows,
 // the march shown before it has drawn a frame, and a slow frame at the step carrying the fade across.
-const seconds = postCloudHandover.def.default as number
+// The fade length these run at. The setting's own default is 0, today's one-frame swap, while it is a preview.
+const seconds = 0.6
 const live = (h: CloudHandover, wanted: boolean, dt = 1 / 60, able = true) => ({ ...h.step({ wanted, able, dt, seconds, snap: false }) })
 const settle = (h: CloudHandover, wanted: boolean) => ({ ...h.step({ wanted, able: true, dt: 1 / 60, seconds, snap: true }) })
 
 describe('cloud handover between the dome and the march (#954)', () => {
-  it('fades by default, so a level step is not a one-frame swap', () => {
-    expect(seconds).toBeGreaterThan(0)
-  })
-
   it('keeps the march drawn until its share is gone', () => {
     const h = new CloudHandover()
     expect(settle(h, true)).toMatchObject({ draw: true, share: 1 })
@@ -150,5 +147,55 @@ describe('cloud handover between the dome and the march (#954)', () => {
     const at0 = (wanted: boolean) => ({ ...h.step({ wanted, able: true, dt: 1 / 60, seconds: 0, snap: false }) })
     expect(at0(true)).toMatchObject({ draw: true, share: 1 })
     expect(at0(false)).toMatchObject({ draw: false, share: 0 })
+  })
+
+  // Bug: post.cloudHandover 0 says "one frame, as before", but the cloud shadow and limb shaft strengths
+  // kept the leaving level's value for one more frame, and the march's own settings could be held too.
+  // At 0 every number a level sets must be the live one on the step frame itself.
+  it('holds nothing at a fade length of 0: a step lands whole on its own frame', () => {
+    const off = 0
+    const hold = newStepHold()
+    // High, the march drawn and asked for, shadows and shafts on.
+    expect(steppedCloudShadows(hold, 1, true, true, off)).toBe(1)
+    expect(steppedLimbShafts(hold, 1, true, true, 1, off)).toBe(1)
+    // The step frame down to a level without them: the sky still says the march is drawn (the post chain
+    // has not run yet this frame), and both must already read the lower level's 0.
+    expect(steppedCloudShadows(hold, 0, true, false, off)).toBe(0)
+    expect(steppedLimbShafts(hold, 0, true, false, 1, off)).toBe(0)
+    // The step frame back up, the march not yet drawn: both read the higher level's value at once.
+    expect(steppedLimbShafts(hold, 0, false, false, 1, off)).toBe(0)
+    expect(steppedCloudShadows(hold, 1, false, true, off)).toBe(1)
+    expect(steppedLimbShafts(hold, 1, false, true, 1, off)).toBe(1)
+
+    // The post chain's side at 0: the pass stops on the step frame, it is not called a quiet fade end, and
+    // the march's own level settings are read live, not held.
+    const h = new CloudHandover()
+    const was = postClouds.value
+    try {
+      postClouds.value = 1 as never
+      expect({ ...h.step({ wanted: true, able: true, dt: 1 / 60, seconds: off, snap: false }) }).toMatchObject({ draw: true, share: 1 })
+      postClouds.value = 0 as never
+      expect({ ...h.step({ wanted: false, able: true, dt: 1 / 60, seconds: off, snap: false }) }).toMatchObject({ draw: false, share: 0, faded: false })
+      expect(marchSetting(postClouds)).toBe(0)
+      expect(h.fading).toBe(false)
+      // And back: shown whole on its first frame, as a swap is, with no frames drawn unseen.
+      postClouds.value = 1 as never
+      expect({ ...h.step({ wanted: true, able: true, dt: 1 / 60, seconds: off, snap: false }) }).toMatchObject({ draw: true, share: 1, resumed: true })
+    } finally { postClouds.value = was }
+  })
+
+  it('with a fade, holds the shadow and the shafts on the step frame and moves the shafts with the share', () => {
+    const on = 0.6
+    const hold = newStepHold()
+    expect(steppedCloudShadows(hold, 1, true, true, on)).toBe(1)
+    expect(steppedLimbShafts(hold, 1, true, true, 1, on)).toBe(1)
+    // The step frame down: held, so nothing jumps before the fade has begun.
+    expect(steppedCloudShadows(hold, 0, true, false, on)).toBe(1)
+    expect(steppedLimbShafts(hold, 0, true, false, 1, on)).toBe(1)
+    // Part way: the shafts are at the march's share of the way between the two levels' strengths.
+    expect(steppedLimbShafts(hold, 0, true, false, 0.25, on)).toBeCloseTo(0.25, 6)
+    // The fade over, the dome alone: the lower level's own value.
+    expect(steppedLimbShafts(hold, 0, false, false, 1, on)).toBe(0)
+    expect(steppedCloudShadows(hold, 0, false, false, on)).toBe(0)
   })
 })

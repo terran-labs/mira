@@ -37,7 +37,7 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
     m.z.mul(delta.x).add(m.w.mul(delta.z)),
   ))
   const p = positionWorld.sub(vec3(offset.x, 0, offset.y)).toVar()
-  const { sample, bake } = contactTable(p)
+  const { sample, bake, bakeShade } = contactTable(p)
   const height = p.y.sub(sample.x)
   const wall = smoothstep(0, 10, height).toVar()
   const ground = vec3(sample.y.negate(), 1, sample.z.negate()).normalize()
@@ -53,5 +53,5 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(n).floor, vec3(0))
   material.normalNode = surface.normal
   applyCurve(material)
-  return { material, bakeContacts: bake, syncTerrain(data) { summit.value = zoneTop(data) } }
+  return { material, bakeContacts: bake, bakeContactShade: bakeShade, syncTerrain(data) { summit.value = zoneTop(data) } }
 }
