@@ -364,8 +364,9 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   })
   // The dormant pine spray slot now houses both redwood tiles.
   drawFlatSpray(c, SPRAY.pine, 1044, {
-    needle: 12.8, needleWidth: 1.8, branchletStep: 6.3,
-    envelope: t => 0.19 + Math.sin(Math.PI * t ** 0.78) * 0.73,
+    // Separate the two ranks of needles into combs with clear air between their tips.
+    needle: 6.1, needleWidth: 1.24, branchletStep: 9.6, spacing: 1.18,
+    envelope: t => 0.12 + Math.sin(Math.PI * t ** 0.77) * 0.89,
     dark: srgb(0x193b30), mid: srgb(0x356943), light: srgb(0x6f984e), tip: srgb(0x93bd64), wood: srgb(0x6e4836),
   })
   drawRedwoodBark(c, BARK.redwood)
