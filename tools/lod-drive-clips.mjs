@@ -115,7 +115,8 @@ function aim({ at, back, ahead }) {
     for (const site of s.terrain.tropicFlora.getLayout().canopy) {
       const dx = site.x - at.x, dz = site.z - at.z, along = dx * fx + dz * fz
       if (along < -back - 6 || along > ahead + 6) continue
-      clear = Math.min(clear, Math.abs(dx * fz - dz * fx) - 1.2 * site.scale)
+      // A fig's prop roots stand well out from its trunk.
+      clear = Math.min(clear, Math.abs(dx * fz - dz * fx) - (site.kind === 'cathedral-fig' ? 4 : 1.2) * site.scale)
     }
     found.push({ heading: +heading.toFixed(4), plants, nearest: +nearest.toFixed(1), ahead: open(fx, fz, ahead), behind: open(-fx, -fz, back), clear: +Math.min(99, clear).toFixed(1) })
   }
@@ -132,9 +133,17 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still }) {
   window.__placeAtStart(s, start)
   s.camera.snapBehind()
   const ext = g.input.external, dt = 1000 / fps, trace = []
-  // Hold the scene's speed with the throttle alone, as a driver would.
+  // Hold the scene's speed with the throttle, and the line with the wheel, as a driver would:
+  // left alone the Buggy drifts metres off a 60 m run-up on a cross slope, and into a trunk
+  // (the third take of 24 December). It steers at a point 15 m further along the line.
   let sum = 0
+  const fx = -Math.sin(start.heading), fz = -Math.cos(start.heading)
   const drive = () => {
+    const pos = s.player.body.translation(), q = s.player.body.rotation()
+    const along = (pos.x - start.x) * fx + (pos.z - start.z) * fz + 15
+    const dx = start.x + fx * along - pos.x, dz = start.z + fz * along - pos.z
+    const hx = -2 * (q.x * q.z + q.y * q.w), hz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+    ext.x = Math.max(-1, Math.min(1, Math.atan2(hx * dz - hz * dx, hx * dx + hz * dz) / 0.35))
     const v = s.player.body.linvel(), short = scene.speed - Math.hypot(v.x, v.y, v.z), clamp = (n) => Math.max(0, Math.min(1, n))
     if (Math.abs(short) < 1.5) sum = clamp(sum + short * 0.4 / fps)
     ext.z = clamp(sum + short * 0.5)
@@ -227,7 +236,8 @@ try {
         try {
           const r = await page.evaluate(film, { scene: SCENE, start, fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: Number(opt('hour', 14)), sink: `ws://127.0.0.1:${wss.address().port}`, still })
           ff.stdin.end(); const code = await ended
-          const report = { clip, code, profile, backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
+          const off = Math.max(...r.trace.filter((x) => x.at).map((x) => Math.abs((x.at[0] - start.x) * -Math.cos(heading) - (x.at[2] - start.z) * -Math.sin(heading))))
+          const report = { clip, code, profile, offLine: +off.toFixed(2), backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
             at: r.trace[0].at, firstSecond: firstSecond(r.trace), floraFirst: r.trace[0].flora, floraLast: r.trace.filter((x) => x.flora).at(-1).flora, errors: errors.splice(0) }
           console.log(JSON.stringify(report))
           // The filming rule: already under way on frame 0, at the scene's speed, and not slowing.
