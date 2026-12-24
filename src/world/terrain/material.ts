@@ -1242,8 +1242,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const b0 = (core ? at.y.add(core.x) : at.y).add(wave).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid))
             .div(geologyStyle(0).bed).toVar()
           const bed = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
-          // With the breakup the veins lie in the same partings the beds have, and end where those heal.
-          const packed = core ? packBedsFn(bed, p, uBedBreak.w).toVar() : null
+          // With the breakup the veins lie in the same partings the beds have, and end where those heal. A phone at Medium
+          // draws no near beds for them to match, so there they only follow the faults, and stop at them.
+          const packed = core && geologyOn ? packBedsFn(bed, p, uBedBreak.w).toVar() : null
           if (packed) bed.assign(packed.x)
           const through = bed.fract().toVar()
           const edge: GroundNode = packed ? min(through, float(1).sub(through)).mul(packed.y) : min(through, float(1).sub(through))
@@ -1253,7 +1254,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const band = float(1).sub(smoothstep(0.035, width, edge))
           // Fade narrow bands into stone as they approach the size of a pixel.
           const seen = float(1).sub(smoothstep(110, 320, positionView.z.abs()))
-          const shows: GroundNode = core && grain ? bedStateFn(bed, p, uBedBreak.w, float(1), grain).w.mul(bedCalm(core)).mul(exposed.mul(0.5).add(0.5)) : exposed
+          let shows: GroundNode = core ? exposed.mul(bedCalm(core)) : exposed
+          if (packed && grain) shows = shows.mul(bedStateFn(bed, p, uBedBreak.w, float(1), grain).w)
           const vein = band.mul(seam).mul(shows).mul(cliff).mul(seen)
           amount.assign(mix(amount, vein, uVolcanicAccentBands))
         })
@@ -2406,11 +2408,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (stateIn) {
           const thin = min(stateIn.z, float(1)).toVar(), edge = smoothstep(0, 1, x.abs()).toVar()
           nose = mix(mix(tall.mul(thin), float(0.4), edge), nose.mul(thin), stateIn.w)
-          // The light on a ledge is read from the slope between two pixels, so it leaves while a bed is still five pixels
+          // The light on a ledge is read from the slope between two pixels, so it leaves while a bed is still seven pixels
           // thick. Finer than that it breaks into beads and dots; a joint's groove likewise (JOINT_PIXELS). It leaves for
           // the height the two beds share at their parting: a thin bed goes before the thick one beside it, and leaving
           // for nothing would put a step, drawn as a row of dots, along every parting between the two.
-          if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.08, 1 / 0.12))
+          if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.045, 1 / 0.1))
         }
         if (jointIn && foot) nose = nose.sub(jointIn.mul(0.6).mul(invHermite(foot, JOINT_PIXELS.cut, 1 / (JOINT_PIXELS.dark - JOINT_PIXELS.cut))))
         out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))

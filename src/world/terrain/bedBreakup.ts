@@ -71,7 +71,7 @@ export const BED_BREAK = {
   /** A fault plane leans, metres along the strike per metre of height, and wanders by these many metres on two waves of height and the distance across, so no fault is a straight line. */
   lean: 0.4, wanderK: 0.35, wanderX: 0.21, wander: 0.7, wanderK2: 0.11, wanderX2: 0.083, wander2: 1.8,
   /** Beds are crushed beside a fault that drags them steeper than `shearFrom` (metres up per metre along), wholly by `shearGone`: squeezed beds read as a zipper. They come back over `drag` cells. */
-  shearFrom: 0.7, shearGone: 1.6, drag: 0.05,
+  shearFrom: 0.7, shearGone: 1.6, drag: 0.035,
   /** The rock seen from afar is the same beds: how a massive bed or a run of thin ones stands out. Few do (`strongLo` to `strongHi` of the hash), each a lens that swells and ends along the face. */
   strongLo: 0.4, strongHi: 0.78, lensKx: 0.061, lensKz: 0.053, lensLo: -0.1, lensHi: 1.1, lensBig: 3, lensMid: 0.8, lensGrain: 0.6,
   massTone: 1, runTone: 1.2, noseShare: 0.15, runNose: 0.5,
