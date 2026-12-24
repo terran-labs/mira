@@ -117,12 +117,15 @@ async function report(seed: number) {
     if (rgb) {
       const t = slope[k], o = k * 3
       let r = 60, g = 56, b = 52
-      if (seen[k]) { if (rel >= 15) { r = 70; g = 230; b = 90 } else { r = 40; g = 120; b = 60 } }
+      // Green: reached without following a road. Orange: reached only by road. Magenta: the pad.
+      if (seenNoRoad[k]) { if (rel >= 15) { r = 70; g = 230; b = 90 } else { r = 40; g = 120; b = 60 } }
+      else if (seen[k]) { if (rel >= 15) { r = 255; g = 150; b = 40 } else { r = 150; g = 90; b = 30 } }
       else if (t <= CLIMB) { r = 235; g = 215; b = 70 }
       else if (t <= 0.577) { r = 190; g = 160; b = 120 }
       else if (t <= 1) { r = 130; g = 130; b = 130 }
       if (d.lava.pools.some(p => { let px = x - p.x, pz = z - p.z; px -= d.size * Math.round(px / d.size); pz -= d.size * Math.round(pz / d.size); return px * px + pz * pz < p.radius * p.radius && y < p.surface })) { r = 50; g = 110; b = 220 }
       if (inHorn) r = Math.min(255, r + 50)
+      if ((Math.abs(i - pi) <= 6 && Math.abs(j - pj) <= 1) || (Math.abs(j - pj) <= 6 && Math.abs(i - pi) <= 1)) { r = 255; g = 0; b = 255 }
       rgb[o] = r; rgb[o + 1] = g; rgb[o + 2] = b
     }
     // The horn is not this mode's ground: its disc is left out of the bands.
