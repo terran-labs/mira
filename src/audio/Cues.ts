@@ -1,8 +1,8 @@
 import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
-export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|GearCue
-const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
+export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|'hooves'|'loon'|GearCue
+const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|'hooves'|'loon'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
 const TAGGED_FREQS = [587, 880, 1175] as const
 const HUM_DETUNES = [-9, 9] as const
 const CHIME_NOTES: readonly (readonly [number, number])[] = [[784, .09], [1176, .05]]
@@ -34,6 +34,8 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   if(cue==='beam'||cue==='tagged'||cue==='materialize')return voiced(context,output,cue,noise,onEnd,options)
   if(cue==='emerge')return emerge(context,output,noise,onEnd,options)
   if(cue==='splash')return splash(context,output,noise,onEnd,options)
+  if(cue==='hooves')return hooves(context,output,noise,onEnd,options)
+  if(cue==='loon')return loon(context,output,onEnd,options)
   const now=context.currentTime,sequence=notes[cue],step=cue==='win'?.18:cue==='lava'?.16:cue==='click'?.025:cue==='tick'?.045:.09
   const nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
   const gain=context.createGain();gain.gain.value=0;gain.connect(output);nodes.push(gain)
@@ -48,6 +50,63 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   let ended=false
   const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
   o.onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
+/** When each of a deer's first steps lands, in seconds: a walk, not a gallop, and not quite even. */
+export const HOOF_STEPS = [0, .19, .41, .58, .83] as const
+/**
+ * A deer steps off at a walk (#849): a few soft footfalls on earth. Each is a short thud of
+ * low-passed noise with a duller knock under it; no clatter, the ground is soil and needles.
+ */
+function hooves(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const level=safeLevel(options.level),end=now+HOOF_STEPS[HOOF_STEPS.length-1]+.2
+  const out=context.createGain();out.gain.value=level;out.connect(output);nodes.push(out)
+  const thud=context.createBiquadFilter();thud.type='bandpass';thud.frequency.value=260;thud.Q.value=1.1
+  const steps=context.createGain();steps.gain.value=0;steps.gain.setValueAtTime(0,now)
+  const n=context.createBufferSource();n.buffer=noise;n.loop=true
+  n.connect(thud).connect(steps).connect(out);nodes.push(n,thud,steps);sources.push(n)
+  const knock=context.createOscillator(),knockGain=context.createGain();knock.type='sine';knock.frequency.value=95;knockGain.gain.value=0;knockGain.gain.setValueAtTime(0,now)
+  knock.connect(knockGain).connect(out);nodes.push(knock,knockGain);sources.push(knock)
+  for(let i=0;i<HOOF_STEPS.length;i++) {
+    const t=now+HOOF_STEPS[i],weight=i%2?.75:1
+    steps.gain.setValueAtTime(1e-4,t);steps.gain.linearRampToValueAtTime(.5*weight,t+.006);steps.gain.exponentialRampToValueAtTime(1e-4,t+.07)
+    knockGain.gain.setValueAtTime(1e-4,t);knockGain.gain.linearRampToValueAtTime(.3*weight,t+.004);knockGain.gain.exponentialRampToValueAtTime(1e-4,t+.09)
+    knock.frequency.setValueAtTime(120,t);knock.frequency.exponentialRampToValueAtTime(70,t+.08)
+  }
+  n.start(now);n.stop(end);knock.start(now);knock.stop(end)
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
+  knock.onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
+/** The loon's wail lasts this long, in seconds. */
+export const LOON_SECONDS = 2.3
+/**
+ * A loon's wail across the lake (#849): one voice that lifts a fifth, holds and settles back.
+ * A sine with a little second harmonic, no vibrato, a slow swell in and a long fall away.
+ * It is meant to be heard from far off, so it is loud at the bird and the distance does the rest.
+ */
+function loon(context:BaseAudioContext,output:AudioNode,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const level=safeLevel(options.level),end=now+LOON_SECONDS
+  const out=context.createGain();out.gain.value=0;out.connect(output);nodes.push(out)
+  out.gain.setValueAtTime(0,now);out.gain.linearRampToValueAtTime(.22*level+1e-4,now+.3);out.gain.linearRampToValueAtTime(.5*level+1e-4,now+.75)
+  out.gain.setValueAtTime(.5*level+1e-4,now+1.4);out.gain.exponentialRampToValueAtTime(1e-4,end)
+  let last:OscillatorNode|undefined
+  for(const [ratio,weight] of [[1,1],[2,.16]] as const) {
+    const o=context.createOscillator(),g=context.createGain();o.type='sine';g.gain.value=weight
+    const hz=(f:number)=>clampAudioHz(context,f*ratio,1)
+    o.frequency.setValueAtTime(hz(560),now);o.frequency.setValueAtTime(hz(560),now+.42)
+    o.frequency.exponentialRampToValueAtTime(hz(840),now+.72);o.frequency.setValueAtTime(hz(840),now+1.45)
+    o.frequency.exponentialRampToValueAtTime(hz(700),end)
+    o.connect(g).connect(out);o.start(now);o.stop(end+.02);nodes.push(o,g);sources.push(o);last=o
+  }
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
+  last!.onended=clean
   return ()=>{stopSources(sources);clean()}
 }
 
