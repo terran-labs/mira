@@ -909,10 +909,11 @@ export class ChaseCamera implements System {
   private readonly keys = new Set<string>()
   /** A touch stick moving the roam camera: x right, y forward, each -1 to 1 (roamMove). */
   private readonly roamStick = { x: 0, y: 0 }
-  /** Set while the roam camera is the build camera: how far off the ground it looks at is, m (buildCamera). */
+  /** Set while the roam camera is the build camera: how far off the ground it looks at is, m, and where on the screen that ground is (buildCamera). */
   private roamReach: (() => number) | null = null
-  /** What the build camera turns about, `d` metres off, until the player flies or looks somewhere else. */
-  private readonly roamFocus = { on: false, x: 0, y: 0, z: 0, d: 0 }
+  private roamMiddle: () => number = () => 0
+  /** What the build camera turns about, `d` metres off and `m` up the screen, until the player flies or looks somewhere else. */
+  private readonly roamFocus = { on: false, x: 0, y: 0, z: 0, d: 0, m: 0 }
   private readonly roamHeld = { turn: 0, zoom: 0 }
   private readonly unbind: (() => void)[] = []
   /** Smoothed copies: the car's height without its suspension bounce, its velocity without the bumps. */
@@ -1131,9 +1132,12 @@ export class ChaseCamera implements System {
   /**
    * Make the roam camera the build camera (#542), or with null hand it back. The build camera can turn
    * about the ground it looks at and go closer to it, for which `reach` says how far off that ground is, m.
+   * `middle` is how high on the screen it is looked at, -1 the bottom to 1 the top: a phone's Build card covers
+   * the top half, and what is being built belongs in the middle of the rest.
    */
-  buildCamera(reach: (() => number) | null): void {
+  buildCamera(reach: (() => number) | null, middle: () => number = () => 0): void {
     this.roamReach = reach
+    this.roamMiddle = middle
     this.roamFocus.on = false
     this.roamHeld.turn = this.roamHeld.zoom = 0
   }
@@ -1158,8 +1162,9 @@ export class ChaseCamera implements System {
     this.pitch = this.shownPitch = BUILD_PITCH
     this.lastRotPitch = NaN
     this.blend = null
-    Object.assign(this.roamFocus, { on: true, x, y, z, d })
-    this.desired.set(0, 0, d).applyQuaternion(this.rotation.setFromEuler(this.euler.set(BUILD_PITCH, this.yaw, 0, 'YXZ')))
+    Object.assign(this.roamFocus, { on: true, x, y, z, d, m: this.roamMiddle() })
+    this.rotation.setFromEuler(this.euler.set(BUILD_PITCH, this.yaw, 0, 'YXZ'))
+    this.fromFocus(this.desired)
     // Straight there: a sweep from where it stood would stop at the first hill between.
     const cx = x + this.desired.x, cz = z + this.desired.z
     camera.position.set(cx, Math.max(y + this.desired.y, surfaceHeight(this.terrain, cx, cz) + camClearance.value), cz)
@@ -1172,10 +1177,17 @@ export class ChaseCamera implements System {
     if (!this.roamReach || normalizeCameraMode(camMode.value) !== CAMERA_MODE.roam) return false
     const reach = this.roamReach(), p = this.game.camera.position
     f.d = clamp(Number.isFinite(reach) ? reach : 60, BUILD_NEAR, BUILD_FAR)
-    this.direction.set(0, 0, -f.d).applyQuaternion(this.rotation)
-    f.x = p.x + this.direction.x; f.y = p.y + this.direction.y; f.z = p.z + this.direction.z
+    f.m = this.roamMiddle()
+    this.fromFocus(this.direction)
+    f.x = p.x - this.direction.x; f.y = p.y - this.direction.y; f.z = p.z - this.direction.z
     f.on = true
     return true
+  }
+
+  /** From what the build camera turns about to where the camera stands, for the way it faces now. */
+  private fromFocus(out: THREE.Vector3): THREE.Vector3 {
+    const f = this.roamFocus
+    return out.set(0, -f.m * Math.tan(this.game.camera.fov * Math.PI / 360), 1).setLength(f.d).applyQuaternion(this.rotation)
   }
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
@@ -2013,7 +2025,7 @@ export class ChaseCamera implements System {
       if (focus.on) {
         this.yaw += this.roamHeld.turn * camBuildTurn.value * Math.PI / 180 * dt
         focus.d = clamp(focus.d * Math.exp(this.roamHeld.zoom * camBuildZoom.value * dt), BUILD_NEAR, BUILD_FAR)
-        this.desired.set(0, 0, focus.d).applyQuaternion(this.rotation)
+        this.fromFocus(this.desired)
         this.desired.x += focus.x; this.desired.y += focus.y; this.desired.z += focus.z
       }
       if (sx || sy) {
