@@ -182,7 +182,7 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
       const row = ring(d.eye, a => {
         const p = new V(side * .213 + cos(a) * r, .474 + sin(a) * r * .86, .411 + z)
         const shine = j === 4 && cos(a) < -.38 && sin(a) > .46
-        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? .65 : .012, 1, eye)
+        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? .65 : .012, .18, eye)
       })
       if (j) skin.join(last, row)
       last = row
