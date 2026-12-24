@@ -1878,7 +1878,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               const off = fold < 0 ? -fold : fold
               own *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * own)
             }
-            const front = stature * Math.pow(own, T.hornCurve)
+            // A home mountain stands at nine tenths of the summit height or more. From 250 m off on
+            // the round planet only what stands over about 100 m clears the trees: at 0.72 of the
+            // summit that was the top 40 m of a horn, a tooth on four bearings.
+            const front = T.summit * (0.9 + 0.1 * smoothstep(-0.35, 0.35, tall)) * Math.pow(own, T.hornCurve)
             if (front > face) face = front
           }
           y += (face - y) * horn
