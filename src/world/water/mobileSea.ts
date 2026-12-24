@@ -677,7 +677,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
       const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
-      const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
+      // A stream's chop too fine to draw here softens what it mirrors. Left sharp, the bright line of
+      // the horizon was drawn as a white outline around every ripple that caught it.
+      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
+      const mirrorRough = max(reflectionRough, stream.mul(0.26)).toConst()
+      const mip = envMaxLodU.mul(mirrorRough).mul(float(2).sub(mirrorRough))
       const envSpec = vec3(0).toVar()
       const ambientSky = vec3(0).toVar()
       If(envReadyU.greaterThan(0.5), () => {
@@ -718,9 +722,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const glintNormal: THREE.Node<'vec3'> = resolvedGlint
         ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
         : upNormal
-      // A stream's glints soften with chop too fine to draw here.
-      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
-      const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.17))
+      const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.1))
       let sunSpec: N
       if (f16) {
         const sunInputs = {
