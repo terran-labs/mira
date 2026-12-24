@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu'
-import { color, joint, mix, sides, smooth, type Coat, type Sculpt } from '../../worldFauna/sculpt'
-import { black, brow, cream, face, ivory, legs, part, skeleton, velvet } from './shared'
+import { color, joint, mix, sides, smooth, type Coat, Sculpt } from '../../worldFauna/sculpt'
+import { mouthToGround } from '../../chain'
+import { fixed, strand } from '../../worldFauna/skin'
+import { legs } from './shared'
+import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
 
 export type ElkKind = 'bull' | 'cow' | 'calf'
 export interface ElkLook {
@@ -11,6 +14,8 @@ export interface ElkLook {
   chew: number
   yaw: number
   blink: number
+  time?: number
+  breath?: number
 }
 
 export const elkScale = { bull:1, cow:.88, calf:.54 }
@@ -19,144 +24,189 @@ export const elkLegs = legs(
   {hipX:-.494,hipY:1.155,upper:.394,lower:.445,cannon:.323,ankle:.079,footX:-.548},
   .158,.178)
 
+const cream = color(0xe6d2a7), ivory = color(0xf6e5c3), velvet = color(0x704d37)
+const black = color(0x251b19), chocolate = color(0x4e3224), muzzle = color(0xb69a7d)
 const { lerp } = THREE.MathUtils
-const chocolate = color(0x503426), muzzle = color(0xb69a7d)
+const flat = () => 0
 
-// Wapiti carry an undivided, sweeping beam. Each tine springs from it
-// separately, the first two curving forward above the brow.
-function antler(s: Sculpt, side: number, d: number) {
-  const beam = [[-.066,.098,.078,.042],[-.086,.205,.155,.043],
-    [-.157,.329,.294,.037],[-.304,.454,.423,.032],[-.531,.61,.494,.028],
-    [-.704,.796,.476,.019],[-.821,.94,.395,.006]]
-  function branch(rows: number[][], main = false) {
-    s.tube(rows.map(([x,y,z,r]) => [x,y,z*side,r]),
-      (p,h,f,t) => mix(velvet,cream,.22+.14*h+.57*t*t),
-      d === 2 ? 4 : d ? 5 : main ? 8 : 6, d ? 1 : 2)
+// Each tine has the same root and tip even when too distant to see its bow.
+function antlers(ctx: Coat, b: ValleyBones) {
+  const rack = new Sculpt(ctx,b.head,'Wapiti antlers',false,fixed(b.rig.root,b.head))
+  const beam = [[-.066,.098,.078,.042],[-.086,.205,.155,.043],[-.157,.329,.294,.037],
+    [-.304,.454,.423,.032],[-.531,.61,.494,.028],[-.704,.796,.476,.019],[-.821,.94,.395,.006]]
+  const tines = [[.213,.445,.172,.04,-.048,.025],[.101,.619,.287,.041,-.052,.025],
+    [-.121,.918,.421,.052,-.018,.047],[-.427,1.02,.483,.049,-.014,.039],[-.649,1.067,.421,.023,0,.028]]
+  for (const side of sides) {
+    rack.loft(beam.map(([x,y,z,r]) => [x,y,z*side,r]),
+      (p,h,f,t) => mix(velvet,cream,.16+.13*h+.62*t*t),{rings:8,nearRings:11,steps:2})
+    tines.forEach(([x,y,z,dx,dy,dz],i) => {
+      const [a,c,d,r] = beam[i+1]
+      rack.loft([[a,c,d*side,r*.84],[x,y,z*side,.004]],(p,h,f,t) => {
+        const bow = 4*t*(1-t)
+        p.x += dx*bow
+        p.y += dy*bow
+        p.z += dz*side*bow
+        return mix(velvet,cream,.23+.12*h+.63*t*t)
+      }, {rings:6,nearRings:8,steps:5})
+    })
   }
-  if (d === 2) {
-    branch([beam[0],beam[3],beam[6]])
-    branch([beam[1],[.184,.45,.195,.015]])
-    branch([beam[3],[-.17,.91,.53,.014]])
-    return
-  }
-  branch(beam,true)
-  branch([beam[1],[.032,.233,.196,.026],[.164,.329,.195,.016],[.213,.445,.172,.006]])
-  branch([beam[2],[-.041,.368,.311,.024],[.058,.482,.318,.016],[.101,.619,.287,.006]])
-  branch([beam[3],[-.189,.586,.461,.026],[-.124,.761,.475,.017],[-.121,.918,.421,.006]])
-  branch([beam[4],[-.439,.744,.536,.022],[-.408,.91,.528,.014],[-.427,1.02,.483,.006]])
-  branch([beam[5],[-.654,.874,.492,.016],[-.649,1.067,.421,.006]])
+  rack.finish()
+}
+
+function robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE.Color) {
+  const bull = kind === 'bull', calf = kind === 'calf', root = b.rig.root
+  const poll = at(b.head,root), size = b.head.scale.x, collar = bull ? 1 : calf ? .74 : .81
+  const hide = pelt(b,elkLegs,false), eyes = sockets(b,false,calf)
+  const body = new Sculpt(ctx,root,'Wapiti mantle',false,hide.back)
+  const face = (x: number, y: number, h: number, w: number) =>
+    [poll.x+x*size,poll.y+y*size,0,h*size,w*size]
+  const neck = (x: number, y: number, h: number, w: number) => [x,y,0,h*collar,w*collar]
+  const spots = calf ? Array.from({length:32},() => ctx.random()) : []
+  body.loft([
+    [-.807,1.19,0,.083,.102],[-.731,1.159,0,.254,.209],[-.591,1.157,0,.328,.267],
+    [-.439,1.161,0,.331,.271],[-.259,1.135,0,.303,.239],[-.078,1.128,0,.315,.24],
+    [.095,1.139,0,.352,.259],[.241,1.158,0,.378,.251],[.367,1.188,0,.386,.244],
+    [.463,1.233,0,.377,.212],[.541,1.321,0,.362*collar,.197*collar],
+    neck(.619,1.443,.321,.176),neck(.692,1.547,.284,.155),neck(.751,1.626,.238,.136),
+    face(-.067,-.076,.182,.126),face(.008,-.015,.152,.128),face(.075,-.013,.135,.116),
+    face(.134,-.042,.109,.091),face(end*.55,-.077,.083,.076),
+    face(end*.73,-.115,.074,.07),face(end*.898,-.139,.071,.076),
+    face(end,-.146,.057,.066),face(end+.03,-.143,.024,.041),
+  ], (p,h,f) => {
+    const x = (p.x-poll.x)/size, y = (p.y-poll.y)/size
+    const rump = (1-smooth(p.x+.064*h,-.721,-.565)) * smooth(h,-.74,-.17)
+    const belly = smooth(-h,.52,.94) * (1-smooth(p.x,.16,.48))
+    const shoulders = smooth(p.x+.13*h,.24,.59)
+    const saddle = mix(mix(fur,chocolate,.27*smooth(h,.59,.98)),cream,belly*.53)
+    const robe = mix(mix(saddle,ivory,rump),bull ? chocolate : velvet,shoulders)
+    if (calf && p.x > -.62 && p.x < .36 && h > -.33 && h < .84) {
+      const i = Math.round((p.x+.62)*22) + Math.round(h*3) + (f < 0 ? 2 : 0)
+      if (spots[i] > .72) return mix(robe,ivory,.59)
+    }
+    const cheek = mix(robe,muzzle,.61*smooth(-h,.46,.97)*smooth(x,-.15,.092))
+    const mask = ((x-.08)/.083)**2 + (y/.056)**2
+    const face = mix(mix(cheek,black,.64*(1-smooth(mask,.17,1.47))),muzzle,.61*smooth(x,.155,end))
+    return mix(face,black,smooth(x,end-.042,end+.014))
+  }, {rings:11,nearRings:20,steps:2,fixedUp:[0,1,0],sockets:[...hide.legs.map(l=>l.socket),...eyes]})
+  const blink = lids(ctx,body,b,eyes,chocolate)
+  hide.legs.forEach(({ socket, skin, elbow, wrist, pad },i) => {
+    const { footX:x, footZ:z, fore } = elkLegs[i]
+    const row = (dx: number, y: number, h: number, w: number) => [dx,y,z,h,w]
+    body.over(skin).limb(socket,[
+      row(lerp(x,elbow.x,.76),elbow.y-.018,fore ? .099 : .139,fore ? .079 : .099),
+      row(lerp(wrist.x,elbow.x,.65),lerp(elbow.y,wrist.y,.29),fore ? .077 : .094,.068),
+      row(wrist.x,wrist.y+.033,.053,.043),row(wrist.x,wrist.y-.072,.035,.031),
+      row(x-.006,.112,.038,.038),row(x+.016,.065,.057,.048),row(x+.035,.003,.071,.057),
+    ], (p,h,f,t) => {
+      const wool = mix(fur,chocolate,.36+.43*smooth(t,.09,.46)-.13*h)
+      return mix(black,wool,smooth(p.y,.041,.09))
+    }, {rings:9,nearRings:12,steps:3,fixedUp:[1,0,0]})
+    body.over(fixed(root,pad))
+    for (const s of sides) {
+      body.loft([[x-.024,.034,z+s*.022,.027,.021],[x+.029,.038,z+s*.024,.037,.031],
+        [x+.076,.031,z+s*.029,.029,.026],[x+.113,.019,z+s*.031,.016,.017]],black,
+      {rings:6,nearRings:8,steps:1,near:true})
+    }
+  })
+  finishCoat(ctx, body, {
+    hairs:[bull ? 1740 : 1550,320,0,0],length:.039,root:1.09,tip:1.21,
+    thick(p,n) {
+      if (p.x > poll.x+.024) return 0
+      const mane = smooth(p.x,.296,.565)*smooth(-n.y,-.39,.79)
+      return smooth(p.y,.39,.7)*(.19+.39*(1-Math.abs(n.z))+mane*(bull ? 2.45 : .81))
+    },
+    lie(p,n,random,along,hair) {
+      const mane = smooth(p.x,.313,.568)*(1-smooth(p.x,poll.x-.17,poll.x+.04))
+      const fringe = mane * smooth(-n.y,-.45,.63)
+      const wave = Math.sin(31*p.x-21*p.y+7*p.z)
+      along.set(-.93+.63*mane+.16*wave,-.51-.79*mane,.23*Math.sin(24*p.z+1.56*wave))
+        .projectOnPlane(n).normalize()
+      hair.flare = .16*fringe
+      hair.spread = .89 + .34*fringe
+      return (.036 + (bull ? .105 : .033)*fringe + .019*mane)*(.62+.76*random())
+    },
+  })
+  return blink
+}
+
+function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
+  const { rig:{root}, head, jaw, ears } = b
+  const nose = joint(head,'Nose tip',end+.029,-.162)
+  const nostrils = new Sculpt(ctx,head,'Nostrils',true,fixed(root,head))
+  for (const side of sides) nostrils.oval([end+.011,-.135,side*.044],[.014,.009,.011],0x0f0b0a,-.61,7,true)
+  nostrils.finish()
+  const chin = new Sculpt(ctx,head,'Lower lip',false,strand(root,head,[
+    {bone:jaw,at:at(jaw,root),way:V(.7,-1),soft:.041},
+  ]))
+  chin.loft([[.025,-.093,0,.038,.075],[.092,-.117,0,.047,.077],[.164,-.157,0,.04,.067],
+    [end-.06,-.197,0,.034,.063],[end-.008,-.198,0,.024,.047]],
+    (p,h,f,t) => mix(mix(muzzle,chocolate,.31*t),black,smooth(h,.15,.69)),{rings:8,nearRings:12,near:true})
+  chin.finish()
+  ears.forEach((ear,i) => {
+    const side = sides[i]
+    const blade = new Sculpt(ctx,ear,'Pale ear lining',false,fixed(root,ear))
+    blade.loft([[0,0,0,.018,.025],[-.047,.116,side*.123,.037,.073],[-.077,.19,side*.246,.005,.008]],
+      (p,h,f,t) => {
+        const inside = smooth(h,.14,.91) * (1-smooth(t,.56,.93))
+        p.x -= .022*inside
+        return mix(mix(fur,black,smooth(t,.49,.97)),cream,.93*inside)
+      },{rings:9,nearRings:12,steps:3,fixedUp:[1,0,0]})
+    blade.finish()
+  })
+  return nose
 }
 
 export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
-  const bull = kind === 'bull', calf = kind === 'calf'
+  const bull = kind === 'bull', calf = kind === 'calf', end = calf ? .299 : .354
   root.scale.setScalar(elkScale[kind])
-  const fur = color(bull ? 0x98704b : calf ? 0xb37143 : 0x997555)
-  const { rig, body, limb, settle } = skeleton(ctx,root,elkLegs,fur,false)
-  const spots = calf ? Array.from({length:24},() => ctx.random()) : []
-  part(ctx,body,'Wapiti coat',(s,d) => {
-    const rows = [[-.816,.029,0,.055],[-.742,.024,0,.242,.185],
-      [-.551,.005,0,.334,.257],[-.333,0,0,.301,.242],
-      [-.133,-.027,0,.296,.238],[.088,-.031,0,.325,.244],
-      [.312,-.017,0,.366,.259],[.473,.022,0,.352,.228],
-      [.639,.018,0,.242,.191],[.716,.016,0,.104,.11]]
-    s.loft(d === 2 ? [rows[0],rows[2],rows[4],rows[6],rows[8],rows[9]] : rows,
-      (p,h,f,t) => {
-        const mantle = mix(fur,brow,.62*smooth(h,.69,1)+.28*smooth(t,.64,.9))
-        const belly = mix(mantle,cream,.45*smooth(-h,.72,.98))
-        const rump = (1-smooth(p.x+.085*h,-.739,-.545))*smooth(h,-.84,.23)
-        const coat = mix(belly,ivory,.92*rump)
-        if (!calf || d === 2 || h < -.17 || h > .88 || t < .15 || t > .79) return coat
-        const i = Math.round(t*27), j = Math.round(h*4)
-        const spot = (i+j*2+(f<0 ? 1 : 0))%3 === 0 && spots[i] > .15
-        return spot ? mix(coat,ivory,.81) : coat
-      }, {rings:[calf ? 22 : 19,11,6][d],steps:d ? 1 : calf ? 3 : 2,coat:d ? 0 : .018})
-    if (d < 2) s.tube([[-.714,.104,0,.033],[-.806,.068,0,.058],[-.842,-.071,0,.028]],cream,d ? 5 : 8,d ? 1 : 2)
-  })
-  const neck = joint(body,'Withers',.45,.077)
-  part(ctx,neck,'Dark mane',(s,d) => {
-    const width = bull ? 1 : calf ? .74 : .85
-    const rows = [[-.14,0,0,.18,.177],[.03,.026,0,.248*width,.207*width],
-      [.207,.014,0,.218*width,.18*width],[.438,-.029,0,.183*width,.155*width],
-      [.631,-.016,0,.128,.12],[.764,0,0,.107,.108]]
-    s.loft(d === 2 ? [rows[0],rows[2],rows[5]] : rows,
-      (p,h,f,t) => mix(mix(bull ? chocolate : velvet,black,.48*h+.14*Math.cos(11*f)),fur,
-        .58*(1-smooth(t,.05,.37))+.24*smooth(-h,.62,1)),
-      {rings:[13,8,4][d],steps:d ? 1 : 2,coat:d ? 0 : bull ? .052 : .018})
-  })
-
-  const head = joint(body,'Poll')
-  const size = calf ? 1.16 : 1
-  head.scale.setScalar(size)
-  const end = calf ? .298 : .354
-  part(ctx,head,'Wapiti face',(s,d) => {
-    const profile = [[-.156,.009,0,.045],[-.111,.004,0,.116,.112],
-      [-.027,.002,0,.142,.139],[.066,-.006,0,.137,.126],
-      [.146,-.055,0,.11,.093],[end*.69,-.108,0,.079,.082],
-      [end*.93,-.135,0,.071,.077],[end,-.146,0,.046,.054]]
-    s.loft(d === 2 ? [profile[0],profile[2],profile[4],profile[7]] : profile,
-      (p,h,f,t) => {
-        const bridge = mix(fur,chocolate,.36+.31*h+.28*t)
-        const cheek = mix(bridge,cream,.58*smooth(-h,.54,.91))
-        const eye = ((p.x-.084)/.084)**2+((p.y+.009)/.046)**2
-        return mix(mix(cheek,muzzle,.47*smooth(t,.69,.94)),black,.74*(1-smooth(eye,.22,1.4)))
-      },{rings:[15,9,4][d],steps:d ? 1 : 2,coat:d ? 0 : .008,grain:2})
-    for (const side of sides) {
-      if (bull) antler(s,side,d)
-      if (!d) {
-        s.tube([[.024,.025,side*.128,.004],[.075,.031,side*.124,.009],[.132,.007,side*.093,.004]],muzzle,6)
-        s.tube([[.113,-.032,side*.104,.008],[.147,-.059,side*.091,.008],[.186,-.071,side*.082,.003]],brow,5)
-      }
-    }
-  })
-  const { eyes,nose } = face(ctx,head,.086,-.004,.119,calf ? .036 : .03,end,-.144,.069)
-  const jaw = joint(head,'Chewing jaw',.054,-.098)
-  part(ctx,jaw,'Chin',(s,d) => {
-    s.loft([[-.024,-.003,0,.048,.074],[.071,-.043,0,.048,.069],
-      [end-.095,-.099,0,.03,.064],[end-.048,-.089,0,.016,.041]],
-      (p,h) => mix(muzzle,black,smooth(h,.23,.83)),{rings:d ? 6 : 9,steps:d ? 1 : 2})
-  },false,1)
-  const ears = sides.map(side => {
-    const ear = joint(head,'Listening ear',-.081,.063,side*.084)
-    part(ctx,ear,'Pale pinna',(s,d) => {
-      const rows = [[0,0,0,.018,.02],[-.031,.067,side*.052,.034,.059],
-        [-.052,.119,side*.124,.04,.073],[-.071,.162,side*.197,.027,.054],
-        [-.071,.196,side*.248,.007,.013]]
-      s.loft(d === 2 ? [rows[0],rows[2],rows[4]] : rows,
-        (p,h,f,t) => mix(mix(fur,black,smooth(t,.53,.98)),cream,
-          smooth(p.x+.077*t,-.002,.027)*(1-smooth(t,.66,.96))),
-        {rings:[11,6,4][d],steps:d ? 1 : 2,axis:[0,1,0]})
-    })
-    return ear
-  })
-  const foldFront = [-.92,1.545,-1.42,0], foldHind = [1.06,-1.52,1.32,0]
-  const forward = new THREE.Vector3(1,0,0), reach = new THREE.Vector3()
+  const b = valleySkeleton(root,elkLegs,false,calf ? 1.135 : 1)
+  const { rig, pelvis, loin, chest, head, neck, jaw, eyes, ears } = b
+  const fur = color(bull ? 0xa47c55 : calf ? 0xb7774b : 0xa27a56)
+  const blink = robe(ctx,b,kind,end,fur)
+  const nose = features(ctx,b,end,fur)
+  if (bull) antlers(ctx,b)
+  tailFur(ctx,b,cream,ivory)
+  const aim = new THREE.Quaternion(), turn = new THREE.Euler(), target = V(), pole = V()
+  const give = { joint:chest, rest:chest.position.clone(), most:.265 }
+  const sway = (t: number, angle: THREE.Euler) => angle.set(0,.19*Math.sin(3.3*t),.063*Math.sin(4.9*t))
+  let planted = 1
+  const load = () => planted
   return {
     rig, eyes, nose, ears, jaw,
     pose(p: ElkLook) {
-      const dip = p.graze*(1-p.lie)
-      body.position.copy(rig.trunk.position)
-      body.position.y = lerp(body.position.y,.383,p.lie)
-      body.quaternion.copy(rig.trunk.quaternion)
-      for (let i = 0; i < 4; i++) limb(i,p.lie,i < 2 ? foldFront : foldHind,.052*p.lie)
-      if (p.lie) settle()
-
-      // Rotate the jaw separately. The caller can chew after bedding down
-      // without pulling the nose, eyes or antlers along with the stroke.
-      jaw.rotation.z = -.32*p.bugle-.072*p.chew
+      const dip = p.graze*(1-p.lie), call = p.bugle*(1-dip)
+      const listen = p.listen*(1-dip)*(1-call), time = p.time ?? 0
+      const exhale = p.breath ?? call, lift = smooth(call,.17,1)
+      const yaw = p.yaw*(1-.49*dip)
+      pelvis.position.set(elkLegs[2].hipX,-.764*p.lie,0)
+      loin.rotation.set(0,-.049*yaw,-.11*dip+.032*lift)
+      give.rest.y = .007*Math.sin(2*time)+.032*(lift-exhale)
+      chest.position.copy(give.rest)
+      chest.rotation.set(0,-.068*yaw,-.143*dip+.049*lift)
+      b.shoulders(1-p.lie,0,0)
+      planted = 1-p.lie
+      b.balance(load)
+      // Stretch forward before lifting the nose. A call spends the held
+      // breath. The rack and jaw follow the poll throughout the turn.
+      const stretch = .34*Math.sin(Math.PI*call)
+      neck.spread(-.61*yaw,.23*listen+.12*lift-stretch-1.98*dip-.22*p.lie)
+      aim.setFromEuler(turn.set(0,-yaw,.092*listen+.715*lift-.89*dip,'YZX'))
+      mouthToGround(neck,head,nose.position,aim,1.32,rig.tread ?? flat,dip,.04,give)
+      jaw.rotation.z = -.32*lift-.064*p.chew
       jaw.position.z = .012*p.chew
-      const turn = .62*p.yaw
-      const length = lerp(.406-.091*p.listen+.237*p.bugle,.534,dip)
-      const carry = .671+.173*p.listen+.074*p.bugle-.16*p.lie
-      const grazeY = .046 + size*((end+.045)*Math.sin(1.04)+.144*Math.cos(1.04))
-      head.position.set(.45+length*Math.cos(turn),lerp(carry,grazeY-1.155,dip),length*Math.sin(turn))
-      head.rotation.set(0,-p.yaw,lerp(.06*p.listen+.53*p.bugle, -1.04,dip),'YZX')
-      reach.subVectors(head.position,neck.position)
-      neck.scale.x = reach.length()/.74
-      neck.quaternion.setFromUnitVectors(forward,reach.normalize())
-      eyes.scale.y = Math.max(.02,1-p.blink)
+      blink(Math.max(p.blink,.48*lift),yaw)
       for (let i = 0; i < ears.length; i++) {
-        const side = sides[i]
-        ears[i].rotation.set(-side*(.21*p.listen-.14*p.bugle),side*(.59*p.listen-.3*p.bugle)-.35*p.yaw,0)
+        const side = sides[i], lead = smooth(listen,.01,.43)
+        ears[i].rotation.set(side*(-.19*lead+.09*call),side*.51*lead-.38*yaw,.056*Math.sin(time*2.2+i))
+      }
+      b.flag.trail(time,.086,sway)
+      for (let i = 0; i < 4; i++) {
+        const { fore, footZ:z } = elkLegs[i], side = Math.sign(z)
+        const floor = rig.legs[i].foot.position.y
+        target.set(fore ? .261 : -.201,floor+.096,z*1.21)
+        turn.set(0,-side*.084,fore ? 1.32 : -1.23,'XYZ')
+        pole.set(fore ? 1 : -1,-.78,side*.36)
+        b.step(i,p.lie,target,turn,pole)
       }
     },
   }

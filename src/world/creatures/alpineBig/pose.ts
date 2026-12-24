@@ -117,6 +117,20 @@ export function elkPose(plan: ValleyPlan, i: number, t: number, clock: number, l
   elk.graze = Math.max(drink, graze * (i ? .78 + .22 * bite : .14 * bite)) * (1 - interest)
   elk.listen = (1 - elk.graze) * Math.max(interest, i ? .21 * bite : .78 + .21 * bite)
   elk.yaw = (.27 * Math.sin(.48 * t + phase) * (1 - interest) + .69 * (gaze?.side ?? 0) * interest) * (1 - .75 * drink)
-  elk.chew = elk.graze * (.5 + .5 * Math.cos(t * 5.1 + phase))
+  // The calves have finished their lap and the adults still stand side by side.
+  // Turn out of the herd before lifting the face, then let the breath go.
+  elk.time = t
+  const outward = i === 0 ? during(clock, 28.1, 35.9, 1.28) * (1 - interest) : 0
+  elk.bugle = i === 0 ? during(clock, 29.5, 34.6, 1.48) * (1 - interest) : 0
+  elk.breath = elk.bugle * smooth((clock - 30.65) / 2.1)
+  elk.lie = i === 1 ? during(clock, 7, 23, 3.3) * (1 - interest) : 0
+  if (outward) {
+    const cow = plan.plan.groups[plan.elk].members[1]
+    const side = (cow.z - body.z)*body.hx - (cow.x - body.x)*body.hz
+    elk.yaw += ((side < 0 ? .74 : -.74) - elk.yaw) * outward
+  }
+  elk.graze *= (1 - outward) * (1 - elk.lie)
+  elk.listen *= 1 - elk.bugle
+  elk.chew = Math.max(elk.graze, elk.lie) * (.5 + .5 * Math.cos(t * 5.1 + phase))
   elk.blink = smooth((Math.cos(1.4 * t + phase) - .972) / .028)
 }

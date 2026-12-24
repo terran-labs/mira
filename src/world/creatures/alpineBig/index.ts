@@ -57,11 +57,12 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const top = joint(scene, 'Alpine bears and elk')
   freezeMatrix(top)
   const palette = materials(mobile), batch = new FaunaBatch()
-  const coat = { mobile, palette, batch, random: randomStream(data.seed ^ 0x863a) }
   const actors = plan.groups.flatMap((group, g) => group.members.map((member, i) => {
     const bear = g === valley.bears
     const name = bear ? 'Black bear ' + bearKinds[i] : 'Elk ' + elkKinds[i]
     const root = joint(top, name + ' ' + (i + 1))
+    // A shorter phone coat must not change the next calf’s markings.
+    const coat = { mobile, palette, batch, random: randomStream(member.seed ^ 0x863a) }
     const model = bear ? blackBear(coat, root, bearKinds[i]) : elk(coat, root, elkKinds[i])
     const frame = frames[g][i], gaze = { side: 0, weight: 0 }
     const mark: WildlifeMark = { x: 0, z: 0, kind: bear ? 'bear' : 'elk', groupId: group.id }

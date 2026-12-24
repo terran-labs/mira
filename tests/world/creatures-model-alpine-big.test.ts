@@ -22,7 +22,6 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
   const budgets = [9000,2400,500]
   const bones = meshes[0].skeleton.bones
   const bound = new Set<number>()
-  const bear = name === 'adult' || name === 'cub'
   const bent = new Set<number>()
   const draws: number[] = [], vertices: number[] = []
   for (let level = 0; level < 3; level++) {
@@ -35,7 +34,7 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
       expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
       const n = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
-        const slots = slotsOf(mesh, i, bear)
+        const slots = slotsOf(mesh, i, true)
         if (slots.length > 1) bent.add(level)
         if (!level) for (const k of slots) bound.add(k)
         if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
@@ -49,7 +48,7 @@ function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.G
   }
   if (seed === seeds[0]) console.info(name, { bones:bones.length, triangles:batch.triangles, vertices, draws })
   expect(bound.size).toBe(bones.length)
-  if (bear) expect(bent.size).toBe(budgets.length)
+  expect(bent.size).toBe(budgets.length)
   batch.triangles.forEach((n,i) => {
     expect(n).toBeGreaterThan(0)
     expect(n).toBeLessThanOrEqual(budgets[i])
