@@ -542,6 +542,7 @@ export class SolarCampfireDirector {
 
     const control: Control = {
       kind: 'control',
+      playful: () => member.phase === 'charge',
       step: (dt, input) => {
         if (
           this.session !== session ||

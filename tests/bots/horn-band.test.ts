@@ -1,7 +1,7 @@
 /** When bots play a tune on their horns, and which of them (#1023). */
 import { describe, expect, it } from 'vitest'
 import { gatherBand, HornBand, playing, type BandBrain } from '../../src/bots/HornBand'
-import { botsTuneEvery } from '../../src/bots/params'
+import { aggression, botsTuneEvery } from '../../src/bots/params'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 
 const car = (x: number, z = 0) => ({ object: { position: { x, y: 0, z } } }) as unknown as Vehicle
@@ -30,8 +30,35 @@ describe('the horn band', () => {
       expect(playing(trailing(8, player, busy), isBot), JSON.stringify(Object.keys(busy))).toBeNull()
     }
     expect(playing(bot(8, { mood: 'chase' }), isBot)).toBeNull()
-    expect(playing(doing(8, 'follow', player), isBot)).toBeNull()
     expect(playing(trailing(8, player), isBot)).toBe(player)
+  })
+  // Bug caught: a hovercraft and a jet trailing you, which follow through their minds and not in
+  // the duckling line, never joining in. The default four bots have one of each.
+  it('counts every kind of bot that is trailing someone, unless bots are set to ram', () => {
+    const player = car(0), jet = doing(8, 'follow', player, { mood: 'chase' }), isBot = () => false
+    expect(playing(jet, isBot)).toBe(player)
+    expect(playing(doing(8, 'follow', player), isBot)).toBe(player)
+    aggression.value = 2
+    try { expect(playing(jet, isBot)).toBeNull() } finally { aggression.value = aggression.def.default }
+  })
+  it('sings round a campfire, but not on the way there', () => {
+    let there = false
+    const camper = bot(8, { directive: { kind: 'control', step: () => true, playful: () => there } })
+    expect(playing(camper, () => false)).toBeNull()
+    there = true
+    expect(gatherBand([camper], [me], 0)).toEqual([camper.vehicle])
+  })
+  // Bug caught: the host leaves, and the next one's bots strike up the moment they take over.
+  it('waits a while after taking over the bots', () => {
+    const player = car(0), line = [trailing(8, player), trailing(16, player)]
+    let mine: typeof line = [], played = 0
+    const band = new HornBand({ brains: () => mine, people: () => [me], ready: () => true, wrap: () => 0, play: () => { played++ }, random: () => 0.5 })
+    for (let t = 0; t < 600; t++) band.update(1)
+    mine = line
+    for (let t = 0; t < 25; t++) band.update(1)
+    expect(played).toBe(0)
+    for (let t = 0; t < 60; t++) band.update(1)
+    expect(played).toBe(1)
   })
   it('needs company or a dance, and someone near enough to hear', () => {
     const player = car(0)

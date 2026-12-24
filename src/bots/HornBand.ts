@@ -14,7 +14,7 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import { flatDistXZ } from '../world/terrain/spawn'
 import { TUNE_BAND_MAX, TUNE_ROOM_GAP } from '../../shared/botTune'
 import type { BotBrain } from './BotBrain'
-import { botsTuneEvery } from './params'
+import { aggression, botsTuneEvery, RAM_AGGRESSION } from './params'
 
 /** Metres between bots who are playing together, and from the band to the nearest person. */
 const TOGETHER = 40, EARSHOT = 80
@@ -32,12 +32,16 @@ export function playing(b: BandBrain, isBot: (v: Vehicle) => boolean): Vehicle |
   const { stuck, flipped, bog } = b.trouble
   if (stuck > 3 || flipped > 0 || bog > 0) return null
   const d = b.directive
-  // Asked to follow someone, or two bots off on a convoy. A chase after a person is not play.
+  // Round a campfire or a cave, asked to follow someone, or two bots off on a convoy. Being told
+  // to chase a person is not play.
+  if (d?.kind === 'control') return d.playful?.() ? 'dance' : null
   if (d) return d.kind === 'follow' || (d.kind === 'chase' && isBot(d.leader)) ? d.leader : null
-  if (b.mood === 'chase') return b.duck.active ? b.duck.following : null
+  if (b.duck.active) return b.duck.following
   const a = b.mind?.activity
   if (a?.kind === 'donut' || a?.kind === 'weave') return 'dance'
-  return a?.kind === 'follow' && a.leader && isBot(a.leader) ? a.leader : null
+  // Hovercraft and jets trail people through the mind, wheels through the duckling line above.
+  // Set to ram, the same pursuit is a hunt.
+  return a?.kind === 'follow' && (b.mood === 'roam' || aggression.value <= RAM_AGGRESSION) ? a.leader : null
 }
 
 /**
@@ -71,7 +75,7 @@ export interface HornBandHooks {
   brains(): readonly BandBrain[]
   /** Where every person here is. */
   people(): Iterable<Point>
-  /** In the world and playing, not in the lobby or a menu. */
+  /** In the world and playing, not in the lobby or a menu, and with no race on. */
   ready(): boolean
   wrap(): number
   /** Have them play: through the room, or here alone. */
@@ -81,23 +85,22 @@ export interface HornBandHooks {
 
 export class HornBand implements System {
   private last = -1
-  private wait: number
+  private wait = 0
+  private driving = false
   private readonly random: () => number
-  constructor(private readonly hooks: HornBandHooks) {
-    this.random = hooks.random ?? Math.random
-    // The first comes sooner than the rest, so a short visit may hear one.
-    this.wait = 30 + this.random() * 30
-  }
+  constructor(private readonly hooks: HornBandHooks) { this.random = hooks.random ?? Math.random }
 
   update(dt: number): void {
-    const every = botsTuneEvery.value
-    if (!(every > 0)) return
+    const every = botsTuneEvery.value, brains = this.hooks.brains()
+    if (!(every > 0) || !brains.length) { this.driving = false; return }
+    // Counted from when these bots became ours, so a new host's do not strike up at once. The
+    // first comes sooner than the rest, so a short visit may hear one.
+    if (!this.driving) { this.driving = true; this.wait = 30 + this.random() * 30 }
     this.wait = Math.min(this.wait, every * 1.25) - dt
     if (this.wait > 0) return
     this.wait = 1
     if (!this.hooks.ready()) return
-    const brains = this.hooks.brains()
-    const band = brains.length ? gatherBand(brains, [...this.hooks.people()], this.hooks.wrap()) : null
+    const band = gatherBand(brains, [...this.hooks.people()], this.hooks.wrap())
     if (!band) return
     this.last = pickHornTune(this.random(), this.last, new Date().getMonth() + 1)
     this.wait = Math.max(TUNE_ROOM_GAP + 1, every * (0.75 + this.random() * 0.5))

@@ -1014,7 +1014,7 @@ async function main(): Promise<void> {
   game.add(new HornBand({
     brains: () => bots.remote ? [] : bots.brainList,
     people: worldPeople,
-    ready: () => shell.playing && !shell.transitioning,
+    ready: () => shell.playing && !shell.transitioning && net?.race?.phase !== 'countdown' && net?.race?.phase !== 'running',
     wrap: () => terrain.wrapSize ?? 0,
     play: (tune, band) => { if (!net?.playBotTune(tune, band)) audio.hornTune(tune, band.map(v => () => v.object.position)) },
   }), 'Horn band')

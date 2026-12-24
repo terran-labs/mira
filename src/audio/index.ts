@@ -38,6 +38,8 @@ export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: 
 }
 /** A bot tune's notes against a single horn: a run of them is heard as louder than one. */
 const TUNE_LEVEL = .8
+/** Metres past which a bot tune's horn is too faint to be worth making. */
+const TUNE_REACH = 250
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -1336,13 +1338,20 @@ export class GameAudio implements System {
     const context = this.context
     if (!botTunes.value || !this.enabled || this.paused || context?.state !== 'running') return
     const theme = this.score?.playing ? worldThemeFor(this.score.soundscape) : null
+    this.tunesAt = performance.now()
     this.tunes.start(hornTune(tune, theme), players, context.currentTime + Math.max(0, wait))
   }
   private readonly tunes = new HornBandPlayer()
   private readonly tuneOptions: CueOptions = {}
-  private readonly tuneSound: HornSound = (player, degree, upper, time, seconds) => {
+  private tunesAt = 0
+  private readonly tuneSound: HornSound = (player, degree, upper, time, seconds) => this.tuneNote(player, degree, upper, time, seconds)
+  private tuneNote(player: HornPlayer, degree: number, upper: number, time: number, seconds: number): void {
     const at = player(), o = this.tuneOptions
     if (!at || !finitePos(at)) return
+    // The band is near somebody, not always near this listener.
+    const size = this.worldSize(), here = this.position
+    const dx = (size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, dy = at.y - here.y, dz = (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z
+    if (!(dx * dx + dy * dy + dz * dz < TUNE_REACH * TUNE_REACH)) return
     o.hz = this.tuneHz(degree); o.ratio = this.tuneHz(upper) / o.hz
     o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL
     this.cue('horn', at, o, true)
@@ -1356,7 +1365,13 @@ export class GameAudio implements System {
   /** Each frame, before the music schedules its next sixteenths. */
   private updateTunes(now: number): void {
     const score = this.score, playing = this.tunes?.playing === true
-    if (playing && (!this.enabled || !botTunes.value)) { this.tunes.stop(); return }
+    if (playing) {
+      // A pause, a mute or a hidden tab stops the frames that call this. Whoever was playing has
+      // long moved on by the time they return, so the tune is over rather than picked up again.
+      const wall = performance.now(), away = wall - this.tunesAt > 1500
+      this.tunesAt = wall
+      if (away || !this.enabled || !botTunes.value) { this.tunes.stop(); return }
+    }
     if (score) score.onStep = playing ? this.tuneStep : undefined
     if (playing && !score?.playing) this.tunes.free(now, .1, this.tuneSound)
   }

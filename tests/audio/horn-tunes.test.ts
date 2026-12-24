@@ -66,14 +66,13 @@ describe('horn tunes', () => {
 
 describe('horn tunes in the game', () => {
   function fixture(score?: object) {
-    const context = { state: 'running', currentTime: 10 }
-    const audio = Object.assign(Object.create(GameAudio.prototype), { context, paused: false, enabled: true, score, cue: vi.fn(), tunes: new HornBandPlayer(), tuneOptions: {} }) as any
-    audio.cue = vi.fn((_: string, at: { x: number }, o: object) => audio.notes.push({ x: at.x, ...o })); audio.notes = []
-    // Fields the prototype alone does not have.
-    audio.tuneSound = (p: any, degree: number, upper: number, time: number, seconds: number) => {
-      const o = { hz: audio.tuneHz(degree), upper: audio.tuneHz(upper), delay: time - context.currentTime, seconds }
-      audio.cue('horn', p(), o)
-    }
+    const context = { state: 'running', currentTime: 10 }, notes: { x: number; hz: number; ratio: number; delay: number; seconds: number; level: number }[] = []
+    const audio = Object.assign(Object.create(GameAudio.prototype), {
+      context, paused: false, enabled: true, score, tunes: new HornBandPlayer(), tuneOptions: {}, tunesAt: 0, notes, position: { x: 0, y: 0, z: 0 }, worldSize: () => 0,
+      cue: (_: string, at: { x: number }, o: any) => { notes.push({ x: at.x, ...o }) },
+    }) as any
+    // Fields a prototype does not carry.
+    audio.tuneSound = (...note: unknown[]) => audio.tuneNote(...note)
     audio.tuneStep = (t: number, s: number, p: number) => audio.tunes.step(t, s, p, audio.tuneSound)
     return { audio, context }
   }
@@ -87,7 +86,27 @@ describe('horn tunes in the game', () => {
     expect(audio.notes.filter((n: any) => n.x === 1).length).toBeGreaterThan(4)
     expect(audio.notes.some((n: any) => n.x === 2)).toBe(true)
     expect(audio.tunes.playing).toBe(false)
-    for (const n of audio.notes) { expect(n.hz).toBeGreaterThan(200); expect(n.hz).toBeLessThan(1100); expect(n.delay).toBeGreaterThanOrEqual(0) }
+    for (const n of audio.notes) { expect(n.hz).toBeGreaterThan(200); expect(n.hz).toBeLessThan(1100); expect(n.delay).toBeGreaterThanOrEqual(0); expect(n.ratio).toBeGreaterThan(1); expect(n.ratio).toBeLessThan(2); expect(n.level).toBeGreaterThan(0) }
+  })
+
+  // Bug caught: a listener across the map paying for horns they cannot hear.
+  it('makes no horn that is too far away to hear', () => {
+    const { audio, context } = fixture()
+    audio.hornTune(1, [seat(900), seat(2)], 0); run(audio, context, 12)
+    expect(audio.notes.length).toBeGreaterThan(0)
+    expect(audio.notes.every((n: any) => n.x === 2)).toBe(true)
+  })
+
+  // Bug caught: the end of a tune blurted out minutes later, when you come back from a pause.
+  it('is over once the game has been paused', () => {
+    const { audio, context } = fixture(), clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      audio.hornTune(2, [seat(1), seat(2)], 0); run(audio, context, 1)
+      const before = audio.notes.length
+      clock.mockReturnValue(61_000)
+      run(audio, context, 12)
+      expect(before).toBeGreaterThan(0); expect(audio.notes).toHaveLength(before)
+    } finally { clock.mockRestore() }
   })
 
   // Bug caught: the setting leaving a tune half played, or not stopping the next one.

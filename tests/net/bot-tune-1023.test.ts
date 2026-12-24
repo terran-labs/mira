@@ -28,9 +28,12 @@ function room() {
   for (const [p, name] of [[host, 'Host'], [guest, 'Guest']] as const) {
     r.connect(p); r.receive(p, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name })); r.receive(p, state())
   }
-  r.receive(host, state(B1)); r.receive(host, state(B2))
+  const report = () => { for (const p of [host, guest]) r.receive(p, state()); r.receive(host, state(B1)); r.receive(host, state(B2)) }
+  report()
+  /** Time passes with everyone still driving. */
+  const pass = (seconds: number) => { for (let i = 0; i < seconds; i++) { clock.now += 1000; report() } }
   const ask = (p: Heard, e: unknown) => r.receive(p, JSON.stringify({ type: 'tune', e }))
-  return { r, clock, host, guest, ask, soon: () => clock.now / 1000 + 0.5 }
+  return { r, pass, host, guest, ask, soon: () => clock.now / 1000 + 0.5 }
 }
 
 describe('a bot tune in a shared world', () => {
@@ -53,12 +56,12 @@ describe('a bot tune in a shared world', () => {
   })
 
   it('never overlaps another', () => {
-    const { clock, host, guest, ask, soon } = room()
+    const { pass, host, guest, ask, soon } = room()
     ask(host, [1, soon(), B1]); ask(host, [2, soon(), B2])
-    clock.now += (TUNE_ROOM_GAP - 1) * 1000
+    pass(TUNE_ROOM_GAP - 1)
     ask(host, [2, soon(), B2])
     expect(tunes(guest)).toHaveLength(1)
-    clock.now += 1000
+    pass(1)
     ask(host, [2, soon(), B2])
     expect(tunes(guest)).toHaveLength(2)
   })
