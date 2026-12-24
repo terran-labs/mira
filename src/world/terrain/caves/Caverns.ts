@@ -237,13 +237,17 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
   const pos = geo.getAttribute('position')
   const attr = geo.getAttribute('cavernData')
   const local = { s: 0, t: 0 }
+  // A spring exposes bare bank all the way down to the water.
+  // The meadow fade would paint grass across those cut faces.
+  if (c.kind === 'spring-outlet') return
+  const reach = 14
   for (let i = 0; i < pos.count; i++) {
     toLocal(c, pos.getX(i) + c.centreX, pos.getZ(i) + c.centreZ, local)
     // The measured portal is the first fully covered section. The
     // driveable threshold begins out on the exposed apron at s = 0.
     const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
-    if (distance >= 14) continue
-    const ground = 1 - Math.max(0, distance) / 14
+    if (distance >= reach) continue
+    const ground = 1 - Math.max(0, distance) / reach
     attr.setX(i, Math.max(attr.getX(i), ground * OUTER_ROCK_ISO))
   }
 }
@@ -569,6 +573,7 @@ export class Caverns implements System {
     }
     if (placement.realHole && !submerged && !outletPilot) shadeEntrance(rockGeo, placement)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
+    rock.userData.caveFloorY = placement.y
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
       child.name = `cavern-outer-rock-${voxel}m`
