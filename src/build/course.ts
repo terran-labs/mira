@@ -32,7 +32,8 @@ export function passes(gate: Gate, ax: number, ay: number, az: number, bx: numbe
   const c = Math.cos(gate.r), s = Math.sin(gate.r)
   const da = (ax - gate.x) * s + (az - gate.z) * c
   const db = (bx - gate.x) * s + (bz - gate.z) * c
-  if (da === db || (da > 0) === (db > 0)) return false
+  // A step along the gate's own plane crosses nothing; rounding must not make it a crossing.
+  if (Math.abs(da - db) < 1e-6 || (da > 0) === (db > 0)) return false
   const t = da / (da - db)
   const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t
   const side = (x - gate.x) * c - (z - gate.z) * s
