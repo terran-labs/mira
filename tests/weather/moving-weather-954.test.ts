@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { weatherSynoptic } from '../../shared/previewParams'
 import { EXTREME_MARGIN, columnExtremes } from '../../src/fx/post/cloudColumns'
-import { landShare } from '../../src/fx/post/cloudLook'
+import { liftShare } from '../../src/fx/post/cloudLook'
 import { postCloudFogBridge } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
@@ -243,7 +243,7 @@ describe('travelling systems', () => {
 
   it('wet the ground with the rain the cloud over it let fall, under cap cloud', () => {
     weatherCapCloud.value = 0.3
-    const cover = 0.3, rule = { cover, landShare: landShare(0.3, cover), local: 1 }
+    const cover = 0.3, rule = { cover, liftShare: liftShare(0.3, cover), local: 1 }
     const deck = { ...rule, planetCover: 0.3, amount: 1, usualKind: 0.5, spread: 1, base: 300, thickness: 160 }
     // Ground that wets and dries at once holds the rain of the moment, where a layout of the soak falls on it.
     const span = KEY_METRES * SOAK_KEYS / 4, t = Math.ceil(T0 / span) * span

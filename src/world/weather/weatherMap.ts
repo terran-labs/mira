@@ -20,7 +20,7 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
-import { landShare, strataFor } from '../../fx/post/cloudLook'
+import { liftShare, strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
@@ -568,7 +568,7 @@ export function rainRule(): RainRule | null {
   if (!(weatherCapCloud.value > 0)) return null
   const air = atmosphereValue(), planet = air > 0 ? cloudCoverage.value : 0
   const cover = Math.min(1, planet * strataFor(Math.round(Number(params.get('terrain.look')?.value ?? 2)), air).cumulus)
-  return { cover, landShare: landShare(planet, cover), local: 1 }
+  return { cover, liftShare: liftShare(planet, cover), local: 1 }
 }
 
 /** The weather map at run time: built for the terrain, rebuilt in place when it regenerates. */

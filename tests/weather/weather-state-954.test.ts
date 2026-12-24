@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { columnSpan } from '../../src/fx/post/cloudColumns'
-import { MOIST_TOP, landShare, localCover, strataFor } from '../../src/fx/post/cloudLook'
+import { MOIST_TOP, liftShare, localCover, strataFor } from '../../src/fx/post/cloudLook'
 import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudFogBridge, postCloudWeather } from '../../src/fx/post/params'
 import { cloudCoverage } from '../../src/world/sky/skyParams'
 import type { Terrain } from '../../src/world/Terrain'
@@ -40,7 +40,7 @@ const ridge = (heading: number) => ({
 /** Ground that meets itself at the edge, as a world's does. */
 const hills = { size: SIZE, heightAt: (x: number, z: number) => 60 + 120 * Math.sin(x * 2 * Math.PI / SIZE * 2) * Math.cos(z * 2 * Math.PI / SIZE * 3), liquidAt: () => null }
 
-const deck: WeatherDeck = { cover: 0.5, planetCover: 0.6, landShare: 0.6, local: 0, amount: 1, usualKind: 0.5, spread: 0.95, base: 300, thickness: 160 }
+const deck: WeatherDeck = { cover: 0.5, planetCover: 0.6, liftShare: 0.6, local: 0, amount: 1, usualKind: 0.5, spread: 0.95, base: 300, thickness: 160 }
 function frameFor(seed: number, look: number, heading = 0.7): WeatherFrame {
   return {
     map: buildWeatherMap(hills, seed, look, 0, 128, undefined, true, 1, heading), fog: buildFogMap(hills, 0, seed, 64, [], undefined, heading), deck, air: 1,
@@ -147,7 +147,7 @@ describe('cap cloud', () => {
   /** Every kind of place on every kind of planet, as worldWeather.ts lays its deck out. */
   function everywhere(look: (d: WeatherDeck, s: { coverage: number; kind: number; moisture: number; lift: number }) => void) {
     for (const planetCover of PLANETS) for (const low of LOW) {
-      const cover = Math.min(1, planetCover * low), d = { ...deck, cover, planetCover, landShare: landShare(planetCover, cover), local: weatherCapCloud.value > 0 ? 1 : 0 }
+      const cover = Math.min(1, planetCover * low), d = { ...deck, cover, planetCover, liftShare: liftShare(planetCover, cover), local: weatherCapCloud.value > 0 ? 1 : 0 }
       for (const coverage of steps) for (const kind of steps) for (const moisture of steps) for (const lift of steps) look(d, { coverage, kind, moisture, lift })
     }
   }
@@ -171,21 +171,21 @@ describe('cap cloud', () => {
 
   it('turned off, leaves the cloud and the rain as they were, to the bit', () => {
     everywhere((d, s) => {
-      expect(d.landShare).toBe(Math.min(1, d.planetCover))
+      expect(d.liftShare).toBe(Math.min(1, d.planetCover))
       expect(weatherColumn(s, d).rain).toBe(mapRain(s.coverage, s.kind, s.moisture) * rainLet(NUMBERS, d.planetCover))
     })
   })
 
   it('never takes cloud away, and does not come to a planet without low cloud', () => {
     const planets = PLANETS.flatMap(planet => LOW.map(low => [planet, Math.min(1, planet * low)] as const))
-    const before = planets.map(([planet, cover]) => landShare(planet, cover))
+    const before = planets.map(([planet, cover]) => liftShare(planet, cover))
     weatherCapCloud.value = 0.3
     planets.forEach(([planet, cover], i) => {
-      const share = landShare(planet, cover)
+      const share = liftShare(planet, cover)
       expect(share).toBeGreaterThanOrEqual(before[i])
       if (cover === 0) expect(share).toBe(before[i])
     })
-    expect(landShare(0.15, 0.15)).toBeGreaterThan(landShare(0.15, 0.15 * 0.55))
+    expect(liftShare(0.15, 0.15)).toBeGreaterThan(liftShare(0.15, 0.15 * 0.55))
   })
 
   it('has the ground remember rain by the same deck the sky is drawn with, on every planet', () => {

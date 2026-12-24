@@ -54,7 +54,7 @@ export const weatherMotion = shared4()
 const SHARED: WeatherDeck<N> = {
   cover: deckA.x, planetCover: deckA.y, amount: deckA.z, usualKind: deckA.w,
   spread: deckB.x, base: deckB.y, thickness: deckB.z,
-  landShare: deckC.x, local: deckC.y,
+  liftShare: deckC.x, local: deckC.y,
 }
 const VIEW: WeatherDeck<N> = { ...SHARED, amount: view.x, spread: view.y, base: view.z, thickness: view.w }
 
@@ -98,7 +98,7 @@ export function showWeather(state: WeatherState | null, own?: Pick<WeatherDeck, 
   const d = state.frame.deck, moving = state.frame.moving, sky = state.frame.air > 0 ? 1 : 0, mine = own ?? d
   ;(deckA.value as Vector4).set(d.cover * sky, d.planetCover * sky, d.amount, d.usualKind)
   ;(deckB.value as Vector4).set(d.spread, d.base, d.thickness, moving ? 1 : 0)
-  ;(deckC.value as Vector4).set(d.landShare * sky, d.local, soakLet(moving?.rule ?? null, d.planetCover) * sky, 0)
+  ;(deckC.value as Vector4).set(d.liftShare * sky, d.local, soakLet(moving?.rule ?? null, d.planetCover) * sky, 0)
   ;(view.value as Vector4).set(mine.amount, mine.spread, mine.base, mine.thickness)
   ;(weatherMotion.value as Vector4).set(state.drift.x, state.drift.z, state.turn, 0)
 }

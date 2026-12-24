@@ -1242,7 +1242,7 @@ export const weatherDrying = defineParam<number>({
  * Cap cloud (#954): the most cover the low deck gains where the land lifts the air, however little the planet has of
  * its own. Over 0 rain and snow answer to the cloud over the place (weatherState.ts FALL_COVER) and no longer to the
  * planet's cover, so a fair world has weather on its peaks and none on its flats. It goes with the planet's own low
- * cloud (cloudLook.ts landShare): Mars and the moon get none, the desert about half. 0 is the sky and the rain as they were.
+ * cloud (cloudLook.ts liftShare): Mars and the moon get none, the desert about half. 0 is the sky and the rain as they were.
  */
 export const weatherCapCloud = defineParam<number>({
   id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, preview)', group: 'Weather', scope: 'world',

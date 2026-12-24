@@ -144,8 +144,8 @@ export const NUMBERS: Arithmetic<number> = {
 export interface WeatherDeck<T = number> {
   /** The low deck's cover (the planet's times its cumulus share) and the planet's own, 0 to 1. */
   cover: T; planetCover: T
-  /** How far the land's lift makes cloud here (cloudLook.ts landShare). */
-  landShare: T
+  /** How far the land's lift makes cloud here (cloudLook.ts liftShare). */
+  liftShare: T
   /** What lets rain fall: 0 the planet's own cover, 1 the cover over the place (weather.capCloud over 0). */
   local: T
   /** post.cloudWeather: how much of the map is drawn. The kind drawn without it. */
@@ -191,13 +191,13 @@ export const rainLet = <T>(m: Arithmetic<T>, planetCover: T): T => m.smooth(RAIN
 export const fallAllowed = <T>(m: Arithmetic<T>, cover: T): T => m.smooth(FALL_COVER[0], FALL_COVER[1], cover)
 
 /** Cover at a place, 0 to COVER_MOST, with `amount` of the map drawn: cloudLook.localCover. */
-const coverOver = <T>(m: Arithmetic<T>, coverage: T, lift: T, d: Pick<WeatherDeck<T>, 'cover' | 'landShare'>, amount: T): T => m.clamp(m.add(
+const coverOver = <T>(m: Arithmetic<T>, coverage: T, lift: T, d: Pick<WeatherDeck<T>, 'cover' | 'liftShare'>, amount: T): T => m.clamp(m.add(
   m.mul(d.cover, m.add(m.of(1), m.mul(plus(m, times(m, coverage, 1.8), 0.1 - 1), amount))),
-  m.mul(m.mul(times(m, lift, LIFT_COVER), amount), d.landShare),
+  m.mul(m.mul(times(m, lift, LIFT_COVER), amount), d.liftShare),
 ), m.of(0), m.of(COVER_MOST))
 
 /** What rain answers to besides the map. */
-export type RainRule<T = number> = Pick<WeatherDeck<T>, 'cover' | 'landShare' | 'local'>
+export type RainRule<T = number> = Pick<WeatherDeck<T>, 'cover' | 'liftShare' | 'local'>
 /**
  * Rain before the planet has its say. With `local` 0 the map's alone, to the bit. With 1 it is the less of what the map
  * and the land ask for and what the cover there allows. That is the shared cover, the whole map drawn, whatever a player has the sky draw.
