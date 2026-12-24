@@ -162,6 +162,10 @@ export const fromEye2 = (frame: SeaFrame, x: number, y: number, z: number): numb
 export const levelAt = (frame: SeaFrame, d2: number, near: number, mid: number): number =>
   d2 > (mid * frame.view.reach) ** 2 ? 2 : d2 > (near * frame.view.reach) ** 2 ? 1 : 0
 
+let active: { name: string; plan(): unknown; triangles(): readonly number[] } | null = null
+/** The sea family mounted now, if any, for diagnostics and capture scripts. */
+export function activeSeaFamily(): { name: string; plan(): unknown; triangles(): readonly number[] } | null { return active }
+
 /** Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built. */
 export function mountSeaFamily<P>(
   ctx: SeaFamilyContext, name: string,
@@ -248,11 +252,12 @@ export function mountSeaFamily<P>(
     cast.visit?.(visit)
   })
 
-  return {
+  const handle: SeaFamilyHandle<P> = {
     update,
     plan: current,
     triangles: () => batch.triangles,
     dispose(): void {
+      if (active === entry) active = null
       disposed = true
       unregister()
       cast.dispose()
@@ -262,4 +267,7 @@ export function mountSeaFamily<P>(
       scene.remove(group)
     },
   }
+  const entry = { name, plan: current, triangles: handle.triangles }
+  active = entry
+  return handle
 }
