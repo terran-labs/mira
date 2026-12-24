@@ -26,7 +26,7 @@ import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buil
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
-import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
@@ -38,7 +38,42 @@ import { wrapCoord } from '../../shared/wrap'
 // Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
 vi.setConfig({ testTimeout: 180_000 })
 
+/** How far a hill's outline in the picture may lie from the world's own, degrees: a peak that lands between the picture's samples, and no more. */
+const OUTLINE_LEEWAY = 3
 const DESTINATIONS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+/**
+ * The outline of the land against the sky, seen from `eye` metres up at the middle of `heightAt`:
+ * degrees above level for each of `count` bearings round the circle, on a planet of `radius`, out to
+ * half a tile. As the game bends its ground (curve.ts), so a hill sinks with distance.
+ */
+function skyline(heightAt: (dx: number, dz: number) => number, eye: number, radius: number, count: number): Float64Array {
+  const out = new Float64Array(count).fill(-90)
+  for (let b = 0; b < count; b++) {
+    const a = (b / count) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a)
+    for (let r = 4; r < 1000; r += 2) {
+      const t = Number.isFinite(radius) && radius > 0 ? r / radius : 0, up = radius + heightAt(c * r, s * r)
+      const angle = t ? Math.atan2(up * Math.cos(t) - radius - eye, up * Math.sin(t)) : Math.atan2(heightAt(c * r, s * r) - eye, r)
+      out[b] = Math.max(out[b], angle * 180 / Math.PI)
+    }
+  }
+  return out
+}
+/**
+ * The most two outlines differ, degrees, either way. A cliff's side is all but upright, so a bearing
+ * is held to the range the other outline covers within `near` bearings of it: a metre sideways is
+ * no fault, and a peak that is missing or cut is.
+ */
+function outlineGap(a: Float64Array, b: Float64Array, near: number): { gap: number; at: number } {
+  let gap = 0, at = 0
+  const n = a.length
+  for (const [p, q] of [[a, b], [b, a]]) for (let i = 0; i < n; i++) {
+    let low = Infinity, high = -Infinity
+    for (let k = -near; k <= near; k++) { const v = q[(i + k + n) % n]; low = Math.min(low, v); high = Math.max(high, v) }
+    const off = Math.max(low - p[i], p[i] - high)
+    if (off > gap) { gap = off; at = i }
+  }
+  return { gap, at }
+}
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
 
 describe('world arch far world', () => {
@@ -138,7 +173,7 @@ describe('world arch far world', () => {
   })
 
   it('looks out from the world\'s own arch site, above its sea', () => {
-    const lines: string[] = [], faults: string[] = []
+    const lines: string[] = [], faults: string[] = [], outlines: string[] = []
     const previous = params.snapshot('world')
     for (const recipe of DESTINATIONS) {
       const dest = { recipe, seed: canonicalSeed(recipe) }
@@ -167,10 +202,20 @@ describe('world arch far world', () => {
       const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
       if (Math.hypot(dx, dz) > 1) faults.push(`${recipe}: the picture is ${Math.hypot(dx, dz).toFixed(1)} m from the world's own arch`)
+      // And the hills must stand as high in the picture as they do on arrival. Every mountain near the
+      // arch was once sliced off level, and sprang up to its true height as the driver came out.
+      const R = farPlanetRadius(farRecipe(dest)), eye = y - ARCH_OPENING_HEIGHT / 2 + 2.3, half = (FAR_FINE_SIDE - 1) / 2, bearings = 720
+      const drawn = { resolution: FAR_FINE_SIDE, size: half * 2 * FAR_FINE_CELL, cell: FAR_FINE_CELL, heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE).map((_, i) => fine.positions[i * 3 + 1]) }
+      const inside = half * FAR_FINE_CELL - 1
+      const pictured = skyline((a, b) => (Math.max(Math.abs(a), Math.abs(b)) < inside ? farHeightAt(drawn, a, b) : farHeightAt(w, x + a, z + b)), eye, R, bearings)
+      const { gap, at } = outlineGap(pictured, skyline((a, b) => farHeightAt(full, x + a, z + b), eye, R, bearings), 4)
+      if (gap > OUTLINE_LEEWAY) faults.push(`${recipe}: the hills in the picture are ${gap.toFixed(1)} degrees off the world's own at bearing ${at / 2}`)
+      outlines.push(`${recipe} ${gap.toFixed(1)} at ${at / 2}`)
       lines.push(`${recipe} ${Math.hypot(dx, dz).toFixed(1)} m, ${(real.pose.p[1] - y).toFixed(1)} m up, turned ${turn.toFixed(0)} deg`)
     }
     params.applySnapshot(previous, 'preset'); snapSeaLevel()
     console.log('FAR-SITE far view against the game\'s own site, public seeds: ' + lines.join('; '))
+    console.log('FAR-OUTLINE most the hills differ from the game\'s ground, degrees at bearing: ' + outlines.join('; '))
     expect(faults).toEqual([])
   }, 300_000)
 
