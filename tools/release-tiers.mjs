@@ -150,6 +150,25 @@ export function checkNexusSuite(result, { commit, tree }) {
   return { passed: problems.length === 0, checks, problems }
 }
 
+/**
+ * The first thing a beta asks (tools/ship.sh): is there a pass from Nexus for exactly this commit? It reads one
+ * file and takes no time, so a missing result is known before the gap, the dry run and the load gate instead of
+ * after them. The beta tier asks again before it freezes. Exit 0 with a pass, else 1 with the lines to get one.
+ */
+export function reportNexusSuite(opts = {}) {
+  const commit = gitHeadCommit()
+  const path = opts.nexusResult || process.env.MIRA_NEXUS_SUITE_RESULT || nexusSuiteResultPath(commit)
+  let result = null
+  try { result = JSON.parse(readFileSync(path, 'utf8')) } catch { /* no file, or not one of ours: reported below */ }
+  const checked = result ? checkNexusSuite(result, { commit, tree: gitHeadTree() }) : { passed: false, checks: [], problems: ['there is no such file'] }
+  if (checked.passed) {
+    console.log(`NEXUS SUITE FOUND for ${commit}: ${checked.checks.map((c) => `${c.name} ${c.counted}`).join('; ')}`)
+    return 0
+  }
+  console.error(`NO PASS FROM NEXUS for ${commit || 'this commit'} at ${path}: ${checked.problems.join('; ')}\n${nexusSuiteHowTo(commit, path)}`)
+  return 1
+}
+
 /** Parse tsc typecheck output and exit status. */
 export function parseTypecheck(output, exitCode) {
   if (exitCode !== 0) {
@@ -1160,6 +1179,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   if (cmd === 'branch') process.exitCode = await runBranchTier(opts)
   else if (cmd === 'beta') process.exitCode = await runBetaTier(opts)
   else if (cmd === 'production') process.exitCode = await runProductionTier(opts)
+  else if (cmd === 'suite-result') process.exitCode = reportNexusSuite(opts)
   else if (cmd === 'summarize-beta-live') {
     const [smokeLog, betaLog] = opts.positional
     if (!smokeLog || !betaLog) {
@@ -1169,7 +1189,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       process.exitCode = summarizeBetaLive(smokeLog, betaLog)
     }
   } else {
-    console.error('usage: node tools/release-tiers.mjs <branch|beta|production|summarize-beta-live> [options]')
+    console.error('usage: node tools/release-tiers.mjs <branch|beta|production|suite-result|summarize-beta-live> [options]')
     process.exitCode = 2
   }
 }

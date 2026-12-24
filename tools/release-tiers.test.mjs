@@ -409,6 +409,16 @@ test('a beta with no Nexus result fails closed and prints the lines to get one',
     assert.equal(other.status, 1)
     assert.match(other.stderr, /is not a pass for [0-9a-f]{40}/)
     assert.match(other.stdout, /TIER SUMMARY \(beta\): FAIL/)
+    // ship.sh asks the same question first, before it waits for anything.
+    const ask = (file) => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'suite-result', '--nexus-result', file], { encoding: 'utf8' })
+    assert.equal(ask(join(dir, 'absent.json')).status, 1)
+    assert.match(ask(wrong).stderr, /NO PASS FROM NEXUS for [0-9a-f]{40} .*it is for commit aaaaaaaaaaaa/)
+    const git = (rev) => spawnSync('git', ['rev-parse', rev], { encoding: 'utf8', cwd: new URL('..', import.meta.url).pathname }).stdout.trim()
+    const right = join(dir, 'right.json')
+    writeFileSync(right, JSON.stringify(nexusResult({ commit: git('HEAD'), tree: git('HEAD^{tree}') })))
+    const found = ask(right)
+    assert.equal(found.status, 0, found.stderr)
+    assert.match(found.stdout, /NEXUS SUITE FOUND for [0-9a-f]{40}: typecheck 0 errors; unit-suite files 812\/812/)
     assert.match(other.stdout, /NEXUS SUITE FAIL [0-9a-f]{40} job 1224-101500-suite-aaaaaaaaa: typecheck 0 errors; unit-suite files 812\/812/)
   } finally {
     rmSync(dir, { recursive: true, force: true })

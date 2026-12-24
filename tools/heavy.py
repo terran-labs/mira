@@ -1,8 +1,11 @@
 """Unix job slots. Roll out only after all previous shell wrappers have drained."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import legacy_env  # noqa: E401,E702,F401  legacy environment names, see docs/NAMES.md
 import fcntl
+import json
 import re
 import os
+import shlex
+import shutil
 from pathlib import Path
 import signal
 import subprocess
@@ -18,6 +21,10 @@ root.mkdir(parents=True, exist_ok=True)
 # "This box needs to be responsive at all times." Suites, builds and captures go to Nexus (see
 # nexus_line below); what is left here runs one at a time.
 slots = int(os.environ.get('MIRA_HEAVY_SLOTS', '1'))
+# One slot more than that, which only a release's own job may take. A preview server or a phone job can hold the one
+# heavy slot for hours, and a release waited behind it without limit (#1050). It takes this one instead, and its
+# quiet phase still waits up to ten minutes for a neighbour that is working.
+RELEASE_SLOT = slots + 1
 fast_slots = int(os.environ.get('MIRA_HEAVY_FAST_SLOTS', '1'))
 hold = root / 'hold'
 HOLD_MAX_AGE = 3 * 3600
@@ -237,6 +244,7 @@ def status():
     print(f'heavy: {slots} slots, {fast_slots} fast slots under {root}')
     for i in range(1, slots + 1):
         print(slot_status_line(f'slot {i}', root / f'slot-{i}.lock', root / f'slot-{i}.owner'))
+    print(slot_status_line('release slot', root / f'slot-{RELEASE_SLOT}.lock', root / f'slot-{RELEASE_SLOT}.owner'))
     for i in range(1, fast_slots + 1):
         print(slot_status_line(f'fast {i}', root / f'fast-{i}.lock', root / f'fast-{i}.owner'))
     waiters = waiter_lines('waiting-') + waiter_lines('fast-waiting-', is_fast=True)
@@ -251,26 +259,60 @@ if slots < 1 or fast_slots < 1 or not sys.argv[1:]:
     sys.exit('heavy: a positive slot count and a command are required')
 
 
-def unwrap_env(argv):
-    args = list(argv)
-    while args and os.path.basename(args[0]) == 'env':
-        i = 1
-        while i < len(args):
-            tok = args[i]
-            if tok == '--':
-                i += 1
-                break
-            if tok in ('-u', '-C', '-S', '--unset', '--chdir', '--split-string'):
-                i += 2
-                continue
-            if tok.startswith('-') and len(tok) > 1:
-                i += 1
-                continue
-            if '=' in tok and not tok.startswith('/'):
-                i += 1
-                continue
+# Programs that only start another one: their flags that take a value, and the plain words that stand before the
+# command (the time, for timeout). A suite behind `timeout 900` or `nice` is still a suite (#1050).
+WRAPPERS = {
+    **dict.fromkeys(('timeout', 'gtimeout'), (('-s', '--signal', '-k', '--kill-after'), 1)),
+    **dict.fromkeys(('nice', 'gnice'), (('-n', '--adjustment'), 0)),
+    **dict.fromkeys(('nohup', 'command', 'builtin', 'noglob', 'setsid'), ((), 0)),
+    **dict.fromkeys(('time', 'gtime'), (('-o', '-f'), 0)),
+    'exec': (('-a',), 0),
+    'caffeinate': (('-t', '-w'), 0),
+    'stdbuf': (('-i', '-o', '-e'), 0),
+    'taskpolicy': (('-c', '-d', '-g', '-l', '-t'), 0),
+}
+
+
+def _after_env(args):
+    """What `env [flags] [NAME=value...]` runs."""
+    i = 1
+    while i < len(args):
+        tok = args[i]
+        if tok == '--':
+            i += 1
             break
-        args = args[i:]
+        if tok in ('-S', '--split-string'):
+            return shlex.split(args[i + 1] if i + 1 < len(args) else '') + args[i + 2:]
+        if tok in ('-u', '-C', '--unset', '--chdir'):
+            i += 2
+            continue
+        if tok.startswith('-') and len(tok) > 1:
+            i += 1
+            continue
+        if '=' in tok and not tok.startswith('/'):
+            i += 1
+            continue
+        break
+    return args[i:]
+
+
+def unwrap(argv):
+    """The command itself, without env, timeout, nice and the like before it, or [] when there is none."""
+    args = list(argv)
+    while args:
+        name = os.path.basename(args[0])
+        if re.match(r'[A-Za-z_]\w*\+?=', args[0]):  # NAME=value before a command, in a shell
+            args = args[1:]
+        elif name == 'env':
+            args = _after_env(args)
+        elif name == 'command' and args[1:2] and args[1] in ('-v', '-V'):
+            return []  # it only asks where a program is
+        elif name in WRAPPERS:
+            flags, words = WRAPPERS[name]
+            i = _next_arg(args, 1, flags)
+            args = args[i + words:] if i >= 0 else []
+        else:
+            break
     return args
 
 
@@ -317,7 +359,7 @@ def vitest_lane(args):
 def classify_lane(argv):
     """Route typechecks and unit runs that name their tests to the fast lane; keep full suites,
     browsers, builds and shells heavy."""
-    args = unwrap_env(argv)
+    args = unwrap(argv)
     if not args:
         return 'heavy'
     cmd = os.path.basename(args[0])
@@ -414,45 +456,178 @@ def _script_opens_a_browser(args):
     return False
 
 
-def nexus_kind(argv):
-    """'suite', 'build', 'cave' or 'capture' for a job that must run on Nexus, else None. A full Vitest suite
-    (whatever names the heavy lane gives it), a Vite build, the cave driving sweep, or a script that opens a
-    browser."""
-    args = unwrap_env(argv)
-    if not args:
+SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh')
+NPM_FLAGS = ('--prefix', '-C', '--cache', '--workspace', '-w')
+# A tool started by its own file, as in `node node_modules/vitest/vitest.mjs run`, and what it is called.
+TOOL_FILES = ((r'vitest(\.m?js)?', 'vitest'), (r'vite(\.m?js)?', 'vite'), (r'.*playwright[^/]*/cli\.js', 'playwright'),
+              (r'.*/tsx/.*cli\.[cm]?js', 'tsx'), (r'npm-cli\.js', 'npm'), (r'npx-cli\.js', 'npx'))
+BREAKS = re.compile(r"""([;&|()'"`]+)""")
+SHELL_WORDS = {'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}'}
+
+
+def _words(line):
+    """The words of one shell line, with ; & | ( ) as words of their own."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=';&|()')
+    lexer.whitespace_split, lexer.commenters = True, ''
+    return list(lexer)
+
+
+def shell_commands(text):
+    """Every simple command written in a piece of shell, as lists of words. It reads and does not run, so it finds
+    the commands of both branches of an `if`, and it does not find one that is put together from variables."""
+    lines = iter(re.sub(r'\\\n', ' ', text).split('\n'))
+    for line in lines:
+        if re.match(r'\s*(#|$)', line):
+            continue
+        try:
+            words = _words(line)
+        except ValueError:  # a quote that ends on another line: take the line apart at its quotes instead
+            words = [w for part in BREAKS.split(line) for w in ([';'] if BREAKS.fullmatch(part) else part.split())]
+        found, command, skip = [], [], 0
+        for n, word in enumerate(words):
+            if skip:
+                skip -= 1
+            elif word.startswith('#'):
+                break
+            elif re.fullmatch(r'\d*(>>?|<|>\|)', word):  # a redirect and its file, or `2>&1`, which comes as 2> & 1
+                skip = 2 if words[n + 1:n + 2] == ['&'] else 1
+            elif re.match(r'\d*[<>]', word):
+                continue
+            elif re.fullmatch(r'[;&|()]+', word):
+                found.append(command)
+                command = []
+            elif command or word not in SHELL_WORDS:
+                command.append(word)
+                for inner in re.findall(r'\$\(([^()]*)\)|`([^`]*)`', word):  # a command inside quotes
+                    yield from shell_commands(inner[0] or inner[1])
+        found.append(command)
+        yield from (c for c in found if c)
+        here = re.search(r'(?<!<)<<-?\s*[\'"]?(\w+)', line)
+        if here and not any(os.path.basename(c[0]) in SHELLS for c in map(unwrap, found) if c):
+            for body in lines:  # text for another program, not commands
+                if body.strip() == here[1]:
+                    break
+
+
+def _npm_script(name, more, rest):
+    """The shell text npm runs for `npm run <name>`, from the package.json npm would use, or None without one."""
+    where = next((b for a, b in zip(rest, rest[1:]) if a in ('--prefix', '-C')), None) or next((a[9:] for a in rest if a.startswith('--prefix=')), '.')
+    for folder in (Path(where).resolve(), *Path(where).resolve().parents):
+        try:
+            scripts = json.loads((folder / 'package.json').read_text()).get('scripts', {})
+        except (OSError, ValueError):
+            continue
+        given = ' '.join(shlex.quote(a) for a in more if a != '--')
+        return '\n'.join(scripts[n] + (f' {given}' if n == name and given else '') for n in (f'pre{name}', name, f'post{name}') if n in scripts)
+    return None
+
+
+def nexus_job(argv, seen=None, depth=0):
+    """What in this command must run on Nexus: (kind, the command that is one), or None. The kinds are 'suite' (a
+    Vitest run that names no tests), 'build', 'cave' (the cave driving sweep) and 'capture' (it opens a browser). It
+    looks through env, timeout and nice, into npm scripts, `bash -c` and shell scripts, and at tools started by
+    their own file."""
+    seen = set() if seen is None else seen
+    args = unwrap(argv)
+    if not args or depth > 8:
         return None
     cmd, rest = os.path.basename(args[0]), args[1:]
-    if cmd in ('npx', 'pnpx'):
-        i = _next_arg(rest, 0, ('-p', '--package', '--prefix', '-C', '--cache'), stop_flags=('-c', '--call'))
-        if i < 0:
-            return None
-        cmd, rest = os.path.basename(rest[i]), rest[i + 1:]
-    if cmd == 'vitest':
-        return 'suite' if vitest_lane(rest) == 'heavy' and rest[:1] != ['bench'] else None
-    if cmd == 'vite':
-        return 'build' if rest[:1] == ['build'] else None
-    if cmd == 'playwright':
-        return 'capture'
-    if cmd == 'npm':
-        i = _next_arg(rest, 0, ('--prefix', '-C', '--cache', '--workspace', '-w'))
-        if i < 0:
-            return None
-        if rest[i] in ('test', 't', 'tst'):
-            return 'suite'
-        if rest[i] in ('run', 'run-script'):
-            j = _next_arg(rest, i + 1, ('--prefix', '-C'))
-            return 'build' if j >= 0 and rest[j] == 'build' else None
+
+    def shell(text, given=(), folder=None):
+        def named(word):
+            # "$HERE/shots.mjs" and "$(dirname "$0")/shots.mjs": the file beside this script, or below where we are.
+            inside = re.match(r'(?:\$\{?\w+\}?|\$\(dirname \$0\))/(.+)', word)
+            return next((str(base / inside[1]) for base in (folder, Path('.')) if (base / inside[1]).is_file()), word) if inside and folder else word
+
+        for command in shell_commands(text):
+            words = [named(w) for word in command for w in (given if word in ('$@', '$*', '${@}') else [word])]
+            found = nexus_job(words, seen, depth + 1)
+            if found:
+                return found
         return None
+
+    def script(path, given=()):
+        try:
+            file = Path(path).resolve(strict=True)
+            if file in seen or file.stat().st_size > 400_000:
+                return None
+            seen.add(file)
+            text = file.read_text()
+        except (OSError, ValueError, RuntimeError):
+            return None  # not a file we can read as text
+        first = text.split('\n', 1)[0]
+        if first.startswith('#!') and not re.search(r'\b(ba|z|da|k)?sh\b', first):
+            return nexus_job(['node', str(path), *given], seen, depth + 1) if 'node' in first or 'tsx' in first else None
+        return shell(text, given, file.parent)
+
+    if cmd in ('heavy.sh', 'heavy.py'):
+        return None  # it asks this same question about its own command
+    if cmd == 'eval':
+        return shell(' '.join(rest))
+    if cmd in SHELLS:
+        i = 0
+        while i < len(rest):
+            if re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', rest[i]):
+                i = next((n for n in range(i + 1, len(rest)) if not rest[n].startswith('-')), len(rest))
+                return shell(rest[i], rest[i + 2:]) if i < len(rest) else None
+            if re.fullmatch(r'[-+][A-Za-z]*[oO]', rest[i]) or rest[i] in ('--rcfile', '--init-file'):
+                i += 1
+            elif not rest[i].startswith(('-', '+')):
+                return script(rest[i], rest[i + 1:])
+            i += 1
+        return None
+    if cmd in ('source', '.'):
+        return script(rest[0], rest[1:]) if rest else None
+    if cmd in ('npx', 'pnpx'):
+        call = next((b for a, b in zip(rest, rest[1:]) if a in ('-c', '--call')), None)
+        if call:
+            return shell(call)
+        i = _next_arg(rest, 0, ('-p', '--package', *NPM_FLAGS))
+        return nexus_job([re.sub(r'(?<=.)@.*', '', rest[i]), *rest[i + 1:]], seen, depth + 1) if i >= 0 else None
+    if cmd == 'npm':
+        i = _next_arg(rest, 0, NPM_FLAGS)
+        if i < 0:
+            return None
+        if rest[i] in ('exec', 'x'):
+            return nexus_job(['npx', *rest[i + 1:]], seen, depth + 1)
+        if rest[i] in ('test', 't', 'tst'):
+            name, more = 'test', rest[i + 1:]
+        elif rest[i] in ('run', 'run-script'):
+            j = _next_arg(rest, i + 1, NPM_FLAGS)
+            if j < 0:
+                return None
+            name, more = rest[j], rest[j + 1:]
+        else:
+            return None
+        text = _npm_script(name, more, rest)
+        if text is None:  # no package.json to read: what these two names mean in this project
+            return {'test': ('suite', args), 'build': ('build', args)}.get(name)
+        return shell(text)
+    if cmd == 'vitest':
+        return ('suite', args) if vitest_lane(rest) == 'heavy' and rest[:1] != ['bench'] else None
+    if cmd == 'vite':
+        return ('build', args) if rest[:1] == ['build'] else None
+    if cmd == 'playwright':
+        return 'capture', args
     if cmd in ('node', 'tsx'):
         if any(os.path.basename(a) == 'cave-drive-report.ts' for a in rest):
-            return 'cave'  # minutes of physics on every core: Nexus makes the report, a promotion reads it
-        return 'capture' if _script_opens_a_browser(rest) else None
+            return 'cave', args  # minutes of physics on every core: Nexus makes the report, a promotion reads it
+        if '--test' in rest:
+            return None
+        i = _next_arg(rest, 0, ('-r', '--require', '--import', '--loader', '-C', '--conditions', '--env-file', '-e', '--eval', '-p', '--print'))
+        tool = next((name for pattern, name in TOOL_FILES if i >= 0 and re.fullmatch(pattern, rest[i] if '/' in pattern else os.path.basename(rest[i]))), None)
+        if tool:
+            return nexus_job([tool, *rest[i + 1:]], seen, depth + 1)
+        return ('capture', args) if _script_opens_a_browser(rest) else None
+    if cmd.startswith('$'):  # "$NODE" and the like: what stands behind it decides
+        return nexus_job(rest, seen, depth + 1) or nexus_job(['node', *rest], seen, depth + 1)
+    if '/' in args[0] or cmd.endswith('.sh'):
+        return script(args[0], rest)
     return None
 
 
 def nexus_line(kind, argv):
     """The exact line that queues this job on Nexus instead."""
-    import shlex
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or '<commit>'
     queue = 'python3 ~/mira-runner/nexus-queue.py add'
     if kind == 'suite':
@@ -461,14 +636,16 @@ def nexus_line(kind, argv):
         return f"{queue} run {head} build-{head[:9]} -- '~/mira-runner/nexus-build.sh {head}'"
     if kind == 'cave':
         return f"{queue} run {head} cave-drive-report --limit 1200 -- 'bash \"$HOME/mira-runner/nexus-cave.sh\"'"
-    return f'{queue} capture {head} <name> -- {shlex.quote(shlex.join(unwrap_env(argv)))}'
+    return f'{queue} capture {head} <name> -- {shlex.quote(shlex.join(argv))}'
 
 
 def refuse_what_nexus_runs(argv):
     """Exit 2 with the Nexus line for a suite, a build or a browser capture, unless the caller is a release
     (its deploy checks need this machine) or names why the job needs this machine."""
-    kind = nexus_kind(argv)
-    if kind is None or os.environ.get('MIRA_HEAVY_RELEASE'):
+    if os.environ.get('MIRA_HEAVY_RELEASE'):
+        return
+    kind, command = nexus_job(argv) or (None, None)
+    if kind is None:
         return
     why = os.environ.get('MIRA_HEAVY_NEEDS_MAC', '').strip()
     if why in NEEDS_MAC:
@@ -476,12 +653,43 @@ def refuse_what_nexus_runs(argv):
             out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} runs a {kind} here, MIRA_HEAVY_NEEDS_MAC={why}: {' '.join(argv)[:200]}\n")
         return
     what = {'suite': 'a full unit suite', 'build': 'a build', 'cave': 'the cave driving sweep', 'capture': 'a browser capture'}[kind]
+    if command != unwrap(argv):
+        what += f' (it runs `{shlex.join(command)[:200]}`)'
     names = ', '.join(f'{name} ({text})' for name, text in NEEDS_MAC.items())
     print(f"heavy: refused: {what} does not run on this machine. It is the Host the owner talks to and must stay "
              f"responsive (#1050).\nQueue it on Nexus, after shipping the commit there (tools/nexus/nexus-ship.sh):\n  {nexus_line(kind, argv)}\n"
              f"  python3 ~/mira-runner/nexus-queue.py wait <the id it prints>\n"
              f"If it truly needs this machine, say which of these it is with MIRA_HEAVY_NEEDS_MAC=<name>: {names}."
              + (f"\n(MIRA_HEAVY_NEEDS_MAC={why!r} is not one of them.)" if why else ''), file=sys.stderr)
+    sys.exit(2)
+
+
+# The Node that checks use, as on Nexus and in GitHub's own checks. Shells differ: on 24 December 2026 a plain zsh here
+# found 24.14.1 and a login shell 26.9.0, and the M5's 26.4.0 and 22.23.2, so two people could see two results.
+NODE_MAJOR = 24
+RUNS_ON_NODE = ('node', 'npm', 'npx', 'pnpx', 'vitest', 'tsc', 'tsx', 'vite', 'playwright')
+
+
+def refuse_another_node(argv):
+    """Exit 2 with one line when a check started by hand would run on another Node than NODE_MAJOR. A release is let
+    through: it is not a check, and it must not stop half way for this. So is a Node that does not say its version."""
+    args = unwrap(argv)
+    cmd = os.path.basename(args[0]) if args else ''
+    if cmd not in RUNS_ON_NODE or os.environ.get('MIRA_HEAVY_RELEASE'):
+        return
+    path = next((a[5:] for a in argv[:len(argv) - len(args)] if a.startswith('PATH=')), os.environ.get('PATH'))
+    node = args[0] if cmd == 'node' and '/' in args[0] else shutil.which('node', path=path)
+    try:
+        said = subprocess.run([node, '-v'], capture_output=True, text=True, timeout=30).stdout.strip() if node else ''
+    except (OSError, subprocess.SubprocessError):
+        said = ''
+    version = re.fullmatch(r'v(\d+)\.\d+\.\d+', said)
+    if not version or int(version[1]) == NODE_MAJOR:
+        return
+    kept = [p for folder in ('.nvm/versions/node', 'toolchains') for p in (Path.home() / folder).glob(f'*v{NODE_MAJOR}.*/bin/node')]
+    best = max(kept, key=lambda p: [int(n) for n in re.findall(r'\d+', p.parts[-3])[:3]], default=None)
+    get = f'put PATH="{best.parent}:$PATH" before the same command' if best else f'run `nvm install {NODE_MAJOR}` first'
+    print(f'heavy: refused: checks use Node {NODE_MAJOR} and this shell has {said}: {get}', file=sys.stderr)
     sys.exit(2)
 
 
@@ -598,12 +806,12 @@ def set_phase(phase):
         except (FileNotFoundError, ValueError, IndexError):
             return None
 
-    mine = [i for i in range(1, slots + 1) if owner(i) == pid]
+    mine = [i for i in range(1, RELEASE_SLOT + 1) if owner(i) == pid]
     limit = float(os.environ.get('MIRA_HEAVY_QUIET_WAIT_S', '600'))
     started = time.time()
     clear, passed = 0, set()
     while True:
-        busy = [i for i in range(1, slots + 1) if i not in mine and not slot_free(i)]
+        busy = [i for i in range(1, RELEASE_SLOT + 1) if i not in mine and not slot_free(i)]
         for i in list(busy):
             path = root / f'slot-{i}.owner'
             if idle_since(path) is not None:  # it is using nothing, so there is nothing to wait for (#918)
@@ -674,6 +882,9 @@ if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'run
     sys.exit(0)
 
 refuse_what_nexus_runs(sys.argv[1:])
+refuse_another_node(sys.argv[1:])
+if os.environ.get('MIRA_HEAVY_BYPASS'):  # no slot, but what belongs on Nexus is refused all the same
+    os.execvp('nice', ['nice', '-n', '5', *sys.argv[1:]])
 lane = select_lane(sys.argv[1:])
 if lane == 'fast':
     lane_prefix = 'fast'
@@ -743,7 +954,7 @@ import atexit  # noqa: E402
 atexit.register(done_waiting)
 
 while True:
-    usable = range(1, lane_slots + 1)
+    usable = range(1, lane_slots + 1 + (RELEASE and lane == 'heavy'))  # the last is the release's own
     phase = hold_phase()
     if phase is not None:
         shared = lane_held_slots[phase]

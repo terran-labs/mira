@@ -42,13 +42,15 @@ the owner, 24 December 2026: "This box needs to be responsive at all times."). B
 operator queues the suite on Nexus for the exact commit to be frozen and pulls its result back:
 
     python3 ~/mira-runner/nexus-queue.py add suite <commit>        # on Nexus, after shipping the commit there
+    python3 ~/mira-runner/nexus-queue.py release <the id it prints>   # a release needs it: 15 minutes at the gate at most
     python3 ~/mira-runner/nexus-queue.py wait <the id it prints>
     # then copy ~/mira-queue/suites/suite-<commit>.json from Nexus to ../Syn3h-stable/nexus-suites/
     # on the Mac, or name the pulled file in MIRA_NEXUS_SUITE_RESULT
 
 `tools/release.sh --beta` reads that file, checks that it names the commit and tree it is about to
 freeze, counts the results again from the log lines it carries, and **stops before freezing when
-there is no pass for that exact commit**. A commit added after the suite ran needs a new suite.
+there is no pass for that exact commit**. `tools/ship.sh --beta` asks the same question first, before
+the gap, the dry run and the load gate, so queue the suite before you start it. A commit added after the suite ran needs a new suite.
 `MIRA_BETA_SUITE_ON_MAC=<reason>` runs the suite on the Mac instead; use it only when Nexus is
 down and the coordinator has said so. The build, the deploy, the public address checks and the
 rollback stay on the Mac.
@@ -64,7 +66,7 @@ never change).
 ## The two steps
 
 1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (gap, dry run, load gate, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, dry run, load gate, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
