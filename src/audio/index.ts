@@ -10,6 +10,7 @@ import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp, wildlifeVolume } from './params'
+import { hapticPulse, landingFeel } from './haptics'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
@@ -1654,6 +1655,7 @@ export class GameAudio implements System {
     if(this.enabled&&!v.zorbed&&previous){
       if(previous.wings!==v.wingsOpen)this.cue(v.wingsOpen?'deploy':'retract',p,undefined,v!==this.local)
       if(v.landedThisStep&&!previous.landed){
+        if (v === this.local && !this.paused) hapticPulse(landingFeel(v.landingImpact))
         const kind = this.groundImpact(p)
         const other = v !== this.local && audioAtmosphericAcoustics.value ? this.remote.get(v) : undefined
         if (!other) this.impact(v.landingImpact,p,kind,v.kind)
@@ -1666,7 +1668,7 @@ export class GameAudio implements System {
         }
       }
       const entered=liquidKind&&!previous.liquid
-      if(entered)this.cue(liquidKind==='lava'?'lava':'splash',p,{level:entryLevel(v.mass,knownVel??v.body.linvel())})
+      if(entered){const level=entryLevel(v.mass,knownVel??v.body.linvel());this.cue(liquidKind==='lava'?'lava':'splash',p,{level});if(v===this.local&&!this.paused)hapticPulse((level-.3)/1.5)}
       // A skip touching down (src/vehicles/skip.ts): planing again after a moment clear of the
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
       // A tyred hull splashes at each tyre instead (wheelSplashes).
@@ -1777,7 +1779,7 @@ export class GameAudio implements System {
         if (v.landedThisStep) this.crashes.suppress(now)
         localVel = v.body.linvel()
         const lost = this.crashes.step(v.body.translation(), localVel, now)
-        if (lost && v.wheelsGrounded > 0) this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind)
+        if (lost && v.wheelsGrounded > 0) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }
