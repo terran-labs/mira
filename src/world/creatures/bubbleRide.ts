@@ -110,7 +110,7 @@ const TURNS = 1.2
 /** How fast a goat of unit scale steps sideways, and walks back afterwards; and the fastest it goes on foot, all told, metres a second. */
 const PACE = 1.4, BACK = .7, WALK = 2
 /** Slower than this a goat of unit scale is as good as standing, and how fast it then edges over before it has turned the way it is going, metres a second. */
-const STILL = .5, EDGES = .3
+const STILL = .5, EDGES = .15
 /** Past a vehicle slower than this a goat is not carried, metres a second: there it would only look like sliding. Its field
  * still takes over where the goat could not stand on either side, or when a driver steers after it until they touch. */
 const CREEP = 2
