@@ -6,10 +6,11 @@
  * `froxelLampsActive` is 1 while the volume is drawing the beams whole: the simulated cones go dark
  * then, by a uniform, so a beam is never drawn twice and nothing is rebuilt when it changes. While the
  * volume fades in or out, `froxelBeamShare` is its part of each dry beam and the cones carry the rest
- * (#954).
+ * (#954). With `post.froxelBeamKeep` above 0 the cones keep a part of every beam seen from the side (#860).
  */
 import { renderGroup, uniform } from 'three/tsl'
 import { FROXEL_LAMPS, FROXEL_NO_WATER_CEIL, type FroxelLamp } from './froxelGrid'
+import { postFroxelBeamKeep } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -79,8 +80,13 @@ export function setFroxelBeamShare(share: number): void {
 }
 /** The volume's part of every dry beam: 0 with no volume, 1 when it draws them whole. The cones draw the rest. */
 export function froxelBeamShare(): number { return state.volumeEnabled ? state.share : 0 }
+/** The most of its cone a lamp keeps on top of the volume, seen square from the side (#860): 0 to 1. */
+export function froxelBeamKeep(): number {
+  const keep = Number(postFroxelBeamKeep.value)
+  return keep > 0 ? Math.min(1, keep) : 0
+}
 /**
- * 1 while the froxel volume draws the lamps' beams whole. It stays 0 through a fade: the cone shader skips
- * clear air at 1, and until the volume has all of a beam its cone still has some to draw.
+ * 1 while the froxel volume draws the lamps' beams whole. The cone shader skips clear air at 1, so it stays
+ * 0 while a cone still has some of a beam to draw: through a fade, and always when cones keep a part.
  */
-export const froxelLampsActive: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (state.share < 1 ? 0 : state.active))
+export const froxelLampsActive: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (state.share < 1 || froxelBeamKeep() > 0 ? 0 : state.active))

@@ -334,6 +334,13 @@ export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'F
 export const postFroxelLampGain = defineParam<number>({ id: 'post.froxelLampGain', label: 'Froxel volume: beam brightness in mist', group: g, scope: c, default: 48, min: 0, max: 400, step: 1 })
 /** How much brighter a beam is seen looking back along it toward the lamp than from the side or behind (0 the same). */
 export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward', label: 'Froxel volume: forward scattering', group: g, scope: c, default: 0.25, min: 0, max: 0.95, step: 0.05 })
+/**
+ * How much of its painted cone a headlight keeps, seen from the side, where the froxel volume draws the
+ * beam too (#860). Light added up along the line of sight finds little depth across a beam, so from the
+ * side the volume alone is far dimmer than the cone. The part kept falls to almost nothing head on and
+ * from behind (cones.ts keptShare), where the two already match and more would be glare (#673). 0 keeps none.
+ */
+export const postFroxelBeamKeep = defineParam<number>({ id: 'post.froxelBeamKeep', label: 'Froxel volume: beam kept from the side (0 none, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })
