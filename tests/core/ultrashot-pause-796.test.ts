@@ -240,6 +240,7 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
       postChain: null,
       framePacer: { reset: vi.fn() },
       frameBound: () => {},
+      preparations: [],
     }) as unknown as {
       drawWorldCapture(draws: number): boolean
       resume(): void

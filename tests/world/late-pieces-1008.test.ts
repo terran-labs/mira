@@ -100,7 +100,14 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     if (kind === 'cyber') expect([truck.object.children.includes(looks[0]), looks[0].visible]).toEqual([true, false])
     else expect(looks[0].parent).toBeNull()
     // The same materials every frame: one dressed anew for each draw is built for each draw, and the wait never ends.
-    const worn = () => { const all = new Set<unknown>(); expose(() => looks[0].traverseVisible(o => { if (o instanceof THREE.Mesh) all.add(o.material) })); return all }
+    // Shown for the draw and hidden again, as the preparation does.
+    const worn = () => {
+      const all = new Set<unknown>(), look = looks[0], shown = look.visible
+      look.visible = true
+      expose(() => look.traverseVisible(o => { if (o instanceof THREE.Mesh) all.add(o.material) }))
+      look.visible = shown
+      return all
+    }
     const first = worn(), second = worn()
     expect(first.size).toBeGreaterThan(0)
     expect([...second].filter(material => !first.has(material))).toEqual([])
