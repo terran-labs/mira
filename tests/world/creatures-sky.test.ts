@@ -128,6 +128,35 @@ describe('creatures-sky', () => {
     }
   })
 
+  it('flies a companion by its lead and its own seats alone, so its own knots need no lifting', () => {
+    // A companion's knots are left as laid beside its lead (plan.ts planFlight). That is safe only while where it
+    // flies never reads their heights off its seats: raise every one of them and not one pose may move.
+    const { flight, home } = skyWorld(373048, 1)
+    const plan = planAlpineSky(flight, home)
+    const pose = newFlightPose(), step = .25
+    const fields = ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'speed', 'perched', 'spread', 'flex', 'tuck', 'flapping', 'tail', 'legs', 'level'] as const
+    const sample = (path: (typeof plan.paths)[number]) => {
+      const out: number[] = []
+      for (let t = 0; t <= path.period; t += step) {
+        flightPose(path, t - path.phase, pose)
+        for (const f of fields) out.push(pose[f])
+      }
+      return out
+    }
+    let companions = 0
+    for (const [i, path] of plan.paths.entries()) {
+      if (!path.follow) continue
+      companions++
+      const before = sample(path)
+      const kept = path.knots.map(k => k.y)
+      for (const k of path.knots) if (k.mode !== MODE_PERCH) k.y += 40
+      const after = sample(path)
+      path.knots.forEach((k, j) => { k.y = kept[j] })
+      expect(after, ALPINE_SKY_CAST[i].name).toEqual(before)
+    }
+    expect(companions).toBeGreaterThan(0)
+  })
+
   it('mounts the sky beside the valley animals on an Alpine world and nothing elsewhere', () => {
     const { terrain } = skyWorld(1, 1)
     expect(hasCast(terrain)).toBe(true)

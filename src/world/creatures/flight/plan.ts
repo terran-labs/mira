@@ -67,7 +67,7 @@ export interface FlightPath {
   /**
    * A companion flies none of its own knots in the air: it is the lead's finished curve at the same circuit time (its
    * phase already puts it the lead's `behind` seconds later), set to one side and below. Its own knots give only its
-   * seats, its knot timing and its wings. Given knots of its own, a mate on the inside of a sharp turn had a few metres
+   * seats, its knot timing and its wings, and are not lifted. Given knots of its own, a mate on the inside of a sharp turn had a few metres
    * to fly in the time the lead flew twenty, stopped dead there and snapped round (#863).
    */
   follow?: FlightFollow
@@ -764,6 +764,10 @@ export function planFlight(
   let free = perches
   specs.forEach((spec, i) => {
     let c: Circuit, phase: number
+    // A companion flies its lead's lifted curve and keeps its own clear air on it (pose.ts companionAt). Its own
+    // knots give only its seats, its timing and its wings, and lifting never moves a seat, so they are not lifted:
+    // that was two thirds of the planning for nothing a player could see.
+    const companion = Boolean(spec.follows && lead)
     if (spec.follows && lead) {
       c = beside(world, lead, spec.follows)
       phase = leadPhase - spec.follows.behind
@@ -776,7 +780,7 @@ export function planFlight(
       lead = c
       leadPhase = phase
     }
-    lift(world, c)
+    if (!companion) lift(world, c)
     const path: FlightPath = { knots: c.knots, period: c.knots[c.knots.length - 1].t, perches: c.used, phase }
     if (spec.follows && leadPath) {
       path.follow = { lead: leadPath, side: spec.follows.side, below: spec.follows.below, canopy: world.canopy, surface: (x, z) => surface(world, x, z) }
