@@ -5,11 +5,13 @@ import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { currentHour, dayNow } from '../../sky/dayCycle'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
+import { followGaze, type Gaze } from '../gaze'
 import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Place, type Rammer, wayAhead } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
@@ -30,7 +32,6 @@ import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
-import { localHourOr } from '../../sky/localHour'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
@@ -106,6 +107,8 @@ interface Watcher {
   quietSince?: number
   visit?: number
   dive?: number
+  /** Where its eyes, head, neck and chest have got to on the way to what it looks at. */
+  gaze?: Gaze
 }
 interface Shielded {
   shieldState: CreatureShieldState
@@ -149,6 +152,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   root: THREE.Group
   rig: CreatureRig
   animate(t: number, look: DeerLook): void
+  /** Set by a body with a way of drinking of its own, one that reads `drink` and `waterY`: its shield is then fitted to that as well. */
+  drinks?: boolean
   pose: CreaturePose
   /** A small dark patch under each planted hoof, where shadows are drawn at all. */
   hooves: THREE.Mesh[]
@@ -291,6 +296,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   goatCountry?: (tuning: GoatTuning) => GoatBands): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
+  /** The ground as a mouth finds it. While a shield is being fitted that is level, wherever in the world the body is. */
+  let level: number | undefined
+  const grass: Ground = (x, z) => level ?? land(x, z)
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
   const dxW = (from: number, to: number) => (hasWrap ? wrapDelta(from, to, wrapSize) : to - from)
   const distW = (ax: number, az: number, bx: number, bz: number) => Math.hypot(dxW(ax, bx), dxW(az, bz))
@@ -326,11 +334,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }),mobile)
   /** Everything about a hoofed animal but its sculpt: root, hoof shades, shield and state. */
   const grazer = (top: THREE.Group, member: CreatureMember, name: string, wander: number,
-    sculpt: (root: THREE.Group) => Pick<Deer,'rig'|'animate'>, shield: Omit<Shielded,'shieldState'|'shieldOffsetX'>): Deer => {
+    sculpt: (root: THREE.Group) => Pick<Deer,'rig'|'animate'|'drinks'>, shield: Omit<Shielded,'shieldState'|'shieldOffsetX'>): Deer => {
     const root = joint(top,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
-    const {rig,animate} = sculpt(root)
+    const {rig,animate,drinks} = sculpt(root)
     const pose = root.userData.stance = newCreaturePose(member.spec.species.legs.length)
     const hooves = mobile ? [] : member.spec.species.legs.map(() => {
       const contact = new THREE.Mesh(shade,shadeMaterial)
@@ -342,14 +350,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       return contact
     })
     return {
-      member,root,rig,animate,pose,hooves,phase:wander,
+      member,root,rig,animate,drinks,pose,hooves,phase:wander,
       shieldState: createCreatureShieldState(), shieldOffsetX: 0, ...shield,
     }
   }
   const herd: Deer[] = plan.groups[0].members.map((member,i) => {
     const [name,kind,salt] = DEER[i], isBuck = kind === 'buck', isFawn = kind === 'fawn'
     return grazer(group,member,name,poses()*36,
-      root => muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,member.spec.species.legs,trunkHeight(member),land), {
+      root => muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,member.spec.species.legs,trunkHeight(member),grass), {
         // Tight silhouette-hugging ellipsoid just beyond the animal's physical body and antlers.
         shieldRadius: isBuck ? .86 : isFawn ? .54 : .78,
         shieldRx: isBuck ? .96 : isFawn ? .58 : .86,
@@ -626,7 +634,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const [name,kind,salt] = GOATS[i]
       const member: CreatureMember = goatHerd.plan.groups[0]?.members[i] ?? { spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: salt }
       flock.push(grazer(goatTop,member,name,(i*9.7+(seed>>>0)%36)%36,
-        root => mountainGoat({...ctx,batch:goatBatch,random:randomStream(seed ^ salt)},root,kind,spec.species.legs,trunkHeight(member),land),
+        root => mountainGoat({...ctx,batch:goatBatch,random:randomStream(seed ^ salt)},root,kind,spec.species.legs,trunkHeight(member),grass),
         // Fitted to the sculpt below, like the deer's.
         { shieldRadius: .8*spec.scale, shieldRx: .9*spec.scale, shieldRy: .7*spec.scale, shieldRz: .5*spec.scale, shieldOffsetY: .6*spec.scale, touching: new Set() }))
     }
@@ -906,12 +914,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         shown = room
       }
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
-      // The loon wails now and then at dusk and dawn, from its home water. The first slot seen
-      // is skipped, so arriving at the lake never sets one off.
+      // The loon wails now and then at dusk and dawn, from its home water, by the sun over that water (not over the
+      // camera, #863). The first slot seen is skipped, so arriving at the lake never sets one off.
       if (freshwater.loonHome) {
         const slot = Math.floor(shown / LOON_SLOT_SECONDS)
         if (slot !== loonSlot) {
-          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, localHourOr(currentHour(shown)))) {
+          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, hourWhere(freshwater.loonHome.x, wrapSize, shown))) {
             emitCreatureSound(CREATURE_SOUND_LOON, freshwater.loonHome.x, lakeWaterY, freshwater.loonHome.z)
           }
           loonSlot = slot
@@ -1126,15 +1134,16 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         curiosity *= 1-deer.aloof
       }
       const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
-      const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       let feed = dodging && deer.ride!.carried ? 0 : Math.max(pose.graze,pose.drink)
       if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
+      deer.gaze = followGaze(deer.gaze,curiosity > .02 ? direction : scan,.64,dt)
       deer.animate(shown%3600+phase,{
         feed, alert: Math.max(.75*pose.look,curiosity),
-        turn: curiosity > .02 ? toward : scan, rest: pose.rest,
+        turn: deer.gaze.head, gaze: deer.gaze, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
+        drink: Math.min(feed,pose.drink), waterY: lakeWaterY, gait: pose.gait, since: pose.since, until: pose.until,
       })
       applyCreatureLegs(deer.rig,member,pose)
     } }
@@ -1227,12 +1236,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
       }
       const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
-      const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
+      animal.gaze = followGaze(animal.gaze,curiosity > .02 ? direction : .5*Math.sin(shown*.43+phase),.64,dt)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       const look: SmallLook = {
         feed: Math.max(pose.graze,pose.drink),
         alert: Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),
-        turn: curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase), rest: pose.rest,
+        turn: animal.gaze.head, gaze: animal.gaze, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       }
       animal.posture(pose,member,look)
@@ -1290,8 +1299,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
       }
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
-      const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
-      const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
+      actor.gaze = followGaze(actor.gaze,direction,.64,dt)
+      const submerged = animate(simTime+phase,curiosity,actor.gaze.head,simTime,depth,people) ?? depth
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
@@ -1501,12 +1510,19 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (goat) creaturePose({ groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [{ ...deer.member, legs: [], x: 0, z: 0, hx: 1, hz: 0 }] }] }, 0, 0, 0, flatGround, deer.pose)
     else creaturePose(plan, 0, herd.indexOf(deer), 0, flatGround, deer.pose)
     applyCreaturePose(deer.rig, deer.member, deer.pose)
-    applyFittedShield(deer, deer.root, [
-      { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 },
-      { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 },
-      { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 },
-      { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 },
-    ].map(look => () => { deer.animate(0, look); applyCreatureLegs(deer.rig, deer.member, deer.pose) }), goat ? goatBatch : batch)
+    const still = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }, samples: [look: Partial<DeerLook>, t?: number, ground?: number][] = [
+      [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
+      // On the way down the head is furthest forward, antlers and all, and it glances to both sides as it goes.
+      [{ feed: .5 }, 0], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
+    ]
+    // Drinking, off a bank: the water is lower than the hooves, and the chest goes down with the neck.
+    if (deer.drinks) samples.push([{ feed: 1, drink: 1, waterY: -.15 }, 0, -.15])
+    applyFittedShield(deer, deer.root, samples.map(([look, t = 0, ground = 0]) => () => {
+      level = ground
+      deer.animate(t, { ...still, ...look })
+      applyCreatureLegs(deer.rig, deer.member, deer.pose)
+      level = undefined
+    }), goat ? goatBatch : batch)
     deer.root.position.copy(savedPos)
   }
   for (const animal of small) {

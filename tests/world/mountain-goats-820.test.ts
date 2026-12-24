@@ -1012,11 +1012,12 @@ it('one set of bodies stands in for the nearest band, on its ground, across the 
   try {
     const { homes } = fauna.goats()!
     expect(marks()).toBe(homes.length)
-    // A skeleton of a size that was not built under the loading cover would stop the game to build it as its animal walks into view.
-    const sizes = (meshes: Iterable<THREE.Object3D>) => new Set([...meshes].flatMap(mesh => (mesh as THREE.SkinnedMesh).skeleton?.bones.length ?? []))
-    const built = sizes(cover!.precompileMeshes()), drawn = sizes(scene.getObjectsByProperty('isSkinnedMesh', true))
-    expect(drawn.size).toBeGreaterThan(0)
-    expect([...drawn].filter(size => !built.has(size)), 'bones in a skeleton built only once it is seen').toEqual([])
+    // Each has the skeleton size of its own batch's warm-up copy, in every material it wears. Any other would
+    // build a pipeline when a goat walks into view.
+    const skins = scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]
+    const warmed = new Set(skins.filter(mesh => mesh.name === 'Wildlife warm-up').map(mesh => `${mesh.parent!.id} ${(mesh.material as THREE.Material).id} ${mesh.skeleton.bones.length}`))
+    for (const mesh of skins) expect(warmed, mesh.name).toContain(`${mesh.parent!.id} ${(mesh.material as THREE.Material).id} ${mesh.skeleton.bones.length}`)
+    expect(skins.some(mesh => /^Mountain goat/.test(mesh.name)) && skins.some(mesh => /deer/i.test(mesh.name)), 'goats and deer both looked at').toBe(true)
     for (const home of homes) for (const tile of [0, data.size]) {
       camera.position.set(home.x + tile, sampler.heightAt(home.x, home.z) + 20, home.z - tile)
       step(.5)
