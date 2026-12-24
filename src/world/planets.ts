@@ -50,7 +50,10 @@ export function stampLinkVersion(code: string): string {
 
 export function freshAlpineWorldCode(code: string): string {
   if (!code.startsWith('alpine.')) return code
-  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return stampLinkVersion(code)
+  // A code that already names its revision was written before now (a saved or shared world): it opens
+  // the ground it always had, so it gains no link version here. Every caller passes a twinWorldCode,
+  // which never names one (tests/core/start-world.test.ts holds both).
+  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
   // A fresh world's code is written now, so it carries the current link version (#827).
   return stampLinkVersion(`${code}${code.includes('~') ? ',' : '~'}terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`)
 }
