@@ -384,7 +384,7 @@ export class ProceduralTerrain implements Terrain {
     resetSeamShift()
     this.data = this.generate()
     // Fire replaces the old snags and crystal props, including their tree colliders.
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     applyRealHoleOpenings(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
@@ -1252,7 +1252,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.fireFlora?.dispose()
     this.fireFlora = null
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
