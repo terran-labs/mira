@@ -141,6 +141,7 @@ function setUp(name) {
   commit('src/a.ts', 'one\n')
   git('push', '-q', 'origin', 'main')
   const record = join(at, 'record.json')
+  writeFileSync(join(at, 'local-rescue-skip.txt'), '# places that are never opened\n')
   const tool = (...args) => {
     const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args, ...(args.includes('--load') ? [] : ['--load', '1000'])], { // however busy the machine is that tests it
       cwd: repo, env, encoding: 'utf8' })
@@ -324,7 +325,7 @@ test('a worktree that cannot be read is named, and the rest of the record is goo
 test('backup copies uncommitted files, leaves secrets unread, and sends only what changed after that', () => {
   const { at, repo, nexus, write, tool, git } = setUp('backup')
   write('src/a.ts', 'edited\n'); write('src/new file.ts', 'new\n'); write('.env', 'K=1\n'); write('note.md', `see ${FAKE_TOKEN}\n`); write('node_modules/x.js', 'x\n')
-  write('.runtime/copy/a.ts', 'one\n'); write('data.zip', 'PK\n'); write('wide.txt', Buffer.from(`\ufeffsee ${FAKE_TOKEN}`, 'utf16le'))
+  write('copy/a.ts', 'one\n'); write('data.zip', 'PK\n'); write('wide.txt', Buffer.from(`\ufeffsee ${FAKE_TOKEN}`, 'utf16le'))
   appendFileSync(join(repo, '.git/info/exclude'), 'private.txt\n'); write('private.txt', 'x\n')
   chmodSync(join(repo, '.env'), 0o000) // opening it would fail loudly
   assert.ok(!existsSync(join(nexus, 'mira-rescue')))
@@ -348,7 +349,7 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   const manifest = JSON.parse(readFileSync(join(nexus, 'mira-rescue', `${tars()[0]}.json`), 'utf8'))
   assert.equal(manifest.head, git('rev-parse', 'HEAD'))
   // Bug: 50,000 unchanged copies of the repository's own files were on their way to Nexus.
-  assert.equal(manifest.files['.runtime/copy/a.ts'].blob, git('rev-parse', 'HEAD:src/a.ts'))
+  assert.equal(manifest.files['copy/a.ts'].blob, git('rev-parse', 'HEAD:src/a.ts'))
   // Bug: another user of Nexus could read it.
   assert.equal(execFileSync('find', [join(nexus, 'mira-rescue'), '(', '-perm', '-040', '-o', '-perm', '-004', '-o', '-perm', '-010', '-o', '-perm', '-001', ')'], { encoding: 'utf8' }), '')
 
@@ -553,4 +554,40 @@ test('a backup of the commits alone sends no file, and leaves the record as it w
   const stopped = tool('--backup')
   assert.deepEqual([stopped.status, stopped.record], [1, last])
   assert.match(stopped.stderr, /everything is left to do\. The backup stopped while it was still looking, because a release holds this Mac/)
+})
+
+// Bug: private notes in the main checkout, and worktrees nobody may look into, were opened to be searched
+// and would have gone to Nexus (the coordinator, 24 December 2026). A file nobody may read shows an attempt.
+test('a place that may not be opened is counted and nothing else', () => {
+  const { at, nexus, git, write, tool } = setUp('closed')
+  const shut = join(at, 'shut'), like = join(at, 'shut-not')
+  for (const w of [shut, like]) git('worktree', 'add', '-q', '--detach', w)
+  write('.runtime/notes/private.md', `see ${FAKE_TOKEN}\n`); write('.runtime/.env', 'K=1\n'); write('src/open.ts', 'x\n')
+  write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like)
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts')]
+  for (const f of closed) chmodSync(f, 0o000)
+  const sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz')) : [])
+
+  // Without the list, or with a path in it that is not there, nobody knows what is closed.
+  const list = join(at, 'local-rescue-skip.txt')
+  rmSync(list)
+  assert.match(tool('--backup', '--files').stderr, /no files were saved, because the list of places/)
+  for (const wrong of [`${shut}-typo`, 'shut']) {
+    writeFileSync(list, `${wrong}\n`)
+    assert.match(tool('--backup', '--files').stderr, /no files were saved, because the list of places/, wrong)
+  }
+  assert.deepEqual(sent(), [])
+
+  writeFileSync(list, `# closed\n${shut}\n`)
+  const r = tool('--backup', '--files'), row = (path) => r.record.rows.find((x) => x.path === path)
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
+  assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
+  for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
+  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).includes('private.md'))
+  assert.equal(row(shut).copiedAt, null)
+  assert.ok(row(like).copiedAt && row(join(at, 'repo')).copiedAt)
+  const inside = sent().flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n'))
+  assert.deepEqual(inside.sort(), ['new.ts', 'src/open.ts'])
+  for (const f of closed) chmodSync(f, 0o600)
 })

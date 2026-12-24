@@ -42,11 +42,14 @@
 // Files that git ignores are listed and not copied; build output and caches are only counted. Files
 // named like secrets are listed and never opened. A file that holds something shaped like a key or
 // token, or a binary nobody can search, is left out too, and only its name is ever shown.
+// Some places are never opened, not even to search, and shown by count and size alone: .runtime in the
+// main checkout, which holds private notes, and each path in local-rescue-skip.txt beside the record, one
+// on a line. That list is private like the record. Without it no file is sent.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { getPriority, loadavg, setPriority, tmpdir } from 'node:os'
-import { dirname, extname, join, relative } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ledgerFolder, mainCheckout, option, readRecord, run, SSH, writeWhole } from './lib/lost-work.mjs'
 import { issueOf } from './unshipped-report.mjs'
@@ -357,22 +360,41 @@ async function otherRefs(main) {
 }
 
 /**
- * The uncommitted files of one worktree, sorted into what the backup keeps and what it leaves out. A list
- * opens none of them, so it takes from `leftOut` what the last backup held back after a look inside.
+ * The places whose files are never opened: see the top of this file. Throws when the private list is
+ * missing or names a path that is not there, because a typing error must not open what it was meant to close.
  */
-async function readFiles(path, worktrees, leftOut = {}) {
+function placesToSkip(main, record) {
+  const list = readFileSync(join(dirname(record), 'local-rescue-skip.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  for (const path of list) if (!isAbsolute(path)) throw new Error(`${path} in local-rescue-skip.txt is not a whole path`)
+  return [join(main, '.runtime'), ...list.map((path) => realpathSync(path))]
+}
+const placeOf = (path, places) => places.find((p) => path === p || path.startsWith(`${p}/`))
+
+/**
+ * The uncommitted files of one worktree, sorted into what the backup keeps and what it leaves out. A list
+ * opens none of them, so it takes from `leftOut` what the last backup held back after a look inside. What
+ * lies in one of `places` is only counted.
+ */
+async function readFiles(path, worktrees, places, leftOut = {}) {
   const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
   // What git ignores is not copied, only named. A folder that is ignored whole is one name.
-  const files = [], skipped = { ignored: status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p)), secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: status.ignored.filter(isJunk).length }
+  const files = [], skipped = { ignored: status.ignored.filter((p) => !placeOf(join(path, p), places) && !isJunk(p)), places: {}, secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: status.ignored.filter(isJunk).length }
   let newest = 0
   for (const [list, known] of [[status.changed, true], [status.untracked, false]]) {
     for (const name of list) {
+      let s
+      try { s = lstatSync(join(path, name)) } catch { continue } // gone since git looked
+      const place = placeOf(join(path, name), places)
+      if (place) {
+        const count = skipped.places[place] ??= { files: 0, bytes: 0 }
+        count.files++
+        count.bytes += s.size
+        continue
+      }
       if (name.endsWith('/')) { // a repository inside this one; a worktree of ours has a row of its own
         if (!worktrees.has(join(path, name))) skipped.otherRepositories.push(name)
         continue
       }
-      let s
-      try { s = lstatSync(join(path, name)) } catch { continue } // gone since git looked
       const file = { path: name, size: s.size, mtime: Math.floor(s.mtimeMs), known, link: s.isSymbolicLink() }
       const before = leftOut[name], kind = before?.size === file.size && before.mtime === file.mtime ? before.why : sortFile(file)
       if (kind === 'keep') files.push(file)
@@ -385,7 +407,7 @@ async function readFiles(path, worktrees, leftOut = {}) {
 }
 
 /** Everything the listing knows, from git alone. */
-async function survey(main, only, index, save) {
+async function survey(main, only, index, save, closed) {
   const listed = parseWorktrees(await git(main, ['worktree', 'list', '--porcelain'])).filter((w) => existsSync(w.path))
   const worktrees = listed.filter((w) => existsSync(join(w.path, '.git')))
   const notWorktrees = listed.filter((w) => !worktrees.includes(w)).map((w) => w.path) // a folder whose .git is gone: nothing to compare it with
@@ -423,7 +445,7 @@ async function survey(main, only, index, save) {
     if (why) throw new Stopped(why)
     const startedAt = Date.now() // before the files are read, so an edit made meanwhile counts as newer than the copy
     try {
-      const own = await readFiles(w.path, paths, BACKUP ? {} : index.leftOut[w.path]) // a backup looks inside again
+      const own = await readFiles(w.path, paths, closed, BACKUP ? {} : index.leftOut[w.path]) // a backup looks inside again
       read.set(w.path, { startedAt, ...own })
       index.readAt[w.path] = startedAt
       held[own.changed.length || own.untracked.length || own.deleted.length ? 'add' : 'delete'](w.path)
@@ -618,8 +640,12 @@ async function saveCommits({ rows, origin }, main, index, save, archives, told) 
  * searched and put into a scratch folder, from which the tar is made. So nothing goes out that was
  * written after the search.
  */
-async function saveFiles({ rows, lasting }, main, index, save, archives, told) {
-  const todo = rows.filter((r) => r.path && r.own && (r.own.files.length || r.own.deleted.length))
+async function saveFiles({ rows, lasting, places }, main, index, save, archives, told) {
+  if (!places) return told.problems.push('no files were saved, because the list of places that may not be opened could not be read, or names one that is not there: local-rescue-skip.txt')
+  const closed = {}
+  for (const [place, n] of rows.flatMap((r) => Object.entries(r.skipped?.places ?? {}))) closed[place] = { files: (closed[place]?.files ?? 0) + n.files, bytes: (closed[place]?.bytes ?? 0) + n.bytes }
+  for (const [place, n] of Object.entries(closed)) told.leftOut.push(`${n.files} files, ${Math.ceil(n.bytes / MB)} MB, in ${place}: skipped by rule and never opened`)
+  const todo = rows.filter((r) => r.path && !placeOf(r.path, places) && r.own && (r.own.files.length || r.own.deleted.length))
   if (!todo.length) return
   const blobs = lasting.length ? await git(main, ['rev-list', '--objects', '--filter=object:type=blob', '--no-object-names', '--stdin'], { input: lasting.map((t) => `${t}\n`).join('') }) : ''
   const published = new Set(blobs.split('\n').filter(Boolean)), there = new Set(published)
@@ -703,8 +729,9 @@ async function main() {
   // Before it reads anything: the look itself is work for this Mac too.
   const stop = BACKUP ? await mustStop() : null
   if (stop) { console.error(`NOT SAVED  everything is left to do. The backup did not start, because ${stop}`); process.exitCode = 1; return }
-  let found
-  try { found = await survey(main, only, index, save) } catch (e) {
+  let found, places = null
+  try { places = placesToSkip(main, file) } catch { /* saveFiles() says so; a list opens no file */ }
+  try { found = await survey(main, only, index, save, places ?? [join(main, '.runtime')]) } catch (e) {
     if (e instanceof Stopped) { console.error(`NOT SAVED  everything is left to do. The backup stopped while it was still looking, because ${e.message}`); process.exitCode = 1; return }
     // Say so and keep what is known: no record at all reads as nothing to rescue.
     if (!flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', goodAt: null, rows: [], ...previous, at, ok: false, problem: e.message })
@@ -714,7 +741,7 @@ async function main() {
   }
   const { rows, problems, notWorktrees, unreadable, total, read, unseen } = found, told = { problems, leftOut: [] }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
-  if (BACKUP) await backup(found, main, index, save, told)
+  if (BACKUP) await backup({ ...found, places }, main, index, save, told)
   save()
 
   const sum = (f) => rows.reduce((n, r) => n + f(r), 0)
@@ -724,6 +751,7 @@ async function main() {
       if (r.unpushed) console.log(`  ${r.unpushed} commits on no remote, ${r.push}${r.heldBecause ? `: ${r.heldBecause}` : ''}${r.pushCommand ? `\n  ${r.pushCommand}` : ''}`)
       if (r.unpushed) console.log(`  ${r.bundleHeld ? `never saved elsewhere: ${r.bundleHeld}` : r.bundledAt ? `commits saved ${r.bundledAt}` : 'commits not saved'}`)
       if (r.files || r.untracked) console.log(`  ${r.files} changed files, ${r.untracked} new, last edit ${r.newestEdit ?? 'unknown'}, ${r.copiedAt ? `copied ${r.copiedAt}` : 'not copied'}`)
+      for (const [place, n] of Object.entries(r.skipped?.places ?? {})) console.log(`  never opened and not copied: ${n.files} files, ${Math.ceil(n.bytes / MB)} MB, in ${place}`)
       if (r.skipped?.secretLike.length) console.log(`  looks like a secret, not copied: ${r.skipped.secretLike.join(', ')}`)
       if (r.skipped?.sealed.length) console.log(`  cannot be searched for secrets, not copied: ${r.skipped.sealed.join(', ')}`)
       if (r.skipped?.tooLarge.length) console.log(`  over 50 MB, not copied: ${r.skipped.tooLarge.join(', ')}`)
