@@ -1,0 +1,113 @@
+/**
+ * World arch (#993): the far view's data. What must stay true: every destination gives a finite
+ * picture (a NaN height or colour is a black or torn opening), the sliced generator makes the same
+ * world as the single call (a phone with no worker must see the same place), the far ground is the
+ * destination's own ground, and a phone never gets a tier that redraws every frame.
+ */
+import { describe, expect, it } from 'vitest'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { presetCell } from '../../src/core/quality'
+import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
+import { FAR_MESH_SIDE, buildFarMesh, buildFarOpening, farOpeningTop } from '../../src/world/arch/farMesh'
+import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
+import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
+
+const DESTINATIONS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
+
+describe('world arch far world', () => {
+  it('gives every destination a finite ground, sky and sun', () => {
+    const times: string[] = []
+    for (const recipe of DESTINATIONS) {
+      const t = performance.now()
+      const w = buildFarWorld({ recipe, seed: 7 })
+      times.push(`${recipe} ${(performance.now() - t).toFixed(0)} ms`)
+      expect(w.recipe).toBe(recipe)
+      expect(w.resolution).toBe(FAR_WORLD_CELLS)
+      expect(allFinite(w.heights)).toBe(true)
+      expect(w.colors.length).toBe(w.resolution * w.resolution * 4)
+      expect(w.sky.dome.length).toBe(FAR_SKY_AZ * FAR_SKY_EL * 3)
+      expect(allFinite(w.sky.dome)).toBe(true)
+      expect(allFinite([...w.sky.sun, ...w.sky.sunlight, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, w.sky.day, w.air.density, w.liquid.level, w.lowest, w.highest])).toBe(true)
+      expect(Math.hypot(...w.sky.sun)).toBeCloseTo(1, 3)
+      // The ground is not one flat colour: a world drawn as a grey slab is not a place.
+      const seen = new Set<number>()
+      for (let i = 0; i < w.colors.length; i += 4 * 97) seen.add((w.colors[i] << 16) | (w.colors[i + 1] << 8) | w.colors[i + 2])
+      expect(seen.size).toBeGreaterThan(8)
+      const mesh = buildFarMesh(w, 120, -340)
+      expect(mesh.positions.length).toBe(FAR_MESH_SIDE * FAR_MESH_SIDE * 3)
+      expect(allFinite(mesh.positions) && allFinite(mesh.normals)).toBe(true)
+    }
+    // For the report, not asserted: one generation per destination on this machine.
+    console.log('far world generation: ' + times.join(', '))
+  })
+
+  it('is the destination\'s own ground: the same heights the world is built from', () => {
+    const dest = { recipe: 'alpine', seed: 4 }
+    const w = buildFarWorld(dest)
+    const real = generateTerrain(dest.seed, settingsForRecipe(planetById(dest.recipe)!), { resolution: FAR_WORLD_CELLS })
+    expect(w.size).toBe(real.size)
+    let worst = 0
+    for (let i = 0; i < real.heights.length; i++) worst = Math.max(worst, Math.abs(real.heights[i] - w.heights[i]))
+    expect(worst).toBe(0)
+    // And the mesh stands on it: the vertex nearest the centre is the copy's own sample there.
+    const mesh = buildFarMesh(w, 200, 96)
+    const mid = (FAR_MESH_SIDE * FAR_MESH_SIDE - 1) / 2
+    const x = 200 + mesh.positions[mid * 3], z = 96 + mesh.positions[mid * 3 + 2]
+    expect(mesh.positions[mid * 3 + 1]).toBeCloseTo(farHeightAt(w, x, z), 3)
+  })
+
+  it('makes the same world in slices as in one call', () => {
+    const dest = { recipe: 'archipelago', seed: 11 }
+    const whole = buildFarWorld(dest)
+    const steps = farWorldSteps(dest)
+    let count = 0, r = steps.next()
+    while (!r.done) { count++; r = steps.next() }
+    expect(count).toBeGreaterThan(4)
+    expect(Array.from(r.value.heights)).toEqual(Array.from(whole.heights))
+    expect(Array.from(r.value.colors)).toEqual(Array.from(whole.colors))
+    expect(Array.from(r.value.depth)).toEqual(Array.from(whole.depth))
+  })
+
+  it('knows each world\'s sea: lava, ice, water or none, and a black sky where there is no air', () => {
+    expect(buildFarWorld({ recipe: 'volcanic', seed: 3 }).liquid.kind).toBe('lava')
+    expect(buildFarWorld({ recipe: 'ice', seed: 3 }).liquid.kind).toBe('ice')
+    expect(buildFarWorld({ recipe: 'archipelago', seed: 3 }).liquid.kind).toBe('water')
+    const moon = buildFarWorld({ recipe: 'moon', seed: 3 })
+    expect(moon.liquid.kind).toBe('none')
+    expect(moon.sky.day).toBe(0)
+    expect(Math.max(...moon.sky.dome)).toBe(0)
+    // The sky alone, which the opening shows before the ground arrives, needs no terrain and is the same sky.
+    const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))
+    expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
+  })
+
+  it('falls back to a known world for a recipe it does not know, instead of an empty opening', () => {
+    const w = buildFarWorld({ recipe: 'no-such-world', seed: 1 })
+    expect(allFinite(w.heights)).toBe(true)
+  })
+})
+
+describe('world arch opening and tiers', () => {
+  it('keeps the opening inside its box, so the far view never shows outside the frame', () => {
+    const o = buildFarOpening()
+    for (let i = 0; i < o.positions.length; i += 3) {
+      expect(Math.abs(o.positions[i])).toBeLessThanOrEqual(ARCH_OPENING_WIDTH / 2 + 1e-6)
+      expect(Math.abs(o.positions[i + 1])).toBeLessThanOrEqual(ARCH_OPENING_HEIGHT / 2 + 1e-6)
+      expect(o.positions[i + 2]).toBe(0)
+    }
+    expect(farOpeningTop(0)).toBeCloseTo(ARCH_OPENING_HEIGHT / 2, 6)
+    expect(Math.max(...o.indices)).toBeLessThan(o.positions.length / 3)
+  })
+
+  it('paints once on every phone level: a phone never redraws another world each frame', () => {
+    for (let level = 0; level <= 5; level++) {
+      const cell = presetCell(archFarView.def.id, level as 0, 'mobile')
+      expect(farViewTier(Number(cell))).toBe(FAR_VIEW_PAINTED)
+    }
+    // Desktop levels each name a tier the far view knows.
+    for (let level = 0; level <= 5; level++) expect([0, 1, 2]).toContain(Number(presetCell(archFarView.def.id, level as 0, 'desktop')))
+  })
+})

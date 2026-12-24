@@ -1,0 +1,105 @@
+/**
+ * World arch (#993): frames of the far view from its bench page, at desktop and phone size.
+ *
+ *   node tools/dev/world-arch/farview-capture.mjs <out-dir> [--only name1,name2]
+ *
+ * Starts the dev server, records its process id, takes the frames, and stops that process.
+ * Writes <out-dir>/<name>-<size>.png and <out-dir>/results.json (timings, counters and page errors
+ * for each frame). Every wait has a limit.
+ */
+import { chromium } from 'playwright-core'
+import { spawn } from 'node:child_process'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+
+const out = path.resolve(process.argv[2] ?? 'farview-frames')
+const onlyAt = process.argv.indexOf('--only')
+const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
+const port = 5600 + Math.floor(Math.random() * 300)
+await mkdir(out, { recursive: true })
+
+const A = 'near=alpine&nearSeed=4', D = 'near=desert&nearSeed=7'
+const SHOTS = [
+  // The two pairs asked for, painted and live.
+  { name: 'alpine-into-desert-painted', query: `${A}&far=desert&farSeed=7&tier=0` },
+  { name: 'alpine-into-desert-live', query: `${A}&far=desert&farSeed=7&tier=2` },
+  { name: 'desert-into-tropic-painted', query: `${D}&far=archipelago&farSeed=3&tier=0` },
+  { name: 'desert-into-tropic-live', query: `${D}&far=archipelago&farSeed=3&tier=2` },
+  { name: 'alpine-into-moon-painted', query: `${A}&far=moon&farSeed=5&tier=0` },
+  { name: 'alpine-into-moon-live', query: `${A}&far=moon&farSeed=5&tier=2` },
+  // Desktop only from here: the other tier, the other worlds, and the states in between.
+  { name: 'alpine-into-desert-lowrate', query: `${A}&far=desert&farSeed=7&tier=1`, desktop: true },
+  { name: 'alpine-into-fire-live', query: `${A}&far=volcanic&farSeed=2&tier=2`, desktop: true },
+  { name: 'alpine-into-glacial-live', query: `${A}&far=ice&farSeed=2&tier=2`, desktop: true },
+  { name: 'alpine-into-mire-live', query: `${A}&far=swamp&farSeed=2&tier=2`, desktop: true },
+  { name: 'desert-into-alpine-live', query: `${D}&far=alpine&farSeed=4&tier=2`, desktop: true },
+  { name: 'close-live', query: `${A}&far=desert&farSeed=7&tier=2&dist=11&side=2`, desktop: true },
+  { name: 'close-painted', query: `${A}&far=desert&farSeed=7&tier=0&dist=11&side=2`, desktop: true },
+  { name: 'oblique-live', query: `${A}&far=desert&farSeed=7&tier=2&dist=24&side=17`, desktop: true },
+  { name: 'oblique-painted', query: `${A}&far=desert&farSeed=7&tier=0&dist=24&side=17`, desktop: true },
+  { name: 'before-ground-live', query: `${A}&far=desert&farSeed=7&tier=2&hold=1`, desktop: true, hold: true },
+  { name: 'before-ground-painted', query: `${A}&far=desert&farSeed=7&tier=0&hold=1`, desktop: true, hold: true },
+  { name: 'fill-half-live', query: `${A}&far=desert&farSeed=7&tier=2&dist=9&side=0&fill=0.5`, desktop: true },
+  { name: 'fill-full-live', query: `${A}&far=desert&farSeed=7&tier=2&dist=9&side=0&fill=1`, desktop: true },
+  { name: 'fill-full-painted', query: `${A}&far=desert&farSeed=7&tier=0&dist=9&side=0&fill=1`, desktop: true },
+  { name: 'after-change-live', query: `${A}&far=desert&farSeed=7&tier=2&change=archipelago:3`, desktop: true },
+  { name: 'sliced-live', query: `${A}&far=desert&farSeed=7&tier=2&noworker=1`, desktop: true },
+].filter(s => !only || only.includes(s.name))
+const SIZES = [{ label: 'desktop', width: 1280, height: 800 }, { label: 'phone', width: 390, height: 844 }]
+
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
+const serverPid = server.pid
+let serverLog = ''
+server.stdout.on('data', d => { serverLog += d })
+server.stderr.on('data', d => { serverLog += d })
+const results = { port, serverPid, frames: [], failures: [] }
+let browser
+try {
+  const base = `http://127.0.0.1:${port}/src/world/arch/farViewHarness.html`
+  const deadline = Date.now() + 60000
+  for (;;) {
+    try { if ((await fetch(base)).ok) break } catch { /* not up yet */ }
+    if (Date.now() > deadline) throw new Error('dev server did not start in 60 s:\n' + serverLog)
+    await new Promise(r => setTimeout(r, 400))
+  }
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
+  for (const size of SIZES) {
+    const phone = size.label === 'phone'
+    const ctx = await browser.newContext(phone ? { viewport: size, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: size })
+    for (const shot of SHOTS) {
+      if (phone && shot.desktop) continue
+      const page = await ctx.newPage()
+      const errors = []
+      page.on('pageerror', e => errors.push(e.message))
+      page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`) })
+      const file = path.join(out, `${shot.name}-${size.label}.png`)
+      const row = { name: shot.name, size: size.label, file, ok: false }
+      try {
+        await page.goto(`${base}?${shot.query}`, { timeout: 60000 })
+        if (shot.hold) { await page.waitForFunction(() => window.farViewBench?.stats?.paints + window.farViewBench?.stats?.renders > 0, null, { timeout: 60000 }); await page.waitForTimeout(2500) }
+        else await page.waitForFunction(() => window.farViewBench?.settled === true, null, { timeout: 90000 })
+        await page.screenshot({ path: file })
+        Object.assign(row, await page.evaluate(() => window.farViewBench), { ok: true })
+      } catch (e) {
+        row.error = String(e)
+        try { Object.assign(row, { bench: await page.evaluate(() => window.farViewBench) }) } catch { /* page gone */ }
+        try { await page.screenshot({ path: file.replace('.png', '-FAILED.png') }) } catch { /* nothing to show */ }
+        results.failures.push(`${shot.name} ${size.label}: ${row.error}`)
+      }
+      row.pageErrors = errors.slice(0, 20)
+      results.frames.push(row)
+      console.log(`${row.ok ? 'FRAME' : 'FAILED'} ${shot.name} ${size.label}${errors.length ? ` (${errors.length} page messages)` : ''}`)
+      await page.close()
+    }
+    await ctx.close()
+  }
+} catch (e) {
+  results.failures.push(String(e))
+  console.log('FAILED capture: ' + e)
+} finally {
+  await browser?.close().catch(() => {})
+  // Stop the one process this script started, by its recorded id.
+  if (serverPid) try { process.kill(serverPid) } catch { /* already gone */ }
+  await writeFile(path.join(out, 'results.json'), JSON.stringify(results, null, 2))
+}
+process.exit(results.failures.length ? 1 : 0)
