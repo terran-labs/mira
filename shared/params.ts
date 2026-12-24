@@ -137,6 +137,17 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
+// Mars rock comparisons during covered entry (#830). Zero keeps the shipped
+// shape until selection. The three alternatives are client previews only.
+export const marsSlabVariant = defineParam({
+  id: 'terrain.marsSlabVariant', label: 'Mars basalt slab', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3], hidden: true,
+})
+export const marsVentifactVariant = defineParam({
+  id: 'terrain.marsVentifactVariant', label: 'Mars ventifact', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3], hidden: true,
+})
+
 export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,

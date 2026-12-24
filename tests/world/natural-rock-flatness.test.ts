@@ -23,6 +23,7 @@ import { rockFlatness, type Flatness } from '../lib/rockFlatness'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { bankStoneGeometry } from '../../src/world/terrain/LavaBankRocks'
 import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { buildPebbleGeometry } from '../../src/world/terrain/marsPebbleShapes'
 import { REEF_KIND, buildReefShape } from '../../src/world/terrain/reefShapes'
 
@@ -32,8 +33,8 @@ const LIMIT: Record<Level, number> = { near: 0.03, mid: 0.05, far: 0.08 }
 
 /** Rocks allowed past the limit, each with who decides and since when. Remove a line once it is settled. */
 const EXCEPTIONS: Record<string, string> = {
-  'mars slab': '23 December 2026, #830: the owner decides from frames whether cleaved basalt may keep flat faces',
-  'mars ventifact': '23 December 2026, #830: the owner decides from frames whether wind-cut rock may keep flat faces',
+  'original mars slab': '23 December 2026, #830: comparison only until the owner selects a replacement',
+  'original mars ventifact': '23 December 2026, #830: comparison only until the owner selects a replacement',
   'mars wedge and plate pebbles': '23 December 2026, #830: the same question, on stones 8 to 35 cm across',
 }
 
@@ -67,8 +68,14 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
   }
   for (const [detail, level] of [[3, 'near'], [1, 'far']] as const) {
     yield { rock: 'lava bank stone', what: level, level, flat: measured(bankStoneGeometry(detail)) }
-    yield { rock: 'mars slab', what: level, level, flat: measured(buildMarsRockGeometry(0, detail)) }
-    yield { rock: 'mars ventifact', what: level, level, flat: measured(buildMarsRockGeometry(1, detail)) }
+    for (const kind of [0, 1] as const) {
+      const rock = kind === 0 ? 'mars slab' : 'mars ventifact'
+      yield { rock: 'original ' + rock, what: level, level, flat: measured(buildMarsRockGeometry(kind, detail)) }
+      for (const look of [1, 2, 3] as const) {
+        const what = 'ABC'[look - 1] + ' ' + level
+        yield { rock, what, level, flat: measured(buildWindRock(kind, detail, look)) }
+      }
+    }
   }
   // A pebble blends four shapes, up to the whole of one; each is measured whole. The limits are
   // those of a granite cobble with as many triangles (80 and 20).

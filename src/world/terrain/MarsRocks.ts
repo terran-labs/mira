@@ -2,8 +2,8 @@
  * Sharp fractured dark basaltic float rocks and crater boulder fields on Mars (issue 486).
  *
  * 100% procedural instanced geometry and TSL material:
- *  - Two angular rock archetypes (fractured blocky basalt slab + wind-faceted ventifact ridge),
- *    sculpted with deterministic planar fracture cuts so edges catch low Martian sunlight cleanly.
+ *  - Two instanced rock kinds, a fractured basalt slab and a wind-cut ventifact.
+ *    Shape comparisons use the same slots, material and draw distances.
  *  - Discrete fine/coarse spatial LOD blocks (`64 m` cells, `60 m` fine / `260 m` far cutoff),
  *    `freezeMatrix`, `markStaticCurveTree`, `applyCurve`, `skipInNormalsPrePass`, zero bitmaps,
  *    zero `DynamicDrawUsage`, and covered `precompileMeshes()` for zero late shader builds.
@@ -25,7 +25,7 @@ import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { params } from '../../../shared/params'
+import { marsSlabVariant, marsVentifactVariant, params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
@@ -34,6 +34,7 @@ import {
   MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS,
 } from './marsRegolith'
 import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
+import { buildWindRock } from './marsRockShapes'
 import type { HeightSampler } from './sampler'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from './caves/cavernLayout'
@@ -84,6 +85,13 @@ fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32, strata : f32) -> vec4<
 }
 `)
 
+/** Read the selected pair once when the instanced geometry is built. */
+export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
+  const look = variant === 0 ? marsSlabVariant.value : marsVentifactVariant.value
+  if (look === 1 || look === 2 || look === 3) return buildWindRock(variant, detail, look)
+  return buildOriginalRock(variant, detail)
+}
+
 interface FracturePlane {
   nx: number
   ny: number
@@ -133,7 +141,7 @@ const VENTIFACT_PLANES = makePlanes([
  * ventifact ridges without low-poly triangle facets, and a buried base skirt (`-0.55`) prevents
  * any underside gap on talus slopes.
  */
-export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
+function buildOriginalRock(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
   raw.deleteAttribute('uv')
   const g = mergeVertices(raw, 1e-4)
