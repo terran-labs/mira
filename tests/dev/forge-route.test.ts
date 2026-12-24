@@ -24,6 +24,15 @@ it('opens every link to the former NPCs and Creatures pages on the one NPCs page
   })
 })
 
+it('opens the NPCs page on somebody worth meeting', () => {
+  // The page starts with the first of its list.
+  const npcs = exhibits.filter(exhibit => exhibit.category === 'NPCs').map(exhibit => exhibit.id), place = (id: string) => npcs.indexOf(id)
+  expect(npcs[0]).toBe('goat-billy')
+  const met = ['goat-kid', 'deer-buck', 'yeti', 'polar-bear', 'rey', 'penguin'].map(place)
+  expect(met).toEqual([...met].sort((a, b) => a - b))
+  expect(met.every(at => at >= 0)).toBe(true)
+})
+
 it('opens each real section and defaults unknown routes to In This Build', () => {
   for (const section of sections) expect(sectionFromQuery(forgeRoute(new URLSearchParams({ forge: section })))).toBe(section)
   for (const forge of ['1', 'showcase', 'unknown', '']) expect(route('forge=' + forge)).toEqual({ section: 'in this build' })

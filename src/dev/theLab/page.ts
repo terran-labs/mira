@@ -25,7 +25,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       RECIPE_IDS.findIndex((name) => name === query.get('biome')),
     ),
   )
-  lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item')
+  // An animal is worth seeing up close, so that page opens on one and not on ten small ones.
+  lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item') && category !== 'NPCs'
   let request = 0
 
   function showParameters(ids: string[]) {
