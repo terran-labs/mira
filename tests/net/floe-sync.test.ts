@@ -16,7 +16,7 @@ import {
 } from '../../shared/protocol'
 import { FLOE_FOLLOW_FOR, FloeSync } from '../../src/net/floeSync'
 import { MAX_FLOES, type FloePlan } from '../../src/world/terrain/floes/plan'
-import { FLOE_STATE, MAX_HEAVE, MAX_SLOPE, addFloeLoad, floeAtRest, floeSprings, newFloeLoad, clearFloeLoad, stepFloe } from '../../src/world/terrain/floes/tilt'
+import { FLOE_STATE, MAX_HEAVE, MAX_SLOPE, addFloeLoad, floeAtRest, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, stepFloe } from '../../src/world/terrain/floes/tilt'
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
@@ -183,7 +183,7 @@ describe('the clients', () => {
       step(everyone: { at: { x: number; z: number } | null }[]): void {
         if (!sync.mine(0)) { sync.follow(0, state, 0); moving = true; return }
         clearFloeLoad(load)
-        for (const c of everyone) if (c.at) addFloeLoad(load, plan, state, 0, pose, c.at.x, 0.5 + state[0] + state[1] * c.at.x + state[2] * c.at.z, c.at.z, 60 * 9.81, 0.4)
+        for (const c of everyone) if (c.at) addFloeLoad(load, plan, state, 0, pose, c.at.x, floeTopAt(plan, state, 0, pose, c.at.x, c.at.z), c.at.z, 60 * 9.81, 0.4)
         const loaded = load.force > 0
         if (!loaded && floeAtRest(state, 0)) { if (moving) { moving = false; state.fill(0); sync.stepped(0, false, true, state, 0) } return }
         stepFloe(state, springs, 0, DT, loaded ? load : null)

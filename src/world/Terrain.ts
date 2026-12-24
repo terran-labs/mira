@@ -214,6 +214,11 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * A multiplier on tyre grip at a contact, on top of its surface kind's (surfaceGrip.ts): 1
+   * nearly everywhere, less on a tipped ice floe (#1019). Absent means 1.
+   */
+  gripScaleAt?(x: number, y: number, z: number): number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**

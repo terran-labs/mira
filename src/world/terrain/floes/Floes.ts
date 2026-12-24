@@ -22,7 +22,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { attribute, color, float, mix, smoothstep } from 'three/tsl'
-import { seaFloeMid, seaFloeNear } from '../../../../shared/seaFloeParams'
+import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom } from '../../../../shared/seaFloeParams'
 import { wrapCoord } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
@@ -33,14 +33,16 @@ import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
 import { FLOE_FREEBOARD, MAX_FLOES, emptyFloePlan, floePoseAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
-  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, stepFloe,
+  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, overFloe, stepFloe,
   type FloeLoad, type FloeSprings, type FloeTuning,
 } from './tilt'
 
 /** Floes with a body at once. A body is only needed where a vehicle this client simulates can touch it. */
 export const FLOE_BODIES = 12
 /** A floe gets a body when a simulated vehicle is within this of its rim, metres, and keeps it a little further. */
-const BODY_NEAR = 220, BODY_KEEP = 280
+const BODY_NEAR = 70, BODY_KEEP = 110
+/** A contact this near a floe's top, metres, is on the floe. */
+const ON_TOP = 1.2
 /** A wheel's bottom or a hull's underside within this of the top is standing on it, metres. */
 const CONTACT_REACH = 0.4
 /** A cushion presses from its skirt height; a downwash from further, fading with height. */
@@ -263,12 +265,22 @@ export class Floes {
     for (const s of this.slots) if (s.floe >= 0 && this.nearestRider(s.floe, next) > BODY_KEEP) this.release(s)
     for (let i = 0; i < plan.count; i++) {
       if (this.slotOf(i)) continue
-      if (this.nearestRider(i, next) > BODY_NEAR) continue
+      const near = this.nearestRider(i, next)
+      if (near > BODY_NEAR) continue
       let slot = this.slots.find(s => s.floe < 0)
-      if (!slot) {
-        if (this.slots.length >= FLOE_BODIES) continue
+      if (!slot && this.slots.length < FLOE_BODIES) {
         slot = { body: world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), colliders: [], floe: -1 }
         this.slots.push(slot)
+      }
+      if (!slot) {
+        // Every body is in use: the floe farthest from any vehicle gives its body up to a nearer one.
+        // (The first browser run had a basin's first twelve floes hold every body, and a buggy set
+        // on the thirteenth fell through it.)
+        let far = near, loser: Slot | undefined
+        for (const s of this.slots) { const d = this.nearestRider(s.floe, next); if (d > far) { far = d; loser = s } }
+        if (!loser) continue
+        this.release(loser)
+        slot = loser
       }
       const hulls = floeHullPoints(plan.shape[i], plan.radius[i])
       const slab = RAPIER.ColliderDesc.convexHull(hulls.slab), keel = RAPIER.ColliderDesc.convexHull(hulls.keel)
@@ -301,7 +313,7 @@ export class Floes {
   private poseOf(i: number, t: number, at: { x: number; y: number; z: number }, q: { x: number; y: number; z: number; w: number }): void {
     floePoseAt(this.plan, i, t, _pose)
     at.x = _pose.x; at.z = _pose.z
-    at.y = this.plan.sea + FLOE_FREEBOARD + this.state[i * FLOE_STATE]
+    at.y = floeMiddleY(this.plan, this.state, i)
     floeRotation(this.state, i, _pose.yaw, q)
   }
 
@@ -313,6 +325,36 @@ export class Floes {
     s.floe = -1
     // Park the empty body far below, so a stale kinematic target can never sweep through play.
     s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)
+  }
+
+  /**
+   * True when (x, y, z) is on a floe's top: a wheel standing there is on ice, whatever the bed far
+   * below it is made of (ProceduralTerrain.groundAt, which sets a tyre's grip, marks and sound).
+   */
+  under(x: number, y: number, z: number): boolean { return this.gripOn(x, y, z) > 0 }
+
+  /**
+   * Tyre grip at (x, y, z) as a share of the grip on level ice: 0 when the point is not on a
+   * floe's top, 1 on a level floe, falling to `sea.floes.slick` as the floe tips.
+   */
+  gripOn(x: number, y: number, z: number): number {
+    const plan = this.plan
+    if (plan.count === 0 || y < plan.sea - 12 || y > plan.sea + 24) return 0
+    let t = Number.NaN
+    for (let i = 0; i < plan.count; i++) {
+      const reach = plan.radius[i] + plan.amp[i]
+      const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
+      if (hx * hx + hz * hz > reach * reach) continue
+      if (t !== t) t = this.hooks.roomTime()
+      floePoseAt(plan, i, t, _pose)
+      if (!overFloe(plan, i, _pose, x, z) || Math.abs(y - floeTopAt(plan, this.state, i, _pose, x, z)) > ON_TOP) continue
+      const k = i * FLOE_STATE
+      const lean = Math.atan(Math.hypot(this.state[k + 1], this.state[k + 2])) * 180 / Math.PI
+      const from = seaFloeSlickFrom.value, full = Math.max(from + 0.1, seaFloeSlickAt.value)
+      const u = Math.min(1, Math.max(0, (lean - from) / (full - from))), ease = u * u * (3 - 2 * u)
+      return 1 + (Math.min(1, Math.max(0.02, seaFloeSlick.value)) - 1) * ease
+    }
+    return 0
   }
 
   /** Metres from floe `i`'s rim to the nearest vehicle this client simulates (Infinity with none). */
@@ -341,7 +383,7 @@ export class Floes {
       const r = plan.radius[i]
       // The image of the tile nearest the camera.
       const x = cam.x + wrapDelta(_pose.x - cam.x, plan.size), z = cam.z + wrapDelta(_pose.z - cam.z, plan.size)
-      const y = plan.sea + FLOE_FREEBOARD + this.state[i * FLOE_STATE]
+      const y = floeMiddleY(plan, this.state, i)
       if (overHorizon(x, z, r, y + 2)) continue
       const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z) - r
       const lod = d < near ? 0 : d < mid ? 1 : 2

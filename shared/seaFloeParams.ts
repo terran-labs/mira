@@ -39,6 +39,17 @@ export const seaFloeRefMass = defineParam({ ...P, id: 'sea.floes.refMass', label
  * its limit; at 0 every vehicle leans it alike. The default keeps heavier meaning further, gently.
  */
 export const seaFloeMassShare = defineParam({ ...P, id: 'sea.floes.massShare', label: 'Floe lean by vehicle mass (0 alike, 1 true weight)', default: 0.35, min: 0, max: 1, step: 0.05 })
+/**
+ * Tyre grip on a tipped floe, as a share of the grip on level sea ice. A tyre on ice holds a braked
+ * buggy on a slope of 20 degrees and more, so a slab that only leaned would never shed a wheeled
+ * vehicle: as a slab tips, meltwater sheets across it and the tyres let go. Level, a floe drives
+ * like the ice sheet. (Hulls and skids slide on the ice's own friction and need none of this.)
+ */
+export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Tyre grip on a tipped floe (share of ice grip)', default: 0.15, min: 0.02, max: 1, step: 0.01 })
+/** The lean, degrees, at which a floe starts to lose its grip. */
+export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', label: 'Floe lean where grip starts to go (deg)', default: 1.5, min: 0, max: 15, step: 0.5 })
+/** The lean, degrees, at which the grip is down to `sea.floes.slick`. */
+export const seaFloeSlickAt = defineParam({ ...P, id: 'sea.floes.slickAt', label: 'Floe lean where grip is gone (deg)', default: 4, min: 0.5, max: 20, step: 0.5 })
 /** Seconds a giant takes to rock once. Smaller floes rock faster. */
 export const seaFloePeriod = defineParam({ ...P, id: 'sea.floes.period', label: 'Giant floe rocking period (s)', default: 3.5, min: 1.5, max: 8, step: 0.1 })
 /** Damping as a share of critical: 1 settles without rocking, lower rocks longer. */

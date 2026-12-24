@@ -17,7 +17,7 @@ import { params } from '../../shared/params'
 import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
-import { Floes } from '../../src/world/terrain/floes/Floes'
+import { FLOE_BODIES, Floes } from '../../src/world/terrain/floes/Floes'
 import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE, overFloe } from '../../src/world/terrain/floes/tilt'
 import { harness } from './harness'
@@ -48,13 +48,12 @@ function watchWrites(v: Vehicle): string[] {
 }
 
 /** A sea with one floe in it and one vehicle, stepped as the game steps them: floes, then physics. */
-function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS) {
+function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: FloePlan = oneFloe(radius)) {
   const h = harness()
   h.terrain.liquidHeightAt = () => SEA
   h.terrain.liquidKindAt = () => 'water'
   const input = new Input(new EventTarget() as unknown as Window)
   ;(h.game as unknown as { input: Input }).input = input
-  const plan = oneFloe(radius)
   const v = createVehicle(h.game, h.terrain, kind, at)
   v.isLocal = true
   const riders = [{ vehicle: v, simulated: true }]
@@ -65,6 +64,9 @@ function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS) {
       damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }),
     revision: () => 1, roomTime: () => t, riders: () => riders, view: out => out.set(0, 30, 0),
   }, h.world)
+  // As ProceduralTerrain does: a wheel on the floe is on ice, with the floe's grip.
+  h.terrain.groundAt = (x: number, y: number, z: number) => floes.under(x, y, z) ? 'ice' : 'rock'
+  h.terrain.gripScaleAt = (x: number, y: number, z: number) => floes.gripOn(x, y, z) || 1
   const step = (n = 1): void => {
     for (let i = 0; i < n; i++) {
       v.fixedUpdate(FIXED_DT)
@@ -74,7 +76,7 @@ function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS) {
       t += FIXED_DT
     }
   }
-  const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, 0, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
+  const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
   return { h, v, input, floes, plan, step, onFloe }
 }
 /** How far the floe's outline reaches along +x, metres. */
@@ -101,6 +103,22 @@ describe('every vehicle stands on a floe and tips it', () => {
     expect(writes).toEqual([])
     const p = s.v.body.translation()
     expect([p.x, p.y, p.z, ...Array.from(s.floes.state.subarray(0, FLOE_STATE))].every(Number.isFinite)).toBe(true)
+  }, 60_000)
+})
+
+describe('a crowded basin', () => {
+  it('the floe a vehicle stands on has a body, however many floes lie nearer the start of the plan', () => {
+    // More floes than bodies, all in reach, and the vehicle on the last: seen in the first browser
+    // run, where the first twelve floes of a basin held every body and a buggy fell through the next.
+    const n = FLOE_BODIES + 4
+    // The last floe at the middle, the rest in a ring 45 m round it.
+    const ring = (i: number, w: (a: number) => number): number => i === n - 1 ? 0 : 45 * w(i / (n - 1) * Math.PI * 2)
+    const f = (v: number) => new Float32Array(n).fill(v)
+    const plan: FloePlan = { count: n, size: 4096, sea: SEA, homeX: Float64Array.from({ length: n }, (_, i) => ring(i, Math.cos)), homeZ: Float64Array.from({ length: n }, (_, i) => ring(i, Math.sin)), radius: Float32Array.from({ length: n }, (_, i) => i === n - 1 ? 12 : 4), shape: new Uint8Array(n),
+      amp: f(0), rate: f(0), phaseA: f(0), phaseB: f(0), yaw: f(0), swing: f(0), swingRate: f(0), swingPhase: f(0) }
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), 12, plan)
+    s.step(Math.round(3 / FIXED_DT))
+    expect(s.v.body.translation().y).toBeGreaterThan(SEA)
   }, 60_000)
 })
 

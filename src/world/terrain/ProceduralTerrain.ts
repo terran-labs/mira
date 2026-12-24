@@ -31,7 +31,7 @@ import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial
 import { createSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
-import { activeFloeView } from './floes/mount'
+import { activeFloeView, activeFloes } from './floes/mount'
 import type { FloeView } from './floes/Floes'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -1551,7 +1551,16 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
   groundAt(x: number, y: number, z: number): SurfaceKind {
-    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
+    if (insideEnclosureAt(this.data, x, y, z)) return 'rock'
+    // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
+    if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
+    return this.surfaceAt(x, z)
+  }
+
+  /** Tyre grip on top of the surface kind's: a tipped ice floe sheds its grip (#1019, Floes.gripOn). */
+  gripScaleAt(x: number, y: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return 1
+    return activeFloes()?.gripOn(x, y, z) || 1
   }
 
   renderHeightAt(x: number, z: number): number {

@@ -102,10 +102,34 @@ export function clearFloeLoad(l: FloeLoad): void { l.force = 0; l.momentX = 0; l
 
 const wrapDelta = (d: number, size: number): number => d - size * Math.round(d / size)
 
-/** The floe's top at a world point, metres: its level top, lifted by its heave and its slope. */
+/** A point this far below the top, metres, is still on it (a wheel pressed into a step); deeper is under the slab. */
+const UNDER_REACH = 1.2
+
+/** The share of a floe's radius its rim lies at, on average over its outline. */
+export const FLOE_RIM = 0.9
+
+/**
+ * How far a leaning floe's middle rises, metres. A slab leans about its low edge, which the water
+ * holds near the surface while the far side lifts out: without this an 80 m slab leaning 8 degrees
+ * would push its low rim five metres under, and a vehicle parked there would be sunk where it
+ * stood instead of sliding off (seen in the first browser run, 24 December 2026). Smooth through
+ * level, and a pure function of the slopes, so it adds nothing to what the room carries.
+ */
+export function floeLift(plan: FloePlan, state: ArrayLike<number>, i: number): number {
+  const k = i * FLOE_STATE
+  const dip = Math.hypot(state[k + 1], state[k + 2]) * plan.radius[i] * FLOE_RIM
+  return Math.sqrt(dip * dip + FLOE_FREEBOARD * FLOE_FREEBOARD) - FLOE_FREEBOARD
+}
+
+/** The height of the middle of floe `i`'s top, metres: its freeboard, its heave and its lift. */
+export function floeMiddleY(plan: FloePlan, state: ArrayLike<number>, i: number): number {
+  return plan.sea + FLOE_FREEBOARD + state[i * FLOE_STATE] + floeLift(plan, state, i)
+}
+
+/** The floe's top at a world point, metres: the middle of its top, and its slope from there. */
 export function floeTopAt(plan: FloePlan, state: ArrayLike<number>, i: number, pose: FloePose, x: number, z: number): number {
   const k = i * FLOE_STATE
-  return plan.sea + FLOE_FREEBOARD + state[k] + state[k + 1] * wrapDelta(x - pose.x, plan.size) + state[k + 2] * wrapDelta(z - pose.z, plan.size)
+  return floeMiddleY(plan, state, i) + state[k + 1] * wrapDelta(x - pose.x, plan.size) + state[k + 2] * wrapDelta(z - pose.z, plan.size)
 }
 
 /** True when (x, z) is over floe `i` at `pose` (inside its outline). */
@@ -127,7 +151,7 @@ export function addFloeLoad(load: FloeLoad, plan: FloePlan, state: ArrayLike<num
   x: number, y: number, z: number, weight: number, reach: number, arriving = false, mass = 0, sink = 0): boolean {
   if (!(weight > 0) || !overFloe(plan, i, pose, x, z)) return false
   const top = floeTopAt(plan, state, i, pose, x, z)
-  if (!(y - top <= reach && top - y <= reach + 1)) return false
+  if (!(y - top <= reach && top - y <= UNDER_REACH)) return false
   const dx = wrapDelta(x - pose.x, plan.size), dz = wrapDelta(z - pose.z, plan.size)
   load.force += weight; load.momentX += weight * dx; load.momentZ += weight * dz
   if (arriving && mass > 0 && sink > 0) {
