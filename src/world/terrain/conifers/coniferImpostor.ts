@@ -226,8 +226,12 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   renderer.setClearColor(0x808000, 0)
   renderer.setRenderTarget(normalTarget)
   renderer.render(scene, camera)
-  spreadEdges(renderer, colorTarget, true)
-  spreadEdges(renderer, normalTarget, false)
+  // Only for an atlas that holds an upright tree, the same switch as the anisotropy above: every
+  // other atlas (the firs before redwoods, fire flora) keeps the texels it has always had.
+  if (upright?.some(Boolean)) {
+    spreadEdges(renderer, colorTarget, true)
+    spreadEdges(renderer, normalTarget, false)
+  }
   renderer.setRenderTarget(previous)
   renderer.setClearColor(clear, clearAlpha)
   renderer.autoClear = autoClear
