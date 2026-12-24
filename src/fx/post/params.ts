@@ -224,6 +224,9 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  * uniform: dragging one rebuilds nothing.
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/** Billow detail added after the march, at the frame's resolution (#859, cloudBillow.ts). 0 is the clouds as they were. */
+export const postCloudBillowEdge = defineParam({ id: 'post.cloudBillowEdge', label: 'Cloud billows: carved outline (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
+export const postCloudBillowBody = defineParam({ id: 'post.cloudBillowBody', label: 'Cloud billows: heads and creases inside (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
