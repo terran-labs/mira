@@ -156,13 +156,14 @@ html .mira-shell.exploration-ui .toast-stack button.card-close.toast-close svg {
   /* Portrait phones: the free band under the tool list and above the speed and altitude readouts,
      never the middle of the view, which is the road ahead (the coordinator's review, 23 December
      2026). The stack is centred from left: 50%, which shrinks an unsized box to half the screen,
-     so it is given its width. A match's panel owns that band, so a match keeps the ordinary place. */
+     so it is given its width. A match's panel owns that band, so a match keeps the ordinary place.
+     It hangs from the readouts' top, not from the tool list's foot: the control tips start at
+     that foot (hud-column.css), and the first frames of this hid "Switch vehicle", a tip the
+     player taps at a pad. Nothing is faded or moved to make room. */
   html .mira-shell.exploration-ui.has-touch.is-playing:not(.has-match, .has-landmark-race) > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) {
-    top: calc(var(--gear-bottom, 118px) + 8px);
-    bottom: auto;
+    top: auto;
+    bottom: calc(100% - var(--readouts-top, 227px) + 10px);
     width: min(calc(100vw - 24px), 400px);
     max-width: none;
   }
-  /* The control tips share that band (hud-column.css): they wait, faded, while this is read. */
-  html .mira-shell.exploration-ui.has-touch.is-playing:not(.has-match, .has-landmark-race):has(> .shell-toast .toast-line[data-toast-key="apart"]) .hud-help { opacity: 0; }
 }
