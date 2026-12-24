@@ -60,7 +60,7 @@ import {
   LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS,
   cloudShapeStep, solidShare,
 } from './cloudRelief'
-import { CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
+import { DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
 
 type N = any
 
@@ -104,33 +104,33 @@ export const FAR_SIDE_COS_FROM = Math.cos(100 * Math.PI / 180), FAR_SIDE_COS_TO 
 const FOLD_LIFT = 0.05
 
 /** Extinction per metre of full-density cloud: along the sight line, and toward the sun (less, so cores keep some light). */
-const EXTINCTION = CLOUD_EXTINCTION, SUN_EXTINCTION = 0.025
+export const EXTINCTION = 0.04, SUN_EXTINCTION = 0.025
 
 /** Detail tiles to a shape tile: wisps of 40 m and finer. */
 const DETAIL_TILES = 4
 /** Cover a tower's spreading top adds. The rest of look 2's cover numbers are in cloudLook.ts, shared with the shadows. */
-const ANVIL_COVER = 0.3
+export const ANVIL_COVER = 0.3
 /** How far a thick body's base falls into shade: light scattered many times thins on its way down. */
-const BASE_SHADE = 0.65
+export const BASE_SHADE = 0.65
 /** How far the cell noise cuts creases into the shape, and what the kind's profile takes off toward its top. */
-const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
+export const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
 /** Light a base takes from the sunlit cloud above it, as a share of the sun; and its ground bounce. */
-const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
+export const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
 /**
  * Look 2's balance of sun to sky. Look 1 lights a cloud mostly by its fill, which is even, so a
  * cloud has little modelling. Here the sun does the work: the lit side is as bright as before,
  * the side turned from the sun falls to about half of it and takes the sky's colour.
  */
-const SUN_GAIN = 2.2, FILL_GAIN = 0.45
+export const SUN_GAIN = 2.2, FILL_GAIN = 0.45
 /** How much more a shadow tap darkens than in look 1: the bodies are rounder and shade themselves. */
-const SHADOW_GAIN = 2.5
+export const SHADOW_GAIN = 2.5
 
 /**
  * Hardware f16 Look 2 cloud multi-scattering direct-light + base-shade step for WebGPU devices
  * with `shader-f16`. Runs exp(), 2x sqrt(), powder sugar, and 3-octave vec3 lighting in native
  * f16 (2x ALU throughput, half register pressure) and returns vec4(directLight, ambientScale).
  */
-const cloudAtlasColumnF16 = wgslFn(`
+export const cloudAtlasColumnF16 = wgslFn(`
 fn cloudAtlasColumnF16(
   weather : vec4<f32>, hIn : f32, usualKind : f32, weatherAmount : f32, spread : f32,
   coverBase : f32, coverScale : f32, liftScale : f32, anvilScale : f32, moistScale : f32, blurHalf : f32
@@ -169,7 +169,7 @@ fn cloudAtlasColumnF16(
 }
 `)
 
-const cloudAtlasShapeF16 = wgslFn(`
+export const cloudAtlasShapeF16 = wgslFn(`
 fn cloudAtlasShapeF16(shape : vec4<f32>, needIn : f32, wIn : f32, blur15 : f32) -> f32 {
   let sh = vec4<f16>(shape);
   let need = f16(needIn);
@@ -192,7 +192,7 @@ fn cloudAtlasDetailF16(wisps : vec3<f32>, denseIn : f32, hbIn : f32, detailWeigh
 }
 `)
 
-const cloudAtlasDirectF16 = wgslFn(`
+export const cloudAtlasDirectF16 = wgslFn(`
 fn cloudAtlasDirectF16(
   tauIn: f32, rhoIn: f32, lowerIn: f32, powderIn: f32, backlitIn: f32,
   singleIn: vec3<f32>, oct1In: vec3<f32>, oct2In: vec3<f32>, floorIn: vec3<f32>, bleedIn: vec3<f32>

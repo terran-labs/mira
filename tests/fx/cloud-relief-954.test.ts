@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { kindTop } from '../../src/fx/post/cloudLook'
 import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
 import { cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
+import { EXTINCTION } from '../../src/fx/post/cloudStrata'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -37,6 +38,7 @@ describe('cloud relief (#954)', () => {
   })
 
   it('makes a painted column as solid as the march makes it, and leaves a gap clear', () => {
+    expect(CLOUD_EXTINCTION).toBe(EXTINCTION)
     for (const kind of [0, 0.3, 0.5, 0.8, 1]) for (const density of [0.05, 0.16, 1]) {
       expect(cloudSolidity(0, kind, 0.5, density, 208)).toBe(0)
       expect(cloudSolidity(1, kind, 0.5, 0, 208)).toBe(0)

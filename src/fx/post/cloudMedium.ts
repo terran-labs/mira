@@ -13,7 +13,7 @@ import { KIND_TOP, MOIST_TOP, kindTop } from './cloudLook'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Extinction per metre of full-density cloud along a sight line. */
+/** Extinction per metre of full-density cloud along a sight line: cloudStrata.ts EXTINCTION, which imports this file. A test holds them equal. */
 export const CLOUD_EXTINCTION = 0.04
 /** Density a cloud's body is raised to with post.cloudBody at 1: a sight line is mostly absorbed in about 25 m. */
 export const BODY_DENSITY = 1
