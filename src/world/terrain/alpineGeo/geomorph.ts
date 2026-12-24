@@ -1300,15 +1300,18 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             // and a lip corrugated by its own buttresses, 0.3 percent of the high ground reached.)
             let high = T.trough * (0.8 + 0.4 * tall)
             if (high > alp + T.troughOver) high = alp + T.troughOver
+            // A massif too narrow to carry a wall has none: under about 20 m it was a grey band
+            // painted round a grass hump, rock showing with no relief under it.
+            const stands = smoothstep(12, 22, high)
             if (high < 6) high = 6
             const foot = 16 + 16 * bay - 14 * rib
             const up = (t * wHere - foot) * T.troughGrade / high
             const s = up <= 0 ? 0 : up >= 1 ? 1 : up
             const wall = high * s
             if (wall > y) {
-              y += (wall - y) * walled
+              y += (wall - y) * walled * stands
               // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
-              wallRock = walled * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
+              wallRock = walled * stands * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
             }
           }
         }
