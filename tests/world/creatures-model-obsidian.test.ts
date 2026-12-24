@@ -61,7 +61,8 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
     expect(n).toBeLessThanOrEqual(budgets[i])
     expect(draws[i]).toBeLessThanOrEqual(i ? 1 : 2)
     expect(accents[i]).toBeGreaterThan(0)
-    expect(accents[i]).toBeLessThanOrEqual(accentLimit)
+    // Embers are an accent on the near model. The far one is thinned and keeps them, so their share of it rises.
+    if (!i) expect(accents[i]).toBeLessThanOrEqual(accentLimit)
   })
   function bounds(check?: (point: THREE.Vector3) => void) {
     root.updateMatrixWorld(true)

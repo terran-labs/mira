@@ -27,6 +27,7 @@
  * summit tarn, and swimmers (whales.ts) plan over whatever liquid body they are handed.
  */
 import { hash2, subSeed } from '../../terrain/noise'
+import type { LeadPlan } from '../../terrain/seaLeads'
 
 /** What the plan reads from the world. Every function is a pure function of the generated world. */
 export interface IceWorld {
@@ -38,7 +39,10 @@ export interface IceWorld {
   /** Top of the sea ice. Ground at this height is the flat frozen sea. */
   ice: number
   /** False where a rock or built thing fills the disc. Asked only while planning. */
-  clear?(x: number, z: number, radius: number): boolean
+  clear?(x: number, z: number, radius: number): boolean  /** The open leads in the frozen sea (#892), when there are any. */
+  leads?: LeadPlan | null
+  /** The terrain grid's cell, metres (the leads' shelf starts a cell inside the edge). */
+  cell?: number
 }
 
 /** A path sampled every `RouteStep` metres: x, y, z per sample. */
@@ -138,6 +142,8 @@ export const PENGUIN_GAP = 0.95
 export const FOX_TROT = 1.5
 
 export const PENGUIN_FILES = 3
+/** The most birds a slope file holds: six, and up to three more by hash. */
+export const PENGUIN_FILE_MOST = 9
 export const SEALS = 4
 export const FOXES = 1
 
@@ -189,8 +195,17 @@ export function routeAt(route: IceRoute, s: number, out: { x: number; y: number;
   if (l > 1e-6) { out.hx = dx / l; out.hz = dz / l } else { out.hx = 1; out.hz = 0 }
 }
 
-const flatIce = (world: IceWorld, x: number, z: number): boolean =>
-  world.ground(x, z) <= world.ice + 0.05 && (!world.clear || world.clear(x, z, 1.5))
+/** On the flat frozen sea: not land above it, and not an open lead below it (#892). */
+/** True when a route stays out of the water: every sample on the ice or the land, none in a lead. */
+function dryRoute(world: IceWorld, route: IceRoute): boolean {
+  for (let i = 1; i < route.pts.length; i += 3) if (route.pts[i] < world.ice - 0.05) return false
+  return true
+}
+
+const flatIce = (world: IceWorld, x: number, z: number): boolean => {
+  const g = world.ground(x, z)
+  return g <= world.ice + 0.05 && g >= world.ice - 0.05 && (!world.clear || world.clear(x, z, 1.5))
+}
 
 /**
  * A penguin file's ground: a slope rising off the frozen sea, found by walking in from out on the
@@ -239,7 +254,9 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
     const up = straightRoute(world, [home, [foot[0], foot[1]], [bx, bz]])
     const slide = straightRoute(world, [brow, [foot[0] + sx * 3, foot[1] + sz * 3], runout])
     const back = straightRoute(world, [runout, bend, home])
-    const count = 6 + (hash2(attempt, 4, seed) % 4)
+    // Never across an open lead (#892): every sample on the ice or the land.
+    if (![up, slide, back].every(r => dryRoute(world, r))) continue
+    const count = PENGUIN_FILE_MOST - 3 + (hash2(attempt, 4, seed) % 4)
     const members: PenguinMember[] = []
     let follow = 0
     for (let m = 0; m < count; m++) {
@@ -337,6 +354,7 @@ function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number
     }
     if (!ok) continue
     const route = straightRoute(world, stops)
+    if (!dryRoute(world, route)) continue
     const at: number[] = []
     let s = 0
     for (let i = 0; i < stops.length - 1; i++) {

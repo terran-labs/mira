@@ -15,6 +15,9 @@
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { overHorizon } from '../../curve'
+import { footprintOf, GroundShade, type Footprint } from '../groundShade'
+import type { Ground } from './sculpt'
 
 interface Part {
   anchor: THREE.Object3D
@@ -25,6 +28,15 @@ interface Part {
   /** The scale the animation gave it, kept while the part is hidden by shrinking to nothing. */
   scale: THREE.Vector3
   hidden: boolean
+  /** The shape it shares with other animals, when it was built with `alike`. */
+  mould?: Mould
+}
+
+/** One shape several animals wear: its parts as first sculpted, and its meshes once merged. */
+interface Mould {
+  parts: Part['levels'][]
+  meshes: (THREE.BufferGeometry | undefined)[]
+  sculpted: boolean
 }
 
 interface Animal {
@@ -35,6 +47,12 @@ interface Animal {
 }
 
 const IDENTITY = new THREE.Matrix4()
+
+/**
+ * Room round an animal's root, sideways and up, before the planet's curve is taken to hide it, metres: more
+ * than any animal reaches from its root, the narwhal's tusk and the widest wing included.
+ */
+export const HORIZON_ROOM = 6
 
 /** Full-pose bounding ellipsoid in an animal's heading frame (+X forward, +Y up, +Z right), world metres. */
 export interface ShieldEllipsoid {
@@ -96,22 +114,79 @@ function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeome
   return merged
 }
 
+/** An animal's plan on the ground, from its middle level's coat in the pose it was built in. */
+function plan(animal: Animal): Footprint {
+  const mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
+  THREE.Object3D.prototype.updateMatrixWorld.call(animal.root, true) // shown or not
+  const inverse = animal.root.matrixWorld.clone().invert()
+  const bones = animal.parts.map(part => new THREE.Matrix4().multiplyMatrices(inverse, part.anchor.matrixWorld))
+  const { position, skinIndex } = mesh.geometry.attributes
+  return footprintOf(mesh.geometry.index!.array, (i, out) => {
+    out.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(bones[skinIndex.getX(i)])
+  })
+}
+
+/**
+ * A hidden animal's skeleton stays as it is: three works out every bone's place in the world on every frame,
+ * hidden or not, and a world holds far more animals than are in view (#1019). Its root moves when it is shown
+ * again, which brings every bone with it before that frame is drawn.
+ */
+function shownMatrixWorld(this: THREE.Object3D, force?: boolean): void {
+  if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force)
+}
+
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
+  private readonly moulds = new Map<object, Mould>()
+  private mould: Mould | undefined
+  private next = 0
+  /** The group given to `build`, unturned and unscaled: an animal's place in the world is its own place plus this one's. */
+  private top: THREE.Object3D | undefined
   /** One tiny copy per material, drawn only under the loading cover. */
   private readonly warm: THREE.SkinnedMesh[] = []
   private readonly warmBone = new THREE.Object3D()
   private readonly ahead = new THREE.Vector3()
+  /** The soft shade under those of its animals that stand on the ground. */
+  private shade: GroundShade | undefined
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
   add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]): void {
-    this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
+    const mould = this.mould
+    if (mould?.sculpted) levels = mould.parts[this.next++]
+    else mould?.parts.push(levels)
+    this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
   }
 
-  /** Call once every animal is built. `top` holds the animals and sits unmoved at the world origin. */
-  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean): void {
+  /**
+   * Build one of several animals of a single shape. The first is sculpted; the others get their own joints
+   * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
+   * the builder itself will do.
+   *
+   * Only for a builder that makes the same animal every time: nothing taken from the random stream (tufts of
+   * fur are), and any difference in size on the root's scale.
+   */
+  alike<T>(shape: object, build: () => T): T {
+    let mould = this.moulds.get(shape)
+    if (!mould) this.moulds.set(shape, mould = { parts: [], meshes: [], sculpted: false })
+    this.mould = mould
+    this.next = 0
+    const animal = build()
+    mould.sculpted = true
+    this.mould = undefined
+    return animal
+  }
+
+  /** The animal being built wears a shape already sculpted: a `Sculpt` need only make its joints. */
+  get worn(): boolean { return this.mould?.sculpted ?? false }
+
+  /**
+   * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
+   * Given the `ground` they walk on, every animal standing on it gets a soft shade there (groundShade.ts).
+   */
+  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground): void {
+    this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
       let root = part.anchor
@@ -127,14 +202,18 @@ export class FaunaBatch {
     let maxBones = 0
     for (const parts of byRoot.values()) if (parts.length > maxBones) maxBones = parts.length
     for (const [root, parts] of byRoot) {
+      root.updateMatrixWorld = shownMatrixWorld
       // The parts' own nodes are the bones. Vertices are sculpted in each part's frame, so a
       // bone's world matrix is all a vertex needs: no bind pose to undo.
       const bones = parts.map(part => part.anchor) as unknown as THREE.Bone[]
       while (bones.length < maxBones) bones.push(root as unknown as THREE.Bone)
       const skeleton = new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone()))
       const animal: Animal = { root, parts, meshes: [] }
+      const mould = parts[0].mould
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
-        const geometry = merge(parts, glossy, level)
+        const slot = animal.meshes.length
+        const geometry = mould?.meshes[slot] ?? merge(parts, glossy, level)
+        if (mould) mould.meshes[slot] = geometry
         if (!geometry) { animal.meshes.push(undefined); continue }
         this.triangles[level] += geometry.index!.count / 3
         const mesh = new THREE.SkinnedMesh(geometry, glossy ? gloss : fur)
@@ -181,14 +260,27 @@ export class FaunaBatch {
       this.warm.push(mesh)
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
+    if (ground && this.animals.length) {
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery ? undefined : plan(a)), ground, !shadows)
+      top.add(this.shade.mesh)
+    }
   }
 
   /**
    * Show each animal at the level in its root's `userData.level` (0 near, 1 middle, 2 far), or not at
    * all when its root is hidden. A part hidden by its own node or a parent is shrunk to nothing.
+   *
+   * An animal down behind the planet's curve is hidden here, root and all, for every family (#1019): from a
+   * driver's seat that is most of them past about 100 m, and nothing on a round world is culled by the view.
+   * A family says each frame which of its animals are near enough, then calls this.
    */
   sync(): void {
-    for (const animal of this.animals) {
+    const at = this.top?.position
+    this.shade?.begin()
+    for (let n = 0; n < this.animals.length; n++) {
+      const animal = this.animals[n], root = animal.root, p = root.position
+      if (at && root.visible && overHorizon(at.x + p.x, at.z + p.z, HORIZON_ROOM, at.y + p.y + HORIZON_ROOM)) root.visible = false
+      this.shade?.lay(n, root, at?.x ?? 0, at?.z ?? 0)
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
@@ -204,6 +296,7 @@ export class FaunaBatch {
         part.hidden = hidden
       }
     }
+    this.shade?.end()
   }
 
   /**
@@ -218,7 +311,6 @@ export class FaunaBatch {
     if (!nearMeshes.length) return undefined
 
     const invRoot = new THREE.Matrix4()
-    const boneMat = new THREE.Matrix4()
     const pt = new THREE.Vector3()
     const poseList = poses && poses.length ? poses : [() => {}]
     const samples: number[] = []
@@ -228,7 +320,7 @@ export class FaunaBatch {
 
     for (let pIdx = 0; pIdx < poseList.length; pIdx++) {
       poseList[pIdx]()
-      root.updateMatrixWorld(true)
+      THREE.Object3D.prototype.updateMatrixWorld.call(root, true) // shown or not
       invRoot.copy(root.matrixWorld).invert()
       const sx = Math.abs(root.scale.x) || 1
       const sy = Math.abs(root.scale.y) || 1
@@ -242,9 +334,7 @@ export class FaunaBatch {
         const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
         const skin = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
         for (let i = 0; i < pos.count; i++) {
-          const b = skin.getX(i)
-          boneMat.copy(b < boneCount ? boneMats[b] : IDENTITY)
-          pt.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(boneMat)
+          pt.fromBufferAttribute(pos, i).applyMatrix4(boneMats[skin.getX(i)] ?? IDENTITY)
           const wx = pt.x * sx, wy = pt.y * sy, wz = pt.z * sz
           samples.push(wx, wy, wz)
           if (wx < minX) minX = wx; if (wx > maxX) maxX = wx
@@ -262,6 +352,16 @@ export class FaunaBatch {
     const hz = Math.max(0.08, Math.abs(minZ), Math.abs(maxZ))
     // Iterative per-axis expansion toward the tightest enclosing ellipsoid so diagonal corners
     // (such as buck antlers) expand the tightest axis instead of over-inflating height.
+    // The axes only ever grow, so a vertex inside the first ellipsoid is inside every later one: only the
+    // few outside it are asked again.
+    const all = samples.length
+    let outside = 0
+    for (let i = 0; i < all; i += 3) {
+      const dx = samples[i] - offsetX, dy = samples[i + 1] - offsetY, dz = samples[i + 2]
+      if ((dx / hx) ** 2 + (dy / hy) ** 2 + (dz / hz) ** 2 <= .999) continue
+      samples[outside++] = samples[i]; samples[outside++] = samples[i + 1]; samples[outside++] = samples[i + 2]
+    }
+    samples.length = outside
     let rx = hx, ry = hy, rz = hz
     for (let iter = 0; iter < 32; iter++) {
       const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
@@ -309,6 +409,7 @@ export class FaunaBatch {
     this.warmBone.scale.setScalar(.001)
     this.warmBone.updateMatrixWorld(true)
     yield* this.warm
+    if (this.shade) yield this.shade.mesh
   }
 
   dispose(): void {
@@ -339,6 +440,8 @@ export class FaunaBatch {
       }
       skeleton.dispose()
     }
+    this.shade?.dispose()
+    this.shade = undefined
     this.parts.length = 0
     this.animals.length = 0
   }

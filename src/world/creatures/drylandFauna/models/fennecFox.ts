@@ -1,6 +1,10 @@
 import { color, joint, mix, sides, smooth, type Paint } from '../../worldFauna/sculpt'
-import { eyes, sculpt, span, whiskers } from './parts'
+import { eyes, sculpt, span, whiskers, FINE } from './parts'
 import type { DrylandBuilder, FennecPose } from './types'
+
+// The sleeping curl. Each brush section's turn, how much fuller the brush lies, and how far its
+// sections close up sideways: together they bring the brush against the flank from root to tip.
+const SLEEP_YAW = [1.3, 2.75, 3.3], SLEEP_FLUFF = .2, SLEEP_TIGHT = .25
 
 export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
   const dune = mix(color(0xc38a53), color(0xe6b57e), ctx.random())
@@ -9,23 +13,23 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
   const body = sculpt(ctx, root, 'mantle', (s, t) => {
     if (t === 2) {
       s.loft([[-.157,0,0,.013],[-.11,0,0,.065,.054],[.01,.01,0,.055,.046],
-        [.087,.008,0,.07,.054],[.159,.049,0,.029]],coat,{rings:5,steps:1})
+        [.087,.008,0,.07,.054],[.159,.049,0,.029]],coat,{grain:FINE,rings:5,steps:1})
       return
     }
     s.loft([[-.157,0,0,.009],[-.122,0,0,.059,.053],[-.06,.004,0,.062,.049],
       [.01,.01,0,.051,.042],[.079,.006,0,.069,.05],[.122,.021,0,.054,.046],
-      [.159,.049,0,.025]], coat, { rings:t ? 7 : 14, steps:t ? 1 : 2 })
+      [.159,.049,0,.025]], coat, {grain:FINE,rings:t ? 7 : 14, steps:t ? 1 : 2 })
   })
   const head = sculpt(ctx, root, 'face', (s, t) => {
     if (t === 2) {
       s.loft([[-.053,0,0,.011],[-.013,.002,0,.056],[.03,0,0,.05],
         [.071,-.017,0,.019,.023],[.098,-.013,0,.01]],
-      (p,top) => mix(coat(p,top,0,0),soot,smooth(p.x,.074,.094)),{rings:6,steps:1})
+      (p,top) => mix(coat(p,top,0,0),soot,smooth(p.x,.074,.094)),{grain:FINE,rings:6,steps:1})
       return
     }
     s.loft([[-.053,0,0,.008],[-.031,0,0,.044,.045],[0,.004,0,.056,.056],
       [.03,0,0,.047,.05],[.052,-.009,0,.03,.033],[.073,-.017,0,.017,.022],
-      [.093,-.016,0,.008,.011]], coat, { rings:t ? 8 : 16, steps:t ? 1 : 2 })
+      [.093,-.016,0,.008,.011]], coat, {grain:FINE,rings:t ? 8 : 16, steps:t ? 1 : 2 })
     s.oval([.09,-.013,0],[.01,.009,.013],soot,0,t ? 5 : 9)
     if (t) return
     for (const d of sides) {
@@ -46,17 +50,17 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
         s.loft([[0,-.012,0,.014,.019],[-.004,.05,0,.022,.039],
           [.002,.096,0,.014,.029],[.009,.129,0,.002,.003]],
         (_,top,__,a) => mix(milk,color(0xba5c50),smooth(-top,.02,.8)*smooth(1-a,0,.22)),
-        {rings:4,steps:1})
+        {grain:FINE,rings:4,steps:1})
         return
       }
       s.loft([[0,0,0,.014,.019],[-.003,.025,0,.022,.032],[-.004,.063,0,.019,.037],
         [0,.095,0,.013,.028],[.006,.12,0,.007,.014],[.009,.129,0,.002,.003]],
       (_,top,side,a) => mix(mix(dune,milk,smooth(-top,0,.55)),soot,
-        smooth(a,.8,1)*(.35+.45*Math.abs(side))), { rings:t ? 6 : 12, steps:t ? 1 : 2 })
+        smooth(a,.8,1)*(.35+.45*Math.abs(side))), {grain:FINE,rings:t ? 6 : 12, steps:t ? 1 : 2 })
       s.loft([[.015,.021,0,.004,.01],[.015,.046,0,.007,.024],[.013,.073,0,.006,.026],
         [.014,.097,0,.004,.018],[.014,.116,0,.001,.002]],
       (_,__,side,a) => mix(mix(color(0xa75345),color(0xe99c87),a),milk,smooth(Math.abs(side),.57,1)),
-      { rings:t ? 5 : 10, steps:t ? 1 : 2 })
+      {grain:FINE,rings:t ? 5 : 10, steps:t ? 1 : 2 })
       if (!t) s.oval([.019,.034,-.009*d],[.007,.019,.01],milk,.13,6)
     })
     ear.position.set(-.015,.032,d*.031)
@@ -73,11 +77,10 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
       : [[.018,0,0,start*.65],[0,0,0,start],[-.043,0,0,i ? .042 : .028],
         [-.077,0,0,end*.97],[-.096,0,0,end],[-.096-end*.73,0,0,end*.69],
         [-.096-end,0,0,.003]]
-    const coarse = i === 2 ? [profile[0],profile[1],profile[3],profile[5]]
-      : i === 0 ? [profile[1],profile[4],profile[5]] : [profile[1],profile[2],profile[4],profile[5]]
+    const coarse = i === 2 ? [profile[1],profile[3],profile[5]] : [profile[1],profile[4],profile[5]]
     s.loft(t === 2 ? coarse : profile,
       (p,top) => mix(mix(dune,milk,smooth(top,.18,1)),soot,i === 2 ? smooth(-p.x,.035,.078) : 0),
-      {rings:[11,7,4][t],steps:t ? 1 : 2})
+      {grain:FINE,rings:[11,7,4][t],steps:t ? 1 : 2})
   }))
 
   const legs = [false,true].flatMap(front => sides.map(d => {
@@ -86,17 +89,17 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
       const profile = [[-.046,0,0,.012],[-.018,0,0,r*.86,r*.64],[.013,0,0,r,r*.78],
         [.041,.003,0,r*.87,r*.7],[.066,.001,0,.022,.018],[.083,0,0,.016],[.095,0,0,.005]]
       s.loft(t === 2 ? [profile[0],profile[2],profile[5]] : profile,
-        (_,__,___,a) => mix(dune,milk,.19*smooth(a,.5,1)),{rings:[9,6,3][t],steps:t ? 1 : 2})
+        (_,__,___,a) => mix(dune,milk,.19*smooth(a,.5,1)),{grain:FINE,rings:[9,6,3][t],steps:t ? 1 : 2})
     })
     const shin = sculpt(ctx,root,'sock',(s,t) => {
       const shade: Paint = (_,__,___,a) => mix(dune,milk,smooth(a,.08,.7))
       if (t === 2) {
         s.loft([[0,.01,0,.017],[0,-.053,0,.011],[.002,-.078,0,.012,.016],
-          [.031,-.079,0,.009,.013]],shade,{rings:3,steps:1})
+          [.031,-.079,0,.009,.013]],shade,{grain:FINE,rings:3,steps:1})
         return
       }
-      s.tube([[0,.016,0,.014],[0,-.008,0,.017],[0,-.039,0,.013],
-        [.002,-.062,0,.011],[.008,-.076,0,.011]],shade,t ? 5 : 8,t ? 1 : 2)
+      s.loft([[0,.016,0,.014],[0,-.008,0,.017],[0,-.039,0,.013],
+        [.002,-.062,0,.011],[.008,-.076,0,.011]],shade,{grain:FINE,rings:t ? 5 : 8,steps:t ? 1 : 2})
       s.oval([.012,-.076,0],[.024,.013,.017],milk,0,t ? 6 : 8)
     })
     return {front,d,thigh,shin}
@@ -111,8 +114,10 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
       body.position.set(-.029*c,y,0)
       body.rotation.z = .36*sit - .26*dig - .08*c
       body.scale.x = 1-.11*c
-      head.position.set(.146-.03*sit-.075*c,.19+rise-.072*dig-.134*c,.083*c)
-      head.rotation.set(0,-p.yaw*awake-2.72*c,p.pitch*awake-.64*dig-.06*c,'YXZ')
+      // Asleep the head lies against the shoulder, turned back along the flank, with the muzzle
+      // tipped up a little so the nose rests on top of the brush instead of inside it.
+      head.position.set(.146-.03*sit-.058*c,.19+rise-.072*dig-.108*c,.066*c)
+      head.rotation.set(0,-p.yaw*awake-2.9*c,p.pitch*awake-.64*dig+.15*c,'YXZ')
       gaze.scale.y = 1-.95*p.blink
       for (let i=0;i<2;i++) {
         const d = sides[i], turn = i ? p.earRight : p.earLeft
@@ -137,13 +142,17 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
       }
       let x = -.128-.015*c, h = y-.018*sit, z = .006*c
       for (let i=0;i<3;i++) {
-        const yaw = (.12+.12*stride*run)*awake + [1.55,2.95,3.36][i]*c
-        const pitch = ([.46,.31,-.35][i]-.21*sit)*awake + (i===0 ? .19*c : 0)
+        // Awake the brush is one shallow curve: no joint bends more than a fifth of a radian
+        // more than the one before it, where the last used to kink up by two thirds of one.
+        const yaw = (.12+.12*stride*run)*awake + SLEEP_YAW[i]*c
+        const pitch = ([.44,.24,.04][i]-.21*sit)*awake + (i===0 ? .19*c : 0)
         tail[i].position.set(x,h,z)
         tail[i].rotation.set(0,yaw,pitch,'YXZ')
+        // Asleep it fluffs out and lies against the flank, so the curl has no hole in it.
+        tail[i].scale.set(1,1+SLEEP_FLUFF*c,1+SLEEP_FLUFF*c)
         x -= .096*Math.cos(pitch)*Math.cos(yaw)
         h -= .096*Math.sin(pitch)
-        z += .096*Math.cos(pitch)*Math.sin(yaw)
+        z += .096*Math.cos(pitch)*Math.sin(yaw)*(1-SLEEP_TIGHT*c)
       }
     },
   }

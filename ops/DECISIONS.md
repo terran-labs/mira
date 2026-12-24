@@ -79,7 +79,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 ## Tuesday 8 December: build size gate, zero reference meshes, anchor sync, and player-facing notes
 
 **Decided** by the owner:
-- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip, `<= 250 KiB` per non-share-card image).
+- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip, `<= 250 KiB` per non-share-card image). Those were the limits that day; the current ones, and the GLB files now allowed, are in `docs/PERFORMANCE-STANDARDS.md`, section 9.
 - **Zero third-party reference meshes in git:** keep downloaded `.glb`/`.fbx`/`.blend` files strictly in `/tmp/` and never commit or cite them.
 - **Vehicle anchor sync (`#474`, `#475`):** geometry/silhouette/ride-height/cabin changes must update cameras, `noseLocal`, `towHitchLocal`, weapon/thruster ports, lamps, hubs, and cockpit cutouts in the same change (`src/vehicles/PATTERN.md` Rule 9).
 - **Edited player release notes:** after a day's Updates heading listed dozens of technical bullets ("Focus on how it impacts the player's experience, not just a boring list of technical changes. Make it engaging, snarky, and worth reading"), every release day carries an edited `release-notes/days/YYYY-MM-DD.md` summary (1-3 plain paragraphs, Terran Labs/Freed voice, no technical jargon or banned words; `release-notes/README.md`).

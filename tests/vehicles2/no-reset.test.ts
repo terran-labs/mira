@@ -21,6 +21,11 @@ import { BotBrain } from '../../src/bots/BotBrain'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { harness } from './harness'
 import { jetLiquidFloat } from '../../shared/jetLiquidParams'
+import { seaLeadShelf } from '../../shared/seaLeadParams'
+import { createGridCollider } from '../../src/world/terrain/collider'
+import { SEA_ICE_FRICTION } from '../../src/world/terrain/seaIce'
+import { LEAD_WATER_EPS, iceTopAt, iceTopGrid, leadPlanOf } from '../../src/world/terrain/seaLeads'
+import type { TerrainData } from '../../src/world/terrain/generate'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -207,5 +212,66 @@ describe('nets that may move a player are for broken states only', () => {
     const writes = watchWrites(you)
     brain.recover()
     expect(writes).toEqual([])
+  })
+})
+
+describe('every vehicle leaves an open lead in sea ice under its own power (#892)', () => {
+  // A round lead in a frozen sea, built from the real lead code: the ice collider is the shelved
+  // heightfield seaLeads.ts makes, the water is where its top lies below the sea, the bed is 12 m
+  // down. The shelving ice may meet in the middle above the bed; that is the lead's bottom. A vehicle in the water drives out up the shelf onto the ice. The bound is the lead's outer
+  // radius at walking pace.
+  const SEA = 0, BED = -12, OPEN = 20, SHELF = seaLeadShelf.value, OUTER = OPEN + SHELF, BOUND_S = OUTER / 1
+  function lead() {
+    const h = harness(9.81, false)
+    const size = 256, cell = 2, n = size / cell + 1
+    const data = { size, cell, resolution: n, heights: new Float32Array(n * n).fill(BED) } as unknown as TerrainData
+    const plan = leadPlanOf([0, 0, 0, 0, OUTER], SHELF, size, SEA)
+    const tops = iceTopGrid(data, plan)
+    createGridCollider(h.world, data, data.heights, 0, 0, 1)
+    createGridCollider(h.world, data, tops, 0, 0, SEA_ICE_FRICTION)
+    h.world.step()
+    const top = (x: number, z: number) => iceTopAt(data, tops, x, z)
+    h.terrain.heightAt = (x, z) => Math.max(BED, top(x, z))
+    h.terrain.liquidHeightAt = (x, z) => top(x, z) < SEA - LEAD_WATER_EPS ? SEA : -Infinity
+    h.terrain.liquidKindAt = (x, z) => top(x, z) < SEA - LEAD_WATER_EPS ? 'water' : null
+    return { h, top }
+  }
+  for (const start of ['surface', 'bed'] as const) {
+    it.each(KINDS)(`%s from the ${start} of a lead`, (kind) => {
+      const { h, top } = lead()
+      const input = new Input(new EventTarget() as unknown as Window)
+      ;(h.game as unknown as { input: Input }).input = input
+      // The bottom of the lead is the shelving ice where it meets in the middle, or the bed.
+      const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, start === 'surface' ? SEA + 1 : h.terrain.heightAt(0, 0) + 1.2, 0))
+      v.isLocal = true
+      const writes = watchWrites(v)
+      h.step(v, 150)
+      let out = Infinity
+      for (let i = 0; i < BOUND_S / 0.02 && out === Infinity; i++) {
+        Object.assign(input.state, kind === 'jet' ? { y: i < 150 ? 0 : 0.4, z: 1 } : { y: 1 })
+        h.step(v)
+        const p = v.body.translation()
+        // Out: on the solid ice beyond the shelf, standing on it, not flying over it.
+        if (Math.hypot(p.x, p.z) > OUTER + 2 && top(p.x, p.z) >= SEA && p.y > SEA - 0.5) out = i * 0.02
+      }
+      expect(writes).toEqual([])
+      expect(out).toBeLessThan(BOUND_S)
+    })
+  }
+
+  it('a vehicle resting on the ice 3 m from a lead does not move when the ice collider is rebuilt under it', () => {
+    const { h } = lead()
+    const v = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(OUTER + 3, SEA + 1, 0))
+    h.step(v, 250)
+    const before = { ...v.body.translation() }
+    // The window moving: the ice heightfield is removed and built again, shifted by whole cells.
+    const size = 256, cell = 2, n = size / cell + 1
+    const data = { size, cell, resolution: n, heights: new Float32Array(n * n).fill(BED) } as unknown as TerrainData
+    const tops = iceTopGrid(data, leadPlanOf([0, 0, 0, 0, OUTER], SHELF, size, SEA))
+    h.world.forEachCollider(c => { if (Math.abs(c.friction() - SEA_ICE_FRICTION) < 1e-6) h.world.removeCollider(c, true) })
+    createGridCollider(h.world, data, tops, 8, 0, SEA_ICE_FRICTION)
+    h.step(v, 100)
+    const after = v.body.translation()
+    expect(Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z)).toBeLessThan(0.02)
   })
 })

@@ -8,12 +8,37 @@ const radius = .25, spine = .135, arc = PI / 4
 const ochre = color(0xc65d32), clay = color(0x76312a), sand = color(0xffcd85)
 const velvet = color(0x493032), cream = color(0xf8dab2), patina = color(0x43847f)
 
+// Each shield is a half hoop of the closed ball's radius, wider and taller than the animal it
+// covers, so on a standing tumbler seen from the front the shields floated off its back like a
+// hoop with a gap, and at the far level, where they have no lips, showed as loose lines beside
+// it. Standing, each shrinks about its own centre to this share of the ball's radius: the
+// belly's width under it and a little clearance, rear shield first. The two over the head stay
+// looser so they never touch the face. Rolled up they are the ball's radius again.
+const standHug = [.57, .71, .79, .83, .83, .79, .74, .68]
+/** Curl at which the face is fully drawn back under the shields: sooner than it shrinks, so the nose never pokes through a closing shield. */
+const FACE_TUCKED = .6
+
 // A saddle in the open back is a meridian of the closed ball. The
 // overlapping lips follow the same radius instead of jutting out as spikes.
 function saddle(tier: Tier, index: number) {
   const skin = new Skin()
-  const rows = [8, 4, 2][tier], columns = [18, 9, 6][tier]
   const crown = index % 2 ? ochre : color(0xb65330)
+  if (tier === 2) {
+    // Closed plates meet at exactly one eighth of a turn. A separate row of
+    // faces keeps the rim intact instead of crossing the next plate's lip.
+    const far = (u: number, v: number, band: boolean): [number, number, number, ReturnType<typeof color>] => {
+      const longitude = (u - .5) * arc, latitude = (v - .5) * 3.09
+      const dome = sin(PI * u), r = radius - .006 * (1 - dome)
+      const ring = r * cos(latitude)
+      const tint = band ? mix(sand, patina, .76 * smooth(abs(v - .5), .17, .47))
+        : mix(clay, crown, .52 + .48 * dome)
+      return [ring * sin(longitude), ring * cos(longitude) - spine, r * sin(latitude), tint]
+    }
+    skin.patch(1, 4, true, (u, v) => far(.15 * u, v, true))
+    skin.patch(2, 4, true, (u, v) => far(.15 + .85 * u, v, false))
+    return skin.finish()
+  }
+  const rows = tier ? 4 : 8, columns = tier ? 9 : 18
   const scallop = (v: number) => .5 + .5 * cos(v * 6 * PI)
   const sample = (u: number, v: number, inside: number): [number, number, number, ReturnType<typeof color>] => {
     const longitude = (u - .5) * .91 + .038 * scallop(v)
@@ -30,11 +55,9 @@ function saddle(tier: Tier, index: number) {
     return [ring * sin(longitude), ring * cos(longitude) - spine, r * sin(latitude), tint]
   }
   skin.patch(rows, columns, true, (u, v) => sample(u, v, 0))
-  if (tier !== 2) {
-    // Round the exposed rear lip over a darker return.
-    skin.patch(tier ? 1 : 2, columns, true, (u, v) => sample(.055 * (1 - u) ** 2, v, .017 * (1 - u)))
-    skin.patch(1, columns, true, (u, v) => sample(1 - .08 * u, v, .018 * u))
-  }
+  // Round the exposed rear lip over a darker return.
+  skin.patch(tier ? 1 : 2, columns, true, (u, v) => sample(.055 * (1 - u) ** 2, v, .017 * (1 - u)))
+  skin.patch(1, columns, true, (u, v) => sample(1 - .08 * u, v, .018 * u))
   return skin.finish()
 }
 
@@ -136,12 +159,15 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
         .225 * sin(pitch) + .071 * (cos(pitch) - 1), 0)
       for (let i = 0; i < bands.length; i++) {
         const angle = (i - 3.5) * turn
-        bands[i].position.set(bend * sin(angle), rise + bend * (cos(angle) - 1), 0)
+        // The hoop's centre sits `spine` under its anchor: hold it still while the hoop shrinks.
+        const hug = 1 - stand * (1 - standHug[i])
+        bands[i].position.set(bend * sin(angle), rise + bend * (cos(angle) - 1) + spine * (hug - 1), 0)
         bands[i].rotation.z = -angle
+        bands[i].scale.set(1, hug, hug)
       }
       belly.scale.set(1 - .48 * c, 1 + .15 * c, 1 + .095 * c)
       const hide = smooth(c, 0, .79)
-      face.position.set(.378 * (1 - hide), -.026 + .016 * stand, 0)
+      face.position.set(.378 * (1 - smooth(c, 0, FACE_TUCKED)), -.026 + .016 * stand, 0)
       face.scale.setScalar(1 - .85 * hide)
       face.rotation.set(0, -p.yaw * open, p.pitch * open - .84 * pitch, 'ZYX')
       eyes.scale.y = 1 - .96 * p.blink

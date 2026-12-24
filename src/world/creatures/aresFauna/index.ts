@@ -23,7 +23,8 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { currentHour, dayNow } from '../../sky/dayCycle'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -146,7 +147,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     const model = dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root)
     skimmers.push({ root, model, state: newSkimmerState(), drawn: { ripple: 0, amplitude: 0, bank: 0, settle: 0, look: 0, blink: 0 }, nudgeX: 0, nudgeZ: 0, ...newShield(.9) })
   }
-  batch.build(top, palette.fur, palette.polished, !mobile)
+  batch.build(top, palette.fur, palette.polished, !mobile, land)
   const levelTriangles = (name: string) => ['near', 'middle', 'far'].map(level => top.children
     .filter(mesh => (mesh as THREE.SkinnedMesh).isSkinnedMesh && mesh.name.startsWith(name + ',') && mesh.name.includes(`, ${level} `))
     .reduce((sum, mesh) => sum + (mesh as THREE.SkinnedMesh).geometry.index!.count / 3, 0))
@@ -287,7 +288,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) { shown = room; snapped = true }
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
-    const hour = currentHour(shown)
+    const hour = hourWhere(site.x, wrapSize, shown)
     // Offline, in the lab and in tests there is nobody but the camera.
     let people = worldPeople()
     if (!people.length) {
@@ -424,7 +425,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     }
     for (let j = 0; j < skimmers.length; j++) {
       const animal = skimmers[j]
-      const p = live && animal.root.visible ? animal.state : skimmerPose(plan!, j, t, currentHour(t), land, scratchSkimmer)
+      const p = live && animal.root.visible ? animal.state : skimmerPose(plan!, j, t, hourWhere(site.x, wrapSize, t), land, scratchSkimmer)
       visit(p.x, p.y + animal.shieldOffsetY, p.z, animal.shieldRadius, 3.4, 'ares-skimmer', 'Dust skimmers', true)
     }
   })
@@ -484,7 +485,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
   // Everyone is in its place from the start, drawn or not: tools, tests and the first frame
   // after the player arrives find the animals where the clock has them.
   {
-    const t = dayNow(), hour = currentHour(t)
+    const t = dayNow(), hour = hourWhere(site.x, wrapSize, t)
     for (let i = 0; i < tumblers.length; i++) {
       const state = tumblerPose(plan, i, t, land, tumblers[i].state)
       tumblers[i].root.position.set(state.x, state.y, state.z)

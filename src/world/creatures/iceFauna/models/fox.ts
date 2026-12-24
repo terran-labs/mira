@@ -16,13 +16,18 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const nose = joint(head,'nose',.166,.005)
   const tail = joint(body,'tail1',-.188,.015)
   const brush = joint(tail,'tail2',-.153)
-  const winter = { rings: 14, steps: 2, grain: 2.2, coat: .014 }
+  // The grain the small desert mammals took: three times the default, so the strokes are fine
+  // on an animal this size.
+  const winter = { rings: 14, steps: 2, grain: 3, coat: .014 }
   const coat = new Sculpt(ctx,body,'Winter ruff')
   coat.loft([
     [-.228,.004,0,.037],[-.203,.002,0,.092,.084],[-.138,-.006,0,.124,.11],
     [-.06,-.009,0,.127,.114],[.025,-.006,0,.132,.117],[.092,.002,0,.144,.126],
     [.136,.024,0,.14,.129],[.178,.043,0,.117,.112],[.209,.052,0,.067,.075],
-  ],white,winter)
+  // Tufts are scattered about each row of the loft, so two rows a station left bare bands
+  // between them: up close the coat looked knitted. Three rows a station close the bands; two
+  // fewer rings pay for most of them.
+  ],white,{...winter,rings:12,steps:3})
   coat.finish()
   const mask = new Sculpt(ctx,head,'Fox cheeks')
   mask.loft([
@@ -36,8 +41,11 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const gaze = new Sculpt(ctx,eyes,'Fox eyes',true)
   const tufts = new Sculpt(ctx,ears,'Rounded ears')
   for (const s of sides) {
-    gaze.oval([0,0,s*.084],[.016,.0109,.0108],0x090e18,.15,9)
-    gaze.oval([.005,.004,s*.093],[.003,.003,.002],0xebfeff,0,5)
+    // The cheek is .085 wide here and furred: an eye centred inside it showed as a speck, or
+    // not at all from the side. It now sits on the cheek, a little larger. From thirty metres,
+    // where the far level starts, it is about a pixel on a phone.
+    gaze.oval([0,0,s*.088],[.017,.013,.012],0x090e18,.15,9,true)
+    gaze.oval([.005,.004,s*.0985],[.003,.003,.002],0xebfeff,0,5)
     tufts.loft([[0,-.039,s*.067,.033,.031],[.002,.009,s*.076,.031,.028],
       [.002,.038,s*.081,.012,.012]],
     (p,top,side,t) => mix(snow,soot,smooth(p.x,.019,.033)*smooth(t,.16,.48)*.68),

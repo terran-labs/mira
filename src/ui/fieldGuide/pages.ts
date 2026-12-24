@@ -218,6 +218,12 @@ export const GUIDE_GROUPS: readonly GuideGroup[] = [
         // https://www.pbs.org/wnet/nature/arctic-fox-dive-bombs-lemmings-hidden-snow/14872
         fact: 'An arctic fox can hear a lemming moving under several inches of snow, and leaps high to dive in after the sound.',
       },
+      {
+        key: 'narwhal', name: 'Narwhal', shape: 'narwhal', ids: ['narwhals'],
+        doing: 'Surfacing in a crack in the sea ice, tusk first, with a calf close by.',
+        // https://www.fisheries.noaa.gov/species/narwhal
+        fact: 'A narwhal\'s tusk is not a horn but a tooth, which grows out through its upper lip in a spiral.',
+      },
     ],
   },
   {

@@ -563,6 +563,18 @@ else
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$CALVER" "$MILESTONE" "$COMMIT" "$BWHEN" "$ID" "$FINGERPRINT" >> release-notes/betas.tsv
     fi
     STAGING_DEPLOYED=""
+    # Room voice through the real relay (#841): two pages with fake microphones in a fresh room.
+    # Reported, never fatal: the beta is accepted and recorded by now, and a fault in the relay
+    # service or in this check is no reason to take it down.
+    if [ -z "$STUB" ]; then
+      echo "Checking room voice on $BETA_URL (about a minute)..."
+      if node tools/voice-smoke.mjs "$BETA_URL" >"$LOG-beta-voice.log" 2>&1; then
+        echo "VOICE CHECK: passed, $(grep -c '^VOICE PASS' "$LOG-beta-voice.log") checks on $BETA_URL"
+      else
+        grep '^VOICE FAIL' "$LOG-beta-voice.log" >&2 || tail -5 "$LOG-beta-voice.log" >&2 || true
+        printf 'VOICE CHECK FAILED on %s. The beta stands; tell the coordinator (log: %s).\n' "$BETA_URL" "$LOG-beta-voice.log" >&2
+      fi
+    fi
     echo
     echo "BETA OK: $CALVER ($MILESTONE $COMMIT), frozen as $ID, is live at $BETA_URL. Production was not touched."
     echo "Promote only on the owner's approval of $CALVER in their own words:"

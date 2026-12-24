@@ -21,23 +21,27 @@ const sand = color(0xedc995), milk = color(0xffebca), sienna = color(0xa25f3b), 
 function saddle(origin: number): Paint {
   return p => {
     const x = p.x+origin
-    const edge = .12-.15*Math.cos(6*x)+.034*Math.cos(20*x)
-    const mask = (1-smooth(Math.abs(x),.46,.7))*smooth(p.y,edge-.018,edge+.032)
+    // The saddle fades out over a band several rings wide. A narrow band with a fine scallop
+    // stepped from ring to ring and read as a saw-tooth edge (desert frame 02, e2fe67d50).
+    const edge = .12-.15*Math.cos(6*x)+.012*Math.cos(20*x)
+    const mask = (1-smooth(Math.abs(x),.4,.76))*smooth(p.y,edge-.1,edge+.12)
     return mix(mix(sand,milk,smooth(-p.y,.04,.23)),sienna,mask)
   }
 }
 
+// The head runs into the shoulder without a neck: the ring the two parts share (chest x .51,
+// head x 0) is as wide as its neighbours, and each part's hidden collar lies close under the other's skin.
 export function sandGrazerSkin(ctx: Coat, j: SandGrazerJoints) {
   const skin = {rings:24,steps:3,grain:.07}
   const chest = new Sculpt(ctx,j.chest,'Dune saddle')
   chest.loft([
     [-.57,0,0,.03],[-.5,0,0,.223],[-.37,0,0,.304,.293],[-.18,0,0,.36,.34],
-    [.036,0,0,.384,.369],[.25,0,0,.361,.35],[.41,0,0,.321,.323],[.51,.012,0,.276,.288],
-    [.617,.022,0,.198],[.676,.027,0,.028],
+    [.036,0,0,.384,.369],[.25,0,0,.361,.35],[.41,0,0,.326,.328],[.51,.012,0,.303,.311],
+    [.617,.022,0,.236],[.676,.027,0,.028],
   ],saddle(0),skin)
   const head = new Sculpt(ctx,j.head,'Scoop muzzle')
   head.loft([
-    [-.187,0,0,.035],[-.113,0,0,.225],[0,0,0,.276,.288],[.141,.022,0,.294,.302],
+    [-.187,0,0,.035],[-.113,0,0,.262],[0,0,0,.303,.311],[.141,.022,0,.298,.305],
     [.27,.023,0,.247,.271],[.337,-.011,0,.181,.219],[.398,-.047,0,.125,.138],[.437,-.047,0,.074,.085],
   ],saddle(.51),skin)
   const eyes = new Sculpt(ctx,j.head,'Grazer eyes',true)

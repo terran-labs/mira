@@ -49,7 +49,9 @@ function spinner(origin: number): Paint {
     const x = p.x + origin
     const back = .46 - .38 * Math.exp(-12 * (x + .06) ** 2) + .25 * smooth(-x,.35,1)
     const belly = -.58 + .18 * smooth(-x,.3,1) + .15 * smooth(x,.31,.66)
-    const flank = mix(pearl, silver, smooth(top, belly-.15, belly+.12))
+    // A wide, soft rise from the pale belly into the grey flank, as on the head: a narrow band
+    // followed the mesh and read as a hard line along the body from below (frame 03, e2fe67d50).
+    const flank = mix(pearl, silver, smooth(top, belly-.34, belly+.5))
     const skin = mix(flank, cape, smooth(top, back-.16, back+.12))
     const path = -.59 + .46 * smooth(x,.14,.51)
     const stripe = smooth(x,.09,.18) * (1-smooth(x,.48,.55)) * (1-smooth(Math.abs(top-path),.073,.245))

@@ -1,5 +1,5 @@
 import { color, joint, mix, sides, smooth, type Paint } from '../../worldFauna/sculpt'
-import { eyes, sculpt, span, whiskers } from './parts'
+import { eyes, sculpt, span, whiskers, FINE } from './parts'
 import type { DrylandBuilder, PrairieDogPose } from './types'
 
 export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
@@ -13,30 +13,30 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   const body = sculpt(ctx,frame,'barrel',(s,t) => {
     if (t === 2) {
       s.loft([[-.054,0,0,.016],[.008,.01,0,.078,.075],[.088,.006,0,.079,.068],
-        [.163,.009,0,.061,.055],[.222,.02,0,.021]],coat,{rings:5,steps:1})
+        [.163,.009,0,.061,.055],[.222,.02,0,.021]],coat,{grain:FINE,rings:5,steps:1})
       return
     }
     s.loft([[-.054,0,0,.012],[-.034,.008,0,.05,.053],[.01,.01,0,.074,.073],
       [.062,.005,0,.078,.068],[.118,.006,0,.069,.058],[.163,.009,0,.059,.055],
       [.203,.016,0,.041,.039],[.222,.02,0,.017]],
-    coat,{rings:t ? 8 : 16,steps:t ? 1 : 2})
+    coat,{grain:FINE,rings:t ? 8 : 16,steps:t ? 1 : 2})
   })
   const tail = sculpt(ctx,frame,'black tip',(s,t) => {
     s.loft([[.009,0,0,.015],...(t === 2 ? [] : [[-.018,.004,0,.017]]),[-.043,.01,0,.016],
       [-.067,.023,0,.015],...(t === 2 ? [] : [[-.084,.036,0,.011]]),[-.091,.045,0,.003]],
     (_,__,___,a) => mix(tawny,color(0x302327),smooth(a,.5,.66)),
-    {rings:[11,6,4][t],steps:t ? 1 : 2})
+    {grain:FINE,rings:[11,6,4][t],steps:t ? 1 : 2})
   })
   const head = sculpt(ctx,frame,'face',(s,t) => {
     if (t === 2) {
       s.loft([[-.05,0,0,.014],[-.016,.002,0,.053],[.03,.001,0,.051,.049],
         [.066,-.009,0,.025,.029],[.088,-.005,0,.012,.016]],
-      (p,top,side,a) => mix(coat(p,top,side,a),bark,smooth(a,.78,.97)),{rings:6,steps:1})
+      (p,top,side,a) => mix(coat(p,top,side,a),bark,smooth(a,.78,.97)),{grain:FINE,rings:6,steps:1})
       return
     }
     s.loft([[-.05,0,0,.01],[-.027,0,0,.046,.044],[.002,.003,0,.053,.053],
       [.03,.001,0,.049,.047],[.054,-.007,0,.033,.037],[.071,-.01,0,.022,.027],
-      [.082,-.007,0,.012,.016]],coat,{rings:t ? 8 : 16,steps:t ? 1 : 2})
+      [.082,-.007,0,.012,.016]],coat,{grain:FINE,rings:t ? 8 : 16,steps:t ? 1 : 2})
     s.oval([.079,-.005,0],[.01,.009,.016],bark,0,t ? 5 : 9)
     for (const d of sides) {
       s.oval([-.014,.014,d*.048],[.013,.015,.008],oat,.1,t ? 4 : 8)
@@ -56,7 +56,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
       const r = front ? .026 : .046
       s.loft([[-.032,0,0,.011],[.004,0,0,r,r*.78],[.033,.003,0,r*.92,r*.72],
         ...(t === 2 ? [] : [[.057,0,0,r*.72,r*.59]]),[.074,0,0,.009]],
-        coat,{rings:[11,6,4][t],steps:t ? 1 : 2})
+        coat,{grain:FINE,rings:[11,6,4][t],steps:t ? 1 : 2})
     })
     const lower = sculpt(ctx,frame,front ? 'forearm' : 'ankle',(s,t) => {
       s.tube([[-.008,0,0,.013],[.009,.002,0,.018],...(t === 2 ? [] : [[.034,0,0,.011]]),
@@ -69,7 +69,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
         return
       }
       s.loft([[-.009,0,0,.007],[.01,0,0,.012,.015],
-        [l*.74,0,0,.01,.016],[l,0,0,.005,.009]],oat,{rings:t ? 6 : 8,steps:t ? 1 : 2})
+        [l*.74,0,0,.01,.016],[l,0,0,.005,.009]],oat,{grain:FINE,rings:t ? 6 : 8,steps:t ? 1 : 2})
       if (!t) for (const i of [-1,0,1]) s.oval([l*.88,0,i*.008],[.009,.006,.006],oat,0,4)
     })
     if (front) joint(paw,'fingertips',.035)

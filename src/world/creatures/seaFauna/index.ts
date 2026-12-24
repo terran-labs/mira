@@ -30,6 +30,7 @@ import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/f
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { bodySplash } from '../../water/splash'
 import type { TerrainData } from '../../terrain/generate'
@@ -39,7 +40,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
-import { BowRide, Visit } from '../swim/behave'
+import { BowRide, Facing, Visit, lookBearing } from '../swim/behave'
 import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
 import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculpt'
@@ -74,6 +75,10 @@ const DOLPHIN_LENGTH = 1.9
 /** Most dolphins drawn at the near level at once, and how much closer one already near counts as (squared distance). */
 const NEAR_DOLPHINS = 3, NEAR_KEEP = 0.72
 /** A spinner's half width and weight, for the splash it makes crossing the surface. */
+/** A spy-hopping dolphin shows its side to a hull within this many metres, and turns its belly this far from it, radians. */
+const SPYHOP_NOTICE = 80, SPYHOP_TURN = 1.9
+/** How fast a dolphin standing up turns to something new to look at, radians a second: a brisk roll, never a snap. */
+const SPYHOP_ROLL = 2.2
 const DOLPHIN_BEAM = 0.2, DOLPHIN_MASS = 75
 /** Distances a turtle is drawn near, middle, and at all; and its shell's half length. */
 export const TURTLE_NEAR = 10
@@ -102,6 +107,8 @@ interface Dolphin extends Shielded {
   near: boolean
   /** Squared distance from the eye this frame. */
   d2: number
+  /** Which way it faces while standing up to look, kept so a new hull turns it and does not snap it. */
+  facing: Facing
   /** Height of the body centre above the surface on the frame before, for the splash as it crosses; NaN when unknown. */
   above: number
   /** Where it was last drawn (the image nearest the camera). */
@@ -149,7 +156,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = dolphinJoints(root, plan.dolphins.members[m]?.scale ?? 1)
     dolphinSkin(coat, joints)
-    dolphins.push({ root, joints, pose: newSwimPose(), near: false, d2: 0, above: NaN, x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
+    dolphins.push({ root, joints, pose: newSwimPose(), near: false, d2: 0, facing: new Facing(), above: NaN, x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   const turtles: Turtle[] = []
   for (let i = 0; i < TURTLES; i++) {
@@ -159,7 +166,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = turtleJoints(root, plan.turtles[i]?.members[0]?.scale ?? 1)
     turtleSkin(coat, joints)
-    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i)), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
+    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i), TURTLE_HALF), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   // The strand of seaweed the pod hands round: one soft ribbon, its own small animal in the batch.
   const strand = new THREE.Group()
@@ -189,6 +196,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     length: REEF_FISH_LENGTH[s],
   }))
   let schools = new ReefSchools(group, plan.schools, models, fishMaterial)
+  markStaticCurveTree(group)
   let schoolsOf = plan
 
   // Force fields: a small pool of the shared visual, the first one built under the loading cover.
@@ -238,7 +246,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   if (typeof game.add === 'function') game.add({ precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }, 'Tropic sea warm-up')
 
   const ride = new BowRide(data.seed ^ 0x1863)
-  const visit = new Visit(data.seed ^ 0x2863)
+  const visit = new Visit(data.seed ^ 0x2863, DOLPHIN_LENGTH * 0.5)
   const centre = { x: 0, z: 0 }
   const bodies: SwimBody[] = []
   const passing: SwimBody[] = []
@@ -273,6 +281,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       // of the sea's own change; the material and its pipeline are kept).
       schools.dispose()
       schools = new ReefSchools(group, p.schools, models, fishMaterial)
+      markStaticCurveTree(group)
       schoolsOf = p
     }
     camera.getWorldPosition(eye)
@@ -313,7 +322,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         if (!member) { d.root.visible = false; releaseField(d); continue }
         const pose = m === 0 ? first : podPose(pod, sea, m, shown, d.pose)
         ride.apply(pose, sea, m, pod.members.length)
-        if (m === 0) visit.apply(pose, sea, shown, DOLPHIN_LENGTH * 0.5)
+        if (m === 0) visit.apply(pose, sea, shown)
         // The image nearest the camera across the world's seam.
         d.x = pose.x + Math.round((eye.x - pose.x) / size) * size
         d.z = pose.z + Math.round((eye.z - pose.z) / size) * size
@@ -333,14 +342,25 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
           bodySplash(game, splashAt, splashVelocity, DOLPHIN_BEAM, DOLPHIN_MASS)
         }
         d.above = d.root.visible && dt > 0 ? above : d.above
-        if (!d.root.visible) { d.above = NaN; releaseField(d); continue }
+        if (!d.root.visible) { d.above = NaN; d.facing.reset(); releaseField(d); continue }
         if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
         d.d2 = d2
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
         // A glance at whoever is being visited, by the one doing the visiting.
         const glance = m === 0 ? 0.3 * visit.weight : 0
-        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance })
+        // Standing up to look, it turns side on and a little past to the nearest hull (or the eye,
+        // with none about), so its eye, beak and grey cape are what is seen and not a white belly.
+        let face = 0
+        if (pose.upright > 0) {
+          // The bearing to it in the sense of `rotation.y`, turned to and not jumped to when what
+          // is nearest changes (a second hull arriving used to spin a standing dolphin in a frame),
+          // and the belly turned well away from it.
+          const bearing = lookBearing(pose.x, pose.z, size, vehicles, SPYHOP_NOTICE, eye.x - d.x, eye.z - d.z)
+          face = d.facing.toward(bearing, SPYHOP_ROLL, dt) + SPYHOP_TURN - pose.yaw
+          face -= Math.round(face / (2 * Math.PI)) * 2 * Math.PI
+        } else d.facing.reset()
+        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance, face })
       }
       // At most `NEAR_DOLPHINS` of the pod are drawn at the near level at once, the nearest ones;
       // the rest of a close pod are at the middle level, which is one draw and a third of the
@@ -382,7 +402,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       if (!round || !member) { turtle.root.visible = false; releaseField(turtle); continue }
       const pose = podPose(round, sea, 0, shown, turtle.pose)
       turtle.visit.update(dt, sea, pose.x, pose.z, people, pose.breath > 0)
-      turtle.visit.apply(pose, sea, shown, TURTLE_HALF)
+      turtle.visit.apply(pose, sea, shown)
       turtle.x = pose.x + Math.round((eye.x - pose.x) / size) * size
       turtle.z = pose.z + Math.round((eye.z - pose.z) / size) * size
       turtle.root.position.set(turtle.x, pose.y, turtle.z); turtle.root.rotation.y = pose.yaw
