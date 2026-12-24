@@ -14,6 +14,8 @@
  *      exceeds `maxTerrainKtx2DesktopBytes`, or all terrain KTX2 packs together exceed
  *      `maxTotalTerrainKtx2Bytes`.
  *   5. Any share card exceeds `maxShareCardBytes` or any other image exceeds `maxImageBytes`.
+ *   6. A model file ships that no deployed script names, or an HTML page names one (#1025):
+ *      every model file must be reachable by a player, and the first download requests none.
  *
  * LIMITS below is the one place the numbers live. `limitsTable()` prints them, and
  * `node tools/living-docs.mjs sync` copies that table into docs/PERFORMANCE-STANDARDS.md.
@@ -57,6 +59,15 @@ export const LIMITS = {
   maxTotalTerrainCliffKitBytes: 750 * KiB,
 }
 
+/**
+ * The source files allowed to request a model file, each approved by the owner by name (#1025,
+ * 24 December 2026: "Keep Omega, tighten the rule"). Adding a file here needs his approval naming
+ * the model it loads. tools/build-size-check.test.mjs fails when any other file under src/ imports one.
+ */
+export const MODEL_LOADERS = [
+  'src/vehicles/omega/stockBase.ts', // Omega, #783, 19 December 2026
+]
+
 /** What each limit covers, in the order the documents list them. A limit with no entry here fails limitsTable(). */
 const LIMIT_LABELS = {
   maxTotalRawBytes: 'Everything deployed, raw',
@@ -95,6 +106,7 @@ export function limitsTable(limits = LIMITS) {
     ...sizes.slice(0, 2),
     `| Video and animation binaries (${videos}) | \`0\` | \`VIDEO_RE\` |`,
     '| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |',
+    '| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |',
     ...sizes.slice(2),
   ].join('\n')
 }
@@ -151,6 +163,9 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   let totalVehicleGlbRaw = 0
   let totalTerrainKtx2Raw = 0
   let totalTerrainCliffKitRaw = 0
+  const models = [] // every model file the placement rules allow
+  const scripts = [] // the text of every deployed script
+  const pages = [] // [path, text] of every deployed HTML page
 
   for (const full of walk(distDir)) {
     const rel = relative(distDir, full).split(sep).join('/')
@@ -167,6 +182,10 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     categories[cat].files++
     categories[cat].raw += raw
     categories[cat].gzip += gzip
+
+    if (/\.(js|mjs)$/i.test(rel)) scripts.push(buf.toString('latin1'))
+    else if (/\.html?$/i.test(rel)) pages.push([rel, buf.toString('latin1')])
+    if (GLB.test(rel) && (TERRAIN_CLIFF_GLB.test(rel) || VEHICLE_GLB.test(rel))) models.push(rel)
 
     if (VIDEO_RE.test(rel)) {
       violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
@@ -221,6 +240,20 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     } else if (IMAGE_RE.test(rel) && !SHARE_CARD_RE.test(rel) && raw > limits.maxImageBytes) {
       violations.push(`image exceeds ${fmtBytes(limits.maxImageBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
     }
+  }
+
+  // #1025: every model file must be reachable by a player, and the first download requests none.
+  // A file is reachable when a deployed script names it; Vite writes the hashed name into the
+  // chunk of whichever loader imports it. A page that names one would fetch it before play.
+  for (const rel of models) {
+    const name = rel.slice(rel.lastIndexOf('/') + 1)
+    if (!scripts.some(text => text.includes(name))) {
+      violations.push(`model file nothing requests in dist/: ${rel} (no deployed script names it; remove it or load it)`)
+    }
+  }
+  for (const [rel, text] of pages) {
+    const named = /[\w./-]*\.glb\b/i.exec(text)
+    if (named) violations.push(`${rel} names a model file (${named[0]}); the first download must request none`)
   }
 
   if (totalVehicleGlbRaw > limits.maxTotalVehicleGlbBytes) {

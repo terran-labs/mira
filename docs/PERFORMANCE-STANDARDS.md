@@ -671,6 +671,7 @@ Enforced today, so a change need not re-prove it:
 | Everything deployed, gzip | `<= 10.5 MiB` | `LIMITS.maxTotalGzipBytes` |
 | Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
 | Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
+| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
 | The generated share card | `<= 320 KiB` | `LIMITS.maxShareCardBytes` |
 | Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
 | One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |

@@ -3,9 +3,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { LIMITS, checkBuildSize, formatReport, limitsTable, statedSize } from './build-size-check.mjs'
+import * as shippedAssets from './check-shipped-assets.mjs'
+import { LIMITS, MODEL_LOADERS, checkBuildSize, formatReport, limitsTable, statedSize } from './build-size-check.mjs'
 
 function makeDist(files) {
   const dir = mkdtempSync(join(tmpdir(), 'mira-build-size-'))
@@ -115,6 +116,7 @@ describe('build-size-check (#476)', () => {
     const dir = makeDist({
       'index.html': '<!doctype html><title>Mira</title>',
       'assets/vehicles/omega-base.a1b2c3d4.glb': glb,
+      'assets/omega-base.x1y2z3w4.js': 'export default "/assets/vehicles/omega-base.a1b2c3d4.glb"',
     })
     try {
       const res = checkBuildSize(dir)
@@ -225,6 +227,7 @@ describe('build-size-check (#476)', () => {
       'assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb': faceGlb,
       'assets/terrain/cliffs/alpine-cliff-wing.e5f6g7h8.glb': wingGlb,
       'assets/terrain/cliffs/alpine-cliff-maps.i9j0k1l2.ktx2': mapsKtx2,
+      'assets/cliffs.x1y2z3w4.js': 'const urls = ["/assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb", "/assets/terrain/cliffs/alpine-cliff-wing.e5f6g7h8.glb"]',
     })
     try {
       const res = checkBuildSize(okDir)
@@ -249,6 +252,33 @@ describe('build-size-check (#476)', () => {
       assert.ok(res.violations.some(v => v.includes('terrain cliff KTX2 exceeds')))
     } finally {
       rmSync(badDir, { recursive: true, force: true })
+    }
+  })
+
+  // The bug this catches (#1025): a model file rides in every build and no player can ever load it,
+  // as four cliff meshes did until #957, or the first page fetches one before the lobby is up.
+  it('rejects a model file no deployed script names, and a page that names one', () => {
+    const glb = makeGlb(VALID_VEHICLE_GLTF, 16 * 1024)
+    const orphan = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/vehicles/omega-base.a1b2c3d4.glb': glb,
+      'assets/main.x1y2z3w4.js': 'console.log("no model here")',
+    })
+    const preloaded = makeDist({
+      'index.html': '<!doctype html><link rel="preload" href="/assets/vehicles/omega-base.a1b2c3d4.glb" as="fetch">',
+      'assets/vehicles/omega-base.a1b2c3d4.glb': glb,
+      'assets/omega-base.x1y2z3w4.js': 'export default "/assets/vehicles/omega-base.a1b2c3d4.glb"',
+    })
+    try {
+      const lost = checkBuildSize(orphan)
+      assert.equal(lost.ok, false)
+      assert.deepEqual(lost.violations, ['model file nothing requests in dist/: assets/vehicles/omega-base.a1b2c3d4.glb (no deployed script names it; remove it or load it)'])
+      const early = checkBuildSize(preloaded)
+      assert.equal(early.ok, false)
+      assert.deepEqual(early.violations, ['index.html names a model file (/assets/vehicles/omega-base.a1b2c3d4.glb); the first download must request none'])
+    } finally {
+      rmSync(orphan, { recursive: true, force: true })
+      rmSync(preloaded, { recursive: true, force: true })
     }
   })
 
@@ -297,7 +327,7 @@ describe('the stated limits are the enforced ones', () => {
         `\`<= ${s('maxTotalRawBytes')}\` raw / \`<= ${s('maxTotalGzipBytes')}\` gzip`,
         '`0` videos',
         `\`<= ${s('maxImageBytes')}\`/image`,
-        `\`<= ${s('maxVehicleGlbBytes')}\`/file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`,
+        `at most ${s('maxVehicleGlbBytes')} a file and ${s('maxTotalVehicleGlbBytes')} together`,
         `\`<= ${s('maxTerrainKtx2MobileBytes')}\` mobile / \`<= ${s('maxTerrainKtx2DesktopBytes')}\` desktop, \`<= ${s('maxTotalTerrainKtx2Bytes')}\` total`,
       ],
       'src/vehicles/AGENTS.md': [`\`<= ${s('maxVehicleGlbBytes')}\` raw per file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`],
@@ -310,10 +340,28 @@ describe('the stated limits are the enforced ones', () => {
 
   it('no document states a different total', () => {
     const totals = { raw: s('maxTotalRawBytes'), gzip: s('maxTotalGzipBytes') }
-    for (const rel of ['AGENTS.md', 'docs/PERFORMANCE-STANDARDS.md', 'ops/RELEASE.md', 'ops/RELEASE-PERFORMANCE.md', 'README.md', '.claude/skills/mira-performance/SKILL.md']) {
+    for (const rel of ['AGENTS.md', 'docs/PERFORMANCE-STANDARDS.md', 'ops/DECISIONS.md', 'ops/RELEASE.md', 'ops/RELEASE-PERFORMANCE.md', 'README.md', '.claude/skills/mira-performance/SKILL.md']) {
       for (const [, size, kind] of text(rel).matchAll(/<= ?([\d.]+ MiB)`? (raw|gzip)\b/g)) {
         assert.equal(size, totals[kind], `${rel} states a ${kind} total of ${size}; the gate enforces ${totals[kind]}`)
       }
     }
+  })
+
+  // The bug this catches (#1025): a new source file starts loading a model file nobody approved.
+  it('only the approved loaders import a model file', () => {
+    const importsModel = /from\s+['"][^'"]+\.glb(\?url)?['"]|import\.meta\.glob[^)]*\.glb|new URL\([^)]*\.glb/
+    const found = []
+    const visit = dir => {
+      for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${entry.name}`
+        if (entry.isDirectory()) visit(rel)
+        else if (/\.(ts|tsx|js|mjs)$/.test(entry.name) && importsModel.test(text(rel))) found.push(rel)
+      }
+    }
+    visit('src')
+    // The cliff kit's loader goes with the kit (#957). Until then the gates still allow its files,
+    // and this test allows its loader; once that allowance is gone, so is this one.
+    const allowed = [...MODEL_LOADERS, ...('TERRAIN_CLIFF_GLB' in shippedAssets ? ['src/world/terrain/heroCliffKitLoad.ts'] : [])]
+    assert.deepEqual(found.sort(), allowed.filter(rel => found.includes(rel) || MODEL_LOADERS.includes(rel)).sort())
   })
 })
