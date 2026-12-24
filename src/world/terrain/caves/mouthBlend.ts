@@ -118,6 +118,19 @@ export const mouthSkyShare = (threshold: N): N => float(1).sub(smoothstep(-4, 1,
 /** 1 where a cave near the camera gives this point a threshold distance, 0 beyond the field's reach. */
 export const mouthFieldNear = (threshold: N): N => smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 2, threshold)
 
+/**
+ * How much of the cave's own rock (its grain, joints, seams and damp) shows at a point: 0 from the
+ * open hill to just past the threshold, where the ground is already all stone, then 1 a few metres
+ * in. The cave rock's material fades its own look in by this, so the place the look changes is set
+ * by the distance to the threshold and its break-up noise, never by where the cut's triangles end:
+ * the cut face outside the brow wears the hill's surface, as the hill's skin beside it does.
+ * 1 beyond the field's reach, so a cave too far from the camera to have a field keeps its rock.
+ */
+export const mouthRockShare = (threshold: N, blend: N): N => {
+  const w = float(threshold).add(blend.w.mul(mouthU.z))
+  return mix(float(1), smoothstep(0.75, 3.25, w), mouthFieldNear(threshold))
+}
+
 /** How damp the rock is by the mouth, 0 to `terrain.caveMouthStain`: under the brow and the first metres in. */
 export const mouthDamp = (threshold: N): N =>
   smoothstep(-2, 0.5, threshold).mul(float(1).sub(smoothstep(5, 11, threshold))).mul(mouthU.w)

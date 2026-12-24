@@ -28,7 +28,7 @@ import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSk
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance } from './skyAccessNodes'
 import { caveAccessAt, caveThresholdAt } from '../../sky/terminatorNodes'
-import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
+import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthRockShare, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
@@ -194,7 +194,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // stone weight is 1: the cave's floor and back wall are stone (the owner, 24 December 2026).
   const floorSoil = mouthFieldNear(threshold).mul(float(1).sub(caveMouth.y)).mul(smoothstep(0.55, 0.85, normalGeometry.y))
   // The split edge must reach full ground albedo, roughness and relief together.
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0)).mul(float(1).sub(floorSoil))).toVar()
+  // The cave's own rock shows only from just inside the threshold (mouthRockShare): the cut face
+  // outside the brow is the hill's surface, so the look never changes along the edge of a mesh (#817).
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0)).mul(float(1).sub(floorSoil)).mul(mouthRockShare(threshold, caveMouth))).toVar()
   const exteriorStoneFade = inside
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'

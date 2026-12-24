@@ -61,7 +61,7 @@ const planMouths = ({ owner, limit }) => {
       chosen = [near, ...mouths.filter((m) => m !== near)].slice(0, limit + 1)
       views.push({
         name: 'owner-pose', park: [353.3, -298.7], face: [near.x, near.z],
-        camera: [350.0, 26.0, -303.9], target: [353.3, ground(353.3, -298.7) + 0.8, -298.7], fov: 60,
+        camera: [350.0, 26.0, -303.9], target: [353.3, ground(353.3, -298.7) + 2.2, -298.7], fov: 78,
       })
     }
   }
@@ -74,8 +74,8 @@ const planMouths = ({ owner, limit }) => {
       views.push({ name: `${m.name}-approach`, park, face: [m.x, m.z], camera: [x, Math.max(ground(x, z) + 2.6, m.floor + 3), z], target: [m.x, m.floor + 2, m.z], fov: 60 })
     }
     {
-      const [x, z] = p(8, m.half + 4), [tx, tz] = p(1, m.half)
-      views.push({ name: `${m.name}-lip`, park, face: [m.x, m.z], camera: [x, ground(x, z) + 2, z], target: [tx, m.floor + 1.2, tz], fov: 60 })
+      const [x, z] = p(10, m.half + 1.5), [tx, tz] = p(0.5, m.half)
+      views.push({ name: `${m.name}-lip`, park, face: [m.x, m.z], camera: [x, ground(x, z) + 2.4, z], target: [tx, m.floor + 1.0, tz], fov: 60 })
     }
     {
       const [x, z] = p(320, 40)
@@ -105,6 +105,8 @@ try {
       // The static server answers no POST (the game's own reports home): not the page's fault.
       page.on('console', (m) => { if ((m.type() === 'error' || /pipeline|shader|wgsl|validation/i.test(m.text()) && m.type() === 'warning') && !/status of 405/.test(m.text())) errors.push(`console ${m.type()}: ${m.text()}`) })
       await page.routeWebSocket(/\/ws/, (socket) => socket.close())
+      // gfx.profile = 1 (Mobile), from the store the game reads it from at start (quality.ts PROFILE_KEY).
+      if (phone) await page.addInitScript(() => { try { localStorage.setItem('mira.graphics.profile', '1') } catch { /* The check below fails the take. */ } })
       // High on the desktop, as the owner had it; Medium on the phone, where phones start.
       await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${world}&gfx=${phone ? 2 : 3}&daydream=0`)
       const row = { world, size, label, shots: [], errors }
@@ -128,9 +130,15 @@ try {
         row.backend = await page.evaluate(() => (window.mira.game.renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl'))
         // The profile the game itself resolved, read from what it says about the device. A phone
         // frame taken on the desktop profile is not a phone frame: the take fails.
-        row.device = await page.evaluate(() => ({ agentMobile: /Mobile/.test(navigator.userAgent), touch: navigator.maxTouchPoints, profile: window.mira.game.quality?.profile ?? window.mira.diagnostics?.profile ?? null }))
-        if (phone && row.device.profile !== null && row.device.profile !== 'mobile') throw new Error(`the game runs its ${row.device.profile} profile on a phone page`)
-        if (phone && row.device.profile === null) errors.push('could not read the quality profile on the phone page: frames are unconfirmed as phone')
+        // The profile the game resolved, on a built page: the forced setting (1 is Mobile, quality.ts
+        // resolvedQualityProfile) and a preset only the mobile table turns on below Cinematic
+        // (sky.viewLut). A phone frame taken on the desktop profile is not a phone frame: the take fails.
+        row.device = await page.evaluate(() => {
+          const s = window.mira, forced = Number(s.params.get('gfx.profile')?.value), lut = Number(s.params.get('sky.viewLut')?.value)
+          return { agentMobile: /Mobile/.test(navigator.userAgent), touch: navigator.maxTouchPoints, forced, viewLut: lut, profile: forced === 1 && lut > 0 ? 'mobile' : forced === 2 || !(lut > 0) ? 'desktop' : 'unknown' }
+        })
+        if (phone && row.device.profile !== 'mobile') throw new Error(`the game runs its ${row.device.profile} profile on a phone page (gfx.profile ${row.device.forced}, sky.viewLut ${row.device.viewLut})`)
+        if (!phone && row.device.profile !== 'desktop') throw new Error(`the game runs its ${row.device.profile} profile on a desktop page`)
         let parkedAt = ''
         for (const view of plan.views) {
           const key = view.park.join(',')
@@ -151,11 +159,20 @@ try {
             s.camera.setCinematicPose(new V(...view.camera), new V(...view.target), view.fov)
           }, view)
           // The camera eases to its pose: wait until it has arrived, then for the frame to settle.
-          await page.waitForFunction((view) => {
-            const c = window.mira.game.camera.position
-            return Math.hypot(c.x - view.camera[0], c.y - view.camera[1], c.z - view.camera[2]) < 0.2
-          }, view, { timeout: 90000 }).catch(() => { errors.push(`camera did not reach ${view.name}`) })
+          await page.evaluate(() => { window.__cam = null; window.__still = 0 })
+          await page.waitForFunction(() => {
+            const c = window.mira.game.camera.position, last = window.__cam
+            window.__still = last && Math.hypot(c.x - last[0], c.y - last[1], c.z - last[2]) < 0.002 ? window.__still + 1 : 0
+            window.__cam = [c.x, c.y, c.z]
+            return window.__still > 45
+          }, null, { timeout: 90000, polling: 'raf' }).catch(() => { errors.push(`camera never came to rest at ${view.name}`) })
           await ticks(page, 120)
+          // Where it came to rest, against where it was asked to be: more than 3 m off is not this view.
+          view.cameraOff = await page.evaluate((view) => {
+            const c = window.mira.game.camera.position
+            return Math.hypot(c.x - view.camera[0], c.y - view.camera[1], c.z - view.camera[2])
+          }, view)
+          if (view.cameraOff > 3) errors.push(`${view.name}: the camera rested ${view.cameraOff.toFixed(1)} m from its pose`)
           // The Buggy's speed in the frame: a parked vehicle must be at rest (the filming principle).
           const speed = await page.evaluate(() => { const v = window.mira.player.body.linvel(); return Math.hypot(v.x, v.y, v.z) })
           if (speed > 0.15) errors.push(`${view.name}: the Buggy was moving at ${speed.toFixed(2)} m/s`)
