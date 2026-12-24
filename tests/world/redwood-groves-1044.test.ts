@@ -1,20 +1,24 @@
 /**
  * Redwood groves on a fresh Alpine world (#1044). What must stay true for a player: the groves are
- * there, with ferns on their floor; nothing that grows or lies in a grove is on a road or a pad; and
- * no fern stands inside a trunk. How many of each is tuning and is reported by
- * tools/forest-kinds-map.ts, not held here.
+ * there, with ferns on their floor; nothing that grows or lies in a grove is on a road or a pad; no
+ * fern stands inside a trunk; and a vehicle saved where a tree has since been planted is set down
+ * beside it, at rest. How many of each is tuning and is reported by tools/forest-kinds-map.ts, not
+ * held here.
  */
-import { afterAll, describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three/webgpu'
+import { worldSeed } from '../../shared/params'
+import { scenerySpringPhysics } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { FIXED_DT, createWorld, initPhysics } from '../../src/core/physics'
+import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import { headingOf } from '../../src/core/worldEntry'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Terrain } from '../../src/world/Terrain'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
-import { Trees } from '../../src/world/terrain/trees'
+import { Trees, blankSolid, forEachTreeSolidNear, treeSolidsOf, type TreeSolid } from '../../src/world/terrain/trees'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -28,6 +32,8 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 const SEED = 894493
+/** A person's walking pace, m/s: a vehicle set down beside a tree settles on its springs and no more. */
+const WALKING_PACE = 1.4
 let made: { data: TerrainData; ferns: Float32Array } | undefined
 function world() {
   if (!made) {
@@ -98,55 +104,101 @@ describe('Redwood groves (#1044)', () => {
     }
   })
 
-  // The owner, 24 December 2026: new trees are planted in saved worlds too, so a saved pose can lie
-  // inside a trunk. Nothing but physics may move the player (AGENTS.md): the trunk must push the buggy
-  // out without throwing it, onto ground it can drive off from.
-  it('pushes a buggy that wakes inside the widest trunk out, unhurt and able to drive off', async () => {
+  // The owner, 24 December 2026: new trees are planted in saved worlds too, so a saved spot can lie
+  // inside a trunk, a log or a stump. Left to the physics engine the vehicle is thrown (28 m/s and
+  // 79 m from the widest trunk, measured on this world), so the resume sets it down beside the tree.
+  it('sets a vehicle saved where a trunk, a log or a stump now stands down beside it, at rest', async () => {
     await initPhysics()
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
     const { data } = world()
-    const t = data.trees
-    let widest = -1
-    for (let i = 0; i < t.length; i += TREE_STRIDE) if (t[i + 4] === SPECIES.redwood && (widest < 0 || t[i + 3] > t[widest + 3])) widest = i
-    const tx = t[widest], tz = t[widest + 2], foot = SceneryCatalog.redwood.foot.radius * t[widest + 3] * 1.15
+    const t = data.trees, springs = Boolean(scenerySpringPhysics.value)
+    const largest = (species: number) => {
+      let best = -1
+      for (let i = 0; i < t.length; i += TREE_STRIDE) if (t[i + 4] === species && (best < 0 || t[i + 3] > t[best + 3])) best = i
+      expect(best, `a tree of species ${species}`).toBeGreaterThanOrEqual(0)
+      return best / TREE_STRIDE
+    }
     const sampler = new HeightSampler(data)
     const sim = createWorld(9.81)
-    createTerrainCollider(sim, data, tx, tz)
+    const first = largest(SPECIES.redwood) * TREE_STRIDE
+    createTerrainCollider(sim, data, t[first], t[first + 2])
     const scene = new Scene()
     const trees = new Trees(scene, sampler, new PerspectiveCamera(), sim)
     const terrain = {
       size: data.size, wrapSize: data.size,
       heightAt: (x: number, z: number) => sampler.heightAt(x, z),
       normalAt: (x: number, z: number, out: Vector3) => sampler.normalAt(x, z, out),
-      spawnPoint: () => ({ position: new Vector3(tx, sampler.heightAt(tx, tz) + 1.2, tz), heading: 0 }),
+      spawnPoint: () => ({ position: new Vector3(t[first], sampler.heightAt(t[first], t[first + 2]) + 1.2, t[first + 2]), heading: 0 }),
+      // As ProceduralTerrain answers it: the planted trees, at their colliders' sizes.
+      forEachTreeSolidNear: (x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void) => forEachTreeSolidNear(data, springs, x, z, reach, visit),
       dispose() {},
     } as unknown as Terrain
     const game = { world: sim, scene, tick: 0, input: { state: emptyInput() } } as unknown as Game
-    const buggy = new MiraBuggy(game, terrain, new Vector3(tx, sampler.heightAt(tx, tz) + 1.2, tz), 0)
-    try {
-      trees.syncColliders(tx, tz)
-      sim.step()
-      const off = () => { const p = buggy.body.translation(); return Math.hypot(wrapDelta(tx, p.x, data.size), wrapDelta(tz, p.z, data.size)) }
-      let fastest = 0, highest = -Infinity, outAt = -1
-      const steps = Math.round(5 / FIXED_DT)
-      for (let i = 0; i < steps; i++) {
-        buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT)
-        const p = buggy.body.translation(), v = buggy.body.linvel()
-        expect(Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)).toBe(true)
-        fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z))
-        highest = Math.max(highest, p.y - sampler.heightAt(p.x, p.z))
-        if (outAt < 0 && off() > foot) outAt = (i + 1) * FIXED_DT
+    const buggy = new MiraBuggy(game, terrain, new Vector3(t[first], sampler.heightAt(t[first], t[first + 2]) + 40, t[first + 2]), 0)
+    const facing = 0.7
+    const snapshot = (p: number[], q: Quaternion, v: number[], w: number[]): ResumeSnapshot => ({
+      version: 1, savedAt: Date.now(), room: 'lobby', seed: worldSeed.value, wasHost: true, world: {}, kind: 'buggy',
+      colors: { body: '#123456', accent: '#abcdef' }, p, q: [q.x, q.y, q.z, q.w], v, w,
+      wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
+    })
+    const resume = (saved: ResumeSnapshot) => {
+      const session = new ResumeSession({ game, terrain, player: buggy, room: 'lobby', saved, storage: { setItem: () => {} }, toast: () => {} })
+      try { expect(session.restoreOnEntry(true), 'resumed').toBe(true) } finally { session.dispose() }
+    }
+    /** Metres from (x, z) to the outside of tree i's solids, seen from above: under 0 is inside one. */
+    const outside = (i: number, x: number, z: number) => {
+      const solids: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()], k = i * TREE_STRIDE
+      const fx = x + wrapDelta(x, t[k], data.size), fz = z + wrapDelta(z, t[k + 2], data.size)
+      let least = Infinity
+      for (const s of solids.slice(0, treeSolidsOf(data, i, fx, fz, true, solids))) {
+        const ex = s.shape === 'capsule' ? s.ax * s.half : 0, ez = s.shape === 'capsule' ? s.az * s.half : 0, span = ex * ex + ez * ez
+        const along = span > 1e-9 ? Math.min(1, Math.max(-1, ((x - s.x) * ex + (z - s.z) * ez) / span)) : 0
+        least = Math.min(least, Math.hypot(x - s.x - ex * along, z - s.z - ez * along) - s.radius)
       }
-      const rested = off(), restSpeed = Math.hypot(buggy.body.linvel().x, buggy.body.linvel().y, buggy.body.linvel().z)
-      // Then the driver's throttle, three seconds.
-      buggy.input.y = 1
-      for (let i = 0; i < Math.round(3 / FIXED_DT); i++) { buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT) }
-      const driven = off()
-      console.info(`[1044 trunk] widest giant scale ${t[widest + 3].toFixed(2)}, foot radius ${foot.toFixed(2)} m: out of the foot after ${outAt.toFixed(2)} s, `
-        + `fastest ${fastest.toFixed(1)} m/s, highest ${highest.toFixed(2)} m over the ground, at rest ${rested.toFixed(2)} m from the trunk's centre at ${restSpeed.toFixed(2)} m/s, `
-        + `${driven.toFixed(2)} m from it after 3 s of throttle`)
-      expect(rested, 'left the trunk').toBeGreaterThan(foot)
-      expect(Math.abs(driven - rested), 'drove off').toBeGreaterThan(1)
+      return least
+    }
+    try {
+      for (const [name, species] of [['giant', SPECIES.redwood], ['log', SPECIES.redwoodLog], ['stump', SPECIES.redwoodStump]] as const) {
+        const i = largest(species), k = i * TREE_STRIDE
+        // Parked on the ground where the tree's middle now is, facing 0.7 rad.
+        const x = t[k], z = t[k + 2], y = sampler.heightAt(x, z) + buggy.restHeight()
+        expect(outside(i, x, z), `${name}: the saved spot is inside it`).toBeLessThan(0)
+        resume(snapshot([x, y, z], new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), facing), [0, 0, 0], [0, 0, 0]))
+        const put = buggy.body.translation(), px = put.x, pz = put.z
+        expect(outside(i, px, pz), `${name}: set down outside it`).toBeGreaterThan(0)
+        expect(headingOf(buggy.body.rotation()), `${name}: facing the same way`).toBeCloseTo(facing, 4)
+        // The shortest way out, not a pad: no farther than the tree is long and the vehicle with it.
+        expect(Math.hypot(px - x, pz - z), `${name}: beside it`).toBeLessThan(16)
+        let fastest = 0, farthest = 0
+        for (let step = 0; step < Math.round(5 / FIXED_DT); step++) {
+          const at = buggy.body.translation()
+          trees.syncColliders(at.x, at.z)
+          buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT)
+          const p = buggy.body.translation(), v = buggy.body.linvel()
+          expect(Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)).toBe(true)
+          fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z))
+          farthest = Math.max(farthest, Math.hypot(p.x - px, p.z - pz))
+        }
+        const r = buggy.body.rotation(), up = 1 - 2 * (r.x * r.x + r.z * r.z)
+        console.info(`[1044 saved spot] ${name} scale ${t[k + 3].toFixed(2)}: set down ${Math.hypot(px - x, pz - z).toFixed(2)} m from its middle, `
+          + `${outside(i, px, pz).toFixed(2)} m outside it; over 5 s fastest ${fastest.toFixed(2)} m/s, farthest ${farthest.toFixed(2)} m from where it was put, up ${up.toFixed(3)}`)
+        expect(outside(i, buggy.body.translation().x, buggy.body.translation().z), `${name}: still outside it`).toBeGreaterThan(0)
+        expect(farthest, `${name}: stays within a metre of where it was put`).toBeLessThan(1)
+        expect(fastest, `${name}: never faster than walking pace`).toBeLessThan(WALKING_PACE)
+        expect(up, `${name}: upright`).toBeGreaterThan(0.9)
+
+        // Where it now rests is clear of trees: saved there as it stands, and moving, it comes back exactly.
+        const clear = buggy.body.translation(), lying = new Quaternion(r.x, r.y, r.z, r.w)
+        const p = [clear.x, clear.y, clear.z], v = [3, 1, -2], w = [0, 0.5, 0]
+        resume(snapshot(p, lying, v, w))
+        const back = buggy.body.translation(), turn = buggy.body.rotation(), speed = buggy.body.linvel(), spin = buggy.body.angvel()
+        expect([back.x, back.y, back.z], `${name}: a clear spot comes back exactly`).toEqual(p)
+        expect([turn.x, turn.y, turn.z, turn.w].map(n => +n.toFixed(5))).toEqual([lying.x, lying.y, lying.z, lying.w].map(n => +n.toFixed(5)))
+        expect([speed.x, speed.y, speed.z]).toEqual(v)
+        expect([spin.x, spin.y, spin.z]).toEqual(w)
+      }
     } finally {
+      vi.unstubAllGlobals()
       buggy.dispose()
       trees.dispose()
       sim.free()

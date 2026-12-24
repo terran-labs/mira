@@ -204,6 +204,94 @@ export function treeContact(species: number, scale: number, springs: boolean): '
   return stems[species] || species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? 'solid' : 'none'
 }
 
+/** One solid a planted tree puts in the physics world: an upright cylinder, a capsule along an axis, or a ball. */
+export interface TreeSolid {
+  shape: 'capsule' | 'cylinder' | 'ball'
+  /** Its centre. */
+  x: number; y: number; z: number
+  /** A capsule's unit axis. A cylinder stands upright. */
+  ax: number; ay: number; az: number
+  /** Half a cylinder's height, or half a capsule's length between the centres of its round ends. */
+  half: number
+  radius: number
+}
+export const blankSolid = (): TreeSolid => ({ shape: 'ball', x: 0, y: 0, z: 0, ax: 0, ay: 1, az: 0, half: 0, radius: 0 })
+const SOLIDS: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
+function setSolid(o: TreeSolid, shape: TreeSolid['shape'], x: number, y: number, z: number, ax: number, ay: number, az: number, half: number, radius: number): void {
+  o.shape = shape; o.x = x; o.y = y; o.z = z; o.ax = ax; o.ay = ay; o.az = az; o.half = half; o.radius = radius
+}
+
+/**
+ * The solids tree `i` puts in the world with its foot at (x, z): the one description its colliders
+ * are made from (`Trees.syncColliders`) and a saved spot is checked against (treeClearance.ts), so
+ * the two cannot drift apart. Written into `out`; returns how many, 0 for a plant with no stem.
+ * Whether a species is solid at all (a bush on a springy world is not) is `treeContact`'s to say.
+ */
+export function treeSolidsOf(
+  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed'>, i: number, x: number, z: number, sierraWorld: boolean,
+  out: [TreeSolid, TreeSolid] = SOLIDS,
+): number {
+  const { trees, treeOriginalSlots, seed } = data
+  const k = i * TREE_STRIDE, species = trees[k + 4], scale = trees[k + 3], ground = trees[k + 1]
+  if (species === SPECIES.redwoodStump) {
+    // An old stump: the upright cylinder its model is grown inside, from a metre under the ground.
+    const size = redwoodStumpSize(REDWOOD_STUMP.seed), top = size.height * scale
+    setSolid(out[0], 'cylinder', x, ground - REDWOOD_STUMP.sink * scale + (top - 1) * 0.5, z, 0, 1, 0, (top + 1) * 0.5, size.radius * scale)
+    return 1
+  }
+  if (species === SPECIES.redwoodLog) {
+    // A fallen log: a capsule lying along it from behind its root plate to its broken end, and a
+    // ball for the root plate. Level, as it is drawn (forest.ts lays it on level ground).
+    const dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
+    const y = ground + (REDWOOD_LOG.axisY - REDWOOD_LOG.sink) * scale
+    const from = REDWOOD_LOG.rootAt * scale, to = REDWOOD_LOG.half * scale, mid = (from + to) * 0.5, radius = REDWOOD_LOG.radius * scale
+    setSolid(out[0], 'capsule', x + dir[0] * mid, y, z + dir[1] * mid, dir[0], 0, dir[1], (to - from) * 0.5 - radius, radius)
+    setSolid(out[1], 'ball', x + dir[0] * from, y + 0.3 * scale, z + dir[1] * from, 0, 1, 0, 0, REDWOOD_LOG.rootRadius * scale)
+    return 2
+  }
+  const stem = stems[species]
+  if (!stem) return 0
+  // A standing stem: a capsule up its lean, as thick as the drawn trunk's middle.
+  const hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
+  const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * (1 / 255)))
+  const angle = species === SPECIES.alpineKrum ? 2 * krumHalfYaw(hash, sierraWorld) : (hash & 255) * ((Math.PI * 2) / 255)
+  const lx = stem.lean * girth * Math.cos(angle), ly = stem.height * scale, lz = -stem.lean * girth * Math.sin(angle)
+  const length = Math.sqrt(lx * lx + ly * ly + lz * lz), inv = 1 / (length || 1), radius = (stem.radius + stem.tip) * 0.5 * girth
+  setSolid(out[0], 'capsule', x + lx * 0.5, ground - FOOT_SINK[species] * scale + ly * 0.5, z + lz * 0.5, lx * inv, ly * inv, lz * inv, length / 2 - radius, radius)
+  // A giant redwood's foot: an upright cylinder round its flare, from under the ground to the foot's top.
+  const foot = feet[species]
+  if (!foot) return 1
+  const footTop = foot.height * girth
+  setSolid(out[1], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
+  return 2
+}
+
+/** The farthest any part of a tree's solid lies from its foot, metres at scale 1: a fallen log's root plate. */
+const SOLID_REACH = Math.max(REDWOOD_LOG.half, REDWOOD_LOG.rootRadius - REDWOOD_LOG.rootAt)
+
+/**
+ * Every solid a tree within `reach` of (x, z) puts in the world, read from `data.trees` (no list
+ * is kept). `visit` gets one shared object: read it before returning. Each solid is given at its
+ * nearest wrapped image. A linear pass over the trees, so for a saved spot at entry, not per frame.
+ */
+export function forEachTreeSolidNear(
+  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'size' | 'settings'>, springs: boolean,
+  x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void,
+): void {
+  const { trees, size } = data, half = size * 0.5, sierraWorld = sierraForestActive(data)
+  for (let i = 0, k = 0; k < trees.length; i++, k += TREE_STRIDE) {
+    const scale = trees[k + 3]
+    if (treeContact(trees[k + 4], scale, springs) !== 'solid') continue
+    let dx = trees[k] - x, dz = trees[k + 2] - z
+    if (dx > half || dx < -half) dx -= size * Math.round(dx / size)
+    if (dz > half || dz < -half) dz -= size * Math.round(dz / size)
+    const far = reach + SOLID_REACH * Math.max(1, scale)
+    if (dx * dx + dz * dz > far * far) continue
+    const count = treeSolidsOf(data, i, x + dx, z + dz, sierraWorld)
+    for (let s = 0; s < count; s++) visit(SOLIDS[s])
+  }
+}
+
 /** A species' drawn shape at unit scale, for tests that measure it. */
 export function treeShape(species: number, canopy?: 'near' | 'far', sierra = false, glacial = false): THREE.BufferGeometry {
   // A species the forest plants by kind (#1044) is drawn per tree by the stand renderer, never as
@@ -527,7 +615,7 @@ export class Trees implements System {
   private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
   private readonly capsuleAxis = new THREE.Vector3()
   private readonly capsuleQuat = new THREE.Quaternion()
-  private readonly capsulePos = { x: 0, y: 0, z: 0 }
+  private readonly solids: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
@@ -1089,8 +1177,8 @@ export class Trees implements System {
     if (dpx * dpx + dpz * dpz < 144) return
     this.lastX = px
     this.lastZ = pz
-    const { trees, treeOriginalSlots, size, seed } = this.sampler.data
-    const sierraWorld = sierraForestActive(this.sampler.data)
+    const data = this.sampler.data, { trees, size } = data
+    const sierraWorld = sierraForestActive(data)
     const half = size * 0.5
     const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
@@ -1108,7 +1196,7 @@ export class Trees implements System {
       }
     }
     if (!this.stemBuckets.length) return
-    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
+    const solids = this.solids
     const invCell = PATCHES / size
     let minIx = Math.floor((px - 65 + half) * invCell)
     let maxIx = Math.floor((px + 65 + half) * invCell)
@@ -1118,8 +1206,6 @@ export class Trees implements System {
     if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
     // 2. Visit only the 1-4 spatial patch buckets overlapping the 65 m collider radius.
     const patchMask = PATCHES - 1
-    const inv255 = 1 / 255
-    const twoPiOver255 = (Math.PI * 2) / 255
     for (let iz = minIz; iz <= maxIz; iz++) {
       const wz = iz & patchMask
       const row = wz * PATCHES
@@ -1130,8 +1216,7 @@ export class Trees implements System {
           const i = bucket[b]
           const k = i * TREE_STRIDE
           const species = trees[k + 4]
-          const stem = stems[species]
-          if (!stem && species !== SPECIES.redwoodLog && species !== SPECIES.redwoodStump) continue
+          if (!stems[species] && species !== SPECIES.redwoodLog && species !== SPECIES.redwoodStump) continue
           let dx = trees[k] - px, dz = trees[k + 2] - pz
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
@@ -1139,75 +1224,30 @@ export class Trees implements System {
           const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
-          if (species === SPECIES.redwoodStump) {
-            // An old stump: the upright cylinder its model is grown inside, from a metre under the ground.
-            const s = trees[k + 3], size = redwoodStumpSize(REDWOOD_STUMP.seed)
-            const top = size.height * s
-            const centre = { x, y: trees[k + 1] - REDWOOD_STUMP.sink * s + (top - 1) * 0.5, z }
-            if (existing) {
-              existing.wx = x; existing.wz = z
-              existing.collider.setTranslation(centre)
-            } else {
-              const shape = RAPIER.ColliderDesc.cylinder((top + 1) * 0.5, size.radius * s)
-                .setTranslation(centre.x, centre.y, centre.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-              this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
-            }
-            continue
-          }
-          if (!stem) {
-            // A fallen log: a capsule lying along it from behind its root plate to its broken end,
-            // and a ball for the root plate. Level, as it is drawn (forest.ts lays it on level ground).
-            const s = trees[k + 3], dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
-            const y = trees[k + 1] + (REDWOOD_LOG.axisY - REDWOOD_LOG.sink) * s
-            const from = REDWOOD_LOG.rootAt * s, to = REDWOOD_LOG.half * s, mid = (from + to) * 0.5
-            const centre = { x: x + dir[0] * mid, y, z: z + dir[1] * mid }
-            const root = { x: x + dir[0] * from, y: y + 0.3 * s, z: z + dir[1] * from }
-            if (existing) {
-              existing.wx = x; existing.wz = z
-              existing.collider.setTranslation(centre)
-              existing.foot?.setTranslation(root)
-            } else {
-              const radius = REDWOOD_LOG.radius * s
-              const shape = RAPIER.ColliderDesc.capsule((to - from) * 0.5 - radius, radius)
-                .setRotation(quat.setFromUnitVectors(up, axis.set(dir[0], 0, dir[1])))
-                .setTranslation(centre.x, centre.y, centre.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-              const plate = RAPIER.ColliderDesc.ball(REDWOOD_LOG.rootRadius * s)
-                .setTranslation(root.x, root.y, root.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-              this.capsules.set(i, { collider: this.world.createCollider(shape), foot: this.world.createCollider(plate), wx: x, wz: z })
-            }
-            continue
-          }
-          const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
-          const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
-          const angle = species === SPECIES.alpineKrum
-            ? 2 * krumHalfYaw(hash, sierraWorld)
-            : (hash & 255) * twoPiOver255
-          axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
-          pos.x = x + axis.x * 0.5
-          pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
-          pos.z = z + axis.z * 0.5
-          // A giant redwood's foot: an upright cylinder round its flare, from under the ground to the foot's top.
-          const foot = feet[species]
-          const footTop = foot ? foot.height * girth : 0
-          const footY = trees[k + 1] + (footTop - 1) * 0.5
+          const count = treeSolidsOf(data, i, x, z, sierraWorld, solids)
+          if (!count) continue
           if (existing) {
             existing.wx = x; existing.wz = z
-            existing.collider.setTranslation(pos)
-            existing.foot?.setTranslation({ x, y: footY, z })
+            existing.collider.setTranslation(solids[0])
+            if (count > 1) existing.foot?.setTranslation(solids[1])
           } else {
-            const radius = (stem.radius + stem.tip) * 0.5 * girth
-            const axisLen = axis.length()
-            axis.divideScalar(axisLen || 1)
-            const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
-              .setRotation(quat.setFromUnitVectors(up, axis))
-              .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            const footShape = foot && RAPIER.ColliderDesc.cylinder((footTop + 1) * 0.5, foot.radius * girth)
-              .setTranslation(x, footY, z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            this.capsules.set(i, { collider: this.world.createCollider(shape), foot: footShape ? this.world.createCollider(footShape) : undefined, wx: x, wz: z })
+            this.capsules.set(i, {
+              collider: this.world.createCollider(this.solidShape(solids[0])),
+              foot: count > 1 ? this.world.createCollider(this.solidShape(solids[1])) : undefined, wx: x, wz: z,
+            })
           }
         }
       }
     }
+  }
+
+  /** The collider a tree's solid is in the physics world. */
+  private solidShape(solid: Readonly<TreeSolid>): RAPIER.ColliderDesc {
+    const shape = solid.shape === 'capsule'
+      ? RAPIER.ColliderDesc.capsule(solid.half, solid.radius)
+        .setRotation(this.capsuleQuat.setFromUnitVectors(this.capsuleUp, this.capsuleAxis.set(solid.ax, solid.ay, solid.az)))
+      : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
+    return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
   }
 
   /** Conifer slots waiting for the tree prep worker (rebuild). */
