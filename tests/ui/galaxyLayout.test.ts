@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { detailsPanShare, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
+import { detailsPanShare, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, selectSeatAngle, selectSeatSpeed, selectYawMax } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
 import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitalPaths, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
@@ -1131,33 +1131,140 @@ describe('galaxy layout', () => {
   const tropicTap = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
   const alpineTap = { w: 1706, h: 988, id: 'alpine', framing: [0.5, 0.5, 1] as const, compression: 1, cardTop: 611, yaw: 0.25, clock: 1_797_444_000 }
 
+  // How far a world of the live list stands from the nearer seat, rad, as the view sees it now. A
+  // moon is seated by its planet. And the most a world's own uneven pace moves its bearing between
+  // two moments of a lap in a view that turns at the steady rate: four times its eccentricity.
+  const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+  const offSeat = (g: Galaxy, id: string) => {
+    const bodies = followBodies(), places = orbitLayout(bodies, g['orbitClock'], false, 'lobby-display')
+    const index = bodies.findIndex(body => body.id === id), place = places[places[index].parent ?? index]
+    const bearing = Math.atan2(place.position[0], place.position[2]) - g['yaw'], seat = selectSeatAngle.value
+    return Math.min(Math.abs(wrapAngle(bearing - seat)), Math.abs(wrapAngle(bearing + seat)))
+  }
+  const paceSwing = () => 4 * Math.max(...orbitalPaths(followBodies(), false, 'lobby-display').map(place => place.path?.eccentricity ?? 0))
+
+  // The owner, 24 December 2026 (#1030): "continue slowly rotating it into an advantageous position
+  // where it's near enough to the camera to get a great look without being like frontend center and
+  // blocking the sun... Ensure any ongoing transitions are extremely slow and smooth and graceful."
   it.each([
     ['phone Tropic at 60 fps', tropicTap, 1000 / 60], ['phone Tropic at 8 fps', tropicTap, 125],
     ['desktop Alpine at 60 fps', alpineTap, 1000 / 60], ['desktop Alpine at 7 fps', alpineTap, 150],
-  ])('finishes the heading choice through the eases on the ordinary clock, within one turn budget: %s', (_, c, ms) => {
-    const { g, beyond, frame, spent } = followRig(c)
-    const yawMax = 0.35
-    let most = 0, t = 0
-    for (let i = 0; i < 3; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+  ])('finishes the heading choice through the eases on the ordinary clock, then turns slowly to the seat: %s', (_, c, ms) => {
+    const { g, beyond, frame } = followRig(c)
+    const pace = LOBBY_FOLLOW_RATE * selectSeatSpeed.value * Math.min(0.25, ms / 1000)
+    let last = beyond(), fastest = 0, t = 0
+    const step = () => { frame(ms); t += ms; fastest = Math.max(fastest, Math.abs(beyond() - last)); last = beyond() }
+    for (let i = 0; i < 3; i++) step()
     g['pointers'].clear()
-    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
-      // The turn already spent when the (last) search begins, which it counts against the budget; a
-      // following frame keeps it, and a slow frame may begin and finish the search at once.
-      frame(ms); t += ms; most = Math.max(most, Math.abs(beyond()))
-    }
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) step()
     // No input was given: the choice is made, never cancelled by the eases' own time.
     expect(g['followPending'], 'still pending').toBe(false)
     const choice = g['followChoice'] as { turn: number } | null
     expect(choice, 'cancelled without input').not.toBeNull()
-    // The turn beyond the formation's, from the tap, never passes the registry's limit, its eases included,
-    // and once the chosen turn lands the view holds it while the worlds circle.
-    // The chosen turn lands on top of what the budget had spent when the choice was made, within
-    // rounding of the epoch-sized display clock (about 1e-8 rad a frame).
+    // The slow turn runs on after the choice, and ends.
+    while (t < 300_000 && g['seatGlide']) step()
+    expect(g['seatGlide'] ?? null, 'still turning').toBeNull()
+    // In no frame, the eases included, did the view turn faster beyond the formation than the worlds
+    // themselves go round (the registry's share of their pace).
+    expect(fastest).toBeLessThanOrEqual(pace + 1e-6)
+    // It took the shorter way: never more than the farther of the two seats is from a world behind
+    // or in front of the Sun, with the heading choice's own small turn.
+    const seat = selectSeatAngle.value
+    expect(Math.abs(beyond())).toBeLessThanOrEqual(Math.max(seat, Math.PI - seat) + selectYawMax.value + paceSwing() + 1e-6)
+    // The open world stands at a seat, off it by no more than the heading choice may turn.
+    expect(offSeat(g, c.id)).toBeLessThanOrEqual(selectYawMax.value + paceSwing() + 1e-6)
+    // And the view holds it while the worlds circle.
     const landed = beyond()
-    expect(Math.abs(landed - (spent() + choice!.turn))).toBeLessThan(1e-5)
-    for (let i = 0; i < 4000 / ms; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
-    expect(most).toBeLessThanOrEqual(yawMax + 1e-6)
+    for (let i = 0; i < 4000 / ms; i++) step()
     expect(Math.abs(beyond() - landed)).toBeLessThan(1e-5)
+  })
+
+  it('seats every world of the live list, from any heading and moment, at the worlds\' own pace or slower', () => {
+    const ms = 50, pace = LOBBY_FOLLOW_RATE * selectSeatSpeed.value * ms / 1000, swing = paceSwing()
+    let seated = 0
+    for (const body of followBodies()) for (const k of [0, 1]) for (const h of [0, 1, 2]) {
+      const tap = { ...tropicTap, id: body.id, clock: tropicTap.clock + k * LOBBY_ORBIT_PERIOD / 2 + 7 * h, yaw: tropicTap.yaw + h * 2 * Math.PI / 3 }
+      const { g, beyond, frame } = followRig(tap)
+      g['pointers'].clear()
+      let last = beyond(), fastest = 0, t = 0
+      while (t < 300_000 && (g['followPending'] || g['returnTo'] || g['seatGlide'])) {
+        frame(ms); t += ms; fastest = Math.max(fastest, Math.abs(beyond() - last)); last = beyond()
+      }
+      const at = `${body.id} moment ${k} heading ${h}`
+      expect(g['followPending'], `${at}: still pending`).toBe(false)
+      expect(g['seatGlide'] ?? null, `${at}: still turning`).toBeNull()
+      expect(fastest, `${at}: faster than the worlds`).toBeLessThanOrEqual(pace + 1e-6)
+      // A world the view cannot keep in sight is not followed, and not turned to.
+      if (!g['followSelected']) continue
+      seated++
+      expect(offSeat(g, body.id), `${at}: off its seat`).toBeLessThanOrEqual(selectYawMax.value + swing + 1e-6)
+    }
+    expect(seated).toBeGreaterThan(0)
+  })
+
+  // #1030: the wordmark, the Sun and the card stood on a figure read from where the worlds were each
+  // frame, so the centring followed them round. With a world seated the figure is read once, from
+  // everything the view will show, and held.
+  it.each([['phone Tropic', tropicTap], ['desktop Alpine', alpineTap]])('holds one reach for the centring through the turn and a lap, and no world leaves it: %s', (_, c) => {
+    const { g, frame } = followRig(c)
+    const bodies = followBodies(), index = bodies.findIndex(body => body.id === c.id), ms = 100
+    // The tap, as frameSelection records it: the headings this card's view will pass through.
+    g['seatSweep'] = g['seatSweepNow'](index)
+    g['pointers'].clear()
+    let t = 0
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) { frame(ms); t += ms }
+    expect(g['followPending']).toBe(false)
+    expect(g['followSelected']).toBe(true)
+    const pose = g['selectionPose'] as { pitch: number; distance: number }
+    const held = g['seatedReach'](1, 1) as { above: number; below: number }
+    expect(held).toBeDefined()
+    // Through the rest of the slow turn and a whole lap after it, at the selected tilt and distance.
+    let lapLeft = LOBBY_ORBIT_PERIOD * 1000, worstAbove = -Infinity, worstBelow = -Infinity
+    while (t < 600_000 && (g['seatGlide'] || lapLeft > 0)) {
+      frame(ms); t += ms
+      if (!g['seatGlide']) lapLeft -= ms
+      expect(g['seatedReach'](1, 1)).toEqual(held)
+      const view = poseView({ yaw: g['yaw'], pitch: pose.pitch, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+      const { project, sun } = overviewProjection(view, { width: c.w, height: c.h, frame: [0.5, 0.5, 1] })
+      for (const place of orbitLayout(bodies, g['orbitClock'], false, 'lobby-display')) {
+        const disc = project(place.position, place.radius)
+        if (!disc.visible) continue
+        worstAbove = Math.max(worstAbove, sun.y - disc.y + disc.limb - held.above)
+        worstBelow = Math.max(worstBelow, disc.y - sun.y + disc.limb - held.below)
+      }
+    }
+    expect(g['seatGlide'] ?? null).toBeNull()
+    // Read at a heading every few degrees and a dozen moments of a lap, so a world may pass it by a
+    // pixel or two between them: far inside the room the card keeps under a globe for its name.
+    expect(worstAbove).toBeLessThanOrEqual(3)
+    expect(worstBelow).toBeLessThanOrEqual(3)
+  })
+
+  it('keeps the one small turn budget when the seat is turned off on the registry', () => {
+    const original = selectSeatSpeed.value
+    params.set(selectSeatSpeed.def.id, 0)
+    try {
+      for (const [c, ms] of [[tropicTap, 1000 / 60], [alpineTap, 150]] as const) {
+        const { g, beyond, frame, spent } = followRig(c)
+        let most = 0, t = 0
+        for (let i = 0; i < 3; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+        g['pointers'].clear()
+        while (t < 40_000 && (g['followPending'] || g['returnTo'])) { frame(ms); t += ms; most = Math.max(most, Math.abs(beyond())) }
+        expect(g['followPending'], 'still pending').toBe(false)
+        const choice = g['followChoice'] as { turn: number } | null
+        expect(choice, 'cancelled without input').not.toBeNull()
+        expect(g['seatGlide'] ?? null).toBeNull()
+        // The chosen turn lands on top of what the budget had spent when the choice was made, and the
+        // turn beyond the formation's, from the tap, never passes the registry's limit, its eases included.
+        const landed = beyond()
+        expect(Math.abs(landed - (spent() + choice!.turn))).toBeLessThan(1e-5)
+        for (let i = 0; i < 4000 / ms; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+        expect(most).toBeLessThanOrEqual(selectYawMax.value + 1e-6)
+        expect(Math.abs(beyond() - landed)).toBeLessThan(1e-5)
+      }
+    } finally {
+      params.set(selectSeatSpeed.def.id, original)
+    }
   })
 
   // A search can be dropped or cancelled only while it is in flight. It runs for a wall-clock budget

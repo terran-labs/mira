@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { pitchHome, planeShown, REST, REST_LOW, restStep, SWING, swingStep } from '../../src/ui/galaxy/Galaxy'
-import { pitchReturn } from '../../src/ui/galaxy/cameraRest'
+import { LOBBY_FOLLOW_RATE, pitchHome, planeShown, REST, REST_LOW, restStep, SWING, swingStep } from '../../src/ui/galaxy/Galaxy'
+import { pitchReturn, seatGlideStep, seatTurn, selectSeatAngle, selectSeatEase, selectSeatSpeed } from '../../src/ui/galaxy/cameraRest'
 
 /** Leave a tilt alone for `seconds` at `fps`, counting idle time from `idle`. */
 function leave(pitch: number, seconds: number, fps: number, idle = 0): number {
@@ -110,5 +110,57 @@ describe('the tilt after letting go', () => {
     expect(planeShown(20, 14)).toBe(0)
     let last = 1
     for (let d = -20; d <= 20; d += 0.5) { const v = planeShown(d, 14); expect(v).toBeLessThanOrEqual(last); last = v }
+  })
+})
+
+// The owner, 24 December 2026 (#1030): an open world keeps turning slowly to where it is near the
+// camera without standing in front of the Sun, and every transition is extremely slow and smooth.
+describe("the slow turn to an open world's seat (#1030)", () => {
+  const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+
+  it('goes the shorter way round to one of the two seats, from any bearing', () => {
+    for (const seat of [selectSeatAngle.def.min ?? 0.3, selectSeatAngle.value, selectSeatAngle.def.max ?? 1.3]) {
+      for (let degrees = -180; degrees <= 180; degrees++) {
+        const bearing = degrees * Math.PI / 180, turn = seatTurn(bearing, seat)
+        // After the turn the world stands that far round from straight in front of the Sun, on one side or the other.
+        expect(Math.abs(Math.abs(wrap(bearing - turn)) - seat)).toBeLessThan(1e-9)
+        // No way to either seat is shorter.
+        expect(Math.abs(turn)).toBeLessThanOrEqual(Math.min(Math.abs(wrap(bearing - seat)), Math.abs(wrap(bearing + seat))) + 1e-12)
+      }
+    }
+  })
+
+  it('eases in and out, never turns faster than the worlds, and stops exactly at the seat without passing it', () => {
+    const rate = LOBBY_FOLLOW_RATE * selectSeatSpeed.value, ease = selectSeatEase.value, accel = rate / ease
+    for (const fps of [120, 60, 20, 6]) for (const start of [-3, -0.4, -0.002, 0.03, 0.75, 2.4]) {
+      const dt = 1 / fps
+      let remaining = start, speed = 0, t = 0
+      while (t < 600 && (remaining !== 0 || speed !== 0)) {
+        const step = seatGlideStep(remaining, speed, rate, ease, dt)
+        expect(Math.abs(step.speed)).toBeLessThanOrEqual(rate + 1e-12)
+        expect(Math.abs(step.speed - speed)).toBeLessThanOrEqual(accel * dt + 1e-12)
+        remaining -= step.turn; speed = step.speed; t += dt
+        expect(remaining * start).toBeGreaterThanOrEqual(0)
+      }
+      expect(remaining).toBe(0)
+      expect(speed).toBe(0)
+      // The time the way takes at the worlds' pace, and the ease at each end.
+      expect(t).toBeLessThan(Math.abs(start) / rate + 2 * ease + 2)
+    }
+  })
+
+  it('turns back smoothly when the seat moves behind it, and does nothing with the turn off', () => {
+    const rate = LOBBY_FOLLOW_RATE * selectSeatSpeed.value, ease = selectSeatEase.value, accel = rate / ease, dt = 1 / 60
+    // Under way one way at full pace, then asked for a seat the other way (another world opened).
+    let remaining = -1, speed = rate, t = 0
+    while (t < 600 && (remaining !== 0 || speed !== 0)) {
+      const step = seatGlideStep(remaining, speed, rate, ease, dt)
+      expect(Math.abs(step.speed)).toBeLessThanOrEqual(rate + 1e-12)
+      expect(Math.abs(step.speed - speed)).toBeLessThanOrEqual(accel * dt + 1e-12)
+      remaining -= step.turn; speed = step.speed; t += dt
+    }
+    expect(remaining).toBe(0)
+    expect(speed).toBe(0)
+    expect(seatGlideStep(1, 0, 0, ease, dt)).toEqual({ turn: 0, speed: 0 })
   })
 })
