@@ -61,7 +61,7 @@ import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
-import { finishWideSky, lightMap, lightMapFloor, lightMapOpen, takeSkySettings } from '../weather/skyReach'
+import { finishWideSky, lightMap, lightMapFloor, lightMapOpen, takeSkySettings, wideSkyOn } from '../weather/skyReach'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
@@ -498,12 +498,15 @@ export class ProceduralTerrain implements Terrain {
         }
       },
       // Behind the veil of a settings change: a change of light, giving the browser its turn between slices.
-      warmClimbLooks: async ({ yieldFrame }) => {
+      warmClimbLooks: async ({ draw, yieldFrame }) => {
         while (this.light && !this.disposed) {
           this.stepLight(8)
           await new Promise<void>(resolve => setTimeout(resolve, 0))
           await yieldFrame('Applying land light')
         }
+        // Switched off: the cliffs go back to their own shader, compiled here while the veil is up. With the veil given up
+        // they keep the other one, which draws the same light, until the next change of settings.
+        if (!this.disposed && !wideSkyOn() && this.outcroppings.carrySky(false)) draw()
       },
       // Bots and their LOD materials may arrive after the camera update in the same frame.
       prepareWorldDraw: () => {
@@ -686,7 +689,8 @@ export class ProceduralTerrain implements Terrain {
       if (id === lightMap.def.id || id === lightMapFloor.def.id || id === lightMapOpen.def.id) {
         // With the light map off its dials change nothing: no veil for them.
         if (id !== lightMap.def.id && lightMap.value < 0.5) return
-        const apply = () => { this.light = this.landLight() }
+        // On, the cliffs' other shader compiles with everything else the veil prepares, before any of it is lit anew.
+        const apply = () => { if (lightMap.value > 0.5) this.outcroppings.carrySky(true); this.light = this.landLight() }
         if (game.quality) game.quality.preparePostChange('Applying land light', apply)
         else apply()
         return

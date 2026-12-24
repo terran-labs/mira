@@ -12,11 +12,12 @@ import { applyPlanet } from '../../src/world/planets'
 import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
 import { CONTACT_STRIDE, buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { bakeContactShade, bakeContacts } from '../../src/world/terrain/alpineCliffs/contact'
+import { createGranite } from '../../src/world/terrain/alpineCliffs/granite'
 import { AO_LEAST, CAVITY_RADII, cachedCavity, cachedShade, shadeWithSky, unpackCavity } from '../../src/world/terrain/cavity'
 import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { SKY_NEAR_CELLS, finishWideSky, lightMap, lightMapFloor, lightMapOpen, mixShade, skyBend, skySteps, takeSkySettings, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
+import { SKY_NEAR_CELLS, finishWideSky, lightMap, lightMapFloor, lightMapOpen, mixShade, skyBend, skySteps, takeSkySettings, wideSky, wideSkyRound, withWideSkyAt } from '../../src/world/weather/skyReach'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 const SIZE = 2048, CELL = 4, ROW = SIZE / CELL + 1
@@ -59,6 +60,17 @@ describe('the sky a place sees past the land beyond 48 m', () => {
     const floor = sky(gorge, 0, 0), rim = sky(gorge, 300, 0)
     expect(floor).toBeLessThan(0.92)
     expect(rim).toBeGreaterThan(floor + 0.05)
+  })
+
+  it('gives a cliff its sky back as it rises, from its foot in a gorge to all of it above the rim', () => {
+    on()
+    const gorge = world(x => Math.min(200, Math.max(0, (away(x, 0) - 80) * 1.2)))
+    const foot = sky(gorge, 0, 0), at = wideSkyRound(gorge, { min: { x: -30, y: 0, z: -30 }, max: { x: 30, y: 300, z: 30 } })
+    expect(Math.abs(at(0, 0, 0) - foot)).toBeLessThan(0.05)
+    for (let y = 10; y <= 300; y += 10) expect(at(0, y, 0)).toBeGreaterThanOrEqual(at(0, y - 10, 0))
+    expect(at(0, 300, 0)).toBeCloseTo(1, 6)
+    put(lightMap.def.id, 0)
+    expect(wideSkyRound(gorge, { min: { x: -30, y: 0, z: -30 }, max: { x: 30, y: 300, z: 30 } })(0, 0, 0)).toBe(1)
   })
 
   it('is the same beside a hill in the middle of the tile and one across its edge', () => {
@@ -203,7 +215,31 @@ describe('in the shade the ground reads', () => {
     bakeContacts(sampler, cliff, shell, built)
     expect(table).toEqual(built)
 
+    // Carried up its face, the wider sky rides above that same shade in whole twos. A wrong one is a cliff that glows.
+    const foot = table.slice()
+    ready(bakeContactShade(sampler, cliff, shell, table, true))!()
+    let shared = 0, wrong = 0
+    for (let k = 3; k < table.length; k += 4) {
+      const gone = Math.floor(table[k] / 2)
+      if (gone > 0) shared++
+      if (gone < 0 || !(Math.abs(table[k] - 2 * gone - foot[k]) < 3e-4)) wrong++
+    }
+    expect(shared).toBeGreaterThan(0)
+    expect(wrong).toBe(0)
+
     put(lightMap.def.id, 0)
+    // Switched off, the shares are gone before the shader that reads them is: both shaders then draw the shipped cliff.
+    const plain = new Float32Array(table.length)
+    bakeContacts(sampler, cliff, shell, plain)
+    ready(bakeContactShade(sampler, cliff, shell, table, true))!()
+    expect(table).toEqual(plain)
+    const granite = createGranite(false), ownShader = granite.material.aoNode
+    granite.carrySky!(true)
+    expect(granite.material.aoNode).not.toBe(ownShader)
+    granite.carrySky!(false)
+    expect(granite.material.aoNode).toBe(ownShader)
+    granite.material.dispose()
+
     // Dropped half way, as a second switch does, it has changed nothing and the next one still lands.
     field.relight(data).next()
     ready(field.relight(data))!()
