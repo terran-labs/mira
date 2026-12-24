@@ -570,6 +570,9 @@ export class TropicFlora implements System {
         }
       }
     }
+    // Nearest first, so near leaves hide far ones before those are shaded. Order only: no level
+    // depends on it.
+    this.visible.sort((a, b) => a.distance - b.distance)
     for (const tiers of this.batches) for (const { mesh } of tiers) mesh.count = 0
 
     // Each plant asks for its own level. One changing level is drawn at both for the fade.
